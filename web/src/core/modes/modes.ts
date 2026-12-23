@@ -1,5 +1,6 @@
 // Working modes of a task (ADR-098 sections 1-3, KOR-75; 03-api.md section 4.15): a named way of working a person
-// chooses for a task – never on by default, never remembered from earlier tasks (E-32), always revocable.
+// chooses for a task – never on by itself (the one preselection, `coordinator` while `coordinator_default` is on, is
+// the person's choice, ADR-1417), never remembered from earlier tasks (E-32), always revocable.
 //
 // - `catalogueEntry(value)`: the fields the web uses of an entry of `GET /v1/modes` (`contracts/modes/mode.json`),
 //   else null; `loadModes`: the catalogue once into the `modes` slice (again after a failure where asked to).

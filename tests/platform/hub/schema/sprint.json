@@ -1,0 +1,26 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["board_id", "uuid"],
+    ["number", "integer"],
+    ["state", "text"],
+    ["start_date", "date"],
+    ["end_date", "date"],
+    ["started_at", "timestamp with time zone"],
+    ["started_by", "uuid"],
+    ["completed_at", "timestamp with time zone"],
+    ["completed_by", "uuid"],
+    ["created_by", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["archived_at", "timestamp with time zone"],
+    ["archived_by", "uuid"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the sprints of a Scrum board (ADR-906 section 4, migration 20261216091619_sprints): IDs, codes, numbers, UTC days",
+      "and times; the name and goal of a sprint are sealed; a planned sprint is archived, a closed one stays (E-66)"
+    ]
+  }
+}

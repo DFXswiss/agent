@@ -1,0 +1,30 @@
+{
+  "columns": [
+    ["wake_id", "uuid"],
+    ["hit_id", "uuid"],
+    ["task_id", "uuid"],
+    ["before_at", "timestamp with time zone"],
+    ["before_wake", "uuid"],
+    ["told_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["wake_id", "hit_id"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "wake_id": {"uuid": "new"},
+    "hit_id": {"uuid": "new"},
+    "task_id": {"uuid": "new"},
+    "before_at": null,
+    "before_wake": null,
+    "told_at": {"time": "now"}
+  },
+  "notes": {
+    "primary_key": [
+      "ADR-940, migration 20261211141501_monitor"
+    ],
+    "append_only_sample": [
+      "a monitor's sealed check version and a telling of a hit by a wake (ADR-940, migration",
+      "20261211141501_monitor)"
+    ]
+  }
+}

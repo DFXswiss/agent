@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["ts", "timestamp with time zone"],
+    ["counts", "jsonb"],
+    ["entries", "jsonb"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the newest VM start queue of a device (VM-QUEUE, migration 0068_device_vm_queue, 02-data-model.md section 2.8)"
+    ]
+  }
+}

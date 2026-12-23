@@ -1,0 +1,240 @@
+"""U-HUB-stream (timing, rule E-87, ADR-1191 sections 2 and 6): the calls the free figure of ADR-2020 D-2020-15 (package
+ML-21) adds or changes, each single one at a volume like production's, within 100 ms (`BOUNDED`).
+
+The estate of `tests/platform/hub/scheduler/test_runner_version_timing.py` (`DEVICES` devices of one organization,
+assigned to its workgroup and online, 100,000 tasks, 500,000 ended and 20,000 resting main sessions), the ended ones
+with their end time an hour ago (`_ENDED`), `CANDIDATES` of the devices moved out of the workgroup as
+certified platform devices (`_CANDIDATES`), and on top: every
+device reports its disk figures and container size, the history `hub.device_load` holds `HISTORY` measurements per
+device (15 s apart) with the newest copied to the device, `WAITING_STARTS` granted work starts and a session VM per
+device count as the hub's reservations. Measured (the slowest of `TRIES` calls each): the heartbeat of the scene's
+device with a load measurement (`presence.heartbeat`, which writes the changed capacity, the history row with the free
+figure and its copy in one transaction), its `record_load` alone and the read of the reservations it adds
+(`diskroom.reservations` of one device), and the five device lists that serve the figure at the hub: `GET
+/v1/orgs/{org}/devices`, `GET /v1/workgroups/{wg}` and `GET /v1/workgroups/{wg}/device-candidates`
+(`agent_hub.workgroups.read`), `GET /v1/platform/fleet` (`agent_hub.platform.fleet`) and
+`GET /v1/monitoring/overview`. Every one is held to the bound, the overview too, which stays over it until its
+violation V57 is repaired.
+
+With `E87_BASE=1` the same estate is measured on a hub from before the figure (the figures "before" of the pull
+request): the history then has no free columns, and `record_load` takes no disk figures."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+from psycopg.types.json import Jsonb
+
+from agent_hub.scheduler import diskroom
+from agent_hub.stream import presence
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.orgs.support import World
+from tests.platform.hub.placement.test_placement import grant_operator
+from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, HubTime, _at_hub, _estate, _ok, _slowest
+from tests.platform.hub.tasks.support import Desk
+
+BASE = os.environ.get("E87_BASE") == "1"
+"""Measure a hub from before the free figure (module docstring)."""
+BOUND = 0.1
+"""ADR-1191 section 1: every call within 100 ms, each single one."""
+HISTORY = 2_000
+"""Measurements per device in `hub.device_load`: 8 hours and 20 minutes of heartbeats, 600,000 rows at 300 devices."""
+WAITING_STARTS = 1_000
+"""Granted work starts within the reservations' window, spread over the devices."""
+BOUNDED = frozenset(
+    {
+        "presence.heartbeat (measured)",
+        "presence.record_load",
+        "diskroom.reservations (one device)",
+        "GET /v1/orgs/{org}/devices",
+        "GET /v1/workgroups/{wg}",
+        "GET /v1/platform/fleet",
+        "GET /v1/workgroups/{wg}/device-candidates",
+        "GET /v1/monitoring/overview",
+    }
+)
+GIB = 1024
+SIZE = 228 * GIB + 225
+CAPACITY = {
+    "vm_memory_budget_mib": 28672,
+    "vm_memory_used_mib": 16853,
+    "vm_slots_total": 3,
+    "vm_slots_free": 1,
+    "pool_ready": 0,
+    "disk_container_free_mib": 120 * GIB,
+    "disk_container_growth_mib": 100 * GIB,
+}
+"""The stored capacity of every device of the estate: its disk figures (the size beside them unless `BASE`)."""
+_HISTORY = """
+INSERT INTO hub.device_load (device_id, measured_at, cpu_use_pct, memory_use_pct, score<free>)
+SELECT d.id, %(now)s - make_interval(secs => 15 * i), 20, 30, 30<values>
+FROM hub.device d, generate_series(1, %(rows)s) i
+"""
+_COPY = """
+UPDATE hub.device SET load_score = 30, load_measured_at = %(now)s - interval '15 seconds'<copy>, capacity = %(capacity)s
+"""
+_STARTS = """
+WITH s AS (SELECT array_agg(id) AS a FROM hub.session WHERE state = 'stopped'),
+  d AS (SELECT array_agg(id) AS a FROM hub.device)
+INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, disk_mib, created_at, expires_at,
+  retry_at, reason, granted_at)
+SELECT s.a[1 + i %% cardinality(s.a)], lpad(to_hex(i), 16, '0'), d.a[1 + i %% cardinality(d.a)], 'work', 2, 4096, 30720,
+  %(now)s - interval '2 minutes', %(now)s + interval '1 hour', %(now)s, 'disk', %(now)s + interval '2 minutes'
+FROM s, d, generate_series(1, %(count)s) i
+"""
+_VMS = """
+INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib, created_at, state_at)
+SELECT 'vm-' || substr(md5(d.id::text), 1, 8), d.id, %(wg)s, 'running', 'golden-1', 4, 8192, 20,
+  %(now)s + interval '2 minutes', %(now)s
+FROM hub.device d
+"""
+"""Granted and created after every disk measurement the test sends (its clock moves 40 s), so the reservations hold
+them all."""
+CANDIDATES = 100
+"""Devices of the estate turned into certified platform devices that are not assigned to the workgroup, while its
+organization has platform access: the rows of `GET /v1/workgroups/{wg}/device-candidates`."""
+_CANDIDATES = """
+WITH picked AS (SELECT id FROM hub.device WHERE NOT (id = ANY(%(keep)s::uuid[])) ORDER BY id LIMIT %(candidates)s),
+  moved AS (UPDATE hub.device d SET kind = 'platform', owner_org = NULL, certified_seq = 1 FROM picked p
+    WHERE d.id = p.id RETURNING d.id)
+UPDATE hub.wg_device a SET unassigned_seq = 1 FROM moved m WHERE a.device_id = m.id AND a.wg_id = %(wg)s
+"""
+_ENDED = "UPDATE hub.session SET ended_at = %(now)s - interval '1 hour' WHERE state = 'stopped'"
+"""The ended sessions of `_estate` ended an hour ago, as the product writes every stopped session (its end time with its
+state, `agent_hub.sessions.transitions`): without it every copied session would count as visible to the overview, which
+cannot occur. The resting sessions stay open."""
+
+
+def _volume(desk: Desk, owner: psycopg.Connection[Any]) -> None:
+    """The figure's part of the estate (module docstring), through the test's own owner connection."""
+    now = desk.hub.clock()
+    capacity = dict(CAPACITY) if BASE else {**CAPACITY, "disk_container_size_mib": SIZE}
+    free = "" if BASE else ", free_milli, free_binding, free_cpu_milli, free_memory_milli, free_disk_milli"
+    values = "" if BASE else ", 85, 'disk', 800, 700, 85"
+    copy = "" if BASE else ", free_milli = 85, free_binding = 'disk'"
+    keep = [desk.scene.device.id, desk.scene.other_device.id]
+    params = {
+        "now": now,
+        "rows": HISTORY,
+        "capacity": Jsonb(capacity),
+        "count": WAITING_STARTS,
+        "wg": desk.wg,
+        "keep": keep,
+        "candidates": CANDIDATES,
+    }
+    with owner.transaction():
+        owner.execute(_HISTORY.replace("<free>", free).replace("<values>", values), params)
+        owner.execute(_COPY.replace("<copy>", copy), params)
+        owner.execute(_STARTS, params)
+        owner.execute(_VMS, params)
+        owner.execute(_CANDIDATES, params)
+        owner.execute(_ENDED, params)
+        owner.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", (desk.org,))
+        owner.execute("ANALYZE hub.device_load, hub.device, hub.work_start, hub.vm, hub.wg_device, hub.org")
+
+
+def _heartbeats(connection: Any, device: UUID, figures: dict[str, list[float]], clock: Any) -> None:
+    """The heartbeat of the scene's device with a load measurement, each a transaction of its own as the device
+    socket runs it, with a changed capacity each time (its disk measurement moves), then `record_load` alone and the
+    read of the reservations of one device."""
+    row = connection.execute(
+        "SELECT hub_instance, connected_at FROM hub.device_presence WHERE device_id = %s", (device,)
+    ).fetchone()
+    assert row is not None
+    instance, connected_at = row
+
+    def capacity() -> dict[str, int]:
+        # measured on the device a second before the hub's clock: a changed capacity with every heartbeat
+        at = int(clock().timestamp()) - 1
+        found = {**CAPACITY, "cpu_use_pct": 19, "memory_use_pct": 14, "disk_measured_s": at}
+        return found if BASE else {**found, "disk_container_size_mib": SIZE}
+
+    def heartbeat() -> None:
+        now = clock.advance(1)
+        with connection.transaction():
+            beat = presence.heartbeat(
+                connection, device, instance=instance, connected_at=connected_at, now=now, capacity=capacity()
+            )
+        assert beat.current
+
+    figures["presence.heartbeat (measured)"] = _slowest(heartbeat)
+
+    def recorded() -> None:
+        now = clock.advance(1)
+        with connection.transaction():
+            if BASE:
+                assert presence.record_load(connection, device, now, 19, 14)
+            else:
+                assert presence.record_load(connection, device, now, 19, 14, figures=capacity())
+
+    figures["presence.record_load"] = _slowest(recorded)
+    figures["diskroom.reservations (one device)"] = _slowest(
+        lambda: diskroom.reservations(connection, [str(device)], clock())
+    )
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_free_figure_answers_within_100_ms_at_production_volume(
+    world: World,
+    fleet: Fleet,
+    migrated_db: HubDatabase,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    desk = Desk(org_device_scene(world))
+    scene, hub = desk.scene, desk.hub
+    _estate(desk, owner)
+    _volume(desk, owner)
+    grant_operator(desk, fleet, scene.writer)
+    quiet(migrated_db, *SEEDED, "hub.device_load", "hub.work_start", "hub.vm")
+    figures: dict[str, list[float]] = {}
+    with hub.pool.connection() as connection:
+        connection.autocommit = True
+        _heartbeats(connection, UUID(scene.device.id), figures, hub.clock)
+        if not BASE:
+            ((free, binding),) = connection.execute(
+                "SELECT free_milli, free_binding FROM hub.device WHERE id = %s", (UUID(scene.device.id),)
+            ).fetchall()
+            # 20 GiB of the device's room less its reservations (its session VM, its work starts) of 228.22 GiB
+            assert binding == "disk"
+            assert 0 <= free < 20 * GIB * 1000 // SIZE
+    browser = scene.writer.browser
+    stack = hub.app.middleware_stack
+    assert stack is not None
+    hub_time = HubTime(stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
+    client: dict[str, list[float]] = {}
+    calls: dict[str, Callable[[], object]] = {
+        "GET /v1/orgs/{org}/devices": lambda: _ok(browser.get(f"/v1/orgs/{desk.org}/devices")),
+        "GET /v1/workgroups/{wg}": lambda: _ok(browser.get(f"/v1/workgroups/{desk.wg}")),
+        "GET /v1/platform/fleet": lambda: _ok(browser.get("/v1/platform/fleet")),
+        "GET /v1/workgroups/{wg}/device-candidates": lambda: _ok(
+            browser.get(f"/v1/workgroups/{desk.wg}/device-candidates")
+        ),
+        "GET /v1/monitoring/overview": lambda: _ok(browser.get("/v1/monitoring/overview", params={"org": desk.org})),
+    }
+    for name, call in calls.items():
+        figures[name], client[name] = _at_hub(hub_time, call)
+    listed = browser.get(f"/v1/workgroups/{desk.wg}/device-candidates").json()["candidates"]
+    assert len(listed) == CANDIDATES
+    if not BASE:
+        devices = browser.get(f"/v1/orgs/{desk.org}/devices").json()["devices"]
+        assert all(item["load"]["free_binding"] in ("disk", None) for item in devices)
+    label = "ML-21 before" if BASE else "ML-21"
+    print(
+        "\n".join(
+            f"{label} {name}: {max(found) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in found]}"
+            + ("" if name not in client else f"; client {max(client[name]) * 1000:.1f} ms")
+            for name, found in figures.items()
+        )
+    )
+    slowest = {name: max(found) for name, found in figures.items() if name in BOUNDED}
+    assert all(seconds < BOUND for seconds in slowest.values()), figures

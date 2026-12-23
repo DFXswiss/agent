@@ -155,7 +155,7 @@ def _seed(owner: psycopg.Connection[Any]) -> None:
 
 
 SLOWEST: dict[str, float] = {}
-"""The slowest call of each measured statement in ms, printed at the end (hub-call-inventory.md F4 cites them)."""
+"""The slowest call of each measured statement in ms, printed at the end (hub-call-inventory/F-PR2110.md cites them)."""
 
 
 def _each_call(label: str, call: Callable[[], object]) -> None:

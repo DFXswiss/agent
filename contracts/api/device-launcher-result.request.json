@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-launcher-result.request.json",
+  "title": "POST /v1/device/launcher/orders/{id}/result request",
+  "description": "ADR-2020 section 4, contracts/changes/ML-03.md: the result of the order of the path (launcher/objects.json result)",
+  "$ref": "../launcher/objects.json#/$defs/result"
+}

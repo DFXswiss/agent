@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["person_id", "uuid"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"],
+    ["ended_by", "uuid"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the merge managers of an organization (ADR-1660 amendment of 2026-12-18, migration 20261218190121_merge_managers)"
+    ],
+    "writer": [
+      "ended, never deleted (E-66, migration 20261218190121_merge_managers)"
+    ]
+  }
+}

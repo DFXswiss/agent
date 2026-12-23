@@ -184,6 +184,14 @@ off, and `work_cap_scopes` adds the scope `run`; the hub's admission of work sta
 refuses a ticket of the kind `work` above one core with the final answer `impossible` and the reason `cap`, whatever the
 device asks. The rule does not touch the VM of one CI check (kind `ci`), which keeps its cores, or the login VMs. Off,
 the cap is that of `work_vm_one_core` alone. No route is behind it."""
+CI_CHECK_ANYWHERE = "ci_check_anywhere"
+"""A CI check whose controller's device has no room runs on another eligible device of the pull request's workgroup with
+room (ML-20 of docs/platform/runner-host-inventory.md, ADR-2020 D-2020-14, `agent_hub.ciplace`). It gates only new
+placements: the routes `room` and `place` of `agent_hub.ciplace.routes` and the placing of the job `ciplace.place`. Off,
+those two routes do not exist and every new check waits on its controller's device as before, while the open
+placements still end: the job ends every `requested` one `gone` `unplaced` at once (its source runs it), and `poll`,
+`cancel`, `report` and the field `ci_placements` of a device with open placements stay served, so a placed or running
+check finishes, is reported and leaves its target's occupancy. The table stays."""
 MERGE_REQUESTS = "merge_requests"
 """Merge grants, merge requests, merge managers and the merge freeze of the hub (ADR-1660, `agent_hub.merging`): the
 eleven routes of `agent_hub.merging.routes` that name it and the filter `target` of `GET /v1/orgs/{org}/audit`
@@ -275,6 +283,36 @@ which keeps only the pull requests open for longer than that; `GET /v1/orgs/{org
 `7d` as its `age` instead of `day`, `week` and `month` (`agent_hub.pulls.every.PAGE_AGES`), the other set refused at
 `/age`. Off, the query is no parameter of the first four routes and `open-all` keeps `day`, `week` and `month`; the
 snapshots of the open history count their pull requests per age whatever the switch, as data the hub keeps."""
+PLACEMENT_FREE_FIGURE = "placement_free_figure"
+"""The placement goes by the free figure of the devices (ADR-2020 D-2020-15, package ML-22, KONZEPT E-71 as changed on
+2026-12-22, `agent_hub.scheduler.load.free_placement`): among devices of equal occupancy the one with the higher
+stored free figure comes first instead of the one with the lower score, while every eligible device has a figure; and
+the room of a new session on a device with a figure also holds the work VM of 1 core each session placed there lets
+expect, its disk and its RAM. Off, every placement orders and judges the room as before. No route is behind it."""
+COORDINATOR_DEFAULT = "coordinator_default"
+"""The working mode `coordinator` as the chosen default of a new task (ADR-1417, addendum "The chosen default", the
+owner's order of 2026-12-21): the web client's field "Working modes" of a new task starts with `coordinator` ticked, and
+the agent tool's `task create` names it unless `--no-coordinator` is given; the person sees it, may untick it, and the
+mode is switched on as that person's choice (ADR-098 sections 2 and 3, ways `web` and `tool`). Off, the field starts
+empty and the tool names only the modes given. The hub only publishes it: no route, no default of the hub."""
+VM_LAUNCHER = "vm_launcher"
+"""The hub's side of the minimal VM launcher of a runner device (ADR-2020 section 4, package ML-03 of
+docs/platform/runner-host-inventory.md, contracts/changes/ML-03.md): the three routes of `agent_hub.launcher.routes`
+(`GET /v1/device/launcher/orders`, `POST /v1/device/launcher/orders/{id}/result`, `POST /v1/device/launcher/report`)
+and the job `launcher.expire`. Off, none of the routes exists and the job reads and writes nothing; the tables stay.
+No producer queues an order yet (ML-09 and ML-10 will), and no launcher calls the routes yet (ML-04, ML-08)."""
+PLACED_TEST_RUNS = "placed_test_runs"
+"""Placed test runs (rule E-92, ADR-1776, the owner's decision A of 2026-12-22): the hub places the test VM of every
+`test.run` on the least loaded eligible device. On, `GET /v1/device/state` lists the section `run_placements` to every
+device that announced `run.placed` (`agent_hub.runplace.device_state`), `POST /v1/device/work-start` takes the kind
+`run`, the routes `POST /v1/device/run-placements/report` and `/cancel` exist and the device socket admits the frames
+of a run's stream. Off, nothing of the placement runs and the behaviour is develop's before it: no section, so every
+runner keeps its own test runs on its own path; a work start of the kind `run` is `request_invalid` (only a close of a
+ticket from before the switch went off is answered); no route (`404`); no stream end admitted; the job
+`runplace.switched_off` ends every attempt that still lives and closes every open ticket of kind `run`, which no device
+can carry any further (`agent_hub.runplace.jobs`; on, it runs no statement). The physical acceptance
+run of ADR-1774 section 6 is the condition for switching it on, first in `dev`; its open violations of ADR-1191 (V1,
+V7, V23, V66 of docs/platform/hub-call-inventory.md) are repaired before `stg` or `prd`."""
 GITHUB_MIRROR = "github_mirror"
 """The mirror of GitHub's pull request facts, in comparison (ADR-2032 package S3, `agent_hub.ghmirror`): the job
 `ghmirror.project` projects the stored GitHub deliveries into the mirror's tables, the job `ghmirror.compare` compares
@@ -328,6 +366,11 @@ FEATURES = (
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
     PULLS_AGE_FILTER,
+    PLACEMENT_FREE_FIGURE,
+    COORDINATOR_DEFAULT,
+    VM_LAUNCHER,
+    PLACED_TEST_RUNS,
+    CI_CHECK_ANYWHERE,
     GITHUB_MIRROR,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""

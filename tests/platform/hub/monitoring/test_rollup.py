@@ -22,7 +22,7 @@ from agent_hub.monitoring.rollup import (
     roll_up,
 )
 from agent_hub.registry import JOBS, concat_sequences
-from tests.platform.hub.conftest import FixedClock, HubHarness
+from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness
 from tests.platform.hub.monitoring.support import insert_sample
 from tests.platform.hub.orgs.support import new_id
 
@@ -273,6 +273,56 @@ def test_the_archives_keep_the_cpu_health_and_the_memory_series(hub: HubHarness,
     assert archived_rollup == [(0.25, 0.5, 12.5, 1.5, 900, 4096, 3.0, 2)]
 
 
+DISK: dict[str, Any] = {
+    "disk_host_probe": "ok",
+    "disk_guest_probe": "ok",
+    "disk_avail_bytes": 7,
+    "host_work_total_bytes": 100,
+    "host_work_used_bytes": 20,
+    "host_work_avail_bytes": 80,
+    "guest_root_total_bytes": 1000,
+    "guest_root_used_bytes": 300,
+    "guest_root_avail_bytes": 600,
+    "guest_root_inodes_free": 50,
+    "guest_task_total_bytes": 2000,
+    "guest_task_used_bytes": 400,
+    "guest_task_avail_bytes": 1500,
+    "guest_task_inodes_free": 60,
+}
+"""A value for every disk column of a sample (DISK-SERIES, migration `20261219200000_disk_series`), each its own."""
+DISK_ROLLUP = (
+    "guest_root_used_bytes_max",
+    "guest_root_avail_bytes_min",
+    "guest_task_used_bytes_max",
+    "guest_task_avail_bytes_min",
+    "guest_root_inodes_free_min",
+    "guest_task_inodes_free_min",
+    "disk_avail_bytes_min",
+    "host_work_avail_bytes_min",
+    "disk_probed",
+    "disk_missing",
+)
+
+
+def test_the_archives_keep_the_disk(hub: HubHarness, clock: FixedClock) -> None:
+    """Rule E-66 with DISK-SERIES (#1865): the archive triggers the migration replaces copy every disk column - of a
+    pruned sample no rollup took in (a stopped work VM) and of a pruned rollup, with its peaks, low watermarks and
+    coverage."""
+    at = clock() - timedelta(days=91)
+    received = datetime.now(UTC) - timedelta(minutes=10)
+    insert_sample(hub, "vm", "vm-0a1b2c3d", at, DEVICE, received_at=received, **DISK)
+    insert_sample(hub, "workvm", "wvm-0a1b2c3d", at, DEVICE, session_id=new_id(), state="stopped", **DISK)
+    result = run(hub)
+    assert (result.samples_pruned, result.rollups_pruned) == (2, 1)
+    with hub.pool.connection() as connection:
+        archived_sample = connection.execute(f"SELECT {', '.join(DISK)} FROM hub.metric_sample_removed").fetchall()
+        archived_rollup = connection.execute(
+            f"SELECT {', '.join(DISK_ROLLUP)} FROM hub.metric_rollup_removed"
+        ).fetchall()
+    assert archived_sample == [tuple(DISK.values())]
+    assert archived_rollup == [(300, 600, 400, 1500, 50, 60, 7, 80, 1, 0)]
+
+
 def test_a_backlog_of_raw_samples_goes_in_batches(
     hub: HubHarness, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -308,9 +358,20 @@ def test_a_lost_cursor_row_is_recreated(hub: HubHarness) -> None:
         assert connection.execute("SELECT count(*) FROM hub.metric_rollup_cursor").fetchone() == (1,)
 
 
-def test_the_jobs_are_registered_and_run(hub: HubHarness) -> None:
+def test_the_jobs_are_registered_and_run(hub: HubHarness, migrated_db: HubDatabase) -> None:
     found = {job.name: job for job in concat_sequences(JOBS) if isinstance(job, Job)}
     assert found["monitoring.rollup"].interval_seconds == 300
     assert found["monitoring.metrics_frames"].interval_seconds == 15
+    assert found["monitoring.session_counts"].interval_seconds == 10
     sample(hub, 0)
     assert jobs.run_rollup(hub.app.state.hub).rolled_up == 1
+    # the fold of the open sessions' counts (V57): a pending delta row goes into the totals
+    wg = new_id()
+    with migrated_db.admin() as admin:
+        admin.execute("INSERT INTO hub.session_open_delta (wg_id, vm_id, sessions) VALUES (%s, '', 2)", (wg,))
+    assert jobs.run_session_counts(hub.app.state.hub) == 1
+    with hub.pool.connection() as connection:
+        assert connection.execute("SELECT count(*) FROM hub.session_open_delta").fetchone() == (0,)
+        assert connection.execute(
+            "SELECT vm_id, sessions FROM hub.session_open_count WHERE wg_id = %s", (wg,)
+        ).fetchall() == [("", 2)]

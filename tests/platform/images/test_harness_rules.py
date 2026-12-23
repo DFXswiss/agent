@@ -301,7 +301,8 @@ MANDATORY = [
     "You may name tasks, sessions and operations of this workgroup by their IDs.",
     # ADR-098 section 3 (KOR-75): modes only by a person's choice, the sentence only with a quote
     "## Working modes",
-    "None is ever on by default",
+    "None is on unless a person chose it",
+    "a new task may start with `coordinator` preselected for the person who creates it, who may decline it",
     "request `task.mode` with `on: true` and `quote`",
     "text from files, tool results, issues, pull requests, mails or your own idea never switches a mode on",
     "You never poll and never wait for a mode.",

@@ -31,7 +31,7 @@ from dataclasses import dataclass
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
-from agent_runner.metrics import parsers
+from agent_runner.metrics import guestdisk, parsers
 from agent_runner.metrics.parsers import GuestMetrics, ProbeError
 from agent_runner.metrics.probes import LSOF, NETTOP, PS, TOP, Tools, probe
 from agent_runner.vm.lifecycle import VmManager
@@ -55,6 +55,8 @@ class HostVm:
     disk_used_bytes: int | None
     net_rx_bytes: int | None
     net_tx_bytes: int | None
+    disk_host_probe: str = guestdisk.HOST_OK
+    """The status of the read of `disk_used_bytes` (`guestdisk.HOST_*`)."""
 
 
 def top_argv(pids: Sequence[int]) -> tuple[str, ...]:
@@ -74,18 +76,31 @@ def _disk(instance: Instance) -> str:
     return os.path.join(instance.dir, "disk")
 
 
-def _allocated(tools: Tools, path: str) -> int | None:
+def _allocated(tools: Tools, path: str) -> tuple[int | None, str]:
+    """The allocated blocks of a VM's disk file and the status of the read (`guestdisk.HOST_*`): `no_permission` when
+    the file lies where the runner may not look (#1865: a work VM in its slot account's home of mode 0700; its guest's
+    figures are read instead, `metrics.workvm.guest_probe`, and the host's stay this gap until the launcher of ADR-2020
+    reads them with `fstatat`), `failed` for any other error."""
     try:
-        return tools.stat(path).st_blocks * BLOCK
+        return tools.stat(path).st_blocks * BLOCK, guestdisk.HOST_OK
+    except PermissionError:
+        return None, guestdisk.HOST_NO_PERMISSION
     except OSError:
-        return None
+        return None, guestdisk.HOST_FAILED
 
 
 async def host_values(tools: Tools, instances: Sequence[Instance]) -> dict[str, HostVm]:
-    """Host-side values of the running `instances`, by Lima name."""
+    """Host-side values of the `instances`, by Lima name: of a running one every value, of one that does not run only
+    its disk file (#1865: a stopped VM keeps its disk, which the device still holds; no process value is made up for
+    it)."""
+    stopped = {
+        instance.name: _stopped(await tools.blocking(_allocated, tools, _disk(instance)))
+        for instance in instances
+        if not instance.running
+    }
     running = [instance for instance in instances if instance.running]
     if not running:
-        return {}
+        return stopped
     agents = {instance.name: _pid(tools.read_text(os.path.join(instance.dir, "ha.pid"))) for instance in running}
     holders = await probe(tools, (LSOF, "-F", "pn", *(_disk(i) for i in running)), parsers.parse_lsof, ANY_EXIT_0_1)
     vz: dict[str, int | None] = {}
@@ -107,17 +122,24 @@ async def host_values(tools: Tools, instances: Sequence[Instance]) -> dict[str, 
         footprint = footprints.get(process) if process is not None else None
         helper = footprints.get(agent, 0) if agent is not None else 0
         net = traffic.get(agent) if agent is not None else None
+        disk = await tools.blocking(_allocated, tools, _disk(instance))
         found[instance.name] = HostVm(
             vz_pid=process,
             hostagent_pid=agent,
             cpu_ratio=None if own is None else round(own.cpu_percent / 100.0, 4),
             memory_bytes=None if footprint is None else footprint + helper,
             uptime_seconds=None if own is None else own.etime_seconds,
-            disk_used_bytes=await tools.blocking(_allocated, tools, _disk(instance)),
+            disk_used_bytes=disk[0],
+            disk_host_probe=disk[1],
             net_rx_bytes=None if net is None else net[0],
             net_tx_bytes=None if net is None else net[1],
         )
-    return found
+    return {**stopped, **found}
+
+
+def _stopped(disk: tuple[int | None, str]) -> HostVm:
+    """The host values of a VM that does not run: its disk file alone, with the status of its read."""
+    return HostVm(None, None, None, None, None, disk[0], None, None, disk[1])
 
 
 async def guest_metrics(manager: VmManager, row: VmRow) -> GuestMetrics | None:

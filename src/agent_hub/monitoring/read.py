@@ -89,7 +89,16 @@ from agent_hub.consumption.totals import context_share
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
-from agent_hub.monitoring.rollup import BUCKET_SECONDS, GAUGES, MEMORY_GAUGES, RAW_RETENTION, cores
+from agent_hub.monitoring.rollup import (
+    BUCKET_SECONDS,
+    GAUGES,
+    MEMORY_GAUGES,
+    RAW_RETENTION,
+    cores,
+    disk_measured,
+    disk_probed,
+    ran,
+)
 from agent_hub.orgs.rights import wg_access
 from agent_hub.scheduler.core import CAPACITY_FIELDS
 from agent_hub.stream.sse import readable_scopes
@@ -160,15 +169,40 @@ MEMORY_COLUMNS = (
 """Memory inside a VM or work VM and its light (08-monitoring.md section 1.1, migration `0072_sample_vm_values`): in
 `latest` only when the runner reported them (a device or session sample, an older runner or a VM whose guest did not
 answer has none)."""
-LATEST_COLUMNS = (*SAMPLE_COLUMNS, "cpus", *MEMORY_COLUMNS)
+DISK_COLUMNS = (
+    "disk_host_probe",
+    "disk_guest_probe",
+    "disk_avail_bytes",
+    "host_work_total_bytes",
+    "host_work_used_bytes",
+    "host_work_avail_bytes",
+    "guest_root_total_bytes",
+    "guest_root_used_bytes",
+    "guest_root_avail_bytes",
+    "guest_root_inodes_free",
+    "guest_task_total_bytes",
+    "guest_task_used_bytes",
+    "guest_task_avail_bytes",
+    "guest_task_inodes_free",
+)
+"""The disk reads of a sample and the guest's file systems (DISK-SERIES, #1865, migration
+`20261219200000_disk_series`): in a live frame's sample only when the runner reported them (an older runner sends none;
+its sample is a gap, never a zero)."""
+FLEET_COLUMNS = (*SAMPLE_COLUMNS, "cpus", *MEMORY_COLUMNS)
+"""What the lists of many entities read and answer of a stored sample - the overview (`latest_samples`) and
+`GET /v1/platform/fleet` (`agent_hub.platform.fleet`): the columns before the disk reads of DISK-SERIES, which they
+leave out (#1865: thousands of samples per answer, V57 and V43 of ADR-1191, take no more work); a prefix of
+`LATEST_COLUMNS` that `sample_json` reads with `disk` false. The disk is served by the series and the live frames."""
+LATEST_COLUMNS = (*FLEET_COLUMNS, *DISK_COLUMNS)
 """What a stored sample returns: `cpus` (a VM's or work VM's configured vCPUs) only when set, the memory columns only
 with `mem_state`."""
 
 
-def latest_select(sample: str) -> str:
-    """The `LATEST_COLUMNS` of the raw sample `sample` (an alias) in their order, `cpu_ratio` as the cores the rollup
-    takes for it (`rollup.cores`), so the overview and the live frames show the figure of the charts."""
-    return ", ".join(cores(sample) if name == "cpu_ratio" else f"{sample}.{name}" for name in LATEST_COLUMNS)
+def latest_select(sample: str, columns: Sequence[str] = LATEST_COLUMNS) -> str:
+    """The `columns` (`LATEST_COLUMNS`, or `FLEET_COLUMNS`) of the raw sample `sample` (an alias) in their order,
+    `cpu_ratio` as the cores the rollup takes for it (`rollup.cores`), so the overview and the live frames show the
+    figure of the charts."""
+    return ", ".join(cores(sample) if name == "cpu_ratio" else f"{sample}.{name}" for name in columns)
 
 
 RAW_ONLY = ("state", "cpu_probe")
@@ -176,7 +210,30 @@ RAW_ONLY = ("state", "cpu_probe")
 MEMORY_SERIES = (*MEMORY_GAUGES, "oom_kills")
 """The memory inside a VM or work VM that is also a series (raw and rollups): the reserve, the light and the alarms are
 judgements of one sample, no series."""
-METRICS = frozenset((*(name for name in SAMPLE_COLUMNS if name not in RAW_ONLY), *MEMORY_SERIES))
+DISK_PEAK_SERIES = ("guest_root_used_bytes", "guest_task_used_bytes")
+"""The guest's file systems as their peak per point (DISK-SERIES, #1865): what a job wrote never disappears in an
+average; read from the rollups' `_max`."""
+DISK_LOW_SERIES = (
+    "guest_root_avail_bytes",
+    "guest_task_avail_bytes",
+    "guest_root_inodes_free",
+    "guest_task_inodes_free",
+    "disk_avail_bytes",
+    "host_work_avail_bytes",
+)
+"""The room left as its lowest value per point (the low watermark); read from the rollups' `_min`."""
+DISK_COVERAGE = "disk_coverage"
+"""The share of a point's samples of a measured entity that carried the disk (0..1): what was measured against what
+was sampled; a point without any sample has none (a gap of the whole series, never a zero)."""
+METRICS = frozenset(
+    (
+        *(name for name in SAMPLE_COLUMNS if name not in RAW_ONLY),
+        *MEMORY_SERIES,
+        *DISK_PEAK_SERIES,
+        *DISK_LOW_SERIES,
+        DISK_COVERAGE,
+    )
+)
 RATE_METRICS = {"net_rx_rate": "net_rx_bytes", "net_tx_rate": "net_tx_bytes"}
 """The derived series of `GET /v1/monitoring/series`: rate metric -> the counter it is the rate of."""
 RANGES = {
@@ -209,6 +266,8 @@ _PARTS = tuple(
 )
 """What `sample_json` answers of a stored sample, in its order: name, position and form (a number with a fraction, a
 list, or as stored); the memory columns last, answered only with `mem_state`."""
+_DISK_AT = tuple((name, _AT[name]) for name in DISK_COLUMNS)
+"""The disk reads of a stored sample by position (`sample_json`), answered only with a read status (DISK-SERIES)."""
 CPU_FULL_BUSY = 0.90
 """CPU state `full` (CPU-HEALTH): the guest's vCPUs (a work VM: its job limit) were busy more than 90 % since the
 previous sample."""
@@ -274,11 +333,14 @@ def stale_at(ts: datetime) -> str:
     return format_time(ts + timedelta(seconds=STALE_SECONDS))
 
 
-def sample_json(ts: datetime, values: Sequence[Any], previous: Sequence[Any] | None = None) -> dict[str, Any]:
-    """A stored sample (`ts` and the values of `LATEST_COLUMNS`) as `objects.json#/$defs/metric_sample`, with the
-    network rates since `previous` (`net_rates`), the shares of memory and disk in use (`share`: `mem_share`,
-    `disk_share`), the available share of the memory inside the VM (`guest_mem_available_share`, null without it) and
-    `stale_at`; `cpus` only when set, the memory columns only when the sample has them (`mem_state` set)."""
+def sample_json(
+    ts: datetime, values: Sequence[Any], previous: Sequence[Any] | None = None, *, disk: bool = True
+) -> dict[str, Any]:
+    """A stored sample (`ts` and the values of `LATEST_COLUMNS`, or of `FLEET_COLUMNS` with `disk` false) as
+    `objects.json#/$defs/metric_sample`, with the network rates since `previous` (`net_rates`), the shares of memory and
+    disk in use (`share`: `mem_share`, `disk_share`), the available share of the memory inside the VM
+    (`guest_mem_available_share`, null without it) and `stale_at`; `cpus` only when set, the memory columns only when
+    the sample has them (`mem_state` set), the disk columns (`DISK_COLUMNS`) only with `disk` and a read status."""
     # by position (`_AT`, `_PARTS`) instead of a mapping of every column per sample: the overview turns thousands of
     # samples into JSON in one request (2,200 work VMs in `monitoring/test_overview_workvm_timing.py`); every caller
     # passes exactly the values of `LATEST_COLUMNS` (`latest_select`)
@@ -299,6 +361,14 @@ def sample_json(ts: datetime, values: Sequence[Any], previous: Sequence[Any] | N
     found["guest_mem_available_share"] = share(
         values[_AT["guest_mem_available_bytes"]], values[_AT["guest_mem_total_bytes"]]
     )
+    # DISK-SERIES (#1865): the read statuses and the figures of the disk only where the runner reported them - a device
+    # has no guest figures and a VM no volume figures, so their nulls would only widen the answer (2,200 work VMs in
+    # one overview); an absent figure beside a status other than `ok` is the gap with its reason, and a sample of an
+    # older runner has neither
+    if disk:
+        for name, at in _DISK_AT:
+            if (value := values[at]) is not None:
+                found[name] = value
     found["stale_at"] = stale_at(ts)
     return found
 
@@ -325,19 +395,20 @@ def cpu_state(sample: Mapping[str, Any] | None, now: datetime, kind: str = "vm")
 
 
 def latest_samples(connection: Connection, kind: str, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
-    """The newest raw sample of every entity of `kind` among `ids` that has one, with its network rates."""
+    """The newest raw sample of every entity of `kind` among `ids` that has one, with its network rates, without the
+    disk reads (`FLEET_COLUMNS`: the overview lists thousands of entities, #1865)."""
     wanted = sorted(set(ids))
     if not wanted:
         return {}
-    width = len(LATEST_COLUMNS)
+    width = len(FLEET_COLUMNS)
     rows = connection.execute(
-        f"SELECT e.id, s.ts, {latest_select('s')}, prev.ts, prev.net_rx_bytes,"
+        f"SELECT e.id, s.ts, {latest_select('s', FLEET_COLUMNS)}, prev.ts, prev.net_rx_bytes,"
         " prev.net_tx_bytes FROM unnest(%s::text[]) AS e(id) CROSS JOIN LATERAL (SELECT * FROM hub.metric_sample m"
         " WHERE m.entity_kind = %s AND m.entity_id = e.id ORDER BY m.ts DESC LIMIT 1) s"
         + PREVIOUS.format(kind="s.entity_kind", id="s.entity_id", ts="s.ts"),
         (wanted, kind),
     ).fetchall()
-    return {str(row[0]): sample_json(row[1], row[2 : 2 + width], row[2 + width :]) for row in rows}
+    return {str(row[0]): sample_json(row[1], row[2 : 2 + width], row[2 + width :], disk=False) for row in rows}
 
 
 def memory_alarmed(items: Iterable[Mapping[str, Any]]) -> int:
@@ -399,6 +470,66 @@ kept while the newest sample of a work VM of it, from `hub.metric_latest` (index
 running - the work VM still runs. Read before V57 over every raw sample of the grace, which also kept an ended session
 up to 15 minutes after its work VM had stopped."""
 
+_LISTED_VM = (
+    "EXISTS (SELECT 1 FROM hub.vm v WHERE v.id = {vm} AND v.wg_id = ANY(%(wgs)s::uuid[]) AND v.state <> 'deleted')"
+)
+"""SQL: the VM `{vm}` is one the member sees (a listed VM: of a readable workgroup and not deleted)."""
+_SESSION_COLUMNS = "s.id, s.task_id, s.wg_id, s.state, s.vm_id, s.active_at"
+_LISTED_COLUMNS = "{t}.id, {t}.task_id, {t}.wg_id, {t}.state, {t}.vm_id, {t}.active_at"
+"""The columns of a listed session in the derived tables of `_SESSIONS_SQL` (`{t}` the alias), named instead of `*`
+(`tests/platform/migrations/test_positions.py`: no code depends on the position of a column)."""
+_SESSIONS_SQL = (
+    # the ended sessions `_VISIBLE_SESSION` keeps: ended within the grace (index `session_wg_ended`) or kept by a
+    # running work VM (`hub.metric_latest`, index `metric_latest_recent`); few, whatever the history of the org
+    f"WITH ended AS (SELECT {_SESSION_COLUMNS} FROM hub.session s WHERE s.org_id = %(org)s"
+    " AND s.wg_id = ANY(%(wgs)s::uuid[]) AND s.ended_at > %(grace)s"
+    f" UNION SELECT {_SESSION_COLUMNS} FROM hub.session s WHERE s.id IN (SELECT session_id FROM hub.metric_latest"
+    " WHERE entity_kind = 'workvm' AND ts > %(grace)s AND state IN ('starting', 'running')) AND s.org_id = %(org)s"
+    " AND s.wg_id = ANY(%(wgs)s::uuid[]) AND s.ended_at IS NOT NULL),"
+    # the most recently active open sessions of each readable workgroup, at most the cap of each, in the order of the
+    # index `session_wg_active`
+    f" open AS (SELECT {_LISTED_COLUMNS.format(t='o')} FROM unnest(%(wgs)s::uuid[]) AS w(id) CROSS JOIN LATERAL"
+    f" (SELECT {_SESSION_COLUMNS} FROM hub.session s WHERE s.wg_id = w.id AND s.ended_at IS NULL AND s.org_id = %(org)s"
+    " ORDER BY s.active_at DESC, s.id DESC LIMIT %(limit)s) o),"
+    # the open sessions per VM of the readable workgroups: the folded totals and the deltas not folded yet
+    " counted AS (SELECT c.vm_id, c.sessions FROM hub.session_open_count c WHERE c.wg_id = ANY(%(wgs)s::uuid[])"
+    " UNION ALL SELECT d.vm_id, d.sessions FROM hub.session_open_delta d WHERE d.wg_id = ANY(%(wgs)s::uuid[]))"
+    # every open session counted by `counted`, every kept ended one by `ended`; the IDs as text from the database
+    # (thousands of `UUID` objects less to turn into text, as the work VMs' read)
+    " SELECT x.id::text, x.task_id::text, x.wg_id::text, x.state, x.vm_id,"
+    " (SELECT COALESCE(sum(c.sessions), 0) FROM counted c) + (SELECT count(*) FROM ended),"
+    f" (SELECT COALESCE(sum(c.sessions), 0) FROM counted c WHERE NOT {_LISTED_VM.format(vm='c.vm_id')})"
+    f" + (SELECT count(*) FROM ended e WHERE NOT {_LISTED_VM.format(vm='e.vm_id')})"
+    f" FROM (SELECT {_LISTED_COLUMNS.format(t='p')} FROM open p UNION ALL SELECT {_LISTED_COLUMNS.format(t='q')}"
+    " FROM ended q) x ORDER BY x.active_at DESC, x.id DESC LIMIT %(limit)s"
+)
+"""The visible sessions of `_VISIBLE_SESSION`, the most recently active first (`hub.session.active_at`: the newest
+transition's `received_at`, else `created_at`), at most `limit`, each row with the number of every visible session and
+of those without a listed VM (V57, #2093, migration `20261222182519_session_active_order`).
+
+An open session (`ended_at` IS NULL) is visible in a readable workgroup; the list reads at most `limit` of them per
+workgroup through the partial index `session_wg_active` and adds the few ended ones the grace or a running work VM
+keeps. The counts take the open sessions per workgroup and VM from the folded totals `hub.session_open_count` and the
+delta rows the triggers insert in the writer's transaction and the job `monitoring.session_counts` folds every
+`SESSION_COUNTS_SECONDS` (`hub.session_open_delta`, few): no statement reads every visible session (before #2093 the
+order probed the newest transition of each and `count(*) OVER ()` kept every row before the cap: 18 to 25 ms at 20,001
+sessions on a work VM with 1 core, up to 83 ms on a slower one, V57), and no writer updates a shared row. A session
+without a VM is counted under `''`, which no listed VM matches."""
+
+SESSION_COUNTS_SECONDS = 10.0
+"""The interval of the job `monitoring.session_counts` (`fold_session_counts`)."""
+
+
+def fold_session_counts(connection: Connection) -> int:
+    """One fold of the open sessions' delta rows into their totals (`hub.session_open_fold()`, migration
+    `20261222182519_session_active_order`) in its own transaction; the number of folded rows, -1 when another fold
+    held the lock."""
+    with connection.transaction():
+        row = connection.execute("SELECT hub.session_open_fold()").fetchone()
+    # a function call always answers one row
+    assert row is not None
+    return int(row[0])
+
 
 def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, online_seconds: int) -> OrgView:
     """The devices, VMs and sessions of the org the member sees."""
@@ -415,14 +546,7 @@ def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
     # VM, which a runner keeps reporting with its sizes for the platform overview, keeps nothing
     # a session without a listed VM: none, or one that is deleted or of a workgroup the member does not read
     params = {"org": org, "wgs": wgs, "grace": now - SESSION_GRACE, "fresh": now - timedelta(seconds=STALE_SECONDS)}
-    sessions = connection.execute(
-        "SELECT s.id, s.task_id, s.wg_id, s.state, s.vm_id, count(*) OVER (), count(*) FILTER (WHERE NOT EXISTS"
-        " (SELECT 1 FROM hub.vm v WHERE v.id = s.vm_id AND v.wg_id = ANY(%(wgs)s::uuid[]) AND v.state <> 'deleted'))"
-        f" OVER () FROM hub.session s WHERE {_VISIBLE_SESSION}"
-        " ORDER BY COALESCE((SELECT t.received_at FROM hub.session_transition t WHERE t.session_id = s.id"
-        " ORDER BY t.seq DESC LIMIT 1), s.created_at) DESC, s.id DESC LIMIT %(limit)s",
-        {**params, "limit": SESSIONS_MAX},
-    ).fetchall()
+    sessions = connection.execute(_SESSIONS_SQL, {**params, "limit": SESSIONS_MAX}).fetchall()
     # the newest sample of each work VM from `hub.metric_latest` (index `metric_latest_recent`, kept by the outbox
     # handler in the transaction of the samples, rule E-87) instead of every raw sample of the grace (V57); the IDs as
     # text from the database (thousands of `UUID` objects less to turn into text)
@@ -484,9 +608,10 @@ def usage_rows(connection: Connection, sessions: Iterable[str]) -> dict[str, dic
 def overview(connection: Connection, org: UUID, user: UUID, now: datetime, online_seconds: int) -> dict[str, Any]:
     """`GET /v1/monitoring/overview` (module docstring)."""
     with connection.transaction():
-        # no JIT: the estimate of the visible sessions' order (a keyed probe of `session_transition` per session) passes
-        # the JIT threshold, and compiling took 10 of its 14 ms at 21,000 sessions of a workgroup
-        # (`agent_hub.monitoring.capacity._no_jit`, `tests/platform/hub/monitoring/test_overview_workvm_timing.py`)
+        # no JIT: the estimate of the visible sessions' order (until #2093 a keyed probe of `session_transition` per
+        # session) passed the JIT threshold, and compiling took 10 of its 14 ms at 21,000 sessions of a workgroup; no
+        # statement of the overview gains from it (`agent_hub.monitoring.capacity._no_jit`,
+        # `tests/platform/hub/monitoring/test_overview_workvm_timing.py`)
         connection.execute("SET LOCAL jit = off")
         view = org_view(connection, org, user, now, online_seconds)
         device_latest = latest_samples(connection, "device", (item["device_id"] for item in view.devices))
@@ -802,6 +927,8 @@ def aggregate(metric: str, rollup: bool) -> str:
     """The SQL value of `metric` over a bucket of raw samples or rollups (module docstring, "Series"): a gauge's
     average (the rollups weighted by their sample count), else the newest value. `cpu_ratio` of raw samples is the
     cores the rollup takes for it (`rollup.cores`), so a series reads the same figure from either table."""
+    if metric in (*DISK_PEAK_SERIES, *DISK_LOW_SERIES, DISK_COVERAGE):
+        return disk_aggregate(metric, rollup)
     if metric in GAUGES:
         if rollup:
             return (
@@ -810,6 +937,25 @@ def aggregate(metric: str, rollup: bool) -> str:
         return f"avg({cores('') if metric == 'cpu_ratio' else metric})::float8"
     value = "reachable::int" if metric == "reachable" else metric
     return f"(array_agg({value} ORDER BY ts DESC) FILTER (WHERE {value} IS NOT NULL))[1]"
+
+
+def disk_aggregate(metric: str, rollup: bool) -> str:
+    """The SQL value of a disk series (DISK-SERIES): the peak of the used bytes, the lowest of the room left, and the
+    coverage - probed samples against the samples of a measured entity, from the rollups' counts or the raw samples.
+    The raw coverage counts only the samples the rollup takes in (`rollup.ran`: no sample of a work VM that did not
+    run), so a bucket reads the same coverage from either table."""
+    if metric in DISK_PEAK_SERIES:
+        return f"max({metric}_max)" if rollup else f"max({metric})"
+    if metric in DISK_LOW_SERIES:
+        return f"min({metric}_min)" if rollup else f"min({metric})"
+    if rollup:
+        return "sum(disk_probed)::float8 / NULLIF(sum(disk_probed) + sum(disk_missing), 0)"
+    counted = ran("")
+    probed, measured = disk_probed(""), disk_measured("")
+    return (
+        f"(count(*) FILTER (WHERE {counted} AND {probed}))::float8"
+        f" / NULLIF(count(*) FILTER (WHERE {counted} AND {measured}), 0)"
+    )
 
 
 def is_rollup(query: SeriesQuery, now: datetime) -> bool:

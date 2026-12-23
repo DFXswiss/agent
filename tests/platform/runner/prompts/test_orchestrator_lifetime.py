@@ -112,7 +112,6 @@ def test_the_idle_suspend_never_pauses_the_marked_session_before_its_pairing(rig
         # one read of the hub's marks per pass, never one scan per session (`lifetime.marked_ids`)
         with (
             mock.patch.object(lifetime, "marked_ids", wraps=lifetime.marked_ids) as reads,
-            mock.patch.object(lifetime, "marked", side_effect=AssertionError("a scan per session")),
             mock.patch.object(lifetime, "entry", side_effect=AssertionError("a scan per session")),
         ):
             await pk.deliverer.suspend_idle()

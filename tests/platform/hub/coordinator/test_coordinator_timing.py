@@ -50,13 +50,16 @@ def _jobs(ops: Ops) -> None:
         task, session = _on(ops)
         ops.desk.execute(
             "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head,"
-            " head_sha, created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s,"
-            " %s, %s, %s, 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft',"
-            " true, false, false, now(), 'reconcile')",
+            " head_sha, mergeable, mergeable_head_sha, mergeable_current, created_at, updated_at, class, counted,"
+            " merge_ready, release, read_at, written_by, changed_files, changed_files_head) VALUES (%s, %s, %s, %s,"
+            " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, 'clean', %s, true, now(), now(),"
+            " 'draft', true, false, false, now(), 'reconcile', 1, %s)",
             str(uuid7()),
             ops.desk.org,
             repo,
             number,
+            f"{number:040x}",
+            f"{number:040x}",
             f"{number:040x}",
         )
         ops.desk.execute(
@@ -239,9 +242,11 @@ def test_a_task_with_several_open_pull_requests_stays_below_100_ms(
     repo = _tied(ops, task)  # the link of the task's pull request 41
     owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+        " mergeable, mergeable_head_sha, mergeable_current, created_at, updated_at, class, counted, merge_ready,"
+        " release, read_at, written_by, changed_files, changed_files_head)"
         " SELECT gen_random_uuid(), %s, %s, n, 'Invented change', 'dev-one', true, 'open', 'develop', 'feature',"
-        " lpad(to_hex(n), 40, '0'), now(), now(), 'draft', true, false, false, now(), 'reconcile'"
+        " lpad(to_hex(n), 40, '0'), 'clean', lpad(to_hex(n), 40, '0'), true, now(), now(), 'draft', true, false,"
+        " false, now(), 'reconcile', 1, lpad(to_hex(n), 40, '0')"
         " FROM generate_series(41, %s) n ON CONFLICT DO NOTHING",
         (ops.desk.org, repo, 40 + OPEN),
     )

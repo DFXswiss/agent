@@ -1,18 +1,17 @@
-"""U-RUN-github (ADR-681 section 3: every `github.*` path acts for a company account's GitHub App): the branch keeper's
-merge commit of an App (no author, committer or signature: GitHub signs), a retried `github.rebase` of an App that
-takes the commits an earlier attempt wrote, `github.list_repositories` over every installation of the App, and the
-installation tokens' locks per token key (a mint for one repository never waits for another).
+"""U-RUN-github (ADR-681 section 3: every `github.*` path acts for a company account's GitHub App): a retried
+`github.rebase` of an App that takes the commits an earlier attempt wrote, `github.list_repositories` over every
+installation of the App, and the installation tokens' locks per token key (a mint for one repository never waits for
+another).
 
-Stand-ins answer GitHub where a whole round would only repeat `test_keeper.py` and `test_rebase.py`; the listing runs
-through the pipeline against the GitHub double. The App's key pair is generated per test session (test-only)."""
+Stand-ins answer GitHub where a whole round would only repeat `test_rebase.py`; the listing runs through the pipeline
+against the GitHub double. The App's key pair is generated per test session (test-only)."""
 
 from __future__ import annotations
 
 import asyncio
 import copy
 import json
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -20,7 +19,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import app, gitobj, keeper, merge_base, ops, people, rebase
+from agent_runner.github import app, ops, rebase, stand_in
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.subagents import guest_features
 
@@ -28,10 +27,9 @@ from ..credentials.identity_kit import ORG_A, identity_body, operation_of
 from ..credentials.kit import ALICE
 from .conftest import OTHER_TOKEN, PUBLIC, REPO
 from .run10_kit import R10, run10
-from .test_app_pipeline import BOT, BOT_ID, HIDDEN, Kit, app_body, app_world
+from .test_app_pipeline import BOT, HIDDEN, Kit, app_body, app_world
 
 A, B, C, D, E = "a" * 40, "b" * 40, "c" * 40, "d" * 40, "e" * 40
-PULL = keeper.Pull("feature", A, "main", B, C)
 
 
 def mock_client(answer: Callable[[httpx.Request], Any]) -> GitHubClient:
@@ -44,87 +42,6 @@ def mock_client(answer: Callable[[httpx.Request], Any]) -> GitHubClient:
         gate=RateGate(),
         transport=httpx.MockTransport(answer),
     )
-
-
-# --- (1) the branch keeper ---------------------------------------------------------------------------------
-
-
-def computed(tmp_path: Path) -> keeper.Computed:
-    store = merge_base.Store(tmp_path / "blobs")
-    head = {"README.md": ("100644", gitobj.blob_sha(b"old\n"))}
-    return keeper.Computed(head, dict(head), {}, {}, store, dict(head))  # only a deletion: no blob to upload
-
-
-def test_the_keepers_merge_commit_of_an_app_leaves_author_committer_and_signature_to_github(tmp_path: Path) -> None:
-    found = computed(tmp_path)
-    expected = gitobj.build_tree(found.result, gitobj.object_format(PULL.head_sha))
-    sent: list[tuple[str, str, Any]] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content) if request.content else None
-        sent.append((request.method, request.url.path, body))
-        if request.method == "GET":
-            return httpx.Response(200, json={"tree": {"sha": D}})
-        if request.url.path.endswith("/git/trees"):
-            return httpx.Response(201, json={"sha": expected})
-        return httpx.Response(201, json={"sha": E})
-
-    person = ({"name": "octo-user", "email": "101+octo-user@users.noreply.github.com"},)
-
-    async def main() -> str:
-        async with mock_client(answer) as client:
-            signer = keeper.Signer(BOT, f"{BOT_ID}+{BOT}@users.noreply.github.com", None, person)
-            return await keeper.merge_commit(client, REPO, PULL, found, signer, migrations="Renamed 0007.", number=7)
-
-    assert asyncio.run(main()) == E
-    [created] = [body for method, path, body in sent if path.endswith("/git/commits") and method == "POST"]
-    assert created == {
-        "message": keeper.MESSAGE.format(base="main", number=7)
-        + "\n\nRenamed 0007.\n\nCo-authored-by: octo-user <101+octo-user@users.noreply.github.com>\n",
-        "tree": expected,
-        "parents": [A, B],  # the branch head, then the base tip it merges in
-    }
-
-
-def test_the_keepers_signer_of_an_app_is_its_bot_without_a_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    bodies: list[dict[str, Any]] = []
-
-    @asynccontextmanager
-    async def opened(*_args: Any) -> AsyncIterator[dict[str, Any]]:
-        yield bodies.pop(0)
-
-    accounts: list[tuple[int, str] | None] = []
-
-    async def account(_context: Any, user: str) -> tuple[int, str] | None:
-        assert user == ALICE  # the task owner the round acts for (the stand-in's owner, ADR-636)
-        return accounts.pop(0)
-
-    monkeypatch.setattr(ops, "identity_body", opened)
-    monkeypatch.setattr(people, "account", account)
-    env: Any = SimpleNamespace(context=None)
-    stand = keeper.Stand(ALICE, "wg-1")
-    bot = (BOT, f"{BOT_ID}+{BOT}@users.noreply.github.com")
-    person = {"name": "octo-user", "email": "101+octo-user@users.noreply.github.com"}
-    for named, trailers in (((101, "octo-user"), (person,)), (None, ()), ((BOT_ID, BOT), ())):
-        bodies.append(app_body())
-        accounts.append(named)  # the owner's own primary identity; none; the committing account itself: no trailer
-        found = asyncio.run(keeper.signer_of(env, stand, {"identity_kind": "org"}))
-        assert found == keeper.Signer(*bot, None, trailers)
-    bodies.append(app_body())  # a person's record in the App form is no App and holds no key
-    assert asyncio.run(keeper.signer_of(env, stand, {"identity_kind": "user"})) is None
-    bodies.append({**app_body(), "login": None})  # no login to commit as
-    assert asyncio.run(keeper.signer_of(env, stand, {"identity_kind": "org"})) is None
-    assert stand.params == {}
-    on = stand.on(REPO)
-    assert (on.owner_id, on.wg_id, on.type, on.id, on.params) == (
-        ALICE,
-        "wg-1",
-        keeper.MERGE_TYPE,
-        stand.id,
-        {"repo": REPO},
-    )
-    assert app.scope_of(on) == app.Scope(keeper.MERGE_TYPE, REPO)  # the merge's permissions on the candidate
-    assert app.wanted(app.scope_of(on).type) == {"metadata": "read", "contents": "write", "pull_requests": "read"}
 
 
 # --- (2) a retried rebase -----------------------------------------------------------------------------------
@@ -318,7 +235,7 @@ def test_a_mint_never_waits_for_another_repository_and_one_key_mints_once() -> N
 
 
 def test_the_moved_target_check_of_an_app_mints_a_token_without_contents_write() -> None:
-    """The moved-target check opens its client of a repository for the keeper's stand-in scoped to a reading type
+    """The moved-target check opens its client of a repository for the task's stand-in scoped to a reading type
     (`ops.on_repo(operation, repo, ops.READ_PULLS)`, `moved_target._github`): the App's installation grants `contents:
     write`, yet the token minted for the check holds only `pull_requests: read` of that one repository."""
     found = app.app_of(app_body(installations=[{"id": 41, "account": "octo-org"}]))
@@ -332,11 +249,11 @@ def test_the_moved_target_check_of_an_app_mints_a_token_without_contents_write()
         bodies.append(json.loads(request.content))
         return httpx.Response(201, json={"token": "ghs_read", "expires_at": "2027-01-15T09:00:00Z"})
 
-    stand_in = SimpleNamespace(type=keeper.STAND_IN_TYPE, params={})
+    standing = SimpleNamespace(type=stand_in.STAND_IN_TYPE, params={})
 
     async def main() -> None:
         async with mock_client(answer) as client:
-            scope = app.scope_of(ops.on_repo(stand_in, REPO, ops.READ_PULLS))
+            scope = app.scope_of(ops.on_repo(standing, REPO, ops.READ_PULLS))
             await app.AppTokens().grant(client, found, scope, 1_800_000_000.0)
 
     asyncio.run(main())

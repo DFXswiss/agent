@@ -231,7 +231,8 @@ export interface PreparedTask {
     readonly github_identity?: string;
     /** Scope and period of an analysis task (ADR-097 section 1); absent for every other task. */
     readonly analysis?: TaskAnalysis;
-    /** The working modes the person chose (ADR-098 section 3); absent when none was chosen (never on by default). */
+    /** The working modes the person chose (ADR-098 section 3), the preselected `coordinator` too while it stays ticked
+     *  (ADR-1417); absent when none was chosen. */
     readonly modes?: readonly string[];
     /** The user's hosted orchestrator (ADR-320, `core/agents/hosted.ts`); absent for every other task. */
     readonly orchestrator?: boolean;

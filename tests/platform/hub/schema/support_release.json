@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["org_id", "uuid"],
+    ["access", "text"],
+    ["granted_seq", "integer"],
+    ["granted_at", "timestamp with time zone"]
+  ],
+  "closed": [
+    ["access", ["read", "write"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}
