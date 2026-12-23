@@ -1343,6 +1343,136 @@ def test_a_delivery_that_clears_a_cause_sends_the_frame(ops: Ops, core_org: Core
     assert named(ops) == [(544, "device", None, "failed"), (614, "device", "open", None)]
 
 
+def concurrently(
+    ops: Ops,
+    monkeypatch: pytest.MonkeyPatch,
+    first: Callable[[psycopg.Connection[Any]], Any],
+    second: Callable[..., Any],
+) -> tuple[Any, list[BaseException]]:
+    """Run `first` on a plain connection; once it holds its first naming row (`linked._named`), start `second` on
+    another plain connection and let it reach its locks before `first` goes on. Plain connections: their waits for
+    each other are the test's own scene, not hub statements the statement budget measures. `first`'s result and every
+    failure of both (a deadlock aborts one of them)."""
+    with ops.hub.pool.connection() as connection:
+        dsn = connection.info.dsn
+    failures: list[BaseException] = []
+    original, calls = linked._named, []
+
+    def run_second() -> None:
+        try:
+            with psycopg.connect(dsn) as other, other.transaction():
+                other.execute("SET LOCAL lock_timeout = '5s'")
+                second(other)
+        except BaseException as caught:
+            failures.append(caught)
+
+    thread = threading.Thread(target=run_second)
+
+    def holding(connection: Any, link: Any, *, lock: bool = False) -> Any:
+        found = original(connection, link, lock=lock)
+        calls.append(link)
+        if len(calls) == 1:  # the first item holds its row (or is the first new one): the second starts now
+            thread.start()
+            time.sleep(1.5)
+        return found
+
+    monkeypatch.setattr(linked, "_named", holding)
+    result = None
+    try:
+        with psycopg.connect(dsn) as connection, connection.transaction():
+            connection.execute("SET LOCAL lock_timeout = '5s'")
+            result = first(connection)
+    except BaseException as caught:
+        failures.append(caught)
+    thread.join(10)
+    monkeypatch.setattr(linked, "_named", original)
+    return result, failures
+
+
+def reversed_request(ops: Ops) -> list[linked.Naming]:
+    """A member's request naming the scene's two links as stored, in reverse key order."""
+    rows = ops.desk.rows('SELECT tag, repo, number FROM hub.pr_link_pull ORDER BY tag COLLATE "C" DESC')
+    return [linked.Naming(1, tag, repo, number) for tag, repo, number in rows]
+
+
+@pytest.mark.parametrize("step", ["store_reads", "claim"])
+def test_a_members_request_and_the_job_take_the_naming_rows_in_key_order(
+    ops: Ops, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """Review 2 of 94248fbe: a member's request takes its items in key order whatever their order, and the job's
+    `store_reads` and `claim`, which write several naming rows in several statements (per code of a failure, per
+    repository), lock all of them in key order first. A request in reverse key order against either of them: the
+    later one waits for the earlier one and both commit - before, each held one row and waited for the other's (a
+    deadlock that aborted one of them)."""
+    close(ops, scene(ops, core_org, unnamed=(544, 614)))
+    path = f"/v1/workgroups/{ops.scene.wg}/pr-links/pulls"
+    names = [
+        {"epoch": 1, "tag": TAG, "repo": REPO, "number": 544},
+        {"epoch": 1, "tag": OTHER, "repo": REPO, "number": 614},
+    ]
+    assert error(ops.scene.writer.browser.post(path, json={"items": names}))[1]["named"] == 2
+    (low, _), (high, _) = sorted([(TAG, 544), (OTHER, 614)])
+    mark = uuid4()
+    if step == "claim":  # the job claims repository by repository: the higher key's repository first
+        ops.desk.execute("UPDATE hub.pr_link_pull SET repo = 'a-org/first' WHERE tag = %s", high)
+        ops.desk.execute("UPDATE hub.pr_link_pull SET repo = 'z-org/last' WHERE tag = %s", low)
+    else:  # the job's claim before its read
+        with transaction(ops.hub.pool) as connection:
+            assert linked.claim(connection, ops.scene.org, at(ops), mark=mark)
+    numbers = dict(ops.desk.rows("SELECT tag, number FROM hub.pr_link_pull"))
+    request = reversed_request(ops)
+
+    def job(connection: psycopg.Connection[Any]) -> None:
+        if step == "claim":
+            assert len(linked.claim(connection, ops.scene.org, at(ops), mark=uuid4())) == 2
+        else:  # the higher key's failure is written first (`not_found` before `failed`)
+            reads = [linked.Read(numbers[high], error="not_found"), linked.Read(numbers[low], error="failed")]
+            linked.store_reads(connection, ops.scene.org, NAME, reads, at(ops), mark=mark)
+
+    def member(connection: psycopg.Connection[Any]) -> dict[str, int]:
+        return linked.named_by_member(connection, UUID(ops.scene.writer.id), UUID(ops.scene.wg), request, now=at(ops))
+
+    counts, failures = concurrently(ops, monkeypatch, member, job)
+    assert failures == []
+    assert counts == {"named": 0, "unchanged": 2, "kept": 0, "no_link": 0}
+    kept = dict(
+        ops.desk.rows("SELECT tag, COALESCE(read_error, '') || ':' || (tried_at IS NOT NULL) FROM hub.pr_link_pull")
+    )
+    if step == "claim":
+        assert kept == {low: ":true", high: ":true"}
+    else:
+        assert kept == {low: "failed:true", high: "not_found:true"}
+
+
+@pytest.mark.parametrize("existing", [True, False])
+def test_two_members_requests_over_the_same_links_in_opposite_order(
+    ops: Ops, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch, existing: bool
+) -> None:
+    """Two members' requests over the same two links in opposite order, once with existing naming rows (each locks
+    them) and once with new ones (each inserts them): both commit - the audit lock orders the two requests, and each
+    takes its items in key order."""
+    close(ops, scene(ops, core_org, unnamed=(544, 614)))
+    forward = [linked.Naming(1, TAG, REPO, 544), linked.Naming(1, OTHER, REPO, 614)]
+    if existing:
+        with transaction(ops.hub.pool) as connection:
+            linked.named_by_member(connection, UUID(ops.scene.writer.id), UUID(ops.scene.wg), forward, now=at(ops))
+    user, wg = UUID(ops.scene.writer.id), UUID(ops.scene.wg)
+    answers: list[dict[str, int]] = []
+
+    def one(connection: psycopg.Connection[Any]) -> dict[str, int]:
+        return linked.named_by_member(connection, user, wg, forward, now=at(ops))
+
+    def other(connection: psycopg.Connection[Any]) -> None:
+        answers.append(linked.named_by_member(connection, user, wg, list(reversed(forward)), now=at(ops)))
+
+    counts, failures = concurrently(ops, monkeypatch, one, other)
+    assert failures == []
+    named_now = 0 if existing else 2
+    assert counts == {"named": named_now, "unchanged": 2 - named_now, "kept": 0, "no_link": 0}
+    assert answers == [{"named": 0, "unchanged": 2, "kept": 0, "no_link": 0}]
+    assert named(ops) == [(544, "member", None, None), (614, "member", None, None)]
+
+
 def test_an_older_installation_list_never_replaces_a_newer_one(ops: Ops, core_org: CoreOrg) -> None:
     """`keep_installed`: another process that keeps an older answer (or an older failed ask) later never stores it over
     the newer one."""

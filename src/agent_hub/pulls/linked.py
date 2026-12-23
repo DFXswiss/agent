@@ -53,12 +53,13 @@ decides whether the pull request ended.
   answers. A `pull_request` delivery (`agent_hub.pulls.handoff`, ADR-2032) writes the state at once (`from_delivery`).
 - Every named pull request the hub cannot read has a visible cause (`read_error`), never an end: a code GitHub gave
   (`not_found`, `forbidden`, `failed` for an answer of another form), `rate_limited` while the budget holds it (with
-  the time it reads again), and without a request to GitHub (`unreadable`, at most `UNREAD_MAX` rows a pass, the rest
-  due in the next one) `not_installed` for a repository the installation does not reach, for every other
-  organization's row and for the job's own while it has no App, and `failed` before GitHub has named the
-  installation's repositories once. While a code is recorded a stored `merged` or `closed` does not count (`_STATE`;
-  a stored `open` still does, it only opens a settled link again); an accepted answer clears it. The open list shows
-  it with the link as a core link's reader cause (`agent_hub.contexts.watch.untold`, reason `reader` with `read`).
+  the time it reads again), and without a request to GitHub (`unreadable`, at most `UNREAD_MAX` rows a pass for every
+  other organization's rows and at most `UNREAD_MAX` more for the job's own, the rest due in the next pass)
+  `not_installed` for a repository the installation does not reach, for every other organization's row and for the
+  job's own while it has no App, and `failed` before GitHub has named the installation's repositories once. While a
+  code is recorded a stored `merged` or `closed` does not count (`_STATE`; a stored `open` still does, it only opens a
+  settled link again); an accepted answer clears it. The open list shows it with the link as a core link's reader
+  cause (`agent_hub.contexts.watch.untold`, reason `reader` with `read`).
 
 The writers of `hub.pr_link_pull` and `hub.installation_reach` (state: `state`, `github_at`, `read_at`; cause:
 `read_error`, `read_reset_at`; mark: `claim_id`; a frame is a `pr_watch` frame sent after the commit, "cause" one of a
@@ -66,15 +67,21 @@ link whose cause appeared, changed or went away, `cause_frames`; the locks are l
 
 | Writer | Writes | Clears | Needs | Frame |
 | --- | --- | --- | --- | --- |
+| migration backfill | a core tag's name, once | - | no name yet | none |
 | `name`, device | a new tag's name | - | no name yet | none |
-| `name`, member's other number | the name | state, cause, mark; watch to `checking` | a member's name | link |
+| `name`, member's first name | a new tag's name | - | no name yet | none |
+| `name`, member's other number | the name | state, cause, mark, `tried_at`; watch | a member's name | link |
 | `claim` | `tried_at`, mark | an earlier mark | due, `LOCK_KEY` | none |
-| `store_reads`, answer | state | cause, mark | newer `updated_at`, or equal and its mark | cause |
-| `from_delivery` | state | cause, mark | newer `updated_at`, or equal and a change | cause |
+| `store_reads`, answer | state | cause, mark | none stored, newer, or equal and its mark | cause |
+| `from_delivery` | state | cause, mark | none stored, newer, or equal and a change | cause |
 | `store_reads` failure, `hold_reads` | cause, `tried_at` | - (mark stays) | its own claim's mark | cause |
-| `unreadable` | cause, `tried_at` | mark | due, `LOCK_KEY` | cause |
+| `unreadable` | `read_error`, `tried_at` | `read_reset_at`, mark | due, `LOCK_KEY` | cause |
+| `settle` | no naming row: the watch row | conflict, `reason` | a counting state | link |
 | `keep_installed`, answer | list, `read_at` | - | a newer answer time | none |
 | `keep_installed`, failure | `failed_at` | - | a newer failure time | none |
+
+"Newer" and "equal" compare GitHub's `updated_at` of the answer with the stored `github_at`; "watch" is the link's
+watch row set back to `checking` (`_REOPENED`).
 
 Every write of the job's reads and of a delivery covers only the rows of the organization it belongs to (a read the
 installation's, a delivery the organizations whose installation reaches its repository, `delivery_orgs`), so another
@@ -103,17 +110,23 @@ it needs, never one of them after a later one:
   overwritten, `ON CONFLICT DO NOTHING`). So it never waits for a row another transaction holds or inserts (a link a
   person changes, a name a member replaces or a watch row a report writes meanwhile is left to the next pass) and is
   part of no cycle; the pull request's state comes from the locked naming row, the watch's from the locked watch row;
-- a member's naming (`named_by_member`): the audit lock, then the naming row (on a rename then its watch row,
-  `_REOPENED`); no claim lock, no link row;
+- a member's naming (`named_by_member`): the audit lock, then its items in key order whatever the order of the
+  request - each existing naming row locked, each new one inserted, and on a rename then that link's watch row
+  (`_REOPENED`); no claim lock, no link row;
 - a device's involvement row (`agent_hub.contexts.involvement.register`): the audit lock, then for a core repository
-  the repository's claim lock (the trigger of its `hub.core_pull_task` insert), then the naming row; no link row;
+  the repository's claim lock (the trigger of its `hub.core_pull_task` insert), then the naming row (an insert that
+  skips an existing row without locking it, `ON CONFLICT DO NOTHING`); no link row. Several items of one report insert
+  in the report's order under the one audit lock, so neither two reports nor a report and a member's request ever
+  insert at the same time, and the job never waits for an uncommitted insert;
 - a delivery (`agent_hub.pulls.handoff.hand_off`): for a listed core repository its claim lock with the pull request's
   row first (`write_pull`), then the naming rows (`from_delivery`, by repository and number, one statement), never the
   other way round, so it never holds a naming row an involvement report waits for while it waits for the claim lock
   that report holds; it takes no audit lock;
-- the job's reads (`claim`, `unreadable`, `store_reads`, `hold_reads`): naming rows only, each statement locking them
-  in key order, without the audit lock; the transaction lock `LOCK_KEY` guards only `claim` and `unreadable`;
-- `keep_installed`: its `hub.installation_reach` row only;
+- the job's reads (`claim`, `unreadable`, `store_reads`, `hold_reads`): naming rows only, without the audit lock;
+  `unreadable` in one statement in key order, and `claim`, `store_reads` and `hold_reads`, which write in several
+  statements (per repository or per code of a failure), lock all their rows in key order first (`_ROWS`); the
+  transaction lock `LOCK_KEY` guards only `claim` and `unreadable`;
+- `keep_installed`: its `hub.installation_reach` row only, one statement;
 - a person's unlink, assignee change or link (`agent_hub.contexts.store`, as on develop): the link `FOR UPDATE`, then
   the audit lock; none of them locks a naming row.
 
@@ -158,8 +171,9 @@ PULLS_PER_QUERY = 50
 SETTLE_MAX = 200
 """The most links one pass settles."""
 UNREAD_MAX = REPOS_PER_PASS * PULLS_PER_QUERY
-"""The most naming rows one pass records a cause on without reading them, for the organization's own rows and again
-for every other organization's (`unreadable`); the rest is due in the next pass."""
+"""The most naming rows one call of `unreadable` records a cause on without reading them; a pass calls it once for every
+other organization's rows and at most once more for the job's own, so up to twice this many a pass; the rest is due
+in the next pass."""
 NAMES_MAX = 50
 """The most links one request of a member names (`POST /v1/workgroups/{wg}/pr-links/pulls`): each stored name is
 one audit row, so a request stays well within 100 ms (ADR-1191)."""
@@ -294,7 +308,10 @@ def named_by_member(
     online_seconds: int = 0,
 ) -> dict[str, int]:
     """`POST /v1/workgroups/{wg}/pr-links/pulls` (module docstring, "Naming"; `wg:write` checked by the route): the
-    counts `{named, unchanged, kept, no_link}` of the items. The audit lock first, then the naming rows. A rename sets
+    counts `{named, unchanged, kept, no_link}` of the items. The audit lock first, then the items one by one in key
+    order (`(epoch, tag)`, the tag's bytes as `COLLATE "C"` orders them), whatever the order of the request: each
+    existing naming row is locked and each new one inserted in the order every other statement that locks several
+    naming rows takes them, so the request never holds one row while it waits for another's. A rename sets
     the link's watch row `checking` again and clears the old pull request's cause: its `pr_watch` frame, with the
     link's `untold` as the list shows it (`watch.untold`, `online_seconds` its device presence), goes into `effects`,
     sent after the commit."""
@@ -305,7 +322,7 @@ def named_by_member(
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     counts = {"named": 0, "unchanged": 0, "kept": 0, "no_link": 0}
     renamed: list[tuple[UUID | str, int, str]] = []
-    for item in items:
+    for item in sorted(items, key=lambda item: (item.epoch, item.tag.encode())):
         task = connection.execute(
             "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s",
             (wg_id, item.epoch, item.tag),
@@ -481,10 +498,10 @@ _UNREACHED: LiteralString = (
     " RETURNING p.wg_id, p.epoch, p.tag,"
     " o.read_error IS DISTINCT FROM p.read_error OR o.read_reset_at IS NOT NULL"
 )
-"""Record `error` on at most `UNREAD_MAX` due naming rows (`_DUE_ROW`) the job cannot read at all, without a request
-to GitHub - the organization's own (`own`) or every other one's (`org` null: every row) - the longest untried first,
-locked in key order; the rest is due in the next pass. Their state stays and no longer counts (`_STATE`); a claim's
-mark goes, as the row is tried now. The rows written, and whether their cause appeared or changed."""
+"""Record `error` on at most `UNREAD_MAX` due naming rows a call (`_DUE_ROW`) the job cannot read at all, without a
+request to GitHub - the organization's own (`own`) or every other one's (`org` null: every row) - the longest untried
+first, locked in key order; the rest is due in the next pass. Their state stays and no longer counts (`_STATE`); a
+claim's mark goes, as the row is tried now. The rows written, and whether their cause appeared or changed."""
 _TRIED = (
     "WITH old AS MATERIALIZED (SELECT wg_id, epoch, tag, read_error, read_reset_at FROM hub.pr_link_pull"
     " WHERE repo = %(repo)s AND number = ANY(%(numbers)s) AND org_id = %(org)s AND claim_id = %(mark)s"
@@ -512,17 +529,34 @@ _CLAIMED = (
 )
 """Claim the numbers a pass reads, locked in key order: their `tried_at` moves and they carry the claim's mark
 (`claim_id`, replacing an earlier claim's); their state and read error stay as they were."""
+_ROWS: LiteralString = (
+    "SELECT 1 FROM hub.pr_link_pull WHERE org_id = %s"
+    " AND (repo, number) IN (SELECT * FROM unnest(%s::text[], %s::int[]))"
+    ' ORDER BY wg_id, epoch, tag COLLATE "C" FOR UPDATE'
+)
+"""Lock every naming row of the organization's pull requests `(repo, number)` in key order in one statement, before a
+transaction writes them in several statements (per repository or per code of a failure): so it takes them in the
+order every other writer of several naming rows does, never one repository's rows before another's lower key."""
+
+
+def _lock_rows(connection: Connection, org_id: str, work: Sequence[tuple[str, Sequence[int]]]) -> None:
+    """`_ROWS` for the pull requests of `work` (`(repo, numbers)`)."""
+    pairs = [(repo, number) for repo, numbers in work for number in numbers]
+    if pairs:
+        connection.execute(_ROWS, (org_id, [repo for repo, _ in pairs], [number for _, number in pairs]))
 
 
 def claim(connection: Connection, org_id: str, now: datetime, *, mark: UUID) -> list[tuple[str, list[int]]]:
     """The due pull requests of the organization (`due`), claimed for this pass in the caller's transaction: under the
     transaction lock `LOCK_KEY` (another process's claim at the same moment gets nothing) their `tried_at` moves, so no
     other pass reads them again before they are due, and they carry the claim's `mark`, which the read's result names
-    (`store_reads`, `hold_reads`); no connection is held while GitHub is read (module docstring)."""
+    (`store_reads`, `hold_reads`); no connection is held while GitHub is read (module docstring). Every row of the
+    claim is locked in key order first (`_ROWS`), then claimed repository by repository."""
     locked = connection.execute("SELECT pg_try_advisory_xact_lock(%s)", (LOCK_KEY,)).fetchone()
     if locked is None or not locked[0]:
         return []
     work = due(connection, org_id, now)
+    _lock_rows(connection, org_id, work)
     for repo, numbers in work:
         connection.execute(_CLAIMED, {"now": now, "mark": mark, "repo": repo, "numbers": numbers, "org": org_id})
     return work
@@ -551,7 +585,7 @@ def unreadable(
     own: bool,
     causes: list[Link] | None = None,
 ) -> None:
-    """Record `code` on the due rows the job cannot read (`_UNREACHED`, at most `UNREAD_MAX` a pass) in the caller's
+    """Record `code` on the due rows the job cannot read (`_UNREACHED`, at most `UNREAD_MAX` a call) in the caller's
     transaction, under the claim's transaction lock `LOCK_KEY` (another process's pass at the same moment records
     nothing): the organization `org_id`'s own (`own`), or every other organization's (`org_id` null: every row).
     `causes` collects the links whose cause appeared or changed."""
@@ -637,6 +671,7 @@ def store_reads(
     accepted one); the number of rows the answers wrote. `causes` collects the links whose shown cause of a failed read
     appeared, changed or went away."""
     answered = [read for read in reads if read.error is None]
+    _lock_rows(connection, org_id, [(repo, [read.number for read in reads])])  # its several statements in key order
     base = {"now": now, "mark": mark, "reset": None, "repo": repo, "org": org_id}
     for code in READ_ERRORS:
         failed = [read.number for read in reads if read.error == code]
@@ -868,6 +903,7 @@ def hold_reads(
     cause may have changed."""
     until = app.guard.paused_until(now.timestamp())
     reset = None if until is None else datetime.fromtimestamp(until, UTC)
+    _lock_rows(connection, org_id, work)  # its statements per repository, in key order
     for repo, numbers in work:
         params = {"now": now, "mark": mark, "error": HELD, "reset": reset}
         _tried(connection, {**params, "repo": repo, "numbers": numbers, "org": org_id}, causes)
@@ -880,8 +916,9 @@ def read_pass(
     `causes` collects the links whose shown cause of a failed read may have changed (their frames, `run_pass`).
 
     Every due row the job cannot read gets a visible cause without a request to GitHub (`unreadable`, at most
-    `UNREAD_MAX` a pass): every other organization's `not_installed` (the hub holds only the installation of its scope's
-    organization; without a scope that is every row); the scope's own `not_installed` while the job has no App, and
+    `UNREAD_MAX` rows for every other organization's and as many more for the own a pass): every other organization's
+    `not_installed` (the hub holds only the installation of its scope's organization; without a scope that is every
+    row); the scope's own `not_installed` while the job has no App, and
     `failed` before GitHub has named the installation's repositories once. A hold of the budget records `rate_limited`
     on what it claims. None of these ends a link (`_STATE`), and a later accepted answer clears each (`_STORE`)."""
     now, mark = context.clock(), uuid4()

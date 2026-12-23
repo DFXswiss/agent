@@ -52,9 +52,9 @@ No runner change: the runner names a pull request for every repository of the hu
 - Migration `20261222193000_pr_link_pull`: `hub.pr_link_pull` (key: workgroup, epoch, tag) with the organization,
   `repo` (`owner/name` in lower case), `number`, `source` (`device`, `member`), `named_by`, `named_at`, and the hub's own
   read: `state` (`open`, `merged`, `closed`), GitHub's `updated_at` of it (`github_at`), `read_at`, `read_error`
-  (`not_installed`, `not_found`, `forbidden`, `failed`, `rate_limited`), `tried_at` and `read_reset_at` (the time a held
-  budget reads again, only with `rate_limited`).
-  History trigger with the bump columns `read_at` and `tried_at`; writer grants SELECT, INSERT, UPDATE.
+  (`not_installed`, `not_found`, `forbidden`, `failed`, `rate_limited`), `tried_at`, `read_reset_at` (the time a held
+  budget reads again, only with `rate_limited`) and `claim_id` (the mark of the claim that reads the row).
+  History trigger with the bump columns `read_at`, `tried_at` and `claim_id`; writer grants SELECT, INSERT, UPDATE.
 - The same migration: `hub.installation_reach` (key: organization) with `repos` (the repositories the organization's
   installation reaches as GitHub last answered), `read_at` (that answer) and `failed_at` (the newest failed ask, which
   keeps the last answer); history trigger with the bump columns `read_at` and `failed_at`; writer grants SELECT, INSERT,
