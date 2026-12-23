@@ -11,10 +11,11 @@ key (`openssl genpkey`) in `STATE` (root, `0700`), signs in at the hub with the 
 (`POST /v1/guest/enroll`, a signature over the code and the key proves that it holds the key) and keeps the link, the
 hub's address and the period the hub named (`link.json`); the key never leaves the VM, and the code is kept nowhere.
 Then it starts the unit, and answers like `workvm-job list`, so the device's ask is answered as before whatever the
-link did: a failed sign-in is one line on stderr, never the answer of the ask. The whole sign-in has one deadline
-(`ENROLL_DEADLINE_S`): a sign-in the hub answers `429` with a `Retry-After` (the VM's link lock is held) is sent again
-after that wait while the deadline leaves time for it, and once the deadline passes the sign-in is given up for this
-ask. A VM that signed in once keeps its link: a second `link` signs in no more.
+link did: a failed sign-in is one line on stderr, never the answer of the ask. The whole sign-in runs in a child
+process, which is ended for certain at its one deadline (`ENROLL_DEADLINE_S`, `supervised`), and only this process
+writes the link the child handed back in time. A sign-in the hub answers `429` with a `Retry-After` (the VM's link
+lock is held) is sent again after that wait while the deadline leaves time for it; once the deadline passes the
+sign-in is given up for this ask. A VM that signed in once keeps its link: a second `link` signs in no more.
 
 `_report` reports every `report_s` seconds (the hub's figure); when the hub answers that the link ended (`401
 key_revoked`: the device deleted the VM, a newer link superseded it, or it is older than the hub allows) it stops and
@@ -32,9 +33,11 @@ this VM's own health (A25 point 2).
 """
 
 import base64
+import contextlib
 import json
 import os
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -61,10 +64,14 @@ CALL_SECONDS = 10
 HELPER_SECONDS = 20
 ENROLL_DEADLINE_S = 8.0
 """The one deadline of the whole sign-in of a `link` ask: the key's creation, the public key, the signature, every
-request to the hub (name lookup, connection, headers and body) and every wait for a `429`'s `Retry-After` together.
-An interval timer interrupts the sign-in when it passes (`within`), and each step is also bounded by the time left. The
-device asks with a bound of 20 s (`agent_runner.workvm.manager.HEALTH_TIMEOUT`), so the job helper's `list` keeps the
-rest."""
+request to the hub and every wait for a `429`'s `Retry-After` together. The sign-in runs in a child process of its own
+group, which the program waits for at most this long and then ends for certain (`supervised`), whatever the child is
+doing; each step is also bounded by the time left. The device asks with a bound of 20 s
+(`agent_runner.workvm.manager.HEALTH_TIMEOUT`), so the job helper's `list` keeps the rest."""
+END_GRACE_S = 1.0
+"""How long a sign-in that outlived its deadline has to end after `SIGTERM` before its group gets `SIGKILL`."""
+ANSWER_LIMIT = 65536
+"""The most the sign-in's child may hand back: its link, or the name and text of its failure."""
 UNIT_START_SECONDS = 2.0
 """The bound of starting the unit after a sign-in (`systemctl start --no-block` returns at once)."""
 
@@ -100,28 +107,104 @@ class Deadline:
 
 
 class Expired(Exception):
-    """The interval timer of `within` ran out: the step it interrupted is given up."""
+    """The sign-in did not end within its deadline: its child was ended, and nothing of it is kept."""
 
 
-def _expire(_signum: int, _frame: object) -> None:
-    raise Expired("deadline")
+class SignInFailed(Exception):
+    """The sign-in's child failed; the text names its failure (`<type> <message>`)."""
 
 
-def within(seconds: float, work: Callable[[], bytes | None]) -> bytes | None:
-    """`work()` interrupted after `seconds` of elapsed time (`signal.setitimer`, `ITIMER_REAL`): the handler raises
-    `Expired` wherever the program waits - a program it runs (which `subprocess.run` then kills), a name lookup, a
-    connection or a read of the hub's answer. The timer is disarmed and the former handler restored in any case; a
-    timer armed before keeps its time."""
-    previous = signal.signal(signal.SIGALRM, _expire)
-    started = time.monotonic()
-    held = signal.setitimer(signal.ITIMER_REAL, seconds)
+def supervised(seconds: float, work: Callable[[], bytes | None]) -> bytes | None:
+    """`work()` in a child process (`os.fork`) of its own process group, waited for at most `seconds` of elapsed time.
+    The child hands back what `work` returned, or its failure, as one JSON object over a pipe (at most `ANSWER_LIMIT`
+    bytes) and ends. A child that has not answered by then is ended for certain, whatever it is blocked in (a name
+    lookup, a connection, a read, a program it runs): its group gets `SIGTERM`, after `END_GRACE_S` `SIGKILL`, and the
+    child is reaped (`_end`). Raises `Expired` past the deadline and `SignInFailed` for the child's failure."""
+    reader, writer = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        _child(reader, writer, work)
+    os.close(writer)
+    with contextlib.suppress(OSError):  # the child does the same; whichever comes first
+        os.setpgid(pid, pid)
+    end, answer = time.monotonic() + seconds, b""
     try:
-        return work()
+        while len(answer) <= ANSWER_LIMIT:
+            left = end - time.monotonic()
+            if left <= 0 or not select.select([reader], [], [], left)[0]:
+                raise Expired("deadline")
+            chunk = os.read(reader, 65536)
+            if not chunk:
+                break
+            answer += chunk
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
-        if held[0] > 0:
-            signal.setitimer(signal.ITIMER_REAL, max(held[0] - (time.monotonic() - started), 0.001), held[1])
+        os.close(reader)
+        _end(pid)
+    return _taken(answer)
+
+
+def _child(reader: int, writer: int, work: Callable[[], bytes | None]) -> None:
+    """The sign-in's child: runs `work`, writes its answer to `writer` and leaves with `os._exit`, never returning."""
+    status = 1
+    try:
+        os.close(reader)
+        os.setpgid(0, 0)
+        try:
+            kept = work()
+            answer: dict = {"kept": None if kept is None else kept.decode("utf-8")}
+        except Exception as error:  # handed to the parent, which notes it
+            answer = {"error": f"{type(error).__name__} {error}"[:400]}
+        data = json.dumps(answer).encode("utf-8")
+        while data:
+            data = data[os.write(writer, data) :]
+        status = 0
+    finally:
+        os._exit(status)
+
+
+def _end(pid: int) -> None:
+    """The child `pid` reaped, its group ended for certain: a child that is not done within a moment gets `SIGTERM`,
+    after `END_GRACE_S` `SIGKILL`; a program the child started (its group) goes with it."""
+    for signum, grace in ((None, 0.2), (signal.SIGTERM, END_GRACE_S), (signal.SIGKILL, None)):
+        if signum is not None:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(pid, signum)
+        if grace is None:
+            os.waitpid(pid, 0)
+            return
+        until = time.monotonic() + grace
+        while time.monotonic() < until:
+            if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(pid, signal.SIGKILL)  # what the child started and left behind
+                return
+            select.select([], [], [], 0.02)
+
+
+def _taken(answer: bytes) -> bytes | None:
+    """The link the child handed back, checked before the parent keeps it; None for a VM that holds one already."""
+    try:
+        found = json.loads(answer)
+    except ValueError as error:
+        raise RuntimeError("sign_in_answer") from error
+    if not isinstance(found, dict):
+        raise RuntimeError("sign_in_answer")
+    if "error" in found:
+        raise SignInFailed(str(found["error"]))
+    kept = found.get("kept")
+    if kept is None:
+        return None
+    link = json.loads(kept) if isinstance(kept, str) else None
+    if (
+        not isinstance(link, dict)
+        or not isinstance(link.get("hub"), str)
+        or not HUB_RE.match(link["hub"])
+        or not isinstance(link.get("link"), str)
+        or not isinstance(link.get("report_s"), int)
+        or link["report_s"] < 1
+    ):
+        raise RuntimeError("sign_in_answer")
+    return kept.encode("utf-8")
 
 
 def public_key(seconds: float = CALL_SECONDS) -> bytes:
@@ -206,13 +289,14 @@ def enroll(granted: dict, deadline: Deadline) -> bytes | None:
 def cmd_link() -> None:
     try:
         granted = json.loads(sys.stdin.buffer.read(STDIN_LIMIT) or b"{}")
-        deadline = Deadline(ENROLL_DEADLINE_S)
-        kept = within(ENROLL_DEADLINE_S, lambda: enroll(granted if isinstance(granted, dict) else {}, deadline))
-        if kept is not None:
-            deadline.left()  # a sign-in that ended past the deadline keeps nothing
+        grant = granted if isinstance(granted, dict) else {}
+        kept = supervised(ENROLL_DEADLINE_S, lambda: enroll(grant, Deadline(ENROLL_DEADLINE_S)))
+        if kept is not None:  # only a sign-in that ended in time hands one back; only this process writes it
             write_private(LINK, kept)  # whole or not at all: a temporary name and one rename
         if os.path.exists(LINK):
             run(["systemctl", "start", "--no-block", UNIT], seconds=UNIT_START_SECONDS)
+    except SignInFailed as error:  # the child's failure, as it named it
+        note(f"link_failed error={error}")
     except Exception as error:  # the ask is answered as before, whatever the link did
         note(f"link_failed error={type(error).__name__} {error}")
     os.execv(HELPER, [HELPER, "list"])

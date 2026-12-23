@@ -1184,8 +1184,9 @@ machine-id at first boot (cloud-init new instance-id).
   Only a VM the hub's state could spare, or one that is to carry a code, waits for the link phase's word on it, at most until the phase ends; without a word in time it is asked with `list`.
   So the health of a VM never depends on the hub answering, and a pass stays within its 30 s.
   With a link, that one ask is `sudo -n /usr/local/sbin/workvm-guestlink link` with the single-use code on stdin instead of `list`: the VM creates its own Ed25519 key, signs in once (`POST /v1/guest/enroll`), starts the unit `workvm-guestlink.service` and answers like `list`.
-  The whole sign-in has one deadline of 8 s of elapsed time (`ENROLL_DEADLINE_S`): the key, the signature, every request with its name lookup, connection and answer, and every wait.
-  An interval timer interrupts the sign-in when the deadline passes, and the link is kept only when the sign-in ended before it, so the job helper keeps the rest of the device's 20 s.
+  The whole sign-in (the key, the signature, every request and every wait) runs in a child process of its own process group, which the program waits for at most 8 s of elapsed time (`ENROLL_DEADLINE_S`).
+  A child that has not answered by then is ended whatever it is blocked in: its group gets `SIGTERM`, after 1 s `SIGKILL`, and the child is reaped.
+  Only the program itself writes the link, atomically, and only when the child handed it back in time, so the job helper is called after at most about 11 s (with the unit's start of at most 2 s) and keeps the rest of the device's 20 s.
   A sign-in the hub answers `429` with a `Retry-After` (another sign-in or the end of the VM holds the VM's link lock) is sent again after that wait while the deadline leaves time for it.
   Once the deadline passes, the sign-in is given up for this ask, and the device goes on asking the VM itself as before.
   The unit reports every 30 s, the hub's figure, signed with the VM's key: whether the job helper answers, how many of its jobs run and the uptime (`POST /v1/guest/health`); no content of the VM; a unit that fails starts again after 30 s.

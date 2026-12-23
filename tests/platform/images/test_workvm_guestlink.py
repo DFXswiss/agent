@@ -18,8 +18,8 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 import shutil
-import signal
 import subprocess
 import time
 import urllib.error
@@ -75,19 +75,47 @@ class Answer:
 
 class Transport:
     """`urllib.request.urlopen` at the outer boundary: records every request and answers from `answers` per path - a
-    dict as JSON, bytes as they are, an exception raised."""
+    dict as JSON, bytes as they are, an exception raised. The record is a file (`log`), so the requests the sign-in's
+    child process makes are seen by the test's process too."""
 
-    def __init__(self) -> None:
-        self.requests: list[tuple[str, str, dict[str, str], bytes]] = []
+    def __init__(self, log: Path) -> None:
+        self.log = log
         self.answers: dict[str, list[Any]] = {}
-        self.timeouts: list[float] = []
         self.on_request: Callable[[float], None] | None = None
         """Called with each request's timeout before it is answered (a fake clock the request moves on)."""
 
+    def _records(self) -> list[dict[str, Any]]:
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+
+    @property
+    def requests(self) -> list[tuple[str, str, dict[str, str], bytes]]:
+        return [
+            (item["method"], item["url"], item["headers"], item["data"].encode("utf-8")) for item in self._records()
+        ]
+
+    @property
+    def timeouts(self) -> list[float]:
+        return [item["timeout"] for item in self._records()]
+
+    @property
+    def pids(self) -> list[int]:
+        """The process of each request: the sign-in's child, or the test's process for a report."""
+        return [item["pid"] for item in self._records()]
+
     def __call__(self, request: Any, timeout: float) -> Answer:
         assert 0 < timeout <= 10  # every request has its bound (`CALL_SECONDS`, or the time a deadline leaves)
-        self.timeouts.append(timeout)
-        self.requests.append((request.get_method(), request.full_url, dict(request.header_items()), request.data))
+        record = {
+            "method": request.get_method(),
+            "url": request.full_url,
+            "headers": dict(request.header_items()),
+            "data": request.data.decode("utf-8"),
+            "timeout": timeout,
+            "pid": os.getpid(),
+        }
+        with self.log.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record) + "\n")
         if self.on_request is not None:
             self.on_request(timeout)
         path = request.full_url.removeprefix(HUB)
@@ -125,7 +153,7 @@ class Guest:
         self.helper = tmp / "workvm-job"
         self.set_helper(helper)
         monkeypatch.setattr(program, "HELPER", str(self.helper))
-        self.transport = Transport()
+        self.transport = Transport(tmp / "requests.jsonl")
         self.transport.answers = {
             "/v1/guest/enroll": [{"link": LINK, "report_s": 30}],
             "/v1/guest/health": [{"report_s": 30}],
@@ -347,17 +375,37 @@ def test_a_sign_in_whose_key_fails_still_answers_the_ask(
 
 
 class Clock:
-    """A fake monotonic clock of the program's deadline: the requests and the waits move it on."""
+    """A fake monotonic clock of the deadline the sign-in's steps count with: the requests and the waits move it on.
+    It is kept in a file, so what the sign-in's child process did with it is seen by the test's process too; the
+    supervision of the child keeps the real clock."""
 
     def __init__(self, guest: Guest) -> None:
-        self.now = 0.0
-        self.slept: list[float] = []
+        self.path = guest.state.parent / "clock.json"
+        self._save(0.0, [])
         guest.monkeypatch.setattr(guest.program, "clock", lambda: self.now)
         guest.monkeypatch.setattr(guest.program.time, "sleep", self.sleep)
 
+    def _save(self, now: float, slept: list[float]) -> None:
+        self.path.write_text(json.dumps({"now": now, "slept": slept}), encoding="utf-8")
+
+    def _load(self) -> dict[str, Any]:
+        found: dict[str, Any] = json.loads(self.path.read_text(encoding="utf-8"))
+        return found
+
+    @property
+    def now(self) -> float:
+        return float(self._load()["now"])
+
+    @now.setter
+    def now(self, value: float) -> None:
+        self._save(value, self.slept)
+
+    @property
+    def slept(self) -> list[float]:
+        return [float(value) for value in self._load()["slept"]]
+
     def sleep(self, seconds: float) -> None:
-        self.slept.append(seconds)
-        self.now += seconds
+        self._save(self.now + seconds, [*self.slept, seconds])
 
 
 @needs_openssl
@@ -422,32 +470,90 @@ def _ed25519_key(guest: Guest) -> None:
     assert made.returncode == 0, made.stderr
 
 
+DEADLINE_S = 3.0
+"""The sign-in's deadline in the real-time tests: room for the real `openssl` on a busy runner."""
+MARGIN_S = 5.0
+"""What a busy runner may add to the deadline and the program's grace to end the child (`END_GRACE_S`)."""
+
+
+def _gone(pid: int) -> bool:
+    """Whether process `pid` no longer runs: no entry in `/proc`, or a zombie only its new parent has to reap."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+    except FileNotFoundError:
+        return True
+    return stat.rsplit(")", 1)[1].split()[0] == "Z"
+
+
+def _supervised_ask(guest: Guest, capsys: pytest.CaptureFixture[str]) -> float:
+    """The ask with the real-time deadline, the time it took, and what every ended sign-in leaves: no link, no
+    temporary file, the helper answering, the failure noted as the deadline's."""
+    guest.monkeypatch.setattr(guest.program, "ENROLL_DEADLINE_S", DEADLINE_S)
+    started = time.monotonic()
+    guest.ask(GRANT)
+    took = time.monotonic() - started
+    assert DEADLINE_S <= took < DEADLINE_S + guest.program.END_GRACE_S + MARGIN_S
+    assert sorted(path.name for path in guest.state.iterdir()) == ["key.pem"]
+    assert guest.started == []
+    assert guest.executed == [[str(guest.helper), "list"]]
+    assert "link_failed error=Expired deadline" in capsys.readouterr().err
+    return took
+
+
 @needs_openssl
 @pytest.mark.parametrize("where", ["slow-answer", "mid-request"])
-def test_the_sign_in_is_interrupted_at_its_deadline_and_the_helper_still_answers(
+def test_a_sign_in_that_outlives_its_deadline_is_ended_and_the_helper_still_answers(
     guest: Guest, capsys: pytest.CaptureFixture[str], where: str
 ) -> None:
-    """Fix 1 of Review 2, fourth pass: the deadline bounds the elapsed time of the whole sign-in, not single socket
-    operations. A hub whose answer makes slow progress, and a request that hangs before its answer, are both
-    interrupted when the deadline passes: no link is kept, no temporary file stays, the interval timer and the signal
-    handler are as before, and the job helper answers the ask."""
-    guest.monkeypatch.setattr(guest.program, "ENROLL_DEADLINE_S", 2.0)
+    """Fix 1 of Review 2, fourth and fifth pass: the deadline bounds the elapsed time of the whole sign-in, which runs
+    in a child process. A hub whose answer makes slow progress, and a request that hangs before its answer, both
+    outlive the deadline: the child is ended and reaped, and the ask is answered as always."""
     _ed25519_key(guest)  # the key is there: the deadline is spent on the request
     body = json.dumps({"link": LINK, "report_s": 30}).encode()
     if where == "slow-answer":
         guest.transport.answers["/v1/guest/enroll"] = [Trickle(body)]
     else:
-        guest.transport.on_request = lambda _timeout: time.sleep(60)
-    handler = signal.getsignal(signal.SIGALRM)
-    started = time.monotonic()
-    guest.ask(GRANT)
-    assert time.monotonic() - started < 5
-    assert len(guest.transport.requests) == 1
-    assert sorted(path.name for path in guest.state.iterdir()) == ["key.pem"]
-    assert guest.started == []
-    assert guest.executed == [[str(guest.helper), "list"]]
-    assert signal.getsignal(signal.SIGALRM) == handler
-    assert "link_failed error=Expired deadline" in capsys.readouterr().err
+        guest.transport.on_request = lambda _timeout: time.sleep(600)
+    _supervised_ask(guest, capsys)
+    [child] = guest.transport.pids
+    assert child != os.getpid()  # the request ran in the sign-in's child
+    assert not Path(f"/proc/{child}").exists()  # ended and reaped by the program
+
+
+@needs_openssl
+def test_a_child_blocked_outside_the_interpreter_and_its_own_child_are_ended_at_the_deadline(
+    guest: Guest, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Fix 1 of Review 2, fifth pass: the sign-in blocks in a C-level read of a pipe that never gets data, after
+    starting a program of its own - nothing returns to the interpreter, so only the supervision can end it. At the
+    deadline the child and the program it started are ended, the child is reaped, nothing is kept and the helper
+    answers within the device's bound."""
+    _ed25519_key(guest)
+    never, held_open = os.pipe()  # this process keeps the writing end: the read never ends by itself
+
+    def blocked(_seconds: float = 10) -> bytes:
+        (tmp_path / "child.pid").write_text(str(os.getpid()), encoding="ascii")
+        program = subprocess.Popen(["sleep", "600"])
+        (tmp_path / "grandchild.pid").write_text(str(program.pid), encoding="ascii")
+        os.read(never, 1)
+        return b""
+
+    guest.monkeypatch.setattr(guest.program, "public_key", blocked)
+    try:
+        took = _supervised_ask(guest, capsys)
+    finally:
+        os.close(never)
+        os.close(held_open)
+    child = int((tmp_path / "child.pid").read_text(encoding="ascii"))
+    grandchild = int((tmp_path / "grandchild.pid").read_text(encoding="ascii"))
+    assert child != os.getpid()
+    assert not Path(f"/proc/{child}").exists()  # ended and reaped by the program
+    until = time.monotonic() + MARGIN_S
+    while not _gone(grandchild) and time.monotonic() < until:
+        time.sleep(0.05)
+    assert _gone(grandchild)  # the program the child started went with its group
+    assert took < 20  # the device's bound of the ask (`HEALTH_TIMEOUT`)
+    assert guest.transport.requests == []
 
 
 @needs_openssl
