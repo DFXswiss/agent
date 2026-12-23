@@ -458,10 +458,11 @@ def test_a_work_start_keeps_the_grant_and_its_time_that_a_judgement_voids(writer
 
 def test_a_ci_placement_keeps_the_claim_time_a_refusal_clears(writer: Connection) -> None:
     """E-66 (20261223022051_ci_placement_history_started_at): a VM refused after the claim makes the placement
-    `requested` again and clears its claim time (`ciplace/store.py` `report`, ML-20); the history keeps it."""
+    `requested` again and clears its claim time (`ciplace/store.py` `report`, ML-20), and the placement anew on the next
+    device overwrites the placement's time and VM size (`decide`); the history keeps all three."""
     org, owner, task, session, ident = _org(writer), _principal(writer), uuid7(), uuid7(), uuid7()
-    source, target = _principal(writer, "device"), _principal(writer, "device")
-    for device in (source, target):
+    source, target, other = _principal(writer, "device"), _principal(writer, "device"), _principal(writer, "device")
+    for device in (source, target, other):
         writer.execute(
             "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os,"
             " arch, updated_at) VALUES (%s, 'org', %s, %s, %s, 'active', %s, '0.1.0', 'macos', 'arm64', %s)",
@@ -491,12 +492,21 @@ def test_a_ci_placement_keeps_the_claim_time_a_refusal_clears(writer: Connection
         " refused = %s::uuid[] WHERE id = %s",
         ([target], ident),
     )
+    writer.execute(  # placed anew on the next device, of another VM size
+        "UPDATE hub.ci_placement SET state = 'placed', target_id = %s, memory_mib = 4096, refused = %s::uuid[],"
+        " placed_at = %s WHERE id = %s",
+        (other, [target], LATER + timedelta(seconds=15), ident),
+    )
     kept = _history(writer, "ci_placement")
     assert all(row[:2] == ("update", {"id": str(ident)}) and row[3:] == ("session", session) for row in kept), kept
     assert [row[2] for row in kept] == [
         {"state": "placed", "started_at": None},
         {"state": "running", "target_id": str(target), "started_at": "2026-11-21T12:00:15.123+00:00"},
+        {"state": "requested", "target_id": None, "placed_at": "2026-11-21T12:00:00.123+00:00", "memory_mib": 2048},
     ]
+    assert writer.execute(
+        "SELECT target_id, placed_at, memory_mib FROM hub.ci_placement WHERE id = %s", (ident,)
+    ).fetchone() == (other, LATER + timedelta(seconds=15), 4096)
 
 
 def test_the_selection_kinds(writer: Connection) -> None:

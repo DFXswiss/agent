@@ -51,9 +51,10 @@ A route belongs here only when a success may leave nothing worth a row of its ow
 * it is a step of a CI check the hub placed on another device (ML-20, `agent_hub.ciplace`): the question for room, the
   placement, the controller's poll and cancel and the target's report (`POST /v1/device/ci-placements`, `/room`,
   `/poll`, `/cancel`, `/report`) are kept in `hub.ci_placement` (its own record, never deleted, every change of its
-  target, state or cancel in `hub.row_history`), and the controller polls a placement every few seconds, so an audit
-  row each would only repeat that table. Their write log rows wait for their place in the chain while another
-  transaction holds the audit lock (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`), so no request of them waits.
+  target, state, cancel, claim time, placement time or VM size in `hub.row_history`), and the controller polls a
+  placement every few seconds, so an audit row each would only repeat that table. Their write log rows wait for their
+  place in the chain while another transaction holds the audit lock (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`), so
+  no request of them waits.
 
 An idempotent repeat of any other route is declared by its handler (`agent_hub.audit.recorder.unchanged`). For every
 other successful write a request without a row of its own is a defect (`agent_hub.http.writelog`); the pipeline's

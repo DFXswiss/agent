@@ -419,12 +419,13 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         # the CI checks the hub placed on a device with room (ML-20, 20261222190103_ci_placement): the table is the only
         # record of where a check ran, so a changed target, state or cancel is kept; the hub deletes no row; the claim's
-        # time a refusal or cancel after it clears (20261223022051_ci_placement_history_started_at) as well
+        # time a refusal or cancel after it clears and the placement's time and VM size a placement anew overwrites
+        # (20261223022051_ci_placement_history_started_at) as well; `refused` only grows, so it needs no watch
         "ci_placement": (
             Kept(
                 (("session", "session_id"),),
                 ("id",),
-                watched=("target_id", "state", "cancel", "started_at"),
+                watched=("target_id", "state", "cancel", "started_at", "placed_at", "memory_mib"),
                 events="UPDATE",
                 changed=True,
             ),
