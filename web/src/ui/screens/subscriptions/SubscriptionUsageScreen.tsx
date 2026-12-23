@@ -145,6 +145,7 @@ function UsagePeople({ rows }: { readonly rows: readonly SubscriptionRow[] }) {
       rowAttributes={personOverallAttributes}
       text={personOverallText}
       searchLabel={t('subusage.detail.search')}
+      localSearch
       sorts={sorts}
       ready={answer !== null}
       intro={
@@ -228,6 +229,7 @@ function UsageAll({ rows, now }: { readonly rows: readonly SubscriptionRow[]; re
       rowAttributes={usageAttributes}
       text={usageText}
       searchLabel={t('subusage.all.search')}
+      localSearch
       sorts={sorts}
       filters={filters}
       matches={matchesUsage}
@@ -302,6 +304,7 @@ function UsageDetail({
       rowAttributes={personAttributes}
       text={personText}
       searchLabel={t('subusage.detail.search')}
+      localSearch
       sorts={sorts}
       ready={list !== null}
       intro={
