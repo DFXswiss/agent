@@ -141,8 +141,8 @@ def test_an_event_ends_exactly_the_answers_it_can_change() -> None:
     events.apply(cache, waiters, run_item("completed", "completed", "failure"))
     assert gen(scope) != failed
     # a pull request's events end nothing kept (a pull request is never fresh) and start the keeper's round;
-    # a push ends the whole repository
-    other = gen("sha:" + "d" * 40)
+    # a push ends the whole repository but its own answer, whose facts it does not change (2026-12-23)
+    other, facts = gen("sha:" + "d" * 40), gen(quota.FACTS)
     assert events.apply(
         cache, waiters, item("pull_request", {"action": "edited", "pull_request": {"number": number}, **repo})
     ) == (False, True)
@@ -152,6 +152,7 @@ def test_an_event_ends_exactly_the_answers_it_can_change() -> None:
     ) == (False, False)
     assert events.apply(cache, waiters, item("push", {"after": sha, **repo})) == (False, True)
     assert gen("sha:" + "d" * 40) != other
+    assert gen(quota.FACTS) == facts
     # what names no repository or commit is left alone
     assert events.apply(cache, waiters, {"event": "ping"}) == (False, False)
     assert events.apply(cache, waiters, {"event": "status", "repo": "octo-org/hello"}) == (False, False)
@@ -170,7 +171,8 @@ def test_fresh_windows_grow_only_while_the_owner_s_webhooks_are_live() -> None:
     assert quota.fresh_for("GET", pull, "other") == 0.0
     assert quota.fresh_for("GET", pull, "other", live=True) == 0.0
     assert quota.fresh_for("GET", checks, "github.merge", live=True) == 0.0
-    assert (quota.scope_of(checks), quota.scope_of(pull), quota.scope_of(PATH)) == (f"sha:{'a' * 40}", None, None)
+    assert (quota.scope_of(checks), quota.scope_of(pull)) == (f"sha:{'a' * 40}", None)
+    assert quota.scope_of(PATH) == quota.FACTS  # the repository's own answer (2026-12-23)
     cache = quota.ResponseCache()
     assert not cache.is_live(PATH, 100.0)
     assert not cache.is_live(None, 100.0)

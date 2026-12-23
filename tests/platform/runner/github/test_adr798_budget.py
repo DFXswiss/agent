@@ -305,7 +305,7 @@ def fresh_settings(github: GitHub, *, fresh: bool = True) -> GitHubSettings:
     )
 
 
-def test_a_fresh_repository_is_not_asked_again_until_a_write_or_its_window_ends(github: GitHub) -> None:
+def test_a_fresh_repository_is_not_asked_again_until_its_window_ends(github: GitHub) -> None:
     async def body() -> None:
         settings = fresh_settings(github)
         for _ in range(3):
@@ -317,10 +317,12 @@ def test_a_fresh_repository_is_not_asked_again_until_a_write_or_its_window_ends(
             await client.request("GET", f"/repos/{REPO}")
             await client.request("GET", f"/repos/{REPO}")  # the `304` made it fresh again
             await client.request("PATCH", f"/repos/{REPO}/issues/1", body={"title": "Feature"})
-            await client.request("GET", f"/repos/{REPO}")  # the write ended the fresh answer
-        assert github.paths()[1:] == [f"GET /repos/{REPO}", f"PATCH /repos/{REPO}/issues/1", f"GET /repos/{REPO}"]
+            # an issue changes none of the repository's facts (`quota.FACTS`, 2026-12-23): still fresh; a write that
+            # may change them ends it (`test_quota_repo_facts`)
+            await client.request("GET", f"/repos/{REPO}")
+        assert github.paths()[1:] == [f"GET /repos/{REPO}", f"PATCH /repos/{REPO}/issues/1"]
         outcomes = {key[2]: value for key, value in settings.meter.calls.items() if key[1] == "GET /repos/{r}"}
-        assert outcomes == {"counted": 1, "fresh": 3, "not_modified": 2}
+        assert outcomes == {"counted": 1, "fresh": 4, "not_modified": 1}
 
     run(body)
 

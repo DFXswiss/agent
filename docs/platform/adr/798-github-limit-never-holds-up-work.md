@@ -185,6 +185,11 @@ scheduler per quota owner of the platform; a device of an organization keeps its
   A write of
   the platform to the repository ends this at once (`ResponseCache.written`, a write generation per repository; an
   answer that was on its way during the write is stale).
+  Amendment of 2026-12-23: the repository's own answer keeps a write generation and an event scope of its own (`quota.FACTS`).
+  Its readers take only access, `permissions`, `default_branch`, `private`, `fork`, `parent`, `full_name`, `html_url`, `owner` and `allow_forking`, which no push changes.
+  So only a write that may change them ends it (`quota.changes_facts`: the repository itself, `forks`, `merge-upstream` and every write outside `FACT_FREE_WRITES` - git objects and refs, issues, pulls, comments, labels, statuses, check runs, actions), and a `push` event no longer does (A1.4).
+  Before, the writes and pushes of DFXswiss/agent ended it almost at once: 767 of 6,919 counted `core` requests in 70 minutes were `GET /repos/{r}` (about 657 an hour, 11 %).
+  The checks of a commit keep the rule above unchanged.
   The gates of `github.merge` and of an auto-merge attempt (`auto_merge_attempt`) always ask (`UNFRESH_KINDS`).
   Status of 2026-12-21 (WP-29a, RG-04): no device carries out an auto-merge attempt any more, so `auto_merge_attempt` is gone and `UNFRESH_KINDS` holds only `github.merge`.
   A
@@ -443,8 +448,11 @@ route nothing here, and the fresh windows stay ADR-798's (60 s for the checks of
 | `check_run` otherwise (`in_progress`, `completed` with `success`, `neutral`, `skipped`) | nothing: the state of the commit's checks stays what it was | no |
 | `check_suite`, `workflow_run` (every action) | the checks of its commit | yes |
 | `status` | the checks of its commit | yes |
-| `push` | everything of the repository (its own answer changes with every push) | no |
+| `push` | everything of the repository but its own answer (since 2026-12-23) | no |
 | `pull_request`, `pull_request_review`, `issue_comment` | nothing (no fresh answer they change) | no |
+
+Amendment of 2026-12-23: a `push` changes the repository's `pushed_at`, but none of the facts the readers of its own answer take (`quota.FACTS`, section 4), so it no longer ends that answer.
+No event of the feed changes those facts, so the window alone bounds them.
 
 The response cache of section 4 keeps an event generation per repository and per commit's checks (`sha:<commit>`); an
 answer is fresh only while neither changed since its request (at most 100 000 scopes are counted; a dropped one counts

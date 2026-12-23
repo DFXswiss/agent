@@ -35,7 +35,9 @@ the waits for the checks of its commit (`Waiters`):
   `workflow_run` (every action); `status`: ends the checks of its commit, wakes their waits;
 - `check_run` otherwise (`in_progress`, `completed` with `success`, `neutral`, `skipped`): nothing - the state of the
   commit's checks stays what it was;
-- `push`: ends everything of the repository (the repository's own answer changes with every push);
+- `push`: ends everything of the repository but its own answer (since 2026-12-23: a push changes `pushed_at`, but
+  none of the facts its readers take, `quota.FACTS`; the feed carries no event that changes them, so its window alone
+  bounds it);
 - `pull_request`, `pull_request_review`, `issue_comment`: nothing is kept fresh that they change.
 
 So the one state a session reads (`merge.checks_state`: pending, failure, success) is never older than the event that
@@ -162,7 +164,7 @@ def apply(cache: quota.ResponseCache, waiters: Waiters, item: Mapping[str, Any])
     sha = item.get("head_sha") if isinstance(item.get("head_sha"), str) else None
     action, state = item.get("action"), item.get("state")
     if event == "push":
-        cache.touch(path)
+        cache.touch(path)  # not the repository's own answer (`quota.FACTS`): a push changes none of its facts
         return False, True
     checks = event in CHECK_EVENTS or (
         event == "check_run"

@@ -44,8 +44,8 @@ until the budget is on pace, a floor of the hub until its view runs out, the dae
 `quota.OWN_FLOOR_RECHECK_S`, `quota.Budget.recheck`), noted for the step
 and counted as a hold of its lane. A daemon's clients (`GitHubSettings.client`) give a kept answer of the repository
 or of a commit's checks again without asking while it is fresh (`quota.fresh_for`; every write to the repository ends
-that), and a `GET` that is already on its way for the same token and URL is joined instead of sent again
-(`quota.Flights`).
+that, the repository's own answer only a write that `quota.changes_facts`), and a `GET` that is already on its way
+for the same token and URL is joined instead of sent again (`quota.Flights`).
 
 ADR-1052: a client of a GitHub App reads (`GET`, `graphql_read`, `download`) with the read token of its installation and
 repository (`read_with`) and keeps its answers under that token's key; writes, GraphQL mutations and Git fetches go
@@ -776,8 +776,10 @@ class GitHubClient:
         target = url if url is not None else self.api_url + path
         resource, endpoint, relative = resource_of(target), self._endpoint(method, target), self._relative(target)
         repo = quota.repo_of(relative)
+        facts = quota.changes_facts(relative)
         if write:
-            self.cache.written(repo)  # no answer of the repository kept before this write is fresh any more
+            # no answer of the repository kept before this write is fresh any more (its own: when it changes its facts)
+            self.cache.written(repo, facts=facts)
         if write and (repo is not None or url is not None):
             # a write that changes something at GitHub (a repository, a GraphQL mutation; not an App token's mint):
             # the step's further reads finish it in the write lane (ADR-798, Review 2)
@@ -790,8 +792,8 @@ class GitHubClient:
         kept = None if cached is None else self._fresh(method, relative, repo, endpoint, cached)
         if kept is not None:
             return kept
-        generation, scope = self.cache.generation(repo), quota.scope_of(relative)
-        touched = self.cache.touched(repo, scope)
+        scope = quota.scope_of(relative)
+        generation, touched = self.cache.generation(repo, scope), self.cache.touched(repo, scope)
         ask = _Ask(
             method,
             target,
@@ -813,7 +815,7 @@ class GitHubClient:
                 response, _ = await self._asked(ask)
             finally:
                 if write:  # again at its end: a read begun while the write was on its way is stale as well
-                    self.cache.written(repo)
+                    self.cache.written(repo, facts=facts)
             return response
         # a read after a write or an event never joins one from before it
         flight = (key[0], f"{key[1]}#{generation}#{touched[0]}.{touched[1]}")

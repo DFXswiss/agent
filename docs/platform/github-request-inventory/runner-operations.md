@@ -122,7 +122,11 @@ Hub calls in the same files are no GitHub requests: `events.pull`, `hubpull.brie
   `GET /repos/{r}` is fresh for 300 s, or 600 s while the owner's webhooks are live.
   `GET /repos/{r}/commits/<full sha>/check-runs` and `.../status` are fresh for 60 s, or 600 s while live.
   Nothing else has a window: a pull request never has one, and a read of the checks by a branch name does not match the pattern.
-  A window ends early on any write of this daemon to the repository (`ResponseCache.written`, at both ends of the write), on a `push` event (the whole repository) and on a check event of that SHA (`ResponseCache.touch`).
+  A window of the checks ends early on any write of this daemon to the repository (`ResponseCache.written`, at both ends of the write), on a `push` event (the whole repository) and on a check event of that SHA (`ResponseCache.touch`).
+  Since 2026-12-23 the window of `GET /repos/{r}` has a write generation and an event scope of its own (`quota.FACTS`), and it ends early only on a write that `quota.changes_facts`, never on a `push` event.
+  Such a write is one to the repository itself, `forks`, `merge-upstream` or any other path outside `FACT_FREE_WRITES` (git objects and refs, issues, pulls, comments, labels, statuses, check runs, actions).
+  Its readers take only access, `permissions`, `default_branch`, `private`, `fork`, `parent`, `full_name`, `html_url`, `owner` and `allow_forking`, which no push changes.
+  Before, it was 767 of 6,919 counted core requests in 70 minutes (about 657 an hour, 11 %), because DFXswiss/agent's writes and pushes ended its window almost at once.
   The type of `UNFRESH_KINDS` (`github.merge`) never uses a window.
   The answer of `GET /repos/{r}` to a personal token is fresh only while it grants `push` (`quota.keeps`); an App's is always eligible.
 - **Flights**: an identical `GET` already on its way for the same key, write generation and event generation is joined (meter `coalesced`).
