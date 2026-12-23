@@ -23,8 +23,9 @@ __all__ = ["core_org"]
 def test_switched_off_the_item_is_as_before(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
     # off, the assignment runs the statement of before: `PULL_COLUMNS` alone, no column of ADR-2032; on, exactly the
     # two `END_COLUMNS` after them and nothing else
-    assert "merged_at" not in hub_watch._ASSIGNED and "GREATEST(cp.read_at" not in hub_watch._ASSIGNED
-    assert hub_watch._ASSIGNED == hub_watch._assignment(hub_watch.PULL_COLUMNS)
+    assert "merged_at" not in hub_watch._ASSIGNED
+    assert "GREATEST(cp.read_at" not in hub_watch._ASSIGNED
+    assert hub_watch._assignment(hub_watch.PULL_COLUMNS) == hub_watch._ASSIGNED
     assert hub_watch._ASSIGNED_ENDS.replace(f", {hub_watch.END_COLUMNS}", "", 1) == hub_watch._ASSIGNED
     repo_id, updated = bound(checkpoints, core_org)
     (entry,) = watched(checkpoints)["items"]
