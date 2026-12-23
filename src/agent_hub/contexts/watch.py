@@ -187,7 +187,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
 from agent_hub.features import Switches
-from agent_hub.pulls import held
+from agent_hub.pulls import held as reader_rule
 from agent_hub.scheduler import load
 from agent_hub.sessions import failover, prompts
 from agent_hub.sessions.derive import ENDING, STOPPING
@@ -1808,7 +1808,7 @@ _SINCE = (
     " ELSE l.created_at END"
 )
 """`_since` in SQL: the time an `_UNTOLD` row counts from, by its basis (`_basis`)."""
-READER_HOLDS = held.READER_HOLDS
+READER_HOLDS = reader_rule.READER_HOLDS
 """`agent_hub.pulls.held.READER_HOLDS`, the one rule of what the job `agent_hub.pulls.linked` leaves to the reader: an
 older failed read of the job shows no cause for such a pull request."""
 _UNREAD_EXISTS = (

@@ -74,9 +74,9 @@ task's link of it is the watching device's and the job leaves it out."""
 def seed(checkpoints: Checkpoints, model: str) -> None:
     """`TASKS` tasks - copies of the real task row `model` a session opened -, every second closed; `OPEN` open links
     and `ENDED` links with an outcome over them; every link named (`REPOS` repositories outside the core list) and read
-    open; `INVOLVED` involvement rows of its own task per link, and one more of an open task for every `ADOPTED_EVERY`-th
-    open link (adopted). Only the test's own SQL: the session's requests run before, outside the marker of fixture
-    setup."""
+    open; `INVOLVED` involvement rows of its own task per link, and one more of an open task for every
+    `ADOPTED_EVERY`-th open link (adopted). Only the test's own SQL: the session's requests run before, outside the
+    marker of fixture setup."""
     scene, desk, hub = checkpoints.scene, checkpoints.outbox.desk, checkpoints.outbox.hub
     desk.execute(
         "INSERT INTO hub.task SELECT (jsonb_populate_record(NULL::hub.task, to_jsonb(t) || jsonb_build_object("
@@ -180,8 +180,8 @@ SLOWEST = Slowest()
 
 def measured(call: Callable[[], object], before: Callable[[], object] | None = None) -> list[float]:
     """The milliseconds of `RUNS` calls after `WARMUP`, sorted; `before` runs untimed before each call, the calls under
-    `SLOWEST`. One round, no repetition: every call, the warm-up ones too, must stay within the bound, so no slow call is
-    measured away."""
+    `SLOWEST`. One round, no repetition: every call, the warm-up ones too, must stay within the bound, so no slow call
+    is measured away."""
     timings: list[float] = []
     for index in range(WARMUP + RUNS):
         if before is not None:

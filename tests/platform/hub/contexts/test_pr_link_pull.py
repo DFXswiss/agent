@@ -477,7 +477,7 @@ def test_a_devices_name_stays_the_first(ops: Ops, core_org: CoreOrg) -> None:
     assert named(ops)[0] == (544, "device", None, None)
 
 
-HELD_CASES = {
+HELD_CASES: dict[str, tuple[dict[str, Any], bool]] = {
     # the reader holds 544 current: the job leaves it (its state is the reader's `open`) and reads only 614
     "held": ({}, True),
     "overview-only": ({"coordinated": False}, True),  # ADR-1516: the reader keeps it too
