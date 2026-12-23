@@ -1121,7 +1121,7 @@ def test_a_session_of_the_private_organization_runs_on_the_admins_organizations_
     figure of the first program's subscriptions, so `figure_org` reads no release for it."""
     private, record, session = _program_scene(keys)
     asked: list[object] = []
-    released = access.released_in
+    released = shared.released_in  # the function `access` imported from the one rule
 
     def counted(*args: Any) -> Any:
         asked.append(args[1])

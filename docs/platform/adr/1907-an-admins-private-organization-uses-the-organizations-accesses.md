@@ -145,8 +145,10 @@ Review 1 of fd3df5b found it; the coordinating session decided on 2026-12-23, fo
 - A session of P pinned to the second program's subscription adds, while the switch is on and `admin_served` names organizations X, one statement for their records (`access.ORG_RECORDS`, probes of the unique index `credential_owner_primary`).
   Only when an X holds one, it adds the relay's reads once for all of them (the device's relay form, the executors, one `eligible_owners_of`) and the two reads of each record's step (its limits, its newest reading), as for a session of X.
   The picker of P and a reviewer's access add `ORG_RECORDS` once, only while P holds no record of its own.
-  Figures: `test_the_second_programs_decision_of_the_private_organization_answers_within_100_ms` of the timing test below, 3 organizations X each holding a record, one-core work VM, slowest of 20, one run under the `timing` job's command on 2026-12-23.
-  The decision of P's session took 6.3 ms, of a session of an X 7.8 ms, P's model picker 13.3 ms ([V7](../hub-call-inventory/V7.md)); the CI timing job's verdict on it is outstanding like the others.
+  Figures: `test_the_second_programs_decision_of_the_private_organization_answers_within_100_ms` of the timing test below, 3 organizations X each holding a record, one-core work VM, one run under the `timing` job's command on 2026-12-23.
+  The relay is real, no stub: a certified central executor with its stored certificate, online, in P and each X and holding each X's key, and the session's device in the relay form; so the decision reads `runs_relay`, `executors_to_tell` (with `central.store.serving`'s certificate check) and `eligible_owners_of` itself.
+  Each of 20 calls of `access.decide` is timed around the hub's function and held to 100 ms: P's session 2.1 to 7.6 ms, a session of an X 5.5 to 8.2 ms; P's model picker 8.1 to 13.0 ms by the hub's measure of each request ([V7](../hub-call-inventory/V7.md)).
+  The earlier 6.3 ms of 6bad653 had the relay's reads replaced by constants and is superseded; the CI timing job's verdict is outstanding like the others.
 - No index and no migration: the plans use the existing keys.
 - Figures: the timing test `tests/platform/hub/models/test_admin_private_access_timing.py`, recorded in the pull request.
 - At 1,000 released records the release statement of ADR-788 (`shared.RELEASED`) passed the JIT thresholds; its repair is a pull request of its own (#1930, merged before this one).
@@ -166,6 +168,7 @@ Review 1 of fd3df5b found it; the coordinating session decided on 2026-12-23, fo
   Later runs on the same kind of one-core work VM with the scenes warmed went over in single requests, recorded in the inventory as violations until a CI run measures them within the bound.
   They are warm `POST /v1/tasks` of 112.8 and 119.8 ms and, in Review 1 runs on aa92e07 and a3fc61d, 4 of 20 at 100.1 to 114.1 ms and 5 of 20 at 101.5 to 130.9 ms (V7), a `subagent.request` of 107.4 ms (V33) and follow-ups of 106.1 and 102.4 ms (V6).
   Right after a restart before the signature job, a Review 1 run on fd3df5b took `POST /v1/tasks` 77.7, 119.9 and 101.0 ms by the hub's measure (2 of 3 at 100 ms or more; the next run 83.2, 86.9 and 79.1 ms), recorded in V7 as a violation of that state until a CI run measures it within the bound, never held.
+  A Review 1 run on ac0e68a took that series at 98.5, 101.0 and 99.2 ms (1 of 3 at 100 ms or more, V7), and a follow-up prompt at 101.3 ms (the client's 104.7 ms, 1 of 20, V6); both are violations until a CI run measures them within the bound, never held.
   V6, V7 and V33 remain violations; 180 candidates is the only volume measured for them, with these recorded overruns, until the CI timing job (`platform timing N/M` of `platform-runner.yml` on GitHub's runners) measures it, and so the threshold of the Consequences.
   At 1,000 candidates V7 does not hold (above); between them nothing is measured.
 - This overrun at 1,000 candidates is this feature's own: one private organization adds up the releases of several organizations, so it reaches a volume none of them has alone.

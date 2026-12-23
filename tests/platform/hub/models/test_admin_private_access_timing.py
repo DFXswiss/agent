@@ -39,16 +39,16 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from collections.abc import Callable, Iterator
 from datetime import timedelta
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import relay as agents_relay
-from agent_hub.central import relay as central_relay
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import ADMIN_PRIVATE
 from agent_hub.http import timing
@@ -58,16 +58,19 @@ from agent_hub.scheduler import settings
 from agent_hub.subscriptions import shared, verdict
 from agent_hub.urgency import store as urgency_store
 from tests.platform.hub import statement_budget
+from tests.platform.hub.central.test_central import certificate, post
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.device.support import CAPACITY
+from tests.platform.hub.device.support import CAPACITY, Fleet
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _further, _private_org, _session, _task
 from tests.platform.hub.models.test_access_candidates_timing import HUB_LINE, _restart
 from tests.platform.hub.models.test_admin_private_access import _holds_key, _pin, _program_record
-from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import usage_body
 from tests.platform.hub.quiet import quiet
 
+ANY_LINE = re.compile(r"hub\.request method=\w+ route=(\S+) kind=\w+ status=(\d+) ms=([0-9.]+)")
+"""The hub's line of one request of any method (`HUB_LINE` names `POST` only): the picker's `GET` (`_hub_each`)."""
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 TRIES = 20
@@ -197,6 +200,8 @@ def _hub_each(
     tries: int = TRIES,
     before: Callable[[], object] = lambda: None,
     after: Callable[[], object] = lambda: None,
+    *,
+    line: re.Pattern[str] = HUB_LINE,
 ) -> list[tuple[float, float]]:
     """`(hub, client)` seconds of each of `tries` requests, as #1942's timing test measures them: the hub's own measure
     of the request (ADR-1191 section 2, the line `hub.request ... ms=` of `agent_hub.http.timing`: from the hand-over of
@@ -210,9 +215,9 @@ def _hub_each(
         started = time.perf_counter()
         call()
         client = time.perf_counter() - started
-        lines = [line for record in caplog.records if (line := HUB_LINE.search(record.getMessage())) is not None]
-        assert len(lines) == 1, [record.getMessage() for record in caplog.records]
-        found.append((float(lines[0].group(3)) / 1000, client))
+        found_lines = [hit for record in caplog.records if (hit := line.search(record.getMessage())) is not None]
+        assert len(found_lines) == 1, [record.getMessage() for record in caplog.records]
+        found.append((float(found_lines[0].group(3)) / 1000, client))
         after()
     return found
 
@@ -523,41 +528,106 @@ def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_10
     assert all(seconds < BOUND for seconds in figures.values()), figures
 
 
+def _relay_executor(keys: Keys, private: str, orgs: list[str]) -> Actor:
+    """The real relay of the second program's decision, as #1979's `test_org_program_subscription_timing.py` builds
+    its central executor: a certified platform device (`Fleet.platform_device`) whose root-signed central certificate
+    the operator stored (`POST /v1/platform/central`), announcing `central.relay` and `model.admin_private`, online, an
+    active device member of the private organization and of each organization of `orgs`, assigned to a workgroup of
+    each of them and holding each one's credential key. The scene's device takes the relay form: a platform device whose
+    runner announced `model.relay` (`agents.relay.runs_relay`). Nothing of the relay is replaced: the decision reads
+    `runs_relay`, `central_relay.executors_to_tell` (`central.store.serving` with its check of the certificate under the
+    root key, and the presence) and `eligible_owners_of` itself."""
+    fleet = Fleet(keys.bill.meter.desk.scene.world)
+    executor, _seq = fleet.platform_device()
+    stored = post(
+        cast(Any, SimpleNamespace(hub=keys.hub)), certificate(cast(Any, SimpleNamespace(fleet=fleet)), executor)
+    )
+    assert stored.json() == {"stored": True}, stored.text
+    keys.execute(
+        "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s",
+        [shared.RELAY_EXECUTOR, ADMIN_PRIVATE],
+        executor.id,
+    )
+    member = (
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+        " VALUES (%s, %s, 'device', 'device', 0)"
+    )
+    for org in [private, *orgs]:
+        keys.execute(member, org, executor.id)
+    for org in orgs:
+        [(wg,)] = keys.rows("SELECT id::text FROM hub.wg WHERE org_id = %s ORDER BY id LIMIT 1", org)
+        keys.execute("INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) VALUES (%s, %s, 0)", wg, executor.id)
+        _holds_key(keys, org, executor)
+    keys.bill.meter.desk.online(executor, seen=T0)
+    keys.bill.platform(keys.device)
+    keys.execute(
+        "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [shared.RELAY_RUNNER], keys.device.id
+    )
+    return executor
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_second_programs_decision_of_the_private_organization_answers_within_100_ms(
-    keys: Keys, estate: tuple[str, list[str], str, str], monkeypatch: pytest.MonkeyPatch
+    keys: Keys,
+    estate: tuple[str, list[str], str, str],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The decision of a session of the private organization pinned to the second program's subscription (ADR-1907
-    with ADR-1882 as amended): each of the `ADMIN_ORGS` organizations holds its own record of it, and the executor of
-    the relay holds each one's credential key, so the decision reads the rule with the device (`admin_served`), the
-    records of the organizations served for (`access.ORG_RECORDS`), their relays (`_admin_relayed`) and the step of
-    each record - the extra reading of this change - next to a session of one of them pinned the same way (before),
-    and the model picker of the private organization, which probes their records (`choice._admin_record`). Each single
-    call within `BOUND`."""
+    with ADR-1882 as amended): each of the `ADMIN_ORGS` organizations holds its own record of it, and the real executor
+    of the relay (`_relay_executor`, no stub) holds each one's credential key. So the decision reads the rule with the
+    device (`admin_served`), the records of the organizations served for (`access.ORG_RECORDS`), their relays once
+    (`_admin_relayed`: `runs_relay`, `executors_to_tell` with `central.store.serving`'s certificate check, and
+    `eligible_owners_of`) and the step of each record - the extra reading of this change - next to a session of one of
+    them pinned the same way (before), each call of `access.decide` timed on its own around the hub's function (no
+    request carries it here) and held to `BOUND` each; and the model picker of the private organization, which probes
+    their records (`choice._admin_record`), by the hub's own measure of each request (`_hub_each`), held to `BOUND`
+    each."""
     private, orgs, session, theirs = estate
-    monkeypatch.setattr(agents_relay, "runs_relay", lambda _connection, _device: True)
-    monkeypatch.setattr(central_relay, "executors_to_tell", lambda _connection, _root, _online: [UUID(keys.device.id)])
+    _relay_executor(keys, private, orgs)
     records = {org: _program_record(keys, org) for org in orgs}
-    for org in orgs:
-        _holds_key(keys, org, keys.device)
     for pinned in (session, theirs):
         _pin(keys, pinned)
-    moments = iter(T0 + timedelta(seconds=second) for second in range(10 * TRIES))
-    figures = {
-        "decide, second program, a session of the organization (before)": _slowest(
-            lambda: _decide(keys, theirs, next(moments))
+    # every timed decision of the private organization's session reads the relays of the organizations served for
+    # (counted around the hub's function, which still runs whole)
+    relayed: list[int] = []
+    read_relays = access._admin_relayed
+
+    def counted(*args: Any) -> Any:
+        found = read_relays(*args)
+        relayed.append(sum(1 for executors in found.values() if executors))
+        return found
+
+    monkeypatch.setattr(access, "_admin_relayed", counted)
+    # within the executor's online window from its heartbeat at `T0`
+    moments = iter(T0 + timedelta(milliseconds=step) for step in range(10 * TRIES))
+    orders: dict[str, list[Any]] = {theirs: [], session: []}
+    decided = {
+        "decide, second program, a session of the organization (before)": _each(
+            lambda: orders[theirs].append(_decide(keys, theirs, next(moments)))
         ),
-        "decide, second program, a session of the private organization (after)": _slowest(
-            lambda: _decide(keys, session, next(moments))
+        "decide, second program, a session of the private organization (after)": _each(
+            lambda: orders[session].append(_decide(keys, session, next(moments)))
         ),
     }
-    assert _decide(keys, theirs, next(moments)) == access.Order("subscription", access.SHARED, records[keys.org])
+    # every timed decision ordered the record, through the relay: the session of X its own organization's, the
+    # private organization's session the record of the first organization it is served for
     first = sorted(orgs)[0]
-    assert _decide(keys, session, next(moments)) == access.Order("subscription", access.SHARED, records[first])
+    assert orders[theirs] == [access.Order("subscription", access.SHARED, records[keys.org])] * TRIES
+    assert orders[session] == [access.Order("subscription", access.SHARED, records[first])] * TRIES
+    # each of them found the executor holding the key of every organization served for
+    assert relayed == [ADMIN_ORGS] * TRIES, relayed
     writer = keys.bill.scene.writer
-    figures["GET /v1/orgs/{org}/models (private organization, second program)"] = _slowest(
-        lambda: _ok(writer.browser.get(f"/v1/orgs/{private}/models"))
+    picker = _hub_each(lambda: _ok(writer.browser.get(f"/v1/orgs/{private}/models")), caplog, line=ANY_LINE)
+    print(
+        "".join(
+            f"\nE-87 {name}: {max(found) * 1000:.1f} ms (slowest); every call ms {[round(s * 1000, 1) for s in found]}"
+            for name, found in decided.items()
+        )
+        + f"\nE-87 GET /v1/orgs/{{org}}/models (private organization, second program): hub"
+        f" {max(hub for hub, _client in picker) * 1000:.1f} ms (slowest); every request hub ms {_ms(picker, 0)},"
+        f" client ms {_ms(picker, 1)}"
     )
-    print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
-    assert all(seconds < BOUND for seconds in figures.values()), figures
+    assert all(seconds < BOUND for found in decided.values() for seconds in found), decided
+    assert all(hub < BOUND for hub, _client in picker), _ms(picker, 0)
