@@ -10,11 +10,18 @@ from typing import Any
 
 import pytest
 
-from agent_runner.model import selection
+from agent_runner.model import access, selection
+from agent_runner.prompts.resume import Resumer
 from agent_runner.sessions import start
 from agent_runner.sessions.desired import Desired, Program
 from agent_runner.subagents import guest_features
 from tests.platform.runner import decided
+
+from ..prompts.kit import run as run_prompts
+from ..prompts.kit import setup
+from ..reconcile.rig import Rig, standard_world
+from .kit import desired as kit_desired
+from .kit import kit, session_id, wire
 
 SID = "01930028-0000-7000-8000-000000000028"
 VM = "vm-0000abcd"
@@ -148,3 +155,78 @@ def test_without_the_hub_s_values_the_start_fails_visibly(
     assert body(selection.Choice(access="platform", model_id="m", env={"ANTHROPIC_MODEL": "m"}))["env"] == {
         "ANTHROPIC_MODEL": "m"
     }
+
+
+# -- through the two places that build a guest start body: `Starter.start` and `Resumer.resume` ---------------------
+
+WITHOUT = {name: value for name, value in decided.PLATFORM.items() if not name.startswith("default_models.")}
+"""The test device's decisions without `default_models` (an older hub, or a catalog without the field)."""
+
+
+@pytest.fixture
+def own_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The owner's API key record opens (`access.owner_opened`): its storage is not what these tests are about."""
+
+    async def opened(_env: Any, _owner: str, _kind: str) -> access.Opened:
+        return access.Opened("test-own-key-not-real", 1)
+
+    monkeypatch.setattr(access, "owner_opened", opened)
+
+
+async def with_the_change(pool: Any) -> None:
+    """The golden of the kit's VMs holds a guest with the change `CLI-355-default-models`."""
+    async with pool.connection() as conn:
+        await conn.execute("UPDATE runner.golden SET guest_changes = %s", ([start.DEFAULT_MODELS.name],))
+
+
+def creates(guest: Any) -> list[dict[str, Any]]:
+    return [value for name, value in guest.calls if name == "create_session"]
+
+
+def test_a_start_through_the_starter_sends_the_hub_s_default_models_or_fails_visibly(rig: Rig, own_key: None) -> None:
+    """The guest request of `Starter.start` carries the hub's two values for a session of the first program on its
+    owner's API key; without them the start fails `agent_start_failed` before any guest session exists."""
+
+    async def main() -> None:
+        async with rig.env(standard_world()) as env:
+            found = await kit(env)
+            await with_the_change(env.pool)
+            starter = start.Starter(found.session_env)
+            decided.install(HUB)
+            report = await starter.start(kit_desired(1, model_access_pref="api_key"))
+            assert report.started, found.lines
+            [request] = creates(found.guest)
+            assert request["model"] == {"access": "api_key", "model_id": None, "env": SENT}
+            decided.install(base=WITHOUT)
+            report = await starter.start(kit_desired(2, model_access_pref="api_key"))
+            assert (report.started, report.reason) == (False, "agent_start_failed")
+            assert len(creates(found.guest)) == 1
+            assert (await found.transitions(session_id(2)))[-1] == ("failed", "agent_start_failed")
+
+    asyncio.run(main())
+
+
+def test_a_resume_through_the_resumer_sends_the_hub_s_default_models_or_fails_visibly(rig: Rig, own_key: None) -> None:
+    """The guest request of `Resumer.resume` carries the hub's two values for the VM it resumes on; without them the
+    session fails `agent_start_failed` and no guest session is created."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        await with_the_change(env.pool)
+        senv = pk.kit.session_env
+        first = await pk.add_session(state="suspended")
+        second = await pk.add_session(2, state="suspended")
+        before = dict(senv.desired or {})
+        listed = [item for item in before.get("sessions", []) if item.get("session_id") not in (first, second)]
+        ordered = [wire(kit_desired(n, state="suspended", model_access_pref="api_key")) for n in (1, 2)]
+        senv.desired = {**before, "sessions": [*listed, *ordered]}
+        decided.install(HUB)
+        assert await Resumer(senv).resume(await pk.session(first)) == "resumed"
+        [request] = creates(pk.guest)
+        assert request["model"] == {"access": "api_key", "model_id": None, "env": SENT}
+        decided.install(base=WITHOUT)
+        assert await Resumer(senv).resume(await pk.session(second)) == "agent_start_failed"
+        assert (await pk.session(second)).state == "failed"
+        assert len(creates(pk.guest)) == 1
+
+    run_prompts(rig, body)
