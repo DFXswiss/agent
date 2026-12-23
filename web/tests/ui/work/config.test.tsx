@@ -13,7 +13,8 @@ import { WORK_MANAGEMENT } from '../../../src/core/work/features';
 import { RESOLUTION_KIND, TYPE_KIND } from '../../../src/core/work/names';
 import { I18nProvider } from '../../../src/ui/i18n';
 import { preloadScreens } from '../../../src/ui/lazy/screen';
-import { nav, workConfigHidden } from '../../../src/ui/screens/work-config/nav';
+import { topicsHidden } from '../../../src/ui/screens/topics/nav';
+import { nav } from '../../../src/ui/screens/work-config/nav';
 import { routes } from '../../../src/ui/screens/work-config/routes';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { putSealed, sealed, setSwitch } from '../../core/work/fixtures';
@@ -123,15 +124,18 @@ describe('the entries and routes of the configuration', () => {
       ['/o/:org/settings/resolutions', { feature: WORK_MANAGEMENT }],
       ['/o/:org/settings/resolutions/all', { feature: WORK_MANAGEMENT }],
     ]);
+    // the rule of every page of work management of the organization, the one of the topics
+    for (const entry of nav) expect(entry.hidden).toBe(topicsHidden);
     const t = await world();
-    expect(workConfigHidden(t.store.getState())).toBe(false);
+    const hidden = () => nav.map((entry) => entry.hidden!(t.store.getState()));
+    expect(hidden()).toEqual([false, false]);
     setSwitch(t.store, false);
-    expect(workConfigHidden(t.store.getState())).toBe(true);
+    expect(hidden()).toEqual([true, true]);
     setSwitch(t.store, true);
     t.store.update('me', (me) => ({ ...me, userId: '0190f000-0000-7000-8000-00000000beef' }));
-    expect(workConfigHidden(t.store.getState())).toBe(true);
+    expect(hidden()).toEqual([true, true]);
     t.store.update('session', (session) => ({ ...session, activeOrg: null }));
-    expect(workConfigHidden(t.store.getState())).toBe(false);
+    expect(hidden()).toEqual([false, false]);
   });
 });
 
