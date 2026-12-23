@@ -209,6 +209,174 @@ def test_each_pull_request_and_review_gets_its_cause_and_each_difference_counts_
     assert counts(writer)[("pull", "projection")] == 2
 
 
+CORE = {
+    "state": "open",
+    "draft": False,
+    "head_sha": HEAD,
+    "head": "feature",
+    "base": "develop",
+    "labels": ["a", "b"],
+    "author": "dev-one",
+}
+MIRROR = {
+    "state": "open",
+    "merged": False,
+    "draft": False,
+    "head_sha": HEAD,
+    "head_ref": "feature",
+    "base_ref": "develop",
+    "labels": ["b", "a"],
+    "author_login": "dev-one",
+}
+
+
+def pull_row(
+    core: dict[str, Any], mirror: dict[str, Any], *, core_at: int = 2000, mirror_at: int = 2000
+) -> tuple[Any, ...]:
+    """A row of `compare.PULLS`: the reader's side, then the mirror's."""
+    theirs = {**CORE, **core}
+    ours = {**MIRROR, **mirror}
+    return (
+        new_id(),
+        theirs["state"],
+        theirs["draft"],
+        theirs["head_sha"],
+        theirs["head"],
+        theirs["base"],
+        theirs["labels"],
+        theirs["author"],
+        at(core_at),
+        True,
+        ours["state"],
+        ours["merged"],
+        ours["draft"],
+        ours["head_sha"],
+        ours["head_ref"],
+        ours["base_ref"],
+        ours["labels"],
+        ours["author_login"],
+        at(mirror_at),
+        True,
+        ours.get("tie", False),
+    )
+
+
+@pytest.mark.parametrize(
+    ("core", "mirror", "fields"),
+    [
+        ({}, {}, ()),
+        ({"head_sha": "b" * 40}, {}, ("head_sha",)),
+        ({}, {"head_sha": "b" * 40}, ("head_sha",)),
+        ({"head": "other"}, {}, ("head",)),
+        ({}, {"head_ref": "other"}, ("head",)),
+        ({"base": "main"}, {}, ("base",)),
+        ({}, {"base_ref": "main"}, ("base",)),
+        ({"draft": True}, {}, ("draft",)),
+        ({"state": "closed"}, {}, ("state",)),
+        ({"state": "merged"}, {"state": "closed", "merged": True}, ()),
+        ({"state": "closed"}, {"state": "closed", "merged": True}, ("state",)),
+        ({"labels": ["b", "a", "c"]}, {}, ("labels",)),
+        ({"author": "ghost"}, {"author_login": None}, ()),
+        ({"author": "dev-one"}, {"author_login": None}, ("author",)),
+        ({"author": "someone"}, {}, ("author",)),
+        ({"draft": True, "head": "x", "author": "y"}, {}, ("draft", "head", "author")),
+    ],
+)
+def test_each_field_of_a_pull_request_is_compared_with_the_reader_s_side(
+    core: dict[str, Any], mirror: dict[str, Any], fields: tuple[str, ...]
+) -> None:
+    cause, found = compare.pull_cause(pull_row(core, mirror))
+    assert found == fields
+    assert cause == ("projection" if fields else "equal")
+
+
+def test_the_cause_of_a_pull_request_s_difference_follows_the_times_and_the_tie() -> None:
+    differs = {"draft": True}
+    assert compare.pull_cause(pull_row(differs, {}, core_at=2001)) == ("mirror_behind", ("draft",))
+    assert compare.pull_cause(pull_row(differs, {}, mirror_at=2001)) == ("core_behind", ("draft",))
+    assert compare.pull_cause(pull_row(differs, {"tie": True}, core_at=2001)) == ("tie", ("draft",))
+    assert compare.pull_cause(pull_row({}, {"tie": True})) == ("equal", ())
+    row = list(pull_row({}, {}))
+    row[9] = None
+    assert compare.pull_cause(row) == ("not_projected", ())
+    row[19] = False
+    assert compare.pull_cause(row) == ("repository_unknown", ())
+
+
+def review_row(
+    core: dict[str, Any], mirror: dict[str, Any] | None, *, ended: bool = False, tie: bool = False
+) -> tuple[Any, ...]:
+    """A row of `compare.REVIEWS`: the reader's side, then the mirror's record (None for none)."""
+    values = (2, REVIEW_HEAD, "no_defect", 0, MODEL, False, "reviewer")
+    names = ("run", "head_sha", "result", "defects", "model", "blocks_merge", "author")
+    theirs = tuple(core.get(name, value) for name, value in zip(names, values, strict=True))
+    if mirror is None:
+        return (new_id(), *theirs, *([None] * 9), False)
+    ours = tuple(mirror.get(name, value) for name, value in zip(names, values, strict=True))
+    return (new_id(), *theirs, 41, *ours, ended, tie)
+
+
+@pytest.mark.parametrize("name", ["run", "head_sha", "result", "defects", "model", "blocks_merge", "author"])
+def test_each_field_of_a_review_record_is_compared(name: str) -> None:
+    other: dict[str, Any] = {
+        "run": 1,
+        "head_sha": "b" * 40,
+        "result": "defects",
+        "defects": 2,
+        "model": "another",
+        "blocks_merge": True,
+        "author": "someone",
+    }
+    assert compare.review_cause(review_row({name: other[name]}, {})) == ("projection", (name,))
+    assert compare.review_cause(review_row({}, {name: other[name]})) == ("projection", (name,))
+
+
+def test_the_cause_of_a_review_record() -> None:
+    assert compare.review_cause(review_row({}, {})) == ("equal", ())
+    assert compare.review_cause(review_row({"author": "ghost"}, {"author": None})) == ("equal", ())
+    assert compare.review_cause(review_row({}, {"author": None})) == ("projection", ("author",))
+    assert compare.review_cause(review_row({}, None)) == ("not_projected", ())
+    assert compare.review_cause(review_row({}, {}, ended=True)) == ("ended", ())
+    assert compare.review_cause(review_row({"run": 1}, {}, ended=True, tie=True)) == ("ended", ("run",))
+    assert compare.review_cause(review_row({"run": 1}, {}, tie=True)) == ("tie", ("run",))
+    assert compare.review_cause(review_row({}, {}, tie=True)) == ("equal", ())
+
+
+def test_changed_fields_under_the_same_cause_are_written_and_not_counted_again(
+    writer: Connection, owner: Connection
+) -> None:
+    deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(12), "opened", 2000))], NOW)
+    hooked = core_repo(owner, "invented-org/mirror")
+    behind = core_pull(owner, hooked, 12, 3000, draft=True)
+    walk(writer, "pull")
+    assert causes(writer)[behind] == ("mirror_behind", ["draft"])
+    owner.execute("UPDATE hub.core_pull SET labels = '{other}' WHERE id = %s", (behind,))
+    later = NOW + timedelta(minutes=1)
+    with writer.transaction():
+        compare.compare_page(writer, "pull", later)
+    assert causes(writer)[behind] == ("mirror_behind", ["draft", "labels"])
+    assert one(writer, "SELECT since FROM hub.gh_compare WHERE id = %s", behind) == (later,)
+    assert counts(writer)[("pull", "mirror_behind")] == 1
+    owner.execute("UPDATE hub.core_pull SET draft = false, labels = '{ci}' WHERE id = %s", (behind,))
+    walk(writer, "pull")
+    owner.execute("UPDATE hub.core_pull SET draft = true WHERE id = %s", (behind,))
+    walk(writer, "pull")
+    assert counts(writer)[("pull", "mirror_behind")] == 2  # equal in between: the new difference counts again
+
+
+def test_the_walk_takes_each_row_once_in_the_order_of_its_id(writer: Connection, owner: Connection) -> None:
+    hooked = core_repo(owner, "invented-org/mirror")
+    ids = sorted(core_pull(owner, hooked, number, 2000) for number in (5, 3, 1, 4, 2))
+    seen: list[UUID] = []
+    for _ in range(3):
+        before = set(causes(writer))
+        walk(writer, "pull", page=2)
+        seen.extend(sorted(set(causes(writer)) - before))
+        position = one(writer, "SELECT after_id FROM hub.gh_position WHERE name = 'compare_pull'")[0]
+        assert position in (None, ids[len(seen) - 1])
+    assert seen == ids
+
+
 def test_a_known_tie_is_its_own_cause(writer: Connection, owner: Connection) -> None:
     repo = double()
     tied = [

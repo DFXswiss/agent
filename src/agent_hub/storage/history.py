@@ -798,8 +798,8 @@ recorded in KONZEPT part D."""
 
 _DECISION_B = "not archived by the owner's decision B of 2026-12-14 (KONZEPT E-66 amendment B, ADR-111 addendum B)"
 _MIRROR = (
-    "rebuilt from the append-only github_delivery_raw in the order of seq: every overwritten fact is the delivery its"
-    " row named in seq (ADR-2032 S3a)"
+    "rebuilt from the append-only github_delivery_raw in the order of seq up to the projector's position"
+    " (ghmirror/projections.py): every overwritten fact is the delivery its row named in seq (ADR-2032 S3a)"
 )
 
 EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
@@ -971,8 +971,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_count": ("additive", "an update only adds (ADR-2032 S3a, ghmirror/projector.py)"),
         "gh_sync_reason": (
             "kept",
-            "never deleted; closed_at and closed_seq are set once by a newer fact of the object (ADR-2032 S3a,"
-            " ghmirror/store.py)",
+            "never deleted; closed_at and closed_seq are set once by a newer fact of the object, or as the reason is"
+            " recorded for a delivery whose object cannot be read (ADR-2032 S3a, ghmirror/store.py)",
         ),
         "platform_role": ("projection", "rebuilt from platform_entry (platform/projections.py)"),
         "platform_policy": ("projection", "rebuilt from platform_entry (platform/projections.py)"),

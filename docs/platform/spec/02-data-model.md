@@ -1373,8 +1373,10 @@ audit row.
 - Table: `gh_repo`
   - Columns: `id` bigint PK (GitHub's repository ID), `owner_id` bigint, `owner_login`, `full_name` (lower case), `private`, `fork`, `archived`, `default_ref` NULL, `deleted`, `fact_digest` bytea (32), `seq` NULL, `as_of`, `written_at`, `source` (`delivery`, `import`, `read`); indexes (`full_name`, `as_of` DESC), (`owner_id`)
   - Notes: the mirror of ADR-2032 (package S3a, hub migration `20261222201947_github_mirror`): a repository as the newest stored delivery names it, written by the job `ghmirror.project` (`agent_hub.ghmirror`) under the order rule of `as_of` (the repository's `updated_at`);
-    every mirror row carries `seq` (the delivery that wrote it), `as_of`, `written_at` and `source`, and `fact_digest` (the projected facts without `as_of`: a second hook's copy writes nothing, a different digest at the same `as_of` is a tie with a reason);
-    class `projection` (rebuilt from `github_delivery_raw`), not exported (open decision O-2)
+    every mirror row carries `seq` (the delivery that wrote it), `as_of`, `written_at` (the delivery's `received_at`) and `source`, and `fact_digest` (the projected facts without `as_of`: a second hook's copy writes nothing, a different digest at the same `as_of` is a tie with one reason);
+    `deleted` is not final here: a newer fact that is no deletion opens a restored repository again, and at the same time a deletion wins; another `owner_id` is taken only from a `repository` `transferred`;
+    a fact that names another repository or owner than the held row, deletes through another owner's hook or lies more than five minutes after its delivery's arrival writes no row of the mirror and gets a reason (`gh_sync_reason`, `foreign` or `future`); the first fact of an object is taken as it comes until the owner mapping of S3b;
+    class `projection`, rebuilt from `github_delivery_raw` up to the projector's position (`agent_hub.ghmirror.projections`, the only writer that deletes rows of the mirror), not exported (open decision O-2)
 - Table: `gh_pull`
   - Columns: `id` bigint PK (GitHub's pull request ID), `repository_id`, `number` (UNIQUE with `repository_id`), `state` (`open`, `closed`), `merged`, `draft`, `author_id` NULL, `author_login` NULL, `head_ref`, `head_sha`, `head_repository_id` NULL;
     `base_ref`, `base_sha`, `label_ids` bigint[], `labels` text[], `created_at`, `closed_at` NULL, `merged_at` NULL, `merged_by` NULL, `merge_sha` NULL, `auto_merge`;
@@ -1383,7 +1385,7 @@ audit row.
     class `projection`, not exported
 - Table: `gh_pull_event`
   - Columns: `id` uuid PK, `pull_id`, `repository_id`, `number`, `action`, `at`, `actor_id` NULL, `actor_login` NULL, `detail` NULL, `seq` NULL, `written_at`, `source`; UNIQUE index (`pull_id`, `action`, `at`, `actor_id`, `detail`) NULLS NOT DISTINCT
-  - Notes: one action of a pull request a delivery named (ADR-2032 S3a), the sender as its actor; the same event over a second hook is one row; append-only (E-66: the triggers refuse every change); not exported
+  - Notes: one action of a pull request a delivery named (ADR-2032 S3a), the sender as its actor; the same event over a second hook is one row, and so is an identical action of the same actor in the same second (a limit until the import of S3c reads the timeline); none for a refused fact of its pull request; append-only (E-66: the triggers refuse every change); not exported
 - Table: `gh_label`
   - Columns: `id` bigint PK (GitHub's label ID), `repository_id`, `name`, `color` NULL, `deleted`, `fact_digest`, `seq` NULL, `written_at`, `source`; index (`repository_id`)
   - Notes: a label of the mirror (ADR-2032 S3a): inserted when new from a pull request's labels or a `label` `created`, replaced by a `label` `edited` in the order of the deliveries (a label object carries no time), `deleted` final; class `projection`, not exported
@@ -1405,8 +1407,8 @@ audit row.
   - Columns: `name` PK (`projector`, `compare_pull`, `compare_review`), `seq` (the projector's position in `github_delivery_raw`), `after_id` NULL (the comparison's position in `core_pull` or `core_review`), `moved_at` NULL
   - Notes: the positions of the jobs `ghmirror.project` and `ghmirror.compare` (ADR-2032 S3a), seeded by the migration (class `cursor`); not exported
 - Table: `gh_compare`
-  - Columns: `id` uuid PK (the row of `core_pull` or `core_review`), `subject` (`pull`, `review`), `cause` (`equal`, `repository_unknown`, `not_projected`, `mirror_behind`, `core_behind`, `projection`, `ended`), `fields` text[], `since`; partial index (`subject`, `cause`) WHERE `cause` <> 'equal'
-  - Notes: the comparison's current result per row of the pull reader (ADR-2032 S3a, section 3.7); a change to a difference is counted once in `gh_count` (class `3c`); not exported
+  - Columns: `id` uuid PK (the row of `core_pull` or `core_review`), `subject` (`pull`, `review`), `cause` (`equal`, `repository_unknown`, `not_projected`, `mirror_behind`, `core_behind`, `projection`, `ended`, `tie`), `fields` text[], `since`; partial index (`subject`, `cause`) WHERE `cause` <> 'equal'
+  - Notes: the comparison's current result per row of the pull reader (ADR-2032 S3a, section 3.7), `tie` for a difference while the mirror's object has an open reason `tie`; each change of a row's cause to a difference is counted in `gh_count` on the UTC day of the change (class `3c`); not exported
 - Table: `github_delivery_count`
   - Columns: (`day`, `outcome` CHECK in (`received`,`refused`,`handoff_failed`), `reason`) PK, `count`
   - Notes: deliveries per UTC day: received by event (every event, `reason` CHECK `^[a-z][a-z0-9_]{0,63}$` NOT VALID since `20261221213000_github_delivery_raw`), refused by reason, stored ones whose hand-off to the pull reader failed by event (`handoff_failed`, hub migration `20261214184152_handoff_failed_count`, ADR-1137 section 3), for the hub's textfile; not exported
@@ -2214,7 +2216,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)
-  - Tables (ADR-2032 S3a): `gh_repo`, `gh_pull`, `gh_label`, `gh_comment`, `gh_a38_review` (from `github_delivery_raw`, each row naming its delivery in `seq`; `20261222201947_github_mirror`)
+  - Tables (ADR-2032 S3a): `gh_repo`, `gh_pull`, `gh_label`, `gh_comment`, `gh_a38_review` (from `github_delivery_raw`, each row naming its delivery in `seq`, replayed up to the projector's position by `agent_hub.ghmirror.projections`; `20261222201947_github_mirror`)
 - Class: `seeded`
   - Meaning: a migration seeds it; the restore replaces the seeded row
   - Tables: `metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`
@@ -2249,7 +2251,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `audit_read_wait` (`chained_seq` set once when the row is appended to `audit`, no DELETE grant; `20261218173012_audit_read_wait`),
     `log_query` (`outcome`, `entries`, `finished_at` set once when the query ends, every attempt audited as `loki.read`; `0106_production_logs`), `job_memory` (the writer may only read and insert, a repeated item of the same job changes nothing, no job prunes a row;
     `20261210090918_cpu_health`), `access_decision` and `access_observation` (the writer may only read and insert; `20261210100509_access_decisions`, `20261210100510_access_limits`), `access_limit` (`ended_at` set once by a newer fact, a new limit adds a row; `20261210100510_access_limits`)
-  - Tables (ADR-2032 S3a): `gh_sync_reason` (`closed_at` and `closed_seq` set once by a newer fact of the object; `20261222201947_github_mirror`)
+  - Tables (ADR-2032 S3a): `gh_sync_reason` (`closed_at` and `closed_seq` set once by a newer fact of the object, or as it is recorded for a reason of kind `delivery`; `20261222201947_github_mirror`)
 
 Every other table is append-only ([AO]).
 The catalog test `tests/platform/hub/storage/test_history.py` compares

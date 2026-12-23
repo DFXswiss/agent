@@ -63,6 +63,20 @@ def test_the_figures_name_the_position_the_lag_the_outcomes_the_reasons_and_the_
     assert figures.lines(None) == []
 
 
+def test_the_figures_never_go_below_zero_and_count_only_open_reasons(writer: Connection) -> None:
+    stored(writer, Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000)), NOW)
+    found = figures.measure(writer, NOW - timedelta(seconds=5))  # a delivery received after the measurement's time
+    assert (found.behind, found.lag_seconds) == (1, 0.0)
+    writer.execute("UPDATE hub.gh_position SET seq = 7 WHERE name = 'projector'")  # past the newest stored delivery
+    assert (figures.measure(writer, NOW).position, figures.measure(writer, NOW).behind) == (7, 0)
+    writer.execute(
+        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, cause, seq, opened_at, closed_at, closed_seq) VALUES"
+        " (gen_random_uuid(), 'pull', 1, 'tie', 1, now(), now(), 2), (gen_random_uuid(), 'pull', 2, 'tie', 1, now(),"
+        " NULL, NULL)"
+    )
+    assert figures.measure(writer, NOW).reasons == (("pull", "tie", 1),)
+
+
 def test_the_textfile_names_the_mirror_only_while_its_switch_is_on(
     writer: Connection, hub_config: HubConfig, tmp_path: Path
 ) -> None:

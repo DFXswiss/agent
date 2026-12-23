@@ -239,6 +239,14 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - Amended on 2026-12-22 (S3a, #2110): two facts of one object with the same order key and different content keep the larger digest of the facts (`fact_digest`), so every order of the deliveries ends in the same row, and the object gets the reason `tie`.
 - Amended on 2026-12-22 (S3a, #2110): the position of the projector is the table `gh_position`, not `gh_projection`, because no name of the hub's schema may hold the word `project` (`tests/platform/hub/test_schema.py`); it also holds the positions of the comparison.
 - Amended on 2026-12-22 (S3a, #2110): a pull request's title is a text like its body, so neither is a column of `gh_pull`; `text_seq` and `text_digest` stand for both.
+- Amended on 2026-12-23 (S3a, #2110): GitHub restores a deleted repository under the same ID, so `deleted` is not final in `gh_repo`: a newer fact that is no deletion opens the repository again, and at the same time a deletion wins; `deleted` stays final for `gh_comment` and `gh_label`.
+- Amended on 2026-12-23 (S3a, #2110): a tie opens its reason once; while the object has an open reason `tie`, a further copy of either fact opens none and counts none, so every order of the deliveries over both hooks ends in one reason and one count.
+- Amended on 2026-12-23 (S3a, #2110): `gh_pull_event` keeps one row per pull request, action, time, actor and detail, so an identical action of the same actor in the same second is one row; GitHub's times are whole seconds, and the second action is lost to the mirror until the import of S3c reads the timeline.
+- Amended on 2026-12-23 (S3a, #2110): the mirror takes every hooked owner's deliveries and GitHub's IDs are global, so a fact that would write a row is refused, with a reason `foreign` or `future` for its object instead of the row, when the held row of a pull request, a comment or a label names another repository, when it gives a held repository another owner and is no `repository` `transferred`, when it deletes through a hook of another owner than the row's repository's (`hub.github_hook`), or when its time lies more than five minutes after its delivery's arrival.
+  The first fact of an object the mirror does not hold has nothing to be compared with and is taken as it comes; this limit stays until the owner mapping of S3b names which owner may write which repository.
+  A deletion that comes only through the App's hook is refused as well, because that hook speaks for every installing owner; the owner's own hook brings the same deletion, and the reason makes the synchronizer read the object.
+- Amended on 2026-12-23 (S3a, #2110): a reason for a delivery whose object cannot be read (kind `delivery`) names the repository where the payload does and is a recorded event, closed as it is recorded and counted with the delivery's outcome; the reasons of objects stay open until a newer fact closes them, one per object and cause.
+- Amended on 2026-12-23 (S3a, #2110): the tables of the class `projection` are rebuilt by `agent_hub.ghmirror.projections` (`agent-hub rebuild-projections`): it empties them and replays the stored deliveries up to the projector's position, and each row's `written_at` is its delivery's `received_at`, so the rebuild writes the rows the projector wrote.
 
 ### 4.2 The projector
 
@@ -651,10 +659,12 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Switch: `github_mirror`.
 - Amended on 2026-12-22: S3 is built in three pull requests, each behind `github_mirror`.
   S3a (#2110): the projector, its position (`gh_position`), `gh_sync_reason`, the tables of repositories, pull requests, pull events, labels, comments and A38 review records from deliveries, the comparison with `hub.core_pull` and `hub.core_review` counted by cause (`gh_compare`, `gh_count`), and the figures in the textfile.
+  Amended on 2026-12-23 (#2110): S3a projects every hooked owner's deliveries, as O-2 recommends, so switching `github_mirror` on in production waits for the owner's decision O-2.
   S3b: reviews, review comments, review threads and issues, and the owner mapping of section 4.5 with the route of an organization's administrator that creates it.
   S3c: the import of section 4.6 with the timeline of every open pull request and `gh_table_scope`, paced in the background lane and counted by S0's counter.
 - Amended on 2026-12-22 (S3a, #2110): the anchor's query does not exist before S7, so S3a compares with the rows the pull reader of today writes from its reconciliation and its reads after deliveries; their `written_by` says which.
   The causes of S3a are `repository_unknown`, `not_projected` (no delivery of the object since the hook; the import of S3c brings them), `mirror_behind`, `core_behind`, `projection` and, for a review record, `ended`.
+  Amended on 2026-12-23 (#2110): a difference of a row whose object has an open reason `tie` has the cause `tie` of its own, so a known tie is not counted as a defect of a projection.
   S1's list of deliveries tells `delivery_missing` from `delivery_late` once both are on `develop`.
 - Amended on 2026-12-22 (S3a, #2110): the operator page `GET /v1/platform/github-mirror` is S1's (#2090); whichever of the two pull requests merges second adds the mirror's figures there (`agent_hub.ghmirror.figures.Figures.as_dict`), until then they are in the textfile.
 
@@ -777,6 +787,7 @@ What the packages add before anything is removed:
 - Growth of the stored deliveries: the measured hour stored 6 417 rows; the bytes per day are figure F7.
 - How many more rows every event and a second hook per owner bring is not known before S2 is released; S0's measurement of bytes per day and event shows it, and no figure is assumed here.
 - Growth of the mirror: a row holds no text, and every write of an existing row adds one row to the history; the bytes per day of both are measured per table (`agent_hub_table_bytes`) from S3 on and are part of each package's measurement.
+  Amended on 2026-12-23 (S3a, #2110): the tables written from deliveries keep no history (section 4.1, amendment of 2026-12-22): an overwrite replaces its row, and the growth is that of the rows themselves, of `gh_pull_event` and of `gh_sync_reason`, measured the same way.
 - Bound: the alarm of W4 fires before the disk fills, and the operator sizes the disk from seven days of measured bytes, as ADR-1937 section 4.8 decided; the hub deletes nothing.
   Amended on 2026-12-22: the alarm is `agent-hub-github-deliveries-fill-disk` of S0 (#2065), beside `agent-hub-data-volume-warning` and `-critical`: it fires while the free bytes of the data volume last fewer than 30 days at the deliveries' bytes per day of the last six hours.
 

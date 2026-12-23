@@ -12,7 +12,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Repo
 from agent_hub.backup import rebuild
 from agent_hub.config import HubConfig
-from agent_hub.ghmirror import projections
+from agent_hub.ghmirror import facts, projections, store
 from agent_hub.registry import PROJECTION_REBUILDERS, merge_mappings
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.ghmirror.support import (
@@ -97,6 +97,20 @@ def test_the_rebuild_writes_the_rows_the_projector_wrote_and_repairs_a_damaged_o
     assert repaired.rebuilt["ghmirror"] == projected  # the delivery after the position waits for the projector
     assert _rows(writer) == before
     assert rebuild.rebuild(writer, hub_config, check=True).differences == ()
+
+
+def test_a_fact_applied_for_the_rebuild_writes_its_rows_only(writer: Connection) -> None:
+    one_way = gh.pull_request(double(), pull(labels=["a"]), "labeled", 3000)
+    other = gh.pull_request(double(), pull(labels=["b"]), "labeled", 3000)
+    delivery = store.Delivery(1, NOW, None)
+    with writer.transaction():
+        for payload in (one_way, other, gh.pull_request(double(), pull(), "edited", 4000)):
+            applied = store.apply(writer, facts.read("pull_request", payload), delivery, NOW, record=False)
+            assert applied.ties == []
+    assert one(writer, "SELECT count(*), max(as_of) FROM hub.gh_pull")[0] == 1
+    assert one(writer, "SELECT count(*) FROM hub.gh_label") == (3,)  # a, b and ci
+    for table in ("gh_pull_event", "gh_sync_reason", "gh_count"):
+        assert one(writer, f"SELECT count(*) FROM hub.{table}") == (0,), table
 
 
 def test_the_rebuild_touches_no_reason_count_position_comparison_or_event(

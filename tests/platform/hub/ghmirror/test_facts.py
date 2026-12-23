@@ -266,6 +266,107 @@ def test_a_label_event_gives_the_label_and_its_deletion() -> None:
         facts.read("label", payload)
 
 
+def test_a_merge_time_alone_names_a_merge_and_only_a_merge_keeps_its_commit() -> None:
+    payload = opened()
+    payload["pull_request"].update({"merged": False, "merged_at": "1970-01-01T01:00:00Z", "merge_commit_sha": "E" * 40})
+    found = facts.read("pull_request", payload).pull
+    assert found is not None
+    assert (found.merged, found.merge_sha) == (True, None)  # GitHub's test merge commit of an open pull request
+    payload["pull_request"].update({"merged": True})
+    merged = facts.read("pull_request", payload).pull
+    assert merged is not None
+    assert merged.merge_sha == "e" * 40
+    payload["pull_request"].update({"merged": None, "merged_at": None})
+    plain = facts.read("pull_request", payload).pull
+    assert plain is not None
+    assert (plain.merged, plain.merge_sha) == (False, None)
+
+
+def test_a_sha_is_kept_in_lower_case_and_only_in_its_two_lengths() -> None:
+    assert facts._sha("ABCDEF" + "0" * 34) == "abcdef" + "0" * 34
+    assert facts._sha("A" * 64) == "a" * 64
+    for odd in ("a" * 39, "a" * 41, "a" * 63, "g" * 40, None, 7):
+        assert facts._sha(odd) is None
+    payload = opened()
+    payload["pull_request"]["head"]["sha"] = "C" * 40
+    found = facts.read("pull_request", payload).pull
+    assert found is not None
+    assert found.head_sha == "c" * 40
+
+
+@pytest.mark.parametrize(
+    ("value", "kept"),
+    [(0, None), (1, 1), (2**63 - 1, 2**63 - 1), (2**63, None), (-1, None), (True, None), ("1", None)],
+)
+def test_the_bounds_of_an_id(value: object, kept: int | None) -> None:
+    assert facts._id(value) == kept
+
+
+@pytest.mark.parametrize(
+    ("value", "kept"),
+    [(0, None), (1, 1), (2**31 - 1, 2**31 - 1), (2**31, None), (False, None), (1.0, None)],
+)
+def test_the_bounds_of_a_number(value: object, kept: int | None) -> None:
+    assert facts._number(value) == kept
+
+
+def test_the_bounds_of_a_text_a_login_and_a_colour() -> None:
+    assert facts._text("x" * 255) == "x" * 255
+    assert facts._text("x" * 256) is None
+    assert facts._text("ä" * 127) == "ä" * 127  # 254 bytes
+    assert facts._text("ä" * 128) is None  # 256 bytes: the bound is UTF-8 bytes
+    assert facts._text("") is None
+    assert facts._text(5) is None
+    assert facts._text("x" * 100, 100) == "x" * 100
+    assert facts._text("x" * 101, 100) is None
+    payload = opened(user="u" * 100)
+    found = facts.read("pull_request", payload).pull
+    assert found is not None
+    assert found.author_login == "u" * 100
+    long_login = opened()
+    long_login["pull_request"]["user"]["login"] = "u" * 101
+    found = facts.read("pull_request", long_login).pull
+    assert found is not None
+    assert found.author_login is None
+    for colour, kept in (("ABCDEF", "abcdef"), ("abcde", None), ("abcdeff", None), ("", None)):
+        assert facts.label({"id": 3, "name": "x", "color": colour}, 7) == facts.LabelFact(3, 7, "x", kept, False)
+
+
+def test_the_repository_names_its_settings() -> None:
+    payload = opened()
+    payload["repository"].update({"private": True, "fork": True, "archived": True, "default_branch": "trunk"})
+    found = facts.repository(payload)
+    assert found is not None
+    assert (found.private, found.fork, found.archived, found.default_ref) == (True, True, True, "trunk")
+    payload["repository"].update({"private": "yes", "fork": 1, "archived": None, "default_branch": ""})
+    odd = facts.repository(payload)
+    assert odd is not None
+    assert (odd.private, odd.fork, odd.archived, odd.default_ref) == (False, False, False, None)
+
+
+@pytest.mark.parametrize(
+    ("action", "extra", "detail"),
+    [
+        (
+            "review_requested",
+            {"requested_reviewer": {"login": "rev-one"}, "requested_team": {"slug": "core-team"}},
+            "rev-one",
+        ),
+        ("review_requested", {"requested_reviewer": None, "requested_team": {"slug": "core-team"}}, "core-team"),
+        ("review_request_removed", {"requested_reviewer": {"login": "rev-two"}}, "rev-two"),
+        ("unassigned", {"assignee": {"login": "dev-three"}}, "dev-three"),
+        ("unlabeled", {"label": {"id": 5, "name": "x" * 256}}, None),
+        ("closed", {"assignee": {"login": "dev-three"}}, None),
+    ],
+)
+def test_the_reviewer_comes_before_the_team_and_every_other_action_names_its_own(
+    action: str, extra: dict[str, Any], detail: str | None
+) -> None:
+    found = facts.read("pull_request", gh.pull_request(double(), pull(), action, 2000, **extra))
+    assert found.pull_event is not None
+    assert found.pull_event.detail == detail
+
+
 def test_a_delivery_names_its_object_and_repository_as_far_as_they_can_be_read() -> None:
     assert facts.named("pull_request", opened()) == ("pull", 1212, 7)
     comment = gh.issue_comment(double(), 12, "created", 2500, comment=9)

@@ -1,15 +1,19 @@
-"""U-HUB-ghmirror (timing, ADR-1191): every statement of the mirror's projector, of its comparison and of its figures
-stays within 100 ms on each single call, on a real PostgreSQL, at the volume plan section 9 names - 50 repositories and
-50 000 pull requests - and each uses its index.
+"""U-HUB-ghmirror (timing, ADR-1191): every statement of the mirror's projector, of its comparison, of its figures and
+of its rebuilder stays within 100 ms on each single call, on a real PostgreSQL, at the volume plan section 9 names - 50
+repositories and 50 000 pull requests.
 
 The jobs run outside every request, but each of their statements holds rows a request may need, so each one is bounded
 like a request's (ADR-1191 section 3, plan section 9: "every statement of the projector ... is timed as a job's
 statement"). Seeded: `KNOWN_REPOS` repositories, `REPOS` of them with `PULLS` pull requests (`EVENTS` actions and
 `COMMENTS` comments each, every tenth comment an A38 record), `RAW` stored deliveries (more than a day at the measured
-peak of 6 417 an hour), `REASONS` reasons of which every `REASONS_EVERY`th is open, a year of counts, and the pull
-reader's rows of the same pull requests with their comparison.
-Measured: every statement of `store.STATEMENTS`, `projector.STATEMENTS`, `compare.STATEMENTS` and
-`figures.STATEMENTS`, each call, never an average, and the plan of each reads by its index.
+peak of 6 417 an hour) through `HOOKS` hooks, `REASONS` reasons of which every `REASONS_EVERY`th is open, a year of
+counts, the pull reader's rows of the same pull requests and their review records, and the comparison's results of
+both subjects: `DIFFERING` rows that differ - until the import of S3c nearly every row is `not_projected`.
+Measured: every statement of `store.STATEMENTS`, `projector.STATEMENTS`, `compare.STATEMENTS`, `figures.STATEMENTS`
+and `projections.STATEMENTS`, each call, never an average. The plan of each reads by its index, but two:
+`figures.COUNTS` sums every row of `hub.gh_count` - the counters of every day since the first, a full read by design,
+measured at a year of counts - and `figures.DIFFERENCES` counts the differing rows through their partial index, which at
+this volume is every row of `hub.gh_compare`, so the planner may read the table instead; both are measured each call.
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.ghmirror import compare, figures, projector, store
+from agent_hub.ghmirror import compare, figures, projections, projector, store
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.quiet import quiet
 
@@ -43,6 +47,10 @@ REASONS = 200_000
 REASONS_EVERY = 10
 """Every tenth reason is open (20,000), the others closed by a newer fact of their object."""
 DAYS = 365
+HOOKS = 2_000
+"""Hooks of `hub.github_hook`, the retired ones of years of rotations among them."""
+REVIEWS_COMPARED = 50_000
+"""Results of the review records' comparison; with the 50 000 pull requests about 100 000 differing rows."""
 ORG = UUID("01a2a000-0000-7000-8000-0000000000d0")
 NOW = FIXED_NOW
 SEEDED = (
@@ -56,6 +64,7 @@ SEEDED = (
     "hub.gh_count",
     "hub.gh_compare",
     "hub.github_delivery_raw",
+    "hub.github_hook",
     "hub.core_repo",
     "hub.core_pull",
     "hub.core_review",
@@ -118,11 +127,20 @@ def _seed(owner: psycopg.Connection[Any]) -> None:
         " FROM generate_series(0, %s) d, unnest(ARRAY['projected', 'skipped']) o, generate_series(1, 40) e",
         (NOW, DAYS - 1),
     )
+    hook = "('01a2a000-0000-7000-8000-' || lpad(to_hex({}), 12, '0'))::uuid"
+    owner.execute(
+        "INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by, retired_at)"
+        f" SELECT {hook.format('n')}, 'owner-' || n %% 100, sha256(n::text::bytea),"
+        " %s::timestamptz - n * interval '1 hour', %s,"
+        " CASE WHEN n > 20 THEN %s::timestamptz - (n - 1) * interval '1 hour' END FROM generate_series(1, %s) n",
+        (NOW, ORG, NOW, HOOKS),
+    )
     owner.execute(
         "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, headers, body, size, digest,"
-        " received_at) SELECT n, 'delivery-' || n, %s, 'pull_request', '{}', '{}'::bytea, 2, sha256('{}'::bytea),"
-        " %s::timestamptz - (%s - n) * interval '500 milliseconds' FROM generate_series(1, %s) n",
-        (ORG, NOW, RAW, RAW),
+        f" received_at) SELECT n, 'delivery-' || n, {hook.format('n %% 20 + 1')}, 'pull_request', '{{}}',"
+        " '{}'::bytea, 2, sha256('{}'::bytea), %s::timestamptz - (%s - n) * interval '500 milliseconds'"
+        " FROM generate_series(1, %s) n",
+        (NOW, RAW, RAW),
     )
     owner.execute("UPDATE hub.gh_position SET seq = %s WHERE name = 'projector'", (RAW - 100,))
     owner.execute(
@@ -148,8 +166,18 @@ def _seed(owner: psycopg.Connection[Any]) -> None:
     )
     owner.execute(
         "INSERT INTO hub.gh_compare (id, subject, cause, fields, since) SELECT id, 'pull',"
-        " CASE WHEN number %% 50 = 0 THEN 'mirror_behind' ELSE 'equal' END, '{}', %s FROM hub.core_pull",
+        " CASE WHEN number %% 50 = 0 THEN 'mirror_behind' ELSE 'not_projected' END, '{}', %s FROM hub.core_pull",
         (NOW,),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_compare (id, subject, cause, fields, since) SELECT id, 'review', 'not_projected', '{}', %s"
+        " FROM hub.core_review",
+        (NOW,),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_compare (id, subject, cause, fields, since) SELECT gen_random_uuid(), 'review',"
+        " 'not_projected', '{}', %s FROM generate_series(1, %s - (SELECT count(*) FROM hub.core_review))",
+        (NOW, REVIEWS_COMPARED),
     )
     owner.execute("ANALYZE " + ", ".join(SEEDED))
 
@@ -196,8 +224,11 @@ def test_every_statement_of_the_mirror_stays_within_100_ms(
     _store(writer)
     _compare(writer)
     _figures(writer)
+    _projections(writer)
     for label, slowest in sorted(SLOWEST.items(), key=lambda item: -item[1]):
         print(f"slowest {slowest:6.1f} ms  {label}")
+    for label, plan in PLANS.items():
+        print(f"plan {label}: {plan}")
 
 
 MIDDLE = PULLS // 2
@@ -208,7 +239,7 @@ COMMENT = MIDDLE * 100 + 1
 def _projector(writer: psycopg.Connection[Any]) -> None:
     """The projector's own statements: its lock, the next delivery by the primary key, the count and the position."""
     assert set(projector.STATEMENTS) == {projector.LOCK, projector.NEXT, projector.ADVANCE, projector.COUNT}
-    _uses(writer, projector.NEXT, (), "github_delivery_raw_pkey", "gh_position_pkey")
+    _uses(writer, projector.NEXT, (), "github_delivery_raw_pkey", "gh_position_pkey", "github_hook_pkey")
     _uses(writer, projector.ADVANCE, (RAW, NOW, RAW), "gh_position_pkey")
     _uses(writer, projector.COUNT, (NOW.date(), "projected", "pull_request", 1), "gh_count_pkey")
     with writer.transaction(force_rollback=True):
@@ -360,13 +391,36 @@ def _compare(writer: psycopg.Connection[Any]) -> None:
     }
 
 
+PLANS: dict[str, str] = {}
+"""The plans of the two statements that read more than an index range (module docstring), printed at the end."""
+
+
 def _figures(writer: psycopg.Connection[Any]) -> None:
     """The figures of the textfile."""
     _uses(writer, figures.POSITION, (), "gh_position_pkey", "github_delivery_raw_pkey")
     _uses(writer, figures.REASONS, (), "gh_sync_reason_open")
-    _uses(writer, figures.DIFFERENCES, (), "gh_compare_differs")
+    PLANS["figures.COUNTS"] = _plan(writer, figures.COUNTS, ())
+    PLANS["figures.DIFFERENCES"] = _plan(writer, figures.DIFFERENCES, ())
+    assert "gh_count" in PLANS["figures.COUNTS"]
+    assert "gh_compare" in PLANS["figures.DIFFERENCES"]
     found = figures.measure(writer, NOW)
     assert (found.behind, len(found.deliveries)) == (100, 80)
+    assert sum(count for _subject, _cause, count in found.differences) == PULLS + REVIEWS_COMPARED
+    assert sum(count for _kind, _cause, count in found.reasons) == REASONS // REASONS_EVERY
     for statement in figures.STATEMENTS:
         _each_call(_name(figures, statement), functools.partial(writer.execute, statement))
     _each_call("figures.measure", lambda: figures.measure(writer, NOW))
+
+
+def _projections(writer: psycopg.Connection[Any]) -> None:
+    """The rebuilder's own statements: a page of stored deliveries and a batch of each table it empties."""
+    assert set(projections.STATEMENTS) == {*projections.CLEAR.values(), projections.PAGE}
+    _uses(writer, projections.PAGE, (RAW - 300, projections.PAGE_ROWS), "github_delivery_raw_pkey", "github_hook_pkey")
+    with writer.transaction(force_rollback=True):
+        _each_call(
+            "projections.PAGE", lambda: writer.execute(projections.PAGE, (RAW - 300, projections.PAGE_ROWS)).fetchall()
+        )
+        for table, statement in projections.CLEAR.items():
+            _uses(writer, statement, (projections.BATCH,), f"{table}_pkey")
+            batch = functools.partial(writer.execute, statement, (projections.BATCH,))
+            _each_call(f"projections.CLEAR {table}", batch)

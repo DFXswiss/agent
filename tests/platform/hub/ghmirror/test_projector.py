@@ -8,6 +8,7 @@ text, never stop at a delivery it cannot apply, and count what it skips by its n
 from __future__ import annotations
 
 import itertools
+import json
 import random
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -22,6 +23,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Repo
 from agent_hub.features import GITHUB_MIRROR, Switches
 from agent_hub.ghmirror import facts, projector, store
+from agent_hub.webhooks import store as webhook_store
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock
 from tests.platform.hub.ghmirror.support import (
     APP_HOOK,
@@ -383,6 +385,16 @@ def test_a_fact_of_another_repository_never_changes_a_held_row(writer: Connectio
     assert [row[0] for row in after["gh_repo"]] == [7, 8]
 
 
+def test_an_older_fact_of_another_repository_is_skipped_without_a_reason_and_keeps_no_event(writer: Connection) -> None:
+    deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000))], NOW)
+    before = mirror(writer)
+    other = Repo("Other-Org", "Copy", 8, 80, "Organization", False, "main", None, 0)
+    deliver(writer, [Sent("pull_request", gh.pull_request(other, pull(labels=["forged"]), "labeled", 1500))], NOW)
+    after = mirror(writer)
+    for table in ("gh_pull", "gh_pull_event", "gh_label", "open_reasons"):
+        assert after[table] == before[table], table
+
+
 def test_a_deletion_is_taken_only_from_the_hook_of_the_row_s_owner(writer: Connection) -> None:
     repo = double()
     other_hook = UUID("01a2a000-0000-7000-8000-00000000000c")
@@ -447,9 +459,159 @@ def test_a_fact_whose_time_lies_after_its_arrival_gets_a_reason_instead_of_the_r
         ("pull", 1212, 7, "future", "as_of"),
         ("repository", 7, 7, "future", "as_of"),
     ]
-    deliver(writer, [Sent("pull_request", gh.pull_request(repo, pull(draft=True), "converted_to_draft", margin))], NOW)
+    arrived = datetime.fromtimestamp(margin, UTC) - store.FUTURE_MARGIN  # the fact's time is the margin's very end
+    edge = Sent("pull_request", gh.pull_request(repo, pull(draft=True), "converted_to_draft", margin))
+    deliver(writer, [edge], arrived)
     assert one(writer, "SELECT draft, as_of FROM hub.gh_pull") == (True, datetime.fromtimestamp(margin, UTC))
     assert [row[0] for row in reasons_of(writer)] == ["comment", "repository"]
+
+
+def test_a_comment_s_deletion_wins_also_at_the_time_of_the_held_fact_and_before_it(writer: Connection) -> None:
+    for at in (3500, 3400):
+        with writer.transaction(force_rollback=True):
+            created = Sent("issue_comment", gh.issue_comment(double(), 12, "created", 3500, comment=41, body=FIRST))
+            deleted = Sent("issue_comment", gh.issue_comment(double(), 12, "deleted", at, comment=41, body=FIRST))
+            steps = deliver(writer, [created, deleted], NOW)
+            assert one(writer, "SELECT deleted, seq, as_of FROM hub.gh_comment") == (
+                True,
+                steps[1].seq,
+                datetime.fromtimestamp(at, UTC),
+            )
+            assert one(writer, "SELECT ended FROM hub.gh_a38_review") == (True,)
+
+
+def test_an_overwrite_writes_every_column_of_the_newer_fact(writer: Connection) -> None:
+    first_repo = double()
+    deliver(
+        writer,
+        [
+            Sent("pull_request", gh.pull_request(first_repo, pull(), "opened", 2000)),
+            Sent("issue_comment", gh.issue_comment(first_repo, 12, "created", 3500, comment=41, body=FIRST)),
+        ],
+        NOW,
+    )
+    later = NOW + timedelta(seconds=30)
+    renamed = Repo("Invented-Org", "Renamed", 7, 70, "Organization", True, "trunk", None, 0)
+    renamed.refs["refs/heads/other"] = NEXT_HEAD
+    renamed.refs["refs/heads/main"] = "f" * 40
+    fork = Repo("Fork-Owner", "Mirror", 9, 90, "User", False, "main", None, 0)
+    changed = pull(
+        head="other",
+        base="main",
+        draft=True,
+        state="merged",
+        merged_at=8000,
+        closed=8000,
+        merged_sha="e" * 40,
+        user="dev-two",
+        labels=["new"],
+        body="Fix.\nAuto-merge class: bugfix",
+        source=fork,
+    )
+    payload = gh.pull_request(renamed, changed, "closed", 8000, "maintainer")
+    payload["repository"]["updated_at"] = "1970-01-01T00:00:01Z"
+    payload["pull_request"]["auto_merge"] = {"merge_method": "squash"}
+    edited = gh.issue_comment(renamed, 12, "edited", 9000, comment=41, body=SECOND, user="reviewer", created=3500)
+    edited["repository"]["updated_at"] = "1970-01-01T00:00:01Z"
+    seqs = [stored(writer, Sent("pull_request", payload), later), stored(writer, Sent("issue_comment", edited), later)]
+    project_all(writer, NOW)
+    assert one(
+        writer,
+        "SELECT full_name, private, default_ref, seq, written_at, as_of FROM hub.gh_repo",
+    ) == ("invented-org/renamed", True, "trunk", seqs[0], later, datetime(1970, 1, 1, 0, 0, 1, tzinfo=UTC))
+    found = facts.read("pull_request", payload).pull
+    assert found is not None
+    row = one(
+        writer,
+        "SELECT state, merged, draft, author_id, author_login, head_ref, head_sha, head_repository_id, base_ref,"
+        " base_sha, label_ids, labels, created_at, closed_at, merged_at, merged_by, merge_sha, auto_merge,"
+        " declared_class, declared_switches, text_seq, text_digest, fact_digest, seq, as_of, written_at"
+        " FROM hub.gh_pull",
+    )
+    assert row == (
+        "closed",
+        True,
+        True,
+        gh.user_id("dev-two"),
+        "dev-two",
+        "other",
+        NEXT_HEAD,
+        9,
+        "main",
+        "f" * 40,
+        list(found.label_ids),
+        ["new"],
+        found.created_at,
+        datetime.fromtimestamp(8000, UTC),
+        datetime.fromtimestamp(8000, UTC),
+        "maintainer",
+        "e" * 40,
+        True,
+        "bugfix",
+        [],
+        seqs[0],
+        found.text_digest,
+        facts.fact_digest(found),
+        seqs[0],
+        datetime.fromtimestamp(8000, UTC),
+        later,
+    )
+    comment = one(
+        writer,
+        "SELECT author_login, text_seq, text_digest, seq, as_of, written_at FROM hub.gh_comment",
+    )
+    assert comment == ("reviewer", seqs[1], facts.digest(SECOND), seqs[1], datetime.fromtimestamp(9000, UTC), later)
+    review = one(writer, "SELECT run, author_login, at, seq, as_of, written_at, ended FROM hub.gh_a38_review")
+    edited_at = datetime.fromtimestamp(9000, UTC)
+    assert review == (2, "reviewer", datetime.fromtimestamp(3500, UTC), seqs[1], edited_at, later, False)
+
+
+def test_an_ended_review_record_keeps_the_delivery_that_ended_it(writer: Connection) -> None:
+    created = Sent("issue_comment", gh.issue_comment(double(), 12, "created", 3500, comment=41, body=FIRST))
+    plain = Sent("issue_comment", gh.issue_comment(double(), 12, "edited", 3600, comment=41, body="Nothing here."))
+    again = Sent("issue_comment", gh.issue_comment(double(), 12, "edited", 3700, comment=41, body="Still nothing."))
+    ended = deliver(writer, [created, plain], NOW)[1].seq
+    deliver(writer, [again], NOW + timedelta(seconds=5))
+    assert one(writer, "SELECT ended, seq, as_of, written_at FROM hub.gh_a38_review") == (
+        True,
+        ended,
+        datetime.fromtimestamp(3600, UTC),
+        NOW,
+    )
+
+
+def test_a_reason_is_closed_by_a_new_or_newer_fact_only_and_once(writer: Connection) -> None:
+    one_way = Sent("pull_request", gh.pull_request(double(), pull(labels=["a"]), "labeled", 3000))
+    other = Sent("pull_request", gh.pull_request(double(), pull(labels=["b"]), "labeled", 3000))
+    deliver(writer, [one_way, other], NOW)
+    older = Sent("pull_request", gh.pull_request(double(), pull(), "unlabeled", 2500))
+    deliver(writer, [older, one_way, other], NOW)  # skipped, kept and written ties close nothing
+    assert one(writer, "SELECT count(*) FROM hub.gh_sync_reason WHERE closed_at IS NULL") == (1,)
+    newer = deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(), "unlabeled", 4000))], NOW)[0].seq
+    deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(labels=["c"]), "labeled", 5000))], NOW)
+    assert one(writer, "SELECT closed_seq, closed_at FROM hub.gh_sync_reason") == (newer, NOW)
+
+
+def test_the_position_only_moves_forward(writer: Connection) -> None:
+    deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000))], NOW)
+    writer.execute(projector.ADVANCE, (5, NOW + timedelta(seconds=1), 5))
+    writer.execute(projector.ADVANCE, (3, NOW + timedelta(seconds=2), 3))
+    assert one(writer, "SELECT seq, moved_at FROM hub.gh_position WHERE name = 'projector'") == (
+        5,
+        NOW + timedelta(seconds=1),
+    )
+    assert one(writer, "SELECT seq FROM hub.gh_position WHERE name = 'compare_pull'") == (0,)
+
+
+def test_the_same_delivery_id_twice_is_stored_and_applied_once(writer: Connection) -> None:
+    body = json.dumps(gh.pull_request(double(), pull(), "opened", 2000)).encode("utf-8")
+    raw = webhook_store.Raw("same-delivery", ORG_HOOK, "pull_request", "opened", None, None, {}, body, b"\x00" * 32)
+    hooked(writer)
+    assert webhook_store.store_raw(writer, raw, NOW) is not None
+    assert webhook_store.store_raw(writer, raw, NOW) is None
+    assert [step.outcome for step in project_all(writer, NOW)] == ["projected"]
+    assert one(writer, "SELECT count(*) FROM hub.gh_pull_event") == (1,)
+    assert counts(writer) == {("projected", "pull_request"): 1}
 
 
 def test_no_text_is_a_column(writer: Connection) -> None:
