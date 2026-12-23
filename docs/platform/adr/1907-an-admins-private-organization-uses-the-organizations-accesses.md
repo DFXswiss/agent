@@ -38,7 +38,7 @@ The owner decided on 2026-12-22, verbatim:
 
 ## Decision of 2026-12-23: the organization's own subscription of the second program
 
-Develop's #1979 (ADR-1882 as amended on 2026-12-21) brought a further access of an organization into this branch with its merge: the organization's own subscription of the second program, one primary `openai_subscription` record held under the organization's credential key and opened only by the relay of a central executor that holds that key (KONZEPT E-95).
+Develop's #1979 (ADR-1882 as amended on 2026-12-21) brought a further access of an organization into this branch with its merge: the organization's own subscription of the second program, one primary `openai_subscription` record held under the organization's credential key and opened only by the relay of a central executor that holds that key ([KONZEPT E-95](../KONZEPT.md#e-95)).
 Its three readers - the decision's step `agent_hub.models.access.org_program_step` (`org_record`), the model picker's `agent_hub.models.choice._family_access` and the relay's `agent_runner.relay.resolver.ExecutorResolver._organization` - read only the session's own organization, so a session of P did not get X's record, while the owner's order of 2026-12-21 names every subscription of X.
 Review 1 of fd3df5b found it; the coordinating session decided on 2026-12-23, following the owner's words, to extend the one rule to it and not to narrow the order.
 
@@ -98,7 +98,7 @@ Review 1 of fd3df5b found it; the coordinating session decided on 2026-12-23, fo
 - The runner still requires the hub's row to release the record for that organization (`Pool.lists`), and both still require the sealed use to allow it (`sealed_allows`: named, or the pool by the rule of ADR-090 section 3); nothing else is widened.
 - The relay checked the sealed use against the session's organization only and reads no rows; it now checks it against those organizations as well, with the same sealed-use rule.
 - The organization's own subscription of the second program has no sealed use: the relay opens P's record first, exactly as before, and only when that does not serve the ordered record, the record of each X of `admin_orgs` by its own verified logs, with X's credential key and only when its cached record is exactly the ordered one (`ExecutorResolver._ordered_shared`); else `unreadable`, as before.
-  The device of the session opens no such record (KONZEPT E-95): its runner forwards the order to the relay, which alone checks it.
+  The device of the session opens no such record ([KONZEPT E-95](../KONZEPT.md#e-95)): its runner forwards the order to the relay, which alone checks it.
 - The field is named only while the switch is on; without it (also from an older hub) the runner and the relay check exactly as before.
 - The runner of this change announces `model.admin_private` in `Agent-Features` (`agent_runner.sync.ws.FEATURES`, the existing capability report of ADR-060 decision 6).
   The hub orders an access of X to a session of P only on a device that announced it (section 2): an older runner would refuse such an order (`not_released` or `sealed_use`).
