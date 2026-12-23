@@ -2574,6 +2574,9 @@
    "MAX_REF_CHARS": "size",
    "MAX_SKEW": "time"
   },
+  "src/agent_runner/runplace/stream.py": {
+   "RECORD_MAX": "size"
+  },
   "src/agent_hub/deploy/entries.py": {
    "MAX_SKEW_SECONDS": "time",
    "PAGE_MAX": "page"
@@ -2766,6 +2769,12 @@
   },
   "src/agent_runner/github/label_ci.py": {
    "text[:1021]": "size"
+  },
+  "src/agent_runner/runplace/source.py": {
+   "str(answer.get('message') or 'No device can ever hold this VM size.')[:400]": "size"
+  },
+  "src/agent_runner/runplace/target.py": {
+   "''.join((char if char.isalnum() or char == '_' else '_' for char in code.lower()))[:64]": "size"
   },
   "src/agent_hub/release/approvals.py": {
    "release.request_id[:48]": "integer"
@@ -3103,10 +3112,11 @@
    "/oneOf/1/properties/work_cap_scopes/anyOf/0/maxItems": "answer",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/programs/items/maxItems": "answer",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/programs/maxItems": "answer",
-   "/oneOf/1/properties/test_rule/anyOf/0/properties/valued_options/maxItems": "answer"
+   "/oneOf/1/properties/test_rule/anyOf/0/properties/valued_options/maxItems": "answer",
+   "/oneOf/1/properties/run_placements/maxItems": "answer"
   },
   "contracts/api/device-work-start.response.json": {
-   "/oneOf/2/properties/cpus/maximum": "integer"
+   "/oneOf/4/properties/cpus/maximum": "integer"
   },
   "contracts/api/device-subscriptions-list.response.json": {
    "/properties/subscriptions/maxItems": "open"
@@ -4475,7 +4485,12 @@
   },
   "contracts/ws/device/objects.json": {
    "/$defs/heartbeat/properties/sessions/maxItems": "answer",
-   "/$defs/heartbeat/properties/vms/maxItems": "answer"
+   "/$defs/heartbeat/properties/vms/maxItems": "answer",
+   "/$defs/run_credit/properties/n/maximum": "answer"
+  },
+  "contracts/api/device-work-start.request.json": {
+   "/oneOf/1/properties/declared/anyOf/1/properties/memory_mib/anyOf/0/maximum": "size",
+   "/oneOf/1/properties/declared/anyOf/1/properties/disk_gib/anyOf/0/maximum": "size"
   },
   "contracts/ws/sse/objects.json": {
    "/$defs/data_metrics/properties/samples/maxItems": "answer",

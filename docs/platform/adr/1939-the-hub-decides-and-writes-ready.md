@@ -290,8 +290,9 @@ It does so only when the reporting device announced `ready.hub`: a runner before
 hub's order itself and told its own failure, so its head stays as it was.
 The same holds for a head the hub had no writer for (section 3) once the writer is there.
 `MINIMUM` of `agent_hub.device.runner_version` does not change (ADR-1932).
-`agent_hub.device.features.MAX_FEATURES` rises from 48 to 64: a fully configured runner now announces 48 tokens, which
-a hub of the old bound still keeps whole.
+`agent_hub.device.features.MAX_FEATURES` stays 52, the bound ADR-1776 set for `run.placed`: with `ready.hub` the
+largest announcement, a fully configured central executor's, is 49 tokens, which a hub of 52 keeps whole; a hub of the
+bound 48 before ADR-1776 would cut its sorted last token, `vnc`.
 There is no feature switch for the removal.
 Its runner raises the version by one raise file, `runner_raises/ADR-1939.json` (kind `rule`, the same bytes in
 `agent_hub` and `agent_runner`), as the amendment of 2026-12-22 to ADR-1299 asks: the frozen raises 2 to 11 stay in
