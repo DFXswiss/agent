@@ -16,7 +16,7 @@ import pytest
 
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from agent_runner.workvm import manager, service
+from agent_runner.workvm import service
 from agent_runner.workvm.manager import GuestState, WorkVms
 from agent_runner.workvm.records import WorkVm
 
@@ -175,28 +175,48 @@ def test_a_failed_end_is_logged_and_the_deletion_stands(world: World) -> None:
     assert any(line.startswith(f"runner.workvm guest_end_unsent workvm_id={vm_id}") for line in world.logs)
 
 
-@pytest.mark.parametrize("busy", [1, 2], ids=["once", "twice"])
-def test_an_end_the_hub_refuses_while_a_sign_in_holds_the_vm_is_sent_once_more(
-    world: World, monkeypatch: pytest.MonkeyPatch, busy: int
-) -> None:
-    """Fix 4 of Review 2, second pass: the hub answers `429` while a sign-in of the VM holds the VM's link lock; the
-    runner sends the end once more after `GUEST_END_RETRY_SECONDS`, and logs it only when that is refused too."""
-    monkeypatch.setattr(manager, "GUEST_END_RETRY_SECONDS", 0.0)
-    sent: list[str] = []
+def _held(seconds: int | None) -> HubRefusal:
+    """The hub's `429` while a sign-in of the VM holds its link lock, with the delay its `Retry-After` named."""
+    return HubRefusal(429, "rate_limited", retry_after=seconds)
 
-    async def body(vms: WorkVms) -> str:
+
+@pytest.mark.parametrize(
+    ("refusals", "sent", "slept", "unsent"),
+    [
+        ([_held(1)], 2, [1.0], 0),
+        ([_held(2), _held(5)], 3, [2.0, 5.0], 0),
+        ([_held(1), _held(None)], 2, [1.0], 1),
+        ([_held(None)], 1, [], 1),
+        ([HubTransportError("hub_unreachable")], 1, [], 1),
+    ],
+    ids=["delay-then-sent", "two-delays", "delay-then-none", "no-delay", "no-answer"],
+)
+def test_an_end_is_sent_again_only_after_the_delay_the_hub_names(
+    world: World, refusals: list[Exception], sent: int, slept: list[float], unsent: int
+) -> None:
+    """Fix 1 of Review 2, third pass: the hub decides the retry (E-76). A refusal that names a delay
+    (`HubRefusal.retry_after`) is sent again after exactly that delay, once per such refusal, in a task beside the
+    deletion; a refusal or failure without one is logged and nothing more is sent."""
+    calls: list[str] = []
+    answers = list(refusals)
+
+    async def body(vms: WorkVms) -> tuple[str, bool]:
         async def guest_end(vm: WorkVm) -> None:
-            sent.append(vm.id)
-            if len(sent) <= busy:
-                raise HubRefusal(429, "rate_limited")
+            calls.append(vm.id)
+            if answers:
+                raise answers.pop(0)
 
         vms.deps.guest_links = lambda: True
         vms.deps.guest_end = guest_end
         vm = await vms.obtain(session(), scope="task", cpus=4)
-        await vms.delete(vm, reason="released")
-        return vm.id
+        world.sleeps.clear()
+        deleted = await vms.delete(vm, reason="released")
+        await asyncio.gather(*vms.guest_ends)
+        return vm.id, deleted
 
-    vm_id = world.run(body)
-    assert sent == [vm_id, vm_id]
-    unsent = sum(line.startswith(f"runner.workvm guest_end_unsent workvm_id={vm_id}") for line in world.logs)
-    assert unsent == busy - 1
+    vm_id, deleted = world.run(body)
+    assert deleted is True
+    assert calls == [vm_id] * sent
+    assert world.sleeps == slept
+    found = sum(line.startswith(f"runner.workvm guest_end_unsent workvm_id={vm_id}") for line in world.logs)
+    assert found == unsent

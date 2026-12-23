@@ -115,6 +115,7 @@ def test_the_guest_link_section_adds_no_statement_and_the_key_lookup_stays_withi
             f" cold {seconds[0] * 1000:.1f} ms, every request ms {[round(value * 1000, 1) for value in seconds]},"
             f" {sum(ran.values())} statements in {1 + TRIES} requests"
         )
+
     def connect() -> psycopg.Connection[Any]:
         return psycopg.connect(migrated_db.writer_url)
 

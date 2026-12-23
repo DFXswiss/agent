@@ -203,7 +203,7 @@ def enroll(connection: Connection, body: EnrollRequest, *, now: datetime) -> dic
 
 def _lock_vm(connection: Connection, device: UUID, vm_id: str) -> None:
     """The VM's link lock (`_VM_LOCK`), never waited for: held by another transaction, the request is `429` with
-    `Retry-After: 1` (the guest asks again after it, the device sends its end once more after it)."""
+    `Retry-After: 1` (the guest and the device send the request again after it)."""
     locked = connection.execute(_VM_LOCK, (device, vm_id)).fetchone()
     if locked is None or not locked[0]:
         raise HubError("rate_limited", headers={"Retry-After": "1"})

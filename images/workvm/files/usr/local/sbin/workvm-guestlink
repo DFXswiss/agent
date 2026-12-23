@@ -11,9 +11,10 @@ key (`openssl genpkey`) in `STATE` (root, `0700`), signs in at the hub with the 
 (`POST /v1/guest/enroll`, a signature over the code and the key proves that it holds the key) and keeps the link, the
 hub's address and the period the hub named (`link.json`); the key never leaves the VM, and the code is kept nowhere.
 Then it starts the unit, and answers like `workvm-job list`, so the device's ask is answered as before whatever the
-link did: a failed sign-in is one line on stderr, never the answer of the ask. A sign-in the hub answers `429` (the
-VM's link lock is held) is sent again after a second, `ENROLL_TRIES` times at most. A VM that signed in once keeps its
-link: a second `link` signs in no more.
+link did: a failed sign-in is one line on stderr, never the answer of the ask. The whole sign-in has one deadline
+(`ENROLL_DEADLINE_S`): a sign-in the hub answers `429` with a `Retry-After` (the VM's link lock is held) is sent again
+after that wait while the deadline leaves time for it, and once the deadline passes the sign-in is given up for this
+ask. A VM that signed in once keeps its link: a second `link` signs in no more.
 
 `_report` reports every `report_s` seconds (the hub's figure); when the hub answers that the link ended (`401
 key_revoked`: the device deleted the VM, a newer link superseded it, or it is older than the hub allows) it stops and
@@ -56,10 +57,12 @@ STDIN_LIMIT = 4096
 CALL_SECONDS = 10
 """The bound of one request to the hub and of one call of a program here, so no step hangs the ask or a report."""
 HELPER_SECONDS = 20
-ENROLL_TRIES = 3
-"""How often the sign-in is sent at most when the hub answers `429` (another sign-in or the end of this VM holds the
-VM's link lock): the hub's `Retry-After: 1` between two, so the ask stays within the device's bound."""
-ENROLL_BACKOFF_S = 1
+ENROLL_DEADLINE_S = 8.0
+"""The one deadline of the whole sign-in of a `link` ask: the key's creation, the public key, the signature, every
+request to the hub and every wait for a `429`'s `Retry-After` together, each step bounded by the time left. The device
+asks with a bound of 20 s (`agent_runner.workvm.manager.HEALTH_TIMEOUT`), so the job helper's `list` keeps the rest."""
+UNIT_START_SECONDS = 2.0
+"""The bound of starting the unit after a sign-in (`systemctl start --no-block` returns at once)."""
 
 
 def note(line: str) -> None:
@@ -70,38 +73,57 @@ def b64u(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
-def run(argv: list[str], data: bytes | None = None, seconds: int = CALL_SECONDS) -> subprocess.CompletedProcess:
+def run(argv: list[str], data: bytes | None = None, seconds: float = CALL_SECONDS) -> subprocess.CompletedProcess:
     return subprocess.run(argv, input=data, capture_output=True, timeout=seconds, check=False)
 
 
-def public_key() -> bytes:
+def clock() -> float:
+    """The monotonic clock of the deadlines."""
+    return time.monotonic()
+
+
+class Deadline:
+    """The time left of one deadline on the monotonic clock; a step that finds none left fails (`deadline`)."""
+
+    def __init__(self, seconds: float) -> None:
+        self.end = clock() + seconds
+
+    def left(self) -> float:
+        remaining = self.end - clock()
+        if remaining <= 0:
+            raise RuntimeError("deadline")
+        return remaining
+
+
+def public_key(seconds: float = CALL_SECONDS) -> bytes:
     """The raw 32 bytes of the VM's Ed25519 public key: the last 32 bytes of its DER form."""
-    found = run(["openssl", "pkey", "-in", KEY, "-pubout", "-outform", "DER"])
+    found = run(["openssl", "pkey", "-in", KEY, "-pubout", "-outform", "DER"], seconds=seconds)
     if found.returncode != 0 or len(found.stdout) < 32:
         raise RuntimeError("public_key")
     return found.stdout[-32:]
 
 
-def sign(text: bytes) -> bytes:
+def sign(text: bytes, seconds: float = CALL_SECONDS) -> bytes:
     """The VM key's Ed25519 signature of `text` (`openssl pkeyutl -rawin`)."""
     with tempfile.NamedTemporaryFile(dir=STATE) as message:
         message.write(text)
         message.flush()
-        found = run(["openssl", "pkeyutl", "-sign", "-inkey", KEY, "-rawin", "-in", message.name])
+        found = run(["openssl", "pkeyutl", "-sign", "-inkey", KEY, "-rawin", "-in", message.name], seconds=seconds)
     if found.returncode != 0 or len(found.stdout) != 64:
         raise RuntimeError("sign")
     return found.stdout
 
 
-def post(hub: str, path: str, body: dict) -> dict:
-    """One JSON request to the hub, bounded by `CALL_SECONDS`; the answer's object."""
+def post(hub: str, path: str, body: dict, seconds: float = CALL_SECONDS) -> dict:
+    """One JSON request to the hub, bounded by `seconds` (`CALL_SECONDS` unless a deadline leaves less); the
+    answer's object."""
     request = urllib.request.Request(
         hub + path,
         data=json.dumps(body, separators=(",", ":")).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(request, timeout=CALL_SECONDS) as answer:
+    with urllib.request.urlopen(request, timeout=seconds) as answer:
         found = json.loads(answer.read(65536))
     if not isinstance(found, dict):
         raise RuntimeError("answer")
@@ -124,26 +146,28 @@ def enroll(granted: dict) -> None:
         raise RuntimeError("stdin")
     if os.path.exists(LINK):
         return
+    deadline = Deadline(ENROLL_DEADLINE_S)
     os.makedirs(STATE, mode=0o700, exist_ok=True)
     if not os.path.exists(KEY):
         old = os.umask(0o077)
         try:
-            created = run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", KEY])
+            created = run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", KEY], seconds=deadline.left())
         finally:
             os.umask(old)
         if created.returncode != 0:
             raise RuntimeError("genpkey")
-    key = b64u(public_key())
-    proof = b64u(sign(f"{ENROLL_CONTEXT}\n{code}\n{key}".encode("ascii")))
+    key = b64u(public_key(deadline.left()))
+    proof = b64u(sign(f"{ENROLL_CONTEXT}\n{code}\n{key}".encode("ascii"), deadline.left()))
     body = {"schema": "guest-enroll/v1", "code": code, "public_key": key, "proof": proof}
-    for attempt in range(1, ENROLL_TRIES + 1):
+    while True:
         try:
-            found = post(hub, "/v1/guest/enroll", body)
+            found = post(hub, "/v1/guest/enroll", body, min(CALL_SECONDS, deadline.left()))
             break
-        except urllib.error.HTTPError as error:  # only a held link lock of the VM is asked again, a few times
-            if error.code != 429 or attempt == ENROLL_TRIES:
+        except urllib.error.HTTPError as error:  # only a `429` with the hub's delay is sent again, within the deadline
+            wait = _retry_after(error) if error.code == 429 else None
+            if wait is None or wait >= deadline.left():
                 raise
-            time.sleep(ENROLL_BACKOFF_S)
+            time.sleep(wait)
     link, period = found.get("link"), found.get("report_s")
     if not isinstance(link, str) or not isinstance(period, int) or period < 1:
         raise RuntimeError("enroll_answer")
@@ -155,7 +179,7 @@ def cmd_link() -> None:
         granted = json.loads(sys.stdin.buffer.read(STDIN_LIMIT) or b"{}")
         enroll(granted if isinstance(granted, dict) else {})
         if os.path.exists(LINK):
-            run(["systemctl", "start", "--no-block", UNIT])
+            run(["systemctl", "start", "--no-block", UNIT], seconds=UNIT_START_SECONDS)
     except Exception as error:  # the ask is answered as before, whatever the link did
         note(f"link_failed error={type(error).__name__} {error}")
     os.execv(HELPER, [HELPER, "list"])
@@ -227,6 +251,12 @@ def cmd_report() -> None:
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             note(f"report_failed error={type(error).__name__}")
         time.sleep(period)
+
+
+def _retry_after(error: urllib.error.HTTPError) -> int | None:
+    """The seconds the hub's `Retry-After` names, None without a valid one: the hub decides the wait (E-76)."""
+    value = (error.headers.get("Retry-After") if error.headers is not None else None) or ""
+    return int(value) if value.isascii() and value.isdigit() else None
 
 
 def _code_of(error: urllib.error.HTTPError) -> str | None:

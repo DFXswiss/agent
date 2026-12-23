@@ -393,9 +393,6 @@ guest links and then the asks for the links of the pass's new VMs, one after the
 VMs, and a VM that waits for the phase's word on it waits no longer than this before it is asked the ordinary way, so
 the pass stays within its 30 seconds and the health of a VM never depends on the hub answering; what the phase did not
 reach is asked in the next pass."""
-GUEST_END_RETRY_SECONDS = 1.0
-"""How long the end of a deleted VM's guest links waits before its one second try when the hub answered `429` (ML-06:
-a sign-in of the VM held the VM's link lock; the hub's `Retry-After: 1`)."""
 LIVE_ASK_SECONDS = 600
 """How long the health pass takes a VM the hub reads `live` (ML-06) as answered before it asks the VM itself again
 through the job helper, as for every other VM: the guest's own reports never replace the device's own look at a VM for
@@ -1193,6 +1190,9 @@ class WorkVms:
         self.asked: dict[str, datetime] = {}
         """Per running VM the time it last answered an ask of the health pass itself (ML-06: a VM the hub reads `live`
         is asked again `LIVE_ASK_SECONDS` after it; a failed ask removes the time, so the VM is asked at every pass)."""
+        self.guest_ends: set[asyncio.Task[None]] = set()
+        """The ends of deleted VMs' guest links the hub asked to send again later (ML-06, `_end_guest_link`), each a
+        task of its own beside the deletion and the health pass, kept until it is done."""
         self.allocated: dict[str, float] = {}
         """Per VM of a test or CI scope (`lifetime.SCOPES`): when it was allocated, on the host's monotonic clock
         (`Deps.monotonic`) - its row inserted with a slot, or a ready pool entry assigned - until it is deleted
@@ -4162,23 +4162,41 @@ class WorkVms:
 
     async def _end_guest_link(self, vm: WorkVm) -> None:
         """ML-06: the VM was deleted; while the hub's device state names `guest_links`, the hub ends its guest links
-        (`Deps.guest_end`), so a key copied out of the VM reports no more. A `429` (a sign-in of the VM holds its link
-        lock) is sent once more after `GUEST_END_RETRY_SECONDS`; a failure is logged and changes nothing of the
-        deletion; the hub's age bound of a link (`store.LINK_AGE_MAX`) is the backstop."""
+        (`Deps.guest_end`), so a key copied out of the VM reports no more. The hub decides any retry (E-76): only a
+        refusal that names a delay (the `Retry-After` of a `429` while a sign-in of the VM holds its link lock, as the
+        hub client caps it, `HubRefusal.retry_after`) is sent again after exactly that delay, in a task of its own
+        (`guest_ends`), so neither the deletion nor the health pass waits; again once per refusal that names one. Any
+        other failure is logged and changes nothing of the deletion; the link then ends by its supersession or by the
+        hub's age bound (`store.LINK_AGE_MAX`)."""
         self.linked.discard(vm.id)
         self.asked.pop(vm.id, None)
         if not self.deps.guest_links():
             return
-        for retry in (True, False):
-            try:
-                await self.deps.guest_end(vm)
-                return
-            except Exception as error:  # the deletion stands; the hub's age bound ends the link
-                if retry and getattr(error, "status", None) == 429:  # a sign-in of the VM holds its link lock
-                    await asyncio.sleep(GUEST_END_RETRY_SECONDS)
-                    continue
-                self.deps.log(f"runner.workvm guest_end_unsent workvm_id={vm.id} {describe(error)}")
-                return
+        delay = await self._send_guest_end(vm)
+        if delay is not None:
+            task = asyncio.create_task(self._send_guest_end_later(vm, delay))
+            self.guest_ends.add(task)
+            task.add_done_callback(self.guest_ends.discard)
+
+    async def _send_guest_end(self, vm: WorkVm) -> float | None:
+        """One end of the VM's guest links at the hub; the delay the hub named for sending it again, else None (sent,
+        or a failure without a delay, logged)."""
+        try:
+            await self.deps.guest_end(vm)
+        except Exception as error:  # the deletion stands; the hub decides whether and when to send it again
+            delay = getattr(error, "retry_after", None)
+            if isinstance(delay, int) and delay > 0:
+                self.deps.log(f"runner.workvm guest_end_deferred workvm_id={vm.id} retry_after_s={delay}")
+                return float(delay)
+            self.deps.log(f"runner.workvm guest_end_unsent workvm_id={vm.id} {describe(error)}")
+        return None
+
+    async def _send_guest_end_later(self, vm: WorkVm, delay: float) -> None:
+        """The end sent again after each delay the hub named, until it is sent or refused without one."""
+        next_delay: float | None = delay
+        while next_delay is not None:
+            await self.deps.sleep(next_delay)
+            next_delay = await self._send_guest_end(vm)
 
     async def _guest_states(self) -> Mapping[str, GuestState] | None:
         """The hub's state of the device's guest links (`Deps.guest_states`); None for a read that failed, logged:

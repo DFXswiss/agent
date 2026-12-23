@@ -78,10 +78,16 @@ class Transport:
     def __init__(self) -> None:
         self.requests: list[tuple[str, str, dict[str, str], bytes]] = []
         self.answers: dict[str, list[Any]] = {}
+        self.timeouts: list[float] = []
+        self.on_request: Callable[[float], None] | None = None
+        """Called with each request's timeout before it is answered (a fake clock the request moves on)."""
 
     def __call__(self, request: Any, timeout: float) -> Answer:
-        assert timeout == 10  # every request has its bound (`CALL_SECONDS`)
+        assert 0 < timeout <= 10  # every request has its bound (`CALL_SECONDS`, or the time a deadline leaves)
+        self.timeouts.append(timeout)
         self.requests.append((request.get_method(), request.full_url, dict(request.header_items()), request.data))
+        if self.on_request is not None:
+            self.on_request(timeout)
         path = request.full_url.removeprefix(HUB)
         answer = self.answers[path].pop(0) if len(self.answers[path]) > 1 else self.answers[path][0]
         if isinstance(answer, BaseException):
@@ -92,8 +98,11 @@ class Transport:
         return [json.loads(data) for _method, url, _headers, data in self.requests if url == HUB + path]
 
 
-def refusal(status: int, code: str) -> urllib.error.HTTPError:
-    return urllib.error.HTTPError(HUB, status, code, Message(), io.BytesIO(json.dumps({"error": code}).encode()))
+def refusal(status: int, code: str, retry_after: int | None = None) -> urllib.error.HTTPError:
+    headers = Message()
+    if retry_after is not None:
+        headers["Retry-After"] = str(retry_after)
+    return urllib.error.HTTPError(HUB, status, code, headers, io.BytesIO(json.dumps({"error": code}).encode()))
 
 
 class Guest:
@@ -121,7 +130,7 @@ class Guest:
         self.started: list[list[str]] = []
         real_run: Callable[..., Any] = program.run
 
-        def run(argv: list[str], data: bytes | None = None, seconds: int = program.CALL_SECONDS) -> Any:
+        def run(argv: list[str], data: bytes | None = None, seconds: float = program.CALL_SECONDS) -> Any:
             if argv[0] == "systemctl":  # systemd at the outer boundary
                 self.started.append(argv)
                 return program.subprocess.CompletedProcess(argv, 0, b"", b"")
@@ -333,24 +342,75 @@ def test_a_sign_in_whose_key_fails_still_answers_the_ask(
     assert f"link_failed error=RuntimeError {step}" in capsys.readouterr().err
 
 
+class Clock:
+    """A fake monotonic clock of the program's deadline: the requests and the waits move it on."""
+
+    def __init__(self, guest: Guest) -> None:
+        self.now = 0.0
+        self.slept: list[float] = []
+        guest.monkeypatch.setattr(guest.program, "clock", lambda: self.now)
+        guest.monkeypatch.setattr(guest.program.time, "sleep", self.sleep)
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+
+
 @needs_openssl
-def test_a_sign_in_the_hub_holds_back_is_sent_again_a_few_times(guest: Guest) -> None:
-    """Fix 4 of Review 2, second pass: a `429` (the VM's link lock is held) is sent again after `ENROLL_BACKOFF_S`,
-    `ENROLL_TRIES` times at most; then the sign-in fails and the ask is still answered."""
-    slept: list[int] = []
-    guest.monkeypatch.setattr(guest.program.time, "sleep", slept.append)
-    held = refusal(429, "rate_limited")
+def test_a_sign_in_held_back_is_sent_again_after_the_hubs_delay_within_the_deadline(guest: Guest) -> None:
+    """Fix 2 of Review 2, third pass: a `429` is sent again after exactly the wait its `Retry-After` names, each
+    request bounded by the time the sign-in's one deadline leaves."""
+    clock = Clock(guest)
+    guest.transport.on_request = lambda _timeout: None  # the hub answers at once
+    held = refusal(429, "rate_limited", retry_after=2)
     guest.transport.answers["/v1/guest/enroll"] = [held, held, {"link": LINK, "report_s": 30}]
     guest.ask(GRANT)
-    assert len(guest.transport.bodies("/v1/guest/enroll")) == 3
-    assert slept == [1, 1]
+    assert clock.slept == [2, 2]
+    assert guest.transport.timeouts == [8.0, 6.0, 4.0]
     assert (guest.state / "link.json").exists()
-    (guest.state / "link.json").unlink()
-    guest.transport.answers["/v1/guest/enroll"] = [held, held, held, {"link": LINK, "report_s": 30}]
+    assert guest.executed == [[str(guest.helper), "list"]]
+
+
+@needs_openssl
+def test_delayed_refusals_and_then_a_slow_hub_end_the_sign_in_at_its_deadline(
+    guest: Guest, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fix 2 of Review 2, third pass: two refusals with a delay, then a hub that does not answer within the time left;
+    the sign-in ends at its deadline (`ENROLL_DEADLINE_S`) and the job helper answers the ask, well within the
+    device's 20 s."""
+    clock = Clock(guest)
+
+    def answered(timeout: float) -> None:
+        clock.now += timeout if len(guest.transport.requests) == 3 else 0.5  # the third waits out its time
+
+    guest.transport.on_request = answered
+    held = refusal(429, "rate_limited", retry_after=3)
+    guest.transport.answers["/v1/guest/enroll"] = [held, held, urllib.error.URLError("timed out")]
     guest.ask(GRANT)
-    assert len(guest.transport.bodies("/v1/guest/enroll")) == 6  # three more, then it gives up
+    assert clock.slept == [3, 3]
+    assert guest.transport.timeouts == [8.0, 4.5, 1.0]
+    assert clock.now == guest.program.ENROLL_DEADLINE_S < 20
     assert not (guest.state / "link.json").exists()
-    assert guest.executed == [[str(guest.helper), "list"]] * 2
+    assert guest.executed == [[str(guest.helper), "list"]]
+    assert "link_failed error=URLError" in capsys.readouterr().err
+
+
+@needs_openssl
+@pytest.mark.parametrize(
+    "held",
+    [refusal(429, "rate_limited"), refusal(429, "rate_limited", retry_after=30), refusal(503, "unavailable", 1)],
+    ids=["no-delay", "delay-past-the-deadline", "not-held"],
+)
+def test_a_refusal_without_a_delay_that_fits_is_not_sent_again(guest: Guest, held: urllib.error.HTTPError) -> None:
+    """Fix 2 of Review 2, third pass: the hub decides the wait; a `429` without a `Retry-After`, one whose wait does
+    not fit into the deadline, and any other refusal end the sign-in for this ask at once."""
+    clock = Clock(guest)
+    guest.transport.answers["/v1/guest/enroll"] = [held, {"link": LINK, "report_s": 30}]
+    guest.ask(GRANT)
+    assert len(guest.transport.requests) == 1
+    assert clock.slept == []
+    assert not (guest.state / "link.json").exists()
+    assert guest.executed == [[str(guest.helper), "list"]]
 
 
 @needs_openssl

@@ -529,7 +529,6 @@
       "BROWSE_RESERVE": "transport",
       "CALL_MARGIN": "transport",
       "CRYPT_TIMEOUT": "physics",
-      "GUEST_END_RETRY_SECONDS": "transport",
       "GUEST_MARGIN": "transport",
       "LINK_PHASE_SECONDS": "transport",
       "QUEUE_POLL": "transport",
