@@ -58,7 +58,7 @@ def _store(scene: Scene, run: int, *found: Finding) -> None:
         number=support.NUMBER,
         kind="review",
         head=HEAD,
-        session=uuid7(),
+        session=UUID(uuid7()),
         task=UUID(str(task[0])),
         at=scene.desk.hub.clock(),
         run=run,

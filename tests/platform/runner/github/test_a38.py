@@ -263,7 +263,13 @@ def test_the_switch_finding_classes_is_taken_from_the_limits_of_the_device_state
     assert review_once.held() is True
     review_once.take(None)
     assert review_once.held() is True
-    for state in ({"limits": {"finding_classes": "true"}}, {"limits": {}}, {"finding_classes": True}, {}):
+    states: tuple[dict[str, Any], ...] = (
+        {"limits": {"finding_classes": "true"}},
+        {"limits": {}},
+        {"finding_classes": True},
+        {},
+    )
+    for state in states:
         review_once.take({"limits": {"finding_classes": True}})
         review_once.take(state)
         assert review_once.held() is False

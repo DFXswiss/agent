@@ -663,7 +663,7 @@ def test_the_rule(op_type: str, review_once: reviews.ReviewFacts | None, code: s
     assert reviews.refusal(op_type, review_once, announced=False) == older
 
 
-# --- the switch `finding_classes` (ADR-2294): `merge_blockers` in place of `blocks_merge` -------------------------------
+# --- the switch `finding_classes` (ADR-2294): `merge_blockers` in place of `blocks_merge` -----------------------------
 
 
 def counted(
@@ -671,7 +671,8 @@ def counted(
 ) -> dict[str, Any]:
     """`review_once` of a review whose block carries the count of merge blockers in place of `blocks_merge`."""
     found = facts(run, defects=defects, posted=posted, **changes)
-    return {**{name: value for name, value in found.items() if name != "blocks_merge"}, "merge_blockers": merge_blockers}
+    kept = {name: value for name, value in found.items() if name != "blocks_merge"}
+    return {**kept, "merge_blockers": merge_blockers}
 
 
 def held_counted(defects: int | None = 0, merge_blockers: int | None = 0, comment_id: int = FIRST) -> dict[str, Any]:

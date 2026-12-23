@@ -722,6 +722,12 @@ def fork_approval(
     }
 
 
+def _named(**flags: bool) -> dict[str, Any]:
+    """The keywords of `flags` that are true, each named `True`: a flag that is off is not named at all, so a callee
+    of another form (a test's) is asked exactly as before the flag existed."""
+    return {name: True for name, on in flags.items() if on}
+
+
 async def build(
     read: Any,
     repo: str,
@@ -793,8 +799,9 @@ async def build(
     facts.update(found)
     await _gate_holds(rules, read, repo, number, head, facts=facts)
     # only named for a fallback or `finding_classes`, so a guard of another form (a test's) is asked as before
-    named = {**({"fell_back": True} if fell_back else {}), **({"classes": True} if classes else {})}
-    guarded = await rules["guard"].guarded(read, repo, number, pull, head, **named)
+    guarded = await rules["guard"].guarded(
+        read, repo, number, pull, head, **_named(fell_back=fell_back, classes=classes)
+    )
     facts["draft_hold"], facts["review2"] = guarded.draft_hold, guarded.review2
     # a person's hold as the Ready rule of ADR-1905 reads it, from the same timeline (WP-29b, ADR-1939)
     facts[READY_HOLD] = dict(getattr(guarded, "ready_hold", None) or {"state": "unavailable"})
@@ -1087,7 +1094,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
                 now=now,
                 triage=pull.coordinated,
                 fell_back=(pull.repo_id, pull.number) in fell_back,
-                **({"classes": True} if classes else {}),
+                **_named(classes=classes),
             )
             if pull.conflicted:  # ADR-1469: the files of both sides, only while the switch is on (`due`)
                 built = await basemerge.with_overlap(read, pull.full_name, built)

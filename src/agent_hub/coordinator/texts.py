@@ -437,27 +437,33 @@ def review2_model(repo: str, base: str | None) -> str | None:
         return None
 
 
-def _review(order: Order, repo: str, number: int, classes: bool = False) -> list[str]:
-    run = cast(int, order.run)
-    prompt = review_prompt(order, repo, number, classes=classes)
-    steps = []
-    if run == 1 and order.scope is not None:
-        steps.append(
+def _first_step(order: Order, classes: bool = False) -> str:
+    """Step 0 of a Review 1 job: the scoped round (ADR-1476), else the reduced review of a later head, with the finding
+    classes while the switch `finding_classes` is on (ADR-2294)."""
+    if order.scope is not None:
+        return (
             f"0. A later round: the hub scoped this Review 1 to the interdiff since head {_short(order.scope.reviewed)}"
             " (ADR-1476); give the subagent the prompt below and run no agent a38 review-scope."
         )
-    elif run == 1 and classes:  # ADR-2294: the reduced prompt carries the finding classes too
-        steps.append(
+    if classes:  # ADR-2294: the reduced prompt carries the finding classes too
+        return (
             "0. If the pull request has a Review 2 without defects of an earlier head, first run agent a38"
             " review-scope with --classes as your rules say; for the class merge or markdown give the subagent the"
             " reduced review prompt it writes, which ends with the finding classes, instead of the prompt below."
         )
-    elif run == 1:
-        steps.append(
-            "0. If the pull request has a Review 2 without defects of an earlier head, first run agent a38"
-            " review-scope as your rules say; for the class merge or markdown give the subagent the reduced review"
-            " prompt it writes instead of the prompt below."
-        )
+    return (
+        "0. If the pull request has a Review 2 without defects of an earlier head, first run agent a38"
+        " review-scope as your rules say; for the class merge or markdown give the subagent the reduced review"
+        " prompt it writes instead of the prompt below."
+    )
+
+
+def _review(order: Order, repo: str, number: int, classes: bool = False) -> list[str]:
+    run = cast(int, order.run)
+    prompt = review_prompt(order, repo, number, classes=classes)
+    steps = []
+    if run == 1:
+        steps.append(_first_step(order, classes))
     if run == 1 and order.light:  # ADR-1478: also in a scoped job (ADR-1476), the head's only one naming them
         steps.append(LIGHT_STEP.format(calls=_dispatches(order, repo, number)))
     if run != 1:

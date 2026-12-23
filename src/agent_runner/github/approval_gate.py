@@ -378,6 +378,7 @@ def reviews_sync(
     from agent_cli.readme_only import pull_markdown_and_guard_docs  # noqa: PLC0415
 
     guard: Any = api  # the guard's helpers name their own client class; `GateApi` answers the same calls
+    named: dict[str, Any] = {"classes": True} if classes else {}  # only named while the switch is on
     try:
         snap = current_pull(api, repo, number) if current else fetch_pull(guard, repo, number)
         trusted = resolve_trusted_guard_config(guard, snap)
@@ -394,7 +395,7 @@ def reviews_sync(
             markdown_only=markdown_only,
             one_review_author=one_review_for(trusted.config, snap.author_login),
             rules_base_sha=snap.base_sha,  # REVIEW.md binds as the judged base holds it, never the older merge base
-            **({"classes": True} if classes else {}),
+            **named,
         )
     except Transient:
         raise
@@ -477,6 +478,7 @@ def assess_sync(
     from agent_cli.a38_guard import ATTRIBUTION_PATTERNS_ENV, assess_pull  # noqa: PLC0415
 
     guard: Any = api
+    named: dict[str, Any] = {"classes": True} if classes else {}  # only named while the switch is on
     with _PATTERNS_LOCK:
         before = os.environ.get(ATTRIBUTION_PATTERNS_ENV)
         os.environ[ATTRIBUTION_PATTERNS_ENV] = patterns or ""
@@ -491,7 +493,7 @@ def assess_sync(
                 dry_run=True,
                 pull=current,
                 runtime_revision=current.base_sha,
-                **({"classes": True} if classes else {}),
+                **named,
             )
         except Transient:
             raise
@@ -875,6 +877,7 @@ async def judge(
     """Read, judge, release held runs and publish for one pull request; `classes` the hub's switch `finding_classes`
     (`review_once.held`)."""
     inline, removed = policy.a38_for(repo)
+    named: dict[str, Any] = {"classes": True} if classes else {}  # only named while the switch is on
     facts = await read_facts(
         client,
         rule,
@@ -885,7 +888,7 @@ async def judge(
         guard_removed=removed,
         accounts=policy.a38_accounts,
         covered=policy.a38_org_covered,
-        **({"classes": True} if classes else {}),
+        **named,
     )
     _keep(gate.heads, (repo.lower(), facts.head_sha), number)
     _keep(gate.judged, (repo.lower(), number), (facts.head_sha, gate.clock()))

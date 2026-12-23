@@ -262,7 +262,8 @@ def counted(data: Mapping[str, Any] | None, run: str | None) -> bool:
 
 
 def blockers(data: Mapping[str, Any] | None, run: str | None) -> int | None:
-    """The count of merge blockers of a Review 2 block that carries it (`counted`), a non-negative integer, else None."""
+    """The count of merge blockers of a Review 2 block that carries it (`counted`), a non-negative integer, else
+    None."""
     return count(data.get(BLOCKERS)) if data is not None and counted(data, run) else None
 
 

@@ -269,7 +269,8 @@ def test_the_registration_keeps_merge_blockers_in_place_of_blocks_merge() -> Non
     assert list(sent) == ["review", "run", "head", "defects", "merge_blockers", "posted", "model"]
     assert sent["posted"] == [held_counted(21, 2, 2), held(22, 2, True)]
     older = review_once.registration(found)
-    assert "model" not in older and older["merge_blockers"] == 1
+    assert "model" not in older
+    assert older["merge_blockers"] == 1
     assert older["posted"] == [without_models(held_counted(21, 2, 2)), without_models(held(22, 2, True))]
     plain = review_once.registration(facts(run="second", defects=1, blocks_merge=True), models=True)
     assert list(plain) == ["review", "run", "head", "defects", "blocks_merge", "posted", "model"]

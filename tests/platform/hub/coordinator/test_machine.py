@@ -1635,7 +1635,9 @@ def test_the_review_prompts_name_the_classes_of_finding_only_with_the_switch(run
         found = a38_reviews.read_comment(body, classes=classes)
         assert found is not None
         assert (found.run, found.head, found.result, found.defects) == (run, HEAD, "no_defect", 0)
-    block_off, block_on = (json.loads(body.split("```json\n")[-1].split("\n```")[0]) for body in (record_off, record_on))
+    block_off, block_on = (
+        json.loads(body.split("```json\n")[-1].split("\n```")[0]) for body in (record_off, record_on)
+    )
     if run == 2:  # the count of merge blockers takes the place of `blocks_merge` with the switch on
         assert (block_off.get("blocks_merge"), "merge_blockers" in block_off) == (False, False)
         assert (block_on.get("merge_blockers"), "blocks_merge" in block_on) == (0, False)
@@ -1652,7 +1654,7 @@ def test_a_later_review_1_s_reduced_prompt_carries_the_classes_only_with_the_swi
     with `--classes`, so the reduced prompt ends with the finding classes (`a38_head_class.CLASSES_REDUCED`); off, the
     step is exactly as before."""
     order = _order("review_1", run=1)
-    text = texts.text(order, REPO, 7, **({"classes": True} if classes else {}))
+    text = texts.text(order, REPO, 7, classes=classes)
     assert ("review-scope with --classes" in text) is classes
     assert ("which ends with the finding classes" in text) is classes
     assert "for the class merge or markdown give the subagent the" in text

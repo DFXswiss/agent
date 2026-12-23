@@ -71,7 +71,12 @@ def test_a_comment_alone_reads_alike(body: str) -> None:
         (None, frozenset({declared}), frozenset({HEAD})),
         (False, True),
     ):
-        named = {"head": head, "markdown_only": markdown_only, "rules_bound": rules_bound, "covered_heads": covered}
+        named: dict[str, Any] = {
+            "head": head,
+            "markdown_only": markdown_only,
+            "rules_bound": rules_bound,
+            "covered_heads": covered,
+        }
         assert copy._declaration_reasons(body, **named, classes=classes) == guard._declaration_reasons(
             body, **named, classes=classes
         ), (head, markdown_only, rules_bound, covered, classes)

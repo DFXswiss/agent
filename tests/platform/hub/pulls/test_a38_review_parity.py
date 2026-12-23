@@ -31,8 +31,7 @@ def guard_reasons(body: str, *, classes: bool = False) -> list[str]:
     else:
         declared = payload.get("head")
         head = declared if isinstance(declared, str) and guard._SHA.fullmatch(declared) else ""
-    named = {"classes": True} if classes else {}
-    return guard._declaration_reasons(body, head=head, markdown_only=False, rules_bound=True, **named)
+    return guard._declaration_reasons(body, head=head, markdown_only=False, rules_bound=True, classes=classes)
 
 
 def guard_answer(body: str, *, classes: bool = False) -> Review | None:
