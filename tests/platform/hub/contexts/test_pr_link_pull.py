@@ -477,6 +477,79 @@ def test_a_devices_name_stays_the_first(ops: Ops, core_org: CoreOrg) -> None:
     assert named(ops)[0] == (544, "device", None, None)
 
 
+HELD_CASES = {
+    # the reader holds 544 current: the job leaves it (its state is the reader's `open`) and reads only 614
+    "held": ({}, True),
+    "overview-only": ({"coordinated": False}, True),  # ADR-1516: the reader keeps it too
+    # each condition of `held.READER_HOLDS` on its own: the reader does not hold 544, the job reads it
+    "unlisted": ({"unlisted_at": "now"}, False),
+    "read error": ({"read_error": "forbidden"}, False),
+    "read failure": ({"read_failure": "unavailable", "read_failure_at": "now"}, False),
+    "reader not ok": ({"reader": "throttled"}, False),
+    "another repository": ({"full_name": "example-org/another"}, False),
+    "another number": ({"number": 545}, False),
+}
+
+
+@pytest.mark.parametrize("case", sorted(HELD_CASES))
+def test_the_job_leaves_exactly_what_the_reader_holds_current(ops: Ops, core_org: CoreOrg, case: str) -> None:
+    """Review of 9900bd06: the job leaves a named pull request to the reader exactly while the reader holds it current
+    (`agent_hub.pulls.held.READER_HOLDS`, `_DUE_ROW`): a `hub.core_pull` row of its number in a listed repository - an
+    overview-only one too - whose reader is `ok` without a read error or failure. Each case fails when its condition is
+    taken out of the rule (`held` and `overview-only` when the rule is taken out of `_DUE_ROW`)."""
+    close(ops, scene(ops, core_org))
+    changes, holds = HELD_CASES[case]
+    now = at(ops)
+    repo: dict[str, Any] = {
+        "full_name": NAME,
+        "unlisted_at": None,
+        "read_error": None,
+        "read_failure": None,
+        "read_failure_at": None,
+        "reader": "ok",
+        "coordinated": True,
+        "number": 544,
+    }
+    repo.update({key: now if value == "now" else value for key, value in changes.items()})
+    repo_id = new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, unlisted_at, reader, reconcile_seconds,"
+        " read_error, read_failure, read_failure_at, coordinated) VALUES (%s, %s, %s, %s, %s, %s, 60, %s, %s, %s, %s)",
+        repo_id,
+        ops.scene.org,
+        repo["full_name"],
+        now,
+        repo["unlisted_at"],
+        repo["reader"],
+        repo["read_error"],
+        repo["read_failure"],
+        repo["read_failure_at"],
+        repo["coordinated"],
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
+        " 't', 'someone', false, 'open', 'develop', 'feature', %s, %s, %s, 'waiting', true, false, false, %s, 'read')",
+        new_id(),
+        ops.scene.org,
+        repo_id,
+        repo["number"],
+        "a" * 40,
+        now,
+        now,
+        now,
+    )
+    github = GitHub()
+    github.answers = {544: ("MERGED", at(ops)), 614: ("CLOSED", at(ops))}
+    job(ops, github, scope_of(ops.scene.org, NAME))
+    if holds:
+        assert github.asked == [(NAME, [614])]
+        assert open_list(ops)[0] == [544]
+    else:
+        assert github.asked == [(NAME, [544, 614])]
+        assert open_list(ops)[0] == []
+
+
 def test_a_core_repository_takes_the_readers_state(ops: Ops, core_org: CoreOrg) -> None:
     """A named pull request the hub's reader holds takes the reader's state while the reader keeps the repository
     current; while it does not (Review 1 of 4760e198, finding 1), the hub reads it itself like any other, and so it

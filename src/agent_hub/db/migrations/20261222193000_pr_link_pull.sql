@@ -28,8 +28,10 @@
 -- cause in the same statement (a rejected older answer changes nothing), and a failure or a hold writes `read_error`
 -- only where its own claim's mark is still on the row - no clock of the hub decides that, so a failure never hides an
 -- answer that arrived after its claim, and a later claim's mark makes an earlier claim's slow failure write nothing.
--- The open list shows the cause with the link (`agent_hub.contexts.watch.untold`, reason `reader`). The pull request of a repository the hub keeps itself (`hub.core_repo`) is never read here: its state
--- is the reader's (`hub.core_pull`).
+-- The open list shows the cause with the link (`agent_hub.contexts.watch.untold`, reason `reader`). A pull request the
+-- hub's reader holds current (a `hub.core_pull` row of its number, the reader `ok` without a read error or failure,
+-- `agent_hub.pulls.held`) is not read by the job: its state is the reader's; every other one, also of a core
+-- repository, is the job's own read.
 --
 -- The hub deletes no row (E-66); an overwritten row is kept in `hub.row_history` by the trigger, but for an update
 -- that only moves the times of a read or the mark of a claim (`read_at`, `tried_at`, `claim_id`, its bump columns).

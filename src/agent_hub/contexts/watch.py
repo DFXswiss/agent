@@ -187,6 +187,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
 from agent_hub.features import Switches
+from agent_hub.pulls import held
 from agent_hub.scheduler import load
 from agent_hub.sessions import failover, prompts
 from agent_hub.sessions.derive import ENDING, STOPPING
@@ -1807,14 +1808,9 @@ _SINCE = (
     " ELSE l.created_at END"
 )
 """`_since` in SQL: the time an `_UNTOLD` row counts from, by its basis (`_basis`)."""
-READER_HOLDS = (
-    "EXISTS (SELECT 1 FROM hub.core_repo r JOIN hub.core_pull c ON c.repo_id = r.id AND c.number = p.number"
-    " WHERE r.org_id = p.org_id AND r.full_name = p.repo AND r.unlisted_at IS NULL AND r.read_error IS NULL"
-    " AND r.read_failure IS NULL AND r.reader = 'ok')"
-)
-"""The hub's reader holds the named pull request `p` (`hub.pr_link_pull`) current: a `hub.core_pull` row of its number
-in a listed repository whose reader is `ok` without a read error or failure. Its state is then the reader's, the job
-`agent_hub.pulls.linked` does not read it (`_DUE_ROW`), and an older failed read of the job shows no cause."""
+READER_HOLDS = held.READER_HOLDS
+"""`agent_hub.pulls.held.READER_HOLDS`, the one rule of what the job `agent_hub.pulls.linked` leaves to the reader: an
+older failed read of the job shows no cause for such a pull request."""
 _UNREAD_EXISTS = (
     "EXISTS (SELECT 1 FROM hub.pr_link_pull p WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch AND p.tag = l.tag"
     f" AND p.read_error IS NOT NULL AND NOT {READER_HOLDS})"

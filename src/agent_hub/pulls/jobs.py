@@ -14,8 +14,8 @@ state (ADR-1153, `agent_hub.tasks.obligations.sweep_job`).
 slot of 30 minutes, the history of the chart of the Pull Requests page (`agent_hub.pulls.history`); it looks every
 minute for a slot without its row.
 
-`pulls.linked` reads every minute the state of the linked pull requests of closed tasks in repositories the hub does
-not keep itself and settles the links whose pull request ended (ADR-1316 D-2, `agent_hub.pulls.linked`).
+`pulls.linked` reads every minute the state of the linked pull requests of closed tasks that the hub's reader does not
+hold current and settles the links whose pull request ended (ADR-1316 D-2, `agent_hub.pulls.linked`).
 """
 
 from __future__ import annotations

@@ -27,8 +27,8 @@ epoch, in the clear - its organization, repository (`owner/name` in lower case) 
   session, so an end the old name settled no longer counts), never a device's (`kept`); the same name again is
   `unchanged`. A read or a delivery of the old pull request that arrives after the replacement names no row any more
   (they write by repository and number). Every name stored is audited `pr.named
-  {epoch}` on the link (actor the user). The request takes the audit lock first, the order of the involvement rows
-  (audit lock, then the naming row), so the two never wait for each other in a cycle; the job takes no audit lock.
+  {epoch}` on the link (actor the user). The request locks its links first, then takes the audit lock and the names
+  lock before its naming rows, in the one order of "Locks" below; the job takes no audit lock.
 - The migration names every tag a device's involvement row named for a core repository before (`hub.core_pull_task`
   under the row's own ID, the hub's own record of ADR-1137 section 6).
 
@@ -140,6 +140,7 @@ from agent_hub import github_access
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audits
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
+from agent_hub.pulls import held
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.metrics import FAILURE_CODES
 from agent_hub.pulls.tasks import NAMED_RE
@@ -576,9 +577,9 @@ _DUE_ROW: LiteralString = (
 """The due naming rows `p` (module docstring, "The state"): a pull request not known merged, or known merged by a
 state that does not count while its newest read failed (so such a row heals), of a closed task's link without an
 outcome that no open task watches (`{watcher}` and `{unwatched}`, `_sql`), whose number the hub's reader does not
-hold current (`{held}`, `watch.READER_HOLDS` - also a core repository's pull request that ended before the reader kept
-it, or while its reader is not current, is read here), whose watch does not hold it `merged`; tried `RECHECK_OPEN_S` ago or never, a known `closed` one
-`RECHECK_CLOSED_S` ago unless its newest read failed."""
+hold current (`{held}`, `agent_hub.pulls.held.READER_HOLDS` - also a core repository's pull request that ended before
+the reader kept it, or while its reader is not current, is read here), whose watch does not hold it `merged`; tried
+`RECHECK_OPEN_S` ago or never, a known `closed` one `RECHECK_CLOSED_S` ago unless its newest read failed."""
 _DUE: LiteralString = (
     "SELECT p.repo, array_agg(DISTINCT p.number ORDER BY p.number)" + _DUE_ROW + " AND p.org_id = %(org)s"
     " GROUP BY p.repo ORDER BY min(COALESCE(p.tried_at, '-infinity'::timestamptz)), p.repo LIMIT %(repos)s"
@@ -630,7 +631,7 @@ def _sql(template: str) -> LiteralString:
     from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pulls area
 
     filled = template.replace("{watcher}", watch.WATCHER).replace("{unwatched}", f"NOT {watch.WATCHED_OPEN}")
-    return filled.replace("{held}", watch.READER_HOLDS)  # the reader holds it current: `_DUE_ROW`, `watch._UNREAD`
+    return filled.replace("{held}", held.READER_HOLDS)  # the reader holds it current: `_DUE_ROW`, `watch._UNREAD`
 
 
 _CLAIMED = (
