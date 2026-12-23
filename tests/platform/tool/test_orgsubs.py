@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import secrets
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -22,6 +23,8 @@ from agent_runner.crypto.log.verify import VerifiedLog, verify_log
 
 Json = dict[str, Any]
 KIND = "claude_subscription"
+PROGRAM = "openai_subscription"
+"""The second program's subscription kind, which an organization holds one primary record of (ADR-1882 as amended)."""
 TS = "2026-12-21T12:00:00.000Z"
 
 
@@ -48,6 +51,14 @@ class Hub:
         self.calls: list[tuple[str, str]] = []
         self.fail_item: str | None = None
         self.company: dict[str, Json] = {}
+        self.program: dict[str, Json] = {}
+        """The organization's records of the second program's subscription kind (ADR-1882 as amended)."""
+        self.program_rows: list[Any] | None = None
+        """`program_records` of the answer as the hub sends it (None: a hub before ADR-1882 as amended, no field)."""
+        self.gone: set[str] = set()
+        """Records the list names that are gone when read (`404 not_found`)."""
+        self.own_identity: Json | None = None
+        """A GitHub identity of the user itself, which the rotation of the organization's key leaves out."""
 
     def _identity(self, rid: str) -> Json:
         header = self.company[rid]["header"]
@@ -62,17 +73,20 @@ class Hub:
             "updated_at": TS,
         }
 
-    def call(self, method: str, path: str, body: Any = None) -> Json:  # noqa: PLR0911 - one answer per route
+    def call(self, method: str, path: str, body: Any = None) -> Json:  # noqa: PLR0911, PLR0912 - one answer per route
         self.calls.append((method, path))
         base = f"/v1/orgs/{self.org}"
         if (method, path) == ("GET", "/v1/me/subscriptions"):
             return {"subscriptions": [self._meta(rid) for rid, owner in self.owners.items() if owner == self.user]}
         if (method, path) == ("GET", f"{base}/subscriptions"):
             rows = [self._meta(rid) for rid, owner in self.owners.items() if owner == self.org]
-            return {"subscriptions": rows, "rotation_due": False}
+            answer: Json = {"subscriptions": rows, "rotation_due": False}
+            if self.program_rows is not None:
+                answer["program_records"] = self.program_rows
+            return answer
         if method == "GET" and path.startswith("/v1/subscriptions/"):
             rid = path.rsplit("/", 1)[1]
-            if rid not in self.records:
+            if rid not in self.records or rid in self.gone:
                 raise PlatformError("hub_refused", hub_error="not_found")
             return {"owner_id": self.owners[rid], "primary": False, "record": self.records[rid]}
         if (method, path) == ("POST", f"{base}/subscription-transfers"):
@@ -88,14 +102,18 @@ class Hub:
         if method == "PUT" and "/items/" in path:
             return self._item(path, body)
         if (method, path) == ("GET", "/v1/me/github-identities"):
-            return {"identities": [self._identity(rid) for rid in self.company], "defaults": [], "choices": []}
+            identities = [self._identity(rid) for rid in self.company]
+            if self.own_identity is not None:
+                identities.append(self.own_identity)
+            return {"identities": identities, "defaults": [], "choices": []}
         if method == "GET" and path.startswith("/v1/github-identities/"):
             rid = path.rsplit("/", 1)[1]
             return {"owner_id": self.org, "owner_kind": "org", "primary": False, "record": self.company[rid]}
         if (method, path) == ("POST", f"{base}/credentials/rotate"):
             assert body["epoch"] == self.org_epoch + 1
             for record in body["records"]:
-                found = self.company if record["header"]["kind"] == "github" else self.records
+                kind = record["header"]["kind"]
+                found = {"github": self.company, PROGRAM: self.program}.get(kind, self.records)
                 found[record["header"]["id"]] = record
             self.org_epoch = body["epoch"]
             return {"epoch": body["epoch"], "records": len(body["records"])}
@@ -286,6 +304,123 @@ def test_the_rotation_seals_every_record_under_the_next_epoch(account: Account) 
     sealed = account.hub.company[company]
     assert (sealed["header"]["epoch"], sealed["header"]["version"]) == (2, 2)
     assert json.loads(open_credential(account.ok[2], sealed, account.signer.sig_public())) == {"login": "acme"}
+
+
+def _program(
+    account: Account,
+    *,
+    author: str = "alice",
+    epoch: int = 1,
+    owner: str | None = None,
+    kind: str = PROGRAM,
+    plain: bytes | None = None,
+) -> Json:
+    """The organization's sealed record of the second program's subscription (ADR-1882 as amended), as the hub keeps
+    it: `author` signs it, under the organization's key of `epoch` (a fresh key for an epoch the account does not
+    hold); `plain` replaces its body."""
+    rid = uuid7()
+    fields = new_header(
+        id=rid, owner=owner or account.org, kind=kind, version=1, epoch=epoch, author=v.pid(author), ts=TS
+    )
+    key = account.ok.get(epoch) or secrets.token_bytes(32)
+    body = plain if plain is not None else body_json({"token": "t", "refresh_token": "r", "kind": "oauth_login"})
+    return seal_credential(key, fields, body, v.identity(author).sig)
+
+
+def _with_key(account: Account) -> None:
+    """The organization's key of epoch 1, held by the account and the hub."""
+    account.ok = {1: secrets.token_bytes(32)}
+    account.hub.org_epoch = 1
+
+
+def _rotate(account: Account) -> Json:
+    return orgsubs.org_rotate(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
+
+
+def test_the_list_and_the_rotation_take_the_organizations_subscription_of_the_second_program(account: Account) -> None:
+    """`subscriptions org` shows the organization's record of the second program by kind, ID and version, never its
+    secret; `subscriptions org-rotate` seals it again with the next version under the new epoch. A hub without the
+    field `program_records` (before ADR-1882 as amended) is read as before."""
+    _with_key(account)
+    record = _program(account)
+    rid = record["header"]["id"]
+    account.hub.program[rid] = record
+    account.hub.program_rows = [{"kind": PROGRAM, "record": record}, {"kind": PROGRAM, "record": "sealed"}]
+    listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
+    assert listed["program_subscriptions"] == [
+        {"kind": PROGRAM, "id": rid, "version": 1, "status": "logged_in"},
+        {"kind": PROGRAM, "id": None, "version": None, "status": "logged_in"},
+    ]
+    account.hub.program_rows = [{"kind": PROGRAM, "record": {"header": "sealed"}}]
+    shown = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
+    assert shown["program_subscriptions"] == [{"kind": PROGRAM, "id": None, "version": None, "status": "logged_in"}]
+    account.hub.program_rows = [{"kind": PROGRAM, "record": record}]
+    assert _rotate(account) == {"org_id": account.org, "epoch": 2, "records": 1}
+    sealed = account.hub.program[rid]
+    assert (sealed["header"]["epoch"], sealed["header"]["version"]) == (2, 2)
+    assert json.loads(open_credential(account.ok[2], sealed, account.signer.sig_public()))["token"] == "t"
+    # a hub before the field: the list and the rotation as before
+    account.hub.program_rows = None
+    assert orgsubs.org_list(account, SimpleNamespace(org=account.org), None)["program_subscriptions"] == []  # type: ignore[arg-type]
+    assert _rotate(account) == {"org_id": account.org, "epoch": 3, "records": 0}
+
+
+@pytest.mark.parametrize(
+    ("row", "code"),
+    [
+        ("other owner", "header_invalid"),
+        ("other kind", "header_invalid"),
+        ("no header", "header_invalid"),
+        ("member", "author_not_writer"),
+        ("old epoch", "epoch_stale"),
+        ("forged", "signature_invalid"),
+        ("list", "params_invalid"),
+    ],
+)
+def test_a_program_record_that_does_not_open_stops_the_rotation(account: Account, row: str, code: str) -> None:
+    """`org-rotate` is all or nothing (the hub's `rotate_org`): a record of the second program it cannot open - a
+    header of another owner or kind, a header that is no object, an author that is no reader of the organization's key
+    (a member), an epoch the caller does not hold, a record whose sealed body does not open, a body that is no object -
+    stops it with the reason, before anything is sent."""
+    _with_key(account)
+    made: dict[str, Callable[[], Json]] = {
+        "other owner": lambda: _program(account, owner=v.pid("bob")),
+        "other kind": lambda: _program(account, kind=KIND),
+        "no header": lambda: {"header": None},
+        "member": lambda: _program(account, author="bob"),
+        "old epoch": lambda: _program(account, epoch=7),
+        "forged": lambda: {**_program(account), "ct": _program(account)["ct"]},
+        "list": lambda: _program(account, plain=b"[1]"),
+    }
+    record = made[row]()
+    account.hub.program_rows = [{"kind": PROGRAM, "record": record}]
+    with pytest.raises(PlatformError) as refused:
+        _rotate(account)
+    assert refused.value.fields.get("reason") == code
+    assert ("POST", f"/v1/orgs/{account.org}/credentials/rotate") not in account.hub.calls
+
+
+def test_the_list_names_a_subscription_that_is_gone_or_does_not_open(account: Account) -> None:
+    """`subscriptions org`: a subscription of the organization the hub lists but no longer serves (`404`) is shown as
+    `unverifiable` `not_found`, one that does not open with the organization's key with its reason; the others are
+    shown as before. The rotation leaves a GitHub identity of another owner (the user's own) out."""
+    _with_key(account)
+    for email in ("gone@example.com", "sealed@example.com"):
+        rid = account.own(email)
+        account.hub.owners[rid] = account.org
+    gone, sealed = list(account.hub.owners)
+    account.hub.gone.add(gone)
+    listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
+    shown = {row["id"]: row.get("unverifiable") for row in listed["subscriptions"]}
+    assert shown[gone] == "not_found"
+    assert shown[sealed] == "header_invalid"  # still the user's own record: its header names another owner
+    # the rotation reads only the organization's records: no subscription here, and the user's own identity is skipped
+    account.hub.owners.clear()
+    account.hub.own_identity = {
+        **{"id": uuid7(), "owner_id": account.user_id, "owner_kind": "user", "primary": True},
+        **{"version": 1, "epoch": 1, "created_at": TS, "updated_at": TS},
+    }
+    assert _rotate(account) == {"org_id": account.org, "epoch": 2, "records": 0}
 
 
 def test_refused_arguments_and_a_missing_key(account: Account) -> None:

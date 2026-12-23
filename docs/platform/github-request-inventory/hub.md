@@ -214,7 +214,7 @@ Notes:
 5. `Reconcile` asks `rateLimit`, `databaseId`, `isPrivate`, `defaultBranchRef`, `issues.totalCount` and `guardFile` (every `GUARD_SECONDS` 600).
    Per listed branch it asks `oid` and `statusCheckRollup{state contexts}`.
    Per pull it asks `number title isDraft state createdAt updatedAt baseRefName headRefName headRefOid mergeable reviewDecision author labels comments.totalCount statusCheckRollup.state`.
-6. `Pull` adds `baseRefOid merged mergedAt closedAt mergedBy`, `allComments{databaseId createdAt body author}` and the head's `contexts`.
+6. `Pull` adds `baseRefOid merged mergedAt closedAt changedFiles mergedBy`, `allComments{databaseId createdAt body author}` and the head's `contexts`.
    A context is a `CheckRun` with its suite, app and workflow name, or a `StatusContext`.
 7. A pull is due (`hubfacts._DUE`) when it is open in a coordinated repository and named by an open task link not set `off`, by a coordinator task or by a live merge request.
    It must also have no facts row, a moved head, a `changed_at` after the build's `source_read_at`, or a build older than `REBUILD_S` 300.

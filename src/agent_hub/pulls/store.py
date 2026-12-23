@@ -373,7 +373,8 @@ _PULL_COLUMNS = (
     " closed_at, review_decision, mergeable, mergeable_head_sha, mergeable_base_sha, mergeable_current,"
     " mergeable_pending_since, ci, ci_counts, review1_count, review1_result, review1_head_sha, review1_on_head,"
     " review2_count, review2_result, review2_head_sha, review2_on_head, comments, comment_id, comment_author,"
-    " comment_at, class, counted, merge_ready, release, read_at, written_by, delivery_seq, review2_model"
+    " comment_at, class, counted, merge_ready, release, read_at, written_by, delivery_seq, review2_model,"
+    " changed_files, changed_files_head"
 )
 _COLUMNS = [name.strip() for name in _PULL_COLUMNS.split(",")]
 _TRACKED = ("state", "head_sha", "draft", "mergeable", "ci", "review", "class", "comments")
@@ -529,11 +530,26 @@ def newest_review2(reviewed: Sequence[tuple[Any, a38_reviews.Review]]) -> a38_re
     return max(found, key=lambda pair: (pair[0].at, pair[0].comment_id))[1]
 
 
+def changed_files_of(pull: Pull, before: dict[str, Any] | None) -> dict[str, Any]:
+    """`changed_files` and `changed_files_head` of the row after a read (ADR-1417 addendum of 2026-12-22): GitHub's
+    count with the head of the same answer, only from an answer in which GitHub had computed the merge state of that
+    head (`MERGEABLE` or `CONFLICTING`). GitHub computes the diff of a new head asynchronously and may answer its count
+    as 0 until then, so a count of an answer with `UNKNOWN` keeps the row's earlier values: the coordinator reads the
+    new head as not counted yet (`coordinator.machine.Facts.change_read`), and the reader reads the pull request again
+    while GitHub answers `UNKNOWN` (`reader._retry_mergeable`). The webhook hand-off moves `head_sha` without the
+    count, so the count stands only for `changed_files_head`."""
+    if pull.changed_files is not None and pull.mergeable in ("MERGEABLE", "CONFLICTING"):
+        return {"changed_files": pull.changed_files, "changed_files_head": pull.head_sha}
+    if before is None:
+        return {"changed_files": None, "changed_files_head": None}
+    return {"changed_files": before["changed_files"], "changed_files_head": before["changed_files_head"]}
+
+
 def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cause: str, now: datetime) -> Written:
     """One pull request in full (module docstring); `cause` is `read` or `reconcile`. A new pull request or a changed
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
     taken before the row's (`tasks.lock_claims`)."""
-    tasks.lock_claims(connection, repo.id)
+    tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
     before = _before(connection, repo, pull.number)
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now)
     found = [(comment, a38_reviews.read_comment_once(comment.body)) for comment in pull.comments]
@@ -604,6 +620,9 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         "comment_author": None if newest is None else newest.author,
         "comment_at": None if newest is None else newest.at,
         "review2_model": model,
+        # GitHub's count of the files of the diff against the merge base, with the head of the same answer
+        # (`changed_files_of`; migration `20261222223012_core_pull_changed_files`)
+        **changed_files_of(pull, before),
         **derived.columns(),
         "read_at": now,
         "written_by": cause,
