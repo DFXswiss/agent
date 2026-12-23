@@ -1186,6 +1186,8 @@ machine-id at first boot (cloud-init new instance-id).
   With a link, that one ask is `sudo -n /usr/local/sbin/workvm-guestlink link` with the single-use code on stdin instead of `list`: the VM creates its own Ed25519 key, signs in once (`POST /v1/guest/enroll`), starts the unit `workvm-guestlink.service` and answers like `list`.
   The whole sign-in (the key, the signature, every request and every wait) runs in a child process of its own process group, which the program waits for at most 8 s of elapsed time (`ENROLL_DEADLINE_S`).
   A child that has not answered by then is ended whatever it is blocked in: its group gets `SIGTERM`, after 1 s `SIGKILL`, and the child is reaped.
+  The message the sign-in signs holds the single-use code and goes to `openssl` in an anonymous memory file (`memfd_create`, `/dev/fd/<n>`), so no file with a name holds the code, also when the child is ended while it signs.
+  After every sign-in the program also removes any temporary file of the sign-in's prefix that an earlier version left in its state.
   Only the program itself writes the link, atomically, and only when the child handed it back in time, so the job helper is called after at most about 11 s (with the unit's start of at most 2 s) and keeps the rest of the device's 20 s.
   A sign-in the hub answers `429` with a `Retry-After` (another sign-in or the end of the VM holds the VM's link lock) is sent again after that wait while the deadline leaves time for it.
   Once the deadline passes, the sign-in is given up for this ask, and the device goes on asking the VM itself as before.

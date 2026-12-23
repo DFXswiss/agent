@@ -74,6 +74,11 @@ ANSWER_LIMIT = 65536
 """The most the sign-in's child may hand back: its link, or the name and text of its failure."""
 UNIT_START_SECONDS = 2.0
 """The bound of starting the unit after a sign-in (`systemctl start --no-block` returns at once)."""
+LEFTOVER_PREFIX = "tmp"
+"""The names of the temporary files an earlier version of the sign-in wrote its message (with the code) to in `STATE`
+(the default prefix of `tempfile`): the program removes any of them after every sign-in (`_remove_leftovers`). The
+sign-in writes none any more, and the program's own temporary files take `WRITE_PREFIX`."""
+WRITE_PREFIX = ".write-"
 
 
 def note(line: str) -> None:
@@ -84,8 +89,10 @@ def b64u(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
-def run(argv: list[str], data: bytes | None = None, seconds: float = CALL_SECONDS) -> subprocess.CompletedProcess:
-    return subprocess.run(argv, input=data, capture_output=True, timeout=seconds, check=False)
+def run(
+    argv: list[str], data: bytes | None = None, seconds: float = CALL_SECONDS, fds: tuple[int, ...] = ()
+) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, input=data, capture_output=True, timeout=seconds, check=False, pass_fds=fds)
 
 
 def clock() -> float:
@@ -182,19 +189,22 @@ def _end(pid: int) -> None:
 
 
 def _taken(answer: bytes) -> bytes | None:
-    """The link the child handed back, checked before the parent keeps it; None for a VM that holds one already."""
+    """The link the child handed back, checked before the parent keeps it; None for a VM that holds one already.
+    An answer that is too long, no JSON object, or neither a failure nor a link of its form is `sign_in_answer`."""
+    if len(answer) > ANSWER_LIMIT:
+        raise RuntimeError("sign_in_answer")
     try:
         found = json.loads(answer)
+        link = json.loads(found["kept"]) if isinstance(found, dict) and isinstance(found.get("kept"), str) else None
     except ValueError as error:
         raise RuntimeError("sign_in_answer") from error
-    if not isinstance(found, dict):
+    if not isinstance(found, dict) or not ("error" in found or "kept" in found):
         raise RuntimeError("sign_in_answer")
     if "error" in found:
         raise SignInFailed(str(found["error"]))
-    kept = found.get("kept")
+    kept = found["kept"]
     if kept is None:
         return None
-    link = json.loads(kept) if isinstance(kept, str) else None
     if (
         not isinstance(link, dict)
         or not isinstance(link.get("hub"), str)
@@ -216,11 +226,20 @@ def public_key(seconds: float = CALL_SECONDS) -> bytes:
 
 
 def sign(text: bytes, seconds: float = CALL_SECONDS) -> bytes:
-    """The VM key's Ed25519 signature of `text` (`openssl pkeyutl -rawin`)."""
-    with tempfile.NamedTemporaryFile(dir=STATE) as message:
-        message.write(text)
-        message.flush()
-        found = run(["openssl", "pkeyutl", "-sign", "-inkey", KEY, "-rawin", "-in", message.name], seconds=seconds)
+    """The VM key's Ed25519 signature of `text` (`openssl pkeyutl -rawin`). The text - for the sign-in it holds the
+    single-use code - goes to `openssl` in an anonymous memory file (`os.memfd_create`) as `/dev/fd/<n>`: it never has
+    a name in a file system, so nothing on disk holds it, also when the process is ended while it signs. (OpenSSL 3.0
+    signs Ed25519 only in one shot and takes the size of its input from the file `-in` names; it refuses its standard
+    input for that.)"""
+    message = os.memfd_create("workvm-guestlink-sign")
+    try:
+        view = memoryview(text)
+        while view:
+            view = view[os.write(message, view) :]
+        argv = ["openssl", "pkeyutl", "-sign", "-inkey", KEY, "-rawin", "-in", f"/dev/fd/{message}"]
+        found = run(argv, seconds=seconds, fds=(message,))
+    finally:
+        os.close(message)
     if found.returncode != 0 or len(found.stdout) != 64:
         raise RuntimeError("sign")
     return found.stdout
@@ -244,7 +263,7 @@ def post(hub: str, path: str, body: dict, seconds: float = CALL_SECONDS) -> dict
 
 def write_private(path: str, data: bytes) -> None:
     """`data` into `path` (`0600`) through a temporary name and one rename."""
-    descriptor, temporary = tempfile.mkstemp(dir=STATE)
+    descriptor, temporary = tempfile.mkstemp(dir=STATE, prefix=WRITE_PREFIX)
     with os.fdopen(descriptor, "wb") as handle:
         handle.write(data)
     os.chmod(temporary, 0o600)
@@ -286,11 +305,24 @@ def enroll(granted: dict, deadline: Deadline) -> bytes | None:
     return json.dumps({"hub": hub, "link": link, "report_s": period}).encode("utf-8")
 
 
+def _remove_leftovers() -> None:
+    """The second safeguard of the code (`sign`): any temporary file of the sign-in's prefix in `STATE` is removed,
+    whatever the sign-in's end."""
+    with contextlib.suppress(FileNotFoundError):
+        for name in os.listdir(STATE):
+            if name.startswith(LEFTOVER_PREFIX):
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(os.path.join(STATE, name))
+
+
 def cmd_link() -> None:
     try:
         granted = json.loads(sys.stdin.buffer.read(STDIN_LIMIT) or b"{}")
         grant = granted if isinstance(granted, dict) else {}
-        kept = supervised(ENROLL_DEADLINE_S, lambda: enroll(grant, Deadline(ENROLL_DEADLINE_S)))
+        try:
+            kept = supervised(ENROLL_DEADLINE_S, lambda: enroll(grant, Deadline(ENROLL_DEADLINE_S)))
+        finally:
+            _remove_leftovers()
         if kept is not None:  # only a sign-in that ended in time hands one back; only this process writes it
             write_private(LINK, kept)  # whole or not at all: a temporary name and one rename
         if os.path.exists(LINK):

@@ -20,6 +20,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import time
 import urllib.error
@@ -160,13 +161,19 @@ class Guest:
         }
         monkeypatch.setattr(program.urllib.request, "urlopen", self.transport)
         self.started: list[list[str]] = []
+        self.signer: Callable[[list[str], tuple[int, ...]], Any] | None = None
+        """A stand-in of `openssl pkeyutl` (the signing step), run with the descriptors the program hands it."""
         real_run: Callable[..., Any] = program.run
 
-        def run(argv: list[str], data: bytes | None = None, seconds: float = program.CALL_SECONDS) -> Any:
+        def run(
+            argv: list[str], data: bytes | None = None, seconds: float = program.CALL_SECONDS, fds: tuple[int, ...] = ()
+        ) -> Any:
             if argv[0] == "systemctl":  # systemd at the outer boundary
                 self.started.append(argv)
                 return program.subprocess.CompletedProcess(argv, 0, b"", b"")
-            return real_run(argv, data, seconds)
+            if self.signer is not None and "pkeyutl" in argv:
+                return self.signer(argv, fds)
+            return real_run(argv, data, seconds, fds)
 
         monkeypatch.setattr(program, "run", run)
         self.executed: list[list[str]] = []
@@ -554,6 +561,139 @@ def test_a_child_blocked_outside_the_interpreter_and_its_own_child_are_ended_at_
     assert _gone(grandchild)  # the program the child started went with its group
     assert took < 20  # the device's bound of the ask (`HEALTH_TIMEOUT`)
     assert guest.transport.requests == []
+
+
+def _holding_the_code(root: Path) -> list[str]:
+    """The files under `root` whose content holds the enrollment code."""
+    return [str(path) for path in root.rglob("*") if path.is_file() and CODE.encode() in path.read_bytes()]
+
+
+@needs_openssl
+def test_the_code_is_in_no_file_when_the_sign_in_is_ended_while_it_signs(
+    guest: Guest, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Fix 1 of Review 2, sixth pass: the signing step has read the whole message, the code included, and then blocks;
+    the sign-in is ended at its deadline in that state. The message went to the signing step as an anonymous memory
+    file, so no file under the program's state holds the code afterwards."""
+    _ed25519_key(guest)
+    read = tmp_path / "message.read"
+
+    def signer(argv: list[str], fds: tuple[int, ...]) -> Any:
+        source = argv[argv.index("-in") + 1]
+        script = 'cat "$0" > "$1" && exec sleep 600'
+        return subprocess.run(["sh", "-c", script, source, str(read)], pass_fds=fds, check=False)
+
+    guest.signer = signer
+    _supervised_ask(guest, capsys)
+    assert CODE.encode() in read.read_bytes()  # the signing step had the message when the sign-in was ended
+    read.unlink()
+    assert _holding_the_code(guest.state) == []
+
+
+@needs_openssl
+def test_a_leftover_file_of_an_earlier_sign_in_is_removed_after_every_sign_in(guest: Guest) -> None:
+    """Fix 1 of Review 2, sixth pass, the second safeguard: a temporary file of the sign-in's prefix that an earlier
+    version left in the state (with the code) is removed after the sign-in, whatever its end; the program's own
+    temporary files take another prefix."""
+    _ed25519_key(guest)
+    (guest.state / "tmpk2ab9x").write_bytes(CODE.encode())
+    guest.transport.answers["/v1/guest/enroll"] = [refusal(404, "not_found")]
+    guest.ask(GRANT)
+    assert sorted(path.name for path in guest.state.iterdir()) == ["key.pem"]
+    assert guest.executed == [[str(guest.helper), "list"]]
+
+
+@needs_openssl
+def test_a_child_that_ignores_sigterm_is_killed_after_the_grace_with_its_group(
+    guest: Guest, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Fix 2 of Review 2, sixth pass: the sign-in's child ignores `SIGTERM`, and so does the program it started (an
+    ignored signal stays ignored across `exec`). After the grace the group gets `SIGKILL`, the child is reaped and
+    nothing of its group stays."""
+    guest.monkeypatch.setattr(guest.program, "END_GRACE_S", 0.5)
+    _ed25519_key(guest)
+    never, held_open = os.pipe()
+
+    def stubborn(_seconds: float = 10) -> bytes:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        (tmp_path / "child.pid").write_text(str(os.getpid()), encoding="ascii")
+        program = subprocess.Popen(["sleep", "600"])
+        (tmp_path / "grandchild.pid").write_text(str(program.pid), encoding="ascii")
+        os.read(never, 1)
+        return b""
+
+    guest.monkeypatch.setattr(guest.program, "public_key", stubborn)
+    try:
+        took = _supervised_ask(guest, capsys)
+    finally:
+        os.close(never)
+        os.close(held_open)
+    assert took >= DEADLINE_S + 0.5  # it outlived the grace: only `SIGKILL` ended it
+    child = int((tmp_path / "child.pid").read_text(encoding="ascii"))
+    grandchild = int((tmp_path / "grandchild.pid").read_text(encoding="ascii"))
+    assert not Path(f"/proc/{child}").exists()
+    until = time.monotonic() + MARGIN_S
+    while not _gone(grandchild) and time.monotonic() < until:
+        time.sleep(0.05)
+    assert _gone(grandchild)
+
+
+def _answering(raw: bytes) -> Callable[[int, int, Any], None]:
+    """A sign-in child that hands back exactly `raw` and exits, in place of the program's `_child`."""
+
+    def child(reader: int, writer: int, _work: Any) -> None:
+        try:  # never back into the test: a write the program stopped reading fails, and the process ends here
+            os.close(reader)
+            data = raw
+            while data:
+                data = data[os.write(writer, data) :]
+        finally:
+            os._exit(0)
+
+    return child
+
+
+@needs_openssl
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"not json",
+        b'{"kept": "{\\"hub\\": \\"https://agent.example.org\\", \\"li',
+        b'{"other": 1}',
+        b"[]",
+        b'{"kept": 5}',
+        b'{"kept": "{\\"hub\\": 5, \\"link\\": \\"x\\", \\"report_s\\": 30}"}',
+        b'{"kept": "{\\"hub\\": \\"https://agent.example.org\\", \\"link\\": 7, \\"report_s\\": 30}"}',
+        b'{"kept": "{\\"hub\\": \\"https://agent.example.org\\", \\"link\\": \\"x\\", \\"report_s\\": \\"30\\"}"}',
+        b'{"kept": "' + b"a" * 70_000 + b'"}',
+        b"",
+    ],
+    ids=[
+        "no-json",
+        "truncated",
+        "no-fields",
+        "no-object",
+        "kept-no-text",
+        "hub-no-text",
+        "link-no-text",
+        "period-no-number",
+        "over-64-kib",
+        "empty",
+    ],
+)
+def test_an_answer_of_the_child_the_program_cannot_take_keeps_no_link(
+    guest: Guest, capsys: pytest.CaptureFixture[str], raw: bytes
+) -> None:
+    """Fix 2 of Review 2, sixth pass: the program checks what the sign-in's child hands back. An answer that is no
+    JSON, truncated, an object without the expected fields, of wrong types, longer than `ANSWER_LIMIT`, or empty from
+    a child that exited is refused (`sign_in_answer`): no link, no temporary file, and the helper answers the ask."""
+    _ed25519_key(guest)
+    guest.monkeypatch.setattr(guest.program, "_child", _answering(raw))
+    guest.ask(GRANT)
+    assert sorted(path.name for path in guest.state.iterdir()) == ["key.pem"]
+    assert guest.started == []
+    assert guest.executed == [[str(guest.helper), "list"]]
+    assert "link_failed error=RuntimeError sign_in_answer" in capsys.readouterr().err
 
 
 @needs_openssl
