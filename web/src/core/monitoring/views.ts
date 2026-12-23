@@ -140,6 +140,8 @@ export const VIEW_PATTERNS = {
     '/o/:org/topics/:topic',
     // the full list of the timeline of a topic (WM-22)
     '/o/:org/topics/:topic/timeline/all',
+    // the full list of the types a topic offers (WM-19b)
+    '/o/:org/topics/:topic/settings/types',
     // the organization's configuration of work management (WM-19a): the issue types and the resolutions
     '/o/:org/settings/issue-types',
     '/o/:org/settings/issue-types/all',
