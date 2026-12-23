@@ -43,7 +43,8 @@ PASS_LIMIT = 500
 """Deliveries one pass projects at most; the measured peak was 6 417 deliveries an hour (plan section 9)."""
 LOCK = "SELECT pg_try_advisory_xact_lock(hashtext('hub.gh_position'))"
 NEXT = (
-    "SELECT r.seq, r.event, r.body FROM hub.github_delivery_raw r"
+    "SELECT r.seq, r.event, r.body, r.received_at, h.owner FROM hub.github_delivery_raw r"
+    " LEFT JOIN hub.github_hook h ON h.id = r.hook_id"
     " WHERE r.seq > (SELECT seq FROM hub.gh_position WHERE name = 'projector') ORDER BY r.seq LIMIT 1"
 )
 ADVANCE = "UPDATE hub.gh_position SET seq = %s, moved_at = %s WHERE name = 'projector' AND seq < %s"
@@ -88,8 +89,9 @@ def count(connection: Any, outcome: str, name: str, now: datetime, by: int = 1) 
     connection.execute(COUNT, (now.date(), outcome, name, by))
 
 
-def _project(connection: Any, seq: int, event: str, body: bytes, now: datetime) -> tuple[str, str]:
+def _project(connection: Any, delivery: store.Delivery, event: str, body: bytes, now: datetime) -> tuple[str, str]:
     """Apply one delivery in a savepoint (module docstring); the outcome and name it is counted by."""
+    seq = delivery.seq
     payload = _payload(body)
     if payload is None:
         store.open_reason(connection, store.Subject("delivery"), "unreadable", seq, now)
@@ -97,7 +99,7 @@ def _project(connection: Any, seq: int, event: str, body: bytes, now: datetime) 
     try:
         with connection.transaction():
             found = facts.read(event, payload)
-            applied = store.apply(connection, found, seq, now)
+            applied = store.apply(connection, found, delivery, now)
     except facts.Missing as missing:
         repo = facts.repository(payload)
         subject = store.Subject(missing.kind, missing.object_id, None if repo is None else repo.id)
@@ -122,7 +124,8 @@ def project_one(connection: Any, now: datetime) -> Step | None:
     if row is None:
         return None
     seq, event, body = int(row[0]), str(row[1]), bytes(row[2])
-    outcome, name = _project(connection, seq, event, body, now)
+    delivery = store.Delivery(seq, row[3], None if row[4] is None else str(row[4]))
+    outcome, name = _project(connection, delivery, event, body, now)
     count(connection, outcome, name, now)
     connection.execute(ADVANCE, (seq, now, seq))
     return Step(seq, outcome, name)
