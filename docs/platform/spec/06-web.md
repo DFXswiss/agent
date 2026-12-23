@@ -959,7 +959,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   by") and the facts of the third level.
   It stands in the shell of every full list (`FullListPage` with a body of
   its own, §12.3c: way back, heading, the marker of a full list) and has a search over the names of the subscriptions
-  (`#q=`): the search narrows the lines of the subscriptions on the second level and holds the levels open, so what
+  (`localSearch`, see C4): the search narrows the lines of the subscriptions on the second level and holds the levels open, so what
   it finds is seen without a click on each; the totals of the first level and every (i) stay the hub's figures of all
   their subscriptions.
   "Fable" is on both pages and in the address (`?fable=1`); the links between them keep it.
@@ -3348,6 +3348,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   A row reads the hub's row by itself (`core/pulls/hubState.ts` `readStatuses`) only for a link whose kept state the hub does not call current ("Updating…" beside it), one without a kept state and a kept conflict ("Fix conflicts" needs the pull request's own state; `readsByItself`).
   The read runs in the background and its answer replaces the kept state in the row as it arrives, while a failed read leaves the kept state with the failure's reason.
   When the platform's watch of a pull request (ADR-608) sees its state change, the hub sends the live frame `pr_watch` to the readers of the workgroup and the row shows the new kept state at once (`core/store/slices/pulls.ts` `frames`).
+  The hub sends the same frame when it writes a closed task's link from its own reader (ADR-608 amendment of 2026-12-22); the row takes it like any other.
   This holds also over an older answer of the hub's row: a kept state of another `checked_at`, from the frame or a reloaded list, wins over the answer (`supersede`), and the row reads anew only as above.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
   instruction v2 without its reason line (ADR-1088 section 9: `core/pulls/instruction.ts`, one text with the hub's
@@ -6199,6 +6200,8 @@ A **sub-page** is a route below it that a person opens on purpose.
 - #: C4
   - Criterion: A full list has its own route below its landing page (`<landing>/<name>`), a heading, a back link to the landing page, a search, a sort, the shared `WindowedList` of §12.4 for its rows (a window, more only on request) and filters as in C5.
     Its state stands in the address: sort and filters in the query (`?sort=`, one parameter per filter), the search text `q` in the fragment (`#q=…`), because a query reaches the hub on a reload and a search text is usually part of a sealed name or title (ADR-796, open decision D-796-4).
+    Exception: the subscription pages (the full list, usage, limits, the manager and the costs page's search by owner) keep the search text in the state of the page only (`localSearch` of `FullListPage`).
+    It never stands in the address, its fragment or the history, so the search does not survive a reload there (ADR-796 D-796-4).
     The list rules of §12.4 stay; newest first, where it applies, is the default sort.
 - #: C5
   - Criterion: At most three filter controls are visible, the search included; every other filter is behind one control "Weitere Filter" / "More filters" that shows the number of active hidden filters.

@@ -125,12 +125,17 @@ afterEach(() => {
 });
 
 describe('refusals and limits of a subscription', () => {
-  it('names a subscription whose record names no address by its name alone, without a placeholder', async () => {
+  it('names a subscription whose record names no address by the sentence why, with its ID and its name', async () => {
     const t = await world({ email: null });
     t.client.on(LIMITS, () => page(EVERY));
     open(t);
+    // the title of a subscription is its address; without one it is the sentence why, never a name in its place
+    // (ADR-1892 §6b), and the own name stays the second part
+    const title = `Refusals and limits: No address stored (subscription ${SUB}) – log the subscription in again, which stores its account's address. (Team)`;
     await waitFor(() =>
-      expect(screen.getByTestId('sublimits.page.title')).toHaveTextContent(/^Refusals and limits: Team$/),
+      expect(screen.getByTestId('sublimits.page.title')).toHaveTextContent(
+        new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`),
+      ),
     );
   });
 
@@ -149,10 +154,10 @@ describe('refusals and limits of a subscription', () => {
       'blocked',
       'blocked',
     ]);
-    // the subscription's name with the address of its account, once its record is opened
+    // the address of its account as the title, the subscription's own name after it, once its record is opened
     await waitFor(() =>
       expect(screen.getByTestId('sublimits.page.title')).toHaveTextContent(
-        /^Refusals and limits: Team \(claude@example\.com\)$/,
+        /^Refusals and limits: claude@example\.com \(Team\)$/,
       ),
     );
     expect(screen.getByTestId('sublimits.intro')).toHaveTextContent("The provider's own error text is not stored");
@@ -470,7 +475,7 @@ describe('refusals and limits of a subscription', () => {
     );
   });
 
-  it('filters by kind and state and searches, in the address', async () => {
+  it('filters by kind and state in the address and searches in the state of the page only', async () => {
     const t = await world();
     t.client.on(LIMITS, () => page(EVERY));
     const { router } = open(t, '?kind=blocked');
@@ -479,8 +484,12 @@ describe('refusals and limits of a subscription', () => {
     await waitFor(() => expect(kinds()).toEqual(['blocked', 'deferred']));
     act(() => void router.navigate(`/subscriptions/limits/${SUB}?state=ended&kind=runner_refused`));
     await waitFor(() => expect(kinds()).toEqual(['runner_refused']));
-    act(() => void router.navigate(`/subscriptions/limits/${SUB}#q=model`));
+    act(() => void router.navigate(`/subscriptions/limits/${SUB}`));
+    // the search never enters the address (review of pull request 2260)
+    fireEvent.change(await screen.findByTestId('calm.filter.search'), { target: { value: 'model' } });
     await waitFor(() => expect(kinds()).toEqual(['refused_model']));
+    expect(router.state.location.search).toBe('');
+    expect(router.state.location.hash).toBe('');
   });
 
   const REASONS: Readonly<Record<string, readonly [string, string]>> = {

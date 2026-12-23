@@ -177,6 +177,13 @@ The owner's order of 2026-12-23 (verbatim): "bei all diesen abos muss die email 
 - The second program's login (decision of 2026-12-23): its record (`openai_subscription`) holds the program's access token, a JWT whose claims name the account (`https://api.openai.com/profile`.`email`, else `email`).
   The client that opened the record takes the address from these claims (`tokenAddress`) and writes it like every other; no contract and no runner change.
   A token without such a claim (one pasted by hand) has no address: its row says so with the step that repairs it (a new login under "Model access").
+  While the writes are stopped (below), its row says instead only that the address is not stored, and promises nothing.
+- Stopped: no client writes `subscription.address`; the writers above (`syncOrgAddresses` of `orgs.ts`, `addressWrites` of `addresses.ts` and the functions that called it) are removed from the web client, and the stored addresses are still read.
+  A row of the reasons `admins`, `person` and `operators` says "Address not stored yet (subscription {id}) – a coming change stores it."
+  A row of the reason `outside` says "Address not stored (pool subscription {id}) – the operator is no member of this organization, so its address cannot be stored here."
+  The second program's login says "Address not stored (subscription {id}, {label} login)."
+  The steps this section names for these reasons hold again only once addresses are stored again.
+  The reasons `none`, `unverifiable`, `unloaded` and `file` keep their step.
 - The hub checks the writer when it receives the event (Review 1 of the pull request, decision of 2026-12-23; `agent_hub.events.addresses`, check 6b of `agent_hub.events.store`, for every way into `hub.event`).
   The kind matrix says `org_member`, so a person who shares a record needs no admin; the hub narrows that to an author who may open the record its `ref` names in `hub.credential`:
   an active admin of the event's organization for a record that organization owns;
@@ -193,13 +200,16 @@ The owner's order of 2026-12-23 (verbatim): "bei all diesen abos muss die email 
 - Limit: the operator's pool also reaches organizations the operator is no member of.
   An organization's scope has no public key a non-member could seal to: its scope key is wrapped only for its members' identity keys (04-crypto.md section 6), and the hub takes an event only from a principal of the organization's verified log.
   So nobody can store the address of such a pool row there; the row says so with its ID and the step that works - an admin of the organization adds the platform operator as a member, and the operator's next visit of "My subscriptions" stores it (`address.missing.outside`).
+  While the writes are stopped, it says that the operator is no member of the organization, so the address cannot be stored there.
   This is the task's decision of 2026-12-23, taken on the owner order's authority to decide open points; it is no owner decision.
 - A pool row whose writer cannot be told - the verified platform log, which names the operators, could not be read - says that the address is not loaded, with the reload (`address.missing.unloaded`).
 - A read of the addresses that fails stays failed: its rows say that the address is not loaded, with the reload (`address.missing.unloaded`), never that it is not stored.
 - Display, one rule for the web and the agent tool: every place that names a subscription uses one function - in the web `subscriptionNames` of `web/src/ui/subscriptions/texts.ts`, in the agent tool `agent_platform/subaddresses.py` (`subscriptions list`, `summary`, `usage`, `session show`, `task usage`).
   The address is the title; an own name, "own sessions" or the second program is its second line; never an owner's member name and never a placeholder.
   Where no address can be shown the title says exactly that with the subscription's ID and the step that repairs it (which admin, owner or operator opens "My subscriptions", a new login of a record that names none or of the second program, a reload).
+  While the writes are stopped (above), a row of the reasons `admins`, `person`, `operators` and `outside` and the second program's login names no step: it says the sentence of its reason in the list above.
 - A subscription of the operator's pool in an organization the operator is no member of keeps an explicit sentence (the task's decision of 2026-12-23, above): it names the step that works there, never "the operator opens My subscriptions", which cannot store it.
+  While the writes are stopped, it says that the operator is no member of the organization, so the address cannot be stored there.
 
 ### 7. Performance
 

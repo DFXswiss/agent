@@ -133,6 +133,7 @@ export function ValueSubscriptionsScreen() {
         rowAttributes={(row) => ({ 'data-subscription': row.subscriptionId, 'data-pool': String(row.pool) })}
         text={label}
         searchLabel={t('value.subscriptions.search')}
+        localSearch
         ready={answer !== null}
         page={50}
         intro={

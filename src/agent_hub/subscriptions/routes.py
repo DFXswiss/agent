@@ -528,9 +528,10 @@ async def get_org_subscriptions(
     key waits for a rotation (`rotation_due`) and which of them wait for an admin's login or check (`owner_requests`,
     the rule of the tile "Needs a decision", `summary.org_owner_keys`, so the page lists exactly the cases the tile
     counts): every active admin reads the same; anybody else `404 not_found`. With `records=sealed` also every
-    subscription record sealed as stored (`records`, `orgowned.org_sealed`, ADR-1892 amendment of 2026-12-23), so an
-    admin's client opens them in one request. An admin's agent paired to a platform session never gets the KAS login
-    (`agent_hub.credentials.orgkas`, "Never to a session"): its `kas` item is left out of `program_records`."""
+    subscription record sealed as stored (`records`, `orgowned.org_sealed`, ADR-1892 section 6b), all in one answer; no
+    client asks it while the writes of `subscription.address` are stopped. An admin's agent paired to a platform
+    session never gets the KAS login (`agent_hub.credentials.orgkas`, "Never to a session"): its `kas` item is left out
+    of `program_records`."""
     user, found, now = user_id(principal), path_id(org), context.clock()
     root, session = context.config.platform_root_key, session_paired(principal)
     if records not in (None, "sealed"):
