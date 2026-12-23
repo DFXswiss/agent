@@ -173,7 +173,7 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
   - a session bound to a model runs that model, whatever the task names;
   - a child's own requested model, and then the owner's subagent setting it took, come before the task's model;
   - a role preference is never required, and the decision falls back as for the owner's default.
-- For a session whose decision requires the removed model the hub's order names no access, apart from the kept orders of section 7; without a wait it is `model_access_unavailable` without an effective pin and `combination_unavailable` with the detail `credential` with one (`_pinned_order`, `access.py:2429-2439`; `pinning.effective`, `pinning.py:176-185`), with the exception for production logs of section 7.
+- For a session whose decision requires the removed model the hub's order names no access, apart from the kept orders of section 7; a new decision gives it no wait (section 7) and is `model_access_unavailable` without an effective pin and `combination_unavailable` with the detail `credential` with one (`order_of`, `access.py:621-624`; `_pinned_order`, `:2429-2439`; `pinning.effective`, `pinning.py:176-185`), whether or not its task has read production logs.
 - What that order does to a session that has started or runs is section 7.
 - Tests: `test_a_pinned_task_refuses_a_model_the_catalog_no_longer_offers_before_its_pin` and `test_the_combination_never_changes_and_the_model_stays_inside_it`, both in `tests/platform/hub/models/test_pinned.py`.
 
@@ -229,18 +229,19 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
   - The decisions that follow an observation or a refusal its runner reported are occasions too: they reach the hub as outbox items and are decided right after the answer (`occasions.py:4-7`), and the periodic job decides again for a session whose such decision may have failed (`occasions.py:45-49`).
   - The periodic job considers only some live sessions: those whose wait has ended, those on a subscription of the organization, those without an access, and those whose order names an access with an undecided limit (`occasions.py:39-52`, `:290-304`).
   - A session on its owner's own subscription, own API key or DFX access with no such occasion keeps its order.
-- At a decision no step serves the removed model.
-- An order without an access and without a wait is `model_access_unavailable` without an effective pin and `combination_unavailable` with the detail `credential` with one (`_pinned_order`, `access.py:2429-2439`); for a task that has read production logs it is `model_quota_exhausted` (`access.py:621-624`).
-- An order can also name a wait without an access when the walk skipped an access with a release: for a child always, for a main session when none of those it could start on has one (`order_of`, `access.py:621-632`).
+- At a decision no step serves the removed model: for a required model a step serves only when the catalog allows the model for its access kind (`Reader.serves`, `access.py:1699-1708`).
+- An order without an access and without a wait is `model_access_unavailable` without an effective pin and `combination_unavailable` with the detail `credential` with one (`order_of`, `access.py:621-624`; `_pinned_order`, `:2429-2439`).
+  A removed model gets that reason whether or not the task has read production logs: the walk marks production logs only for a step that would serve the session (`access.py:490-492`), and no step serves it (`:1708`).
+- For a session whose decision requires the removed model the walk takes no step and records no release (`access.py:505-506`, `:511-512`), so a new decision never gives it a wait; a wait without an access is only a kept wait of the second exception below.
 - Two exceptions keep the current order:
   - a session on its owner's own subscription keeps it while the provider refuses that subscription and no other access is allowed (`_holds`, `access.py:2559-2588`); the decision after the refusal ended takes the access away;
   - a session whose current order waits keeps that waiting order while the release it waits for has passed and its own offset has not, also when the new walk finds no access (`_spreading`, `access.py:590-599`, `:2319-2329`); only a decision past the offset can give the order without an access.
 - A kept order that names an access is no order without an access, and the following points do not apply to it.
 - The runner carries out an order without an access at its next refresh of the session (`refresh`, `src/agent_runner/model/gateways.py:676-686`; `_without_access`, `:326-339`):
-  - a child whose order waits keeps its gateway, unless the shared release it is bound to has ended, which takes its access away at once;
+  - a child whose order waits (for a removed model only a kept wait, above) keeps its gateway, unless the shared release it is bound to has ended, which takes its access away at once;
   - every other session gets the withdrawn credential (`_withdraw`, `gateways.py:589-602`).
 - After the withdrawal a main session is paused instead of failed when `ordered.outcome` gives a wait or an access for its order (`_paused`, `gateways.py:605-636`).
-  - `outcome` returns the wait of an order that waits before it checks whether the order names an access (`ordered.py:485-496`), so a main session whose order waits without an access gets a `wait` pause with the order's `until`.
+  - `outcome` returns the wait of an order that waits before it checks whether the order names an access (`ordered.py:485-496`), so a main session whose kept order waits without an access gets a `wait` pause with the order's `until`.
   - For an order without an access and without a wait `outcome` gives nothing (`ordered.py:495-496`), so the main session is not paused.
 - A session whose access was withdrawn and that is not paused - a child always (`gateways.py:613-614`), a main session as above or in a state that cannot be paused (`:620-623`) - fails with `model_access_unavailable`, also when the hub's order names `combination_unavailable` (`gateways.py:599`).
 - A start or resume that tries an order without an access fails with the reason of the order (`ordered.py:353-357`).
