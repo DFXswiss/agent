@@ -109,9 +109,18 @@ class Hub:
                 raise PlatformError("hub_refused", hub_error="not_found")
             return {"owner_id": self.owners[rid], "primary": False, "record": self.records[rid]}
         if (method, path) == ("POST", f"{base}/subscription-transfers"):
-            if self.pending is not None and body["filter"].startswith("program"):
+            reserved = self.pending if body["filter"].startswith("program") else None
+            logins = set(self.program) | ({self.own_program["header"]["id"]} if self.own_program else set())
+            for made, job in self.jobs.items():
+                # `orgowned._reserve_program`: a program login with a pending item of another job
+                if any(
+                    item["state"] == "pending" and item["subscription_id"] in logins & set(body["subscriptions"])
+                    for item in job["items"]
+                ):
+                    reserved = made
+            if reserved is not None:
                 refused = PlatformError("hub_refused", hub_error="conflict", status=409, reason="duplicate")
-                refused.detail = {"reason": "duplicate", "transfer_id": self.pending}
+                refused.detail = {"reason": "duplicate", "transfer_id": reserved}
                 raise refused
             source, target = (self.user, self.org) if body["direction"] == "to_org" else (self.org, self.user)
             items = [
@@ -623,6 +632,47 @@ def test_a_failure_after_the_start_names_the_job_and_it_resumes_without_a_second
     assert _held(account) is None
     assert list(account.hub.program) == [rid]
     assert list(account.hub.jobs) == [job]
+
+
+def test_a_stopped_way_back_names_its_job_and_resumes_and_a_repeat_names_it_too(account: Account) -> None:
+    """Review 1 of #2266 at 42adb1d: the way back (`--back --job <forward>`) starts a job of its own, so a refusal
+    after its start (here the item's write is unavailable) names that back job's `transfer_id`; a repeated
+    `--back --job <forward>` while its item is pending starts nothing (`transfer_pending` naming the back job), and
+    `--job <back>` brings the one record back - never two live copies."""
+    _with_key(account)
+    own = _own_program(account, _login())
+    rid = own["header"]["id"]
+    account.hub.own_program = own
+    forward = orgsubs.transfer(account, _program_args(account), None)["transfer"]["id"]  # type: ignore[arg-type]
+    assert (_held(account), list(account.hub.program)) == (None, [rid])
+    account.hub.fail_item = rid
+    back_args = _program_args(account, program=False, back=True, job=forward)
+    with pytest.raises(PlatformError) as stopped:
+        orgsubs.transfer(account, back_args, None)  # type: ignore[arg-type]
+    back = str(stopped.value.fields["transfer_id"])
+    assert back != forward
+    assert account.hub.jobs[back]["transfer"]["direction"] == "to_user"
+    assert stopped.value.to_json()["transfer_id"] == back
+    with pytest.raises(PlatformError) as again:
+        orgsubs.transfer(account, back_args, None)  # type: ignore[arg-type]
+    assert (again.value.code, again.value.fields) == (
+        "invalid_argument",
+        {"reason": "transfer_pending", "transfer_id": back},
+    )
+    assert len(account.hub.jobs) == 2
+    resumed = orgsubs.transfer(account, _program_args(account, program=False, job=back), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"], item["version"]) for item in resumed["moved"]] == [(rid, "done", 3)]
+    returned = _held(account)
+    assert returned is not None
+    assert (returned["header"]["owner"], account.hub.program) == (account.user_id, {})
+    # `--back --job` takes only the caller's own job towards the organization: the back job itself is refused
+    with pytest.raises(PlatformError) as refused:
+        orgsubs.transfer(account, _program_args(account, program=False, back=True, job=back), None)  # type: ignore[arg-type]
+    assert (refused.value.code, refused.value.fields["reason"]) == ("invalid_argument", "transfer")
+    # and a job whose item never moved has nothing to bring back: no job is started
+    account.hub.jobs[forward]["items"][0]["state"] = "failed"
+    nothing = orgsubs.transfer(account, back_args, None)  # type: ignore[arg-type]
+    assert (nothing, len(account.hub.jobs)) == ({"org_id": account.org, "subscriptions": []}, 2)
 
 
 def test_a_start_of_a_login_with_a_pending_job_names_that_job(account: Account) -> None:

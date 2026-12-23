@@ -228,7 +228,9 @@ RELEASED = "released"
 """The reason of a pending item a new start released (`_reserve_program`)."""
 
 
-def _reserve_program(connection: Connection, *, org: UUID, logins: Sequence[UUID], now: datetime) -> None:
+def _reserve_program(
+    connection: Connection, *, org: UUID, user: UUID, logins: Sequence[UUID], now: datetime
+) -> None:
     """At most one outstanding item per program login (`PROGRAM_KINDS`): the caller locked the records
     (`_LOCK_RECORDS`, so concurrent starts of the same login run one after the other). A pending item of another job
     that can still finish is `409 conflict` with the reason `duplicate` and the job's `transfer_id`, which the person
@@ -254,7 +256,7 @@ def _reserve_program(connection: Connection, *, org: UUID, logins: Sequence[UUID
         _audit(
             connection,
             "subscription.transfer_item",
-            UUID(str(starter)),
+            user,  # the caller whose start released it, never the old job's starter
             now,
             UUID(str(job_org)),
             target_id=str(job),
@@ -325,7 +327,7 @@ def start_transfer(
         return answer
     owners = _item_owners(connection, org, user, direction, wanted)
     logins = [item.record_id for item in owners if item.kind in PROGRAM_KINDS]
-    _reserve_program(connection, org=org, logins=logins, now=now)
+    _reserve_program(connection, org=org, user=user, logins=logins, now=now)
     # the new owner holds at most `MAX_SUBSCRIPTIONS` further subscriptions: its own and those of its pending items
     # (ADR-1892); a primary record of `PROGRAM_KINDS` is no further subscription and counts in no such bound, neither
     # as an item of this job nor as a pending item of another one

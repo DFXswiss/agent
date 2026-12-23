@@ -733,6 +733,11 @@ def test_a_reservation_nobody_can_finish_is_released_by_a_new_start(desk: Any) -
     fresh = _job(studio, admin, "to_org", record_id)
     view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{left}").json()
     assert [(item["state"], item["reason"]) for item in view["items"]] == [("failed", "released")]
+    # the release is audited as the act of the caller whose start released it, not of the old job's starter
+    assert studio.rows(
+        "SELECT actor_id::text FROM hub.audit WHERE action = 'subscription.transfer_item' AND detail->>'failed' = %s",
+        "released",
+    ) == [(admin.id,)]
     assert _item(studio, admin, fresh, _record(studio, admin, version=2, record_id=record_id), 1).status_code == 200
     assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(1,)]
 

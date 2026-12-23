@@ -205,8 +205,18 @@ def _program_transfer(account: Account, org: str, *, dry_run: bool) -> dict[str,
     _ensure_key(account, org)
     job = uuid7()
     body_of_job = {"id": job, "direction": "to_org", "filter": f"program={PROGRAM_KIND}", "subscriptions": [record_id]}
+    return _started_job(account, org, body_of_job)
+
+
+def _started_job(account: Account, org: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Start the job `body` (`POST .../subscription-transfers`) and move its items (`_resume`), for the program login
+    towards the organization and for every way back: a login another job's pending item reserves is
+    `invalid_argument` `transfer_pending` naming that job (the hub's `409 conflict` `duplicate` with `transfer_id`), and
+    every refusal after the start names this job's `transfer_id` (a hub's `detail` is never printed and the tool lists
+    no jobs), so `--job` finds it again."""
+    job = str(body["id"])
     try:
-        account.call("POST", f"{_base(org)}/subscription-transfers", body_of_job)
+        account.call("POST", f"{_base(org)}/subscription-transfers", body)
     except PlatformError as error:
         pending = error.detail.get("transfer_id")
         if error.fields.get("hub_error") == "conflict" and error.detail.get("reason") == "duplicate" and pending:
@@ -464,8 +474,7 @@ def _back(account: Account, org: str, job: str) -> dict[str, Any]:
         return {"org_id": org, "subscriptions": []}
     back = uuid7()
     body = {"id": back, "direction": "to_user", "filter": f"back={job}", "subscriptions": done}
-    account.call("POST", f"{_base(org)}/subscription-transfers", body)
-    return _resume(account, org, back)
+    return _started_job(account, org, body)
 
 
 def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tuple[str, int, dict[str, Any]]]:
