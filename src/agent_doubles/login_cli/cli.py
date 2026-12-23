@@ -2,7 +2,8 @@
 
     python -m agent_doubles.login_cli setup-token --auth-url https://127.0.0.1:PORT --ca-file ca.pem [--seed S]
 
-Like the real command (Claude Code 2.1.330, recorded in KOR-21) it builds an OAuth authorize URL with PKCE (S256) and
+Like the real command (Claude Code 2.1.355, the golden's pin, recorded in KOR-21 and CLI-355) it builds an OAuth
+authorize URL with PKCE (S256) and
 a state. When ``BROWSER`` is set it starts ``$BROWSER`` with that URL and ``redirect_uri``
 ``http://localhost:45454/callback`` (the real program's link redirects to ``http://localhost:<port>/callback``) and
 draws the code page's authorize URL on the screen (the default redirect, which is the one the code exchange uses).
@@ -14,7 +15,8 @@ changes in place.
 1. "· Opening browser to sign in…" with a spinner for ``--prompt-delay`` seconds (the real program shows its input
    field about 4 s after the URL); whatever is typed until then is dropped, as the real program drops it.
 2. "Browser didn't open? Use the URL below to sign in (c to copy)", an empty row, the code page's URL, "Paste code
-   here if prompted" and an input box; it reads one line ``CODE#STATE`` from standard input (a PTY in the runner).
+   here if prompted" and the input field, a row " >" without a frame (since 2.1.337); it reads one line
+   ``CODE#STATE`` from standard input (a PTY in the runner).
 3. "· Finishing sign-in…", the code exchange at the auth-page double's token endpoint (the code page's redirect, not
    the localhost one handed to ``BROWSER``), then either
    - the token screen ("✓ Long-lived authentication token created", "Your OAuth token (valid for 1 year):", the
@@ -28,10 +30,13 @@ Exit 2 for invalid arguments. The state and verifier derive from ``--seed``, so 
 configuration), so callers can check that a temporary configuration directory is cleaned up.
 
 ``auth login [--claudeai] [--email ADDRESS]`` (KOR-71) behaves like the full login of the real program (2.1.330,
-measured on 2026-11-30 past the code input): ``$BROWSER`` gets an authorize URL whose redirect is
-``http://localhost:<port>/callback``; the screen shows "Opening browser to sign in…", "If the browser didn't open,
-visit:", the code page's authorize URL (scopes `codes.FULL_SCOPE`, ``login_hint`` with ``--email``) and "Paste code here
-if prompted >". After the code exchange it asks the keychain whether it can be used - ``security find-generic-password
+measured on 2026-11-30 past the code input; 2.1.355 up to the code input and with a wrong code, CLI-355): ``$BROWSER``
+gets an authorize URL whose redirect is ``http://localhost:<port>/callback``; the screen shows "Opening browser to sign
+in…", "If the browser didn't open, visit:", the code page's authorize URL (scopes `codes.FULL_SCOPE`, ``login_hint``
+with ``--email``) and "Paste code here if prompted >", then "Finishing sign-in…". A refused code ends it at once with
+`REFUSED` ("Couldn't log in: That code wasn't accepted. …") and exit 1, as the real program does; no code before
+``--code-timeout`` or the end of the input shows "OAuth error: …" and stays open until then.
+After the code exchange it asks the keychain whether it can be used - ``security find-generic-password
 -s "Claude Code-credentials-double" -w`` through ``PATH``, a read only. A result other than 0 or 44 (found or not found)
 shows "Couldn't log in: Couldn't save your login. If your Mac's keychain is locked, unlock it and log in again." and
 exits 1 without storing. Otherwise it probes with ``security -i`` with empty input, so it never writes a keychain:
@@ -89,6 +94,11 @@ VARIANTS = ("ok", "no-url", "timeout", "no-profile", "other-account")
 OTHER_ACCOUNT = "other-account@example.test"
 """The address variant ``other-account`` stores: a login of another account than the one that signed in."""
 VISIT = "If the browser didn't open, visit:"
+REFUSED = (
+    "Couldn't log in: That code wasn't accepted. It may be incomplete, expired, already used, or from an earlier "
+    "sign-in attempt. Sign in again to get a new code."
+)
+"""The full login's answer to a refused code, word for word as the real program shows it before it ends."""
 KEYCHAIN_PROBE = ("find-generic-password", "-s", "Claude Code-credentials-double", "-w")
 KEYCHAIN_USABLE = (0, 44)
 """Lookup results that allow the write attempt: found, not found."""
@@ -448,9 +458,8 @@ class Flow:
         open_browser(self.env, local, self.run)
         self.spin("Opening browser to sign in…", args.prompt_delay)
         drop_input(args.stdin_fd, self.wait)
-        width = max(self.painter.columns - 4, 1)
         rows = [" Browser didn't open? Use the URL below to sign in (c to copy)", "", *wrap(url, self.painter.columns)]
-        rows += ["", f" {PROMPT}", " ╭" + "─" * width + "╮", " │" + " " * width + "│", " ╰" + "─" * width + "╯"]
+        rows += ["", f" {PROMPT}", " >"]
         self.painter.show(rows)
         if args.variant == "timeout":
             self.sleep(args.code_timeout)
@@ -482,10 +491,16 @@ class Flow:
                 pasted = read_line(args.stdin_fd, args.code_timeout, clock=self.clock, wait=self.wait)
                 if pasted is None:
                     raise LoginError("timed out waiting for the authorization code")
-                answer = exchange_answer(self.auth_url, args.seed, pasted, self.context, self.urlopen)
             except (LoginError, EOFError) as exc:
                 self.painter.static([f"OAuth error: {exc}"])
                 linger(args.stdin_fd, args.code_timeout, clock=self.clock, wait=self.wait)
+                return EXIT_FAILED
+            self.painter.static(["Finishing sign-in…"])
+            try:
+                answer = exchange_answer(self.auth_url, args.seed, pasted, self.context, self.urlopen)
+            except LoginError:
+                # the real program ends a refused code at once (2.1.355 and 2.1.330, measured without an account)
+                self.painter.static([REFUSED])
                 return EXIT_FAILED
         lookup = self.keychain_lookup()
         if lookup is not None and lookup not in KEYCHAIN_USABLE:

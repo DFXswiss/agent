@@ -58,6 +58,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "evaluation",
         "events",
         "failover",
+        "ghmirror",
         "github",
         "github_budgets",
         "glance",

@@ -9,6 +9,7 @@ import io
 import json
 import os
 import subprocess
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -152,14 +153,22 @@ def test_without_a_configuration_directory_nothing_is_stored(login: Login) -> No
         pasted = login.code_for(authorize_url(login.auth.page_url, "s", scope=codes.FULL_SCOPE))
 
 
-@pytest.mark.parametrize(
-    ("stdin", "message"),
-    [(b"wrong\n", "Invalid code"), (None, "timed out waiting"), (b"", "")],
-)
+@pytest.mark.parametrize(("stdin", "message"), [(None, "timed out waiting"), (b"", "")])
 def test_a_failed_full_login_shows_the_error(login: Login, stdin: bytes | None, message: str) -> None:
     code, lines, _ = _run(_argv(login, "--code-timeout", "0.2"), stdin, {})
     assert code == 1
     assert lines[-1].startswith(f"OAuth error: {message}".rstrip())
+
+
+@pytest.mark.parametrize("pasted", [b"wrong\n", b"not-the-code#s-state\n"])
+def test_a_refused_code_ends_the_full_login_at_once(login: Login, pasted: bytes) -> None:
+    """Like the real program (2.1.355 and 2.1.330, CLI-355 decision 7): a refused code ends `auth login` at once with
+    its own text and exit 1, before the keychain is asked; it does not wait for `--code-timeout`."""
+    started = time.monotonic()
+    code, lines, calls = _run(_argv(login, "--code-timeout", "30"), pasted, {"find-generic-password": 44})
+    assert time.monotonic() - started < 10
+    assert (code, lines[-2:]) == (1, ["Finishing sign-in…", cli.REFUSED])
+    assert not any(argv[0] == "security" for argv, _ in calls)
 
 
 def test_a_failed_lookup_stops_login_without_a_store(login: Login, tmp_path: Path) -> None:

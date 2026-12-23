@@ -91,6 +91,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'direct_message.send',
   'event.append',
   'event.append_batch',
+  'ghmirror.rebuild',
   'github.default',
   'github.enablement',
   'github.head_read_installation',

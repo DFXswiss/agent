@@ -294,6 +294,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - filters repository, state, age and "No task" (while no person is chosen), orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `osort`), "Load more" and "Load all" over pages of 50
     - then the workgroup's list of linked pull requests (`#list`, "Linked to tasks of {wg}") with search, filters, orders, every row with its actions, "Load more" and "Load all"; the merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
     - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md) and of the list of every open pull request; `/o/:org/pulls/repos` leads to `#repos`, query kept
+    - volume: the page stacks heavy rows, so each of its four lists of pull requests (the feature and the release list of `#open`, `#list` and `#obligations`) renders at most two pages of 25 at once, its window moved by the list's controls
+    - `ONE_PAGE_MAX_ROWS` = 50 (`onePage.ts`; ADR-086 §1 "Weight, not only rows"): with windows of 200 and 100 (`PULLS_MAX_ROWS`) the volume gate measured 7 976 elements on `/o/:org/pulls`, over the page budget of 6 000 (KOR-35); with 50, 5 089
     - age filter: while the feature `pulls_age_filter` is also on, the filter "Age" (All, > 24h, > 3d, > 7d; the segmented control, `age.tsx`) stands beside "Responsible person" (ADR-1516 section 11)
     - the chosen age stands in the address as `?age=` (`24h`, `3d`, `7d`; the former `stale` reads as `24h`), goes with the links between the pages and reaches every read of the page as the query `age` (contracts/changes/PULLS-AGE-FILTER.md)
     - the list of every open pull request (`#open`) takes the chosen age for its rows and totals, and its own filter "Age" (`oage`) is not shown while the feature is on
@@ -2453,7 +2455,7 @@ the look of Claude Code started locally.
   It follows a new main session after a resume or failover and
   grows live with the events of the stream.
 - **Drawn as Claude Code draws a conversation** (ADR-105 addendum of 2026-12-02; reference: Claude Code 2.1.330, the
-  version of `images/versions.json`): the colours of its dark theme, its symbols and a terminal font
+  version of `images/versions.json` when the look was taken; not compared again with a later pin): the colours of its dark theme, its symbols and a terminal font
   (`ui/task-tabs/terminal/theme.ts`), columns in `ch`, one blank line between items; no bubbles, boxes, badges or panels.
   The timeline's items have renderers of their own (`ui/claude-items/<kind>.tsx`, registry `claudeItems`,
   `Timeline look="claude"`):
@@ -3477,7 +3479,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - **Volume** (ADR-086 §1): the rows of the full list and of the tab are windowed lists (lists `pulls` and `task.pulls`,
   rows added per move; only rendered rows read their state) over the hub's cursor pages
   ("Load more"); the landing page renders ten.
-  The tab renders at most 200 rows, and the full list at most 100, since a pull request row is heavy (`PULLS_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 175 rows measured 6 515 elements, over the page budget of 6 000 (KOR-35).
+  The tab renders at most 200 rows, and the full list on a page of its own (`.../pulls/all` while the feature `pulls_one_page` is off) at most 100, since a pull request row is heavy (`PULLS_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 175 rows measured 6 515 elements, over the page budget of 6 000 (KOR-35).
+  On the one page `/o/:org/pulls` the list stands with the other heavy lists of the page, so there it renders at most 50 rows, as does the list of the merged ones (`ONE_PAGE_MAX_ROWS`, route `/o/:org/pulls` above): with 100 the volume gate measured 7 976 elements, with 50 it measured 5 089.
   A situation-view entry names at most 3 links of its task and counts the rest of the hub's `pr_links`
   with a link to the task's tab; the task choice of "Paste a pull-request address" offers the first page of the workgroup's tasks (50).
 - Test IDs: `pulls.screen`, `pulls.level`, `pulls.item` (`data-pull`, `data-state`, `data-conflict`), `pulls.state`
@@ -3955,24 +3958,31 @@ The landing page and the full list are device lists: they show no guest memory a
 **A calm page with two sub-pages** ([ADR-796](../adr/796-calm-pages.md), §12.3c); what the two points below list is
 all still shown, in these places:
 
-- **The landing page** `/platform/fleet`: the tiles of the hub's `summary` – devices (`devices`), online (`online`), "Paused" (`paused`), active sessions (`active_sessions`) and VMs (`vms`), at most five figures (C14), a figure an older hub does not send absent – and at most ten devices as one row each: name with the copy control of its ID (or "Device
-  without a readable name"), the state in words (online or offline, and a certification state other than active),
-  a notice of the host (unreachable, the capacity-low badge) and CPU and memory as bars of the hub's shares.
+- **The landing page** `/platform/fleet` (the figures, the order "most VMs", the VMs of a row and the columns restored
+  by #1952 on the owner's order of 2026-12-21, as they stood before #1608): the tiles – devices, online, active
+  sessions, VMs (the hub's `summary`), the test VMs (`summary.test_vms`, while the hub sends them) and devices with low
+  capacity (the listed devices the hub flags `capacity_low`; the hub sends no such summary figure, and while it cut the
+  list the note of the cut stands above) – and at most ten devices as one row each: name with the row menu's "Copy
+  ID" (or "Device without a readable name"), the state in words (online or offline, and a certification state other than active),
+  the number of its VMs (the sum of the hub's `group_counts` over its groups, the counts the device page shows
+  per group; a row value, not a summary figure), a notice of the host (unreachable, the capacity-low badge) and CPU as a bar of the hub's share.
   The hub's `summary.memory_alarms` is no figure, banner or sentence of this page (`08-monitoring.md` §1.2).
   Set-aside VMs appear in a row only in the neutral words of its groups ("2 set aside"), never as a notice, a warning or in red.
-  The page counts no listed device itself (rule E-58): no tile counts the rows by presence, since the hub sends no such figure and the list may be cut.
-  The select "State" of the filter card shows only the listed devices online, limited or offline, without a number.
+  No tile counts the rows by presence: the select "State" of the filter card shows only the listed devices online, limited or offline, without a number.
+  Below the figure online stands the hub's `summary.paused` as "n paused for new sessions"; the figure online takes the warning tone while it is below the figure devices.
+  The figure VMs reads "VMs in total" with "with reserve, stopped and set aside" below it: the hub's `summary.vms`, the whole inventory.
+  A figure an older hub does not send (active sessions) reads "–", never zero.
+  A line above the tiles says that the page is read again every 15 s ("Live: updated every 15 s").
   The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
   Beside online or offline a row says "Paused" for a device with a `pause`.
   Beside them a row says "Outdated" / "Veraltet" in red for a device whose `runner_version` the hub judged `below_minimum_version` (KONZEPT E-89, ADR-1299), also while it is online, followed by the running and the minimum version: "Runner 4, minimum version 5 – gets no new work" / "Runner 4, Mindestversion 5 – bekommt keine neuen Aufträge".
   A runner that reported no valid version reads "Runner version unknown, minimum version 5 – gets no new work" / "Runner-Version unbekannt, Mindestversion 5 – bekommt keine neuen Aufträge".
   The page compares no numbers: the state is the hub's, and a device whose `runner_version` is missing (an older hub) or malformed shows no badge.
   Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
-  A row of the full list names its VMs as the hub counts them per group (`group_counts`), the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped", and "No VMs" while none does.
-  No page adds the groups of a device up (rule E-58): the hub sends no total of VMs per device, so there is no column, order or figure of it.
+  Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped"; a device without VMs reads "0".
   A pool, stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).
-  The live values come first, in this order: the name, the state, the active work, and CPU, memory and disk use of the host as bars of the hub's shares (`cpu_share`, `mem_share` and `disk_share` of the newest device sample), each bar of a fixed width.
-  The VMs in their groups and the notice follow them.
+  The live values come first, in this order: the name, the state, the capacity (or RAM and disk while `fleet_device_hardware` is on, below), the CPU and the last contact; then the active work.
+  The number of VMs with its groups and the notice follow them.
   After them a row shows the hardware in columns of its own: type, model, chip and variant of the hardware name, the CPU cores, the total memory and the total disk.
   The name column shows only the device's own name: a label that also writes hardware (the hardware name, a Mac's hardware name in any case, a chip or a size such as "96 GB" or "28 cores") is shown without it, for example "dfx02" for "dfx02 Mac Studio M3 Ultra" or "dfx256" for "Mac mini M4 Pro (dfx256)" (`shortLabel`).
   The whole label stays the title of the name's link, a term of the search of the full list and a value "Label" on the device's page.
@@ -3980,7 +3990,7 @@ all still shown, in these places:
   Only a hardware name in the form a Mac reports it (`<type> [<model>] [<chip> [<variant>]]`, for example "Mac Studio M3 Ultra") is split; any other name stands whole in the column of the model where the shown name does not already say it, and is never guessed apart.
   The CPU cores are the logical CPUs the runner reports (`capacity.cpus`), the total memory is `capacity.memory_total_mib`, and the total disk is `disk_limit_bytes` of the newest device sample, the size of the volume that holds the VMs.
   These totals stand apart from the bars of the use, and a value the device did not report is a dash.
-  From `md` on the table takes the width of its cells and scrolls sideways inside its frame (`data-scroll-ok`, §12.3c C12); a phone's card shows the hardware columns nowhere, the full list shows them in a line of each row.
+  From `md` on the table takes the width of its cells and scrolls sideways inside its card (`data-scroll-ok`, §12.3c C12), and the name keeps its line, never cut; a phone's card shows the hardware columns nowhere but a disclosure "Hardware" below the name with the line of the full list, which shows them in a line of each row.
   At the page's full width (the table's frame of about 968 px beside the navigation, for example at 1470 px) the live values stand in sight without scrolling, and only the hardware columns lie beyond the frame's right edge; on a narrower window the frame scrolls sideways with the name first.
   The last row "Total" holds the hub's `hardware_total` (`03-api.md` §4.11): the listed devices, the sum of their logical CPU cores and the sum of their installed RAM in GiB, never a share or a percentage.
   Each sum is shown once at every width (§12.3b): from `md` on below the word "Total", in sight without scrolling, while the row's cells of the CPU cores and the total memory stay empty; on a phone as lines of the total's card.
@@ -4009,7 +4019,7 @@ all still shown, in these places:
   An older hub without `work_starts` reads "not reported", never zero, and a wait sets no notice, figure, tone, order, filter or "needs attention" of a device.
 - **Every device** `/platform/fleet/all` (`FullListPage`, list `platform.fleet`): the same row per device in the
   hub's order, the newest enrolment first (the default, "newest first"), with a search by name, the further orders
-  "needs attention first", name, highest CPU use, highest memory use and highest disk use, and the filters state (visible),
+  "needs attention first", name, most VMs, highest CPU use, highest memory use and highest disk use, and the filters state (visible),
   kind and "needs attention" (behind "More filters").
   A device needs attention only for its host: offline, a certification state other than active, unreachable, the capacity-low badge, or "Outdated" (its runner below the minimum runner version); a VM set aside or a VM's memory alarm does not make its device need attention (`08-monitoring.md` §1.2).
   The rows of the full list follow the landing page: no guest memory alarm, no VM attention and no warning tone for set-aside VMs.
@@ -4019,7 +4029,7 @@ all still shown, in these places:
 - **One device** `/platform/fleet/:device`: every value of the device listed below (kind, states, reachability, the
   capacity-low badge, the load score beside it ("Load 63%", the hub's `load`, ADR-819 §10, through the component of
   the device card; the landing page and the full list do not show it), the age of its values, version, uptime, the last contact as a relative time with the exact
-  time on demand, CPU, memory, disk, network, the organizations) and its VMs in the six groups, each a disclosure
+  time on demand, CPU, memory, disk, network, the organizations) and its VMs in the seven groups, each a disclosure
   with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory
   raised an alarm – or the address names it (`?pool=1`); a search (kind, state, organization, workgroup) and a filter
   by state apply to all groups, and a group with a match opens.
