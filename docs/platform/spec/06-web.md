@@ -2048,6 +2048,10 @@ table (`TableView`) or the board as further modes of the same view:
   clauses of the query's hub part instead (`hubRangeClauses`: `>=` and `<=` of integers or days), which the hub
   evaluates for the reader's zone the request names and counts as well; a range with a problem narrows nothing there
   either.
+  Their days are then the hub's, of the years 1900 to 2999: a day outside them is a problem of its bound, marked and
+  sent as no clause, and a view with it is refused (`range_invalid`); off, any calendar day counts, as before.
+  Ranges that would push a query field at the bounds of a hub tree (8192 characters, 8 levels, 50 clauses) past them
+  stay the browser's over the loaded rows, and the query is sent alone.
   A range compares only a
   value of its bounds' type (a number with integer bounds, a day with day bounds); a text filter compares in the one
   rule of the agent tool (NFKC, lower case, stripped: `searchText`).
