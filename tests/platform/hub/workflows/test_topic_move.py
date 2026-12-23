@@ -347,6 +347,31 @@ def test_the_retry_tells_an_admin_nothing_the_read_withholds(desk: Desk, monkeyp
     assert (response.json()["move"]["state"], response.json()["move"]["pending"]) == ("running", 1)
 
 
+def test_another_organization_that_names_the_same_topic_reads_and_retries_no_move(
+    desk: Desk, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A topic is the `ref` of a `topic.profile` event of an organization, and nothing keeps a second organization from
+    naming the same ref. The move belongs to the organization whose change recorded it (`hub.topic_move.org_id`): the
+    second organization's admin, who reads every workgroup of that organization, reads no move of the topic - null in
+    the move's read and in `move_state` - and cannot retry the first organization's failed move (`404`, nothing
+    changed, no audit row), while the first organization's admin reads it and retries it."""
+    subject, tasks, _new, own = _changed(desk, count=2)
+    _exhausted(desk, monkeypatch, subject)
+    other = Desk.build(world)
+    writer = other.scene.writer
+    response = other.scene.post(writer, other.scene.org_event(writer, "topic.profile", ref=subject))
+    assert response.status_code == 200, response.text
+    assert _read(other, subject, other.scene.admin) == {"topic_id": subject, "move": None}
+    assert _work(other, subject, other.scene.admin)["move_state"] is None
+    assert refusal(_retry(other, subject))[:2] == (404, "not_found")
+    assert _row(desk, subject)[:4] == ("failed", 5, "attempts_exhausted", 1)
+    assert audited(desk, moves.RETRY_ACTION) == []
+    assert _read(desk, subject, desk.scene.admin)["move"]["state"] == "failed"
+    assert _retry(desk, subject).status_code == 200
+    _drain(desk)
+    assert _held(desk, tasks) == [own[0]] * 2
+
+
 def _work(desk: Desk, subject: str, actor: Any) -> Json:
     response = actor.browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/work")
     assert response.status_code == 200, response.text
