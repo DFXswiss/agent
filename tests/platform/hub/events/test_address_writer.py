@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 
 from agent_hub.errors import HubError
-from agent_hub.events.addresses import check_writer
+from agent_hub.events.addresses import ADDRESS, Records, canonical, check_writer
 
 ORG = "0193002d-0000-7000-8000-0000000000d1"
 OWNER = "0193002d-0000-7000-8000-0000000000a1"
@@ -50,6 +50,26 @@ def test_a_persons_record_takes_its_owner_and_the_owners_agent(author: str, allo
 )
 def test_an_organizations_record_takes_its_admins_and_their_agents(author: str, allowed: bool) -> None:
     assert _check((ORG, "org"), author) is allowed
+
+
+def test_only_the_canonical_form_of_a_record_id_is_checked_and_counted() -> None:
+    # Review 1 of pull request 2260: another spelling of a record's ID would pass the writer's check and escape the
+    # count of its events (`c.id::text` is the canonical form): the address check refuses it before it counts
+    assert canonical(REC) is True
+    for other in (REC.upper(), REC.replace("-", ""), f"uuid:{REC}", f"urn:uuid:{REC}", f"{{{REC}}}", "", 7):
+        assert canonical(other) is False, other
+
+    class Unused:
+        def execute(self, _query: str, _params: object) -> object:
+            raise AssertionError("no record is read for a spelling that names none")
+
+    for other in (REC.upper(), f"urn:uuid:{REC}"):
+        header = {"kind": ADDRESS, "ref": other, "author": OWNER, "org": ORG, "scope_id": ORG}
+        records = Records(Unused(), [header])  # type: ignore[arg-type]
+        with pytest.raises(HubError) as refused:
+            records.check(header, State())  # type: ignore[arg-type]
+        assert refused.value.code == "forbidden"
+        assert records.counts == {}
 
 
 def test_a_record_of_another_organization_or_none_is_refused() -> None:

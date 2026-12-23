@@ -113,6 +113,42 @@ def test_only_who_may_open_the_record_writes_its_address(desk: Any) -> None:
     assert scene.stranger.browser.get(f"/v1/scopes/{studio.org}/events?{READ}").status_code in (403, 404)
 
 
+def test_only_the_canonical_form_of_a_record_id_is_taken(desk: Any) -> None:
+    # Review 1 of pull request 2260: `UUID` takes other spellings of an ID, which would pass the writer's check and
+    # escape the count of the record's events (`c.id::text` is the canonical form) - every one of them is refused by
+    # the hub itself (sent past the harness's own check of the body against its contract)
+    studio = Studio(desk)
+    scene = studio.scene
+    ours = _record(studio, studio.org, "org")
+    # (the event header's own check takes a `ref` that is a UUID only in its canonical form and answers every other
+    # spelling `header_invalid` first; the address check refuses it once more, `forbidden`, as
+    # `tests/platform/hub/events/test_address_writer.py` shows without the header's check)
+    def invalid(response: Any) -> None:
+        assert (response.status_code, response.json()["error"]) == (400, "header_invalid"), response.text
+
+    for other in (ours.upper(), ours.replace("-", ""), f"uuid:{ours}", f"urn:uuid:{ours}"):
+        invalid(scene.post(scene.admin, _event(studio, scene.admin, other), extensions=UNCHECKED))
+    # a request with the canonical form and another spelling of the same ID is refused as a whole
+    mixed = (_event(studio, scene.admin, ours), _event(studio, scene.admin, ours.upper()))
+    invalid(scene.post(scene.admin, *mixed, extensions=UNCHECKED))
+    assert scene.post(scene.admin, _event(studio, scene.admin, ours)).status_code == 200
+    read = scene.reader.browser.get(f"/v1/scopes/{studio.org}/events?{READ}").json()["events"]
+    assert [item["event"]["header"]["ref"] for item in read] == [ours]
+
+
+def test_the_bound_holds_within_one_request(desk: Any) -> None:
+    studio = Studio(desk)
+    scene = studio.scene
+    ours = _record(studio, studio.org, "org")
+    # one more than the bound in one request: refused, nothing stored
+    _refused(scene.post(scene.admin, *[_event(studio, scene.admin, ours) for _ in range(ADDRESSES_PER_REF + 1)]))
+    # exactly the bound in one request, then no further one
+    assert scene.post(scene.admin, *[_event(studio, scene.admin, ours) for _ in range(ADDRESSES_PER_REF)]).status_code == 200
+    _refused(scene.post(scene.admin, _event(studio, scene.admin, ours)))
+    read = scene.reader.browser.get(f"/v1/scopes/{studio.org}/events?{READ}").json()["events"]
+    assert len(read) == ADDRESSES_PER_REF
+
+
 def test_a_flood_of_one_record_stops_at_the_bound(desk: Any) -> None:
     studio = Studio(desk)
     scene = studio.scene

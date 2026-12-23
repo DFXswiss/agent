@@ -53,6 +53,17 @@ RECORDS = (
 )
 
 
+def canonical(ref: object) -> bool:
+    """Whether `ref` is a UUID in its canonical form - lower-case hex with hyphens, as PostgreSQL writes `uuid::text` -
+    and no other spelling `UUID` takes (upper case, no hyphens, the prefixes `urn:`, `uuid:`, `urn:uuid:`, braces)."""
+    if not isinstance(ref, str):
+        return False
+    try:
+        return str(UUID(ref)) == ref
+    except ValueError:
+        return False
+
+
 class Records:
     """The records the `subscription.address` events of a call name - their owners and their stored events per scope -
     read in one statement under the scope heads' locks (`RECORDS`; none without such an event), then checked and taken
@@ -62,28 +73,26 @@ class Records:
         listed = [header for header in headers if header["kind"] == ADDRESS]
         self.owners: dict[str, tuple[str, str]] = {}
         self.counts: dict[tuple[str, str], int] = {}
-        refs: dict[str, str] = {}
-        for header in listed:
-            try:
-                refs[str(UUID(str(header["ref"])))] = str(header["ref"])
-            except ValueError:
-                continue
+        # only the canonical form of a record ID (`c.id::text`) names a record: another form of the same ID would pass
+        # the writer's check and escape the count of its stored events (`canonical`)
+        refs = sorted({str(header["ref"]) for header in listed if canonical(header["ref"])})
         if not refs:
             return
         scopes = sorted({str(header["scope_id"]) for header in listed})
-        rows = connection.execute(RECORDS, (ADDRESS, scopes, sorted(refs), list(RECORD_KINDS))).fetchall()
+        rows = connection.execute(RECORDS, (ADDRESS, scopes, refs, list(RECORD_KINDS))).fetchall()
         for record, owner, kind, scope, count in rows:
-            ref = refs[str(record)]
-            self.owners[ref] = (str(owner), cast(str, kind))
+            self.owners[str(record)] = (str(owner), cast(str, kind))
             if scope is not None:
-                self.counts[(str(scope), ref)] = int(count)
+                self.counts[(str(scope), str(record))] = int(count)
 
     def check(self, header: Mapping[str, object], state: OrgState) -> None:
-        """`403 forbidden` unless the author of the `subscription.address` event `header` may open its record and the
-        record holds fewer than `ADDRESSES_PER_REF` events in the scope (module docstring); counts the event. Any other
-        kind passes."""
+        """`403 forbidden` unless the `ref` of the `subscription.address` event `header` is a record ID in its canonical
+        form, its author may open the record and the record holds fewer than `ADDRESSES_PER_REF` events in the scope -
+        the ones this call took before included (module docstring); counts the event. Any other kind passes."""
         if header["kind"] != ADDRESS:
             return
+        if not canonical(header["ref"]):
+            raise HubError("forbidden")
         check_writer(self.owners, header, state)
         key = (str(header["scope_id"]), str(header["ref"]))
         if self.counts.get(key, 0) >= ADDRESSES_PER_REF:
