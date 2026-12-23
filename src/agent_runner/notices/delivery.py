@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from agent_runner.github import events, keeper
+from agent_runner.github import events
 from agent_runner.modes import drivers
 from agent_runner.prompts import speaker
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -26,7 +26,7 @@ CAUSES = {
 }
 """The kinds this device hands, each with the cause of its stored platform prompt (a job of the working mode
 `coordinator` is a mode's prompt, as a driver's wake; so is a notice of the guard of open pull requests, ADR-1517; a
-wake of the hub's supervision of a task's pull requests is a notice about its branches, as the branch keeper's,
+wake of the hub's supervision of a task's pull requests is a notice about its branches, as the conflict watch's,
 ADR-1490; so is the hub's answer of the moved-target check, ADR-1316 P9b, as the runner's own answer was before)."""
 REPORT_UNLISTED = frozenset({"moved_target"})
 """The kinds whose `delivered` is reported until the hub took it, also once the hub no longer lists the notice: the
@@ -243,11 +243,11 @@ async def hint(context: Any, _hint: Mapping[str, object]) -> None:
 
 
 async def run(context: Any) -> None:
-    """The daemon task `notices`: a fetch with every hint `notice_now`, and for a lost hint with the branch keeper's
-    tick (`keeper.TICK_S`). A failing fetch is logged and the loop goes on."""
+    """The daemon task `notices`: a fetch with every hint `notice_now`, and for a lost hint with the conflict watch's
+    tick (`events.TICK_S`). A failing fetch is logged and the loop goes on."""
     wake = _wake(context)
     while not context.stopping.is_set():
-        await events.until(context, wake, keeper.TICK_S)
+        await events.until(context, wake, events.TICK_S)
         wake.clear()
         try:
             await run_once(context)

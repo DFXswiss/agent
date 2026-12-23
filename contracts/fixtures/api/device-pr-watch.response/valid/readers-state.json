@@ -38,8 +38,7 @@
       "state": null,
       "told_key": null,
       "checked_at": null,
-      "core": true,
-      "unbound": true
+      "core": true
     }
   ],
   "notices": [],

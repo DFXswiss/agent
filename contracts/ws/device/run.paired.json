@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ws/device/run.paired.json",
+  "title": "device frame run.paired",
+  "description": "Frame run.paired of a placed run's stream on GET /v1/device/ws (03-api.md section 6.2, ADR-1776).",
+  "$ref": "objects.json#/$defs/run_paired"
+}

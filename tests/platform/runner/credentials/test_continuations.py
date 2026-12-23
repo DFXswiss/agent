@@ -42,21 +42,14 @@ def test_every_platform_prompt_records_the_person_of_its_turn() -> None:
     assert sorted(writers) == [
         "billing/pause.py",
         "contexts/obligations.py",
-        "github/keeper.py",
+        "github/watch.py",
         "model/fallback.py",
         "model/retry.py",
         "pings/wake.py",
     ]
-    # the instruction of a merge obligation (ADR-1153) is handed through the branch keeper's notice, which stores the
-    # person of the turn it continues (`keeper.notify` -> `acting.continue_turn`)
-    delegates = {"contexts/obligations.py": "keeper.notify("}
-    keeper = _modules()["github/keeper.py"]
-    notify = keeper[keeper.index("async def notify(") : keeper.index("# -- rows")]
-    assert "await acting.continue_turn(" in notify
+    # the instruction of a merge obligation (ADR-1153) stores the person of the turn it continues itself
+    # (`obligations.notify` -> `acting.continue_turn`, the branch keeper's way before ADR-1316 P9a)
     for name, text in writers.items():
-        if name in delegates:
-            assert delegates[name] in text, name
-            continue
         assert "acting.continuation(" in text or "acting.continue_turn(" in text, name
 
 
@@ -71,7 +64,7 @@ def test_every_continuation_checks_that_its_person_still_writes_in_the_workgroup
     # the wake of a finished operation or subagent (`pings/wake.py`) continues the last turn with its typed flag too
     helpers = sorted(name for name, text in _modules().items() if "acting.continue_turn(" in text)
     assert helpers == [
-        "github/keeper.py",
+        "contexts/obligations.py",
         "model/fallback.py",
         "model/retry.py",
         "pings/wake.py",

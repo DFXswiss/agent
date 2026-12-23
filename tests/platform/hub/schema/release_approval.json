@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["release_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["person_id", "uuid"],
+    ["credential_id", "bytea"],
+    ["fingerprint", "text"],
+    ["signature", "text"],
+    ["at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "append_only": [
+      "a verified approval of a release of DFXswiss/agent stays as it was given (ADR-1821, migration",
+      "20261219170459_release_approvals)"
+    ]
+  }
+}

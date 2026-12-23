@@ -74,6 +74,7 @@
     "release": "execution:session",
     "requests": "execution:support",
     "revoked": "execution:support",
+    "run_placements": "execution:VM",
     "sessions": "execution:session",
     "state": "execution:support",
     "subagents": "execution:session",
@@ -266,6 +267,13 @@
     "agent_runner.rules.moved_target": {
       "/v1/device/moved-target-rule": "execution:session"
     },
+    "agent_runner.runplace.source": {
+      "/v1/device/run-placements/cancel": "execution:VM",
+      "/v1/device/work-start": "execution:VM"
+    },
+    "agent_runner.runplace.target": {
+      "/v1/device/run-placements/report": "execution:VM"
+    },
     "agent_runner.sync.http": {
       "/v1/device/contexts/[^/?]+/chunks/": "execution:support",
       "/v1/device/state": "execution:support"
@@ -293,6 +301,7 @@
       "/v1/device/sessions/{session}/browser/live": "execution:session"
     },
     "agent_runner.workvm.service": {
+      "/v1/device/run-placements/cancel": "execution:VM",
       "/v1/device/work-start": "execution:VM"
     }
   },
@@ -309,7 +318,6 @@
     "agent_runner.github.branches": "execution:session",
     "agent_runner.github.bundle": "execution:session",
     "agent_runner.github.checkout": "execution:session",
-    "agent_runner.github.checks_rule": "execution:session",
     "agent_runner.github.client": "execution:support",
     "agent_runner.github.comments": "execution:session",
     "agent_runner.github.commit": "execution:session",
@@ -332,7 +340,6 @@
     "agent_runner.github.push": "execution:session",
     "agent_runner.github.quota": "execution:support",
     "agent_runner.github.reach": "execution:session",
-    "agent_runner.github.ready_rule": "execution:session",
     "agent_runner.github.ready_shapes": "execution:session",
     "agent_runner.github.rebase": "execution:session",
     "agent_runner.github.repos": "execution:session",

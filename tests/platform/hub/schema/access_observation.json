@@ -1,0 +1,36 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["session_id", "uuid"],
+    ["seq", "integer"],
+    ["org_id", "uuid"],
+    ["device_id", "uuid"],
+    ["access_key", "text"],
+    ["status", "text"],
+    ["model", "text"],
+    ["effect", "text"],
+    ["at", "timestamp with time zone"],
+    ["received_at", "timestamp with time zone"],
+    ["retry_after", "integer"],
+    ["record_version", "integer"]
+  ],
+  "indexes": [
+    "(access_key, at) WHERE (access_key IS NOT NULL)",
+    "(session_id, at)",
+    "(org_id, received_at)"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "what the runners observed of the model accesses and the limits the hub keeps from it (ADR-818 section 6,",
+      "migration 20261210100510_access_limits): IDs, access keys, status codes, model IDs and times",
+      "FIX-02 amendment 2026-12-11, migration 20261210235036_retry_wait",
+      "ADR-818 section 6 amendment 2026-12-14, 20261214165218_observation_record_version"
+    ],
+    "indexes": [
+      "ADR-818 section 6, migration 20261210100510_access_limits: the observations of an access (its streak), of a",
+      "session",
+      "(the limit of the untrusted guest) and of an organization; the limits of an access and of an organization"
+    ]
+  }
+}

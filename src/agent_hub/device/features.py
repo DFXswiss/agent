@@ -196,6 +196,11 @@ field only to such a device, whose parser takes it."""
 REVIEW_ONCE = "review.once"
 """The runner names `review_once` in every registration of a type that can write a review comment (ADR-1145): the hub
 refuses such a registration without it only from a device that announced it (`agent_hub.operations.reviews`)."""
+READY_HUB = "ready.hub"
+"""The runner decides no Ready and writes none (WP-29b of ADR-1932, ADR-1939): it names `ready_target` in every
+registration of `github.update_pull_request` that passed its checks, and the hub decides Ready from its own facts and
+writes it (`agent_hub.operations.readying`, check H3e). Only for such a device; an older runner, which still decides
+Ready with its own rule, registers as before and is never refused for the missing field."""
 PROGRAM_LOGIN = "login.program"
 """The runner runs the second agent program's subscription login (`program.login`, the owner decision of 2026-12-14):
 its login area handles the kind and the program's device-code login command resolves exactly as the login starts it:
@@ -225,8 +230,16 @@ the parser of an older runner refuses unknown fields of the device state."""
 CENTRAL_HOST = "host.central_executor"
 """The device is the central executor's Linux host (`agent_runner.sync.ws.CENTRAL_HOST`, ADR-538 sections 1 and 2): a
 VM on the hub host, never a runner device, so the platform's device list leaves it out (`agent_hub.platform.fleet`)."""
-MAX_FEATURES = 48
-"""Room for every token a runner announces (at most 44 since `central.revocation`, ADR-538 step P4,
+RUN_PLACED = "run.placed"
+"""The runner takes part in placed runs (rule E-92, ADR-1774 gaps V2 and V3, ADR-1776): as a source it asks the hub for
+the VM of a `test.run` with a work start of kind `run` and follows the answer `placed` (the export is sealed to the
+target and sent as `run.*` frames on the device socket, which the hub hands on and keeps nothing of,
+`agent_hub.runplace.stream`), and as a target it carries out the `run_placements` of its desired state. The hub places
+a run only on a device that announced it - a certified platform device or an own device of the task's organization,
+the session's own device by the same path (`agent_hub.runplace.store.PARTICIPANT_SQL`) - and never grants such a
+runner a run's VM locally; a runner without it obtains its test runs' VMs as before."""
+MAX_FEATURES = 52
+"""Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
 `profile.tools`, ADR-1012, `agent.codex-app-server` and `agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 to P4:
@@ -236,7 +249,18 @@ GitHub ways and `ci.checks` after a CI area, ADR-631, the two `agent_runner.sync
 with the relay's settings, the three `agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces, the
 two runtime features of an attested golden and `login.program` of a device that runs the second program's login) and
 some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's
-full announcement whole."""
+full announcement whole.
+
+52 since `run.placed` (ADR-1776): the largest valid announcement - a central executor with every GitHub way, a CI area,
+the relay's settings, both attested programs and the second program's login - was then 48 tokens (the 33 of
+`agent_runner.sync.ws.FEATURES`, the three GitHub ways, `ci.checks`, `ci.central_build`, `login.program`, the two
+`RELAY_FEATURES`, the three `CENTRAL_FEATURES`, the two runtime features, `central.builds` and `central.builds.socket`),
+which left no room under 48; 52 leaves room for four. Since `ready.hub` (ADR-1939, WP-29b) `FEATURES` holds 34, so that
+announcement is 49 tokens and 52 still leaves room for three. A protocol size, no latency or resource budget: the hub
+stores at most this many tokens of at most 32 characters each (`hub.device.features`, at most 1,715 bytes of header
+value; the 48 of today are 719), and `devices[].features` of `GET /v1/me/devices` takes as many (`maxItems` of
+`contracts/api/me-devices.response.json`). Rollout: a hub of 48 keeps every announcement of 48 tokens or fewer whole and
+cuts only `vnc`, the last sorted token, of a fully configured central executor's 49."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

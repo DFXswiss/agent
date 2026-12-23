@@ -8,6 +8,7 @@ Amended by the addendum of 2026-12-21 ("No silent stall"): an unconfirmed job no
 Amended by the addendum of 2026-12-21 ("Every silent wait names its reason"): a step that waits without a job records and audits why.
 Amended 2026-12-21 (section "Addendum 2026-12-21: the model of Review 2 and every verdict"): the job `review_2` names its model, only a Review 2 of that model counts, and `github.list_reviews` lists the task's verdicts of every device.
 Amended by the addendum of 2026-12-21 ("Every open pull request"): the driver keeps every open pull request of the task, not only the newest.
+Amended by the addendum of 2026-12-22 ("No job for a head without change"): a head that adds nothing to its base gets no review or check job; `observe` names `no_change_yet`.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2), [E-89](../KONZEPT.md#e-89), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -304,6 +305,7 @@ The same wait came back on DFXswiss/agent#1899 at head `cf2c631` from 16:44Z (`p
 - `turn_open` while the session's turn runs during such a wait: the machine decides nothing then (section 3), so the reason before may no longer hold; once the turn ended the step names its own reason again.
 - A step with a job needs no wait reason: the job, audited with its kind and head (addendum "No silent stall"), is the reason; a new job or step clears the wait reason.
 - `observe` names no reason: its wait for a carried-over review or a scope is bounded by `CARRY_WAIT` (ADR-1468, ADR-1476) and ends in a job.
+  Amended by the addendum of 2026-12-22: a head without change waits in `observe` with the reason `no_change_yet`.
 - No new rule, refusal or gate: the steps and the waits of section 4 are unchanged; the reasons only make the waits visible.
 
 ## Addendum 2026-12-21: every open pull request
@@ -335,6 +337,55 @@ DFXswiss/agent#1899 - both reviews clean, checks green - got no closing job, and
 - A merged or closed pull request besides the newest is decided once more - the step `closed`, audited with its `number`, once no job of it may still run (above) - and its state stays kept, not read again until it is reopened; one that is no longer the task's (its link or its repository gone) drops without a decision.
 - A decision keeps the global audit lock behind every read (ADR-1191 section 3): every pull request of the task is read and decided first, then the pass's one wake (a start audits its session), then the state's write and the audit rows of every pull request.
 - No new rule, refusal or gate: each pull request goes through the steps of section 3 as before, except that only the newest gets new carry-over judgements and scopes (above).
+
+## Addendum 2026-12-22: the chosen default
+
+The owner's order of 2026-12-21 in the task "Coordinator mode end to end", the later decision the owner decisions of 2026-12-16 left open: "Turn the mode on for every task by default".
+It amends [E-32](../KONZEPT.md#e-32) for this one mode ("auch nicht über eine Voreinstellung", recorded there as the addendum of 2026-12-21): `coordinator` may be preselected.
+No mode is on by itself still (ADR-098 section 2): the default is a choice the creating person sees and makes, never one the hub makes.
+
+- Behind the feature switch `coordinator_default` (`src/agent_hub/features.json`, contracts/changes/COORDINATOR-DEFAULT.md); the hub only publishes it in `GET /v1/config`.
+- While it is on, the field "Working modes" of a new task in the web client starts with `coordinator` ticked whenever the hub's catalogue offers it (`web/src/ui/composer/Composer.tsx`, `defaultModes`).
+  The person sees it and may untick it; the first change makes the field the person's own, and what is ticked at the send goes with the task as `modes`.
+- While it is on, the agent tool's `task create` names `coordinator` with the task unless `--no-coordinator` is given (`src/agent_platform/coordinatordefault.py`); the answer names it among the task's modes.
+- Every `task create` without `--no-coordinator` reads the switch first, also while it is off: one more request to the hub per creation.
+  A failed read never fails the creation: the task is created with the modes given, without the default, and the answer names it (`warning` `coordinator_default_unread` with the read's error code) with one line on stderr.
+- The default never makes a `task create` fail that succeeds without it: an agent that acts as a platform session (a main orchestrator made from a session, ADR-082 section 6) may not choose a mode, and the hub refuses the whole creation with `mode_needs_instruction`; then the tool sends the same request once more without the default's `coordinator`.
+  That request keeps its task ID, its sealed events and its files, which were sealed, uploaded and committed once before the first request; the refused request created no task.
+  A `coordinator` the person named is the person's own and stays refused for such an agent; the user's hosted orchestrator chooses for its user and keeps the default.
+- The hub switches the mode on at the task's creation as that person's choice (ways `web` and `tool`, ADR-098 section 3), audited `task.mode_on` as before.
+- Every other way to create a task is unchanged and chooses no mode: `task capture`, a task a sentence of an instruction creates, a task the hub creates.
+- A task that already exists keeps its modes; the switch changes nothing for a running task.
+- The switch goes on in an environment only after the hand-back below is merged (the orchestrator's order of 2026-12-22 on #2041).
+  With the default, every new task gets the mode, also one whose pull request the state machine never gives a job: a repository the hub does not coordinate, or a role in which the hub keeps no pull request of the task (Reviews 2 of #2041 at a4736c1 and 759190b).
+  Such a task waits in `start`, while the session's brief tells it to end its turn and wait for jobs, and the open-pull guard of ADR-1517 leaves a task in the mode to the hub: a silent stall.
+  The fix is one rule on the outcome, not on the kind of pull request: when a task in the mode has ended its turn, takes part in an open pull request in any role, and the machine gives it no job, the hub sends exactly one job that hands the process back with the reason, and the open-pull guard counts the task as a normal one from then on.
+  That rule is its own pull request, which must be merged before the switch goes on in any environment.
+- The owner's condition for switching it on in an environment is that merged hand-back and the evidence of one task that went from its implementation to a mergeable or merged pull request without any manual steering; switching it on is then the one line of `features.json` for that environment (CONTRIBUTING.md).
+
+## Addendum 2026-12-22: no job for a head without change
+
+Seen live on 2026-12-22 (task #2407): right after a task opened its draft pull request on the signed empty start commit (section "A task that changes a repository" of the harness rules), the hub ordered `review_1` of that head - DFXswiss/agent#2041 at `09f9515` and #2144 at `0367779`; the session skipped both jobs.
+Such a head has no diff against its base: a review judges nothing, and the first real commit voids it anyway.
+
+- **The fact.**
+  The hub's reader also reads GitHub's `changedFiles` of a pull request, the number of files of its diff from the merge base with the base branch to the head, with the pull request itself (`pulls.graphql.PULL_QUERY`; no extra request), and keeps it with the head SHA of the same answer (`hub.core_pull.changed_files`, `changed_files_head`, hub migration `20261222223012_core_pull_changed_files`).
+  GitHub computes the diff of a new head asynchronously and may answer its count as 0 until then (seen elsewhere: a tool closed such pull requests as empty).
+  So the reader keeps a count only from an answer in which GitHub had computed the merge state of that head (`MERGEABLE` or `CONFLICTING`, `pulls.store.changed_files_of`).
+  An answer with `UNKNOWN` keeps the earlier count, and the reader reads the pull request again while GitHub answers `UNKNOWN` (`reader._retry_mergeable`).
+  The webhook hand-off moves the head without the count, and every `pull_request` delivery queues a read of the pull request, so the count of a new head follows after GitHub's computation; until then the head counts as not counted yet (below).
+  A count of 0 for exactly the current head is a head without change (`machine.Facts.unchanged`): its tree is that of its merge base, as for the empty start commit.
+  The facts build of auto-merge (`hub.core_pull_facts`) also reads the files, but it may come long after a new head (incident of 2026-12-22 in `automerge.hubfacts`), so the machine would order the job before it knew.
+- **The machine.**
+  A head without change gets no job in `observe`: no `review_1`, `review_2`, `conflict`, `rerun`, `fix_checks` or `closing`, whatever its reviews or checks say; `observe` waits with the reason `no_change_yet`, audited once as `task.mode_driver {mode, step, reason}` like the reasons of the addendum "Every silent wait names its reason", and `turn_open` while the session's turn runs.
+  A new head with a change starts the steps of section 3 as before; its first `review_1` names the light checks (ADR-1478).
+  While the reader has not yet counted the changed files of a newly observed head (`machine.Facts.change_read` false), the head waits at most `CARRY_WAIT` (10 minutes) for the count, without a reason, as for a carry-over judgement (ADR-1468); after it the steps decide as before, so a reader that cannot read never holds a head longer.
+  Only `observe` waits so: a head that already got a job keeps it.
+  A row the reader has not read since the migration has no count; its next read writes it.
+  Until then it reads as not counted yet: a newly observed head waits at most `CARRY_WAIT` for the count, and a head observed earlier decides as before.
+- **The hand-back of the addendum "The chosen default".**
+  `no_change_yet` waits for the session's own first push, not for the hub: the hand-back rule, when it comes, must not count a task in this wait as one the machine gives no job.
+- No new rule, refusal or gate: the steps, the jobs and the waits of section 4 are unchanged for every head with a change.
 
 ## Later
 

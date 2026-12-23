@@ -34,9 +34,14 @@ import {
 import { CACHE_ASSETS, CACHE_INDEX, SECURITY_HEADERS } from '../../e2e/fixtures/headers.ts';
 import { spawn } from 'node:child_process';
 import { handler, startHub, testConfig, waitForHealth } from '../../e2e/fixtures/server.ts';
-import { START_NET_FREE as SUITE_SWITCH, startNetFreeSwitch, switchedBrowser } from '../../e2e/fixtures/switch.ts';
+import {
+  COORDINATOR_DEFAULT as SUITE_DEFAULT,
+  START_NET_FREE as SUITE_SWITCH,
+  startNetFreeSwitch,
+  switchedBrowser,
+} from '../../e2e/fixtures/switch.ts';
 import { laneReady } from '../../e2e/fixtures/test.ts';
-import { START_NET_FREE } from '../../src/core/work/features';
+import { COORDINATOR_DEFAULT, START_NET_FREE } from '../../src/core/work/features';
 import { laneError } from '../../e2e/volume/completeness.ts';
 import { WEB_DIR } from '../helpers';
 
@@ -346,6 +351,7 @@ async function configOf(routes: ReturnType<typeof fakeContext>['routes']) {
 describe('the switch of the start page of net free in the Playwright suites', () => {
   it('names the switch of the client', () => {
     expect(SUITE_SWITCH).toBe(START_NET_FREE);
+    expect(SUITE_DEFAULT).toBe(COORDINATOR_DEFAULT);
   });
 
   it('answers the configuration with the hub answer and the switch as `on()` says at each read', async () => {
@@ -353,9 +359,10 @@ describe('the switch of the start page of net free in the Playwright suites', ()
     let on = false;
     await startNetFreeSwitch(context as never, () => on);
     expect(routes.map((route) => route.pattern)).toEqual(['**/v1/config']);
-    expect(await configOf(routes)).toEqual({ [START_NET_FREE]: false, a: true });
+    // the chosen default `coordinator` is off for every spec, whatever the hub has (ADR-1417)
+    expect(await configOf(routes)).toEqual({ [START_NET_FREE]: false, [COORDINATOR_DEFAULT]: false, a: true });
     on = true;
-    expect(await configOf(routes)).toEqual({ [START_NET_FREE]: true, a: true });
+    expect(await configOf(routes)).toEqual({ [START_NET_FREE]: true, [COORDINATOR_DEFAULT]: false, a: true });
     // an answer that is no configuration passes as it is
     for (const answer of [
       { ok: false, json: async () => ({ error: 'unavailable' }) },
@@ -370,7 +377,10 @@ describe('the switch of the start page of net free in the Playwright suites', ()
     // a configuration without features gets the switch alone
     const bare = configRoute({ ok: true, json: async () => ({ rp_id: 'x' }) });
     await routes[0]!.handler(bare.route);
-    expect(bare.fulfilled[0]!.json).toEqual({ rp_id: 'x', features: { [START_NET_FREE]: true } });
+    expect(bare.fulfilled[0]!.json).toEqual({
+      rp_id: 'x',
+      features: { [START_NET_FREE]: true, [COORDINATOR_DEFAULT]: false },
+    });
   });
 
   it('drops a read that the end of the test or a closed context cut off, and reports every other failure', async () => {

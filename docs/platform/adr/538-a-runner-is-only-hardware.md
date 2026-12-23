@@ -813,6 +813,7 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 - Decided on 2026-12-16 by the orchestrator under the owner's mandate of 2026-12-15 (finish every open pull request, decide alone), reversible by the owner (pull request #1357): the header of every chunked transfer travels only inside the seal that names it, next to the key item of its data key (04-crypto.md §4.15f and §4.15g).
 - Downwards that seal is the result sealed to the boot key or the git metadata answer sealed to the runner's device key; upwards it is the item sealed to the named executor, which carries the descriptor with its kind and the key item.
 - The archives of the branch keeper (`keeper_export`, `keeper_import`) are defined in the same form; whether they are used depends on ADR-1316 D-4 (point 7).
+  Superseded in part by ADR-1316 (work package P9a, #1965, decision D-4): they are never used - no platform commit lands on a task branch, and a header that names `keeper_export` or `keeper_import` is refused (`header_invalid`).
 - **The transport of such an archive is decided (D-538-6, section 9, decided by the orchestrator on 2026-12-15 under the owner's mandate of that day, reversible by the owner): directly between the session's runner and the central executor through the executor's TLS front, as the gateway reaches the relay (section 3a).**
 - The runner carries only ciphertext and the hub sees only metadata (the operation, the kind, the size); small results stay on the transfer relay.
 - The channel (03-api.md §4.16a, "The archive channel"): the runner authenticates with the session device's identity (a request signed with its device key, as every device request), the executor with its central certificate, the TLS name of its front and its device key, with which it signs every answer of the channel.
@@ -864,6 +865,8 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 - Who writes the keeper's merge commit, the hub or a session told to, is ADR-1316 D-4, which is open; where the moved-target check runs, which reads the text of a turn end, is ADR-1316 D-5, decided and built by P9b (the guest applies the hub's text rule, the hub decides, `agent_hub.movedtarget`); this section decides neither.
 - Only if D-4 gives the signed merge commit to the central executor, because it needs the identity's signing key (a credential), does this protocol apply to it: the export goes up as `keeper_export` and the merged files come down as `keeper_import` (04-crypto.md §4.15f), over the archive channel of point 3.
 - Until then a session keeps the keeper of today.
+- Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): D-4 gives the merge commit to no executor - the hub only detects and instructs, and no platform commit lands on a task branch;
+  the branch keeper is gone from every runner, the conflict watch of ADR-608 tells the sessions of a conflict and the hub's auto-fix of ADR-1088 orders its fix, the keeper's migration note is the refusal text of `github.merge` (`github.migration_note`), and the transfer kinds `keeper_export` and `keeper_import` are refused (`header_invalid`); the moved-target check is P9b (D-5).
 
 **8. Execution at the central executor (step P4 part 6, pull request #1846).**
 

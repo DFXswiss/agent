@@ -3,7 +3,7 @@
 
 The guest of a main session reports a turn end whose final text matched the hub's rule (`session.target_moved`); the
 hub decides it from its own state - the session, its operations and the task's pull requests in the hub's pull request
-state - and answers through its notices, only to a runner of `MOVED_TARGET_RUNNER` (12) or later. Red on the old
+state - and answers through its notices, only to a runner of `MOVED_TARGET_RUNNER` (18) or later. Red on the old
 state: the hub knew nothing of such a turn end, and the runner read the text and GitHub itself.
 """
 
@@ -28,7 +28,7 @@ from agent_hub.movedtarget import device_state, jobs, rule, store, texts
 from agent_hub.notices import moved_target
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.stream.publish import MemoryPublisher
-from agent_runner.github import keeper
+from agent_runner.github import events
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -258,7 +258,7 @@ def test_an_outcome_that_changes_nothing_writes_nothing(ops: Ops) -> None:
 
 def test_an_older_runner_is_listed_no_answer(ops: Ops) -> None:
     """ADR-1932: an older runner still checks its own sessions; the hub's answer goes only to `MOVED_TARGET_RUNNER`
-    (12) or later, the version of the raise file `PR-1970.json`, and the minimum runner version does not rise for it."""
+    (18) or later, the version of the raise file `PR-1970.json`, and the minimum runner version does not rise for it."""
     _runner(ops, moved_target.MOVED_TARGET_RUNNER - 1)
     _case(ops)
     assert _decide(ops, _now(ops)) == {"ordered": 1}
@@ -669,9 +669,9 @@ def test_a_next_case_before_the_repeated_delivery_waits_and_gives_no_third_answe
 
 def test_the_hold_outlasts_two_fetches_of_the_device_and_a_margin() -> None:
     """`DELIVERY_HOLD_MAX` waits for the device's repeated `delivered`, which comes with its next fetch of the notices
-    (`agent_runner.notices.delivery.run`, every `keeper.TICK_S`): at least two such ticks and a minute's margin, so
+    (`agent_runner.notices.delivery.run`, every `events.TICK_S`): at least two such ticks and a minute's margin, so
     one missed fetch still reports within the hold."""
-    assert timedelta(seconds=2 * keeper.TICK_S + 60) <= store.DELIVERY_HOLD_MAX
+    assert timedelta(seconds=2 * events.TICK_S + 60) <= store.DELIVERY_HOLD_MAX
 
 
 def test_a_previous_answer_another_turn_follows_counts_for_nothing_without_the_hold(ops: Ops) -> None:

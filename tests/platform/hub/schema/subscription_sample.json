@@ -1,0 +1,29 @@
+{
+  "columns": [
+    ["credential_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["bucket", "timestamp with time zone"],
+    ["at", "timestamp with time zone"],
+    ["reading", "jsonb"],
+    ["state", "jsonb"],
+    ["fable_state", "jsonb"]
+  ],
+  "primary_key": ["credential_id", "bucket"],
+  "indexes": [
+    "(owner_id, bucket)",
+    "(bucket)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the course of the readings for the chart \"net free\" (SUB-HISTORY, migration 0062_subscription_history, ADR-091",
+      "section 3c)"
+    ],
+    "primary_key": [
+      "SUB-HISTORY, migration 0062_subscription_history"
+    ],
+    "indexes": [
+      "SUB-HISTORY, migration 0062_subscription_history (ADR-091 section 3c)"
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "columns": [
+    ["vm_id", "text"],
+    ["session_id", "uuid"],
+    ["purpose", "text"],
+    ["device_id", "uuid"],
+    ["cpus", "integer"],
+    ["first_seen_at", "timestamp with time zone"],
+    ["recorded_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["vm_id", "session_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the test VMs by the purpose their runner names (ADR-1836, migration 20261219183000_test_vm)"
+    ],
+    "primary_key": [
+      "ADR-1836, migration 20261219183000_test_vm"
+    ],
+    "writer": [
+      "derived, never deleted (E-66, ADR-1836, migration 20261219183000_test_vm)"
+    ]
+  }
+}

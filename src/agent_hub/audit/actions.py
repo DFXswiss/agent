@@ -94,6 +94,9 @@ AUDIT_ACTIONS = frozenset(
         "org.pull_overview",  # ADR-1516
         "read.platform.github_hooks",
         "read.platform.github_budgets",
+        "read.platform.github_capacity",  # ADR-1914
+        "read.platform.github_capacity_breakdown",  # ADR-1914 addendum
+        "github.quota_wait",  # ADR-1914: every wait for a GitHub quota is a defect
         "github_hook.create",
         "github_hook.retire",
         "read.github_identity",
@@ -190,6 +193,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.issue_types",
         "read.org.topic.types",
         "read.org.topic.key",
+        "read.task.follow",
         "board.put",
         "board.archive",
         "board.unarchive",
@@ -318,6 +322,7 @@ AUDIT_ACTIONS = frozenset(
         "device.resume",
         "device.retire",
         "device.vm_class",
+        "device.launcher_order",  # ADR-2020 section 4, ML-03
         "device_request.answered",
         "device_request.delivered",
         "device_request.expired",
@@ -392,6 +397,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.pr_link",
         "read.device.pr_watch",
         "read.device.fix_orders",  # ADR-1088 section 6
+        "read.device.launcher_orders",  # ADR-2020 section 4, ML-03
         "read.device.notices",  # ADR-1316 P4
         "read.device.moved_target_rule",  # ADR-1316 P9b
         "read.org.pulls_auto_fix",  # ADR-1088 section 13
@@ -497,6 +503,8 @@ AUDIT_ACTIONS = frozenset(
         "vnc.close",
         "terminal.connect",
         "terminal.close",
+        "run_stream.connect",
+        "run_stream.close",
         "read.stream.terminal",
         "read.task",
         "read.task.charges",

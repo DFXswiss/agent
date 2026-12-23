@@ -108,9 +108,9 @@ undecided."""
 DELIVERY_HOLD_MAX = timedelta(minutes=5)
 """How long after the previous answer was ordered step 4 waits for its `delivered` before it counts the answer as
 delivered anyway (errs toward fewer answers). The device reports a lost `delivered` again with its next fetch
-(`agent_runner.notices.delivery.REPORT_UNLISTED`), at the latest after the branch keeper's tick of 120 s
-(`agent_runner.github.keeper.TICK_S`): twice that and a minute's margin. Past it - also after a daemon restart lost
-the report - the answer counts."""
+(`agent_runner.notices.delivery.REPORT_UNLISTED`), at the latest after the conflict watch's tick of 120 s
+(`agent_runner.github.events.TICK_S`, the branch keeper's until ADR-1316 P9a): twice that and a minute's margin. Past
+it - also after a daemon restart lost the report - the answer counts."""
 
 
 @dataclass(frozen=True)

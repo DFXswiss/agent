@@ -96,6 +96,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   While it waits in a step without a job it writes `reason` once per new reason or code (`checks_pending`, `checks_held`,
   `light_missing`, `auto_fix`, `conflict_list`, `rerun_pending`, `turn_open`, or in `checks` auto-merge's read reason with the
   failed read; ADR-1417, addendum "Every silent wait names its reason").
+  A head that adds nothing to its base waits in `observe` with the reason `no_change_yet` (ADR-1417, addendum of
+  2026-12-22).
   A row of a pull request of the task besides its newest one also names that pull request's `number`, also its last
   row `closed` once it is merged or closed (ADR-1417, addendum "Every open pull request").
 - The task row carries `modes` (the modes that are on; absent without), so the task list, the situation view and
@@ -157,6 +159,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   production (ADR-1276, correction of 2026-12-16).
 - Every pull-request link whose own setting is `inherit` (the default) wants auto-merge, with or without the mode; a
   link set `on` wants it as well, a link set `off` never - `off` is the opt-out, and the link wins.
+  An `off` holds for the pull request (ADR-695 §1, amendment of 2026-12-22): while any link of the same core pull
+  request that is not `merged` is `off`, no link of it wants auto-merge, whatever its own setting or the mode.
   A link is a **candidate** only when
   the workgroup's switch is on with a merge account, the task is open, the pull request has no outcome, and the hub has
   not ended auto-merge of the link (`merged`, `stopped`): 03-api.md §4.5 (`GET`/`PUT /v1/workgroups/{wg}/auto-merge`),

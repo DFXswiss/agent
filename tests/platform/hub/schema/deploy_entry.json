@@ -1,0 +1,28 @@
+{
+  "columns": [
+    ["target_id", "uuid"],
+    ["seq", "bigint"],
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["kind", "text"],
+    ["request", "text"],
+    ["fingerprint", "text"],
+    ["not_after", "timestamp with time zone"],
+    ["deployed", "text"],
+    ["by_user", "uuid"],
+    ["entry", "text"],
+    ["received_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["target_id", "seq"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "append_only": [
+      "every sealed mailbox entry of a deploy target (ADR-849 section 3.4, migration 20261219165955_deploy_mailbox)"
+    ],
+    "primary_key": [
+      "ADR-849 section 3.4: seq counts per target"
+    ]
+  }
+}

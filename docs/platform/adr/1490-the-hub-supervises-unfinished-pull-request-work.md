@@ -91,7 +91,7 @@ A device that listed a wake just before the sweep escalated it may report `deliv
 
 - The wake is a notice of the kind `supervision` of `GET /v1/device/notices` (ADR-1316 P4), listed for the task's newest main session on its device while that session has ended its turn, while the wake is the task's newest row (section 2), was not delivered and no input of a person came after it.
 - The hub writes its text (`agent_hub.supervision.texts`): the pull requests with their heads and what is missing, the request to continue with the work the instructions authorize and to keep every limit of the instructions (for example draft only, no merge, no deployment), and the request to say in one sentence why when the instructions do not authorize it or something blocks it.
-- The device hands the text unchanged as a platform prompt with the cause of the branch keeper's notice and reports `delivered` (audit `task.supervision` by the device); it decides nothing (E-76).
+- The device hands the text unchanged as a platform prompt with the cause `branch` of the conflict watch's notice (the branch keeper's until ADR-1316 P9a) and reports `delivered` (audit `task.supervision` by the device); it decides nothing (E-76).
 - A runner of version 4 drops a notice of an unknown kind, so the runner version and the hub's minimum become 5 (E-89).
   ADR-1517 (merged on develop) adds the notice kind `pull`, the switch `open_pull_guard` and runner version 4; this pull request needs 5.
 

@@ -1364,13 +1364,19 @@ def test_the_measured_figures_count_each_disk_once_on_its_volume(
             await db.close()
 
     capped, migrated = asyncio.run(run())
+    # ML-21 (FREE-FIGURE.md): the container's size from the same read, the whole of the hub's disk share
     assert capped.heartbeat() == {
         "disk_container_free_mib": 357 * 1024,
         "disk_container_growth_mib": (70 + 40) * 1024,
+        "disk_container_size_mib": 1000 * 1024,
         "disk_work_free_mib": 85 * 1024,
         "disk_work_growth_mib": 70 * 1024,
     }
-    assert migrated.heartbeat() == {"disk_container_free_mib": 357 * 1024, "disk_container_growth_mib": 110 * 1024}
+    assert migrated.heartbeat() == {
+        "disk_container_free_mib": 357 * 1024,
+        "disk_container_growth_mib": 110 * 1024,
+        "disk_container_size_mib": 1000 * 1024,
+    }
     assert service.work_volume_limited(None, (1, 1)) is False
     assert service.volume_bytes("/missing", lambda _path: (_ for _ in ()).throw(FileNotFoundError())) is None
 
@@ -1735,7 +1741,11 @@ def test_a_work_vm_and_a_pool_entry_count_what_they_wrote_once_beside_their_slot
 
     found = asyncio.run(run())
     # 50 - (26 - 4) + 15 - (5 - 4) + 50 (slot 1: its base unknown)
-    assert found.heartbeat() == {"disk_container_free_mib": 300 * 1024, "disk_container_growth_mib": 92 * 1024}
+    assert found.heartbeat() == {
+        "disk_container_free_mib": 300 * 1024,
+        "disk_container_growth_mib": 92 * 1024,
+        "disk_container_size_mib": 1000 * 1024,
+    }
     assert asked == [(0, ("agent-wvm-0000000a", "agent-pool", base)), (1, ("agent-wvm-0000000b", base))]
 
 
