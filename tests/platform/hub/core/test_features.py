@@ -103,6 +103,7 @@ ALL = frozenset(
         "work_through",
         "github_mirror_checks_model",
         "ci_start_action",
+        "github_owner_map",
         "guest_hub_link",
     }
 )
@@ -224,8 +225,11 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "work_through",
         "github_mirror_checks_model",
         "ci_start_action",
+        "github_owner_map",
         "guest_hub_link",
     )
+    assert features.GITHUB_OWNER_MAP == "github_owner_map"
+    assert features.GITHUB_OWNER_MAP not in features.KIND_FEATURES.values()
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.HUB_PULL_FACTS == "hub_pull_facts"
     assert features.HUB_PULL_FACTS not in features.KIND_FEATURES.values()
@@ -446,7 +450,7 @@ def test_switches_of_an_environment() -> None:
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
             " finding_classes,"
             " fleet_device_hardware, github_delivery_ledger, github_delivery_redelivery, github_hook_kinds,"
-            " github_mirror, github_mirror_checks_model, github_write_echo,"
+            " github_mirror, github_mirror_checks_model, github_owner_map, github_write_echo,"
             " guest_hub_link, head_read_installation, hub_pr_live,"
             " hub_pr_merge_handoff,"
             " hub_pr_orchestration, hub_pull_facts, mac_booking,"
@@ -662,6 +666,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "work_through",
                 "github_mirror_checks_model",
                 "ci_start_action",
+                "github_owner_map",
                 "guest_hub_link",
             }
         ),

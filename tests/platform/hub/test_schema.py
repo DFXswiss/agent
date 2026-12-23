@@ -96,8 +96,9 @@ NOT_PULL_REQUEST_PREFIXES = (
     "core_pull",
     # the mirror of GitHub's facts of every hooked owner, written from the deliveries the hub stores in the clear since
     # the owner's decision of 2026-12-21 (E-94, ADR-1937 section 4.4; ADR-2032 S3a, migration
-    # 20261222201947_github_mirror); who may read them the owner decided on 2026-12-23 (O-2), and no route reads them
-    # before S3b binds each row to its owner
+    # 20261222201947_github_mirror); who may read them the owner decided on 2026-12-23 (O-2), each row is bound to the
+    # owner whose hook spoke for it (ADR-2032 S3b, 20261223224127_github_mirror_owner), and no route reads them before
+    # the packages that serve them
     "gh_",
     # the records of a core pull request and their findings, in the clear facts of the owner's order of 2026-12-23
     # (docs/platform/pull-request-records.md, migration 20261223134000_pull_records); each names a pull request of a

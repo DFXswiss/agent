@@ -4529,6 +4529,24 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     The counts are the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`, at most 303 rows), never a count of the rows they total; an outcome names at most 60 events or actions, every further one under the name `other`.
     Since ADR-2032 S4 (#2256) the totals hold at most `totals.ROWS_MAX` rows, 321.
     Since ADR-2032 S4 the ties also name S4's three tables and the reasons its three kinds.
+    Since ADR-2032 S3b (#2243) the totals hold at most 329 rows, and an open reason may have the cause `moved`: another owner's hook named the repository with a newer fact, so the row of this owner is no longer current until its own newer fact or a read (`agent_hub.ghmirror.store`, "The binding"); `reasons` holds at most 48 entries.
+    A `moved` reason without an owner holds for every owner's row of a repository ID that more owners hold than one delivery's step decides (`store.MOVED_MAX`), until a read.
+- Method and path: `PUT /v1/orgs/{org}/github-owners/{owner}` **(new, ADR-2032 S3b; feature `github_owner_map`)**
+  - Auth, right: browser, `org:admin`; body `{}`
+  - Answer: `{id, owner, org_id, confirmed}`: an active admin of the organization asks for the mapping of the GitHub owner `{owner}` (its login, taken in lower case) to the organization (`hub.gh_owner_map`, `agent_hub.ghmirror.owners`), audited `github_owner.request`;
+    a second request of the same organization answers the open one; while a request or mapping of the owner by another organization is open, `409 conflict`.
+    A request that loses the race for the insert to another request of the same organization answers that one, without a second audit row; when the winner ended before it was read again, `409 conflict`.
+    A malformed login is refused before the request reaches the hub's code.
+    Only a mapping a platform operator confirmed will name the readers of the owner's facts in the mirror (plan section 4.5): nothing reads it yet.
+- Method and path: `POST /v1/platform/github-owners/{owner}/confirm` **(new, ADR-2032 S3b; feature `github_owner_map`)**
+  - Auth, right: browser, `platform:operator`; body `{request_id}`, the `id` of the request the operator verified
+  - Answer: `{id, owner, org_id, confirmed: true}`: the operator confirms the open request of the owner, audited `github_owner.confirm`; a confirmed mapping answers as it is; without an open request `404 not_found`.
+    When the open request is not `request_id` (the verified one ended, and another may have taken its place), `409 conflict` and nothing is confirmed.
+- Method and path: `DELETE /v1/orgs/{org}/github-owners/{owner}` **(new, ADR-2032 S3b; feature `github_owner_map`)**
+  - Auth, right: browser, `user`: an active admin of the organization or a platform operator, else `403 forbidden`
+  - Answer: `{id, owner, org_id, confirmed, ended: true}`: the open request or mapping of the owner by the organization ends, audited `github_owner.end`; its row stays (E-66) and the owner may be asked for again; without one `404 not_found`.
+  - Off, the three routes do not exist (`404 not_found`); each is one transaction and makes no request to GitHub.
+    Its statements are the right, the locked open row by `gh_owner_map_open`, one insert or update by the primary key and the audit row in three statements (the audit lock, the chain's head, the insert): at most six for the request and the confirmation, seven for an admin's end, which reads the operator's role and the member's role.
 - Method and path: `GET /v1/platform/github-capacity?hours=<1-168>` **(new, ADR-1914)**
   - Auth, right: browser, `platform:admin`
   - Answer: `{hours, target_share, budgets:[{identity, resource, limit, summary, hours, limits}]}`: the consumption of every GitHub credential per hour against the limit GitHub names, for the last `hours` hours (default 168, the current hour included; `hub.github_budget_hour`, `agent_hub.github_budgets.capacity`).

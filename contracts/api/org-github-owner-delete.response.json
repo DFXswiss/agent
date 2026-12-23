@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-github-owner-delete.response.json",
+  "title": "DELETE /v1/orgs/{org}/github-owners/{owner} response",
+  "description": "The request or mapping that ended (ADR-2032 S3b): the owner's login, the organization, whether it had been confirmed, and that it ended.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "owner": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+    },
+    "org_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "confirmed": {
+      "type": "boolean"
+    },
+    "ended": {
+      "const": true
+    }
+  },
+  "required": [
+    "id",
+    "owner",
+    "org_id",
+    "confirmed",
+    "ended"
+  ],
+  "additionalProperties": false
+}

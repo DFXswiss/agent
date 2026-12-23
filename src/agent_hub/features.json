@@ -347,9 +347,9 @@
     },
     "admin_private_accesses": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
+        "dev": true,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -559,6 +559,14 @@
         "stg": false,
         "prd": false,
         "local": false
+      }
+    },
+    "github_owner_map": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
       }
     },
     "guest_hub_link": {

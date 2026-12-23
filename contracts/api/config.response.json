@@ -435,6 +435,10 @@
           "type": "boolean",
           "description": "docs/platform/pull-request-records.md, \"The comments end\": a member with write rights starts the heavy checks of a pull request head as a platform action (POST /v1/workgroups/{wg}/ci-starts, the CI controller takes it through GET /v1/device/ci-starts); off, the routes answer 404 and the comment /agent-ci run is the only way; absent from a hub older than the feature, which a client reads as off"
         },
+        "github_owner_map": {
+          "type": "boolean",
+          "description": "ADR-2032 S3b: an organization's admin asks for the mapping of a GitHub owner to the organization (PUT /v1/orgs/{org}/github-owners/{owner}), a platform operator confirms it (POST /v1/platform/github-owners/{owner}/confirm) and either ends it (DELETE /v1/orgs/{org}/github-owners/{owner}); nothing reads the mapping yet; absent from a hub older than the feature, which a client reads as off"
+        },
         "guest_hub_link": {
           "type": "boolean",
           "description": "ML-06, first part (contracts/changes/ML-06.md, ADR-2020 D-2020-7 and D-2020-9): the guest of a work VM speaks to the hub itself - the routes POST and GET /v1/device/guest-links, POST /v1/device/guest-links/end, POST /v1/guest/enroll and POST /v1/guest/health; a device takes a link the hub reads live as the VM's answer instead of asking the VM itself; off, the routes do not exist and every device asks its work VMs itself as before; absent from a hub older than the feature, which a client reads as off"
