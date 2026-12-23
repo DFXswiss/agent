@@ -428,7 +428,8 @@ def test_a_start_through_the_starter_applies_the_hub_s_rule_to_the_vm_it_starts_
             [request] = creates(found.guest)
             assert request["model"] == {"access": "api_key", "model_id": None, "env": {}}
             assert (await found.stored(session_id(1))).model_id is None
-            assert any(line.startswith("model_guest_unsupported") for line in found.lines)
+            # `SessionEnv.line` writes `runner.session <text>` into the kit's log
+            assert any(line.startswith("runner.session model_guest_unsupported ") for line in found.lines)
             required = kit_desired(2, model_access_pref="api_key", model_id_pref=NEW_OPUS, model_required=True)
             report = await starter.start(required)
             assert (report.started, report.reason) == (False, "agent_start_failed")

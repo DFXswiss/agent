@@ -244,7 +244,7 @@ orchestrator session delegates to a subagent.
   settings applies (`fallback_own_to_dfx`, `fallback_operator_to_platform`) and an access that cannot run it serves
   the session on its own default.
   A person's choice clears the mark and is required and placed as ADR-641 says.
-- **Amendment of 2026-12-23** (the owner's decision of that day, [KONZEPT E-98](../KONZEPT.md#e-98),
+- **Amendment of 2026-12-23** ([KONZEPT E-98](../KONZEPT.md#e-98),
   [decisions/CLI-355.md](../decisions/CLI-355.md) decision 9 and its amendment, pull request #2229): DFX's
   `executor_model` and `session_model` are `claude-opus-5-6`; `orchestrator_model` stays `claude-fable-5-2` and
   `default_handling` `session`.

@@ -25,10 +25,10 @@ from tests.platform.hub.tasks.support import Desk, audit_rows, frames
 
 FABLE, OPUS = "claude-fable-5-2", "claude-opus-5-6"
 """DFX's orchestrator model and its executor and single-session model (`handling.settings.DEFAULTS`; the 5.6 Opus model
-since the owner's decision of 2026-12-23, decisions/CLI-355.md decision 9, amendment)."""
+by the amendment to decisions/CLI-355.md decision 9)."""
 FORMER_OPUS = "claude-opus-5-5"
-"""The executor and single-session model of DFX's setting before 2026-12-23: a row that names it is an organization's
-own choice and stays."""
+"""The executor and single-session model of DFX's setting before that amendment: a row that names it is an
+organization's own choice and stays."""
 DEFAULTS = {"orchestrator_model": FABLE, "executor_model": OPUS, "session_model": OPUS, "default_handling": "session"}
 NO_CONTRACT: dict[str, Any] = {"extensions": {"contract": False}}
 ANALYSIS = '{"scope": "wg", "since": "2026-11-14T12:00:00.123Z", "until": "2026-11-21T12:00:00.123Z"}'
@@ -396,7 +396,7 @@ def test_a_change_of_the_role_brings_its_model_unless_a_person_chose_one(desk: D
 
 
 def test_an_organization_that_stored_the_former_default_keeps_it(desk: Desk) -> None:
-    """The owner's decision of 2026-12-23: the 5.6 Opus model is the role model only where DFX's setting applies (no
+    """The amendment to CLI-355 decision 9: the 5.6 Opus model is the role model only where DFX's setting applies (no
     row); an organization whose row names the 5.5 model chose it, so its new tasks keep it, and a task stored with a
     role model keeps that one when the default changes."""
     _announce(desk)

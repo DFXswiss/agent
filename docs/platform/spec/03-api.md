@@ -4052,7 +4052,7 @@ The task row always carries it (`task_row.handling`).
 - Method and path: `GET /v1/orgs/{org}/task-handling`
   - Auth, right: browser, `org:member`
   - Answer: `{settings: {orchestrator_model, executor_model, session_model, default_handling}, defaults: {the same four}, stored, set_at}` (read resource `org.task_handling`); `defaults` are DFX's (`claude-fable-5-2`, `claude-opus-5-6`, `claude-opus-5-6`, `session`;
-    the executor and single-session model `claude-opus-5-5` until the owner's decision of 2026-12-23, ADR-1012 amendment), `settings` the organization's row or the defaults, `stored` whether a row exists, `set_at` its time or null.
+    the executor and single-session model `claude-opus-5-5` before the ADR-1012 amendment of 2026-12-23), `settings` the organization's row or the defaults, `stored` whether a row exists, `set_at` its time or null.
     Feature route
 - Method and path: `PUT /v1/orgs/{org}/task-handling`
   - Auth, right: browser, `org:admin`

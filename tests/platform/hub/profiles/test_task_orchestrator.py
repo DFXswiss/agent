@@ -60,7 +60,7 @@ COORDINATION = (
 )
 """Coordination an orchestrator session keeps (ADR-1012 section 2)."""
 EXECUTOR = "claude-opus-5-6"
-"""DFX's executor model (`handling.settings.DEFAULTS`; the 5.6 Opus model since the owner's decision of 2026-12-23)."""
+"""DFX's executor model (`handling.settings.DEFAULTS`; the 5.6 Opus model by the amendment to CLI-355 decision 9)."""
 ORCHESTRATOR_MODEL, HAIKU = "claude-fable-5-2", "claude-haiku-4-5"
 
 

@@ -283,6 +283,10 @@ _DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _GUEST_CHANGE_RE = re.compile(r"[A-Z0-9][A-Za-z0-9._-]{0,63}")
 """The name of a guest contract change (`agent_guest.contract_version.NAME_RE`, the hub imports nothing of the guest):
 `requires_guest_change` of a model entry."""
+GUEST_CHANGES_MAX = 64
+"""The most models of a catalog that may name `requires_guest_change`: the map the hub sends
+(`decisions.model_guest_changes`) holds at most as many entries as its contract (`maxProperties`) and the runner
+(`agent_runner.decisions.MODEL_CHANGES_MAX`) take."""
 _COMMIT_RE = re.compile(r"[0-9a-fA-F]{40}")
 WITHHELD_REASONS = ("verified_organizations_only", "retired")
 DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -853,6 +857,8 @@ def parse_model_catalog(document: object) -> ModelCatalog:
         for model, spec in models.items()
         if "requires_guest_change" in spec and _MODEL_ID_RE.fullmatch(model)
     }
+    if len(changes) > GUEST_CHANGES_MAX:
+        raise CatalogInvalid(f"at most {GUEST_CHANGES_MAX} models may name requires_guest_change")
     return ModelCatalog(
         platform_default=platform_default,
         allowed=MappingProxyType(allowed),

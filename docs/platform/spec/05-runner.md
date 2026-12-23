@@ -3607,7 +3607,7 @@ gateway or the provider refuses ends the request instead of Claude Code stepping
 The guest fixes no model ID.
 For `subscription` and `api_key`: `ANTHROPIC_DEFAULT_OPUS_MODEL` and `ANTHROPIC_DEFAULT_SONNET_MODEL` = the hub's
 `decisions.default_models` `{opus, sonnet}` (the catalog's `first_program_defaults`, today `claude-opus-5-6` and
-`claude-sonnet-5-5`; decisions/CLI-355.md decision 9 and its amendment, owner decisions of 2026-12-23), for every session of Claude Code:
+`claude-sonnet-5-5`; decisions/CLI-355.md decision 9 and its amendment of 2026-12-23), for every session of Claude Code:
 a session started without `--model` stays unbound and Claude Code chooses between these two as before; a model passed
 by ID is not touched by them.
 The runner passes them unchanged (`agent_runner.sessions.start.model_body`) to a guest with the change
@@ -3622,7 +3622,8 @@ On these accesses the runner also applies the hub's `decisions.model_guest_chang
 again and resume): a model whose change the VM's golden does not hold is never passed by ID - a preference (a role or
 executor model, `model_required` false) is left out and the session starts without `--model`
 (`model_guest_unsupported`), a required model or a binding fails the start (`agent_start_failed`, details
-`model_guest_change`) -, and the default variables go only to a guest that holds the change of both default models.
+`model_guest_change`; a start set up again on another VM ends the session with it as well, never as
+`capacity_exhausted`) -, and the default variables go only to a guest that holds the change of both default models.
 Without the field it refuses such a start (`decision_missing model_guest_changes`).
 For `platform`: `ANTHROPIC_MODEL`,
 `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`,

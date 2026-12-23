@@ -74,7 +74,7 @@ test('the page "Task handling" shows the defaults, saves a preselection and goes
   await expect(page.getByTestId('task-handling.form')).toHaveAttribute('data-admin', 'true');
   await expect(page.getByTestId('task-handling.stored')).toHaveText('The organization uses the defaults.');
   await expect(page.getByTestId('task-handling.orchestratorModel.default')).toHaveText('Default: Claude Fable 5.2');
-  // DFX's defaults of 2026-12-23: the 5.6 Opus model for the executor and the single session
+  // DFX's defaults: the 5.6 Opus model for the executor and the single session
   await expect(page.getByTestId('task-handling.executorModel.default')).toHaveText('Default: Claude Opus 5.6');
   await expect(page.getByTestId('task-handling.sessionModel.select')).toHaveValue('claude-opus-5-6');
   await expect(page.getByTestId('task-handling.defaultHandling.choice')).toHaveAttribute('data-value', 'session');
