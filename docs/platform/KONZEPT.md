@@ -4601,13 +4601,13 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 ## Teil D – Pflege
 
 1. **Zuerst hier.**
-   Jede neue Vorgabe des Auftraggebers kommt am selben Tag zuerst in diese Datei: ein Anker mit sprechendem Namen
-   (`regel-<thema>`) statt einer Nummer, Datum (und Uhrzeit, wenn bekannt), die Regel in einem klaren
+   Jede neue Vorgabe des Auftraggebers kommt am selben Tag zuerst in diese Datei: neue Kennung
+   (nächste freie Nummer `E-NN`, nie wiederverwendet), Datum (und Uhrzeit, wenn bekannt), die Regel in einem klaren
    Satz, der Wortlaut (gekürzt nur um interne Namen, Adressen, Konten oder Personen; jede Kürzung als „[…]“
    kenntlich), Bezug (welche Idee oder welchen Absatz sie ersetzt oder ergänzt, mit Anker) und Umsetzung (Paket, ADR;
    „offen“, solange nicht gebaut).
-   Neue Regeln tragen keine Nummer mehr (Entscheid des Auftraggebers vom 2026-12-23: „ich will keine nummern, die produzieren nur merge-conflicts und sind zu nichts nütze“); die vergebenen Kennungen `E-01` bis `E-97` bleiben, bis sie entfernt sind.
-   Eine Regel ohne Nummer nennt ihr Datum als „Entschieden am“ und hat keine Zeile im Block R-E.
+   Ausnahme: Die Regel [zu den Einträgen eines Pull Requests](#regel-pull-request-records) trägt auf Entscheid des Auftraggebers vom 2026-12-23 keine Nummer, sondern einen Anker mit Namen; sie nennt ihr Datum als „Entschieden am“ und hat keine Zeile im Block R-E.
+   Die vergebenen Kennungen bleiben.
 2. **Dann Spezifikation und Code.** [spec/01-requirements.md](spec/01-requirements.md) bekommt eine Zeile im Block
    R-E; neue ADRs und Entscheidungsnotizen verweisen mit einem Link auf den Anker (`KONZEPT.md#e-NN`), nicht mit
    einer bloßen Abschnittsnummer.
