@@ -10,11 +10,12 @@ clients.
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.device.features import MODEL_ACCESS_ORDER, SUBAGENT_RETRY
-from agent_hub.operations import placement
+from agent_hub.operations import children, placement
 from agent_hub.scheduler import jobs, settings
 from agent_hub.sessions.child_retry import RECONCILE_HINT as RECONCILE
 from agent_hub.stream.publish import MemoryPublisher
@@ -132,6 +133,42 @@ def test_a_refused_child_gets_an_attempt_on_another_device(ops: Ops, published: 
         "SELECT actor_kind, detail->>'reason' FROM hub.audit WHERE action = 'session.requested' AND session_id = %s",
         attempt,
     ) == [("hub", "capacity_exhausted")]
+
+
+def test_a_repeated_registration_names_the_first_child_never_its_attempt(ops: Ops) -> None:
+    """The repetition of the accepted `subagent.request` answers the child it created, the session its parent holds,
+    although the next attempt carries the same `origin_operation_id` (`agent_hub.operations.children.child_of`,
+    DFXswiss/intern#787)."""
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _room(ops, other, 3)
+    _room(ops, ops.device, 2)
+    task, parent = ops.session()
+    ops.occupy(other, 2)
+    body = ops.request(parent, SUBAGENT)
+    response = ops.register(body)
+    assert response.status_code == 200, response.text
+    child = str(response.json()["child_session_id"])
+    ops.scene.sessions[child] = (task, ops.desk.wg)
+    _refuse(ops, child)
+    attempt = _attempts(ops, child)[0][0]
+    assert ops.desk.rows("SELECT origin_operation_id::text FROM hub.session WHERE id = %s", attempt) == [
+        (str(body["operation_id"]),)
+    ]
+    # the first child's newest row version now lies behind its attempt's: a scan in table order meets the attempt first
+    ops.desk.execute("UPDATE hub.session SET not_before = not_before WHERE id = %s", child)
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL enable_indexscan = off")
+        connection.execute("SET LOCAL enable_bitmapscan = off")
+        first = connection.execute(
+            "SELECT id::text FROM hub.session WHERE origin_operation_id = %s LIMIT 1", (body["operation_id"],)
+        ).fetchone()
+        assert first == (attempt,)  # the scene holds the order a lookup without `retry_of IS NULL` got wrong
+        assert str(children.child_of(connection, UUID(str(body["operation_id"])))) == child
+    again = ops.register(body)
+    assert again.status_code == 200, again.text
+    assert again.json()["replayed"] is True
+    assert again.json()["child_session_id"] == child
 
 
 def test_an_older_runner_keeps_the_refusal_as_the_childs_end(ops: Ops) -> None:
