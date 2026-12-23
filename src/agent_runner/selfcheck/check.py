@@ -11,8 +11,10 @@ never depends on a free thread of a pool: start a thread and wait for it (`start
 (`open_pipe`) and start `/usr/bin/true` (`start_process`). A refusal of the system is named by `refused`: `threads`
 (`RuntimeError: can't start new thread`, `threads.exhausted`), `open_files` (`EMFILE`, the process's own limit;
 `files.exhausted`), `open_files_in_system` (`ENFILE`, the system's file table) or `processes` (`EAGAIN`: the
-processes of the runner's account or of the system). Any other failure of a probe is no verdict on the process: it ends
-the round (the supervisor logs it and restarts the task) and never restarts the daemon. CPython raises the same text
+processes of the runner's account or of the system; or `spawner.SpawnRefused` `process_limit`: the device's bound of
+the runner's running helpers is full, which `spawner.run` on the loop's thread answers at once). Any other failure of
+a probe is no verdict on the process: it ends the round (the supervisor logs it and restarts the task) and never
+restarts the daemon. CPython raises the same text
 whatever made `pthread_create` fail: the process's own limit (`kern.num_taskthreads` on macOS), the system's
 (`kern.num_threads`) or memory for a stack. So a `threads` refusal stays `threads` only while the process itself holds
 at least `OWN_SHARE` of its own limit (`threads.count()`, as the system counts them; the limit read once with
@@ -89,10 +91,12 @@ OWN_SHARE = 0.9
 LIMIT_COMMAND = ("/usr/sbin/sysctl", "-n", "kern.num_taskthreads")
 REASONS = ("threads", "threads_in_system", "open_files", "open_files_in_system", "processes", "memory")
 RESTART_REASONS = ("threads", "open_files", "memory")
-ASKED_REASONS = ("metrics_stalled", "metrics_stuck", "vm_class")
+ASKED_REASONS = ("metrics_stalled", "metrics_stuck", "vm_class", "decisions")
 """Restarts another task of the daemon asks for (`ask`): the watchdog of the `metrics` task (`metrics.tasks`), whose
-round hung in a way only a new process clears, and the task `vm-class` (`vm.device_class`), for a new class of the
-device that every new VM must be sized with. They take the same bound and record as the check's own."""
+round hung in a way only a new process clears, the task `vm-class` (`vm.device_class`), for a new class of the
+device that every new VM must be sized with, and the reconcile step `decisions` (`decisions.reconcile`), for new
+decisions of the hub that the areas read when they start (ADR-820). They take the same bound and record as the
+check's own."""
 COUNTED_REASONS = (*REASONS, *ASKED_REASONS)
 """Every reason of `agent_runner_device_self_restarts_total`."""
 RESTART_MEMORY_BYTES = 4 * 1024**3
@@ -152,6 +156,8 @@ def refused(exc: BaseException) -> str | None:
             return None
         if isinstance(seen, OSError) and seen.errno == errno.EAGAIN:
             return "processes"
+        if isinstance(seen, spawner.SpawnRefused) and seen.name == spawner.REFUSED_LIMIT:
+            return "processes"  # the device's process bound (VM-58) is full: an alarm, never a restart
         seen = seen.__cause__ or seen.__context__
     return None
 

@@ -17,6 +17,8 @@ Not a store of its own: it joins two verified sources here.
 Entries come oldest first: `{at, actor_id, actor_kind, actor, by_agent, field, field_id, old, new, source}` - `actor`
 the person's name from the member directory (for an agent account the name of its person), `by_agent` for an agent
 account or a main agent or subagent, `field_id` the custom field's ID (None otherwise), `source` `audit` or `event`.
+An entry of a change an automation rule made carries `rule_id` and `run_id` besides, with the hub as its actor
+(ADR-906 section 8).
 A person is shown by name where the directory has one, a topic by its name, a choice by its option's label. The other
 task of a link is shown by its ID when this user reads it, `unreadable` after the hub's `404`, and `unchecked` beyond
 the `READS_MAX` tasks one history asks about (`links_checked: false`); its `url` is the link of its page when this user
@@ -136,12 +138,20 @@ class Join:
     def audit_actor(self, row: Mapping[str, Any]) -> dict[str, Any]:
         kind = row["actor_kind"]
         person = row.get("on_behalf_of") if kind in AGENT_ACTORS else row.get("actor_id")
-        return {
+        found = {
             "actor_id": row.get("actor_id"),
             "actor_kind": kind,
             "actor": self.name_of(person),
             "by_agent": kind in AGENT_ACTORS or isinstance(row.get("agent_id"), str),
         }
+        given = row.get("detail")
+        detail: Mapping[str, Any] = given if isinstance(given, dict) else {}
+        rule = detail.get("rule_id")
+        if isinstance(rule, str):
+            # a change an automation rule made (ADR-906 section 8, WM-14): the hub is the actor, the rule and its run
+            # name it; its name is the sealed `rule.profile` (`agent-platform automation show`)
+            found.update({"rule_id": rule, "run_id": detail.get("run_id")})
+        return found
 
     def audit(self, rows: list[dict[str, Any]]) -> None:
         current: dict[str, object] = dict.fromkeys(PLAIN, NOT_RECORDED)

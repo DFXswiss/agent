@@ -13,8 +13,12 @@
 // platform chooses. When the user may choose a GitHub identity (ADR-078 section 3: own accounts, company accounts of the
 // organization enabled for the workgroup, ADR-113), a choice "GitHub account" goes with the task (`github_identity`;
 // default automatic).
-// The field "Working modes" (`ModeChoice`, ADR-098 section 3) starts empty with every composer; the chosen modes go with
-// the task as `modes` (left out when none is chosen).
+// The field "Working modes" (`ModeChoice`, ADR-098 section 3) starts empty with every composer - or, while the hub has
+// `coordinator_default` on and offers the mode, with `coordinator` ticked (ADR-1417 addendum "The chosen default"): the
+// person sees it and may untick it, and the first change makes the field the person's own; the ticked modes go with
+// the task as `modes` (left out when none is ticked), as the person's choice. What is ticked is what is sent
+// (`fieldModes`): after a failed send that may pass, the field shows the kept request's modes until the person
+// changes it, and the request is repeated as it is.
 // The field "Model" (`ModelChoice`, ADR-641 section 7) offers the hub's list of the organization (`GET
 // /v1/orgs/{org}/models`), its default entry first (`useDefaultModel`: what applies without a chosen model); a chosen
 // model goes with the task as `model_id`. While the list
@@ -40,6 +44,7 @@
 // field "Agent" offers only rows of the first program, and a workgroup default or a pick of another program sends no
 // combination ("your current access"), so the hub gives the task the first program instead of refusing it. The line
 // below the model's default entry names what the hub applies to what is sent (`defaultOrder`).
+import '../../core/i18n/lazy/home';
 import '../../core/i18n/lazy/github';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -77,6 +82,8 @@ import { useDirectory } from '../screens/tasks/hooks';
 import { AUTOMATIC, IdentityChoice } from './IdentityChoice';
 import { DEFAULT_MODEL, ModelChoice, useDefaultModel, useOrgModels } from './ModelChoice';
 import { ModeChoice } from './ModeChoice';
+import { useModeCatalogue } from '../modes/catalogue';
+import { coordinatorDefaultOn } from '../../core/work/features';
 import { AttachButton, attachHandlers, AttachmentList, useAttachments } from './Attachments';
 import type { AttachmentRef } from '../../core/attachments/transfer';
 import '../../core/i18n/lazy/combination';
@@ -88,6 +95,27 @@ export function sameObjects(a: readonly AttachmentRef[], b: readonly AttachmentR
 
 const sameModes = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((name, index) => name === b[index]);
+
+/** The working mode a new task starts with ticked while `coordinator_default` is on (ADR-1417). */
+export const COORDINATOR = 'coordinator';
+
+/** The ticked modes of an untouched field "Working modes": `coordinator` while the switch is on and the hub's catalogue
+ *  offers it, else none (ADR-098 section 2: nothing else is ever ticked for the person). */
+export function defaultModes(on: boolean, catalogue: readonly { readonly name: string }[]): readonly string[] {
+  return on && catalogue.some((entry) => entry.name === COORDINATOR) ? [COORDINATOR] : [];
+}
+
+/** The ticked modes of the field "Working modes", which are what the next send sends (ADR-1417 addendum "The chosen
+ *  default"): the person's pick once the person changed the field (`picked`); else, while a request is kept after a
+ *  failure that may pass, that request's modes (`kept`) - it is repeated as it is, never as a second task; else the
+ *  default (`defaults`, `defaultModes`). The paths are tested one by one in `web/tests/ui/modes.test.tsx`. */
+export function fieldModes(
+  picked: readonly string[] | undefined,
+  kept: readonly string[] | undefined,
+  defaults: readonly string[],
+): readonly string[] {
+  return picked ?? kept ?? defaults;
+}
 
 /** The prepared request names the same agent as the composer (both none, or the same triple). */
 export function sameAgent(known: PreparedTask, agent: AgentTriple | null): boolean {
@@ -123,7 +151,14 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const [github, setGithub] = useState(false);
   const [identity, setIdentity] = useState(AUTOMATIC);
-  const [modes, setModes] = useState<readonly string[]>([]);
+  // what is ticked is what is sent (`fieldModes`): the person's own pick of the working modes (undefined while the
+  // field is untouched), else the modes of a request kept after a failure that may pass (it is repeated as it is),
+  // else the default
+  const [pickedModes, setModes] = useState<readonly string[] | undefined>(undefined);
+  const [keptModes, setKeptModes] = useState<readonly string[] | undefined>(undefined);
+  const coordinatorDefault = useStore(coordinatorDefaultOn, app.store);
+  const { catalogue: modeCatalogue } = useModeCatalogue(true, true);
+  const modes = fieldModes(pickedModes, keptModes, defaultModes(coordinatorDefault, modeCatalogue));
   // the agent (ADR-1027, `AgentChoice`): only while the hub has `multi_agent` on. The pick: undefined while the person
   // left the field untouched (it stands on the workgroup's default as the hub lists it), null for "your current
   // access" (the migrated default: no combination is sent), else a row the hub lets be chosen
@@ -262,6 +297,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             known.prompt === text &&
             sameObjects(known.attachments, refs) &&
             (known.body.github_identity ?? AUTOMATIC) === identity &&
+            // an untouched field shows the kept request's modes (`fieldModes`), so only a pick of the person differs
             sameModes(known.body.modes ?? [], modes) &&
             (known.body.model_id ?? DEFAULT_MODEL) === chosenModel &&
             sameAgent(known, agent) &&
@@ -281,10 +317,12 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
               ...(agent !== null && { agent }),
             });
       prepared.current = task;
+      setKeptModes(task.body.modes ?? []);
       const sent = await sendTask(app.tasks, task, {
         onAssigning: () => setStatus({ kind: 'sending', startedAt, assigning: true }),
       });
       prepared.current = null;
+      setKeptModes(undefined);
       attachments.clear();
       // the person started an agent: the task opens on "Claude Code" with its start (the plain link opens "Details"); a
       // task of another agent program has no terminal and opens on the shared chat (ADR-1027)
@@ -293,7 +331,10 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
     } catch (failure) {
       const code = sendErrorCode(failure);
       // only a retry that can succeed re-uses the request; anything else is prepared anew (e.g. after a rotation)
-      if (!RETRYABLE.has(code)) prepared.current = null;
+      if (!RETRYABLE.has(code)) {
+        prepared.current = null;
+        setKeptModes(undefined);
+      }
       setStatus({ kind: 'error', code, detail: sendErrorDetail(failure) });
     }
   };

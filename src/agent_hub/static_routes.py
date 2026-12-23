@@ -56,6 +56,23 @@ SPA_ROUTES = (
     "/o/{org}/t/{task}",
     "/o/{org}/t/{task}/pulls",
     "/o/{org}/t/{task}/children",
+    # the full lists of a task's watchers and work logs (WM-17, #1838); the web client hides them while the feature is
+    # off
+    "/o/{org}/t/{task}/watchers",
+    "/o/{org}/t/{task}/worklogs",
+    # the navigation of work management (ADR-906 section 10, WM-18): the topics, their full list and one open topic
+    "/o/{org}/topics",
+    "/o/{org}/topics/all",
+    "/o/{org}/topics/{topic}",
+    # a topic's view "Timeline" and its full list (ADR-906 sections 5 and 10, WM-22); the view is a child route of the
+    # topic shell (`web/src/ui/screens/timeline/topic-views.ts`), the full list a route of its own
+    "/o/{org}/topics/{topic}/timeline",
+    "/o/{org}/topics/{topic}/timeline/all",
+    # the organization's configuration of work management (ADR-906 section 10, WM-19a): issue types and resolutions
+    "/o/{org}/settings/issue-types",
+    "/o/{org}/settings/issue-types/all",
+    "/o/{org}/settings/resolutions",
+    "/o/{org}/settings/resolutions/all",
     "/o/{org}/s/{session}",
     "/o/{org}/whiteboard",
     "/o/{org}/w/{wg}/whiteboard",

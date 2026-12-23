@@ -144,7 +144,8 @@ test('shows device, VM and session with units, live values, charts and the capac
   const tooltip = cpu.getByTestId('monitoring.chart.tooltip');
   await page.mouse.move(box.x + 3, box.y + box.height / 2);
   await expect(tooltip).toBeVisible();
-  await expect(tooltip).toContainText(/\d{2}:\d{2}:\d{2}\.\d{3}\nCPU: –/);
+  // the time as the design writes a log time, HH:MM:SS without milliseconds (06-web.md section 12.4, #1608)
+  await expect(tooltip).toContainText(/\d{2}:\d{2}:\d{2}\nCPU: –/);
   await page.mouse.move(box.x + box.width - 3, box.y + box.height / 2);
   await expect(tooltip).toContainText(/CPU: \d\.\d{2} cores/);
   await page.mouse.move(box.x + box.width / 2, box.y - 40);
@@ -173,11 +174,16 @@ test('shows device, VM and session with units, live values, charts and the capac
 
   // a new device takes the slots away from this one: offline, capacity low (< 10 % free)
   await newDevice();
+  // the device's detail is a dialog (the DFX Work design, #1608): closed before leaving the page
+  await page.getByTestId('devices.detail.dismiss').click();
   await page.getByTestId('shell.nav.home').click();
   await expect.poll(() => urls.at(-1) ?? '').not.toContain('monitoring=1');
   await openPage(page, 'devices');
-  await expect(item.getByTestId('devices.item.capacity-low')).toBeVisible();
-  await expect(item.getByTestId('devices.item.online')).toHaveAttribute('data-online', 'false');
+  // the card is the device's detail, closed after leaving the page
+  const again = await openDevice(page, user.device);
+  await expect(again.getByTestId('devices.item.capacity-low')).toBeVisible();
+  await expect(again.getByTestId('devices.item.online')).toHaveAttribute('data-online', 'false');
+  await page.getByTestId('devices.detail.dismiss').click();
   await openPage(page, 'monitoring');
   await expect(page.getByTestId('monitoring.capacity-warning')).toContainText('1 device');
 });
@@ -202,6 +208,8 @@ test('shows a session without a VM only on the subpage of the unassigned entries
   await (await openDevice(page, user.device)).getByTestId('devices.item.vms-toggle').click();
   await expect(page.getByTestId('monitoring.device.no-vms')).toBeVisible();
   await expect(page.getByTestId('monitoring.session')).toHaveCount(0);
+  // the device's detail is a dialog (the DFX Work design, #1608): closed before leaving the page
+  await page.getByTestId('devices.detail.dismiss').click();
   // the monitoring page has one link with the number of unassigned entries
   await openPage(page, 'monitoring');
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/monitoring$`));

@@ -1,0 +1,28 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["seq", "integer"],
+    ["entry_text", "text"],
+    ["entry_hash", "text"],
+    ["type", "text"],
+    ["by_id", "uuid"],
+    ["subject_id", "uuid"],
+    ["received_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["org_id", "seq"],
+  "unique": [
+    "entry_hash"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "org_id": {"uuid": "new"},
+    "seq": 0,
+    "entry_text": "{}",
+    "entry_hash": "h",
+    "type": "genesis",
+    "by_id": {"uuid": "new"},
+    "subject_id": null,
+    "received_at": {"time": "now"}
+  }
+}

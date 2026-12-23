@@ -30,7 +30,7 @@
 - **Rounds** (`run_once`, `loop`): every wake-up and every `PERIOD_S` the loop gives each session with an open row a
   delivery task of its own (`running`, at most one per session) and waits for them at most `PERIOD_S`; the idle
   suspension leaves a session whose lock another holder has. A slow session - a resume that starts a VM or restores a
-  checkpoint (up to `guestlink.client.RESTORE_CREATE_TIMEOUT_S`), a lock a wake, a monitor run or the branch keeper
+  checkpoint (up to `guestlink.client.RESTORE_CREATE_TIMEOUT_S`), a lock a wake, a monitor run or the conflict watch
   holds - therefore holds back only its own prompts. Before (2026-12-15) the round waited for every session's
   `advance` and the next round began only after the slowest: prompts to idle sessions of other tasks on the same
   device waited almost five minutes and looked lost (`task prompt` answered, `diagnose` said `task_running`).
@@ -57,7 +57,10 @@
     (`guest_features.INSTRUCTION_WAITING`); an older one gets the prompt when the turn ends, as before. A row the
     guest held when its session was suspended (a credit or model pause, a device restart) goes back to `registered`
     and is handed over again in whatever state the resumed session is - also `working` on the pause's own
-    continuation (`typed` and `RESUMABLE`);
+    continuation (`typed` and `suspended`). A `typed` row of a `resuming` session is the one its resume has just
+    handed over and is not handed over again at once (a resume and a second hand-over would say it twice); such a
+    session stays `resuming` until the guest accepts the prompt, so a row still `typed` after `TYPED_RETRY_S` is
+    resumed and handed over again with the same prompt ID, which the guest takes only once;
   * `suspended`, `resuming`: `resume.Resumer` (`--resume`), then as above;
   * the start states before `prompt_delivering`: wait (woken by the next `session.state`);
   * `stopping`, `stopped`, `failed`: nothing; the rows move with the hub's next routing to a new session.
@@ -80,7 +83,7 @@
   process) is sent again the same way.
 - **Idle -> suspend** (`suspend_idle`): a main session `idle` (or `prompt_delivering` without an open prompt: it
   started without a prompt and waits in its terminal, KONZEPT E-56; one woken for a terminal is `idle` once ready,
-  `sessions.journal`) for `SESSION_IDLE_SECONDS` gets the
+  `sessions.journal`) for `decisions.idle.session_s` gets the
   guest control action `suspend` (unit stopped, directories and transcript kept) and becomes `suspended`. Idle times
   are kept in memory; after a daemon restart a session counts as idle from the first time it is seen. `pause` does
   the same at once for the idle sessions of a VM that moves to the newest golden (HOT-38, `prompts/vm_retire.py`).
@@ -257,8 +260,11 @@ class Deliverer:
         self.locks: dict[str, asyncio.Lock] = {}
         self.wanted: dict[str, int] = {}
         """Sessions a prompt waits for the lock of (`wanting`: `advance`, the Telegram bridge's resume), with the number
-        of waiting calls: the branch keeper gives way to them (review of HOT-43), as every other reader of `wanted`
-        does (the GitHub watch, the moved-target merge, the mode drivers)."""
+        of waiting calls: every reader of `wanted` gives way to them (review of HOT-43; the holders of the lock: the
+        conflict watch's notice `watch._hand`, the obligation's instruction `obligations.notify`, a ping's wake
+        `pings.wake`, and the mode drivers; the hand-over of the hub's fix order `autofix.deliver` holds it on purpose
+        without giving way, autofix.py:19; the moved-target check no longer runs here, the hub runs it since ADR-1316
+        P9b, `agent_hub.movedtarget`)."""
         self.idle_since: dict[str, float] = {}
         self.not_before: dict[str, float] = {}
         self.delays: dict[str, float] = {}
@@ -645,8 +651,9 @@ class Deliverer:
     @contextlib.asynccontextmanager
     async def wanting(self, session_id: str) -> AsyncIterator[None]:
         """Hold the session's lock for a prompt that waits for it (`advance`, the Telegram bridge's resume,
-        `telegram.inbound`): while waiting it counts in `wanted`, so a holder of the lock (the branch keeper) stops at
-        its next safe point; counted, so a second waiter keeps the session wanted after the first took the lock."""
+        `telegram.inbound`): while waiting it counts in `wanted`, so a holder of the lock (the conflict watch's notice
+        `watch._hand`, the obligation's instruction `obligations.notify`) stops at its next safe point; counted, so a
+        second waiter keeps the session wanted after the first took the lock."""
         lock = self.lock(session_id)
         self.wanted[session_id] = self.wanted.get(session_id, 0) + 1
         try:
@@ -674,7 +681,20 @@ class Deliverer:
             elif state == WORKING and head.state == "registered" and head.channel == "prompt":
                 if await self._holds_while_working(session):
                     await self._send(session, head)
-            elif state in RESUMABLE and head.channel == "prompt" and head.state in ("registered", "typed"):
+            elif (
+                state in RESUMABLE
+                and head.channel == "prompt"
+                and (
+                    head.state == "registered"
+                    or (head.state == "typed" and (state == "suspended" or head.age >= TYPED_RETRY_S))
+                )
+            ):
+                # a fresh `typed` row of a `resuming` session is the one this delivery (or the resume of a pause) has
+                # just handed over: the guest holds it until its agent is ready, and resuming and sending it again at
+                # once would say it twice (2026-12-22, release suites of staging 5067207e). A session resumed for a
+                # prompt stays `resuming` until the guest accepts it (it never becomes ready for the rule above), so
+                # a row still `typed` after `TYPED_RETRY_S` is taken as lost by the guest: resumed and handed over
+                # again with the same prompt ID, which the guest takes only once
                 if head.state == "typed":
                     # the guest held it for a working session and let it go with the suspension (a credit or model
                     # pause, a device restart): to be handed over again, whoever resumes the session and whatever
@@ -939,8 +959,9 @@ class Deliverer:
             if session_id in busy or now - since < self.idle_seconds:
                 continue
             if self.lock(session_id).locked():
-                # another holder works on the session (a delivery, a wake, the branch keeper): the next round decides,
-                # the suspension never waits for the lock (module docstring, "Rounds")
+                # another holder works on the session (a delivery, a wake, the conflict watch's notice, the
+                # moved-target check's answer, the obligation's instruction): the next round decides, the suspension
+                # never waits for the lock (module docstring, "Rounds")
                 continue
             await self._suspend(session)
 
@@ -998,9 +1019,9 @@ class Deliverer:
 
     async def pause(self, session_ids: Sequence[str]) -> dict[str, bool]:
         """Pause idle main sessions now, before their VM moves to the newest golden (`prompts/vm_retire.py`, HOT-38):
-        the same suspend as after `SESSION_IDLE_SECONDS`, with the same exceptions (a session with an open prompt, the
-        main orchestrator's session, a session a person's terminal is attached to) - except an orchestrator session the
-        hub marks `orchestrator_kept` (a hosted orchestrator's main session, whose orchestrator a suspend keeps:
+        the same suspend as after `decisions.idle.session_s`, with the same exceptions (a session with an open prompt,
+        the main orchestrator's session, a session a person's terminal is attached to) - except an orchestrator session
+        the hub marks `orchestrator_kept` (a hosted orchestrator's main session, whose orchestrator a suspend keeps:
         `agent_hub.agents.hosted.keeps_on_suspend`) and whose orchestrator state this device keeps
         (`orchestrator.moves.vouches`, the physical precondition of the move): it is paused too, the golden switch
         moves the vouched session, and its new guest takes the same orchestrator (ADR-320 section 4). Without this its

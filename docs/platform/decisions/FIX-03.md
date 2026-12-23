@@ -131,6 +131,8 @@ Regression test:
 - `github.push`: result `commits` - `{sha, verification {verified, reason}}` of every commit of the task the push
   brought onto the branch, newest first, read with `GET /repos/{r}/commits/{sha}` (answered from the response cache
   once read, HOT-52), at most 100; empty when the branch was at the commit already.
+  Addendum of 2026-12-22 (ADR-2032): a push that moves a branch takes each commit its compare lists (up to 250) with
+  its verification and parents from that compare and reads only the others; the result is the same.
 - `github.rebase`: result `written` with the same entries for the commits it wrote.
 - New read type `github.list_commits {repo, number}`: every commit of a pull request with its verification
   (`GET /pulls/{n}/commits`, one request per 100 commits; `truncated` at GitHub's limit of 250).

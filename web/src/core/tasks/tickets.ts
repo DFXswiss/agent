@@ -38,7 +38,7 @@ import { byCodePoints, codePoints, stripped } from './fields';
 import { rowStatus } from './filters';
 import { settled, writeOrgEvent } from './org-events';
 import type { TasksContext } from './pull';
-import { pullOnce } from './pull';
+import { pullEvents, pullOnce } from './pull';
 import { queued } from './queue';
 import { ensureDevice, loadTask, prepareFollowUp, SendError, sealWg, sendFollowUp } from './send';
 
@@ -174,6 +174,12 @@ export interface WorkFields extends HubFields {
   readonly type_id?: string | null;
   readonly parent_id?: string | null;
   readonly color?: string | null;
+  /** The original and the remaining estimate in seconds, null for none (ADR-906 section 9; WM-16b, the page WM-17). */
+  readonly estimate_seconds?: number | null;
+  readonly remaining_seconds?: number | null;
+  /** The start and the due date, calendar days `YYYY-MM-DD`, null for none (ADR-906 section 5; WM-09, the page WM-22). */
+  readonly start_date?: string | null;
+  readonly due_date?: string | null;
 }
 
 /** A captured task ready to send; keep it to retry with the same IDs. */
@@ -491,6 +497,12 @@ export const selectTopics =
 /** Pulls the topics of `org` once per sign-in (newest pages first). */
 export function loadTopics(context: TasksContext, org: string): Promise<number> {
   return pullOnce(context, org, org, { kinds: [TOPIC_KIND], pages: TOPIC_PAGES });
+}
+
+/** Reads the topics of `org` again (newest pages first): at every visit of a page whose content they are - the list of
+ *  topics and the shell of a topic (WM-18; 06-web.md section 12.2a: a page reads what it shows at every visit). */
+export function readTopics(context: TasksContext, org: string): Promise<number> {
+  return pullEvents(context, org, org, { kinds: [TOPIC_KIND], pages: TOPIC_PAGES });
 }
 
 /**

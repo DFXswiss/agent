@@ -12,6 +12,7 @@ holds every repository permission an operation type reads with, at `read` and na
 grants, never a write, organization or `actions_variables` permission; a type that asks for more
 (`github.approval_gate`) reads with its own token.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): for sessions on platform devices the central executor, not the runner, holds the App's private key and mints the installation tokens (§4, P4), and the organization's `cred` scope is rotated at the strip (§5, P6); on devices of an organization the runner keeps doing it until D-538-1 (§6).
+Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper's merge (`github.keeper_merge`) and its watch of a pull request from a fork are gone; no platform commit is made on a task branch.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37), [E-05](../KONZEPT.md#e-05)
 - Deviates from DESIGN.md: no
@@ -132,8 +133,9 @@ both):
   `github.workflow_dispatch`: `actions` write, `contents` read and `pull_requests` read (the task's pull requests,
   the workflow file on the head, the comparisons with the default branch, the branch's tip, the dispatch, its run and a cancel; ADR-1259);
   `github.checkout`, `github.bundle`: `contents` read; the background readers: the pull
-  status with its migration check `contents` and `pull_requests` read, the outcomes and the moved-target check
-  `pull_requests` read, the keeper's watch of a pull request from a fork and the conflict watch `contents` and
+  status with its migration check `contents` and `pull_requests` read, the outcomes
+  `pull_requests` read (the moved-target check read so too until ADR-1316 P9b; the hub runs it now,
+  `agent_hub.movedtarget`), the keeper's watch of a pull request from a fork and the conflict watch `contents` and
   `pull_requests` read, an upstream's tip `contents` read; any
   other type, and a token without repository (`github.list_repositories` reads `GET /installation/repositories`):
   `metadata` read alone.

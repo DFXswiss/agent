@@ -30,6 +30,8 @@ from agent_runner.sync import ws as runner_ws
 from tests.platform.hub.operations.support import Ops
 
 ROOT = Path(__file__).resolve().parents[4]
+
+
 REQUIRED = frozenset(name for name, field in RegistrationRequest.model_fields.items() if field.is_required())
 """The fields every runner since the first release sends (`contracts/api/device-operations.request.json` `required`)."""
 REFUSALS: dict[str, tuple[frozenset[str], Callable[[str], str | None]]] = {
@@ -95,6 +97,7 @@ CARRIER = {
     "child_model": "subagent.request",
     "mac_booking": "mac.request",
     "review_once": "github.comment",
+    "ready_target": "github.update_pull_request",
     # ADR-538 section 4b point 1: a credential operation is executed by the session's device without the hand-over
     "handover": "github.commit",
     "boot_key": "github.commit",
@@ -113,9 +116,9 @@ def _announce(ops: Ops, *tokens: str) -> None:
 
 
 def _without(ops: Ops, session: str, name: str, op_type: str) -> dict[str, Any]:
-    """A registration of `op_type` without the field `name`: `Ops.request` names `label_ci`, `review_once` and
-    `merge_release` for their types as a current runner does unless its keyword is None; the other fields are absent
-    unless given."""
+    """A registration of `op_type` without the field `name`: `Ops.request` names `label_ci`, `review_once`,
+    `merge_release` and `ready_target` for their types as a current runner does unless its keyword is None; the other
+    fields are absent unless given."""
     if name == "label_ci":
         body = ops.request(session, op_type, label_ci=None)
     elif name == "review_once":
@@ -124,6 +127,8 @@ def _without(ops: Ops, session: str, name: str, op_type: str) -> dict[str, Any]:
         body = ops.request(session, op_type, merge_release=None)
     elif name == "merge_target":
         body = ops.request(session, op_type, merge_target=None)
+    elif name == "ready_target":
+        body = ops.request(session, op_type, ready_target=None)
     else:
         body = ops.request(session, op_type)
     assert name not in body
@@ -176,8 +181,9 @@ def test_a_registration_without_an_outdated_field_is_refused_runner_outdated(
 
 
 def test_the_registration_reads_every_feature_of_the_device_in_one_statement(ops: Ops) -> None:
-    """`features.features_of`: the flags of an answer (`code.runner_outdated` with the older ones) come from one read
-    of the device's row (ADR-1191); an unknown device has none."""
+    """`features.features_of`: the flags of a repeated registration's answer (`code.runner_outdated` with the older
+    ones) come from one read of the device's row (ADR-1191); an unknown device has none. A new registration reads them
+    with the runner version (`features.features_and_version`, `test_features.py`)."""
     _announce(ops, compat.KNOWS_CODE, features.VM_CPUS)
     with ops.hub.pool.connection() as connection:
         assert features.features_of(connection, ops.device.id) == {compat.KNOWS_CODE, features.VM_CPUS}

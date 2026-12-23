@@ -29,6 +29,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
     NUMBER,
     REPO,
+    _another,
     _checks,
     _now,
     _on,
@@ -387,6 +388,31 @@ def test_a_repository_read_only_for_the_overview_carries_nothing(ops: Ops) -> No
         assert carry.due(connection) == ([], store.FIRST)
 
 
+def test_a_newer_pull_request_handed_back_leaves_the_driven_one_to_the_carry_and_the_scope(ops: Ops) -> None:
+    """Review 2 of #2144 at 4c2e688 (R2-3): the task's newest own pull request is handed back (ADR-1417 addendum "The
+    hand-back"), so the machine drives the older one (`store._PULLS`); the carry-over and the scope of a later Review 1
+    pick the task's pull request as the machine does (`carry.TASK_PULL` with `store.UNHANDED`) and judge the driven
+    one, never the handed-back one."""
+    task, _session_id, repo, _now_at = _observed(ops)
+    newer = NUMBER + 1
+    _another(ops, task, repo, newer, "e" * 40)
+    with ops.hub.pool.connection() as connection:
+        assert carry.due(connection) == ([], store.FIRST)  # the newer one is the task's: the state's head is not its
+    handed = machine.State(step=machine.HANDED_BACK, repo=REPO, number=newer).json(_now_at)
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = driver_state || jsonb_build_object('others',"
+        " jsonb_build_object(%s::text, %s::jsonb)) WHERE task_id = %s",
+        store.hand_key(1, "t" * 42 + "A"),
+        json.dumps(handed),
+        task,
+    )
+    with ops.hub.pool.connection() as connection:
+        [item], _after = carry.due(connection)
+        assert (str(item.task_id), item.number, item.head) == (task, NUMBER, HEAD)
+        [scoped], _after = scope.due(connection)
+        assert (str(scoped.task_id), scoped.head) == (task, HEAD)
+
+
 def test_a_task_never_reads_a_core_pull_request_of_another_organization(
     ops: Ops, app: GitHubApp, github: GitHub
 ) -> None:
@@ -474,12 +500,22 @@ def test_a_pass_waits_holds_back_and_takes_every_task_in_turn(
 def test_a_judgement_is_kept_only_at_its_head_and_once_per_run(ops: Ops) -> None:
     task, _session_id, _repo, now = _observed(ops)
     first = machine.Carry(1, "changed", OLD, 301, store.in_ms(now), "patch_id")
+    # the state of another open pull request of the task (ADR-1417 addendum "Every open pull request")
+    older = {"invented-org/invented-older#7": {"step": "checks", "rounds": 3}}
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = driver_state || jsonb_build_object('others', %s::jsonb)"
+        " WHERE task_id = %s",
+        json.dumps(older),
+        task,
+    )
     with ops.hub.pool.connection() as connection, connection.transaction():
         assert not carry.keep(connection, UUID(task), "f" * 40, [first], now)  # the state is at another head
         assert not carry.keep(connection, UUID(str(uuid7())), HEAD, [first], now)  # no such task
         assert carry.keep(connection, UUID(task), HEAD, [first], now)
         assert not carry.keep(connection, UUID(task), HEAD, [replace_outcome(first)], now)  # judged before
     assert _state(ops, task).carry == (first,)
+    [(value,)] = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)
+    assert value[store.OTHERS] == older  # Review 1 of #1958: the other pull requests' states stay
 
 
 def replace_outcome(found: machine.Carry) -> machine.Carry:

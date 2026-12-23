@@ -25,13 +25,14 @@ from tests.platform.hub.quiet import quiet
 
 ORDERS = 100
 ENDED_ORDERS = 20_000
-ORDERS_SEEDED = ("core_repo", "core_pull", "core_pull_task", "core_pull_order")
+ORDERS_SEEDED = ("core_repo", "core_pull", "core_pull_task", "core_pull_order", "task_mode")
 """The tables of schema `hub` `_orders` fills beside those of `_seed` (`SEEDED`), quieted with them."""
 
 
 def _orders(ops: Ops, owner: psycopg.Connection[Any]) -> None:
     """`ORDERS` tasks, each with its open pull request in one listed repository and an idle main session on the
-    measured device, swept once (each gets its notice), and `ENDED_ORDERS` undelivered orders of sessions that ended."""
+    measured device, swept once (each gets its notice) and then in the working mode coordinator with that pull request
+    handed back, and `ENDED_ORDERS` undelivered orders of sessions that ended."""
     now = _now(ops)
     repo = str(uuid7())
     ops.desk.execute(
@@ -53,17 +54,31 @@ def _orders(ops: Ops, owner: psycopg.Connection[Any]) -> None:
             number,
             f"{number:040x}",
         )
+        # the task pushed to it (a working role): the responsible task, and one the coordinator does not drive
+        link = str(uuid7())
         ops.desk.execute(
-            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
-            " VALUES (%s, %s, %s, %s, %s, 'title', now())",
-            str(uuid7()),
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 'pushed', 'operation', now())",
+            link,
             ops.desk.org,
             repo,
             number,
             task,
+            link,
         )
         _session(ops, session, "idle", now)
     assert _sweep(ops, now + LATER) == {"notice": ORDERS}
+    # then every task in the working mode coordinator with its pull request handed back (ADR-1417 addendum "The
+    # hand-back"): its order is still listed, and the listing reads the hand-back of each
+    ops.desk.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)"
+        " SELECT o.task_id, 'coordinator', 1, 'on', %s, 'web', now(), jsonb_build_object('others',"
+        " jsonb_build_object('link:1:' || o.number, jsonb_build_object('step', 'handed_back', 'repo', r.full_name,"
+        " 'number', o.number))) FROM hub.core_pull_order o JOIN hub.core_repo r ON r.id = o.repo_id"
+        " WHERE o.repo_id = %s",
+        ops.scene.writer.id,
+        repo,
+    )
     # the bulk seed on the owner's connection, outside the hub's measured pool (no call of the hub writes this volume)
     owner.execute(
         "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at)"

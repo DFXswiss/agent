@@ -300,6 +300,8 @@ describe('what the task is and what it does', () => {
     const subline = screen.getByTestId('task.subline');
     expect(subline).toHaveTextContent('#42·Research·#12');
     expect(within(subline).getByTestId('task.subline.pull')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
+    // a short number is a 44 px target on a phone, as wide as it is high
+    expect(within(subline).getByTestId('task.subline.pull').className).toContain('max-md:min-w-11');
     for (const id of ['glance.where', 'glance.owner', 'glance.state', 'glance.facts', 'glance.pulls'])
       expect(screen.queryByTestId(id)).toBeNull();
     // the card "Activity": the last step as a link to its operation, the runtime and what the task really cost

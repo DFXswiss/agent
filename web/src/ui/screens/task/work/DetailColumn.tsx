@@ -20,9 +20,12 @@ import { Avatar } from '../../../work/Avatar';
 import { PriorityIcon } from '../../../work/TypeIcon';
 import { useOwner } from '../../tasks/hooks';
 import { topicLabel, useTopics } from '../../tasks/tickets';
+import { DatesSection } from './DatesField';
 import { EpicField, KeyField, TypeField } from './fields';
 import { ParentField } from './ParentField';
 import { DetailItem } from './parts';
+import { TimeSection } from './TimeField';
+import { WatchersSection } from './WatchersField';
 import '../../../../core/i18n/lazy/tickets';
 import '../../../../core/i18n/lazy/work';
 
@@ -129,6 +132,11 @@ export const DETAIL_SECTIONS: readonly DetailSection[] = [
   { id: 'parent', Component: ParentSection },
   { id: 'epic', Component: EpicSection },
   { id: 'created-by', Component: CreatorSection },
+  // WM-17 (ADR-906 section 9): who watches the task, and its estimates, logged time and work logs
+  { id: 'watchers', Component: WatchersSection },
+  { id: 'time', Component: TimeSection },
+  // WM-22 (ADR-906 section 5): the start and the due date with the hub's overdue state
+  { id: 'dates', Component: DatesSection },
 ];
 
 /** The facts grid of "About this task" (the prototype's `task-facts`): one fact below the other on a phone, two from

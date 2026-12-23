@@ -289,12 +289,20 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - One page: while the feature `pulls_one_page` is on, `/o/:org/pulls` is the one complete page of the pull requests instead (ADR-1516 section 9, ADR-796 section 11, `OnePullsPage.tsx`), a page that shows everything (`data-calm-page="full-list"`)
     - top to bottom: the heading; the filter "Responsible person" of the whole page, its choices with each person's open and old pull requests (`#people`) and one sentence what it filters; the chart; the chosen workgroup (`?wg=`, the default without it) with its tabs and the hub's five figures, each filtering the list in place
     - then every repository of the setting with "Open on GitHub, repositories of the setting" and one sentence why it may differ from the workgroup's "Open, linked to tasks"
-    - then the whole list (`#list`) with search, filters, orders, "Load more" and "Load all"; the merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
-    - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md); `/o/:org/pulls/repos` leads to `#repos`, query kept
+    - then "Every open pull request" (`#open`, ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md, `EveryOpenPull.tsx`): the hub's list of every open pull request of the setting's repositories (`GET /v1/orgs/{org}/pulls/open-all`), the feature pull requests and below them the release pull requests, each list with the hub's total
+    - each row: repository and number (a link to the pull request on GitHub), title, author, responsible task and person or "No task", age, last change, the state in plain words, what blocks it and who acts next
+    - filters repository, state, age and "No task" (while no person is chosen), orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `osort`), "Load more" and "Load all" over pages of 50
+    - then the workgroup's list of linked pull requests (`#list`, "Linked to tasks of {wg}") with search, filters, orders, every row with its actions, "Load more" and "Load all"; the merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
+    - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md) and of the list of every open pull request; `/o/:org/pulls/repos` leads to `#repos`, query kept
+    - age filter: while the feature `pulls_age_filter` is also on, the filter "Age" (All, > 24h, > 3d, > 7d; the segmented control, `age.tsx`) stands beside "Responsible person" (ADR-1516 section 11)
+    - the chosen age stands in the address as `?age=` (`24h`, `3d`, `7d`; the former `stale` reads as `24h`), goes with the links between the pages and reaches every read of the page as the query `age` (contracts/changes/PULLS-AGE-FILTER.md)
+    - the list of every open pull request (`#open`) takes the chosen age for its rows and totals, and its own filter "Age" (`oage`) is not shown while the feature is on
+    - with it the figure "Older than 24 h", the old pull requests per person and the list's own filter "Age" are gone; the chart shows the slots before the figures by age as a gap with one sentence since when they exist
   - Right: org:member (the workgroup's parts: wg:read; link, fix: wg:write)
 - Route: `/o/:org/pulls/repos/:owner/:name`
   - Screen: the open pull requests of one repository of the setting, exactly the ones its count counts, a full-list sub-page in the shared shell (C4): search, three orders, the filter "Responsible person" of the filter bar (C5), the shared windowed list with "Load more" for the next page of 50 (`?pages=`, at most 20) and the way back; live and every 20 s while visible (ADR-1516 sections 5 and 6)
     - an order other than the newest number first reads every page before it shows a row
+  - Age: while `pulls_one_page` and `pulls_age_filter` are on, also the filter "Age" of the one page, its choice kept in the address and on the way back (ADR-1516 section 11)
   - Right: org:member
 - Route: `/o/:org/open-pulls` and `/o/:org/open-pulls/all`
   - Screen: none: the former addresses of the overview are replaced by `/o/:org/pulls` and `/o/:org/pulls/repos`, query and fragment kept (ADR-1516 section 5)
@@ -936,6 +944,11 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   It says "No subscription is waiting for your login or check." when none waits, and "No entry matches this selection." when the search finds none of them.
   A subscription the hub names there that the browser cannot verify stands in that list as "not verifiable", without a button.
   With an older hub, which sends no `owner_requests`, both are the rows whose status asks their owner (`asksOwner`).
+  ADR-1892 (switch `org_subscriptions`): an active admin of an organization also finds, on `/subscriptions` (the first ten, then "Show all {n}") and on `/subscriptions/all?waiting=1` (all of them), one section per organization "Waiting for your login or check as an admin of the organization" (`ui/subscriptions/OrgSubscriptions.tsx`).
+  It holds exactly the organization's subscriptions the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the cases the tile "Needs a decision" adds for the admin, each with its name and address opened with the organization's key, what it needs and since when.
+  Each has "Log in now" and "Own mailbox": the login goes to a device the hub names for the organization's key and its verified log confirms (`orgLoginDevices`), names the organization (`owner`, `org_id`), and its check for humans is shown and clicked here with the admin's own identity like an own one; the own mailbox is set, removed and checked under the organization's key.
+  A key whose rotation is due says so in words, with the command that rotates it only behind a copy control (C9); the logins go on meanwhile.
+  A plain member, another organization and a hub with the switch off show nothing of it.
   The number "action needed: {n}" in the line of every category and provider of `/subscriptions/all` counts by the same rule (`ownerAsks`): the rows of that line whose key the hub names in `owner_requests`, with an older hub the rows whose status asks, never a status the browser derives for itself while the hub names the set.
   "Show all {n}" – or, for ten subscriptions and fewer, the link "Show the categories, their totals and the details
   of every subscription" –, in sight whether the list is closed or open, leads to the full list `/subscriptions/all`
@@ -1312,7 +1325,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `working`
     - English: Agent is working
     - Deutsch: Agent arbeitet
-    - When (the hub's record): `working/working`, `working/operation`, `working/subagents`, `working/github_wait`, `working/model_retry`
+    - When (the hub's record): `working/working`, `working/operation`, `working/subagents`, `working/github_wait`
   - State: `result`
     - English: Result ready – waiting for you
     - Deutsch: Ergebnis liegt vor – wartet auf dich
@@ -1342,6 +1355,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     - Deutsch: Pausiert
     - When (the hub's record): `blocked/quota_wait` (waiting for model quota, continues by itself; a stored `working/quota_wait` of before 2026-12-01 as well)
     - When (the hub's record): also `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
+    - When (the hub's record): also `working/model_retry`, a turn a model refusal ended that the platform continues by itself at its time; nothing runs until then (P1 of 2026-12-22).
   - State: `closed`
     - English: Closed
     - Deutsch: Abgeschlossen
@@ -2212,7 +2226,7 @@ Below the field stand the saved filters of the organization (`filter.profile`): 
 Choosing one applies its query; "Save query as filter" saves the applied query under a name, private or shared with the organization.
 It is offered only for a query without a refusal whose keys the hub has resolved (anything else is refused `query_invalid`, as by the agent tool); the reader's own applied filter can be renamed, shared or made private and deleted after a confirmation, a named alert dialog.
 A name is 1-100 characters on one line, and one person's filters never share a name in the rule of case of the query language.
-The query in the header search follows with WM-11b.
+The header search takes a query as well and leads it here, with the text in the fragment (WM-11b, §12.1a).
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
@@ -2765,6 +2779,16 @@ blocks (§12.3c).
   the prototype's facts (Number, Workgroup, Person, Repository, Topic, Urgency, Ticket status) first.
   Changes of the person, the urgency and the topic stay in
   the one ticket form ("Edit").
+- **Watchers** (`task.watchers`, WM-17, ADR-906 §§9 and 10 "Built by WM-17"):
+  the toggle "Watch" / "Stop watching" with the hub's `watching` (`PUT` / `DELETE /v1/tasks/{task}/watch`);
+  the hub's count and the first five watchers (`GET /v1/tasks/{task}/watchers?limit=5`), "Show all {n} watchers" to `/o/:org/t/:task/watchers`;
+  for a writer "Add a watcher" among the people who read the workgroup (`POST /v1/tasks/{task}/watchers`).
+- **Time** (`task.time`, WM-17):
+  the hub's original and remaining estimate and the time spent of `task_row.time`, and the sums with the children of `time_total`;
+  "Change the estimates" (`PUT /v1/tasks/{task}/fields`) and "Log time" (`POST /v1/tasks/{task}/worklogs`, the note sealed as `task.worklog`);
+  the newest five work logs (`GET /v1/tasks/{task}/worklogs?limit=5`) - live, voided and replaced alike - with "Correct" and "Void" (`POST …/worklogs/{worklog}/void`);
+  "Show all work logs" to `/o/:org/t/:task/worklogs`.
+  Units are presentation: `2w 3d 4h 30m`, a day of 8 hours and a week of 5 days.
 - **Type** (`task.type`): the type icon and name (an own type by its sealed name, by the built-in label of its level for
   a reader without the organization key).
   A writer who is a member changes it in the keyboard menu of WM-06 (`KeyboardMenu`, its choices radio items with
@@ -3349,6 +3373,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   (E-58); the agent tool's `pr auto-merge` and `pr show` set and show the same.
   The working mode itself is chosen in
   the task form's field "Working modes" like every mode of the catalogue (never preselected).
+  The field's one preselection is `coordinator`, while the hub has `coordinator_default` on ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The chosen default"): ticked, the person may untick it.
 - **Conflict auto-fix** (ADR-1088 §§7, 8, 10 and 13, `ui/pulls/AutoFix.tsx`, `core/pulls/autoFix.ts`): shown only while
   the hub publishes the feature `auto_fix_conflicts` (`GET /v1/config`).
   The link rows carry nothing of it: after the list opens its links, every load of the list (and a pull request a
@@ -3659,6 +3684,18 @@ Both pages are calm pages (ADR-796): a landing page with the newest ten and "Sho
   from another org, without a dialog.
   An access a
   member has only because it is an admin (ADR-058) is shown as "reads as admin" and has no ungrant control.
+- Accounts and access, for admins only ([ADR-1811](../adr/1811-accounts-and-access-of-the-members.md), `GET /v1/orgs/{org}/access`): the card "Konten und Zugänge" ("Accounts and access") stands above the member card.
+  It opens with five figures of the hub's totals as its job counted them (`Overview`, C14): accounts with the roles as their hint, permanent access, sign-in passkeys (a disc), connected agents (a square, the active agent pairings) and valid browser sessions.
+  The labels take the terms of the agents page (C10): "Agenten" ("Agents"), "verbundene Agenten" ("connected agents"), "getrennt" ("disconnected").
+  The split of the permanent access, the removed passkeys and the disconnected or uncompleted agents, the organization's devices (with a link to §7.3) and why other members' times are private stay closed until asked for (C6); the time of the count stands below, and before the first count the card says the totals are being counted.
+  The member table gains one column of the hub's figures of each person, "permanent (passkeys + agents) · sessions", ordered by the permanent access; on a phone the cell names itself ("Access").
+  The row menu's "Show access" opens the person's details in a read-only dialog: the figures in a sentence, registration where the hub gives it, membership since, each numbered passkey and agent with how it is connected and its times, the valid browser sessions per passkey with the hub's count of the unlisted ones.
+  Both lists of the dialog are card tables of `ResponsiveTable`; on a phone each time names its column.
+  The details live in the dialog, not in the row, so the rows stay within the page budget of KOR-35.
+  The workgroups stay in the row's own column.
+  Times are relative with the exact time on request; the times of another member's access are shown as "Private": the hub gives them only for the reader's own account.
+  The card reads on entry, on every change of the log, after a reconnect, when the page is shown again, every minute while it is visible and every five seconds while the totals are counted; a failed read shows its failure with "Reload" (`ReadState`), and while the hub counts anew the card says so (the hub's `counting`; the client decides no state of its own).
+  A member who is no admin sees none of it, and the page does not ask the hub for it.
 - Volume (ADR-086 §1): the members, the open invitations and every other list of §7.1–§7.4 are windowed lists
   (§12.4: 100 rows at first, "show" adds 50, at most 200 rendered) in the order stated here (members: admins first,
   then by name).
@@ -4909,6 +4946,10 @@ task by its number and, where the caller reads it, its title.
   answer, a failure with its reason and "Reload" in place of the rows while nothing was read, and a failed re-read (the
   interval, visible again, a reconnect) or a failed further page with its reason and "Reload" beside the rows it keeps
   (`StaleFailure` of `web/src/ui/screens/costs/parts.tsx`), so kept rows never look current.
+  The failure is the shared calm read state (`ReadState` of `web/src/ui/calm/ReadState.tsx`), which the AI value
+  overview (§9.3a), the open pull requests and the monitoring page (§9.1) use as well: once a "Reload" pressed in it
+  read successfully, the focus moves to the heading of the page, never to the body (WM-18, also with the switch
+  `work_management` off, §12.1a).
 - Volume: every list of the overview is bounded by the hub (10 rows, five shown); the full lists are windowed like the task list
   (100 rows at first, 50 per move, at most 200 rendered).
   View types of the UI health report: `costs`,
@@ -5160,6 +5201,8 @@ The long-task monitor
   "Account", reached from the one account entry of the header (an icon named "Account and settings", on every width);
   the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
   is ADR-642 §2.
+  While the hub has work management on, the category "Tasks" also holds the topics with the views of an open topic,
+  and the header the two actions search and "Create" (§12.1a).
   The entry Home carries the number of Home's card "Waiting for you" in both states of the feature `start_net_free`; while the feature is on, the entry Tasks also carries the badge of the decisions on the user's own tasks (`needs_decision_mine`, §4.0, §5.1a, ADR-1189 §6).
   The sub-pages `/o/:org/situation` and `/o/:org/people` belong to the entry Home, which is their current item in both states of that feature (the fixed list `also` of `screens/home/nav.ts`; `isCurrent` reads no switch of the hub).
   While it is on, the sub-page of a situation leads back to Home, and the one of every person leads back to "Tasks" (open decision D-1189-4 of ADR-1189).
@@ -5192,6 +5235,275 @@ The long-task monitor
   (`visualViewport`).
 - Terminal on phones: horizontal scroll at fixed geometry, pinch-zoom allowed on the terminal container only,
   "Follow" toggle reachable with the thumb.
+
+### 12.1a The navigation of work management (WM-18; [ADR-906](../adr/906-work-management.md) §§2, 10)
+
+Everything of this section exists only while the hub has the feature `work_management` on; off, and on a hub from
+before it, its routes are the not-found page, its navigation entry, sidebar section and header actions do not render,
+and nothing of it is read.
+Three changes hold with the switch off as well.
+Two are of the one capture form (the form of the task overview and of a workgroup's task list): its guard against a
+second submit, and its handling of a lost answer (the error line and the question before a changed input, below).
+The third is of the shared read state of §9.3 (`ReadState`), which the topics use: once a "Reload" pressed in it read
+successfully, the focus moves to the heading of the page, never to the body - also on the cost monitoring, AI value,
+open pull request and monitoring pages that already use it.
+No other change holds with the switch off: the capture form of the overview and of a workgroup's list, left during its
+submit, goes on as before at every await, also before its POST; only the form in the dialog of "Create" (below) stops
+there.
+
+- **Topics.**
+  The word is "Topic" / "Thema" (open decision D-906-1 of ADR-906, whose statements about a project level change only
+  if the owner decides for a project).
+  `/o/:org/topics` is a page of the category "Tasks" (navigation entry `topics`, current on every page below it): the
+  first ten topics of the organization by name (code-point order, as the agent tool), each its name with its key prefix
+  as a link to its shell, and with more than ten "Show all {n}" (C3, the calm overview's link) to `/o/:org/topics/all`,
+  the full list in the sub-page shell (list id `topics`) with a search over key prefix and name and an order by name
+  (the default, which leaves the address as it is) or by key prefix, a topic without one last (C4).
+  A topic is the newest verified `topic.profile` of the organization's scope, its prefix the newest `topic.key`; both
+  are opened by the reader's client; the list, its full list and the shell of a topic read both again at every visit,
+  side by side, and are held to the page budget (§12.2a), while the sidebar reads them once per sign-in like the
+  topics of the capture form; "Show all {n}" and the full list count and search what the reader opened (D-906-11,
+  cases 2 and 5, recommendation (a)).
+  A reader whose verified log gives no right on the organization's scope (a support person of a released workgroup)
+  has no topic and reads none (invariant 16): the list and its full list show the empty state, the shell says that the
+  organization has no such topic - never "loading" -, and the navigation entry and the sidebar section are hidden for
+  that reader; a log not verified yet is still loading.
+  A failed read is said by the shared read state of §9 (`ReadState`): its reason and "Reload", which reads the topics
+  anew - the failure goes at once, the page loads, and once a read is back the focus of "Reload" moves to the heading
+  of the page that replaced it.
+  A read of a visit that fails while topics of an earlier read are shown is said above them the same way
+  (`StaleFailure`); they stay and are never presented as the current state, and the page is not marked read until a
+  read is back.
+  A new topic is created in the capture form ("New topic"), as before.
+- **The shell of a topic.**
+  `/o/:org/topics/:topic` with the views of the topic as its child routes.
+  The views are one registry (`web/src/ui/work/topicViews.tsx`): a package adds
+  `web/src/ui/screens/<area>/topic-views.ts` exporting `topicViews: TopicView[]` - `id`, `order`, `path` (one segment
+  of lower-case letters, digits and dashes; `''` is the summary, the index; `all` is reserved), `labelKey` (a key of the
+  lazy area `worknav`), `Screen` (a `lazyScreen`) and optionally `feature` (a switch of its own beside work management).
+  A view's screen reads the topic through `useTopicView()` of `web/src/ui/screens/topics/context.ts` (`org`, `topic`,
+  `name`, `prefix`) and renders its own page.
+  A path taken twice or out of form stops the app at its start.
+  This package registers the summary: the topic's name, its key prefix (or that its tasks are named by their number),
+  and the link to the task overview with the topic's filter (`/o/:org/tasks?topic=`), the one place of its tasks.
+  A topic the organization does not hold is said in words with the way to the list; a failed pull by the shared read
+  state with its reason and "Reload": the failure goes at once and the shell loads while the topics are pulled again,
+  and the focus of "Reload" moves to the heading of the page that replaced it, after that page rendered (to its content
+  while the heading is not there yet).
+  Going from one topic to another is a visit of its own and reads the topics again.
+- **Sidebar and page bar.**
+  From `lg` the sidebar shows, below the workgroups, the section "Topics": the first eight topics by name with their
+  prefix, the open topic also beyond them (`aria-current="true"`) with its views as a further level (the view of the
+  address `aria-current="page"`), and "All topics".
+  Below `lg` the views of the open topic are the page bar of the topic, in the look of the sub-navigation of a
+  category, above the view.
+  The section is loaded on first use, so the first load of the app carries none of it.
+- **The header search** (`web/src/ui/work/HeaderWork.tsx`, `web/src/core/work/search.ts`).
+  A combobox in the header (from `sm`; below it an icon button that opens the same field in the dialog): a key is
+  resolved through the hub (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`, then `GET /v1/tasks/{task}`), a number
+  (`12`, `#12`) through the hub's query `number = 12` in two requests at most, whatever the number of the reader's
+  workgroups: the organization's count grouped by workgroup (`GET /v1/orgs/{org}/tasks/counts?query=…&group=workgroup`)
+  names the one workgroup that holds it, and that workgroup's task list with the same query names the task (a row the
+  store holds already needs no request); the task found is the one option and opens with Enter or a click.
+  A key or a number of no task and one of a task the reader cannot read are said with the same words (invariant 2).
+  A title - and a key or a number that found nothing - offers the title search of the task overview
+  (`/o/:org/tasks#q=<text>`, §5.1a), the one place that searches titles: the header search jumps, the overview's search
+  filters its list, and both stay.
+  For a reader without the organization key a key is text.
+  The count of a number is a route of the organization's members: a reader without the organization's scope asks it
+  nothing, finds a number only among the rows already read and is told calmly that the lookup is open to members, with
+  the title search.
+  The arrow keys move between the options, Enter opens the chosen one, Escape closes the listbox, the field keeps the
+  focus, and a polite live region says the state of a search once the typing rests.
+  **A query** of the query language (WM-11b, ADR-906 §6) is the fifth kind of text: one the parser takes, or one it
+  refuses that holds an operator of the language or one of its keywords written in capitals as a word of its own; any
+  other text the parser refuses is a title.
+  The header search resolves a query with the organization's sealed names, the same reads as the query field of the task
+  overview (§5.1a, "The query field"), each shared with it, and runs no query itself: a marked query the resolver takes
+  is the one option, "Find the tasks of this query on the task overview", which leads it to that query field with the
+  text in the fragment (`/o/:org/tasks#query=<text>`), the one place that applies a query; no request names the text.
+  A text the parser takes without such a mark (`urgency is empty`, `order by urgency`) may as well be a title: the title
+  search of the text is its first option at once, so Enter searches the titles as before, and the query is the second
+  option once the resolver takes it ("2 results"); a text the resolver refuses is simply a title and is never said as a
+  refused query, and names that could not be read leave the title search alone.
+  A refused marked query is said in the status with the character or the field it concerns ("This is no query: …"), the
+  field is marked invalid, the polite live region says it, and the one option is the title search of the same text: a
+  refused query is never led to the query field.
+  While the names are read or the keys a query writes are resolved, the status of a marked query says the search is
+  running and no query is offered; the title search of an unmarked text is offered at once and the status counts it, so
+  the status never says "Searching" beside an option; names that could not be read - a failed read,
+  or a log of the organization the browser refused - end the wait: they are said for a marked query, with the title
+  search; a log not verified yet once the names are read ends it as well ("The names of the organization are still
+  being checked, so the query cannot be checked yet."), and the query is offered once the log is verified.
+  The names are read only while the text is a query the parser takes, also an unmarked one; the field at rest, a title,
+  a key and a number read none of the organization's profiles.
+- **"Create"** (`web/src/ui/work/CreateDialog.tsx`, `web/src/core/work/capture.ts`).
+  The prominent button of the header opens the one capture form (§5.1a, `CaptureForm.tsx`) in the dialog, preset from
+  the page it was opened on: the workgroup of a workgroup's pages, the topic of a topic's pages or of the overview's
+  topic filter, the workgroup and topic of a task's pages; the parent is never preset.
+  The form offers the workgroups the person may write, the preset one first, and gains two fields: the type (the types
+  the chosen topic offers, `GET /v1/orgs/{org}/topics/{topic}/types`; the five built-in types for a reader without the
+  organization key; a Task by default) and the parent (a task of the chosen workgroup one level above the type, chosen
+  in the parent picker of the task page; none for an epic; required for a sub-task, whose topic then is its parent's and
+  cannot change).
+  Once the chosen topic's list is read, a chosen type it does not offer is dropped - for the Task where it offers one,
+  else its first type - with a parent that no longer fits, and the form says so; the form captures only a type of the
+  read list, never while it is read or after a failed read (which offers "Try again").
+  The task is captured with `POST /v1/tasks` as before; type and parent follow in one `PUT /v1/tasks/{task}/fields`
+  (nothing more for a Task without a parent).
+  A refusal is said in words - `409 conflict` as a parent that does not fit the type - and "Save" writes them again
+  without a second capture.
+  The dialog ignores Escape while the capture is on its way, a request whose answer was lost is kept or a captured task
+  waits for "Save"; after a refusal nothing was captured, and Escape closes it.
+  After a lost answer the task may be captured already: "Cancel" first says so ("Try again" sends the same request,
+  "Close anyway" closes), and the button "Create" keeps the request while the dialog is closed, one per organization
+  (never offered in another, kept across a visit there); opened again, the dialog says that the last capture may have
+  gone through and the form finishes it with the same task ID and the handling it was sealed with, or "Start a new
+  task" lets it go.
+  The form hands each request to the button "Create" the moment it goes, so a dialog closed while it is on its way -
+  by another organization, also through Back or Forward - loses nothing; the request's own steps decide what is kept,
+  whether the dialog is still open or not: gone before the POST (during the uniqueness check or the sealing) -
+  nothing is sent and nothing changes; a retry of a lost request is handed over like a first send; the capture
+  landed - the request let go at once, and while type and parent
+  or custom values are still written only that is held, nothing once they are; refused - let go; in doubt - kept as
+  above; a new task chosen - replaced by the new request.
+  A write of type and parent or of the custom values that is refused or lost after the dialog went keeps the captured
+  task instead: opened again, the dialog shows the form with the task captured, the words of the failed write and
+  "Save", as the form shows them while it stays open - never that the task may have gone through.
+  Opened again while the request or the writes after its capture are still on their way, the dialog says so calmly
+  ("Your last capture is still being sent", "Your last task is captured, and its type, parent and fields are still
+  being written"), with no form, no retry and no "Start a new task", until their answer is in; then it offers what the
+  answer left, and when nothing is left it says above a blank form how the last capture ended: captured, with the link
+  to the task, or refused, with its reason.
+  The dialog decides from what "Create" keeps now, never from what it kept when it opened: "Start a new task" is offered
+  only for a lost request no submit is working on, and Escape is ignored while a request is on its way, also the retry
+  of the form shown; a later step of a request changes only a draft that is still of that request (its task ID).
+  The question stays while its request is on its way, its buttons only marked busy, so the focus stays in it.
+  After a lost answer the form's error line says that the task may already be captured, and a changed input asks first
+  ("Try again with the old input" / "Capture as a new task") - in the dialog and in the overview's form, also with the
+  switch off.
+  The old input brings back the old title, handling, type and parent; "Capture as a new task" is always a new request;
+  a check of the form before the send is said in its own words; a captured task leaves no request kept and is never
+  offered again, and the dialog closed by going to another organization does not open again on coming back.
+  "Back to the form" (and Escape in the question) leaves it without a send, the focus on the field edited last (else
+  the title), and the request stays in doubt.
+  A refusal (`400`-`499`, `429` and `401 time_skew` too) created nothing and is said as before - signed by the hub or
+  unsigned where the client admits it (`400`, `401`, `413`, `429`: before the hub's signature gate or from a proxy, so
+  before the hub stored anything); `409 id_conflict`, an answer whose signature does not verify, a malformed `2xx`, no
+  answer, a `5xx` and any other failure after the request went out stay in doubt, and a failure before it went out (the
+  device step of a start) created nothing.
+  While the question cannot send (a sub-task without its parent, the topic's types not read) it says why; its sending
+  buttons wait, "Close anyway" and "Back to the form" do not.
+  After the capture the dialog says so, links the task (the focus moves there) and offers "Create another", which gives
+  the focus to the first field of the new form.
+  The focus never falls to the page's body in the dialog: while a submit runs it waits on the dialog's line "Your
+  capture is being sent." (read by screen readers, not shown), and every new form - also after "Start a new task" or an
+  answer a waiting dialog followed - takes it at its title, or at its first enabled control for a captured task.
+  The capture form of the task overview and of a workgroup's task list gains the same two fields while the switch is
+  on.
+
+### 12.1b The timeline and the dates of a task (WM-22; [ADR-906](../adr/906-work-management.md) §§5, 10)
+
+Everything of this section exists only while the hub has the feature `work_management` on; off, and on a hub from
+before it, its routes are the not-found page, the view is not in the topic's navigation, the task page has no section
+of the dates, the capture form has no date fields, and nothing of it is read.
+
+- **The timeline.**
+  `/o/:org/topics/:topic/timeline` is the view `timeline` of a topic's shell (§12.1a, after its summary).
+  It reads `GET /v1/orgs/{org}/topics/{topic}/timeline` at every visit with the reader's zone in `tz` (read again for
+  the UTC day once the hub refused the zone): the hub's three figures of the topic (the open epics, the tasks due in the
+  period, the late dependencies), the zoom - "Weeks" (28 days), "Months" (91 days, the default) or "Quarters" (364
+  days), `?zoom=` - and the period (`?from=`), paged by whole periods with "Earlier", "Today" and "Later"; nothing
+  scrolls sideways.
+  "Today" is the hub's: a read without a period gets the 91 days from the reader's day, and the page takes the start of
+  that window as today (the mark on the axis); the client computes no day of its own.
+  The rows are the hub's first ten epics by rank, each with its key and title as the link to the task, its dates in
+  words ("No dates yet", or "…, from its children" for a span the hub derives) and its bar; a bar outside the period says
+  on which side it lies; the hub's overdue state marks the bar and is said in words.
+  An epic with children offers "Show the children ({n})" (closed by default, C6): the first ten of the period with "Show
+  all {n} children".
+  With more than ten epics "Show all {n}" leads to `/o/:org/topics/:topic/timeline/all`.
+  Each `blocks` link between two bars shown is an arrow from the end of the blocking bar to the start of the blocked
+  one, a late one in the colour of a danger, and each row names its dependencies in words as its link's description;
+  on a phone, where the bars stand below the names, the words are shown instead of the arrows.
+  A failed read is said by the shared read state (§9.3), a failed read again above the rows that stay.
+- **Editing on the timeline** (a writer of the task's workgroup, a bar of the task's own dates).
+  The handle at the start of a bar moves the bar (both dates by the same days, in one `PUT /v1/tasks/{task}/fields`),
+  the handle at its end moves the due date: the shared drag and drop of §12.3a with the days of the period as its places,
+  by pointer, touch and keyboard (Space lifts, the arrows go day by day, Space or Enter drops, Escape puts it back).
+  The bar shows its drop place with the pending mark until the hub answered; then every page shown is read again, or
+  the bar stands at its old place with the refusal in words - a start after the due date in its own sentence.
+  The focus stays on the handle.
+  A span from the children is drawn dashed and has no handle.
+- **The full list** `/o/:org/topics/:topic/timeline/all` (list id `topic.timeline`, the sub-page shell): every epic in
+  the hub's order, or with `?parent=<epic>` every child of that epic, read in pages of 100 ("Load more"), each with its
+  dates in words and the overdue state; a search over key and title and an order by rank or, once every page is read,
+  by start (a row without dates last).
+- **The dates on the task page.**
+  The section "Dates" of the detail column (§5.2e): the start and the due date in words, or "none", and the hub's
+  overdue state; for a writer "Change dates" opens two date fields (1900 to 2999) with "Save" and "Cancel" (Escape as
+  well).
+  The form says a field that holds no day and a start after the due date before it sends; "Save" sends only what
+  changed, an emptied field clears its date; the write waits with the pending mark, a refusal is said in words with
+  "Dismiss", and the focus is on "Change dates" after every outcome.
+- **The dates in "Create".**
+  The capture form (§12.1a) takes the start and the due date; they follow the capture in the same write as type and
+  parent, the form sends nothing while the start is after the due date, a change of the type keeps them, and a failed
+  write after the capture names them with type and parent.
+
+### 12.1c The issue types and the resolutions of an organization (WM-19a; [ADR-906](../adr/906-work-management.md) §§1, 2, 10)
+
+Two pages of the category "Organization", after "Task handling", routes of the feature `work_management`: the issue
+types `/o/:org/settings/issue-types` with the full list of the own types `/o/:org/settings/issue-types/all`, and the
+resolutions `/o/:org/settings/resolutions` with their full list `/o/:org/settings/resolutions/all`.
+The parts are `web/src/ui/screens/work-config/` and their reads and writes `web/src/core/work/config.ts`.
+
+- **What they show.**
+  The issue types: the five built-in types with their icons and levels, and the first ten live own types by name, each
+  with its icon in its colour, its level and its colour in words.
+  The resolutions: the sentence of the built-in resolution "Done" and the first ten live resolutions in the hub's order
+  (position, then ID) with their places.
+  Each landing page links "Show all {n}" with more than ten live ones and "Show the archived … ({n})" when the
+  organization has archived ones; the full list shows every row, the archived ones marked "Archived", with a search over
+  the names (calm pages C3, C4).
+  A row whose name could not be stored is "Type without a name" / "Resolution without a name", one whose newest name this
+  browser cannot open "Name not readable here"; never an ID.
+- **What an admin does.**
+  "New type" opens the one dialog (`Sheet`) with the name, the level (set once), the sixteen icon codes as a choice that
+  writes nothing until "Save", and the colour; "Edit" in a row's menu opens the same dialog with the level fixed.
+  "New resolution" and "Rename" open a dialog with the name.
+  A resolution moves up or down by its row's menu: the new order gets the positions 0, 1, … and only a resolution whose
+  position changes is written, one request each; a refused write leaves the order the hub then holds, which the page
+  reads and shows, and says so.
+  "Archive" and "Restore" stand in the row's menu; nothing is deleted.
+  At the live bound (50 own types, 20 resolutions) the page says so instead of offering a new one.
+  A member reads the pages and is told that only an admin changes them.
+- **The writes.**
+  The hub's row first, then the sealed name (`type.profile`, `resolution.profile`) through the reader's client, as the
+  agent tool writes them: a new object takes an ID the client chose once, so a save repeated after a lost answer is the
+  same object; a name that could not be stored leaves the row stored, the dialog says so and "Save" stores the name
+  alone.
+  A rename reads the name's newest event first and is refused while it is locked.
+- **The reads.**
+  The hub's rows (`GET /v1/orgs/{org}/issue-types?archived=true`, `GET /v1/orgs/{org}/resolutions?archived=true`) and
+  every name of the kind (`GET /v1/scopes/{scope}/events`, to the start) at every visit and after every write; a failed
+  read is said by the calm read state with "Reload", a failed re-read above the rows of the earlier read, which stay.
+  The read of the issue types also fills the store's own types, so every type icon of the client follows a change at
+  once.
+- **Focus and announcements.**
+  What an action did is said in a line above the lists, politely, or as an alert when it failed; when the row whose menu
+  was used leaves the list (an archive on the landing page) or moves, and the focus fell to the page's body, that line
+  takes the focus; a focus the person moved elsewhere is never taken.
+  A row's menu of these pages opens above its button where below it it would end under the phone's bottom navigation,
+  the viewport's lower edge or the lower edge of the scroll frame that clips it, and only where above it, 8 px from
+  the button, it stays inside that frame (`opensUp` of `ui/calm/ActionGroup.tsx`), so no entry is covered or clipped.
+  It is an opt-in of the shared menu (`flipUp` of `ActionGroup` and `RowMenu`) that only these rows set; every other
+  menu of the client opens below as before, also while the switch is off.
+- **The switch** (invariants 10 and 11).
+  Off, and on a hub from before it, the four routes are the not-found page, the two navigation entries do not render and
+  nothing of them is read.
+  A reader whose verified log gives no right on the organization's scope sees no entry and, at the address, that the
+  configuration is open to members only; nothing is read.
 
 ### 12.2 Performance budget
 
@@ -5295,6 +5607,16 @@ well, and the link to it on the sign-in page stays in the first load as the area
 224.5 KiB (measured with `npm run build:check` on the final head of this change, merged with develop 9698eee3).
 Staging 4c98927e, which does not hold #1062, measured 231.5 KiB with `npm run build:check`.
 The staging fixes of #1105, merged with develop b48d8628, which holds #1062, measured 219.8 KiB with `npm run build:check`, so no further area moved.
+Later packages took it to 222.4 KiB (227786 bytes gzip on develop eebde9ba), within the guard, but the time to interactive failed on staging 15b1ccc3 at 3055 ms on the desktop profile (release suites run 51161075853).
+The guard stays at 225 KiB, and the 3 s budget stays as it is.
+Since #2120 the parts of the shell that only a signed-in page shows load with the first signed-in screen, in the chunk of the screens that such a page loads anyway, so they cost it no extra request.
+These parts are the sidebar, the bottom bar, the sub-navigation of the category, the banner of an orchestrator on another computer, the header items with the notification bell and the account menu (`ui/shell/HeaderSignedIn.tsx`).
+The live region of the connection and the notice row of the header stay in the first load.
+The areas `notifications`, `home` and `confirmations`, which only these parts and lazily loaded screens use, are lazily added as well (`core/i18n/lazy/`).
+A part that shows a text of a lazily added area imports its module for its effect, also a new part of these three areas.
+This brings the first load to 188.3 KiB (192859 bytes gzip, measured with `npm run build:check` on 1ae28a6e).
+The first screen measured 2620 to 2661 ms against 2868 to 2875 ms for develop eebde9ba on one core, with CPU ×4 and "Fast 3G" on the desktop profile.
+`web/tests/build/first-load.test.ts` walks the static imports of the entry and fails when one of these parts or areas returns to the first load.
 
 ### 12.2a Page budget: 100 ms
 
@@ -5328,6 +5650,7 @@ A page enters `HELD` with the pull request that brings it under the bound, with 
 A held page reads what it shows at the visit: a visit that reads nothing from the hub, and a request whose answer names no hub time, fail the check, so the hub's bound is never passed blindly.
 `/community` is held: a visit of its running client reads `GET /v1/community` and the newest page of messages again, side by side, and the check waits for `data-read` of the screen, set once that read is back (`14-community.md` §6).
 The full list of a task's children (`route:/o/:org/t/:task/children`) is held with work management on (WM-08): each visit reads the children by rank again, and the check waits for a child of the list.
+The list of topics, its full list and the shell of a topic (`route:/o/:org/topics`, `route:/o/:org/topics/all`, `route:/o/:org/topics/:topic`) are held with work management on (WM-18): each visit reads the topics and their key prefixes again, side by side, and the check waits for the page's mark `data-read` and a topic (§12.1a).
 The tab "Details" of the task page (`tab:details`) is measured with the same visit and not held yet: it reads the children beside the base's reads of the page (its links, the GitHub accounts, the scope's events), which side by side take 48 to 58 ms at the hub.
 
 **Measuring production.**

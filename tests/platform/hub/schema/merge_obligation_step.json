@@ -1,0 +1,37 @@
+{
+  "columns": [
+    ["obligation_id", "uuid"],
+    ["seq", "integer"],
+    ["at", "timestamp with time zone"],
+    ["kind", "text"],
+    ["source", "text"],
+    ["review1", "text"],
+    ["review2", "text"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["number", "integer"]
+  ],
+  "primary_key": ["obligation_id", "seq"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "obligation_id": {"uuid": "new"},
+    "seq": 1,
+    "at": {"time": "now"},
+    "kind": "facts",
+    "source": "device",
+    "review1": "ok",
+    "review2": "missing",
+    "epoch": null,
+    "tag": null,
+    "number": null
+  },
+  "notes": {
+    "primary_key": [
+      "ADR-1153, migration 20261214132141_merge_obligation"
+    ],
+    "append_only_sample": [
+      "what a merge left open and every change of it (ADR-1153, migration 20261214132141_merge_obligation)"
+    ]
+  }
+}

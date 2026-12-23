@@ -245,6 +245,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/subscriptions, the page "Refusals and limits" of one own subscription (`/subscriptions/limits/:subscription`, from its third level on the full list): every limit the hub made of it, newest first, with kind, time, status, model, record version, reason, until, what ended it and when, session, task and device (`GET /v1/subscriptions/{id}/limits`, SUB-LIMITS)
   - Command: `subscriptions limits --id --cursor`
   - State: done
+- Action: subscriptions-org
+  - Screen: screens/subscriptions, the section per organization "Waiting for your login or check as an admin of the organization" on the landing page and on `/subscriptions/all?waiting=1`: for every active admin the waiting subscriptions of `owner_requests`, opened with the organization's key, with "Log in now" (its check for humans in the picture) and the own mailbox (ADR-1892 §6a)
+  - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions check --request`, `subscriptions mailbox --id`, `vnc --login`)
+  - State: done
 - Action: subscriptions-hours
   - Screen: screens/subscriptions, the bar chart "Token use per hour" below the chart "net free" (per hour of the range of that chart everybody's use of the subscriptions the page lists – every use of the own ones and of the workspace's by the sessions of the user's organizations –, one stacked part per line of the course – \"DFX Workspace\",
     \"View only\" – and provider and the user's own use of other subscriptions as a last part, the hub's `lines`; hours of the viewer's clock, also an hour without use; summed by the hub; SUB-HOURS, ADR-896; while the feature `workspace_usage` is on and an organization is active the page draws the whole workspace instead, the next row, ADR-896 §8)
@@ -510,9 +514,22 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/connect (an orchestrator of an account without a passkey confirms a remote pairing of a further one itself, KOR-62, ADR-432)
   - Command: `agents confirm --link --code`
   - State: done
+- Action: step-confirmations-list
+  - Screen: settings/confirmations (the person's open confirmations of steps of the person, ADR-1750 gap G1, feature `step_confirmation`)
+  - Command: `confirmations list`
+  - State: done
+- Action: step-confirmations-confirm
+  - Screen: settings/confirmations
+  - Command: (a fresh passkey assertion of the person: no agent confirms a step of the person, `agents.scope.EXCEPTIONS`)
+  - State: n/a
+- Action: step-confirmations-decline
+  - Screen: settings/confirmations
+  - Command: `confirmations decline --id`
+  - State: done
 - Action: agents-revoke
   - Screen: settings/agents
   - Command: `agents revoke --id --all` (ADR-082 section 4: the hub refuses the key, the agent is removed from every log with its R and the user's credential key rotated; revoking itself leaves every log first)
+    While the person's step confirmation decides (ADR-1750 gap G1), revoking all agents and revoking itself send the confirmed request first, write nothing before the decision and leave the clean-up to the user's other clients.
   - State: done
 - Action: agents-activity
   - Screen: settings/activity (the card "Security activity" at the end of the page "Account")
@@ -613,6 +630,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: members-list
   - Screen: screens/members (explicit and inherited access, ADR-058)
   - Command: `member list`
+  - State: done
+- Action: members-access
+  - Screen: screens/members (accounts and access for admins: passkeys, agent pairings, valid browser sessions; ADR-1811)
+  - Command: `member access --org`
   - State: done
 - Action: members-invite
   - Screen: screens/members
@@ -1151,6 +1172,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/home, screens/tasks (task form field "Arbeitsweisen", empty by default: the modes chosen with the task, ADR-098 §§2-3)
   - Command: `task create --mode --auto-merge`
   - State: done
+- Action: task-modes-coordinator-default
+  - Screen: screens/home, screens/tasks (while the hub has `coordinator_default` on, the field "Arbeitsweisen" starts with `coordinator` ticked, which the person may untick, and the tool's task create names it unless told not to; ADR-1417 addendum "The chosen default")
+  - Command: `task create --no-coordinator`
+  - State: done
 - Action: task-mode-on
   - Screen: screens/task (switch a working mode on for the task; a mode that needs another offers to choose both, ADR-098 §§2-3)
   - Command: `task mode on --task --mode`
@@ -1232,7 +1257,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task link --task --to --kind`, `task unlink --task --link`, `task links --task`
   - State: done
 - Action: workflows
-  - Screen: – (agent only until the configuration pages of work package WM-19: the workflows of an organization with their statuses, transitions and conditions, its resolutions and the workflow a topic uses; behind the feature `work_management`; ADR-906 §1)
+  - Screen: screens/work-config for the resolutions (WM-19a: the organization's resolutions in the hub's order on their page of the category Organization and its full list,
+    added, renamed, moved, archived and restored by an admin through `GET /v1/orgs/{org}/resolutions`, `PUT /v1/orgs/{org}/resolutions/{resolution}`, `POST …/archive`, `POST …/unarchive` and the sealed `resolution.profile`);
+    agent only until the configuration pages of WM-19b for the workflows of an organization with their statuses, transitions and conditions and the workflow a topic uses; behind the feature `work_management`; ADR-906 §1, 06-web.md §12.1c
   - Command: `workflow list --org --archived`, `workflow show --org --workflow`, `workflow save --org --file --workflow`, `workflow archive --org --workflow`, `workflow unarchive --org --workflow`, `resolution list --org --archived`, `resolution save --org --name --resolution --position`, `resolution archive --org --resolution`, `resolution unarchive --org --resolution`,
     `topic work --org --topic --workflow`, `topic workflow --org --topic --workflow --map`
   - State: done
@@ -1247,7 +1274,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task key --key`, `task children --task`, `type list --org --archived`, `task move --task --to --resolution`
   - State: done
 - Action: issue-types
-  - Screen: – (agent only until the configuration pages of work package WM-19: the built-in and own issue types of an organization, the types a topic offers, the key prefix of a topic and the start of its keys with the adoption of an existing number list; behind the feature `work_management`; ADR-906 §2)
+  - Screen: screens/work-config for the issue types of an organization (WM-19a: the built-in and own issue types on their page of the category Organization and its full list,
+    an own type added with its level, icon, colour and name, edited, archived and restored by an admin through `GET /v1/orgs/{org}/issue-types`, `PUT /v1/orgs/{org}/issue-types/{type_id}`, `POST …/archive`, `POST …/unarchive` and the sealed `type.profile`);
+    agent only until the configuration pages of WM-19b for the types a topic offers, the key prefix of a topic and the start of its keys with the adoption of an existing number list; behind the feature `work_management`; ADR-906 §2, 06-web.md §12.1c
   - Command: `type list --org --archived`, `type save --org --type --level --icon --color --name`, `type archive --org --type`, `type unarchive --org --type`, `topic types --org --topic --offer`, `topic key --org --topic --set`, `topic keys-start --org --topic --adopt --apply`
   - State: done
 - Action: task-hierarchy
@@ -1257,6 +1286,13 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
     the key as a value to copy, and a key taken by the link form and the parent picker (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`); behind the feature `work_management`; ADR-906 §2, 06-web.md §5.2e)
   - Command: `task hierarchy --task --type --parent --color`, `task children --task`, `task key --key --org`
   - State: done
+- Action: work-navigation
+  - Screen: screens/topics, shell/header/work, shell/Nav (the navigation of work management, WM-18: the topics of an organization (`/o/:org/topics`, `/o/:org/topics/all`, the sealed `topic.profile` and `topic.key` of `GET /v1/scopes/{scope}/events`) and the shell of a topic with its views (`/o/:org/topics/:topic`);
+    the header search - a key (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`, `GET /v1/tasks/{task}`), a number (`GET /v1/orgs/{org}/tasks/counts` with `query` and `group=workgroup`, then the task list of the one workgroup it names), a title (the task overview's title search),
+    a query (WM-11b: resolved with the sealed names of `GET /v1/scopes/{scope}/events` that the query field reads, then led to the task overview's query field, `#query=`);
+    "Create" - the capture form preset from the page (`POST /v1/tasks`) with type and parent (`GET /v1/orgs/{org}/issue-types`, `GET /v1/orgs/{org}/topics/{topic}/types`, the task list with `query`, `PUT /v1/tasks/{task}/fields`); behind the feature `work_management`; ADR-906 §§2, 10, 06-web.md §12.1a)
+  - Command: `topic list --org`, `task key --key --org`, `task search --org --query`, `task overview --search`, `task capture --wg --topic` followed by `task hierarchy --task --type --parent`
+  - State: done
 - Action: boards
   - Screen: – (agent only until the board page of work package WM-20 and the configuration pages of WM-19: the boards of a topic with their columns, status map, WIP limits, swimlane and quick filters, the computed default board, and the board the hub computes with its columns, counts, WIP marks, cards by rank and lanes; sealed `board.profile`; behind the feature `work_management`; ADR-906 §3)
   - Command: `board list --org --topic --archived`, `board show --org --board`, `board save --org --board --topic --name --columns --mode --swimlane --quick-filters --unit`, `board archive --org --board`, `board unarchive --org --board`, `board view --org --board --lane --column --lanes --sprint`
@@ -1264,6 +1300,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: sprints
   - Screen: – (agent only until the backlog and sprint pages of work package WM-21: the sprints of a Scrum board with their sealed name and goal, created, started, completed into the next sprint or the backlog, archived and restored; sprint health; the backlog the hub computes; a task planned into a sprint with its story points; behind the feature `work_management`; ADR-906 §4, work package WM-07)
   - Command: `sprint list --org --board --state --archived`, `sprint show --org --sprint`, `sprint save --org --sprint --board --name --goal --start --end`, `sprint start --org --sprint --start --end`, `sprint complete --org --sprint --to`, `sprint archive|unarchive --org --sprint`, `board backlog --org --board --sprint --rest`, `task plan --task --sprint --backlog --points`
+  - State: done
+- Action: automation-rules
+  - Screen: – (agent only until the automation pages of work package WM-15: the rules of an organization and of a topic with their sealed name and description, the catalog with the three ready rules, saved, disabled and archived by an admin; the runs of a rule on the tasks the reader reads; behind the feature `work_management`; ADR-906 §8, work package WM-14)
+  - Command: `automation catalog --org`, `automation list --org --topic --archived`, `automation show --org --rule`, `automation save --org --rule --template --topic --trigger --field --where --actor --action --disabled --name --description`, `automation archive --org --rule`, `automation runs --org --rule`
+  - State: done
+- Action: automation-task
+  - Screen: – (agent only until WM-15 shows them on the task page: the runs of the rules on a task, the offers to start an agent on it and their answer; behind the feature `work_management`; ADR-906 §8, work package WM-14)
+  - Command: `task rule-runs --task`, `task offers --task`, `task offer-answer --task --offer --answer`
   - State: done
 - Action: task-rank
   - Screen: screens/task (a child of a task moved up or down among its children by anchor, WM-08: `POST /v1/tasks/rank`, 06-web.md §5.2e; the board and backlog pages of work packages WM-20 and WM-21 move tasks the same way; behind the feature `work_management`; ADR-906 §3)
@@ -1293,7 +1337,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: open-pulls
   - Screen: screens/open-pulls (the landing page of the one entry "Pull Requests" and one repository's open pull requests; a calm page: the chart of the open pull requests over time, the hub's total and the repositories without a count, the first ten repositories of the setting and every one on its sub-page, a dash without a count; live; ADR-1516 sections 4, 5 and 8)
-  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`
+  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`, `api GET /v1/orgs/{org}/pulls/open-all`
   - State: done
 - Action: pull-overview-setting
   - Screen: screens/pull-overview (the organization's list of the repositories of that overview, one `owner/name` per line; an admin saves it, a member reads it; ADR-1516 section 1)
@@ -1304,27 +1348,33 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `repo ignore list --org`, `repo ignore add --org`, `repo ignore remove --org`
   - State: done
 - Action: task-watchers
-  - Screen: – (agent only until the web package WM-17 builds them on the task page: watch a task and stop watching it, the list of its watchers with the hub's total, add another person as a watcher; the creator, each assignee and each mentioned person watch by themselves; work management, behind its switch; ADR-906 §9, work package WM-16a)
+  - Screen: screens/task (the detail column of the tab "Details": "Watch" / "Stop watching", the hub's count and the first five watchers, "Add a watcher" for a writer; the full list `/o/:org/t/:task/watchers`; the creator, each assignee and each mentioned person watch by themselves; work management, behind its switch; ADR-906 §9, work packages WM-16a and WM-17)
   - Command: `task watch --task`, `task unwatch --task`, `task watchers --task --limit --before --add`
   - State: done
+- Action: task-subtasks-follow
+  - Screen: screens/task (the calm line under the heading of a task's children while its sub-tasks follow a move to another topic: how many are still to go, or how many stayed behind and why; inventory V39; on a failed follow "Try again" for a person who may move the task)
+  - Command: `task subtasks-follow --task --wait`, `task subtasks-follow-retry --task --wait`
+  - State: done
 - Action: task-mentions
-  - Screen: – (agent only until the web package WM-17 builds the mention picker: name to the hub whom a text of a task mentions – a prompt sent with the command, or a prompt or whiteboard entry written before –, so that the person watches the task and is notified; work management, behind its switch; ADR-906 §9, work package WM-16a)
+  - Screen: screens/task (the tab "Chat": "Mention a person" in the prompt; the page names them to the hub after it stored the prompt and says who was mentioned and skipped; `@<name>` in a prompt and in Markdown; behind the switch of work management; ADR-906 §9, WM-16a, WM-17; open gap: the web names a prompt's mentions only, not a whiteboard entry's, which `--event` can)
   - Command: `task mention --task --user --text|--event`
   - State: done
 - Action: notification-preferences
-  - Screen: – (agent only until the web package WM-17 builds the preferences page: the user's switch per notification kind of work management, stored with the settings on the hub; work management, behind its switch; ADR-906 §9, work package WM-16a)
+  - Screen: settings/work-notifications (the section "Notifications of tasks" on the page "Preferences": one switch per preference key of the hub's notification kinds, stored with the settings on the hub; work management, behind its switch; ADR-906 §9, work packages WM-16a and WM-17)
   - Command: `notifications settings --set`
   - State: done
 - Action: task-time
-  - Screen: – (agent only until the web package WM-17 builds time tracking on the task page: log work on a task with a sealed note, correct a log by one that replaces it, void a log, list the logs of a task with their notes, set the original and the remaining estimate, read the time of a task and the hub's sums over its children; work management, behind its switch; ADR-906 §9, work package WM-16b)
+  - Screen: screens/task (the tab "Details": estimates, time spent and sums with the children, "Change the estimates", "Log time" with a sealed note, the newest five logs with "Correct" and "Void"; the full list `/o/:org/t/:task/worklogs`; behind the switch of work management; ADR-906 §9, WM-16b, WM-17; open gap: the web logs only for the signed-in person, not for another as `--user` can)
   - Command: `task log-work --task --time --started --user --remaining --leave --replaces --note`, `task worklogs --task --limit --before --void --remaining`, `task estimate --task --original --remaining`
   - State: done
 - Action: task-dates
-  - Screen: – (agent only until the web package WM-22 builds the dates on the task page: set or clear the start and the due date of a task and read whether it is overdue on the reader's day, for the time zone the command names - `--tz`, else the machine's; work management, behind its switch; ADR-906 §5, work package WM-09)
+  - Screen: screens/task, screens/tasks, screens/timeline (the section "Dates" of the task page's detail column and the dates of "Create", WM-22: the start and the due date in words and the hub's overdue state for the reader's day (`GET /v1/tasks/{task}` with `tz`),
+    set or cleared with `PUT /v1/tasks/{task}/fields`, also by moving a bar of the timeline; the web takes the browser's zone, the command `--tz` or the machine's; behind the feature `work_management`; ADR-906 §5, 06-web.md §12.1b)
   - Command: `task dates --task --start --due --tz`
   - State: done
 - Action: topic-timeline
-  - Screen: – (agent only until the web package WM-22 builds the timeline page: the epics of a topic by rank or the children of one epic, each with its span, the progress of its children and whether it is overdue, the late `blocks` links between them and the three figures of the summary, page by page; work management, behind its switch; ADR-906 §5, work package WM-09)
+  - Screen: screens/timeline (the timeline of a topic, WM-22: `/o/:org/topics/:topic/timeline` with its full list `/o/:org/topics/:topic/timeline/all` and `?parent=`, `GET /v1/orgs/{org}/topics/{topic}/timeline` -
+    the epics by rank or the children of one epic, each with its span as a bar, the progress of its children and whether it is overdue, the `blocks` links as arrows and in words, a late one marked, and the three figures of the summary, by week, month or quarter and page by page; behind the feature `work_management`; ADR-906 §5, 06-web.md §12.1b)
   - Command: `timeline show --org --topic --epic --from --to --tz --cursor --limit --all`
   - State: done
 - Action: task-import
@@ -1332,7 +1382,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task import --wg --topic --file --apply --key --repo-owner --create-labels --ignore-column --map`
   - State: done
 - Action: task-query
-  - Screen: screens/tasks (`/o/:org/tasks`, the query field under the filter card since WM-11a: the hub part as the filter `query` of the task list and the counters with `tz`, the rest over the loaded rows; saved filters, sealed `filter.profile`; behind the feature `work_management`; ADR-906 §6; the header search follows with WM-11b)
+  - Screen: screens/tasks (`/o/:org/tasks`, the query field under the filter card since WM-11a: the hub part as the filter `query` of the task list and the counters with `tz`, the rest over the loaded rows; saved filters, sealed `filter.profile`; behind the feature `work_management`; ADR-906 §6; the header search takes a query and leads it here since WM-11b)
   - Command: `task search --org --wg --query --filter --tz --state --group-by`, `task filter save --org --name --query --filter --shared`, `task filter list --org`, `task filter rename --org --filter --name`, `task filter share --org --filter --private`, `task filter delete --org --filter`
   - State: done
 - Action: milestones-overview
@@ -1462,6 +1512,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: subscriptions-summary, subscriptions-history, subscriptions-preview, subscriptions-list
 - Route: `GET /v1/me/subscriptions/usage/hours`
   - Actions: subscriptions-hours
+- Route: `GET /v1/orgs/{org}/subscriptions`
+  - Actions: subscriptions-org
 - Route: `GET /v1/orgs/{org}/usage/hours`
   - Actions: subscriptions-workspace-hours
 - Route: `GET /v1/subscriptions/{id}`
@@ -1495,7 +1547,13 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `PUT /v1/vault/items/{id}/vm/sessions/{session}`
   - Actions: vault-confirm
 - Route: `POST /v1/me/recovery/begin`
-  - Actions: recovery-new
+  - Actions: recovery-new, step-confirmations-confirm
+- Route: `GET /v1/me/step-confirmations`
+  - Actions: step-confirmations-list
+- Route: `POST /v1/me/step-confirmations/{confirmation}/confirm`
+  - Actions: step-confirmations-confirm
+- Route: `POST /v1/me/step-confirmations/{confirmation}/decline`
+  - Actions: step-confirmations-decline
 - Route: `GET /v1/me/approval-passkeys`
   - Actions: release-keys-list
 - Route: `POST /v1/me/approval-passkeys/register/begin`
@@ -1642,6 +1700,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-watchers
 - Route: `POST /v1/tasks/{task}/watchers`
   - Actions: task-watchers
+- Route: `GET /v1/tasks/{task}/follow`
+  - Actions: task-subtasks-follow
+- Route: `POST /v1/tasks/{task}/follow/retry`
+  - Actions: task-subtasks-follow
 - Route: `POST /v1/tasks/{task}/mentions`
   - Actions: task-mentions
 - Route: `GET /v1/tasks/{task}/worklogs`
@@ -1672,6 +1734,24 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: sprints
 - Route: `GET /v1/orgs/{org}/topics/{topic}/timeline`
   - Actions: topic-timeline
+- Route: `GET /v1/orgs/{org}/rule-catalog`
+  - Actions: automation-rules
+- Route: `GET /v1/orgs/{org}/rules`
+  - Actions: automation-rules
+- Route: `GET /v1/orgs/{org}/rules/{rule}`
+  - Actions: automation-rules
+- Route: `PUT /v1/orgs/{org}/rules/{rule}`
+  - Actions: automation-rules
+- Route: `POST /v1/orgs/{org}/rules/{rule}/archive`
+  - Actions: automation-rules
+- Route: `GET /v1/orgs/{org}/rules/{rule}/runs`
+  - Actions: automation-rules
+- Route: `GET /v1/tasks/{task}/rule-runs`
+  - Actions: automation-task
+- Route: `GET /v1/tasks/{task}/offers`
+  - Actions: automation-task
+- Route: `POST /v1/tasks/{task}/offers/{offer}/answer`
+  - Actions: automation-task
 - Route: `PUT /v1/tasks/{task}/pin`
   - Actions: session-starts
 - Route: `DELETE /v1/tasks/{task}/pin`
@@ -1699,6 +1779,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `GET /v1/orgs/{org}/pulls/open-list`
   - Actions: open-pulls
 - Route: `GET /v1/orgs/{org}/pulls/open-history`
+  - Actions: open-pulls
+- Route: `GET /v1/orgs/{org}/pulls/open-all`
   - Actions: open-pulls
 - Route: `GET /v1/orgs/{org}/pull-overview`
   - Actions: pull-overview-setting
@@ -1748,6 +1830,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: members-invite-revoke
 - Route: `GET /v1/orgs/{org}/log`
   - Actions: org-list, members-list
+- Route: `GET /v1/orgs/{org}/access`
+  - Actions: members-access
 - Route: `GET /v1/orgs/{org}/support`
   - Actions: support-release-list
 - Route: `POST /v1/orgs/{org}/log`
@@ -1779,7 +1863,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `POST /v1/recovery/finish`
   - Actions: recover
 - Route: `GET /v1/scopes/{scope}/events`
-  - Actions: task-view, session-follow, session-terminal, operations, wg-settings, tasks-overview, session-workvm, task-workvm-items, task-waiting, task-guest-errors, platform-browser, task-topics, tasks-filters, task-history, topic-fields, task-custom-fields, labels, tasks-label-filter, tasks-table, task-views
+  - Actions: task-view, session-follow, session-terminal, operations, wg-settings, tasks-overview, session-workvm, task-workvm-items, task-waiting, task-guest-errors, platform-browser, task-topics, tasks-filters, task-history, topic-fields, task-custom-fields, labels, tasks-label-filter, tasks-table, task-views, work-navigation
 - Route: `GET /v1/scopes/{scope}/removed-events`
   - Actions: task-removed-events
 - Route: `POST /v1/session/end`
@@ -1797,21 +1881,33 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `GET /v1/stream`
   - Actions: session-follow, platform-browser
 - Route: `POST /v1/tasks`
-  - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling
+  - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling, work-navigation
 - Route: `PUT /v1/tasks/{task}/fields`
-  - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy
+  - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy, work-navigation, task-dates
 - Route: `GET /v1/orgs/{org}/issue-types`
-  - Actions: issue-types, work-parts
+  - Actions: issue-types, work-parts, work-navigation
 - Route: `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`
-  - Actions: work-parts, task-hierarchy
+  - Actions: work-parts, task-hierarchy, work-navigation
 - Route: `GET /v1/tasks/{task}/transitions`
   - Actions: task-status
 - Route: `GET /v1/orgs/{org}/resolutions`
-  - Actions: task-status
+  - Actions: task-status, workflows
+- Route: `PUT /v1/orgs/{org}/resolutions/{resolution}`
+  - Actions: workflows
+- Route: `POST /v1/orgs/{org}/resolutions/{resolution}/archive`
+  - Actions: workflows
+- Route: `POST /v1/orgs/{org}/resolutions/{resolution}/unarchive`
+  - Actions: workflows
+- Route: `PUT /v1/orgs/{org}/issue-types/{type_id}`
+  - Actions: issue-types
+- Route: `POST /v1/orgs/{org}/issue-types/{type_id}/archive`
+  - Actions: issue-types
+- Route: `POST /v1/orgs/{org}/issue-types/{type_id}/unarchive`
+  - Actions: issue-types
 - Route: `GET /v1/orgs/{org}/workflows/{workflow}`
   - Actions: task-status
 - Route: `GET /v1/orgs/{org}/topics/{topic}/types`
-  - Actions: task-hierarchy
+  - Actions: task-hierarchy, work-navigation
 - Route: `POST /v1/tasks/rank`
   - Actions: task-rank
 - Route: `POST /v1/tasks/{task}/links`
@@ -1821,7 +1917,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `DELETE /v1/tasks/{task}/links/{link}`
   - Actions: task-links
 - Route: `GET /v1/tasks/{task}`
-  - Actions: task-view, task-runtime, task-modes-view, task-details, work-parts
+  - Actions: task-view, task-runtime, task-modes-view, task-details, work-parts, work-navigation
 - Route: `GET /v1/tasks/{task}/charges`
   - Actions: task-charges, consumption-per-person, task-details
 - Route: `GET /v1/tasks/{task}/consumption`
@@ -1889,7 +1985,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `POST /v1/workgroups/{wg}/mac-booking/end`
   - Actions: wg-mac-booking
 - Route: `GET /v1/workgroups/{wg}/tasks`
-  - Actions: tasks-list, tasks-overview, tasks-filters, tasks-dashboard, task-order-consumption
+  - Actions: tasks-list, tasks-overview, tasks-filters, tasks-dashboard, task-order-consumption, work-navigation
 - Route: `GET /v1/workgroups/{wg}/pr-links`
   - Actions: pr-view, task-details
 - Route: `POST /v1/workgroups/{wg}/pr-links`
@@ -1989,12 +2085,16 @@ Every request is audited with its agent for its user.
   - Hosted orchestrator: allowed, with the user's rights; among them task-fields (`task edit`: urgency, status, assignee, topic, title, description, labels, fields) and task-mode-on (way `tool`, chosen by the user)
   - Also: the auto-merge of a pull request, merge orders, the interval and bounds of a monitor, `pr show`, `pr list`, `repo ignore`, members, organizations, workgroups, devices, whiteboards, billing and the generic `api`
   - Reason: ADR-1528 §1 and §2
-- Actions: passkey-add, passkey-remove, the approval keys of a release to production, agents-pair (confirm), agents-revoke, recovery-new, credentials-rotate, the confirmation of a held message, session-orchestrator, the laptop bridge
-  - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
-  - Reason: ADR-1528 §3: the person's passkey, the account's security and the person's approvals stay with the person
+- Actions: passkey-remove, the approval keys of a release to production, agents-pair (confirm), agents-revoke, credentials-rotate, the confirmation of a held message, the settings of those confirmations, session-orchestrator
+  - Hosted orchestrator: the agent tool runs the commands and the hub decides; while the feature `step_confirmation` is off the hub refuses the hosted orchestrator (`403 forbidden`)
+  - With the feature `step_confirmation` on: the hosted orchestrator and every local agent of an account with a passkey take each step only with the person's confirmation of that request (`403 confirmation_required`, step-confirmations-confirm in the web, then the same request again)
+  - Reason: ADR-1750 gap G1, decision of 2026-12-19: one requirement for both sides; the person's passkey stays the person's
 - Actions: org-trust (`org catch-up --trust`)
-  - Hosted orchestrator: refused (`not_in_session`; hub `403 forbidden` for a log batch with a `trust` entry from an agent paired to a session); `org catch-up` without `--trust` runs
-  - Reason: ADR-1528 §3, ADR-082 §9.1: the person's confirmation of an organization is the account's security
+  - Hosted orchestrator: the command runs; the hub decides the log batch with a `trust` entry like the steps above (with the switch on the person's confirmation for both sides, off `403 forbidden` for an agent paired to a session)
+  - Reason: ADR-1750 gap G1, ADR-082 §9.1: the person's confirmation of an organization is the account's security
+- Actions: passkey-add, recovery-new, the laptop bridge
+  - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
+  - Reason: a passkey needs the person's authenticator; a new recovery code is shown on the agent's terminal, so the person would never see it (ADR-1750 gap G1, still open); the laptop bridge is the person's own laptop (ADR-1750 §2)
 - Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
   - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
   - Reason: ADR-1528 §3: a check for humans is the person's (ADR-106 §1, E-39), and the provider's mailbox passwords are the owner's
@@ -2127,6 +2227,12 @@ persons.
   - Kind: person
 - Step: next:not_in_session
   - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it stays refused (ADR-1528 §3)
+  - Kind: built
+- Step: next:confirmation_required
+  - Way without a person: `agents revoke --id`, `credentials rotate`, `passkey remove --id` (an account of an agent alone has no passkey, so the hub admits its agent's step without a confirmation, ADR-1750 gap G1); `confirmations list` shows the open confirmations of an account with a passkey, whose person confirms them in the web client
+  - Kind: built
+- Step: next:confirmation_declined
+  - Way without a person: `confirmations list` (the person's decision stands until the confirmation expires; an account of an agent alone is never asked, ADR-1750 gap G1)
   - Kind: built
 - Step: next:remote.NEXT_WAITING
   - Way without a person: `agents confirm` (an account of an agent alone)

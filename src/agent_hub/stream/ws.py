@@ -10,8 +10,10 @@ signed HTTP request. Hints wait in a per-socket buffer of `HINT_BUFFER`; on over
 `reconcile` (the device then pulls its whole state). After `decertified` the socket is closed (1008). Hints are never
 queued for a device that is not connected.
 
-**From the device**: `heartbeat {capacity, sessions, vms}` every 15 s (any other frame, a binary frame or a frame
-over `MAX_FRAME_BYTES` closes the socket with 1008/1003/1009). Each heartbeat refreshes `device_presence` and
+**From the device**: `heartbeat {capacity, sessions, vms}` every 15 s, and the frames `run.*` of a placed run's
+stream (`agent_hub.runplace.stream`, ADR-1776: handed to the other end's socket, which sends them after its waiting
+hints, at most `DATA_BUFFER` waiting per socket); any other frame, a binary frame or a frame over `MAX_FRAME_BYTES`
+closes the socket with 1008/1003/1009. Each heartbeat refreshes `device_presence` and
 `device.capacity`, and one that carries a load measurement adds a row to `device_load` and sets the device's load
 score (ADR-819, `agent_hub.stream.presence.heartbeat`); the session and VM lists are checked but not stored (session
 and VM states reach the hub through
@@ -43,6 +45,13 @@ from agent_hub.scheduler.core import LOAD_FULL_PCT, LOAD_KEYS
 LOG = logging.getLogger("agent_hub.stream")
 HINT_BUFFER = 256
 MAX_FRAME_BYTES = 64 * 1024
+DATA_BUFFER = 136
+"""The most frames of placed runs' streams that wait on one socket (`DeviceSocket.offer_data`): room for every frame
+the hub may hand to the socket's ends - at most `agent_hub.runplace.stream.ENDS_PER_SOCKET` ends, each with at most a
+window of data and a window of credit (`WINDOW`) and its pairing and closing frames, 4 x (2 x 16 + 2) - so a sender that
+keeps to its credit never meets a full queue; only a sender beyond its credit does, and its transfer ends."""
+RUN_FRAME = '{"type":"run.'
+"""The start of every frame of a placed run's stream (the device's side writes its frames compactly, type first)."""
 MAX_SAFE_INTEGER = 2**53 - 1
 POLICY = 1008
 UNSUPPORTED = 1003
@@ -79,6 +88,7 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
         "workvm_disk_base_mib",
         "disk_container_free_mib",
         "disk_container_growth_mib",
+        "disk_container_size_mib",
         "disk_work_free_mib",
         "disk_work_growth_mib",
         "vm_pool_cpus",
@@ -88,7 +98,8 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
 )
 """Counters and settings a runner may add to its capacity (ADR-075 section 2; the dedicated Macs of ADR-325; the
 inputs of the capacity warning, contracts/changes/CAPACITY-STATE.md; the load measurement of ADR-819,
-contracts/changes/E-71.md; the disk figures of a work start, contracts/changes/WORK-DISK.md)."""
+contracts/changes/E-71.md; the disk figures of a work start, contracts/changes/WORK-DISK.md; the container's size of
+the free figure, contracts/changes/FREE-FIGURE.md)."""
 DROPPED_CAPACITY_KEYS = frozenset({"cpu_load_pct", "cpu_load_max_pct"})
 """The two counters of DEVICE-CPU that a runner of the release before ADR-819 still sends (the load average per core
 and the admission's bound). For the one roll-out step of ADR-819 section 9 the hub accepts them, so such a device stays
@@ -181,7 +192,18 @@ class DeviceSocket:
     buffer: int = HINT_BUFFER
     close_code: int | None = None
     _hints: deque[str] = field(default_factory=deque)
+    _data: deque[str] = field(default_factory=deque)
     _wake: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def offer_data(self, text: str) -> bool:
+        """Queue a frame of a placed run's stream (`agent_hub.runplace.stream`; event-loop thread), sent after the
+        waiting hints. False when the socket is closing or `DATA_BUFFER` frames already wait: the stream then ends that
+        transfer, and nothing of it is queued beyond the receiver's credit."""
+        if self.close_code is not None or len(self._data) >= DATA_BUFFER:
+            return False
+        self._data.append(text)
+        self._wake.set()
+        return True
 
     def offer(self, hint_type: str, body: Mapping[str, Any]) -> None:
         """Queue a hint (event-loop thread); an overflow leaves one `reconcile`; `decertified` ends the socket."""
@@ -202,17 +224,22 @@ class DeviceSocket:
         self._wake.set()
 
     async def send_loop(self) -> None:
-        """Send the hints until the socket is closed by the hub."""
+        """Send the hints, and between them the frames of placed runs' streams, until the socket is closed by the hub:
+        every waiting hint goes before the next stream frame."""
         while True:
-            while self._hints:
-                await self.websocket.send_text(self._hints.popleft())
+            while self._hints or self._data:
+                while self._hints:
+                    await self.websocket.send_text(self._hints.popleft())
+                if self._data:
+                    await self.websocket.send_text(self._data.popleft())
             if self.close_code is not None:
                 return
             self._wake.clear()
             await self._wake.wait()
 
-    async def receive_loop(self, window: float, on_heartbeat: Any) -> None:
-        """Read heartbeats until the device leaves, stays silent for `window` seconds or sends an invalid frame."""
+    async def receive_loop(self, window: float, on_heartbeat: Any, on_frame: Any = None) -> None:
+        """Read heartbeats, and the frames of placed runs' streams (`run.*`, handed to `on_frame`), until the device
+        leaves, stays silent for `window` seconds or sends an invalid frame."""
         while self.close_code is None:
             try:
                 message = await asyncio.wait_for(self.websocket.receive(), window)
@@ -228,6 +255,13 @@ class DeviceSocket:
             if len(text.encode("utf-8")) > MAX_FRAME_BYTES:
                 self.close(TOO_LARGE)
                 return
+            if on_frame is not None and text.startswith(RUN_FRAME):
+                try:
+                    await on_frame(json.loads(text))
+                except (ValueError, TypeError):  # `agent_hub.runplace.stream.FrameInvalid` is a ValueError
+                    self.close(POLICY)
+                    return
+                continue
             try:
                 capacity = parse_heartbeat(text)
             except FrameInvalid:

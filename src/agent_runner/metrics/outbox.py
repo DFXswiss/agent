@@ -28,11 +28,11 @@
 Sampling never waits for the hub. `OutboxSink.offer` stores the samples of every round in `runner.metric_pending`
 (migration 0005, one row per round) and moves rows into the outbox only while the device WebSocket is open and the
 outbox backlog is below `BACKLOG_LIMIT`: oldest rows first, at most `MOVE_SAMPLES` samples per round, at most
-`MAX_SAMPLES` per item, rows deleted in the same transaction, then the pusher is woken. Before that, rows older than
-`MAX_AGE_S` (48 h) are deleted and their samples counted (`agent_runner_device_metrics_dropped_total`). The outbox
-itself cannot drop anything (its `origin_seq` is gapless and an item may already be on the way), so the age rule acts
-before it. The buffer survives a daemon restart and is bounded by the age rule; a device that is not enrolled has no
-hub and stores nothing.
+`MAX_SAMPLES` per item and at most `WORKVM_CAP` work VMs per item (`items_of`), rows deleted in the same
+transaction, then the pusher is woken. Before that, rows older than `MAX_AGE_S` (48 h) are deleted and their
+samples counted (`agent_runner_device_metrics_dropped_total`). The outbox itself cannot drop anything (its
+`origin_seq` is gapless and an item may already be on the way), so the age rule acts before it. The buffer survives a
+daemon restart and is bounded by the age rule; a device that is not enrolled has no hub and stores nothing.
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from agent_runner.metrics import guestdisk
 from agent_runner.metrics.cpu import Cpu
 from agent_runner.metrics.memory import Judged
 from agent_runner.metrics.session import SessionEntry
@@ -55,9 +56,30 @@ MAX_SAMPLES = 1000
 BACKLOG_LIMIT = 1000
 MOVE_SAMPLES = 20000
 MOVE_ROWS = 1000
+WORKVM_CAP = 256
+"""The most distinct work VMs one `metrics` item names: the hub takes at most that many work VM IDs in one push
+(`agent_hub.outbox.process.WORKVM_CAP`) and ends a push before an item that would exceed it, but always takes a push's
+first item, so an item of more would make the hub lock and read more than its bound."""
 MIB = 1024 * 1024
 
 Sample = dict[str, Any]
+
+
+def items_of(held: list[Sample]) -> list[list[Sample]]:
+    """`held` in order, cut into items of at most `MAX_SAMPLES` samples that name at most `WORKVM_CAP` work VMs."""
+    found: list[list[Sample]] = []
+    current: list[Sample] = []
+    workvms: set[str] = set()
+    for sample in held:
+        named = {sample["entity_id"]} if sample.get("entity_kind") == "workvm" else set()
+        if current and (len(current) >= MAX_SAMPLES or len(workvms | named) > WORKVM_CAP):
+            found.append(current)
+            current, workvms = [], set()
+        current.append(sample)
+        workvms |= named
+    if current:
+        found.append(current)
+    return found
 
 
 def _sample(kind: str, entity_id: str, ts: str, **values: Any) -> Sample:
@@ -77,6 +99,12 @@ def _sample(kind: str, entity_id: str, ts: str, **values: Any) -> Sample:
         "state": "active",
         "free_vm_slots": None,
         "free_mem_bytes": None,
+        "disk_host_probe": None,
+        "disk_avail_bytes": None,
+        "host_work_total_bytes": None,
+        "host_work_used_bytes": None,
+        "host_work_avail_bytes": None,
+        **guestdisk.NONE_FIELDS,
         **NO_CPU,
     }
     base.update(values)
@@ -155,6 +183,12 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
             uptime_seconds=values.uptime_seconds,
             state="sync_fatal" if device.sync_fatal else "active",
             free_vm_slots=capacity.slots_free,
+            # the device's own volume (`device.values`): read or not, never a silent gap (#1865)
+            disk_host_probe=guestdisk.HOST_FAILED if values.disk_used_bytes is None else guestdisk.HOST_OK,
+            disk_avail_bytes=values.disk_avail_bytes,
+            host_work_total_bytes=None if values.work is None else values.work.total_bytes,
+            host_work_used_bytes=None if values.work is None else values.work.used_bytes,
+            host_work_avail_bytes=None if values.work is None else values.work.avail_bytes,
             free_mem_bytes=max(capacity.budget_mib - capacity.used_mib, 0) * MIB,
             **({} if snapshot.vm_queue is None else {"vm_queue": snapshot.vm_queue}),
         )
@@ -178,6 +212,8 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
                 state="broken" if vm.broken else vm.state,
                 **_cpus(vm.cpus),
                 **_memory(vm.memory),
+                disk_host_probe=vm.disk_host_probe,
+                **vm.guest_disk.fields(),
             )
         )
     for entry in snapshot.workvms:
@@ -199,6 +235,8 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
                 state=entry.state,
                 **_cpus(entry.cpus),
                 **_memory(entry.memory),
+                disk_host_probe=entry.disk_host_probe,
+                **entry.disk.fields(),
                 **({} if entry.purpose is None else {"purpose": entry.purpose}),
             )
         )
@@ -243,8 +281,8 @@ class OutboxSink:
                     break
                 held.extend(batch)
                 moved.append(row_id)
-            for start in range(0, len(held), MAX_SAMPLES):
-                await sync.enqueue(conn, "metrics", {"samples": held[start : start + MAX_SAMPLES]})
+            for chunk in items_of(held):
+                await sync.enqueue(conn, "metrics", {"samples": chunk})
             await conn.execute("DELETE FROM runner.metric_pending WHERE id = ANY(%s)", (moved,))
         sync.pusher.notify()
         return len(held)

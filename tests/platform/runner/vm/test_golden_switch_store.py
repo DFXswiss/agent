@@ -103,8 +103,8 @@ def test_a_stopped_vm_whose_paused_session_never_worked_moves_in_the_next_pass(h
 
     assert switch_pass(harness, hook) == [old.id]
     [new] = harness.live()
-    assert new["golden_version"] == "g2"
-    assert hook.flushed == []  # nothing to save: never started for it
+    assert (new["golden_version"], new["state"]) == ("g2", "stopped")
+    assert hook.flushed == [new["id"]]  # nothing to save: the old VM never started for it; the new one was stopped
     switched = upgrades(harness, old.id)[-1]
     assert (switched["state"], switched["holds"], switched["sessions"]) == ("switching", [], sorted([never, unknown]))
 
@@ -152,7 +152,8 @@ def test_a_vm_with_a_never_savable_session_stays_across_restarts_until_a_member_
     assert [item["id"] for item in harness.live()] == [old.id]
     # the switch by hand moves it; the session keeps its VM ID and continues elsewhere with its next prompt
     assert switch_pass(harness, hook, requested={old.id: harness.now}) == [old.id]
-    assert [item["golden_version"] for item in harness.live()] == ["g2"]
+    [new] = harness.live()
+    assert new["golden_version"] == "g2"
     assert harness.sql("SELECT vm_id FROM runner.session") == [{"vm_id": old.id}]
     assert harness.sql("SELECT * FROM runner.golden_switch_attempt") == []
-    assert hook.flushed == [old.id]
+    assert hook.flushed == [old.id, new["id"]]  # the old VM ran no second time; the new one was stopped

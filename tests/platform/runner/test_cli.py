@@ -15,6 +15,7 @@ import json
 import os
 import plistlib
 import re
+import resource
 import select
 import signal
 import subprocess
@@ -23,13 +24,14 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import psycopg
 import pytest
 
 from agent_cli.pg import cluster_running
-from agent_runner import cli, lifecycle
+from agent_runner import cli, files, lifecycle, registry, rlimits
 from agent_runner.__main__ import main
 from agent_runner.cli import Output, run_cli
 from agent_runner.errors import RunnerError
@@ -39,6 +41,8 @@ from agent_runner.logstamp import Background
 from agent_runner.profiling import install as profiling_install
 from agent_runner.store.cluster import ClusterTools, lock_path
 from agent_runner.store.migrate import load_migrations
+from agent_runner.store.pool import store_size
+from tests.platform.runner.rlimits_kit import Limits, launchd_start
 
 SECRET = "sk-or-v1-" + "0" * 8 + "-not-a-real-value"
 
@@ -198,13 +202,36 @@ def test_config_error_text(
 def test_config_error_json(
     make_host: Callable[..., Any], env_for: Callable[..., dict[str, str]], runner_home: Path
 ) -> None:
-    env = env_for(runner_home, AGENT_RUNNER_VM_CPUS=SECRET)
+    env = env_for(runner_home, AGENT_RUNNER_VM_LOAD_MAX_PERCENT=SECRET)
     captured = make_host(env)
     assert run_cli(["run", "--json"], captured.host) == 1
     document = json.loads(captured.stdout.getvalue())
-    assert document == {"ok": False, "facts": [], "error": {"code": "config_invalid", "name": "VM_CPUS"}}
+    assert document == {"ok": False, "facts": [], "error": {"code": "config_invalid", "name": "VM_LOAD_MAX_PERCENT"}}
     assert captured.stderr.getvalue() == ""
     assert SECRET not in captured.stdout.getvalue()
+
+
+@pytest.mark.parametrize(("argv", "shared"), [(["run"], False), (["run", "--account-shared"], True)])
+def test_run_names_a_shared_account_to_the_daemon(
+    argv: list[str],
+    shared: bool,
+    *,
+    make_host: Callable[..., Any],
+    env_for: Callable[..., dict[str, str]],
+    runner_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-2020 L2: an own device's plist runs `run --account-shared`, whose owner's own session counts in the
+    daemon's process limit (`rlimits.bound_runner`)."""
+    seen: list[bool] = []
+
+    def run_daemon(*_args: Any, shared: bool = False, **_kwargs: Any) -> int:
+        seen.append(shared)
+        return 0
+
+    monkeypatch.setattr(lifecycle, "run_daemon", run_daemon)
+    assert run_cli(argv, make_host(env_for(runner_home)).host) == 0
+    assert seen == [shared]
 
 
 def test_unsupported_os(
@@ -485,6 +512,53 @@ def test_run_until_sigterm(
     assert err.index("runner.files limit=") < err.index("runner.store restarted reason=inherited")
 
 
+@pytest.mark.parametrize(("argv", "shared"), [(["run"], False), (["run", "--account-shared"], True)])
+def test_run_bounds_the_daemon_right_after_its_open_files(
+    argv: list[str],
+    shared: bool,
+    *,
+    make_host: Callable[..., Any],
+    env_for: Callable[..., dict[str, str]],
+    runner_home: Path,
+    area_package: Callable[[dict[str, str]], str],
+    store_tools: tuple[ClusterTools, list[str]],
+    runner_dsn: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-2020 L2 and L3 through the real `run_daemon`: right after `files.start` the daemon lowers its account's
+    processes (for its pool connections, with the owner's session when `--account-shared`), makes the open files
+    `files.start` reached its hard limit and writes no core file, soft and hard alike, and logs `runner.limits`
+    before its store starts. The system calls are a double: this test process keeps its own limits."""
+    tools, _ = store_tools
+    limits = Limits(launchd_start()).install(monkeypatch)
+    monkeypatch.setattr(rlimits, "active", lambda: True)
+    marker = tmp_path / "marker"
+    pkg = area_package({"probe/tasks.py": STOP_TASK})
+    env = run_env(env_for, runner_home, marker, runner_dsn)
+    captured = make_host(env, cluster=tools, package=pkg, install_signals=True)
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        assert run_cli(argv, captured.host) == 0
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    err = captured.stderr.getvalue()
+    started = re.search(r"runner\.files limit=(\d+) need=(\d+) wanted=\d+", err)
+    assert started is not None
+    open_files = int(started.group(1))  # `open_files[0]` of `files.start`
+    connections = store_size(None, len(registry.tasks(pkg)))  # what `run_daemon` gives `files.start`
+    processes = rlimits.runner_process_limit(files.host_mib(), connections, shared=shared)
+    assert limits.limits == {
+        resource.RLIMIT_NPROC: (processes, processes),
+        resource.RLIMIT_NOFILE: (open_files, open_files),
+        resource.RLIMIT_CORE: (0, 0),
+    }
+    line = f"runner.limits processes={processes} files={open_files} core=0"
+    assert line in err
+    assert err.index("runner.files limit=") < err.index(line)
+    assert processes > rlimits.PROCESS_CEILING if shared else processes <= rlimits.PROCESS_CEILING
+
+
 @pytest.mark.parametrize("left_over", ["0", "4"])
 def test_run_with_a_left_over_pool_setting_starts_and_reports_it_once(
     make_host: Callable[..., Any],
@@ -497,8 +571,8 @@ def test_run_with_a_left_over_pool_setting_starts_and_reports_it_once(
     tmp_path: Path,
     left_over: str,
 ) -> None:
-    """ADR-009 addendum: an old AGENT_RUNNER_POOL_SIZE in runner.env is no config_invalid; the daemon starts, names
-    it once in its log and keeps the fixed pool of 1."""
+    """ADR-009 addendum: an old AGENT_RUNNER_POOL_SIZE in runner.env is no config_invalid; the daemon starts and names
+    it once in its log; the pool is the hub's `pool.session` (ADR-820)."""
     tools, _ = store_tools
     marker = tmp_path / "marker"
     pkg = area_package({"probe/tasks.py": STOP_TASK})
@@ -510,10 +584,24 @@ def test_run_with_a_left_over_pool_setting_starts_and_reports_it_once(
     finally:
         signal.signal(signal.SIGTERM, previous)
     assert captured.stdout.getvalue() == (
-        "runner.config_ignored name=POOL_SIZE pool_size=1\n"
+        "runner.config_ignored name=POOL_SIZE reason=decided_by_hub\n"
         f'runner.migrate result="{APPLIED}"\nrunner.run tasks=1 enrolled=no\n'
     )
     assert "config_invalid" not in captured.stderr.getvalue()
+
+
+def test_the_start_names_every_left_over_setting_with_its_reason() -> None:
+    """`lifecycle._announce` (ADR-1085 D3, ADR-820): a left-over `VM_DISK_GIB` is named with the disk per core that
+    holds now (`vm_size.GIB_PER_CPU`, 15), every other retired setting as decided by the hub, and a moved one once each
+    - a unit of the step the daemon's start runs, which the start test above shows for `POOL_SIZE` alone."""
+    lines: list[tuple[str, dict[str, str | int]]] = []
+    config: Any = SimpleNamespace(ignored=("VM_DISK_GIB", "POOL_SIZE"), moved=("SESSION_IDLE_SECONDS",))
+    lifecycle._announce(config, lambda line, fields: lines.append((line, fields)))
+    assert lines == [
+        ("config_ignored", {"name": "VM_DISK_GIB", "disk_gib_per_core": 15}),
+        ("config_ignored", {"name": "POOL_SIZE", "reason": "decided_by_hub"}),
+        ("config_moved", {"name": "SESSION_IDLE_SECONDS", "reason": "decided_by_hub"}),
+    ]
 
 
 def test_run_enrolled_json(

@@ -13,12 +13,12 @@
 //   0-1440 minutes; an empty field sets nothing), or the field that is out of range.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
-import type {
-  AutoMerge,
-  AutoMergeConditions,
-  AutoMergeDetail,
-  AutoMergeSetting,
-  PullLink,
+import {
+  type AutoMerge,
+  type AutoMergeConditions,
+  type AutoMergeSetting,
+  type PullLink,
+  parseReadDetail,
 } from '../store/slices/pulls';
 import type { TasksContext } from '../tasks/pull';
 import { setLinkAutoMerge } from './state';
@@ -58,6 +58,9 @@ export const AUTO_MERGE_REASONS = [
   'approvals',
   'named_checks',
   'quiet_time',
+  'executor_unavailable',
+  'out_of_scope',
+  'constraints_unjudged',
   'refused',
   'outdated',
   'stopped',
@@ -140,52 +143,8 @@ const KEYS = ['setting', 'conditions', 'effective', 'state', 'reason', 'refusals
  */
 const OPTIONAL_KEYS = ['detail', 'class_reason', 'merge_order'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-const PRINTABLE = /^[ -~]{1,200}$/;
-
-/**
- * `auto_merge_read_detail` (ADR-1316 P5): why the hub has no facts of the head - the source and GitHub's code, status
- * and message of a failed read, its time, the points remaining, the time the reader reads again and the period of its
- * reconciliation; null when the hub names none (the key is absent), undefined for anything out of the contract's
- * form (also null, which the hub never sends).
- */
-function parseDetail(value: unknown): AutoMergeDetail | null | undefined {
-  if (value === undefined) return null;
-  if (!isRecord(value)) return undefined;
-  const {
-    source,
-    code,
-    status,
-    message,
-    at,
-    remaining,
-    reset_at: resetAt,
-    reconcile_seconds: seconds,
-    ...rest
-  } = value;
-  const ok =
-    Object.keys(rest).length === 0 &&
-    (source === undefined || source === 'hub' || source === 'device') &&
-    (code === undefined || (typeof code === 'string' && /^[a-z_]{1,32}$/.test(code))) &&
-    (status === undefined ||
-      (Number.isSafeInteger(status) && (status as number) >= 100 && (status as number) <= 599)) &&
-    (message === undefined || (typeof message === 'string' && PRINTABLE.test(message))) &&
-    (at === undefined || (typeof at === 'string' && TIME.test(at))) &&
-    (remaining === undefined || count(remaining, Number.MAX_SAFE_INTEGER)) &&
-    (resetAt === undefined || (typeof resetAt === 'string' && TIME.test(resetAt))) &&
-    (seconds === undefined || seconds === 60 || seconds === 300);
-  if (!ok) return undefined;
-  return {
-    ...(source === undefined ? {} : { source: source as 'hub' | 'device' }),
-    ...(code === undefined ? {} : { code: code as string }),
-    ...(status === undefined ? {} : { status: status as number }),
-    ...(message === undefined ? {} : { message: message as string }),
-    ...(at === undefined ? {} : { at: at as string }),
-    ...(remaining === undefined ? {} : { remaining: remaining as number }),
-    ...(resetAt === undefined ? {} : { resetAt: resetAt as string }),
-    ...(seconds === undefined ? {} : { reconcileSeconds: seconds as number }),
-  };
-}
+/** `auto_merge_read_detail` (ADR-1316 P5), also the cause of the untold reason `reader` (`parseUntold`). */
+const parseDetail = parseReadDetail;
 
 /** The hub's `auto_merge` of a link, null when it is not of the contract's form (module comment). */
 export function parseAutoMerge(value: unknown): AutoMerge | null {

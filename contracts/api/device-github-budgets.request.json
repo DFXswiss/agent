@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-github-budgets.request.json",
   "title": "POST /v1/device/github-budgets request",
-  "description": "A central executor's GitHub budgets (03-api.md section 6.1, ADR-1051): per identity (`account:<id>`, `installation:<id>`, `app:<id>`, or `key:` and a digest of any other rate gate's key) and resource GitHub's last word to the executor - limit, remaining, reset and when it was seen, in Unix seconds as GitHub names them - and what it counted, held and held longest (seconds) per lane since its last report, and the sessions that spent a request of their own in the window. Platform devices only.",
+  "description": "A central executor's GitHub budgets (03-api.md section 6.1, ADR-1051): per identity (`account:<id>`, `installation:<id>`, `app:<id>`, or `key:` and a digest of any other rate gate's key) and resource GitHub's last word to the executor - limit, remaining, reset and when it was seen, in Unix seconds as GitHub names them - and what it counted, held and held longest (seconds) per lane since its last report, and the sessions that spent a read of their own in the window (neither background work nor writes count). Platform devices only.",
   "type": "object",
   "properties": {
     "apps": {
@@ -96,6 +96,70 @@
             "maxItems": 200,
             "items": {
               "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "calls": {
+            "description": "The requests of this budget since the last report by type of work (an operation type, keeper, outcomes, auto_merge, auto_merge_attempt, ci, other), endpoint (a fixed set without names) and outcome (counted asked GitHub; the others were answered without a request of the quota), in the order the executor counted them; only after an answer that named `breakdown: true` (ADR-1914 addendum). At most 400 in all budgets of the report together (the hub refuses a report with more, `400 request_invalid`): the executor sends the first ones in the report's order and carries the rest to its next report; the hub ranks them.",
+            "type": "array",
+            "maxItems": 400,
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_.]{0,63}$"
+                },
+                "endpoint": {
+                  "type": "string",
+                  "pattern": "^(GET|POST|PATCH|PUT|DELETE|HEAD) /[A-Za-z0-9_./{}*-]{0,200}$"
+                },
+                "outcome": {
+                  "type": "string",
+                  "enum": [
+                    "counted",
+                    "not_modified",
+                    "cached",
+                    "fresh",
+                    "coalesced",
+                    "batched"
+                  ]
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000000
+                }
+              },
+              "required": [
+                "kind",
+                "endpoint",
+                "outcome",
+                "count"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "session_calls": {
+            "description": "The counted requests of this budget per session since the last report, in the order the executor counted them (ADR-1914 addendum); the hub maps each session to its task. At most 200 in all budgets of the report together (the hub refuses a report with more): the executor sends the first ones in the report's order and carries the rest to its next report.",
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "object",
+              "properties": {
+                "session": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000000
+                }
+              },
+              "required": [
+                "session",
+                "count"
+              ],
+              "additionalProperties": false
             }
           }
         },

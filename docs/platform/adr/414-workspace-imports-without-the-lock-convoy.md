@@ -116,6 +116,6 @@ the whole tree at about a minute and a half - the checkout is the next to send o
   guest keeps its switch interval (5 ms, or 1 ms since HOT-55) and its walk per file until its image is updated; the runner's switch
   interval applies at once.
 - Not covered: `github.checkout` still sends the whole tree (the workspace may hold anything; it gets decisions 1 and
-  2), and the keeper's import (#389) still writes the whole merged tree - both can use `changes=true` once the
+  2), and the keeper's import (#389) wrote the whole merged tree until the keeper left with ADR-1316 P9a - both can use `changes=true` once the
   runner knows the workspace's state there.
   Why the control process uses 1.6 cores is HOT-51's and HOT-55's question.

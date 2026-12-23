@@ -381,11 +381,10 @@ def test_the_rows_a_move_writes_tell_nothing_of_unseen_tasks(world: World, story
     }
     assert len(set(found.values())) == 1, found
     actions, differences, written = next(iter(found.values()))
-    if story:
-        # the story's row and its sub-task's (`parent_moved`), next to each other; then the hidden spread row
-        assert (actions, differences, written) == (("task.fields", "task.fields"), (1,), 3)
-    else:
-        assert (actions, differences, written) == (("task.fields",), (), 2)
+    # the story's row, then the hidden spread row; a story's sub-task follows its topic after the request (the job
+    # `workitems.follow`, inventory V39), with its own row there: the request writes the same rows with or without one
+    del story
+    assert (actions, differences, written) == (("task.fields",), (), 2)
 
 
 def test_every_admin_reads_every_workgroup(world: World) -> None:

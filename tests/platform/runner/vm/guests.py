@@ -223,7 +223,7 @@ WG_B = "01930002-0000-7000-8000-00000000000b"
 WG_C = "01930002-0000-7000-8000-00000000000c"
 NOW = datetime(2026, 11, 21, 12, 0, 0, tzinfo=UTC)
 # The runner's pool size: the default of `VmSettings`, fixed at 1 (ADR-009 addendum).
-SETTINGS = VmSettings(cpus=4, memory_mib=8192, disk_gib=20, memory_reserve_mib=32768, vm_idle_seconds=1800)
+SETTINGS = VmSettings(cpus=4, memory_mib=8192, disk_gib=20, memory_reserve_mib=32768, vm_idle_seconds=1800, pool_size=1)
 
 
 @dataclass

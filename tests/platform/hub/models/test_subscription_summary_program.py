@@ -39,6 +39,7 @@ from agent_hub.subscriptions.store import FAMILY_KINDS
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_program_limits import FAMILY
+from tests.platform.hub.models.test_program_quota import announce, as_central
 from tests.platform.hub.models.test_subscription_summary import FIXTURES, PRIMARY, _epoch, _fixture, _limit, _record
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.usage.support import window
@@ -55,6 +56,15 @@ def bound(keys: Keys) -> Iterator[None]:
     settings.bind(keys.hub.config)
     yield
     settings.unbind()
+
+
+@pytest.fixture(autouse=True)
+def central(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The device that polls the writer (`meter.low`) is a central executor that takes the measurement: only such a
+    device reports the second program's quota (decision of 2026-12-22, variant B, #2072;
+    `test_program_quota.as_central`). Before that decision these tests reported from the same device as a plain runner
+    device."""
+    as_central(keys, monkeypatch, keys.bill.meter.low)
 
 
 KIND = f"{FAMILY}_subscription"
@@ -97,6 +107,7 @@ def _program_reading(keys: Keys, *windows: Json, unavailable: bool = False) -> s
     else:
         body["windows"] = list(windows)
     meter.desk.online(meter.low)
+    announce(keys, meter.low)  # its runner's features: a test client's own announcement replaces the list
     assert meter.status("quota", body, meter.low) == ("ok", None)
     return str(fetched)
 

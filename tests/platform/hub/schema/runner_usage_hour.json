@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["ts", "timestamp with time zone"],
+    ["owner_id", "uuid"],
+    ["kind", "text"],
+    ["core_seconds", "numeric"]
+  ],
+  "primary_key": ["wg_id", "ts", "owner_id", "kind"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "per workgroup, UTC hour, owner and kind the core-seconds of the 5-minute rollups",
+      "(20261215132200_runner_usage_hour)"
+    ],
+    "primary_key": [
+      "migration 20261215132200_runner_usage_hour"
+    ],
+    "writer": [
+      "derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)"
+    ]
+  }
+}

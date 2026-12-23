@@ -7,6 +7,7 @@ decision 11 of `decisions/KOR-40.md` ("subagents stay one-shot"); amended by
 child's instruction is kept for the audit only; the child's reads and connections follow its task.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the prompt of a child, each further instruction and the child's answer are sealed between the parent's guest and the child's guest; the executor on the runner device starts, resumes and ends the child and no longer hands over or reads the prompt (§4a).
 Until then this decision holds as written.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the idle time of a session (`SESSION_IDLE_SECONDS`) is the hub's `idle.session_s`, sent in the device state's `decisions`.
 
 - [KONZEPT](../KONZEPT.md): [Idee 26](../KONZEPT.md#k-idee-26), [A1](../KONZEPT.md#a-1), [A5](../KONZEPT.md#a-5), [A10](../KONZEPT.md#a-10), [A14](../KONZEPT.md#a-14), [E-02](../KONZEPT.md#e-02), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

@@ -23,7 +23,6 @@ PROBE_TIMEOUT_S = 5.0
 SYSCTL = "/usr/sbin/sysctl"
 TOP = "/usr/bin/top"
 VM_STAT = "/usr/bin/vm_stat"
-DF = "/bin/df"
 NETSTAT = "/usr/sbin/netstat"
 LSOF = "/usr/sbin/lsof"
 PS = "/bin/ps"
@@ -34,13 +33,15 @@ ProbeRun = Callable[[Sequence[str], float], "subprocess.CompletedProcess[str]"]
 
 def run_probe(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
     """Run `argv` (list form) with `timeout` through `agent_runner.spawner` (`posix_spawn`); a missing binary answers
-    127, a timeout 124 (the child is killed)."""
+    127, a timeout 124 (the child is killed), a start the spawner refused (its process bound) 126: nothing ran."""
     try:
         return spawner.run(list(argv), capture_output=True, text=True, check=False, timeout=timeout)
     except FileNotFoundError:
         return subprocess.CompletedProcess(list(argv), 127, "", f"{argv[0]}: not found")
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(list(argv), 124, "", f"{argv[0]}: timed out")
+    except spawner.SpawnRefused as refused:
+        return subprocess.CompletedProcess(list(argv), 126, "", f"{argv[0]}: {refused}")
 
 
 def read_text(path: str) -> str | None:
@@ -57,6 +58,9 @@ class Tools:
     read_text: Callable[[str], str | None] = read_text
     stat: Callable[[str], os.stat_result] = os.stat
     blocking: Callable[..., Awaitable[Any]] = asyncio.to_thread
+    statvfs: Callable[[str], os.statvfs_result] = os.statvfs
+    """The counters of the file system holding a path (#1865: the device's volumes, on macOS and Linux alike)."""
+    is_mount: Callable[[str], bool] = os.path.ismount
 
 
 async def probe[T](

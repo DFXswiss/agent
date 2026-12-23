@@ -4,10 +4,12 @@ Status: Accepted (2026-11-25)
 Amended by the [ADR-072 addendum 2026-12-12](072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace) (rule E-67, the hub stores no copies of code): a checkpoint carries no workspace, so a paused session's files are no longer carried over to the new VM - the session checks its repositories out from git again;
 a checkpoint is complete when git holds the whole workspace (`git`), one with work git does not hold (`git_unsaved`) holds the switch (`workspace_incomplete`).
 The Context (its list of the checkpoint's work, the table "What a checkpoint carries" and the paragraph after it), §§1 and 4 and the Consequences below are marked where they describe the state before.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the idle time of a session (`SESSION_IDLE_SECONDS`) is the hub's `idle.session_s` and the checkpoint limit (`CONTEXT_WORKSPACE_MIB`) the hub's `context.workspace_mib`, sent in the device state's `decisions`.
 
 - [KONZEPT](../KONZEPT.md): [Idee 40](../KONZEPT.md#k-idee-40), [Idee 39](../KONZEPT.md#k-idee-39), [Idee 32](../KONZEPT.md#k-idee-32), [E-02](../KONZEPT.md#e-02), [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no
 - Summary: Workgroup VMs move to the current golden by themselves: once every session on an outdated VM is a paused main session with a complete checkpoint the new VM is made ready and only then the old one deleted; the sessions are restored there at their next prompt; holds are visible with since-time; a member with administration rights can ask for it now (command and button)
+  Since the addendum of 2026-12-22 the new VM is left stopped, and a VM without paused sessions gets none.
 
 Implements [Idee 40](../KONZEPT.md#k-idee-40) (the original session with its full context continues, also on another
 VM), [Idee 39](../KONZEPT.md#k-idee-39) (a VM is kept while sessions use it), [Idee 38](../KONZEPT.md#k-idee-38)
@@ -139,6 +141,7 @@ Under the workgroup's lock, so no session start chooses the VM meanwhile:
    judged again - a hold now leaves the VM stopped and as it is;
 2. the new VM: a pool VM of the newest golden, else a clone, assigned to the workgroup, its guest healthy
    (`running`).
+   Since the addendum of 2026-12-22 the new VM is stopped again before step 3, and a VM without paused sessions gets none.
    Another workgroup's VM is never stopped for it (`capacity`);
 3. only then the old VM is deleted (`limactl delete`, row `deleted`, `vm_state` with `replaced_by`), and
    `runner.golden_switch {old_vm_id, new_vm_id, golden_version, at}` is recorded.
@@ -227,8 +230,10 @@ Command: `agent-platform wg vm-switch --wg W --vm V` (with
 `--preview`: only the status); button "Switch now" on the workgroup screen with the preview as confirmation.
 
 ### 6. What does not change
-No VM with a running session is ever switched; nothing is deleted before the new VM runs; no new protective check
-(E-25).
+No VM with a running session is ever switched, and there is no new protective check (E-25).
+A VM with paused sessions is deleted only once its new VM exists.
+Since the addendum of 2026-12-22 the new VM is stopped again before the old one is deleted, and a VM without paused
+sessions gets none.
 Child sessions keep their VM.
 The hub learns no content (only IDs, reasons and times).
 
@@ -461,6 +466,7 @@ Goldens were removed only by
    deleted at once (`vm.instance_missing`), and the pool task makes a fresh VM of the newest golden for the workgroup
    (`rebuild_pass`: pool or clone, never by stopping another workgroup's VM; recorded as the successor in
    `runner.golden_switch`; `vm.rebuilt`, or `vm.rebuild_waiting` until a golden and a slot are there).
+   Since the addendum of 2026-12-22 a lost VM on which no session waits to continue gets no new VM (`vm.rebuild_unneeded`).
    The sessions
    keep their `vm_id` and continue from their checkpoints on the new VM at their next prompt.
    Before, the health
@@ -472,6 +478,7 @@ Goldens were removed only by
    (`runner.vm_replace_request`, migration 0045; the answer names how many sessions work and how many move); the pool
    task carries it out with the steps of section 2 also for a VM on the newest golden (`GoldenSwitch.replace`): idle
    sessions paused, final checkpoints at the stop, a fresh VM of the newest golden, then the old one deleted.
+   Since the addendum of 2026-12-22 the new VM is left stopped, and a VM without paused sessions gets none.
    The
    request waits while a session works or another hold applies, and ends once the VM is gone.
    No `upgrade` status is
@@ -547,6 +554,7 @@ the VM (HOT-38 point 1), which the children prevented.
    It is ended only as the last step, once the VM is
    stopped and nothing else keeps it, through the new optional retire hook `release` (`subagents/vm_retire.py`,
    `Turns.release`); the switch judges again and then makes the new VM.
+   Since the addendum of 2026-12-22 it makes none when no paused session moves with the VM.
    Nothing is ended while another hold remains
    or a step before can still leave the VM where it is (a refresh without a free slot, a hold found by the final
    checkpoints of the stop).
@@ -684,3 +692,32 @@ the next pass or is held, and which sessions a switch by hand continues without 
 - The web client shows these fields (an unknown `status` reads `held`, so a VM never reads as moving by itself); the
   agent tool prints them with `wg vm-switch`.
   What a person sees does not change.
+
+## Addendum (2026-12-22): a switch never leaves more running VMs than it found
+
+### Finding
+After a runner release with a new golden, the switch visited every outdated workgroup VM and replaced it, also a VM on which no session lived.
+Step 2 of section 2 made the new VM running (`VmManager.replacement`: a pool VM or a clone, booted and assigned), then deleted the old one, which was mostly a stopped VM that held no running memory and no promised disk growth.
+Nothing stopped the new VM again before the idle stop (`VM_IDLE_SECONDS`), because the switch takes the place of a session start.
+On one device the switch ran every 95 seconds until `capacity_exhausted`, and most of its switches had no session to carry over; the disk admission of the devices ran out.
+
+### Decision
+1. **No successor for nobody.**
+   A VM whose final judgement lists no paused session that moves with it (`Verdict.sessions` empty, after the holds, the pause of idle sessions and the end of resting children) is deleted without a new VM (`VmManager.retire_for_switch`, `vm_state` `deleted` without `replaced_by`, `vm.golden_retired {vm_id, golden_version}` with the golden it was on).
+   A running one is stopped first exactly as before (final checkpoints, the last check `_still_free`).
+   A resume placed on the VM that its guest has not taken yet (`VmEnv.held`, at most `room.HOLD_S`) holds the VM as `session_active` (`judge`, `room.held_resumes`): its row still names the VM it left, so the session store alone would let the switch stop or retire the VM under it.
+   The workgroup's next session start makes a VM of the newest golden as for a new workgroup (05-runner.md section 3.3 step 5).
+2. **The successor stays stopped.**
+   A VM with paused sessions still gets its successor, recorded in `runner.golden_switch` as before, but the switch stops it again before it deletes the old VM, unless a session lives on it (`replacement` with `running` False).
+   A paused session only runs again with its next prompt, and its resume restarts the stopped successor (05-runner.md section 3.3 step 4) and restores the session there from its checkpoint (`place` `golden`, `moved: golden`), as before.
+   A recorded successor of an earlier attempt is reused as it is: a running one is stopped when no session lives on it, a stopped one is not started.
+   A running successor on which a resume is held (`room.held_resumes`) is not stopped either.
+3. The same path serves the automatic switch, a request by hand (`vm_switch`) and `agent-runner vm replace`.
+4. **The rebuild of a lost VM** (addendum HOT-38) makes no VM when no session of the lost VM waits to continue (`vm.rebuild_unneeded`); a rebuild for sessions that wait is unchanged.
+5. A session start that replaces a stopped outdated VM (05-runner.md section 3.3 step 4) is unchanged: that session needs the running VM.
+6. No runner version: the hub gives the runner no new order, and the change acts with the next runner release, without a new golden.
+
+### Consequences
+- A switch never leaves more running VMs, or more memory and disk promised to running VMs, than it found.
+- The first resume of a paused session after a switch waits for the boot of the stopped successor, as a resume on a stopped VM always does.
+- Tests (`tests/platform/runner/vm/test_golden_switch_capacity.py`): outdated VMs without sessions (one stopped, one running) leave no running VM and no promised memory or disk behind, and a VM with paused sessions leaves a stopped successor that its session's resume restarts.

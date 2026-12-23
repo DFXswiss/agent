@@ -22,6 +22,13 @@
           "type": "null"
         }
       ]
+    },
+    "names": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*(,[A-Z][A-Z0-9_]*)*$",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "config_moved (ADR-820): the former settings the device still sets, by name, as many as fit (value counts them all); absent for every other alert"
     }
   },
   "required": [

@@ -73,6 +73,9 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 - Every token passes one check, also for a client made before: while a mismatch stands nothing is answered, and a verification older than 600 seconds is renewed before a new token is minted; a mismatch drops every kept token.
 - Each component of the hub takes the view of its own role only (`reader`, `writer`, `coordinator`, `approval`), so a writer never reaches the approval role's operations.
 - Without the settings there is no provider, and every user stays fail-closed with `not_configured`.
+- Amended on 2026-12-22: the App JWT has one more use, the list of the deliveries of the App's own webhook (`GET /app/hook/deliveries`), which needs no permission.
+  The job `deliveryledger.compare` of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) S1a sends it through `DfxAppProvider.hook_page` while the provider is verified.
+  No token is minted for it and no operation of `dfx_app.json` changes; the redelivery, a write at GitHub, comes with S1c.
 
 ### 3. Least privilege per operation and repository
 
@@ -89,9 +92,11 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
   - `merge.read` (writer, protected): metadata and pull requests at read, the merge writer's reads of a pull request and of the merge queue.
   - `merge` and `merge.workflows` (writer, protected): contents and pull requests at write, and workflows at write only for a merge that changes `.github/workflows/`.
   - `status.hub`, `actions.dispatch`, `actions.runs`, `pull.comment` and `pull.lifecycle` (coordinator): exactly the writes of ADR-1661 - the status `agent/hub`, the dispatch of light workflows, cancel and re-run, a comment, and ready or draft.
+    Since the owner's decision of 2026-12-21 (ADR-1316 D-1 as extended, [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6) `pull.comment` also adds a label (`POST issues/{number}/labels`, never a replacement or a removal): the coordinator's comments and its label `ci`, written by `agent_hub.coordinator.writes`.
   - `approval.check` (approval): checks at write with contents, pull requests and statuses at read.
 - `pull.lifecycle` holds contents at write because GitHub refuses `markPullRequestReadyForReview` and `convertPullRequestToDraft` to an installation token without it; its client sends no REST write at all and no mutation but these two.
 - No operation asks for an organization permission, administration, members, secrets, variables, environments or hooks.
+  Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes, as its open decision O-3 for the owner, read permissions for the events an App can get and the organization permission "Webhooks" for the list and the redelivery of an organization webhook; nothing changes here before that decision.
 - Only the role `approval` writes checks, and no other role posts a commit status named `agent/approval`, so no writer forges an approval (`approval_forgery`).
 - Every write path and every GraphQL mutation of a client is fixed per operation (`WRITES`, `MUTATIONS`): no path under `git/refs`, no contents write and no `updateRef`, `createCommitOnBranch` or `mergePullRequest` is among them.
 

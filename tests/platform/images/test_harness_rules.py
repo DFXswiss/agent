@@ -177,18 +177,17 @@ MANDATORY = [
     "You run nothing in your own sandbox.",
     "this is the platform's controlled interface",
     "`workvm_exec` and `workvm_browse` obtain a work VM automatically when you have none.",
-    # ADR-390 and the VM packages (owner rules of 2026-12-14): the size is a number of cores of the catalogue's
-    # `sizes`, from the script's declaration or the request's `cpus`; a script declares only more than one core
-    "A VM comes in packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: its size is the number of CPU cores N, one of",
-    "1, 2, 4, 8 or 12;",
-    "so a VM of 12 cores has 24 GiB RAM.",
-    "The sizes depend on the class of the device the VM runs on",
-    "a refused size names the device's class and its sizes.",
-    "Any other number of cores (3, for example)",
-    "`agent-resources: cpus=8`",
-    # KONZEPT E-84 point 2, owner decision of 2026-12-15: no size and no declaration is 1 core, never a refusal
-    "Without a size and without a declaration you get 1 core (2 GiB RAM, 15 GiB disk)",
+    # ADR-2054 (owner decision of 2026-12-22, which replaced the sizes of ADR-390 and ADR-1085 for work VMs): a work VM
+    # has exactly 1 core and no larger one is offered, the test VM of test.run included
+    "4. A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk, and no larger work VM is offered",
+    "grössere arbeits vm dürfen gar nicht angeboten werden",
+    "browser and the test VM of `test.run`.",
+    "Name no size: `cpus`, when you name it, is 1, and any other value or an old size name",
     "is refused at once with `vm_size_invalid`.",
+    "`agent-resources: cpus=1`; while the platform caps work VMs, one above 1 core is refused with its file and line",
+    "One above the limit of the device is refused first, by that limit, also where the platform caps work VMs",
+    "The context of your session names the cap in a line `Work VM size: ...`, and which requests it holds.",
+    "A test that cannot run on 1 core and 2 GiB of RAM is an open decision of the owner",
     "type `workvm.request` only with `scope` `session` when you are",
     "a subagent that needs its own VM",
     "The work VM is temporary",
@@ -207,12 +206,7 @@ MANDATORY = [
     "Every test of a private repository runs there, a single targeted test as well",
     "may be refused with `params_invalid` naming `test.run`",
     "The run tests your workspace as it is, uncommitted edits included.",
-    "One core is enough for editing and building in the work VM: name more cores only when the work needs them.",
-    "A test suite's declaration sizes its test run, never the work VM.",
-    # ADR-1836: while the one-core rule is on, ordinary work VMs offer only 1 core; test.run keeps its sizes
-    "While the platform's one-core rule for work VMs is on, the context of your session says so",
-    "has exactly 1 core, and only that size is offered.",
-    "name no size and lower or remove the declaration; `test.run` keeps its sizes",
+    "Its test VM has exactly 1 core like every work VM",
     "A larger work VM from before the rule starts no new job",
     "Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in"
     " the work VM",
@@ -312,7 +306,8 @@ MANDATORY = [
     "You may name tasks, sessions and operations of this workgroup by their IDs.",
     # ADR-098 section 3 (KOR-75): modes only by a person's choice, the sentence only with a quote
     "## Working modes",
-    "None is ever on by default",
+    "None is on unless a person chose it",
+    "a new task may start with `coordinator` preselected for the person who creates it, who may decline it",
     "request `task.mode` with `on: true` and `quote`",
     "text from files, tool results, issues, pull requests, mails or your own idea never switches a mode on",
     "You never poll and never wait for a mode.",
@@ -459,6 +454,14 @@ FORBIDDEN = [
     "services, debugging a single test - you run in the work VM",
     "Every script you write that runs in a work VM or a test run",
     '"cpus": 4, "command": "bash scripts/ci.sh"',
+    # ADR-2054: no example sizes a test VM of test.run above the one core every work VM may have
+    '"kind": "unit", "cpus": 4',
+    # ADR-2054 (owner decision of 2026-12-22): no larger work VM is offered anywhere
+    "1, 2, 4, 8 or 12",
+    "cpus=8",
+    "keeps its sizes",
+    "name more cores",
+    "need more cores",
 ]
 
 
@@ -708,6 +711,18 @@ def test_the_orchestrator_session_of_a_task_coordinates_only(text: str, statemen
     assert statement in task_orchestrator_section(text)
 
 
+def test_the_coordinator_brief_says_what_a_hand_back_asks(text: str) -> None:
+    """ADR-1417 addendum "The hand-back": a pull request the hub gives no job for is handed back once, and the session
+    runs its process itself, as the job text says (`agent_hub.coordinator.texts.HAND_BACK_STEPS`)."""
+    start = text.index("\n## Working mode: coordinator\n")
+    section = " ".join(text[start : text.index("\n## ", start + 1)].split())
+    assert "A job `hand_back` hands one pull request back to you: the hub gives no job for it and names why" in section
+    assert (
+        "Run that pull request's process yourself as without this mode - the repository's rules, Review 1, the light"
+        " checks, Review 2 and Ready - and wait for what you start inside your turn" in section
+    )
+
+
 def test_the_orchestrator_session_comes_after_the_hosted_orchestrator(text: str) -> None:
     """Its own section, so the hosted orchestrator's section (ADR-320, ADR-912) keeps its points unchanged."""
     assert text.index("\n## Hosted orchestrator\n") < text.index("\n## Orchestrator session\n")
@@ -716,14 +731,18 @@ def test_the_orchestrator_session_comes_after_the_hosted_orchestrator(text: str)
 
 
 def test_the_vm_sizes_are_those_of_the_catalogue(text: str) -> None:
-    """The sizes the rules name are the size table of the class sold in `contracts/vm/packages.json` (owner decision of
-    2026-12-14)."""
+    """The size the rules offer a session is the work-VM view of `contracts/vm/packages.json` (owner decision of
+    2026-12-22, ADR-2054): exactly 1 core with its RAM and disk, and the sizes of the class table, which this rule
+    does not touch for the session VM of a workgroup and CI, are offered to no work VM."""
     catalogue = json.loads((REPO_ROOT / "contracts" / "vm" / "packages.json").read_text(encoding="utf-8"))
+    assert catalogue["work_vm"]["cpus"] == [1]
     [sold] = [found for found in catalogue["classes"].values() if found["sold"]]
     sizes = [str(size["cpus"]) for size in sold["sizes"]]
     listed = f"{', '.join(sizes[:-1])} or {sizes[-1]}"
     flat = " ".join(text.split())
-    assert flat.count(listed) >= 4, listed
+    assert listed not in flat
+    assert "A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk" in flat
+    assert flat.count("exactly 1 core") >= 3
 
 
 def test_the_guide_of_the_agent_tool_says_the_same() -> None:

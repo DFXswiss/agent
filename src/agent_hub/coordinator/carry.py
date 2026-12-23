@@ -32,8 +32,10 @@ Review 2 of a new head when the hub proves that the task's own diff did not chan
   current head and lacks a judgement of a run that has a candidate and no review comment of the head. Each pass goes
   on after the last task the pass before looked at, so every task is looked at in turn.
 - **Counted** (`covered`): a merge obligation of ADR-1153 counts a carried run as the review of the merged head
-  (`agent_hub.tasks.obligations`): a record the hub wrote while the switch was on keeps counting for the head it names;
-  the machine counts a record only while the switch is on (`machine.Facts.carry_on`).
+  (`agent_hub.tasks.obligations`): a record the hub wrote while the switch was on keeps counting for the head it names,
+  in the driver state's own pull request or in one kept under `others` (ADR-1417 addendum "Every open pull request",
+  also a merged one); the machine counts a record only while the switch is on (`machine.Facts.carry_on`), also in a
+  kept state.
 """
 
 from __future__ import annotations
@@ -86,14 +88,15 @@ TASK_PULL = (
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE ct.task_id = tm.task_id AND r.org_id = t.org_id"
     " AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
-    " AND r.unlisted_at IS NULL AND r.coordinated ORDER BY p.number DESC, p.read_at DESC LIMIT 1) x ON true"
+    " AND r.unlisted_at IS NULL AND r.coordinated" + store.UNHANDED + " ORDER BY p.number DESC, p.read_at DESC"
+    " LIMIT 1) x ON true"
     " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND x.state = 'open'"
     " AND tm.driver_state->>'head' = x.head_sha AND tm.task_id > %s"
 )
 """The tasks with the mode on whose driver state is at the open pull request's current head (the pull request of
 `store.facts`, of a repository the task's own organization lists: never a core pull request of another organization,
-ADR-1778), with the task's organization, after the task `%s`; the caller adds its own conditions and the order by
-the task's ID (`agent_hub.coordinator.scope` too)."""
+ADR-1778, and never one the task handed back, `store.UNHANDED`), with the task's organization, after the task `%s`;
+the caller adds its own conditions and the order by the task's ID (`agent_hub.coordinator.scope` too)."""
 _DUE = (
     TASK_PULL + " AND NOT x.private AND tm.driver_state->>'step' NOT IN ('done', 'closed')"
     " AND jsonb_array_length(coalesce(tm.driver_state->'carry', '[]'::jsonb)) < 2"
@@ -101,10 +104,15 @@ _DUE = (
 )
 """The tasks of `due` (the pull request of `store.facts`), in turn by their IDs after the last one looked at."""
 _CARRIED = (
-    "SELECT tm.driver_state->'carry' FROM hub.core_pull p JOIN hub.core_pull_task ct ON ct.repo_id = p.repo_id"
-    " AND ct.number = p.number JOIN hub.task_mode tm ON tm.task_id = ct.task_id AND tm.mode = %s"
-    " WHERE p.repo_id = %s AND p.number = %s AND tm.driver_state->>'head' = p.head_sha"
-    " AND tm.driver_state->>'number' = p.number::text"
+    "SELECT s.state->'carry' FROM hub.core_pull p JOIN hub.core_pull_task ct ON ct.repo_id = p.repo_id"
+    " AND ct.number = p.number JOIN hub.core_repo r ON r.id = p.repo_id"
+    " JOIN hub.task_mode tm ON tm.task_id = ct.task_id AND tm.mode = %s"
+    # the driver state's own pull request and every one kept under `others` (ADR-1417 addendum "Every open pull
+    # request"), each at its own head
+    " CROSS JOIN LATERAL (SELECT tm.driver_state AS state UNION ALL SELECT o.value FROM"
+    f" jsonb_each(coalesce(tm.driver_state->'{store.OTHERS}', '{{}}'::jsonb)) o) s"
+    " WHERE p.repo_id = %s AND p.number = %s AND s.state->>'head' = p.head_sha"
+    " AND s.state->>'number' = p.number::text AND s.state->>'repo' = r.full_name"
 )
 
 
@@ -289,7 +297,8 @@ def keep(connection: Connection, task_id: UUID, head: str, judged: Sequence[Carr
     if state.head != head or not new:
         return False
     after = replace(state, carry=state.carry + new)
-    modes.keep_hub_driver(connection, TaskRow(*row[1:]), store.MODE, after.json(now), now=now, audited=False)
+    kept = store.with_others(row[0], after.json(now))  # the other open pull requests' states stay
+    modes.keep_hub_driver(connection, TaskRow(*row[1:]), store.MODE, kept, now=now)
     return True
 
 
@@ -325,7 +334,8 @@ async def judge_due(context: Any, app: GitHubApp) -> int:
 
 def carried_runs(connection: Connection, repo_id: UUID, number: int) -> frozenset[int]:
     """The review runs the hub carried over to the current head of a core pull request - for a merged one the merged
-    head - in the driver state of a task with the mode that links it (module docstring, "Counted")."""
+    head - in the driver state of a task with the mode that links it, its own pull request's or one kept under
+    `others` (module docstring, "Counted")."""
     runs: set[int] = set()
     for (carry,) in connection.execute(_CARRIED, (store.MODE, repo_id, number)).fetchall():
         for found in carry or ():

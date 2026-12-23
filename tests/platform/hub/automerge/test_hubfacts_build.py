@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -137,10 +137,14 @@ class Rules:
     config: Any = field(default_factory=lambda: dict(CONFIG))
     policy_loads: bool = True
     gate: bool = True
+    gate_lets: bool = False
+    gated: list[dict[str, Any]] = field(default_factory=list)
+    """The keyword arguments of every `gate_passes` call (empty: an ungated call)."""
     light: bool = True
     migrations: Any = "success"
     wording: bool = True
     bodies: tuple[str | None, str | None] = (None, None)
+    ready_hold: Any = field(default_factory=lambda: {"state": "none", "holder": None, "else": "none"})
 
     def modules(self) -> dict[str, Any]:
         rules = self
@@ -166,14 +170,20 @@ class Rules:
         async def files(read: Any, repo: str, base_ref: str, paths: Any) -> bool:
             return paths is None
 
-        async def gate_passes(*_: Any) -> bool:
+        async def gate_passes(*_: Any, **named: Any) -> bool:
+            rules.gated.append(named)
+            if named:
+                # a gated repository: the gate holds the head unless the stand-in lets it merge (`gate_lets`)
+                return rules.gate_lets
             return rules.gate
 
         async def light_passes(*_: Any) -> bool:
             return rules.light
 
         async def guarded(*_: Any) -> Any:
-            return SimpleNamespace(draft_hold="none", review1="clean", review2="clean", bodies=rules.bodies)
+            return SimpleNamespace(
+                draft_hold="none", review1="clean", review2="clean", bodies=rules.bodies, ready_hold=rules.ready_hold
+            )
 
         async def keeps(*_: Any) -> bool:
             return rules.wording
@@ -229,6 +239,8 @@ EXPECTED = {
     "merge_methods": ["squash", "rebase"],
     "light_missing": False,
     "red_checks": False,
+    "ready_hold": {"state": "none", "holder": None, "else": "none"},
+    "review2_model_read": True,
 }
 
 
@@ -283,6 +295,7 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "wording": False,
         "merge_methods": [],
         "red_checks": True,
+        "review2_model_read": False,  # the policy did not load: no Review 2 model decided (WP-29b)
     } | {"migrations": "failure"}
     assert built.checked == hubfacts.Checked(False, None)
 
@@ -646,6 +659,46 @@ def test_the_triage_of_a_coordinated_head(rules: Rules) -> None:
     assert build(world()).facts == EXPECTED  # without the mode: no triage, no annotation read
 
 
+def test_a_repository_the_hub_gates_runs_agent_ci_s_merge_gate(rules: Rules, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #1938 at ab9f92d: no device merges an auto-merge attempt since WP-29a, so the device's own gate
+    right before its merge call is gone; the build runs agent CI's merge gate with the declared account for a
+    repository of `MERGE_GATE`, and a head it holds has `checks` `failure`, which the merge executor refuses."""
+    assert build(world()).facts == EXPECTED
+    assert rules.gated == [{}]  # an undeclared repository: the gate holds nothing, as before
+    monkeypatch.setattr(hubfacts, "MERGE_GATE", {REPO.lower(): "ci-app[bot]"})
+    rules.gated.clear()
+    held = build(world())
+    assert rules.gated == [{"gated": True, "login": "ci-app[bot]"}]
+    assert held.facts == {**EXPECTED, "checks": "failure"}
+    rules.gate_lets = True
+    assert build(world()).facts == EXPECTED
+
+
 def test_the_rule_modules_are_the_interfaces_names() -> None:
     """`_rules` imports exactly the modules of the interface (`rules.__init__`), each by its name."""
     assert hubfacts.RULE_MODULES == ("gate", "guard", "guard_config", "migrations", "policy", "text")
+
+
+@pytest.mark.parametrize(
+    "hold",
+    [
+        {"state": "none", "holder": None, "else": "none"},
+        {"state": "held", "holder": 4242, "else": "none"},
+        {"state": "unavailable", "holder": None, "else": "unavailable"},
+    ],
+)
+def test_the_kept_fact_of_a_persons_hold_for_ready(rules: Rules, hold: dict[str, Any]) -> None:
+    """WP-29b after ADR-1905: the hub keeps a person's hold as the Ready rule reads it (`rules.guard.guarded`,
+    `draft_hold.ready_hold`, with the account that decided it), whatever the trusted guard file's lifecycle says."""
+    rules.ready_hold = hold
+    lifecycle = cast(dict[str, Any], CONFIG["lifecycle"])
+    rules.config = {**CONFIG, "lifecycle": {**lifecycle, "enabled": True, "auto_ready": True}}
+    assert build(world()).facts[hubfacts.READY_HOLD] == hold
+
+
+def test_the_kept_fact_whether_the_review_2_model_was_decided(rules: Rules) -> None:
+    """Review 2 of #1939: the guard's reader counts a Review 2 of any model while the approval policy does not load
+    (`rules.guard._model`); the build keeps that, so the Ready rule refuses `review_unreadable`."""
+    assert build(world()).facts[hubfacts.REVIEW2_MODEL_READ] is True
+    rules.policy_loads = False
+    assert build(world()).facts[hubfacts.REVIEW2_MODEL_READ] is False

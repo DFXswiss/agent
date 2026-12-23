@@ -352,7 +352,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§4 b1](../KONZEPT.md#k-4-b1)
   - Requirement: Version 1 uses Claude Code as the agent software; amended by ADR-1027 (owner decision 12.12.2026): Codex (`codex-app-server`, family `openai`) and the Antigravity CLI `agy` (`antigravity-cli`, family `google`, model Gemini 4 Neon) are further allowed agent programs.
   - Decision / interpretation: Pinned version per golden, auto-update off, for every program.
-    Each further program needs its own sandbox proof (ADR-021, ADR-008: ATK as gate) and an attested golden whose device announces `agent.codex-app-server` / `agent.antigravity-cli`; a task keeps its combination (program, family, access kind) for its whole life, without fallback (`combination_unavailable`);
+    Each further program needs its own sandbox proof (ADR-021: ATK as gate per pinned version; the two layers of ADR-008) and an attested golden whose device announces `agent.codex-app-server` / `agent.antigravity-cli`; a task keeps its combination (program, family, access kind) for its whole life, without fallback (`combination_unavailable`);
     credentials only through the central model relay (ADR-538 §3, P3), except for `openai`, which takes the first program's dual path since the owner decision of 14.12.2026 (ADR-1027 amendment of that day).
     Behind the feature switch `multi_agent`.
     ADR-1027.
@@ -1435,6 +1435,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): Nothing runs on the user's computer except at most a Claude session that steers agent.dfx.swiss; everything local today (the `agent` tool with ledger, coordinator, A38, AI accounts, `knock` and dashboard, the legacy hub, the tooling that builds, checks,
     merges and releases the platform) becomes a working mode of the platform that is chosen per session or task – by a sentence in the prompt, in the web client or with the agent tool – never forced and never on by default, and is then carried out completely;
     the accesses these need (Apple signing, server access, mailboxes, subscriptions) move along without asking, services on the computer that do not come from this repository stay out.
+    The one exception to "never on by default" is the preselected `coordinator` of the owner's order of 2026-12-21, still the creating person's choice ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The chosen default").
   - Status: offen
   - Where: [ADR-098](../adr/098-working-modes.md) (KOR-72; build packages in its §9)
 - ID: E-33
@@ -1849,14 +1850,24 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-1937](../adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (concept of step 1, packages W1 to W4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen).
     W1 is built (#1964): every event accepted and stored whole and in the clear in `hub.github_delivery_raw`, the readers fed after the commit by the job `webhooks.relay`.
     W2 to W4 and the body limit of section 4.6 are open.
-  - Status: offen
-  - Where: [ADR-1937](../adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (concept of step 1, packages W1 to W4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
 - ID: E-95
   - Ref: [E-95](../KONZEPT.md#e-95)
   - Rule (short): Every subscription, of a person or of an organization, is measured and renewed only by the central executor on the hub host; once one measures, no other device does, and among devices only central executors read an organization's key.
     No interim: no transfer back to a person and no runner device with an organization's key.
   - Status: offen
   - Where: [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md) section 6 and [ADR-538](../adr/538-a-runner-is-only-hardware.md) (amendments of 2026-12-21); activation in [central-executor.md](../runbooks/central-executor.md) section 13; the gap in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-96
+  - Ref: [E-96](../KONZEPT.md#e-96)
+  - Rule (short): On the macOS of a runner device runs at most one very small program, the launcher, which starts, stops and deletes Lima VMs for the hub and reports their states, the capacity and its health; nothing else of the platform runs there.
+    All other agent logic runs on the hub wherever possible and inside a Lima VM where it must be on the device; the worst case of any failure is one blocked VM, never a blockage of macOS.
+  - Status: offen
+  - Where: [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (rule, launcher, hard limits with their tests, decisions, open points); inventory and work packages ML-01 to ML-22 in [runner-host-inventory.md](../runner-host-inventory.md); the gap in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-97
+  - Ref: [E-97](../KONZEPT.md#e-97)
+  - Rule (short): While the switch `work_vm_one_core_all` is on, every work VM has exactly one core, the test VM of `test.run` included; a larger request or declaration is refused, never rounded, and the hub's admission of work starts refuses a larger start of the kind `work` whatever the device asks.
+    This rule does not touch the VM of a CI check, which keeps its cores, or a login VM; a test that cannot run on one core and 2 GiB of RAM is an open decision of the owner.
+  - Status: gebaut
+  - Where: [ADR-2054](../adr/2054-every-work-vm-has-one-core-test-run-included.md): `agent_hub.sessions.work_cap`, `agent_hub.capacity.starts`, `agent_runner.workvm.work_cap`, `agent_runner.workvm.session_request`; switch `work_vm_one_core_all` (`src/agent_hub/features.json`)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 import gc
 import time
 from typing import Any
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -23,6 +24,8 @@ from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
 SAMPLES, CALLS = 1_000, 10
+WORKVMS = 250
+"""The work VMs of one item: at most 256 (WORKVM-CAP), so the item's 1,000 samples are 4 rounds of 250 work VMs."""
 OTHER_TEST_VMS = 200_000
 BOUND_SECONDS = 0.100
 UUID = "(substr(md5({0}), 1, 12) || '7' || substr(md5({0}), 14, 3) || '8' || substr(md5({0}), 18, 15))::uuid"
@@ -72,11 +75,11 @@ def test_a_metrics_push_with_purposes_holds_the_bound(seeded: Outbox, monkeypatc
         samples = [
             sample(
                 "workvm",
-                f"wvm-a{round_:03x}{index:04x}",
-                outbox.now(),
+                f"wvm-a{round_:03x}{index % WORKVMS:04x}",
+                outbox.now(-(index // WORKVMS)),
                 session_id=session,
                 cpus=4,
-                **({"purpose": PURPOSES[index % 3]} if named else {}),
+                **({"purpose": PURPOSES[index % WORKVMS % 3]} if named else {}),
             )
             for index in range(SAMPLES)
         ]
@@ -96,3 +99,75 @@ def test_a_metrics_push_with_purposes_holds_the_bound(seeded: Outbox, monkeypatc
     job_summary(f"`outbox/test_test_vm_timing.py`: {shown}")
     assert figures["insert into hub.test_vm"] < BOUND_SECONDS, figures
     assert outbox.desk.rows("SELECT count(*) FROM hub.test_vm")[0][0] > OTHER_TEST_VMS
+
+
+ATTEMPTS = 200_000
+"""Attempts of placed test runs (`hub.run_placement`, ADR-1776) seeded beside the measured session."""
+SESSION_BEFORE = (
+    "SELECT wg_id, device_id, EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.session_id = s.id)"
+    " FROM hub.session s WHERE s.id = %s"
+)
+"""`handlers_metrics.session_of_workvm`'s statement before ADR-1776 gave it the placed runs."""
+ATTEMPT_SEED = """
+WITH t AS (
+  INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, disk_mib, created_at, expires_at,
+    retry_at, operation_id, closed_at)
+  SELECT %(session)s, lpad(to_hex(v), 16, '0'), %(device)s, 'run', 1, 2048, 15360, now(), now(), now(),
+    {op}, now()
+  FROM generate_series(1, %(count)s) v RETURNING seq, operation_id
+)
+INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target, cpus, memory_mib,
+  disk_mib, state, outcome, created_at, expires_at, accepted_at, started_at, start_nonce, ended_at)
+SELECT gen_random_uuid(), t.seq, t.operation_id, %(session)s, %(task)s, %(device)s, %(device)s, 1, 2048, 15360,
+  'ended', 'passed', now(), now(), now(), now(), repeat('a', 32), now()
+FROM t
+""".format(op=UUID.format("'op-' || v"))
+
+
+@pytest.fixture
+def attempts(outbox: Outbox, migrated_db: HubDatabase) -> str:
+    """`ATTEMPTS` ended attempts of one session, all placed on the other device, quieted; the bulk insert is the test's
+    own SQL, reported with the test (`tests/platform/hub/statement_budget.py`). Answers that session: the probe of a
+    sample this device pushes for it reads all its attempts and finds none on this device, its worst case."""
+    other = outbox.scene.other_device
+    task, crowd = outbox.session(other)
+    with statement_budget.fixture_setup("attempts"):
+        with outbox.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(ATTEMPT_SEED, {"session": crowd, "task": task, "device": other.id, "count": ATTEMPTS})
+        quiet(migrated_db, "hub.work_start", "hub.run_placement")
+    return crowd
+
+
+@pytest.mark.timing
+def test_the_session_of_a_work_vm_sample_holds_the_bound_with_placed_runs(outbox: Outbox, attempts: str) -> None:
+    """ADR-1776: a work VM sample's session may be one whose test run the hub placed on the pushing device
+    (`handlers_metrics.session_of_workvm`). Its common path keeps the statement from before, unchanged; only a sample
+    that statement would refuse reads `hub.run_placement` as well (`PLACED_ON`; for a whole item `PLACED_MANY`, here
+    with the 1000 sessions a metrics item may name at most). All are measured in turn, `CALLS` x 20 times each, for a
+    session with `ATTEMPTS` ended attempts on another device, the slowest of each printed."""
+    measured = attempts
+    # the common path keeps develop's one statement; a sample it would refuse also reads the placed runs (PLACED_ON),
+    # here for a session with 200,000 attempts on another device, the probe's worst case
+    assert handlers_metrics.SESSION_OF_WORKVM == SESSION_BEFORE
+    many = [measured, *(str(uuid4()) for _ in range(999))]
+    slowest = {
+        "before (the common path, unchanged)": 0.0,
+        "the probe of placed runs, after a refusal": 0.0,
+        "the probe of an item's 1000 sessions, after a refusal": 0.0,
+    }
+    names = tuple(slowest)
+    with outbox.hub.pool.connection() as connection:
+        for _ in range(CALLS * 20):
+            for name, query, params in (
+                (names[0], SESSION_BEFORE, (measured,)),
+                (names[1], handlers_metrics.PLACED_ON, (measured, outbox.device.id)),
+                (names[2], handlers_metrics.PLACED_MANY, (many, outbox.device.id)),
+            ):
+                begun = time.perf_counter()
+                connection.execute(query, params).fetchone()
+                slowest[name] = max(slowest[name], time.perf_counter() - begun)
+            connection.rollback()
+    shown = "; ".join(f"{name} slowest {seconds * 1000:.2f} ms" for name, seconds in slowest.items())
+    print(f"ADR-1776 session_of_workvm (run_placement {ATTEMPTS}): {shown}")
+    job_summary(f"`outbox/test_test_vm_timing.py` session_of_workvm: {shown}")
+    assert all(seconds < BOUND_SECONDS for seconds in slowest.values()), slowest

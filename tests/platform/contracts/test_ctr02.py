@@ -71,7 +71,7 @@ SPEC_GUEST = {
         # boot_key of the answer: contracts/changes/ADR-538-P3-boot-key.md; tools: the hub's tool lists of a further
         # program (src/agent_guest/contract_changes/ADR-1027-programs.json, rule E-76)
         "session_id task_id agent_program parent_session_id depth harness model resume_claude_session_id restore"
-        " initial_prompt limits profile fs_key tools",
+        " initial_prompt limits profile fs_key tools moved_target_rule",
         "state boot_key",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
@@ -145,9 +145,10 @@ SPEC_GUEST_NESTED = {
     ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown personal_rules skills",
     ("guest/sessions-create.request.json", "/properties/model"): "access model_id env",
     ("guest/sessions-create.request.json", "/properties/initial_prompt"): "prompt_id text speaker",
-    # runtime_unbounded: the hosted orchestrator's main session (guest change ORCHESTRATOR-LIFETIME, ADR-320 section 4)
+    # runtime_unbounded: the hosted orchestrator's main session (guest change ORCHESTRATOR-LIFETIME, ADR-320 section 4);
+    # rest_at_limit: the hub's order for a main session at its unit's lifetime (RUNTIME-LIMIT-RESTS, task 01a29fc0)
     ("guest/sessions-create.request.json", "/properties/limits"): "memory_max cpu_quota tasks_max runtime_max_sec"
-    " runtime_unbounded",
+    " runtime_unbounded rest_at_limit",
     ("guest/sessions-create.request.json", "/properties/restore"): "claude_session_id object_id note",
     # The optional CPU health before `cpu_usage_usec`: CPU-HEALTH (contracts/changes/CPU-HEALTH.md).
     ("guest/objects.json", "/$defs/vm_metrics"): "cpu_total_usec cpu_psi_some_avg10 cpu_psi_some_total_usec"
@@ -236,7 +237,9 @@ SPEC_JOURNAL = {
 }
 # Additions (decisions CTR-02): harness_version (05-runner.md section 8), truncated (64 Ki cut), rule (hook.denied).
 JOURNAL_ADDITIONS = {
-    "session.state": "harness_version stop_error",  # contracts/changes/FIX-02.md (a turn a model error ended)
+    # contracts/changes/FIX-02.md (a turn a model error ended), AGENT-END-FACTS.md (how an agent ended);
+    # moved_target: contracts/changes/ADR-1316-P9b.md
+    "session.state": "harness_version stop_error details moved_target",
     "session.output": "truncated",
     # contracts/changes/CONTENT-FREE-EVENTS.md (a count instead of the result text, the kernel's refusal as a fact)
     "session.tool": "result_lines refused_by_kernel",

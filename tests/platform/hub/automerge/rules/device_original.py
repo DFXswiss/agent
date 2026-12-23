@@ -242,8 +242,6 @@ from agent_runner.github import (
     app,
     approval_gate,
     approval_policy,
-    checks_rule,
-    keeper,
     merge,
     merge_release,
     migration_numbers,
@@ -251,6 +249,7 @@ from agent_runner.github import (
     pull_text,
     pull_update,
     review_rule,
+    stand_in,
 )
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubClient, GitHubError
@@ -261,6 +260,7 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.reviews import criteria, store
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
+from tests.platform.hub.automerge.rules import checks_rule_original as checks_rule
 
 CONFIG_PATH = ".github/pr-guard.json"
 MERGE_METHODS = ("merge", "squash", "rebase")
@@ -290,6 +290,10 @@ NOT_DISPATCHED = "dispatch_failed"
 NOT_READY = "not_ready"
 """The device's own notice of a `ready` whose call failed, with the failure's code: the pull request is still a draft
 (`ready`)."""
+TO_READY = (
+    "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }"
+)
+"""`pull_update.TO_READY` at 614b450 (the runner no longer has it since WP-29b of ADR-1932)."""
 READY_TYPE = "github.ci_ready"
 """The scope of the client that marks a draft ready for review (`app.WANTED`: `pull_requests` and `contents` write,
 `ready`)."""
@@ -1699,7 +1703,7 @@ async def scope_of(env: SessionEnv, target: Target) -> tuple[Any, WorkgroupSetti
         settings = None if session is None else await workgroup_settings.load(conn, env.storage_key, session.wg_id)
     if session is None or owner is None or settings is None or not settings.allows(target.repo):
         return None
-    return keeper.Stand(owner, session.wg_id, task_id=session.task_id, session_id=session.id), settings
+    return stand_in.Stand(owner, session.wg_id, task_id=session.task_id, session_id=session.id), settings
 
 
 @contextlib.asynccontextmanager
@@ -2064,7 +2068,7 @@ async def ready(
             if pull.get("draft") is not True:
                 return False  # a person marked it ready meanwhile: nothing to do
             node = ops.text(pull.get("node_id"), pull_update.NODE_ID_RE)
-            await client.graphql(pull_update.TO_READY, {"id": node})
+            await client.graphql(TO_READY, {"id": node})
     except Exception as exc:  # the order of one head only: the hub does not order it again for the same head
         env.log(f"runner.github auto_merge ready_failed session_id={target.session_id} error={type(exc).__name__}")
         if told is not None:

@@ -61,9 +61,9 @@ Three parts of the platform take the deliveries.
 
 - **The hub's pull reader** (`agent_hub.pulls.handoff`, ADR-1137 section 3) keeps the state of the pull requests of the core repositories; a delivery of another repository changes nothing there.
 - **The central executor** (`agent_runner.github.events`, ADR-798 A1.4) ends the kept answers an event can change and wakes the sessions that wait for the checks of a commit.
-- **The branch keeper** (`agent_runner.github.keeper`) starts its next round early after an event, at least `KEEPER_MIN_S` (15 s) after the last one.
+- **The conflict watch** (`agent_runner.github.watch`, task `github_pr_watch`) starts its next tick early after an event, at least `KEEPER_MIN_S` (15 s) after the last one; the branch keeper that did so before left the runner with ADR-1316 P9a.
 
-| Event | Hub's pull reader | Central executor | Branch keeper |
+| Event | Hub's pull reader | Central executor | Conflict watch |
 |---|---|---|---|
 | `pull_request` | writes the pull request's fields at once, queues a read of it | nothing | early round |
 | `pull_request_review` | queues a read of the pull request | nothing | nothing |
@@ -90,11 +90,13 @@ They are coordination that [runner-coordination-inventory.md](runner-coordinatio
 | Job | Timer | Uses events today | Package |
 |---|---|---|---|
 | CI controller's poll (`agent_runner.ci.controller`) | `poll_seconds`, default 60 s | no | P11a |
-| Branch keeper and conflict watch (`agent_runner.github.keeper`, `watch`) | `TICK_S`, 120 s | only to start a round early | P9 |
+| Conflict watch (`agent_runner.github.watch`, task `github_pr_watch`; the moved-target check left with P9b) | `events.TICK_S`, 120 s | only to start a tick early | P9 |
 | Outcomes of pull requests (`agent_runner.contexts.outcomes`) | `ROUND_S`, 300 s | no | P8 |
 | Wait for the checks of a commit (`github.get_checks` with `wait_seconds`) | 10 minutes while the owner's hook is live, else 60 s | yes, the timer is only the fallback | none |
 
 The CI controller reads GitHub itself and takes no delivery: its module names "no webhook" as the decision of 2026-11-30.
+Amended on 2026-12-22: the wait for the checks of a commit, which the table above gives no package, is part of package S10 of [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md).
+Amended on 2026-12-22: [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) proposes to reverse that decision in its package S10, and [github-request-inventory.md](github-request-inventory.md) lists every request to GitHub with the event that replaces it.
 Each step of its poll asks for a change that an event of the table above reports:
 
 | Step of the poll | Event that reports the same change |

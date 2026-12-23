@@ -46,10 +46,10 @@ The hub keeps no prompt table: everything is derived from rows it already has (a
   nothing, until the same prompt was sent again 25 minutes later). Steps the hub received before the time-matching
   began (`hub.prompt_steps_by_time`, migration `0083_prompt_steps_by_time`) are still counted by number, only against
   the prompts received before it, so the routing recorded under the counting rule stays as it was and nothing already
-  delivered becomes pending again. A transition into `working` with the
-  reason `platform_prompt` was started by a prompt the platform wrote itself (a branch keeper notice, a continuation;
-  the device reports it so) and is not counted: before, such a notice made the hub take the next instruction of a
-  person as delivered, and the device dropped it. Neither is a transition with the reason `typed_prompt` (a turn of
+  delivered becomes pending again. A transition into `working` with the reason `platform_prompt` was started by a
+  prompt the platform wrote itself (a conflict notice of the watch, a continuation; the device reports it so) and is
+  not counted: before, such a notice made the hub take the next instruction of a person as delivered, and the device
+  dropped it. Neither is a transition with the reason `typed_prompt` (a turn of
   text typed into the pane, KONZEPT E-52 and the window of E-56): it consumes no prompt of the queue.
 - **Withdrawal (KOR-46, ADR-083 section 3).** A prompt whose withdrawal is confirmed (`hub.prompt_withdrawal`
   `withdrawn_at`: at once for a session without a device, else when the device reported `session.prompt_withdrawn`)
@@ -132,9 +132,9 @@ RECOVERY_REASON = "platform_recovery"
 """The reason of the first transition of the hub's attempt after a failure the platform is responsible for
 (`agent_hub.sessions.recovery`, HOT-51)."""
 PLATFORM_TURN = "platform_prompt"
-"""The reason of a `working` transition a prompt of the platform started (a branch keeper notice or a continuation,
-`agent_runner.sessions.journal`): no prompt of a person was delivered with it, so it is not counted (module docstring,
-"Delivery")."""
+"""The reason of a `working` transition a prompt of the platform started (a conflict notice of the watch or a
+continuation, `agent_runner.sessions.journal`): no prompt of a person was delivered with it, so it is not counted
+(module docstring, "Delivery")."""
 TYPED_TURN = "typed_prompt"
 """The reason of a `working` transition that text typed straight into the session's pane started (KONZEPT E-52, the
 person's window of E-56, `agent_runner.sessions.journal`): no prompt of the queue was delivered with it."""
@@ -436,14 +436,16 @@ prompt event of the task in its workgroup's scope (the scope of the mark, `MARKS
 received before it (through `event_task_prompt_seq`: only those prompts, from the index alone), and as many main
 sessions lie before it as when it was recorded (through `session_task`)."""
 STARTS_OF_SESSIONS_SQL = (
-    "SELECT w.task_id, r.created_at, r.session_id FROM (SELECT DISTINCT ON (s.task_id) s.task_id, s.created_at, s.id"
+    "SELECT w.task_id, r.created_at, r.session_id, w.asked FROM (SELECT DISTINCT ON (s.task_id) s.task_id,"
+    " s.created_at, s.id, array_agg(s.id::text) OVER (PARTITION BY s.task_id) AS asked"
     " FROM hub.session s WHERE s.id = ANY(%s::uuid[]) AND s.depth = 0 ORDER BY s.task_id, s.created_at, s.id) w"
     " LEFT JOIN LATERAL (SELECT r.created_at, r.session_id FROM hub.prompt_route_start r WHERE r.task_id = w.task_id"
     f" AND (r.created_at, r.session_id) <= (w.created_at, w.id){STILL_A_START}"
     " ORDER BY r.created_at DESC, r.session_id DESC LIMIT 1) r ON true"
 )
 """For the main sessions asked for: per task the newest start of the routing (`hub.prompt_route_start`) that is not
-later than the oldest of them and is still a start (`STILL_A_START`), NULL without one (`routing_of`)."""
+later than the oldest of them and is still a start (`STILL_A_START`), NULL without one, and the IDs of the task's main
+sessions asked for, as text (`routing_of`)."""
 STARTS_OF_TASKS_SQL = (
     "SELECT w.task_id, r.created_at, r.session_id FROM unnest(%s::uuid[]) AS w(task_id)"
     " LEFT JOIN LATERAL (SELECT r.created_at, r.session_id FROM hub.prompt_route_start r WHERE r.task_id = w.task_id"
@@ -479,20 +481,28 @@ Start = tuple[datetime, str]
 """A start of the routing: the `created_at` and the ID of its main session."""
 
 
+def _since(starts: Mapping[str, Start | None]) -> dict[str, datetime | None]:
+    """Per task the time from which its prompts are read: that of its start, None (all of them) without one."""
+    return {task: None if start is None else start[0] for task, start in starts.items()}
+
+
 def _tails(
-    connection: Connection, starts: Mapping[str, Start | None], *, steps_of_unprompted: bool = True
+    connection: Connection,
+    starts: Mapping[str, Start | None],
+    *,
+    steps_of_unprompted: bool = True,
+    given: Mapping[str, list[Prompt]] | None = None,
 ) -> dict[str, tuple[list[Main], list[Routed]]]:
     """Per task its main sessions from its start on (every one without a start) and their routed prompts: `route`
-    over these sessions and the prompts the hub received since the start (module docstring, "Starts").
+    over these sessions and the prompts the hub received since the start (module docstring, "Starts"); `given` are
+    those prompts when the caller read them already (`_prompts_since` of `_since(starts)`).
 
-    Without `steps_of_unprompted` (`routing_of`) the sessions of a task without a prompt since its start carry no
-    steps (`Main.done` 0, `done_at` empty) and `retry` false: `route` gives each of them nothing delivered, nothing
-    pending and hands nothing on, whatever these are, so only their routing is exact, not their `Main`
-    (`record_starts` reads them all)."""
+    Without `steps_of_unprompted` the sessions of a task without a prompt since its start carry no steps (`Main.done` 0,
+    `done_at` empty) and `retry` false: `route` gives each of them nothing delivered, nothing pending and hands nothing
+    on, whatever these are, so only their routing is exact, not their `Main` (`record_starts` reads them all)."""
     tasks = list(starts)
-    given = _prompts_since(
-        connection, {task: None if starts[task] is None else cast(Start, starts[task])[0] for task in tasks}
-    )
+    if given is None:
+        given = _prompts_since(connection, _since(starts))
     rows = connection.execute(
         MAIN_SESSIONS_FROM_SQL,
         (
@@ -513,14 +523,26 @@ def _starts(rows: Sequence[tuple[Any, ...]]) -> dict[str, Start | None]:
 
 
 def routing_of(connection: Connection, session_ids: Sequence[UUID | str]) -> dict[str, Routed]:
-    """The routed prompts of the main sessions `session_ids` by session ID, exactly as `routing` routes them, and of
-    every main session of their tasks between the newest start of the routing before them and them (module docstring,
-    "Starts"): only the main sessions and prompts from that start on are read, not the whole history of the task."""
+    """The routed prompts of the main sessions `session_ids` by session ID, exactly as `routing` routes them (module
+    docstring, "Starts"): only the main sessions and prompts from the newest start of the routing before them on are
+    read, not the whole history of the task. Of a task with a prompt since that start, also every main session between
+    the start and them; a task without one routes nothing to any of its main sessions (`route`), so its main sessions
+    are not read at all and only those asked for are answered, each with nothing delivered and nothing pending.
+    `GET /v1/device/state` asks for the main sessions of hundreds of tasks, and reading every main session of each took
+    one page of `hub.session` per session when the pages were not cached (V1, ADR-1191)."""
     if not session_ids:
         return {}
-    starts = _starts(connection.execute(STARTS_OF_SESSIONS_SQL, (uuid_array(session_ids),)).fetchall())
-    tails = _tails(connection, starts, steps_of_unprompted=False)
-    return {item.session_id: item for _mains, routed in tails.values() for item in routed}
+    rows = connection.execute(STARTS_OF_SESSIONS_SQL, (uuid_array(session_ids),)).fetchall()
+    starts = _starts(rows)
+    given = _prompts_since(connection, _since(starts))
+    found = {
+        session: Routed(str(row[0]), session, (), ()) for row in rows if not given[str(row[0])] for session in row[3]
+    }
+    prompted = {task: start for task, start in starts.items() if given[task]}
+    if prompted:
+        tails = _tails(connection, prompted, steps_of_unprompted=False, given=given)
+        found.update({item.session_id: item for _mains, routed in tails.values() for item in routed})
+    return found
 
 
 def _free(connection: Connection, task_ids: Sequence[UUID]) -> list[UUID]:

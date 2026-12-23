@@ -25,6 +25,8 @@ Small decisions of the runner-core package (05-runner.md §1.1–§1.4, 02-data-
    through `load_config(require=...)`.
 5. Limits (inclusive): `VM_CPUS` 1–256, `VM_MEMORY_MIB` 1024–4194304, `VM_DISK_GIB` 5–65536, `POOL_SIZE` 0–64,
    `MEMORY_RESERVE_MIB` 0–4194304, idle seconds 60–604800; decimal digits only.
+   Since ADR-820 (2026-12-21, work package WP-00) the sizes, the pool and the idle times are the hub's `decisions`
+   (`vm_size`, `pool.session`, `idle`), so of these the runner reads only `MEMORY_RESERVE_MIB` (`VM_DISK_GIB` and `POOL_SIZE` are retired).
 6. URLs: `https://` with a host, no user info, query, fragment, white space or port 0; trailing `/` removed;
    `http://` only to a loopback host (`localhost`, 127/8, `::1`) and only with `TEST_MODE=1`.
    The rule applies to

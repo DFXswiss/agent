@@ -8,6 +8,7 @@
 // `work_state`, `withWorkState`, so the rows are the tasks the hub counts for it), newest activity first, as the card
 // table of the task list; "Finished today" lists exactly the tasks `done_today` counts (the hub's filter `done_today`
 // in the zone the counters were read in, `withDoneToday`). A second click on the tile or "Clear" hides them.
+import '../../../core/i18n/lazy/home';
 import { useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';

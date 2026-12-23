@@ -50,8 +50,11 @@ The review does not change files.
   A runner device of the platform offers compute capacity: it starts the Lima VMs the hub orders and runs them.
   Every device is identical and runs the same runner software, with the absolute minimum of logic: it carries out the hub's commands, writes everything to its own local database, and a background process synchronizes that database completely with the hub, so that a started task goes on while the hub is unreachable.
   The hub decides everything - how the capacity is used, what runs, which subscriptions and which accounts and services - and while it is unreachable the device only finishes what the hub already ordered.
+  Changed by [E-96](docs/platform/KONZEPT.md#e-96) (2026-12-22): on macOS that software is only the launcher of the next point, and the local database and its synchronization lie inside the VMs, which go on while the hub is unreachable.
+  Today's runner with its PostgreSQL on macOS is the state [ADR-2020](docs/platform/adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes, never the target.
   Never put anything else on a device, in code, in an installer, in a runbook or by hand, on one device or on all of them: no further service (the operator's general operation of a computer, the same on every device, is none, A25), no configuration that differs between devices, no credential, token or key of a service, no logic beyond that minimum, no role or identity of its own.
   Never tie work to a device: sessions, tests, CI checks and image builds run on any of them.
+  Sharpened by the owner on 2026-12-22 ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78)): every VM is interchangeable, it must not matter at all on which device a VM runs, and no start of a session, work, test, CI or browser VM or child session is bound to the device its session already runs on.
   Test: can the device be replaced at any time by an empty one with the same installation, losing no more than the VMs running on it and what is not yet synchronized?
   If not, the rule is broken.
   No task order, ADR, runbook or review grants an exception; only the owner changes the rule.
@@ -63,6 +66,17 @@ The review does not change files.
   Changed by [E-83](docs/platform/KONZEPT.md#e-83) (2026-12-14): for the pull requests of the core repositories the hub application is not blind; it reads them itself with the key of a read-only GitHub App and keeps their state in the clear ([ADR-1137](docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
   Devices of an organization keep only what A25 point 3 names, until D-538-1; enrolling one with those functions is no exception.
   This rule takes precedence over every older text that allows more.
+- **On macOS a runner device runs only a minimal VM launcher - the worst case is one blocked VM** ([KONZEPT E-96](docs/platform/KONZEPT.md#e-96), [ADR-2020](docs/platform/adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)): a rule of the owner of 2026-12-22, after the stall of a production runner device, in the owner's words:
+  „die runner wie [a production runner device] dürfen auf dem macOS maximal eine ganz ganz kleine Software laufen haben die Lim VM Für Agent Hub startet und beendet bzw löscht. niemals mehr!“ –
+  „die gesamte Agent Logik gehört wenn immer möglich in agent core in die Zentrale oder wenn nötig in die Lim VM hinein, nicht ins MacOS.“ –
+  „Das ganze muss vollständig robust gebaut sein, so dass im schlimmsten Fall eine LIM VM Blockiert, aber eine Blockierung auf MacOS Ebene darf niemals passieren!“
+  (The name of the device is replaced, as this repository is public.)
+  On the macOS of a runner device the platform runs exactly one program, the launcher: it starts, stops and deletes Lima VMs on the hub's order and reports their states, the capacity and its health (ADR-2020 section 3).
+  Never put anything else of the platform on macOS: no further daemon, periodic job, database, account, sudo rule, wrapper or script, in code, in an installer, in a runbook or by hand.
+  Put every other function on the hub, or inside a Lima VM where it must be on the device.
+  Never weaken a hard limit of the launcher (ADR-2020 section 6): no directory lookup at run time, bounded process creation, bounded memory, files and threads, a time limit on every call, no local database, no per-slot accounts and a watchdog that needs no login; each has its test.
+  The inventory [runner-host-inventory.md](docs/platform/runner-host-inventory.md) lists what runs on macOS today and the work packages ML-01 to ML-22 that move it; fixes of what runs there until its package are allowed, extending it is not.
+  Only the owner changes the rule.
 - **Every VM is self-contained; one device or two makes no difference** ([KONZEPT E-92](docs/platform/KONZEPT.md#e-92), [ADR-1774](docs/platform/adr/1774-every-vm-is-self-contained-and-placed-independently.md)): a rule of the owner, in the owner's words:
   „eine vm hat immer in sich selbst geschlossen zu sein, es darf keinen unterschied machen ob zwei vm auf demselben gerät laufen oder auf zwei getrennten geräten, es darf keine elemente geben die dabei einen unterschied machen würde“.
   It covers every VM and every interaction between VMs: session, development work VM, `test.run`, browser, subagent, CI and image builds.
@@ -83,7 +97,11 @@ The review does not change files.
   What the built state still does differently is an implementation gap in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never an exception; older statements that contradict the rule are superseded by it, and the limits of E-87 stay.
 - **No work below the minimum runner version** ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a rule of the owner, in the owner's words: „wenn eine Maschine nicht die erwartete Mindestversion lokal am Laufen hat, dann darf der Hub dieser Maschine keine Aufträge geben.“
   Every release has one runner version, `agent_runner.sync.ws.RUNNER_VERSION`, and its hub expects a minimum that is never above it (`agent_hub.device.runner_version.MINIMUM`).
-  A change that gives the runner something new raises `RUNNER_VERSION` and records why in `runner_version.RAISES`, with the kind `vm` or `rule`.
+  A change that gives the runner something new raises `RUNNER_VERSION` and records why, with the kind `vm` or `rule`: in a raise file of its own (below), or in `runner_version.RAISES` for the released raises 2 to 11 and the raises a freeze moved there.
+  Since the amendment of 2026-12-22 to ADR-1299 the raises 2 to 11 are frozen in `RAISES`, and a change raises `RUNNER_VERSION` by adding one file `src/agent_runner/runner_raises/ADR-<n>.json` (or `PR-<n>.json`) and the same bytes in `src/agent_hub/runner_raises/`, holding only its kind and reason, never a number.
+  The runner version is 11 plus the number of these files, so two pull requests that each add one merge without a conflict; a raise file is never removed or renamed.
+  Only the pull request that raises `MINIMUM` freezes raise files into `RAISES`, in merge order and with the same kind and reason; `scripts/runner_raises.py` checks this in the light check.
+  A raise the minimum must follow is merged as a file by an earlier pull request; a later pull request freezes it and raises `MINIMUM`.
   The minimum rises only for VM operation, in the owner's words of 2026-12-21: „runner sind lim vm runner, sie lassen eine lim vm laufen“ ([ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
   It rises when a runner that ignores a new order would run, stop, size or connect a Lima VM wrong; a business rule never raises it, and `tests/platform/hub/device/test_runner_minimum_vm_only.py` refuses a minimum of the kind `rule`.
   A release that raises `MINIMUM` releases its runners first and then its hub ([platform-release.md §1.2](docs/platform/runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); name it in the pull request's `Deploy concerns`.
@@ -95,9 +113,14 @@ The review does not change files.
   never chosen on its own and never overbooked on a device of class M6 (the operator's own devices of class M5 keep how many VMs they hold, [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md) D15).
   The number of CPU cores N is the only size input of a request for a VM; RAM and everything else follow from it ([ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
   Default = 1 core when no size is given (owner decision of 2026-12-15, [KONZEPT E-84](docs/platform/KONZEPT.md#e-84) point 2): a VM request that names no size (no cores and no resource declaration) gets 1 core, for every guest; the hub names it, the device only applies it.
-  Session, work, test, browser, subagent and pool VMs and CI runs are treated identically.
+  The default of 1 core is the same for session, work, test, browser, subagent and pool VMs and CI runs.
+  A work VM, the test VM of `test.run` included, has exactly 1 core by [KONZEPT E-97](docs/platform/KONZEPT.md#e-97).
   Never offer a size other than the sizes of the class table, never keep a list of sizes outside the catalogue, never take a size input other than the number of cores (no size names, no free RAM or disk, no rounding or fallback for a request; an invalid size is refused at once),
   never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.
+  A work VM has exactly 1 core while the hub says so (owner decision of 2026-12-22, [KONZEPT E-97](docs/platform/KONZEPT.md#e-97), [ADR-2054](docs/platform/adr/2054-every-work-vm-has-one-core-test-run-included.md)).
+  Every work VM - task, session, subagent and browser VM and the test VM of `test.run` - has 1 core, and no larger work VM is offered anywhere, in the owner's words: "grössere arbeits vm dürfen gar nicht angeboten werden".
+  Never offer, document, declare or round to a larger work VM in a text, schema, example or error message: the work-VM offer is `work_vm` of `contracts/vm/packages.json`, and this rule does not touch the session VM of a workgroup, a CI VM or history.
+  Never let a device decide the cap: the hub names it and refuses a larger work start while the switch `work_vm_one_core_all` is on.
 - **The hub does not delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)): a general rule of the owner, in the owner's words: „der hub darf nicht löschen, das ist eine generelle regel! alle daten die der hub bekommt und irgendwie informativ nützlich sind haben ein vollständiges löschverbot!“
   All data the hub receives that is informative or useful in any way is under a complete deletion ban.
   Never build anything that makes the hub delete such data.
@@ -117,7 +140,7 @@ The review does not change files.
   The guard of the volume suite checks every route; its allow-list `web/e2e/volume/calm-allow.ts` only shrinks: never add an entry, and remove a route's entry in the change that makes the route pass.
   What counts as a defect is in [REVIEW.md](REVIEW.md#calm-pages-e-70).
 - **Colours of the web client:** a colour class in `web/src` is a token of the theme or is listed as the same in both themes (`web/theme/tokens.ts`); the rule is [06-web.md section 12.3a](docs/platform/spec/06-web.md#123a-visual-design-dfx-work), and `web/tests/build/theme-tokens.test.ts` names it when it fails.
-- Branch from `develop`.
+- Branch from the current head of `develop`; stack on another pull request only as [docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md) ("Draft publication") allows.
   Never push to `develop`, `staging` or `main`.
 - **Three environments, each follows its branch** ([ADR-758](docs/platform/adr/758-three-environments-each-follows-its-branch.md)): `develop` → DEV, `staging` → STG, `main` → production.
   Today a merge into `develop` or `staging` is the release of its environment; nothing and nobody starts a release after it.
@@ -274,6 +297,9 @@ The review does not change files.
   The one narrow exception is the owner's decision of 2026-12-17 ([ADR-1478](docs/platform/adr/1478-coordinator-light-checks-on-push.md)), in the owner's words "macht das alles sinn? falls ja dann go".
   While the switch `coordinator_light_on_push` is on, a task in the working mode `coordinator` starts the light workflows of its own pull request's branch (never a fork's) with `github.workflow_dispatch` on push, in parallel with Review 1.
   The platform refuses that dispatch to every other task (`light_not_coordinated`), and heavy suites stay after Review 1.
+  GitHub lists no check run of a dispatched run in a pull request's checks, so every dispatched light check and heavy suite posts a commit status `... (workflow_dispatch)` on its head, `pending` first and its result last ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
+  The gate posts that `pending` of a light check right before its dispatch, and `error` when GitHub refuses the dispatch.
+  It posts neither for a head whose copy of the workflow posts no such status itself (a branch from before ADR-2111), which it dispatches without a status.
 - **Merge queue of develop** ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)): no merge queue of `develop` is applied, and none is applied again (owner order of 2026-12-21, the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
   A required merge queue would also block a person's direct merge into `develop`.
   `platform-pr-check` and `platform-static` still name the event `merge_group`; each first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone, but GitHub sends no such event while no ruleset requires a queue.
@@ -287,14 +313,16 @@ The review does not change files.
   `tests/platform/test_develop_merge_gate.py` fails when the light jobs the develop merge gate requires and dispatches differ from those the release gate judges.
   Per workflow and check name the newest run on the head decides: a run cancelled because a newer run of the same name replaced it is no result, a newest run that is cancelled or failed is.
   A skipped check run is no success; a skipped workflow run checked nothing, so an older run of that workflow on the head that did work decides, and a workflow whose only runs are skipped did not pass.
-  Every other head is refused with `rights_denied` and `checks_rule=<code>`: `light_failed`, `light_pending`, `light_missing` or `light_unreadable`.
+  For `github.merge` the hub's merge executor refuses every other head with its reason `checks` (`agent_hub.mergepolicy.assess`; since WP-29c of [ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md) the runner's pre-check judges no light checks).
+  The device's auto-merge attempt until #1938 (WP-29a), and the pre-check of a runner of version 6 or of version 7 before WP-29c, still refuse it with `rights_denied` and `checks_rule=<code>`: `light_failed`, `light_pending`, `light_missing` or `light_unreadable`.
   A release pull request's light checks are the push runs of its head commit (ADR-957), and they count as such.
   The release pull request `staging` -> `main` needs more before its merge: every heavy suite, started by a person through the release suites, green on its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md)).
   Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status, `release gate`, which `main` requires; a suite not started or still running and a review not recorded yet are `pending`, never `failure`.
   That status links its run, whose job summary lists every light check, heavy suite and record with its state, progress and link, and every job that did not pass with its log ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 10).
   The release automation opens the release pull request with the workflow token, whose events start no workflow, so a person first closes and reopens it; the required runs then end green and the status `release gate` holds the merge.
   The gate starts no suite: a person starts the heavy suites on the newest staging head, and the gate stays pending until each passed on exactly that head ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8 as amended 2026-12-19 for the default CI budget).
-  A person starts them as the called workflows of one run of `release suites` (`gh workflow run platform-release-suites.yml --ref staging`), so every job shows live in the Checks of the release pull request with its duration, result and log; no push and no gate run dispatches it ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 9).
+  A person starts them as the called workflows of one run of `release suites` (`gh workflow run platform-release-suites.yml --ref staging`); no push and no gate run dispatches it ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 9).
+  The suites show on the release pull request as commit statuses `... (workflow_dispatch)`, one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`, each linking its run with every job's log, since GitHub lists no check run of a dispatched run there ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
   The gate's required run of the release pull request judges like every other run and ends green; only a run that breaks ends red, and the status `release gate`, accepted only from the source GitHub Actions, holds the merge.
   No run of the gate is cancelled: a run that finds a newer judging run ends green as superseded, so the newest commit shows no cancelled check.
 - **No required checks on `develop`** (owner order of 2026-12-21, the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)), in the owner's words: „das will ich nicht, ich habe diese pflicht prüfungen nie entschieden und nie gewollt, sofort entfernen“.
@@ -312,12 +340,13 @@ The review does not change files.
   A Review 2 the A38 guard carries over a head that only merged the base branch ([ADR-1193](docs/platform/adr/1193-reduced-review-of-merge-only-and-markdown-only-heads.md)) counts for Ready only, never for the merge: such a head needs a Review 1 and a Review 2 that both name it.
   Where the approval policy names a model for Review 2 of the base (`review2_model`), a Review 2 of another model does not count.
   Where it also names a preferred model with its agent program (`review2_model_preferred`), Review 2 must name the preferred model instead once the hub decides from the release's acceptance that the program is accepted, and only then ([ADR-1882](docs/platform/adr/1882-review-2-prefers-the-accepted-second-program-model.md)).
-  It applies only while every device the hub gives work also takes that decision ([ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2); until then Review 2 names the base's `review2_model`.
-  An `n_a` Review 2 of a Markdown-only pull request names no model (its lanes carry none), so on such a base it does not count either: the merge is refused with `review2_model`, and a Review 2 with pass lanes of that model is needed.
+  It applies only while every device the hub gives gate work also takes that decision ([ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2 as amended on 2026-12-22); until then Review 2 names the base's `review2_model`.
+  An `n_a` Review 2 of a Markdown-only pull request names no model (its lanes carry none), so on such a base it does not count either: the merge is refused (the hub's reason `review2`, a device's `review_rule=review2_model`), and a Review 2 with pass lanes of that model is needed.
   A repository's override that leaves out a base the central policy lists keeps that base's reviews and model.
   `one_review_authors` of `.github/pr-guard.json` does not waive Review 2 for a merge: every merge needs Review 1 and a defect-free Review 2 of the merged head, whoever opened the pull request.
   The account that opens the platform's own pull requests is listed there, so that waiver would let exactly the merges of this incident through with Review 1 only.
-  `github.merge` and auto-merge refuse every other head with `rights_denied` and `review_rule=<code>`: `review1_missing`, `review2_missing`, `review_head_mismatch`, `review2_defects`, `review2_model` or `review_unreadable`.
+  For `github.merge` the hub's merge executor refuses every other head with its reason (`review1`, `review2`, `release_reviews`, `guard`, ...; `agent_hub.mergepolicy.assess`, since WP-29c of [ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
+  The device's auto-merge attempt until #1938 (WP-29a), and the pre-check of a runner of version 6 or of version 7 before WP-29c, still refuse it with `rights_denied` and `review_rule=<code>`: `review1_missing`, `review2_missing`, `review_head_mismatch`, `review2_defects`, `review2_model` or `review_unreadable`.
   The release pull requests of the release automation keep their own rules.
   A merge outside the platform passes no such check, so the hub records an open obligation for a merged pull request of a task whose reviews at the merged head were not complete and clean, whoever merged it.
   It learns of the merge from the device's report of the task's pull request and, for a core repository, from its own state of the pull requests ([ADR-1137](docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
@@ -384,7 +413,7 @@ The review does not change files.
   Refer to a migration everywhere by its full stem.
   A numbered series takes the next free number `NNNN_<name>.sql`.
   A series that `.agent/migration-ids.json` names takes an ID: create the file with `python scripts/new_migration.py <series> <name> --purpose "<one line>"` (the UTC time in 14 digits) and name a migration it builds on in a header line `-- requires: <stem>`.
-  The status `agent/migrations` and the branch keeper name what to change; `--convert` and `--restamp` rename only your branch's own migrations.
+  The status `agent/migrations` and the refusal of `github.merge` name what to change; `--convert` and `--restamp` rename only your branch's own migrations.
   A duplicate that reached `develop` is repaired by moving only migrations no release shipped (`released.txt` of the series lists the shipped ones; `--restamp <file>... --repair`); the pull request names the duplicate, the release commits it compared with and the dependencies of the moved files.
 
 ## Internal content belongs in DFXswiss/intern
@@ -463,7 +492,8 @@ Owner rule of 2026-12-14 ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-11
 - Such a bug is a priority 1 defect and is never concealed with a timeout, an error response or a raised limit; longer work leaves the request path and the Agent API shows its status ("Priority 1 owner rules" above).
 - Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
 - The inventory [hub-call-inventory.md](docs/platform/hub-call-inventory.md) lists every route of the hub with its state and every known violation with its figures and the pull request that repairs it (ADR-1191 section 7).
-  `tests/platform/test_hub_call_inventory.py` fails on a route it does not list; a pull request that measures or repairs a call updates the call's entry there.
+  It keeps one file per entry and one file per route and method in [hub-call-inventory/](docs/platform/hub-call-inventory/README.md), so pull requests that change different calls change different files.
+  `tests/platform/test_hub_call_inventory.py` fails on a route it does not list; a pull request that measures or repairs a call updates the call's entry file and route file there.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory
@@ -540,7 +570,7 @@ Every call reads a scene that is production-like for the tables the copy fills, 
 A call writes only objects of its own unless its reads need the production-like workgroup; such a call (today `POST /v1/tasks`) is measured last, which the test asserts.
 Before each measured request every device is online and the objects the reading calls read are asserted as built (one shared order, of the session starts' page, is restored first).
 Every row of `KNOWN_OVER` names its entry and the evidence of a run that showed it over (date, head, k of n), not necessarily the newest run.
-The light test `tests/platform/test_volume_known_over.py` fails unless the entry is a `### Vn` of the inventory's section "Violations", its section "Routes" marks that method and route `violation Vn`, and the entry names the evidence's head; only a person removes a row, after a re-measurement shows the call holding.
+The light test `tests/platform/test_volume_known_over.py` fails unless the entry is a violation entry `Vn.md` of the inventory, the route file of that method and route marks it `violation Vn`, and the entry names the evidence's head; only a person removes a row, after a re-measurement shows the call holding.
 A failure of the hub's measurement itself (`Timings.failures`) fails the test.
 It builds millions of rows and needs the machine alone, so it is heavy and runs only where `-m` names it: by hand with `make platform-volume`, never in a shard, a `timing` part or `make platform-ci` (`tests/platform/conftest.py`, `deselect_volume`).
 No workflow runs it yet; until one does, a person runs it before a merge that changes a call of its table.
@@ -580,7 +610,8 @@ The release gate requires all three jobs on exactly the release head before the 
 Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of a feature branch cancels it.
 On develop, staging or main a newer commit cancels no heavy suite: the suite runs to its end and reports on the commit it started on, and the new head needs its own run.
 Staging is no exception: the release gate requires every heavy suite on the newest staging head and starts none, and a person's run there replaces a run of an older staging head in the suite's group ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19).
-There a person starts them as the called workflows of `release suites`, whose jobs show in the Checks of the release pull request ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 9).
+There a person starts them as the called workflows of `release suites` ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 9).
+The suites show on the release pull request as commit statuses `... (workflow_dispatch)`, one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`, each linking its run, since GitHub lists no check run of a dispatched run there ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
 No pull request event, label, ready for review, Review 1 comment, push or schedule starts one, and an agent starts one only when a person asks for it.
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
@@ -599,7 +630,8 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The legacy suite (`src/agent_cli`, `src/agent_core`) in four shards with PostgreSQL and line and branch coverage, the `timing` tests, and the job `pytest` with the coverage floor.
   - Start by hand: `gh workflow run test.yml --ref <branch>` (Actions -> test -> Run workflow)
 - Suite: `platform-runner`
-  - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the `timing` tests one at a time in parts of their own by their measured seconds, the Linux guest tests (`platform-guest-linux`) and the job `combine` with the 100 % gate.
+  - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the `timing` tests one at a time in parts of their own by their measured seconds, the job `realhub`, the Linux guest tests (`platform-guest-linux`) and `combine` with the 100 % gate.
+  - The job `realhub`: the tests of `tests/platform/tool/realhub` (a hub, the agent tool and device doubles in one test process) with two workers per part, in as many parts as `plan` computes from their measured seconds (`realhub_parts`); the shards `--ignore` that directory, and their count leaves it out.
   - Start by hand: `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow)
 - Suite: `platform-guest-linux`
   - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root; also part of `platform-runner`.

@@ -3,7 +3,7 @@ twice, a gap or another finding of `migration_numbers.assess` - read at the merg
 the pre-check, whether or not any CI ran; since ADR-1905 the device merges nothing itself, the operation answers the
 hub's merge request, and the hub's executor revalidates the head before its single write.
 Through the operation pipeline against the GitHub double, a mock transport for GitHub's failures, and the message of
-`keeper_migrations.merge_refusal` (the branch keeper's note)."""
+`migration_note.merge_refusal` (the former branch keeper's note)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import pytest
 from agent_doubles.github.repos import Review
 from agent_runner.github import app, automerge, merge, ops
 from agent_runner.github.client import GitHubOptions
-from agent_runner.github.keeper_migrations import MERGE_STEPS, MESSAGE_MAX, merge_refusal
+from agent_runner.github.migration_note import MERGE_STEPS, MESSAGE_MAX, merge_refusal
 from agent_runner.github.migration_numbers import Change, Inputs, Released, Series, assess
 from agent_runner.operations import records
 from agent_runner.operations.settings import WorkgroupSettings
@@ -110,7 +110,7 @@ def test_each_finding_names_its_fix(names: list[str], named: str) -> None:
 
 
 def test_the_renames_keep_the_branchs_order() -> None:
-    """`0002_a` is taken, `0003_c` would fit: both move, so `0003_c` still runs after `0002_a` (the keeper's plan)."""
+    """`0002_a` is taken, `0003_c` would fit: both move, so `0003_c` still runs after `0002_a` (`_renumbered`)."""
     found = refusal(added("0002_a.sql", "0003_c.sql"), ["0001_a.sql", "0002_b.sql"])
     assert found is not None
     assert "to keep their order, rename also db/0003_c.sql -> db/0004_c.sql;" in found
@@ -276,8 +276,7 @@ def test_the_gates_already_read_the_pull_request(store_dsn: str, start_github: A
 
 def test_every_caller_reads_the_files_with_its_own_client() -> None:
     """The migration check opens no client of its own (ADR-1153): the gates' reads of every merge hold the pull
-    request's files through the light-check rule's reads, auto-merge's facts client through its `READS`."""
-    assert merge.LIGHT_READS >= merge.MIGRATION_READS
+    request's files (`gate_reads`), auto-merge's facts client through its `READS`."""
     assert merge.gate_reads(WorkgroupSettings(frozenset(), (), False), None, REPO) >= merge.MIGRATION_READS
     assert frozenset(automerge.READS) >= merge.MIGRATION_READS
 

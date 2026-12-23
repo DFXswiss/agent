@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner import procmem, threads
+from agent_runner import procmem, spawner, threads
 from agent_runner.selfcheck import check, tasks
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
@@ -260,6 +260,44 @@ def test_a_limit_outside_the_process_raises_the_alarm_but_never_restarts(reason:
     assert found.failures[reason] == 3
 
 
+def test_a_full_process_bound_neither_blocks_the_loop_nor_ends_the_round(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The self-check probes on the event loop's thread. With the spawner's device-wide bound (VM-58) held by a process
+    `start` began on that loop, `start_process` must not wait for a place: only the blocked loop could free it (red
+    before: `spawner.run` waited `RUNNING_WAIT_S` on the loop's thread, every round). It is refused at once and named
+    `processes`, a limit outside the process: the alarm, never a restart."""
+    waits: list[float] = []
+
+    class Recorded(spawner.Running):
+        def hold(self, wait: float) -> bool:
+            waits.append(wait)
+            return super().hold(wait)
+
+    monkeypatch.setattr(spawner, "RUNNING", Recorded(1))
+    monkeypatch.setattr(spawner, "RUNNING_WAIT_S", 30.0)
+    lines: list[str] = []
+    monkeypatch.setattr(spawner, "log", lines.append)
+    assert check.refused(spawner.SpawnRefused("process_limit")) == "processes"
+    assert check.refused(spawner.SpawnRefused("stdio_closed")) is None
+    clock = Clock()
+    log = io.StringIO()
+    found = check.SelfCheck(log, clock, lambda: 0.0, memory_bytes=lambda: None)
+
+    async def scenario() -> str | None:
+        held = await spawner.start(["/bin/sh", "-c", "exec sleep 30"], stdin=asyncio.subprocess.DEVNULL)
+        try:
+            return found.look()  # on the loop's own thread, as the task `self-check` calls it
+        finally:
+            held.kill()
+            await held.wait()
+
+    assert asyncio.run(scenario()) == "processes"
+    assert waits == [0.0]  # no wait on the loop's thread (a thread without a loop waits `RUNNING_WAIT_S`)
+    assert found.due is None
+    assert log.getvalue().splitlines() == ["runner.alert pass_failing area=selfcheck pass=probe reason=processes"]
+    assert [line.split(" program=")[1] for line in lines] == ["true"]
+    assert spawner.RUNNING.count() == 0
+
+
 def test_refusals_outside_the_process_never_count_towards_the_minute_of_a_restart() -> None:
     """A series of `processes` refusals that runs on (alarm only) must not turn a single later `threads` refusal into a
     restart: the minute counts from the first refusal of a limit of the process itself."""
@@ -454,7 +492,8 @@ def test_a_restart_the_metrics_watchdog_asks_for_is_stored_counted_and_bound(run
     assert "runner.alert self_restart reason=metrics_stalled failed_s=180" in text
     assert held is False
     assert "runner.alert self_restart_held reason=metrics_stuck restarts_1h=3" in text
-    assert check.ASKED_REASONS == ("metrics_stalled", "metrics_stuck", "vm_class")  # `vm.device_class` asks as well
+    # `vm.device_class` and the reconcile step `decisions` (ADR-820) ask as well
+    assert check.ASKED_REASONS == ("metrics_stalled", "metrics_stuck", "vm_class", "decisions")
     assert set(check.COUNTED_REASONS) == {*check.REASONS, *check.ASKED_REASONS}
 
 

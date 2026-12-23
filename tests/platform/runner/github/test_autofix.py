@@ -3,7 +3,7 @@ only (`agent_runner.github.autofix`): the hub's orders fetched (`GET /v1/device/
 `fix_order_now`), the hub's text handed unchanged with `first` in an idle, working, starting and suspended session
 without yielding to a person's waiting prompt, the hub's hold (`hold_s`) and re-hand time (`rehand_after_s`) on the
 platform prompt, the outcomes `handed`, `taken`, `lost` and `refused` (an older guest without `first` fails visibly),
-the sealed chat event `pr.fix_instruction`, and no notice of the conflict watch or the keeper while an order is open
+the sealed chat event `pr.fix_instruction`, and no notice of the conflict watch while an order is open
 (`auto_fix.open`, `agent_runner.github.watch`); against a hub double, a guest double that records `first`, a GitHub
 double that fails on any call and a real PostgreSQL.
 
@@ -25,7 +25,7 @@ import pytest
 
 from agent_guest.schema import SchemaSet
 from agent_runner.billing import pause
-from agent_runner.github import autofix, fix_instruction, hints, keeper, watch
+from agent_runner.github import autofix, events, fix_instruction, hints, watch
 from agent_runner.github.client import GitHubClient
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.sessions import records
@@ -35,9 +35,9 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from ..operations.kit import TASK
 from .conftest import REPO
 from .run10_kit import R10, MockDouble, run10
-from .test_keeper import SIGNED, Deliverer, PromptGuest, state
 from .test_merge_base import APP, advance, world
-from .test_watch import Hub, also_assign, assign, checked_out, conflicting, with_hub
+from .test_watch import NOTICE, Hub, also_assign, assign, checked_out, conflicting, with_hub
+from .watch_kit import SIGNED, Deliverer, PromptGuest, state
 
 ORDER = "01a27394-0000-7000-8000-000000000001"
 PROMPT = "01a27394-0000-7000-8000-0000000000f1"
@@ -576,7 +576,7 @@ def test_the_chat_event_body_follows_the_contract() -> None:
 
 
 def test_the_hint_and_the_task_fetch_the_orders(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The hint `fix_order_now` fetches at once; the task fetches with every hint and with the keeper's tick, does
+    """The hint `fix_order_now` fetches at once; the task fetches with every hint and with the watch's tick, does
     nothing without a deliverer and logs a failing fetch. The first version's hint `pr_watch_now` is gone."""
     assert hints.HANDLERS["fix_order_now"] is autofix.hint
     assert "pr_watch_now" not in hints.HANDLERS
@@ -608,18 +608,17 @@ def test_the_hint_and_the_task_fetch_the_orders(monkeypatch: pytest.MonkeyPatch)
 
     asyncio.run(main())
     assert rounds == ["d1", "d2"]
-    assert keeper.TICK_S in waits
+    assert events.TICK_S in waits
     assert "autofix_tick_failed error=RuntimeError" in context.log.getvalue()
 
 
-def test_while_an_order_is_open_neither_the_watch_nor_the_keeper_tells_the_conflict(
+def test_while_an_order_is_open_the_watch_does_not_tell_the_conflict(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One prompt per conflict: an assignment item whose `auto_fix.fixing` names the link's pull request (the hub's
     `<owner>/<name>#<number>`, the repository compared without case) is read and reported as a conflict with `handed`,
-    but the watch hands no notice (also not to a working session it would tell itself), the keeper holds no candidate
-    of it, and nothing is sealed for an ended session; once `fixing` no longer names it the conflict is told as
-    ADR-608 says."""
+    but the watch hands no notice (to a working, an idle or a suspended session alike), and nothing is sealed for an
+    ended session; once `fixing` no longer names it the conflict is told as ADR-608 says."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -628,26 +627,22 @@ def test_while_an_order_is_open_neither_the_watch_nor_the_keeper_tells_the_confl
 
     async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
-        for session_state in ("working", "idle", "stopped"):
+        for session_state in ("working", "idle", "suspended", "stopped"):
             await state(r, sid, session_state)
             await assign(r, hub, sid, state_name=session_state)
             hub.items[0]["auto_fix"] = {"open": True, "fixing": [f"{REPO.upper()}#1"]}
             await watch.run_once(deliverer)
-            await keeper.run_once(deliverer)
             report = hub.reports[-1]
             assert (report["state"], report["reason"], report["notice"]) == ("conflict", "handed", None)
             assert files.prompts == []
-        context = r.ok.kit.session_env.context
-        local = [keeper.Candidate(sid, REPO, 1)]
-        assert watch.extra(context, local) == []
-        assert local == []
         await state(r, sid, "working")
         await assign(r, hub, sid, state_name="working")
         hub.items[0]["auto_fix"] = {"open": False, "fixing": []}
         await watch.run_once(deliverer)
+        await watch.run_once(deliverer)  # GitHub's second report of the conflict (`watch._confirmed`)
         [(to, _id, text, line)] = files.prompts
-        assert (to, line) == (sid, keeper.LINE)
-        assert "Conflicting files (1): src/app.py" in text
+        assert (to, line) == (sid, watch.LINE)
+        assert text.startswith(NOTICE)
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

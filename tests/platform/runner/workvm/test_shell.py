@@ -103,6 +103,30 @@ def test_sync_runner_reports_a_timeout(limactl: Path) -> None:
     assert (done.returncode, done.stdout, done.stderr) == (EXIT_TIMEOUT, "", "limactl: timed out")
 
 
+def test_a_start_the_process_bound_refuses_is_a_refused_call(
+    limactl: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The device-wide process bound of the spawner (VM-58) refuses a start: nothing ran, and every way of the slot's
+    `limactl` answers as it answers a call that started nothing - never an exception into a sampler or a pass."""
+    lines: list[str] = []
+    monkeypatch.setattr(spawner, "RUNNING", spawner.Running(1))
+    monkeypatch.setattr(spawner, "RUNNING_WAIT_S", 0.05)
+    monkeypatch.setattr(spawner, "log", lines.append)
+    assert spawner.RUNNING.hold(0)
+    assert call(vm(limactl), ["args", "x"]) == ShellResult(shell.EXIT_REFUSED, b"", False)
+    done = SlotCommand((), limactl=str(limactl)).sync_runner(0)(["list"], 5.0)
+    assert (done.returncode, done.stdout, done.stderr) == (
+        shell.EXIT_REFUSED,
+        "",
+        "limactl: spawn_refused process_limit",
+    )
+    (tmp_path / "acct").mkdir()
+    assert SlotCommand(("acct",), home_root=str(tmp_path)).allocated(0, ["vm-a"]) == {"vm-a": None}
+    assert len(lines) == 3
+    assert not (tmp_path / "argv.log").exists()
+    spawner.RUNNING.unhold()
+
+
 def test_vm_shell_runs_in_the_instance_without_stdin(limactl: Path, tmp_path: Path) -> None:
     result = call(vm(limactl), ["args", "sudo", "-n", "x"])
     assert result == ShellResult(0, b"sudo\n-n\nx\n", False)

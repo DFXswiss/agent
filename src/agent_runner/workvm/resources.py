@@ -1,20 +1,22 @@
 """Resource declarations of the scripts a work VM runs (13-work-vm.md section 2.1, ADR-390).
 
-The size of a work VM is a number of CPU cores N, a size of the device class's table (1, 2, 4, 8, 12 on M6; 1, 2, 4, 8,
-16 on M5), with RAM and disk from that row (`agent_runner.vm_size`). The
-script a job runs may state its N itself - for the implicit start of `workvm_exec`, for `workvm.request` with a
-`command` and for `test.run`.
+A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk by the owner's rule (owner decision of 2026-12-22, KONZEPT
+E-97, ADR-2054; `work_vm` of the catalogue): no larger work VM is offered. The parser below still reads every size of a
+device class's table, so a declaration of a repository is judged and refused by the hub's cap (`work_cap`) with a
+sentence that names the rule, and a declaration that names more is never silently rounded. The script a job runs may
+state its size itself - for the implicit start of `workvm_exec`, for `workvm.request` with a `command` and for
+`test.run`.
 
 **Declaration** - one line, the same in every language:
 
-    agent-resources: cpus=8 memory=16GiB disk=120GiB
+    agent-resources: cpus=1 memory=2GiB disk=15GiB
 
 - in a script file (shell, Python, JS/TS, Ruby, ...; also `pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg`): a
   comment line within the first `HEADER_LINES` lines. The line starts with a comment marker (`#`, `//`, `--`, `;`, `%`,
   `/*`, `*`, `<!--`, `'`, `rem`), then `agent-resources:`; a closing `*/` or `-->` at its end is allowed. A shebang may
   come first. Lines further down are not read.
 - in a `package.json`: the top-level key `"agent-resources"`, an object from script name to the same text,
-  `{"test": "cpus=8 memory=16GiB"}`.
+  `{"test": "cpus=1"}`.
 - in a Makefile: a comment line in the comment block directly above the target's rule line (a recipe line, which
   starts with a tab, is no part of it). A declaration in the first `HEADER_LINES` lines whose comment block is not
   directly above a rule applies to every target without its own.
@@ -172,13 +174,13 @@ class DeclarationError(Exception):
     def __init__(self, path: str, line: int, detail: str, *, code: str = "params_invalid") -> None:
         self.path, self.line, self.detail, self.code = path, line, detail, code
         if code == vm_size.CODE:
-            super().__init__(f"{vm_size.message(detail)} Resource declaration {path}:{line}.")
+            super().__init__(f"{vm_size.work_message(detail)} Resource declaration {path}:{line}.")
         else:
             super().__init__(f"Invalid resource declaration in {path}:{line}: {detail}")
 
 
 class TooLarge(Exception):
-    """A number of cores above the largest work VM of the device (`WORKVM_MAX_CPUS`)."""
+    """A number of cores above the largest work VM of the device (`decisions.workvm.max_size`)."""
 
 
 @dataclass(frozen=True)
@@ -213,7 +215,7 @@ class Need:
         )
 
     def text(self) -> str:
-        """The declaration as it is read (`cpus=8 memory=16GiB disk=120GiB`)."""
+        """The declaration as it is read (`cpus=1 memory=2GiB disk=15GiB`)."""
         disk = "" if self.disk_gib is None else f" disk={self.disk_gib}GiB"
         memory = self.memory_mib if self.declared_memory_mib is None else self.declared_memory_mib
         return f"cpus={self.cpus} memory={memory // 1024}GiB{disk}"
@@ -270,7 +272,7 @@ def printable(text: str) -> str:
 
 
 def parse(text: str, path: str, line: int) -> Need:
-    """The declaration text after `agent-resources:` (`cpus=8 [memory=16GiB] [disk=120GiB]`), strictly (module
+    """The declaration text after `agent-resources:` (`cpus=1 [memory=2GiB] [disk=15GiB]`), strictly (module
     docstring)."""
     values: dict[str, tuple[int, str]] = {}
     items = text.split()
@@ -279,7 +281,7 @@ def parse(text: str, path: str, line: int) -> Need:
     for item in items:
         match = _ITEM.fullmatch(item)
         if match is None:
-            raise DeclarationError(path, line, f"'{item}' is not key=value (cpus=8, memory=16GiB, disk=120GiB)")
+            raise DeclarationError(path, line, f"'{item}' is not key=value (cpus=1, memory=2GiB, disk=15GiB)")
         key, digits, unit = match.group(1), match.group(2), match.group(3)
         if key not in ("cpus", "memory", "disk"):
             raise DeclarationError(path, line, f"unknown key {key} (allowed: cpus, memory, disk)")
@@ -299,7 +301,7 @@ def parse(text: str, path: str, line: int) -> Need:
 def _cpus(number: int, unit: str, path: str, line: int) -> int:
     """The cores: a size of some class's table (`choose` checks the device's class), else `vm_size_invalid`."""
     if unit:
-        raise DeclarationError(path, line, "cpus is a whole number without a unit (cpus=8)")
+        raise DeclarationError(path, line, "cpus is a whole number without a unit (cpus=1)")
     try:
         return vm_size.cpus(number)
     except vm_size.VmSizeInvalid as error:
@@ -310,7 +312,7 @@ def _memory(cpus: int, number: int, unit: str, path: str, line: int) -> int:
     """A declared RAM in MiB: exactly the RAM of that size in the table of a class that offers it (`choose` checks the
     device's class), else `vm_size_invalid`."""
     if unit not in ("MiB", "GiB"):
-        raise DeclarationError(path, line, "memory needs the unit MiB or GiB (memory=16GiB)")
+        raise DeclarationError(path, line, "memory needs the unit MiB or GiB (memory=2GiB)")
     try:
         return vm_size.memory_of(cpus, number * 1024 if unit == "GiB" else number, f"{number}{unit}", None)
     except vm_size.VmSizeInvalid as error:
@@ -322,7 +324,7 @@ def _disk(cpus: int, number: int, unit: str, path: str, line: int) -> int:
     D3: the disk follows the cores and is never chosen on its own; `choose` checks the device's class), else
     `vm_size_invalid`."""
     if unit != "GiB":
-        raise DeclarationError(path, line, "disk needs the unit GiB (disk=120GiB)")
+        raise DeclarationError(path, line, "disk needs the unit GiB (disk=15GiB)")
     try:
         return vm_size.disk_of(cpus, number, f"{number}{unit}", None)
     except vm_size.VmSizeInvalid as error:
@@ -346,7 +348,7 @@ def _declaration(raw: str) -> str | None:
     if tail[:1] not in ("", ":", "=") and not tail[0].isspace():
         return None  # another word (`agent-resources-docs`)
     if word != KEYWORD or not tail.startswith(":"):
-        # `agent-resources cpus=8`, `agent-resources= ...`, `Agent-Resources: ...`: a declaration written wrongly
+        # `agent-resources cpus=1`, `agent-resources= ...`, `Agent-Resources: ...`: a declaration written wrongly
         return _MALFORMED
     rest = tail[1:].strip()
     for closing in ("*/", "-->"):
@@ -404,7 +406,7 @@ def package(path: str, data: bytes, script: str) -> tuple[Need | None, str | Non
     for name, value in entries.items():
         entry_line = _line_of(text, json.dumps(name), after=line)
         if not isinstance(value, str):
-            raise DeclarationError(path, entry_line, f'the entry "{name}" must be a text like "cpus=8 memory=16GiB"')
+            raise DeclarationError(path, entry_line, f'the entry "{name}" must be a text like "cpus=1 memory=2GiB"')
         need = parse(value, path, entry_line)
         if name == script:
             found = need
@@ -964,19 +966,23 @@ async def declared(command: str, cwd: str, read: Read) -> Need | None:
 
 
 def choose(
-    need: Need | None, requested: int | None, *, max_cpus: int, vm_class: str = vm_size.DEFAULT_CLASS
+    need: Need | None, requested: int | None, *, max_cpus: int, vm_class: str | None = vm_size.DEFAULT_CLASS
 ) -> Choice | None:
     """The cores for `need` and the cores a request names (`requested`, already checked as a size of some class): the
     larger of both, `declared` when the declaration chose them (also when both name the same), else `requested`; None
     when neither names any. The VM's RAM is the one of those cores on the device's class (`vm_class`).
     `vm_size.VmSizeInvalid` for cores, or a declared RAM or disk, that the table of the device's class does not hold;
-    `TooLarge` above `max_cpus`, the largest work VM of the device."""
+    `TooLarge` above `max_cpus`, the largest work VM of the device (of any class for a placed run)."""
     if need is None and requested is None:
         return None
     cpus = max(need.cpus if need is not None else 0, requested or 0)
     # the size, and a declared RAM or disk, must be those of the table of the device's class (ADR-1085 D15):
-    # `VmSizeInvalid` (12 cores only on M6, 16 only on M5)
+    # `VmSizeInvalid` (12 cores only on M6, 16 only on M5); `vm_class` None: a placed run (rule E-92, ADR-1776), judged
+    # by the classes whose table holds the whole declaration - the hub places it only on a device of such a class
+    # (`agent_hub.capacity.starts.run_classes`), never by this device's class
     vm_size.cpus(cpus, vm_class)
+    if vm_class is None:
+        vm_class = _holding_class(need, cpus)
     if need is not None:
         vm_size.cpus(need.cpus, vm_class)
         if need.declared_memory_mib is not None:
@@ -989,12 +995,37 @@ def choose(
         need = replace(need, memory_mib=memory)
     if cpus > max_cpus:
         asked = f"The resource declaration {', '.join(need.sources)} ({need.text()})" if need is not None else "It"
+        # ADR-2054: the sentence names no larger work VM as one to get, only the rule of the work VMs
         raise TooLarge(
-            f"{asked} needs {vm_size.label(cpus, vm_size.memory_mib(cpus, vm_class))}, more than the largest work VM"
-            f" of the device, {vm_size.label(max_cpus, vm_size.memory_mib(max_cpus, vm_class))}."
+            f"{asked} needs {vm_size.label(cpus, vm_size.memory_mib(cpus, vm_class))}, more than this device gives one"
+            f" work VM. {vm_size.WORK_SENTENCE}"
         )
     reason = DECLARED if need is not None and need.cpus == cpus else REQUESTED
     return Choice(cpus, reason, need, vm_size.memory_mib(cpus, vm_class))
+
+
+def _holding_class(need: Need | None, cpus: int) -> str:
+    """The first class that offers `cpus` and whose table holds the whole declaration (its cores, and its RAM and disk
+    where it names them). `vm_size.VmSizeInvalid` when none does: naming the RAM or disk no class holds, or - when each
+    is in some class's table but no one table holds them together - the declaration's disk."""
+    offering = [name for name, found in vm_size.CLASSES.items() if cpus in found.cpus]
+    if need is None:
+        return offering[0]
+    holding = [
+        name
+        for name in offering
+        if need.cpus in vm_size.CLASSES[name].cpus
+        and need.declared_memory_mib in (None, vm_size.memory_mib(need.cpus, name))
+        and need.disk_gib in (None, vm_size.disk_gib(need.cpus, name))
+    ]
+    if holding:
+        return holding[0]
+    vm_size.cpus(need.cpus, None)
+    if need.declared_memory_mib is not None:
+        vm_size.memory_of(need.cpus, need.declared_memory_mib, f"{need.declared_memory_mib}MiB", None)
+    if need.disk_gib is not None:
+        vm_size.disk_of(need.cpus, need.disk_gib, f"{need.disk_gib}GiB", None)
+    raise vm_size.VmSizeInvalid(vm_size.disk_not_following(f"{need.disk_gib}GiB"))
 
 
 def on_vm(need: Need | None, cpus: int, memory_mib: int) -> Choice:

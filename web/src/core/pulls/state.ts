@@ -44,9 +44,35 @@ export const obligationsKey = (wg: string): string => `${wg} obligation`;
  *  whole list's IDs or figures. */
 export const personListKey = (wg: string, person: string, obligations = false): string =>
   `${wg} ${obligations ? 'obligation' : 'open'} person ${person}`;
-/** Whether `key` is a list of one person of `wg` (`personListKey`, the open or the obligations list). */
+/** The workgroup's open list (or its list of open obligations) as the hub filters it by the page's filters at the top:
+ *  the responsible person (null: every person) and the age (null: every age, the query `age` of the feature
+ *  `pulls_age_filter`, ADR-1516 section 11). Without an age it is `personListKey`; with one a list of its own as well. */
+export const filteredListKey = (
+  wg: string,
+  person: string | null,
+  age: string | null,
+  obligations = false,
+): string | null => {
+  if (age === null) return person === null ? null : personListKey(wg, person, obligations);
+  return `${wg} ${obligations ? 'obligation' : 'open'} age ${age} person ${person ?? ''}`;
+};
+/** Whether `key` is a list of `wg` the page's filters at the top keep (`filteredListKey`, the open or the obligations
+ *  list). */
 export const isPersonListOf = (key: string, wg: string, obligations = false): boolean =>
-  key.startsWith(`${wg} ${obligations ? 'obligation' : 'open'} person `);
+  key.startsWith(`${wg} ${obligations ? 'obligation' : 'open'} person `) ||
+  key.startsWith(`${wg} ${obligations ? 'obligation' : 'open'} age `);
+/** The person and the age of a list `filteredListKey` made, null for any other key. */
+export function filtersOf(
+  key: string,
+  wg: string,
+  obligations = false,
+): { readonly person: string | null; readonly age: string | null } | null {
+  const kind = `${wg} ${obligations ? 'obligation' : 'open'} `;
+  if (key.startsWith(`${kind}person `)) return { person: key.slice(`${kind}person `.length), age: null };
+  const found = key.startsWith(`${kind}age `) ? /^(\S+) person (.*)$/.exec(key.slice(`${kind}age `.length)) : null;
+  if (found === null) return null;
+  return { age: found[1]!, person: found[2] === '' ? null : found[2]! };
+}
 /** `wg` and the pull request's key (`core/pulls/address.ts` `pullKey`). */
 export const statusKey = (wg: string, key: string): string => `${wg} ${key}`;
 
@@ -93,7 +119,14 @@ const figureFields = ({ counts, stalePeople, openPeople = null }: ListFigures) =
 
 /** The list that holds only the figures of a workgroup's whole open list, for every person (the one page "Pull
  *  Requests" reads them for its filter of the responsible person, whoever is chosen; PULLS-ONE-PAGE). */
-export const figuresKey = (wg: string): string => `${wg} figures`;
+export const figuresKey = (wg: string, age: string | null = null): string =>
+  age === null ? `${wg} figures` : `${wg} figures ${age}`;
+
+/** The age of a list of figures (`figuresKey`) of `wg`: null for the figures of every age, undefined for another key. */
+export function figuresAgeOf(key: string, wg: string): string | null | undefined {
+  if (key === figuresKey(wg)) return null;
+  return key.startsWith(`${figuresKey(wg)} `) ? key.slice(figuresKey(wg).length + 1) : undefined;
+}
 
 /** A page of a list: the links enter `links`; the first page replaces the IDs and the hub's figures (`counts` and
  *  `stalePeople`, each absent from an older hub), a further one appends and keeps them. A link whose kept state changed

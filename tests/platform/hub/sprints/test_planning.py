@@ -29,6 +29,7 @@ from tests.platform.hub.sprints.support import (
     topic,
 )
 from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.workitems.support import followed
 
 
 def _story(desk: Desk, topic_id: str, subtasks: int = 2) -> tuple[str, list[str]]:
@@ -129,6 +130,7 @@ def test_a_sub_task_takes_its_new_parent_s_sprint(desk: Desk) -> None:
     assert sprint_id(desk, child) == sprint
     assert [row[3] for row in audited(desk, "task.fields") if row[2] == child][-1] == {
         "parent_id": story,
+        "from_parent_id": other,
         "sprint_id": sprint,
     }
     # a sub-task created under a parent in a sprint follows it at once
@@ -168,8 +170,12 @@ def test_a_topic_move_leaves_the_sprint_of_the_old_topic(desk: Desk) -> None:
     assert sprints(desk, [story, *subtasks]) == [None, None, None]
     story_rows = [row[3] for row in audited(desk, "task.fields") if row[2] == story]
     assert story_rows[-1] == {"topic_id": elsewhere, "sprint_id": None}
+    # the sub-tasks left the sprint with the story in the request; their topic follows after it (the job, V39)
     child_rows = [row[3] for row in audited(desk, "task.fields") if row[2] == subtasks[0]]
-    assert child_rows[-1] == {"topic_id": elsewhere, "cause": "parent_moved", "sprint_id": None}
+    assert child_rows[-1] == {"cause": "parent_sprint", "sprint_id": None}
+    assert followed(desk) == 2
+    child_rows = [row[3] for row in audited(desk, "task.fields") if row[2] == subtasks[0]]
+    assert child_rows[-1] == {"topic_id": elsewhere, "cause": "parent_moved"}
     # a move with a sprint of the new topic's board in the same request plans it there
     other_board, _same = scrum(desk, elsewhere)
     there = sprint_of(desk, other_board)

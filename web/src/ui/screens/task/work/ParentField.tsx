@@ -98,26 +98,38 @@ type Numbered = { readonly number: number } & (
   { readonly status: 'ready'; readonly ids: readonly string[] } | { readonly status: 'error'; readonly code: string }
 );
 
-/** The picker of a new parent (module comment). */
-function Picker({
-  row,
+/** Where the picker looks: the organization and the workgroup of the parent, the task it picks for (null: a task not
+ *  captured yet, the capture form's, WM-18) and its words for the list's name. */
+export interface PickerScope {
+  readonly org: string;
+  readonly wg: string;
+  readonly task: string | null;
+  readonly words: string;
+}
+
+/** The picker of a new parent (module comment); the capture form uses it too, with its own test ids (`prefix`). */
+export function ParentPicker({
+  scope,
   level,
   types,
   onChoose,
   onRemove,
   onClose,
+  prefix = 'task.parent',
 }: {
-  readonly row: WorkRow;
+  readonly scope: PickerScope;
   readonly level: Level;
   readonly types: OrgTypes['types'];
   readonly onChoose: (parent: TaskRow) => void;
   readonly onRemove: (() => void) | null;
   readonly onClose: () => void;
+  readonly prefix?: string;
 }) {
   const { app } = useAppEnv();
   const { t, error, locale } = useI18n();
   const id = useId();
-  const task = useTaskWords(row);
+  const task = scope.words;
+  const row = { org_id: scope.org, wg_id: scope.wg, task_id: scope.task };
   const input = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
   const number = typedNumber(text);
@@ -244,7 +256,7 @@ function Picker({
     <div
       className="flex w-full min-w-0 flex-col gap-2 rounded border border-theme-border bg-theme-surface p-2"
       onKeyDown={onKey}
-      data-testid="task.parent.picker"
+      data-testid={`${prefix}.picker`}
     >
       <label htmlFor={`${id}-search`} className="text-xs text-theme-text-muted">
         {t('work.page.parent.search')}
@@ -258,26 +270,26 @@ function Picker({
         placeholder={t('work.page.parent.placeholder')}
         onChange={(event) => setText(event.target.value)}
         aria-controls={`${id}-list`}
-        data-testid="task.parent.search"
+        data-testid={`${prefix}.search`}
       />
       <ul
         id={`${id}-list`}
         className="flex flex-col gap-1"
         aria-label={t('work.page.parent.candidates', { task })}
         aria-busy={searching || page.status === 'loading'}
-        data-testid="task.parent.candidates"
+        data-testid={`${prefix}.candidates`}
       >
         {candidates.map((candidate) => (
           <li key={candidate.task_id}>
-            <Candidate row={candidate} onChoose={onChoose} />
+            <Candidate row={candidate} onChoose={onChoose} prefix={prefix} />
           </li>
         ))}
       </ul>
-      <p className="text-sm text-theme-text-body" data-testid="task.parent.status">
+      <p className="text-sm text-theme-text-body" data-testid={`${prefix}.status`}>
         {statusText}
       </p>
       {/* the live region says a search once it settled, never "Searching" with every key */}
-      <LiveRegion text={announced} testId="task.parent.announce" />
+      <LiveRegion text={announced} testId={`${prefix}.announce`} />
       {numberFailed !== null && (
         <button
           type="button"
@@ -288,7 +300,7 @@ function Picker({
             setNumbered(null);
             setNumberRound((value) => value + 1);
           }}
-          data-testid="task.parent.number.retry"
+          data-testid={`${prefix}.number.retry`}
         >
           {t('work.page.parent.retry')}
         </button>
@@ -318,8 +330,8 @@ function Picker({
                 ? { text: t('work.page.parent.failed', { reason: error(page.code).title }), code: page.code }
                 : null,
             further,
-            testId: 'task.parent.scan',
-            furtherTestId: 'task.parent.further',
+            testId: `${prefix}.scan`,
+            furtherTestId: `${prefix}.further`,
           }}
         />
       )}
@@ -329,7 +341,7 @@ function Picker({
             type="button"
             className="min-h-11 rounded border border-theme-border px-4 text-sm"
             onClick={onRemove}
-            data-testid="task.parent.remove"
+            data-testid={`${prefix}.remove`}
           >
             {t('work.page.parent.remove')}
           </button>
@@ -338,7 +350,7 @@ function Picker({
           type="button"
           className="min-h-11 rounded border border-theme-border px-4 text-sm"
           onClick={onClose}
-          data-testid="task.parent.cancel"
+          data-testid={`${prefix}.cancel`}
         >
           {t('work.page.parent.cancel')}
         </button>
@@ -348,14 +360,22 @@ function Picker({
 }
 
 /** One task the picker offers: its key before its title. */
-function Candidate({ row, onChoose }: { readonly row: TaskRow; readonly onChoose: (parent: TaskRow) => void }) {
+function Candidate({
+  row,
+  onChoose,
+  prefix,
+}: {
+  readonly row: TaskRow;
+  readonly onChoose: (parent: TaskRow) => void;
+  readonly prefix: string;
+}) {
   const words = useTaskWords(row);
   return (
     <button
       type="button"
       className="min-h-11 w-full rounded border border-theme-border px-2 text-left text-sm text-theme-text hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus [overflow-wrap:anywhere]"
       onClick={() => onChoose(row)}
-      data-testid="task.parent.candidate"
+      data-testid={`${prefix}.candidate`}
       data-task={row.task_id}
     >
       {words}
@@ -504,8 +524,8 @@ export function ParentField({ row, writer }: { readonly row: WorkRow; readonly w
       )}
       {pending && <PendingMark testId="task.parent.pending" />}
       {picking && (
-        <Picker
-          row={row}
+        <ParentPicker
+          scope={{ org: row.org_id, wg: row.wg_id, task: row.task_id, words: task }}
           level={above}
           types={types.types}
           onChoose={(next) => change(next, taskWords(app.store.getState(), next, t('tasks.title.loading')))}

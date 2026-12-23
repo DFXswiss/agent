@@ -578,7 +578,8 @@ def test_the_claim_triggers_name_the_working_roles(desk: Desk) -> None:
     sources = [
         str(row[0])
         for row in desk.fleet.rows(
-            "SELECT prosrc FROM pg_proc WHERE proname IN ('core_pull_claimed_now', 'core_pull_claimed')"
+            "SELECT prosrc FROM pg_proc"
+            " WHERE proname IN ('core_pull_claimed_now', 'core_pull_claimed', 'core_pull_responsible_now')"
             " UNION ALL SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgname = 'core_pull_task_claims'"
         )
     ]
@@ -587,9 +588,11 @@ def test_the_claim_triggers_name_the_working_roles(desk: Desk) -> None:
         for source in sources
         for found in re.findall(r"role (?:IN \(|= ANY \(ARRAY\[)([^)\]]*)", source)
     ]
-    # `core_pull_claimed_now`; the trigger's link branch (the task's lock), its close branch (whether the task has a
-    # working row, its locks and its claims, `20261219004512_task_close_triggers`); the trigger's condition
-    assert sorted(lists) == sorted([WORKING_ROLES[1:]] * 5 + [WORKING_ROLES]), lists
+    # without `created` (it claims without an open task): `core_pull_claimed_now` and the claims of the trigger's close
+    # branch; with it (`20261222190503_core_pull_responsible_task`: the rule `created` depends on the task's state too):
+    # the rule `working` of `core_pull_responsible_now` and of the close branch, the link branch (the task's lock), the
+    # close branch's question, locks and selection of the pull requests, and the trigger's condition
+    assert sorted(lists) == sorted([WORKING_ROLES[1:]] * 2 + [WORKING_ROLES] * 7), lists
     assert WORKING_ROLES[0] == "created"
 
 
@@ -916,6 +919,7 @@ def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:
     assert setting.status_code == 200, setting.text
     get(desk, "/open-list", repo="dfxswiss/agent")
     get(desk, "/open-history")
+    get(desk, "/open-all")
     overview = desk.scene.reader.browser.get(f"/v1/orgs/{desk.scene.org}/pull-overview")
     assert overview.status_code == 200, overview.text
     assert {route: _count(route) - before[route] for route in metrics.ROUTES} == {
@@ -928,6 +932,7 @@ def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:
         "open_list": 1,
         "overview": 1,
         "open_history": 1,
+        "open_all": 1,
     }
     found = desk.fleet.rows("SELECT action FROM hub.audit WHERE action LIKE %s", "read.org.pull%")
     actions = {row[0] for row in found}
@@ -939,6 +944,7 @@ def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:
         "read.org.pull_ignores",
         "read.org.pull_open_counts",
         "read.org.pull_open_list",
+        "read.org.pull_open_all",
         "read.org.pull_open_history",
         "read.org.pull_overview",
     }

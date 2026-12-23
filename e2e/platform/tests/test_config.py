@@ -5,7 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from orchestrator.config import DEAD_PROXY, ConfigError, RunConfig, build_config, clean_env, home_relative, port
+from orchestrator.config import (
+    DEAD_PROXY,
+    ConfigError,
+    RunConfig,
+    build_config,
+    clean_env,
+    default_sizes,
+    home_relative,
+    port,
+)
 from support import CORE, World
 
 
@@ -87,6 +96,19 @@ def test_valid_configuration(world: World) -> None:
     assert default.memory_budget_mib is None
     assert default.artifacts == CORE / "e2e" / "platform" / "artifacts"
     assert default.remote_agent_src == str(world.agent)
+
+
+def test_the_vm_memory_is_a_size_every_class_offers(world: World, tmp_path: Path) -> None:
+    """The run sets the hub's platform default `vm_size.cpus` from `E2E_VM_MEMORY_MIB` (ADR-820), which the hub takes
+    only for a size every class offers (Review 1 of #1966): anything else (6144: 3 cores; 24576: 12 cores, which the
+    class M5 does not offer) is refused before the run."""
+    assert default_sizes(CORE) == (1, 2, 4, 8)
+    assert build(world, E2E_VM_MEMORY_MIB="16384").vm_memory_mib == 16384
+    for memory in ("6144", "1024", "9000", "24576", "32768"):
+        with pytest.raises(ConfigError, match="E2E_VM_MEMORY_MIB must be the memory of a size every class offers"):
+            build(world, E2E_VM_MEMORY_MIB=memory)
+    with pytest.raises(ConfigError, match="names no class"):
+        default_sizes(tmp_path)
 
 
 def test_home_relative_and_ports(tmp_path: Path) -> None:

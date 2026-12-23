@@ -5,6 +5,9 @@ Amends
 [ADR-386](386-migration-numbers-of-parallel-pull-requests.md) §1: the refusal at the merge that §1 decided is now
 also made by `github.merge`, not only by a required status.
 Section 3's decision D-855-1 is answered by the owner's order of 2026-12-21 (ADR-1921 correction): `agent/migrations` is no required check of `develop`.
+Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone, so section 1's refusal text is no longer the keeper's note - it is `github.migration_note.merge_refusal` (the former `keeper_migrations.note` and `merge_refusal`);
+no platform commit renames a migration on a task branch, the session learns of a collision only from the status `agent/migrations` and the refusal of `github.merge` (`github.migration_note.merge_refusal`), which now carries the keeper's note;
+the keeper's notice to an idle or suspended session has no counterpart yet (open, status of P9a in ADR-1316); and the transfer kinds `keeper_export` and `keeper_import` are refused.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -64,7 +67,8 @@ request's files need `pull_requests: read`.
 Since PR #1002 every App token of `github.merge` holds it (the merge reads
 the pull request itself, which GitHub refuses without it on a private repository, ADR-681 §2), so the check's client
 (`merge.MIGRATION_READS`) has the same permissions and reuses the kept token.
-Since ADR-1153 the check opens no client of its own: it reads the files with the gates' client of every merge, whose reads hold `pull_requests` through the light-check rule (`merge.LIGHT_READS`), and auto-merge with its facts client (`automerge.READS`).
+Since ADR-1153 the check opens no client of its own: it reads the files with the gates' client of every merge, whose reads hold `pull_requests` through `merge.MIGRATION_READS` (`merge.gate_reads`), and auto-merge with its facts client (`automerge.READS`).
+Until WP-29c ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), amendment of 2026-12-21) those reads held `pull_requests` through the light-check rule (`merge.LIGHT_READS`), which the pre-check of `github.merge` no longer applies.
 
 Two merges of the platform at once: on a declaring base the executor merges one pull request at a time per
 repository and base (`merge.serialised`): an in-process lock first, so a waiting merge holds no store connection, then

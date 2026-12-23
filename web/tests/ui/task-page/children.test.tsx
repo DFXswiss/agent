@@ -4,12 +4,13 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { render } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { putReaders } from '../../../src/core/store/slices/readers';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import type { WorkRow } from '../../../src/core/work/naming';
+import { FOLLOW_POLL_MS } from '../../../src/core/work/follow';
 import { EMPTY_DIRECTORY } from '../../../src/core/tasks/directory';
 import { I18nProvider } from '../../../src/ui/i18n';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
@@ -64,6 +65,8 @@ async function world(total = 3, fields: Record<string, unknown> = {}) {
     return { tasks: page, next_before: next };
   });
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  // no sub-task follows the task: the line of the follow shows nothing
+  t.client.on(`GET /v1/tasks/${TASK}/follow`, () => ({ task_id: TASK, follow: null }));
   return { t, row, rows };
 }
 
@@ -470,5 +473,325 @@ describe('the full list of the children', () => {
     expect(field).toHaveFocus();
     // no empty introduction stands above the list
     expect(screen.queryByTestId('task.children.page.intro')).toBeNull();
+  });
+});
+
+describe('the sub-tasks that follow a moved task (inventory V39)', () => {
+  const follow = (fields: Record<string, unknown>) => ({
+    task_id: TASK,
+    follow: {
+      state: 'running',
+      topic_id: TOPIC,
+      requested_at: '2026-12-22T12:00:00.000Z',
+      finished_at: null,
+      attempts: 0,
+      reason: null,
+      subtasks: 1200,
+      pending: 1100,
+      ...fields,
+    },
+  });
+
+  afterEach(() => vi.useRealTimers());
+
+  it('says calmly how many are still to go, reads again while they follow and says nothing once done', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { t, row } = await world(2);
+    const answers = [follow({}), follow({ pending: 3 }), follow({ state: 'done', pending: 0 })];
+    t.client.on(`GET /v1/tasks/${TASK}/follow`, () => answers.shift()!);
+    mountWork(t, <TaskChildren row={row} writer={false} directory={EMPTY_DIRECTORY} />);
+    const line = await screen.findByTestId('task.children.follow');
+    expect(line).toHaveAttribute('data-state', 'running');
+    expect(line).toHaveAttribute('role', 'status');
+    expect(line).toHaveTextContent("The sub-tasks are being moved to this task's topic: 1,100 of 1,200 still to go.");
+    await act(() => vi.advanceTimersByTimeAsync(FOLLOW_POLL_MS));
+    await waitFor(() => expect(screen.getByTestId('task.children.follow')).toHaveTextContent('3 of 1,200'));
+    await act(() => vi.advanceTimersByTimeAsync(FOLLOW_POLL_MS));
+    await waitFor(() => expect(screen.queryByTestId('task.children.follow')).toBeNull());
+    expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(3);
+    // ended: no further read
+    await act(() => vi.advanceTimersByTimeAsync(FOLLOW_POLL_MS * 3));
+    expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(3);
+  });
+
+  it('shows nothing while only the frames of the sub-tasks follow (a move under another epic)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { t, row } = await world(1);
+    const answers = [follow({ pending: 0 }), follow({ state: 'done', pending: 0 })];
+    t.client.on(`GET /v1/tasks/${TASK}/follow`, () => answers.shift()!);
+    mountWork(t, <TaskChildren row={row} writer={false} directory={EMPTY_DIRECTORY} />);
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(1));
+    expect(screen.queryByTestId('task.children.follow')).toBeNull();
+    // still running: read again until it ended
+    await act(() => vi.advanceTimersByTimeAsync(FOLLOW_POLL_MS));
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(2));
+    expect(screen.queryByTestId('task.children.follow')).toBeNull();
+  });
+
+  it('says how many stayed behind and why, in both languages', async () => {
+    for (const [reason, words] of [
+      ['keys_exhausted', 'the topic has no key numbers left for them.'],
+      ['attempts_exhausted', 'the hub could not write them.'],
+    ] as const) {
+      const { t, row } = await world(1);
+      t.client.on(`GET /v1/tasks/${TASK}/follow`, () => follow({ state: 'failed', reason, pending: 2 }));
+      const view = mountWork(t, <TaskChildren row={row} writer={false} directory={EMPTY_DIRECTORY} />);
+      const line = await screen.findByTestId('task.children.follow');
+      expect(line).toHaveAttribute('data-state', 'failed');
+      expect(line).toHaveTextContent(
+        `2 sub-tasks could not be moved to this task's topic: ${words} Moving the task again tries once more.`,
+      );
+      view.unmount();
+    }
+    // a failed follow whose sub-tasks were each written to the task's topic since has nobody left behind: no line
+    for (const reason of ['keys_exhausted', 'attempts_exhausted'] as const) {
+      const { t, row } = await world(1);
+      t.client.on(`GET /v1/tasks/${TASK}/follow`, () => follow({ state: 'failed', reason, pending: 0 }));
+      const view = mountWork(t, <TaskChildren row={row} writer={false} directory={EMPTY_DIRECTORY} />);
+      await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(1));
+      expect(screen.queryByTestId('task.children.follow')).toBeNull();
+      view.unmount();
+    }
+    // a follow said done while sub-tasks are without the task's topic: they are never hidden, in both languages
+    for (const [locale, words] of [
+      ['en', "2 of 5 sub-tasks do not have this task's topic. Moving the task again moves them."],
+      [
+        'de',
+        '2 von 5 Unter-Tasks haben nicht das Thema dieses Tasks. Wird der Task noch einmal verschoben, folgen sie ihm.',
+      ],
+    ] as const) {
+      const { t, row } = await world(1);
+      t.client.on(`GET /v1/tasks/${TASK}/follow`, () => follow({ state: 'done', subtasks: 5, pending: 2 }));
+      const view = mountWork(t, <TaskChildren row={row} writer={false} directory={EMPTY_DIRECTORY} />, { locale });
+      const line = await screen.findByTestId('task.children.follow');
+      expect(line).toHaveAttribute('data-state', 'left');
+      expect(line).toHaveTextContent(words);
+      view.unmount();
+    }
+    const { t, row } = await world(1);
+    t.client.on(`GET /v1/tasks/${TASK}/follow`, () => follow({ subtasks: 5, pending: 3 }));
+    mountWork(t, <TaskChildren row={row} writer={false} directory={EMPTY_DIRECTORY} />, { locale: 'de' });
+    expect(await screen.findByTestId('task.children.follow')).toHaveTextContent(
+      'Die Unter-Tasks werden ins Thema dieses Tasks verschoben: noch 3 von 5.',
+    );
+  });
+
+  it('reads again after a move of the task, and shows nothing for a failed or malformed read', async () => {
+    const { t, row } = await world(1);
+    let answer: () => unknown = () => {
+      throw new HubError('unavailable', 503);
+    };
+    t.client.on(`GET /v1/tasks/${TASK}/follow`, () => answer());
+    const view = mountWork(t, <TaskChildren row={row} writer={false} directory={EMPTY_DIRECTORY} />);
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(1));
+    expect(screen.queryByTestId('task.children.follow')).toBeNull();
+    // the task moved to another topic: read again; a failed follow without its reason is no answer of the hub
+    answer = () => follow({ state: 'failed', reason: null });
+    const moved = '0190f000-0000-7000-8000-00000000aaaa';
+    view.update(<TaskChildren row={{ ...row, topic_id: moved }} writer={false} directory={EMPTY_DIRECTORY} />);
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(2));
+    expect(screen.queryByTestId('task.children.follow')).toBeNull();
+    answer = () => follow({});
+    view.update(<TaskChildren row={{ ...row, topic_id: null }} writer={false} directory={EMPTY_DIRECTORY} />);
+    expect(await screen.findByTestId('task.children.follow')).toHaveAttribute('data-state', 'running');
+    // a page that went: an answer, or a failure, that comes after it changes nothing
+    for (const settle of ['resolve', 'reject'] as const) {
+      const late = held<unknown>();
+      answer = () => late.promise;
+      const calls = t.client.of(`GET /v1/tasks/${TASK}/follow`).length;
+      const shown = mountWork(t, <TaskChildren row={row} writer={false} directory={EMPTY_DIRECTORY} />);
+      await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(calls + 1));
+      shown.unmount();
+      if (settle === 'resolve') late.resolve(follow({ pending: 1 }));
+      else late.reject(new HubError('unavailable', 503));
+      await act(() => late.promise.catch(() => undefined));
+    }
+    view.unmount();
+  });
+
+  const failed = (fields: Record<string, unknown> = {}) =>
+    follow({ state: 'failed', reason: 'attempts_exhausted', finished_at: '2026-12-22T12:00:16.000Z', ...fields });
+  const RETRY = `POST /v1/tasks/${TASK}/follow/retry`;
+  const NAME = "Try again to move the sub-tasks to this task's topic";
+
+  it('gives a writer "Try again" on a failed follow, waits while it is sent and follows the hub\'s answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { t, row } = await world(1);
+    const reads = [failed({ pending: 2 }), follow({ pending: 1 }), follow({ state: 'done', pending: 0 })];
+    t.client.on(`GET /v1/tasks/${TASK}/follow`, () => reads.shift()!);
+    const sent = held<unknown>();
+    t.client.on(RETRY, () => sent.promise);
+    mountWork(t, <TaskChildren row={row} writer={true} directory={EMPTY_DIRECTORY} />);
+    const button = await screen.findByRole('button', { name: NAME });
+    expect(button).toHaveTextContent('Try again');
+    expect(button).toHaveAttribute('data-testid', 'task.children.follow-retry');
+    expect(screen.getByTestId('task.children.follow')).toHaveAttribute('data-state', 'failed');
+    fireEvent.click(button);
+    // waiting for the hub: a second click sends nothing
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(button);
+    expect(t.client.of(RETRY)).toHaveLength(1);
+    sent.resolve(follow({ pending: 2 }));
+    await waitFor(() => expect(screen.getByTestId('task.children.follow')).toHaveAttribute('data-state', 'running'));
+    expect(screen.queryByTestId('task.children.follow-retry')).toBeNull();
+    // the focus went from the button that left to the line that replaced it
+    expect(document.activeElement).toBe(screen.getByTestId('task.children.follow'));
+    // read again while it runs, until it ended
+    await waitFor(() => expect(screen.getByTestId('task.children.follow')).toHaveTextContent('1 of 1,200'));
+    await act(() => vi.advanceTimersByTimeAsync(FOLLOW_POLL_MS));
+    await waitFor(() => expect(screen.queryByTestId('task.children.follow')).toBeNull());
+    expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(3);
+    expect(t.client.of(RETRY)).toHaveLength(1);
+  });
+
+  it('keeps the focus off the body when the line it went to leaves with the follow done (06-web.md)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { t, row } = await world(1);
+    const reads = [failed({ pending: 2 }), follow({ pending: 2 }), follow({ state: 'done', pending: 0 })];
+    t.client.on(`GET /v1/tasks/${TASK}/follow`, () => reads.shift()!);
+    t.client.on(RETRY, () => follow({ pending: 2 }));
+    mountWork(t, <TaskChildren row={row} writer={true} directory={EMPTY_DIRECTORY} />);
+    const button = await screen.findByRole('button', { name: NAME });
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('task.children.follow')));
+    await act(() => vi.advanceTimersByTimeAsync(FOLLOW_POLL_MS));
+    await waitFor(() => expect(screen.queryByTestId('task.children.follow')).toBeNull());
+    // the line left with the focus: the children's section, which stays, takes it - never the body
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('task.children')));
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('keeps the focus off the body when the retry ends the follow at once', async () => {
+    const { t, row } = await world(1);
+    t.client.on(`GET /v1/tasks/${TASK}/follow`, () => failed({ pending: 2 }));
+    t.client.on(RETRY, () => follow({ state: 'done', pending: 0 }));
+    mountWork(t, <TaskChildren row={row} writer={true} directory={EMPTY_DIRECTORY} />);
+    const button = await screen.findByRole('button', { name: NAME });
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.queryByTestId('task.children.follow')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('task.children')));
+  });
+
+  it('never takes a focus the person moved elsewhere meanwhile', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { t, row } = await world(1);
+    const reads = [failed({ pending: 2 }), follow({ pending: 2 }), follow({ state: 'done', pending: 0 })];
+    t.client.on(`GET /v1/tasks/${TASK}/follow`, () => reads.shift()!);
+    const sent = held<unknown>();
+    t.client.on(RETRY, () => sent.promise);
+    mountWork(t, <TaskChildren row={row} writer={true} directory={EMPTY_DIRECTORY} />);
+    const button = await screen.findByRole('button', { name: NAME });
+    button.focus();
+    fireEvent.click(button);
+    // while the retry is sent the person goes on to a child
+    const link = (await screen.findAllByTestId('task.children.link'))[0]!;
+    link.focus();
+    sent.resolve(follow({ pending: 2 }));
+    await waitFor(() => expect(screen.getByTestId('task.children.follow')).toHaveAttribute('data-state', 'running'));
+    expect(document.activeElement).toBe(link);
+    // the line leaves without the focus: it stays with the child
+    await act(() => vi.advanceTimersByTimeAsync(FOLLOW_POLL_MS));
+    await waitFor(() => expect(screen.queryByTestId('task.children.follow')).toBeNull());
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(document.activeElement).toBe(link);
+  });
+
+  it('offers no "Try again" to a reader, nor while the follow runs, is done or left nobody behind', async () => {
+    for (const [writer, answer] of [
+      [false, failed({ pending: 2 })],
+      [true, follow({})],
+      [true, follow({ state: 'done', subtasks: 5, pending: 2 })],
+      [true, failed({ pending: 0 })],
+    ] as const) {
+      const { t, row } = await world(1);
+      t.client.on(`GET /v1/tasks/${TASK}/follow`, () => answer);
+      const view = mountWork(t, <TaskChildren row={row} writer={writer} directory={EMPTY_DIRECTORY} />);
+      await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(1));
+      expect(screen.queryByRole('button', { name: NAME })).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it('says a refusal beside the line and reads the follow again, in both languages', async () => {
+    for (const [locale, refusal, words] of [
+      [
+        'en',
+        new HubError('conflict', 409, { reason: 'follow_not_failed' }),
+        'The follow did not fail any more: the hub is moving the sub-tasks already, or nothing is left to move.',
+      ],
+      [
+        'de',
+        new HubError('conflict', 409, { reason: 'follow_not_failed' }),
+        'Das Verschieben ist nicht mehr fehlgeschlagen: Der Hub verschiebt die Unter-Tasks schon, oder es ist nichts mehr zu verschieben.',
+      ],
+      ['en', new HubError('forbidden', 403), 'The sub-tasks could not be moved again: '],
+      [
+        'de',
+        new HubError('conflict', 409, { reason: 'hierarchy' }),
+        'Die Unter-Tasks konnten nicht erneut verschoben werden: ',
+      ],
+    ] as const) {
+      const { t, row } = await world(1);
+      t.client.on(`GET /v1/tasks/${TASK}/follow`, () => failed({ pending: 2 }));
+      t.client.on(RETRY, () => {
+        throw refusal;
+      });
+      const view = mountWork(t, <TaskChildren row={row} writer={true} directory={EMPTY_DIRECTORY} />, { locale });
+      const button = await screen.findByTestId('task.children.follow-retry');
+      expect(button).toHaveTextContent(locale === 'de' ? 'Erneut versuchen' : 'Try again');
+      fireEvent.click(button);
+      const said = await screen.findByTestId('task.children.follow-retry-refused');
+      expect(said).toHaveAttribute('role', 'alert');
+      expect(said.textContent).toContain(words);
+      // the follow is read again (here: still failed), and the button is there to try once more
+      await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(2));
+      expect(screen.getByTestId('task.children.follow-retry')).not.toHaveAttribute('aria-disabled');
+      view.unmount();
+    }
+  });
+
+  it('keeps a refusal in sight when the follow read again shows no line', async () => {
+    const { t, row } = await world(1);
+    const reads = [failed({ pending: 2 }), follow({ state: 'done', pending: 0 })];
+    t.client.on(`GET /v1/tasks/${TASK}/follow`, () => reads.shift()!);
+    t.client.on(RETRY, () => {
+      throw new HubError('conflict', 409, { reason: 'follow_not_failed' });
+    });
+    mountWork(t, <TaskChildren row={row} writer={true} directory={EMPTY_DIRECTORY} />);
+    fireEvent.click(await screen.findByTestId('task.children.follow-retry'));
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByTestId('task.children.follow')).toBeNull());
+    expect(screen.getByTestId('task.children.follow-retry-refused')).toBeInTheDocument();
+  });
+
+  it('a retry answered after the page went changes nothing', async () => {
+    for (const settle of ['resolve', 'reject'] as const) {
+      const { t, row } = await world(1);
+      t.client.on(`GET /v1/tasks/${TASK}/follow`, () => failed({ pending: 2 }));
+      const late = held<unknown>();
+      t.client.on(RETRY, () => late.promise);
+      const view = mountWork(t, <TaskChildren row={row} writer={true} directory={EMPTY_DIRECTORY} />);
+      fireEvent.click(await screen.findByTestId('task.children.follow-retry'));
+      await waitFor(() => expect(t.client.of(RETRY)).toHaveLength(1));
+      view.unmount();
+      if (settle === 'resolve') late.resolve(follow({ pending: 2 }));
+      else late.reject(new HubError('unavailable', 503));
+      await act(() => late.promise.catch(() => undefined));
+      expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(1);
+    }
+  });
+
+  it('ends a follow with nothing left at once: no line, no further read', async () => {
+    const { t, row } = await world(1);
+    t.client.on(`GET /v1/tasks/${TASK}/follow`, () => failed({ pending: 2 }));
+    t.client.on(RETRY, () => follow({ state: 'done', pending: 0 }));
+    mountWork(t, <TaskChildren row={row} writer={true} directory={EMPTY_DIRECTORY} />);
+    fireEvent.click(await screen.findByTestId('task.children.follow-retry'));
+    await waitFor(() => expect(screen.queryByTestId('task.children.follow')).toBeNull());
+    expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(1);
+    expect(screen.queryByTestId('task.children.follow-retry-refused')).toBeNull();
   });
 });

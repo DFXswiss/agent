@@ -3,8 +3,14 @@
 Status: Accepted (2026-12-11; the owner took the decisions of §9 as proposed, built as §10 says)
 Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges itself"; the facts are read on the hub (work package P5), and the hub merges itself once it holds a write credential (P6; the owner decided D-1 for it on 2026-12-18, ADR-1660).
 The condition `criteria` is checked right before the merge call, by the pre-merge check under the merge lock (decision D-7 of ADR-1316).
+Status of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device merges and no check under the merge lock judges an auto-merge any more; the hub's merge executor merges and applies the kept constraints (status at the end of §10).
 Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) (2026-12-17, the owner's decision): the user's hosted orchestrator sets a pull request's auto-merge for its user like the user (§1); every other session may only set `off`.
 Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) (2026-12-17, section 3): a `merge_queue` rule active on the base allows no merge method, so the hub orders no direct merge there.
+Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the review rule and the light-check rule of `github.merge` (the addenda of 2026-12-14 and 2026-12-15) are no check of the runner's pre-check any more; the hub's merge executor judges them on exactly the pinned head and refuses with its own reasons (`review1`, `review2`, `checks`, ...).
+The device codes `review_rule=<code>` (`review_head_mismatch`, `review2_missing`, ...) and `checks_rule=<code>` remain only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
+Changed by [ADR-1939](1939-the-hub-decides-and-writes-ready.md) (2026-12-21, WP-29b of ADR-1932): the Ready step of §10 point 8 is the hub's own write - it decides Ready from its own facts and its writer marks the draft ready -, and no device is ordered, except - where the hub cannot write for the organization - a runner of version 7 or later without `ready.hub`.
+Amended by ADR-1932 (#2104): a runner below 7 or of an unknown version gets no `ready` order.
+Amended on 2026-12-22 by pull request #2083 (§10 point 9): the hub also decides a finished link itself, without a device's report.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: yes (§2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6, §25.18)
@@ -71,7 +77,7 @@ What exists and what this concept builds on:
 - **Per task:** the working mode `auto_merge` ([ADR-098](098-working-modes.md)).
   While it is on, every pull request
   the task opened or linked is a candidate.
-  Like every mode it is never on by default and only a person switches it on
+  It is never on by default and only a person switches it on
   (web, agent tool, or the verified words of an instruction through `task.mode`); a session may switch it off.
   Since the owner decision of 2026-12-14 the mode adds nothing: every link is a candidate without it (addendum below).
 - **Per pull request:** a setting on the platform's pull request link: `on`, `off` or `inherit` (the default).
@@ -79,6 +85,13 @@ What exists and what this concept builds on:
   over the task.
   A person sets it in the task's "Pull requests" tab, in the workgroup's pull request view or with the
   agent tool (`pr auto-merge --task <t> --pr <n> on|off|inherit`); a session may only set `off` (the hosted orchestrator sets it for its user, ADR-1528).
+  Amendment of 2026-12-22 (incident: DFXswiss/app#1981 was merged under a merge order through an older session's link left `inherit` while the newest session's link was `off`): an `off` holds for the pull request.
+  The hub keeps one link per session's key epoch, so one pull request of one task may have several links, and links of other tasks as well.
+  When any link of a core pull request is set `off`, every link of that pull request counts as `off`: of every session and task, also a link a later session creates (`agent_hub.automerge.store.PULL_OFF`).
+  The strictest setting wins, the link's answer shows that effective setting, and the merge executor checks it again right before its write and refuses the hub's request with `opt_out` (ADR-1660 section 4, `agent_hub.merging.requests.PULL_OFF`).
+  A person's `on` or `inherit` of one link takes back the `off` of every other link of the same pull request in the workgroup, each audited as that link's setting, so `pr auto-merge ... inherit` on the task's newest link frees the pull request again.
+  An `off` of a link of another workgroup stays and keeps holding the pull request.
+  The setting row keeps its link's core pull request (`repo_id`, `number`, migration `20261222193551_pr_link_auto_merge_pull`), kept current by the database at every new task link, so the check is one index probe of the pull request.
 - **Workgroup switch:** a workgroup setting `auto_merge_enabled` stops every auto-merge of the workgroup at once; task
   and pull request settings stay as they are.
 - The setting is a record of the platform, not a GitHub label: anyone with triage rights sets a label, also the
@@ -152,6 +165,7 @@ an agent could merge a change that switches its own gate off (decision D2).
 ### 5. Who merges
 
 (Built as §10 says: the hub decides and the watching device carries the merge out; no driver of the runner decides.)
+Status of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device carries the merge out any more; the hub decides and its merge executor merges (status at the end of §10).
 A driver of the runner (`src/agent_runner/modes/drivers.py`) runs for a task with the mode and for a pull request set
 `on`.
 It wakes on the guard's status, on check events and on pushes (the CI controller already reads them); no model
@@ -364,6 +378,16 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    The
    sentence "A human merges; claim completion only after that merge is verified." of `AGENTS.md` was removed by the
    owner's decision of 2026-12-11; `CONTRIBUTING.md` carries the merge rule.
+9. **The hub decides a finished link itself (amendment of 2026-12-22, pull request #2083).**
+   The owner's words of 2026-12-22: „ich will das agent die offenen pr selber merged“.
+   Until then the decision ran only inside a device's report (point 4), once per tick of the keeper of the task's newest main session (two minutes), and never without such a device.
+   The hub now also decides a link whose pull request its own records show finished: no draft, Review 1 and Review 2 of exactly the head without a defect, no failed check, kept facts of that head without a failure and newer than the reader's newest change.
+   It decides right after a facts build that finds it finished, and in a sweep every few seconds (`agent_hub.automerge.hubdecide`, job `automerge.hub_decide`), only while the hub hands attempts to its merge executor (`merging.policy.hands_over`).
+   It is the report's decision (`store.decide`) with the report's locks in the report's order, so every condition, setting, opt-out (section 1, an `off` of any link of the pull request), class, merge order, workgroup switch and freeze holds alike, and the workgroup's default rules and a person's merge orders stay two separate levels.
+   The audit lock serializes it with every report, and `decide` orders nothing for a link in `merging`, so one head never gets two orders.
+   The hub keeps the decision only when it handed an attempt to the executor and nothing is left for a device to carry out or say (no Ready, no start of the light checks, no notice); any other decision is rolled back and left to the next report.
+   The Ready of a draft stays with the report until WP-29b ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), #1939) moves it to the hub.
+   A report tries at most `store.HAND_OVERS_PER_REPORT` hand-overs; the hub's own pass has its own bound (`hubdecide.HAND_OVERS_PER_PASS`, with `SCAN_LIMIT` pull requests and links read, of each pull request its `ROWS_PER_PULL` newest task links, and `DECIDE_PER_PASS` decided per pass), and its audit rows name the actor `hub`.
 
 Without a merge account, with the workgroup switch off, or with any fact unread, nothing merges (fail closed); what the
 owner must do to set it up - since 2026-12-14 the merge account, as the switch is on by default - is in
@@ -394,6 +418,9 @@ The facts themselves are still read by the watching device in this step; that th
 
 The hub builds the facts of a candidate in a core repository itself (`agent_hub.automerge.hubfacts`), with its reader's read-only App (ADR-1137), and keeps them per pull request and head (`hub.core_pull_facts`).
 The reader's writes drive the build: a pull request without a build, a moved head, a change the reader recorded after the build's read, or a build older than five minutes is built again within the reader's next passes, at most five per pass, never on every tick.
+Amendment of 2026-12-22 (#2043): the builds go in the order of `hubfacts._RANK`, and each pass builds up to two of the first ranks before its reconciliation and queued reads, then up to five after them.
+The order: a live merge request; a pull request that may be finished by the reader's own rows (both reviews without defect at its head, no failed check) or was taken out of draft, whose facts are not current; such a one whose facts merely aged; a moved head; any other change; aged facts; and last the aged facts of a pull request that cannot be merged and a build that failed after the last change.
+Before, the least recently built came first, about two builds a minute for 360 open pull requests: a finished pull request waited an hour and more for facts of its current state.
 Such a change is one of the pull request, of a check run or status of its head or of an A38 review comment, by any writer (`hub.core_pull.changed_at`); a reconciliation that changes nothing is none.
 The decision takes the kept facts only while they are fresh: built for exactly the current head without a failure since, at most ten minutes ago, after the reader's newest change of the pull request, and while the reader reads the repository (not throttled, no read error, no failed read but GitHub's rate limit).
 A review that requests changes, a red check or a red guard written after the build therefore gives no order until the next build, and an old build under a held reader none either: the link waits with the reader's state or `not_read_yet`.
@@ -424,6 +451,13 @@ Every order names the head in the clear beside its key (`head_sha` of `attempt`,
 The device's attempt row keeps the head (`runner.auto_merge_attempt.head_sha`), so a merge call whose answer was lost is settled `merged` only by a merge of exactly that head.
 The answer that orders the attempt of a classed link names the class (`change_class`), which the device's merge comment names; a tell of a red guard names its source (`guard_source`).
 The device carries out orders this way until the hub holds a write credential of its own (decision D-1 of ADR-1316, decided by the owner on 2026-12-18 for the merge; ADR-1660 builds the hub's merge executor, and the device's path ends where it runs).
+
+Status of 2026-12-21 (WP-29a, item RG-04 of the runner logic inventory, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): the device's path has ended.
+The hub orders no device to merge; an attempt goes only to its merge executor (ADR-1660).
+A candidate whose attempt the hub cannot hand over waits with the reason why - `executor_unavailable`, `out_of_scope` or `constraints_unjudged` - and is decided again at its next report.
+The runner's `carry_out`, its checks under the merge lock and its merge call are removed; an attempt an older hub still orders is recorded `outdated` with no GitHub write.
+An attempt a device was ordered before the deploy is still reported and settled (`pending_attempt`, `POST /v1/device/auto-merge-attempts`).
+The minimum runner version does not change (contracts/changes/ADR-695.md, "Only the hub's merge executor merges").
 
 ## Addendum of 2026-12-14: Markdown-only and tests-only pull requests
 
@@ -520,10 +554,15 @@ Then the hub orders the merge at once, with the head and the method in the attem
    The device writes that notice and hands it to the link's live session as a notice of the platform; this builds the notice that §10 point 8 listed as open.
 8. **Ready.**
    A finished pull request often stays a draft (#1195), and a draft is never merged, so its task was never told either.
-   When a candidate misses only that it is a draft - no person's draft hold, Review 1 and Review 2 clean on the head, no red check but the verdicts on A38, no fork, no release, no protected path, a valid text and a merge method -, the hub orders the device once per head to mark it ready for review (`ready`, `conditions.ready_wanted`, recorded as `readied`).
-   The device marks it with the merge account (`markPullRequestReadyForReview`, which needs `contents: write`), only while the head is the ordered one and the pull request still a draft, and the task is told (`readied`).
-   The device hands `readied` only when the mutation went through; when the call fails, for example with GitHub's 403 for a merge account without `pull_requests: write`, it tells the task instead that the pull request is still a draft, with the code (`not_ready`).
-   Since ADR-1298 the hub's order is no permit: the device runs the Ready rule itself on the head it read and sends the mutation only under its permit; a refusal sends nothing and tells the task `ready_refused` with `ready_rule=<code>`.
+   When a candidate misses only that it is a draft - no person's draft hold, Review 1 and Review 2 clean on the head, no red check but the verdicts on A38, no fork, no release, no protected path, a valid text and a merge method -, the hub marks it ready for review once per head (`conditions.ready_wanted`, recorded as `readied`).
+   Since ADR-1939 (WP-29b of ADR-1932) the hub writes it itself: it records its own `ready` intent of the mode `hub` for exactly the head after its own Ready rule allowed it, its job `prflow.ready` writes `markPullRequestReadyForReview` with the organization's `pull.lifecycle` writer of the coordinator role
+   (`prflow.live.OrgWriters`, never the merge executor's `merge` token), and the task is told (`readied`).
+   A hub Ready that ends without the write is told as `not_ready` and wanted again, at most three times per head (the
+   third told with the reason `stopped`).
+   Where the hub has no writer for the organization, a runner of version 7 or later without `ready.hub` still gets the order of before and judges it with its own rule, which takes the hub's Review 2 model.
+   A runner with `ready.hub` writes nothing, and a runner below 7 or of an unknown version gets no order (ADR-1932 as amended by #2104, `automerge.store.orders_ready`).
+   For both the head stays marked readied and `not_ready` with `ready_writer_unavailable` is audited once per head (told only to a device with `ready.hub`): a person marks it ready, or the hub writes it once it can.
+   Before ADR-1939 the hub ordered the device, which ran the Ready rule of ADR-1298 itself and wrote the mutation with the merge account.
    What may still be missing then is only what a draft cannot have: its light checks, the gate's verdict on them, GitHub's mergeable state, and the criteria and conditions that depend on them.
    The next report shows a pull request that is no draft, so the light checks are started as in point 6 - the CI gate of ADR-902 starts no check of a draft without the label `ci`, but one of a pull request that is ready - and the merge follows once they pass.
    A person's draft hold (`held`, `pending`, `unavailable`) always blocks the Ready step.
@@ -541,7 +580,8 @@ Then the hub orders the merge at once, with the head and the method in the attem
 
 - A workgroup without a merge account is shown `no_merge_account` on its links, but no task is told: without the merge account no device reads the facts that would show a pull request finished.
 - An answer that orders the start of the light checks and is lost is not repeated for the same head; a new head, or a person who starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`), goes on.
-- The hub orders the Ready step and the start of the light checks once per head and never again for the same head, also when the device's call failed; the task is told the failure (`not_ready`, `ready_refused`, `dispatch_failed`, `no_workflow`), and a new head, a person who marks the draft ready, or a start of the gate by hand goes on.
+- The hub orders the start of the light checks once per head and never again for the same head, also when the device's call failed; the task is told the failure (`dispatch_failed`, `no_workflow`), and a new head or a start of the gate by hand goes on.
+  The Ready step is the hub's own write since ADR-1939 and is bounded at three attempts per head instead (point 8).
 - When a link moves to another device while its attempt's outcome is pending, the new device records the attempt `outdated`, and the hub's `settled` then answers the old device that it no longer awaits the attempt.
   A merge the old device carried out for that attempt therefore gets no `pr.auto_merge` row `merged`.
   Closing the gap needs the hub to take an outcome from a device the link is no longer assigned to; that is its own pull request.
@@ -620,6 +660,7 @@ It narrows the merge by default of the owner decision of 2026-12-14: every link 
 The settings of section 1 stay as they are, and `off` on the pull request still wins.
 Section 10 point 2 stays: only a link left `inherit` with its task's mode off carries `by_class`, so a link set `on` or of a task with the mode reports no class and waits `not_eligible` (`not_asked`) until the hub reads the class itself (ADR-1316, P5).
 Since ADR-1316 P5 (ADR-1276, addendum of 2026-12-16) the hub builds the class of every candidate's head itself, so a link set `on` or of a task with the mode is decided by its class as well; `by_class` only makes the order name the class for the device's merge comment, and `not_asked` stays only for kept facts without a class.
+Status of 2026-12-21 (WP-29a, RG-04): no device merges any more, so no order names the class and no merge comment is posted; `by_class` only marks that the link is decided by its class, and the class stays in the audit (`change_class`).
 
 ## Consequences
 

@@ -40,6 +40,8 @@
         "tests/platform/hub/mergepolicy/**",
         "tests/platform/hub/workflows/**",
         "tests/platform/hub/test_schema.py",
+        "tests/platform/hub/schema/**",
+        "tests/platform/hub/schema_tables.py",
         "tests/platform/hub/test_get_bounds.py",
         "tests/platform/hub/statement_budget.py",
         "tests/platform/hub/agents/test_combinations.py",

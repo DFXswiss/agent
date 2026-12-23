@@ -18,7 +18,9 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 - `write_pull`: one pull request in full, with its checks, its A38 reviews, the computed state (merge state, CI,
   reviews, class, `counted`, `merge_ready`, `release`) and its change rows; for a new pull request or a changed title
   also the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the repository's claim
-  lock taken before the row's (`tasks.lock_claims`), so it never waits for a task's close that waits for its row.
+  lock taken before the row's (`tasks.lock_claims`), so it never waits for a task's close that waits for its row;
+  each review row with whether a valid Review 2 record blocks the merge (`hub.core_review.blocks_merge`,
+  `blocks_merge_of`).
 
 The CI of a head and the derived fields come from `agent_hub.pulls.derive` (shared with the webhook routing): the
 CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses, the class, `counted`,
@@ -298,6 +300,10 @@ class Stored:
     """The policy's Review 2 model the stored runs were counted under (`hub.core_pull.review2_model`, written by
     `write_pull`): a reconciliation reads the pull request once more when the policy names another model for its base
     now (a release that changes the policy or accepts the preferred model's program, `reader._differs`)."""
+    unflagged: bool = False
+    """The open pull request's current head has a valid Review 2 row with defects whose `blocks_merge` is not written
+    (a row of a reader before hub migration `20261221221500_core_pull_order_review2`): the reconciliation reads it once
+    more (`reader._differs`), which writes the flag (`_write_reviews`, `mark_unlisted`)."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -319,14 +325,24 @@ class Stored:
         )
 
 
+_UNFLAGGED = (
+    "(p.state = 'open' AND EXISTS (SELECT 1 FROM hub.core_review v WHERE v.repo_id = p.repo_id"
+    " AND v.number = p.number AND v.head_sha = p.head_sha AND v.run = 2 AND v.result = 'defects'"
+    " AND v.blocks_merge IS NULL))"
+)
+"""`Stored.unflagged` of a row of `hub.core_pull` named `p` (by the index of `hub.core_review` on repository, number
+and time)."""
+
+
 def stored_pulls(connection: Any, repo: Repo) -> dict[int, Stored]:
     rows = connection.execute(
         "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
         " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
         " review2_result, review2_head_sha, class, merge_ready, EXISTS (SELECT 1 FROM hub.core_review v"
         " WHERE v.repo_id = p.repo_id AND v.number = p.number AND v.head_sha = p.head_sha AND v.run = 2"
-        " AND v.result <> 'invalid' AND NOT v.model_read), p.review2_count > 0, p.review2_model"
-        " FROM hub.core_pull p WHERE p.repo_id = %s",
+        " AND v.result <> 'invalid' AND NOT v.model_read), p.review2_count > 0, p.review2_model, "
+        + _UNFLAGGED
+        + " FROM hub.core_pull p WHERE p.repo_id = %s",
         (repo.id,),
     ).fetchall()
     found: dict[int, Stored] = {}
@@ -357,7 +373,8 @@ _PULL_COLUMNS = (
     " closed_at, review_decision, mergeable, mergeable_head_sha, mergeable_base_sha, mergeable_current,"
     " mergeable_pending_since, ci, ci_counts, review1_count, review1_result, review1_head_sha, review1_on_head,"
     " review2_count, review2_result, review2_head_sha, review2_on_head, comments, comment_id, comment_author,"
-    " comment_at, class, counted, merge_ready, release, read_at, written_by, delivery_seq, review2_model"
+    " comment_at, class, counted, merge_ready, release, read_at, written_by, delivery_seq, review2_model,"
+    " changed_files, changed_files_head"
 )
 _COLUMNS = [name.strip() for name in _PULL_COLUMNS.split(",")]
 _TRACKED = ("state", "head_sha", "draft", "mergeable", "ci", "review", "class", "comments")
@@ -377,13 +394,19 @@ def _merge_state(pull: Pull, before: dict[str, Any] | None, now: datetime) -> tu
             before["mergeable_base_sha"],
             before["mergeable_pending_since"],
         )
-    current = last[1] == pull.head_sha and last[2] == pull.base_sha and last[0] is not None
+    # an answer without GitHub's merge state never makes the last one current again: the hand-off of a push to the base
+    # cleared it (`handoff._push`), while GitHub's recorded base (`baseRefOid`) does not follow the base branch's tip
+    # (ADR-1417 addendum of 2026-12-23)
+    kept = before is None or before["mergeable_current"] is not False
+    current = kept and last[1] == pull.head_sha and last[2] == pull.base_sha and last[0] is not None
     pending = (last[3] or now) if pull.state == "open" else None
     return last[0], last[1], last[2], current, pending
 
 
 def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[Any], now: datetime) -> bool:
-    """The A38 review comments of `pull` (`hub.core_review`); True when one is new or changed."""
+    """The A38 review comments of `pull` (`hub.core_review`), each with whether it blocks the merge
+    (`blocks_merge_of`, written in the same upsert, so a record that reads as Review 1 or invalid now clears its flag
+    with its run and result); True when one is new or changed (the flag alone shows on no read of section 7)."""
     rows = connection.execute(
         "SELECT comment_id, run, head_sha, result, defects, model FROM hub.core_review"
         " WHERE repo_id = %s AND number = %s",
@@ -396,10 +419,11 @@ def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[A
         # it at this read, which the reconciliation orders for it (`Stored.unmodelled`)
         connection.execute(
             "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects,"
-            " model, model_read, author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s, %s)"
+            " model, model_read, author, at, read_at, blocks_merge)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s, %s, %s)"
             " ON CONFLICT (repo_id, comment_id) DO UPDATE SET run = EXCLUDED.run, head_sha = EXCLUDED.head_sha,"
             " result = EXCLUDED.result, defects = EXCLUDED.defects, model = EXCLUDED.model, model_read = true,"
-            " read_at = EXCLUDED.read_at",
+            " read_at = EXCLUDED.read_at, blocks_merge = EXCLUDED.blocks_merge",
             (
                 new_id(now),
                 repo.org_id,
@@ -414,6 +438,7 @@ def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[A
                 comment.author,
                 comment.at,
                 now,
+                blocks_merge_of(comment.body, review),
             ),
         )
         found = (review.run, review.head, review.result, review.defects, review.model)
@@ -509,11 +534,26 @@ def newest_review2(reviewed: Sequence[tuple[Any, a38_reviews.Review]]) -> a38_re
     return max(found, key=lambda pair: (pair[0].at, pair[0].comment_id))[1]
 
 
+def changed_files_of(pull: Pull, before: dict[str, Any] | None) -> dict[str, Any]:
+    """`changed_files` and `changed_files_head` of the row after a read (ADR-1417 addendum of 2026-12-22): GitHub's
+    count with the head of the same answer, only from an answer in which GitHub had computed the merge state of that
+    head (`MERGEABLE` or `CONFLICTING`). GitHub computes the diff of a new head asynchronously and may answer its count
+    as 0 until then, so a count of an answer with `UNKNOWN` keeps the row's earlier values: the coordinator reads the
+    new head as not counted yet (`coordinator.machine.Facts.change_read`), and the reader reads the pull request again
+    while GitHub answers `UNKNOWN` (`reader._retry_mergeable`). The webhook hand-off moves `head_sha` without the
+    count, so the count stands only for `changed_files_head`."""
+    if pull.changed_files is not None and pull.mergeable in ("MERGEABLE", "CONFLICTING"):
+        return {"changed_files": pull.changed_files, "changed_files_head": pull.head_sha}
+    if before is None:
+        return {"changed_files": None, "changed_files_head": None}
+    return {"changed_files": before["changed_files"], "changed_files_head": before["changed_files_head"]}
+
+
 def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cause: str, now: datetime) -> Written:
     """One pull request in full (module docstring); `cause` is `read` or `reconcile`. A new pull request or a changed
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
     taken before the row's (`tasks.lock_claims`)."""
-    tasks.lock_claims(connection, repo.id)
+    tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
     before = _before(connection, repo, pull.number)
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now)
     found = [(comment, a38_reviews.read_comment_once(comment.body)) for comment in pull.comments]
@@ -584,21 +624,27 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         "comment_author": None if newest is None else newest.author,
         "comment_at": None if newest is None else newest.at,
         "review2_model": model,
+        # GitHub's count of the files of the diff against the merge base, with the head of the same answer
+        # (`changed_files_of`; migration `20261222223012_core_pull_changed_files`)
+        **changed_files_of(pull, before),
         **derived.columns(),
         "read_at": now,
         "written_by": cause,
         "delivery_seq": None,
     }
     connection.execute(
-        f"INSERT INTO hub.core_pull (id, org_id, repo_id, number, {_PULL_COLUMNS}) VALUES (%s, %s, %s, %s, "
+        f"INSERT INTO hub.core_pull (id, org_id, repo_id, number, node_id, {_PULL_COLUMNS})"
+        " VALUES (%s, %s, %s, %s, %s, "
         + ", ".join(["%s"] * len(_COLUMNS))
-        + ") ON CONFLICT (repo_id, number) DO UPDATE SET "
+        # GitHub's node ID (WP-29b): an answer without one keeps the one read before
+        + ") ON CONFLICT (repo_id, number) DO UPDATE SET node_id = COALESCE(EXCLUDED.node_id, hub.core_pull.node_id), "
         + ", ".join(f"{name} = EXCLUDED.{name}" for name in _COLUMNS),
         (
             new_id(now),
             repo.org_id,
             repo.id,
             pull.number,
+            pull.node_id,
             *(Jsonb(values[name]) if name == "ci_counts" else values[name] for name in _COLUMNS),
         ),
     )
@@ -615,6 +661,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     heavy = context.heavy if derived.release else frozenset()
     checks = _write_checks(connection, repo, pull.head_sha, pull.checks, heavy=heavy, now=now)
     reviews = _write_reviews(connection, repo, pull, reviewed, now)
+    mark_unlisted(connection, repo, pull.number, [comment.comment_id for comment, _review in reviewed])
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
     return Written(answered or checks or reviews, mergeable_unanswered(pull))
 
@@ -625,3 +672,33 @@ _BUMPS = frozenset({"read_at", "written_by", "delivery_seq"})
 def mergeable_unanswered(pull: Pull) -> bool:
     """GitHub still computes the merge state of an open pull request."""
     return pull.state == "open" and pull.mergeable not in ("MERGEABLE", "CONFLICTING")
+
+
+def blocks_merge_of(body: str | None, review: a38_reviews.Review) -> bool | None:
+    """Whether a valid Review 2 record blocks the merge, as the guard reads its signal (the gate's own
+    `guard_copy._second_run_merge_signal`: true drafts, false clears); None for Review 1, an invalid record and a
+    record that gives no signal. The merge gate checks the model of a clearing record before its defects, so a record
+    with defects that does not block, of another model, is refused for its model (ADR-1882 decision 8 as amended on
+    2026-12-21, `agent_hub.openpulls.store.review2_due`)."""
+    from agent_hub.automerge.rules.guard_copy import _second_run_merge_signal  # noqa: PLC0415 - the gate's own reading
+
+    if review.run != 2 or review.result == "invalid":
+        return None
+    try:
+        payload = a38_reviews.parse_review_block(body or "")
+    except a38_reviews.ReviewError:
+        return None
+    return _second_run_merge_signal(payload)
+
+
+def mark_unlisted(connection: Any, repo: Repo, number: int, listed: Sequence[int]) -> None:
+    """After a write of the pull request, mark every valid Review 2 row with defects and no flag whose comment GitHub
+    no longer lists (`listed`: the review comments it listed) as blocking: no gate counts a comment it does not list,
+    and the reconciliation's read for a missing flag (`Stored.unflagged`) then ends, so each pull request is read at
+    most once for it. A blocking record orders no new Review 2 (`agent_hub.openpulls.store.review2_due`). One
+    statement by the index on repository and number; it writes only such rows."""
+    connection.execute(
+        "UPDATE hub.core_review SET blocks_merge = true WHERE repo_id = %s AND number = %s AND run = 2"
+        " AND result = 'defects' AND blocks_merge IS NULL AND NOT (comment_id = ANY(%s))",
+        (repo.id, number, list(listed)),
+    )

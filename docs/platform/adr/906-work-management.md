@@ -456,11 +456,57 @@ the contract changes `contracts/changes/WM-03.md`).
   are strictly ordered, a tree has at most three levels and no cycle.
   The trigger `task_tree` guards the same for every
   writer and repairs what follows: a sub-task stays on its parent's topic and a colour stays only on an epic; the
-  trigger `task_subtask_topic` takes the sub-tasks of a moved task along, and the route audits each (`task.fields`,
-  `cause` `parent_moved`, with every value the move changed on it: the topic, `status`, `status_id` and
-  `resolution_id` of the new topic's workflow, `key_number`) and sends its frame; the moved task's own row names its
-  `key_number` too (the hook `TASK_DETAIL` of the fields route), so every stored change a request makes is in an audit
-  row that names it (invariant 5).
+  moved task's own row names its `key_number` too (the hook `TASK_DETAIL` of the fields route), so every stored change
+  a request makes is in an audit row that names it (invariant 5).
+  The sub-tasks of a task moved to another topic follow it after the request (inventory V39, owner decision of
+  2026-12-22: every request stays within 100 ms, longer work moves out of the request path and its status is exposed
+  through the Agent API).
+  The fields route moves the task, records the follow in the same transaction (`hub.task_follow`, one row per parent,
+  migration `20261222125420_task_follow`) and answers; a topic whose key numbers do not suffice for the task and its
+  sub-tasks still refuses the move (`409 conflict`, `keys_exhausted`).
+  The job `workitems.follow` (`agent_hub.workitems.follow`) then gives them the parent's topic in steps of at most 10,
+  each in the lock order below, and audits each as the route did before (`task.fields`, `cause` `parent_moved`, with
+  every value the move changed on it: the topic, `status`, `status_id` and `resolution_id` of the new topic's
+  workflow, `key_number`, `sprint_id`) and sends its frame.
+  Until a sub-task's step ran, readers see it in its old topic; `GET /v1/tasks/{task}/follow` says `running`, `done`
+  or `failed` with the counts of the parent's sub-tasks, which are tasks of the parent's workgroup (invariant 2).
+  A transient failure of a step is taken again after a pause, at most five times in a row (a step that moves
+  sub-tasks starts the count again), then the follow ends `failed` (`attempts_exhausted`); key numbers another task took meanwhile end it `failed` (`keys_exhausted`); the sub-tasks
+  left stay in their topic, and the next move of the parent starts a new follow (`done` in that request when every
+  sub-task has the new topic already).
+  A failed follow can also be taken up again without a move (owner decision: "A retry command of its own for a failed
+  follow job: yes, as a small separate pull request"): `POST /v1/tasks/{task}/follow/retry`, with the right of a move
+  of the task, gives it a new generation, its failed steps 0, no reason and no end, due at once, and the person who
+  retried as its requester (a rule's follow loses its rule and run), all in one statement on its row under
+  `TREE_LOCK`; with no sub-task left off the parent's topic and no frames owed it ends `done` in that request.
+  A follow that runs or is done is refused (`409 conflict`, `follow_not_failed`); the request moves no sub-task, and
+  its audit row `task.follow_retry` names who retried, the reason the follow had failed with and its requester before
+  (`from_kind` `user` or `hub`, and for a rule's follow its `rule_id` and `run_id`, so the rule stays traceable when
+  the hub acted for it); the failed follow stays in the row history (E-66).
+  A follow failed `keys_exhausted` may be retried as well, and fails again after its next step until the topic has
+  numbers for its sub-tasks; the agent tool's `task subtasks-follow-retry` and "Try again" on the task page send it.
+  Each follow has a `generation`, one above the follow it replaces; the job ends a follow and counts its failures
+  only while the row still has the generation it read, so a move that commits while the job ends the frames of the
+  previous follow is never marked `done` with its sub-tasks off the new topic; the task page and the agent tool never
+  hide sub-tasks without the parent's topic behind a state.
+  A second move of the parent replaces the follow (the job takes the parent's topic as it is at each step, under
+  `TREE_LOCK`), and while a follow runs a write that would change a sub-task's topic - its type or its parent - is
+  `409 conflict`, `follow_running`; every other write of a sub-task lands and leaves its topic to the job, so no
+  request of a sub-task takes the trees' lock after the sub-task's row while a step moves it.
+  A write does what it names: a write of a sub-task that names no field of the hierarchy never changes its topic,
+  whatever the state of the follow (none, running, failed, done); bringing a sub-task a failed follow left behind to
+  its parent's topic is the next move of the parent, or a write of that sub-task's topic, which takes `TREE_LOCK`
+  before its row.
+  The follow is the repair of a call of ADR-1191 and runs whatever the feature switch says (ADR-1191 section 6); only
+  its read and retry routes, the agent tool's `task subtasks-follow` and `task subtasks-follow-retry` and the line of
+  the task page belong to the feature.
+  A writer that does not name the task in the setting `hub.subtask_follow` - the previous hub code, a session of the
+  owner - still moves the sub-tasks in its update through the trigger `task_subtask_topic`.
+  A move under another epic changes the epic every sub-task derives when its row is read: the request records that
+  their frames are owed (`frames` of the follow), and the job sends them in chunks of 50 once nothing is left to move,
+  without a lock of the trees - 500 frames read and sent in the request took 3 of 1,003 requests over 100 ms on a work
+  VM (V39); the job pauses 10 ms after each step and chunk, since it runs in the hub's process beside the requests.
+  A status and a sprint stay in the request: they hold 100 ms at 500 sub-tasks (V39).
   The epic of a task is derived when its row is read and stored nowhere.
   Invariant 3
   needs no exception.
@@ -1086,6 +1132,78 @@ What it settled beyond the decision above:
 - **Not built here, with the owner named by the package list:** the timeline page, the dates on the task page and in
   "Create", and the sentence of `task.due` (WM-22); the table columns, groups and import columns of the dates (WM-25);
   the trigger "a due day reached" (WM-14).
+
+**Built by WM-22: the timeline, and the dates on the task page and in "Create"** (pull request #2179; the
+specification is 06-web.md §12.1b).
+
+- *What it is.*
+  The view `timeline` of a topic, `/o/:org/topics/:topic/timeline` (`web/src/ui/screens/timeline/topic-views.ts`, the
+  extension point of section 10, "Built by WM-18"), with its full list `/o/:org/topics/:topic/timeline/all` (also with
+  `?parent=<epic>`); the section `dates` of the task page's detail column (`DatesField.tsx`); the start and the due date
+  in the one capture form (`CaptureWork.tsx`, `captureFields`).
+  The client reads WM-09's route `GET /v1/orgs/{org}/topics/{topic}/timeline` and writes the dates with
+  `PUT /v1/tasks/{task}/fields`; it adds no hub route, table, migration, event kind, audit action, notification kind or
+  command, and no hub call changes (agent-parity.md, row `work-timeline`).
+  The sentence of `task.due` that WM-09 named for this package was built by WM-17 already
+  (`web/src/core/notifications/work-kinds.ts`, section 10, "Built by WM-17"); this package adds none.
+- *Settled here because the design left it open.*
+  1. The reader's day is the hub's: the client computes no "today".
+     A read without a period gets the hub's 91 days from
+     the reader's day (WM-09), and the page takes the start of that window as "today" - for the mark on the axis and
+     for "Today", which drops the period from the address again.
+     The read names the reader's zone in `tz` and is made again for the UTC day once the hub refused the zone, as every
+     read of the per-reader object does (`core/work/zone.ts`).
+     Only the newest read of a page writes its answer: each read of the epics or of an epic's children takes a ticket,
+     and an older read answered after a newer one - another period, a read again after a move - or after the page went
+     is dropped.
+     The topic shell already starts anew for another organization or topic (`TopicShell`, WM-18), so both screens
+     are mounted anew then; only a change of `?parent=` keeps the full list mounted, so the full list is keyed by its
+     epic as well and starts again from its first page.
+     The organization and topic part of both screens' keys is a second guard that does not rely on the shell.
+  2. The zooms are a number of days shown at once - weeks 28, months 91 (the hub's default window), quarters 364 - and
+     the period is `?from=` in the address (`?zoom=` for a zoom other than months), so a period is a link.
+     "Earlier" and "Later" page by a whole period; nothing scrolls sideways (C12), also on a phone, where the bars
+     stand below the names.
+  3. The landing page shows the hub's first ten epics by rank (C3) with "Show all {n}" to the full list; an epic's
+     children are closed until asked for (C6) and then show the first ten of the period with "Show all {n} children"
+     to the full list of that epic.
+     The full list reads pages of 100 by the hub's cursor ("Load more"), searches key and title (titles are sealed,
+     D-906-11 case 1) and orders by rank, or by start once every page is read - an order of the pages read so far would
+     look like an order of the whole list.
+  4. A bar has two handles: the one at its start moves the whole bar (both dates by the same days, one write), the one
+     at its end moves the due date.
+     They are the shared drag and drop of WM-06 with the days of the period as its places: Space lifts, the arrows go
+     day by day, Space or Enter drops, Escape puts it back, by pointer and touch the same.
+     A span the hub derives from the children is no date of the epic: it is drawn dashed, has no handle and is changed
+     on the children.
+     A bar shows its drop place with the pending mark until the hub answered; then every page shown is read again, so
+     the spans and the links are the hub's, or the bar stands at its old place with the refusal in words - a start
+     after the due date in its own sentence, every other refusal in the shared one.
+     An item of the drag and drop is named by its task first ("PAY-1 Payments revamp (due date)"), so every shared
+     sentence that starts or ends with it reads right.
+  5. The arrows are drawn between the bars the chart shows, measured where they stand; each row also names its
+     dependencies in words (the link's description), a late one as late, so no arrow is the only way to know one.
+     On a phone, where the bars stand below the names and an arrow would cross them, the words are shown instead of
+     the arrows.
+     The axis names every second Monday in the month view, the months in the quarter view (the period names the
+     years), and every second mark on a phone; each mark is a short line below the names.
+  6. The dates of the task page change in a small form of two native date fields (1900 to 2999), opened by "Change
+     dates"; "Save" sends only what changed, an emptied field clears its date; the form says a start after the due date
+     before it sends anything, and the focus goes back to "Change dates" at once and stays there while the write waits.
+     The capture form takes the two dates in the same write as type and parent, sends none while the start is after the
+     due date, and keeps them when the type changes; the failed write after a capture names the dates as well.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, the two routes are the not-found page, the view is not in the topic's navigation,
+  the task page has no section `dates`, the capture form has no date fields, and nothing of this package is read.
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full list uses the sub-page shell and is entered into the one-place
+  check; both pages are measured by the volume gate (`web/e2e/volume/timeline.spec.ts`; the data set gives the first
+  topic 150 epics with their dates and 100 `blocks` links, `timeline_*` of `scripts/hub_test_volume.py`).
+  They enter the page budget (`HELD`) with the numbers of a run of the volume gate, which only a person starts.
+  The view, its full list and the area `timeline` of the texts load on first use.
+- *Design acceptance.* [design-acceptance/WM-22](../design-acceptance/WM-22/README.md).
+- *Reused and added:* section 13, "Reused and added by WM-22".
+- *Exceptions to the invariants:* none.
 
 ### 6. The query language
 
@@ -1790,6 +1908,49 @@ What it settled:
 - **Design acceptance.** [design-acceptance/WM-11a](../design-acceptance/WM-11a/README.md).
 - **Left to WM-11b:** the query in the header search of WM-18 (`ui/shell/header`), which does not exist on develop yet.
 
+**Built by the package WM-11b** (pull request #2056; the rest of WM-11: the query in the header search of WM-18, section 10 "Top bar": "a search, which takes a key, a title or a query").
+With it WM-11 is complete: its parser against the shared vectors, the query field with completion, which sends the reader's zone, and the saved filters came with WM-11a; the query in the header search comes here.
+What it settled:
+
+- **No route, no table, no contract, no command, no new hub call.**
+  The header search reads, for a query, the organization's sealed names that the query field of the task overview reads
+  (`GET /v1/scopes/{scope}/events` of the kinds of topics, labels, custom fields, key prefixes, types, workflows,
+  resolutions and the profiles of people and workgroups), each read shared with that field, and the key of a task a
+  query writes through the resolution the field uses; it asks the hub for no task list and no count.
+  These reads start only while the text is a query the parser takes (`QueryResolver`, mounted only then), also one
+  without a mark, whose query option depends on them; a field at rest, a title, a key and a number read none of them.
+- **A query is the fifth kind of a search text** (`classifySearch` of `core/work/search.ts`, beside empty, key, number and title): a text the parser of WM-11a takes, or a text it refuses that holds an operator of the language or one of its keywords written in capitals as a word of its own (`queryMarked`).
+  Any other text the parser refuses is a title, as before; a key or a number keeps its own search.
+  A text the parser takes without such a mark (`urgency is empty`, `order by urgency`, `topic in (Payments)`) may as
+  well be a title, since the parser takes the keywords in lower case too: its title search stays the first option, so
+  Enter does what it did before WM-11b, the query is the second option once the resolver takes it, and a text the
+  resolver refuses is simply a title, never said as a refused query.
+  The rule keeps a title that holds an English word such as "is", "and" or "in" a title first, and says a mistyped
+  marked query as a refused query instead of searching it as a title in silence.
+- **The header search leads a query on, it runs none.**
+  A marked query the resolver takes with the organization's names (`useQuery` of WM-11a) is the one option, "Find the
+  tasks of this query on the task overview" (an unmarked one the second, above), which leads it to the query field of the overview with the text in the fragment
+  (`#query=`, `overviewQueryPath`): the overview is the one place that applies a query - its hub part with the reader's
+  zone, the rest over the loaded rows, one zone for both - and the place of its saved filters, so the header shows no
+  second list of tasks.
+  The text never reaches a request address, a log or storage.
+- **A refused marked query is said and never led on.**
+  The refusal of the parser or the resolver stands in the status of the search with the character or the field it
+  concerns, in the words of the query field ("This is no query: …"), the field is marked invalid, the polite live
+  region of the search says it once the typing rests, and the one option is the title search of the same text, which
+  may have been a title; Escape closes the listbox and nothing else.
+  While the names are read or the keys a query writes are resolved, no query is offered: a query resolved before its
+  names are read would be refused for a name not read yet; the title search of an unmarked text is offered at once,
+  and its status counts it meanwhile.
+  Names that could not be read - a failed read, or a log of the organization the browser refused, which is never
+  verified - end the wait: a marked query says so and offers the title search, an unmarked text stays a title.
+  So does a log not verified yet once the names are read (a failed read of the log is tried again with a pause):
+  the status says that the names are still being checked, beside the title search, and the query is offered once the
+  log is verified.
+- **No completion in the header.**
+  Section 6 puts the completion of fields, operators, values and functions on the task overview; the header search jumps, and a query is completed and changed in the query field it is led to.
+- **Design acceptance.** [design-acceptance/WM-11b](../design-acceptance/WM-11b/README.md).
+
 ### 7. Reports and dashboards
 
 **Decision.**
@@ -1945,6 +2106,136 @@ would be refused for every topic whose workflow differs, or silently bound to th
 Settled by the package WM-14 in its own pull request (the pages by WM-15): routes and their fields, rights per
 route, audit and read actions, contracts, database tables and indexes, bounds, pages and their routes, commands and
 options, tests.
+
+#### Built by WM-14
+
+Work package WM-14 built the rules - the hub with its contracts, its migration and the agent tool's side.
+The contracts are `contracts/changes/WM-14.md`; the routes are 03-api.md §4.6.15, the tables 02-data-model.md §2.4.12.
+What it settled beyond the decision above:
+
+- **The rule** (`hub.automation_rule`, `agent_hub.automation.catalog` and `.store`) is trigger, condition and 1 to 10
+  actions in codes and IDs, of one topic or of the whole organization.
+  Triggers: `task_created`, `status_changed`, `field_changed` (one field of the registry of task fields, not the
+  rank), `children_done`, `pull_opened` (a session of the task opened a pull request, `session.pr_linked`),
+  `pull_merged` (`pr.outcome` `merged`), `due_reached`.
+  Actions: `status` (a category or an own status), `assign` (a person, the actor or nobody), `field` (urgency, topic,
+  resolution, sprint, points, the dates and the estimates), `watch`, `notify`, `offer`.
+  The catalog refuses every function of a reader (`QueryFunction.reader`), every field of kind `task`, every function
+  with an argument or a result of kind `task`, and a clause over `parent`, `epic`, `number` or `key` other than for a
+  missing value (invariant 4).
+  The three rules the order names are the templates of `GET /v1/orgs/{org}/rule-catalog`.
+- **Who** (D-906-2 and D-906-7 by their recommendations): an admin of the organization saves and archives a rule
+  (`PUT /v1/orgs/{org}/rules/{rule}`, `POST …/archive`) and becomes its `saved_by`; every member reads the rules.
+  At every run the hub asks the saver's rights as they are then: an admin of the organization, read access to the
+  task's workgroup as a member (else `no_access`, the condition not judged), write access for an action (an archived
+  workgroup is read only).
+  A support release gives a rule nothing (invariant 16).
+  At most 200 rules of an organization are not archived and 2000 stored.
+- **The job `automation.rules`** (`agent_hub.automation.engine`, every 5 seconds) reads the events from the audit
+  chain, after its cursor `hub.automation_cursor`: every audit row takes the next `seq` under the audit lock, held to
+  its commit, so the order of `seq` is the order of the commits and a reader up to the newest `seq` misses no row.
+  The record of a due day is read through its audit row `task.due` for that reason: `hub.task_due_day.at` is the due-day
+  job's clock taken before its insert, so a cursor over `at` could pass a row a slower pass committed later.
+  A trigger therefore adds nothing to the write it rides on.
+  A step reads at most 20 events among the next 5000 audit rows, of organizations with an enabled rule; without one
+  it moves the cursor to the newest row.
+- **Off and on again** (invariant 10): while the feature is off the job runs no rule and moves no cursor; its one write
+  is the mark `paused` of its own cursor row, once.
+  The first pass after the feature is on again moves the cursor to the newest audit row: the events of the time off are
+  not run, so no rule acts late on a change made while rules were switched off.
+- **Once:** every run is its own transaction: its record, the changes of its actions and their audit rows commit
+  together, and the record is unique per rule, task and event (`automation_run_once`), so a pass after a crash acts
+  on no run twice.
+  An event is its audit row (`seq`), so no two changes are one event; a close by the fields route writes
+  `task.close` and `task.fields` in one request, and its `task.close` is no event.
+  Every run's transaction takes the cursor's row first (before the locks of `LOCK_ORDER`, which no request takes), so
+  two hub processes run rules one at a time and the loop protection reads every earlier run.
+- **One run never holds up the others:** a transient error of the database (a deadlock, a serialization failure, a
+  lock or a statement that timed out), a busy workflow or a running follow of the task's parent (`409 conflict`,
+  `follow_running`: the job `workitems.follow` ends every follow `done` or `failed` within bounded steps; once it
+  ended, the write is judged as any other) rolls the run back and tries it again, at most three times; after the last try the pass ends at the event and the cursor stays before
+  it, so a passing fault never consumes an event - the fifth pass that ends at the same event records the run `failed`
+  and moves on.
+  Any other refusal of the database or the hub in an action, and a stored condition the catalog no longer takes,
+  records the run `failed` at once; any other error - of an action, the loop protection, the rights, the condition,
+  the task's read or the record - is deterministic and recorded `failed` in a fresh transaction.
+  So no event stops the job.
+- **A rule's move of a parent:** a `field` action that moves a parent to another topic leaves its sub-tasks to the
+  job `workitems.follow` (section 2, inventory V39) like a person's move; the follow names the hub as its requester,
+  with the rule and the run (migration `20261222223457_task_follow_requester`), never the person who saved the rule:
+  a rule is no person, and that person did not act then.
+  The job writes the sub-tasks' rows as hub rows with `rule_id`, `run_id` and `cause` `parent_moved`; a row with
+  `cause` is no event, so no rule fires on them and nothing loops.
+- **Short under the locks:** a run reads everything its actions need before its first write; the global audit lock
+  and the task's row lock it then takes are held for a fixed number of statements - the fields, the watches, the offer
+  and one set-based write that tells every recipient of every `notify` action once - whatever the number of actions
+  and recipients (at the catalog's maxima: 10 actions, 200 watchers, figures in M-PR1837 of the hub-call inventory).
+  The catalog refuses an action named twice.
+- **A saved rule starts at its save:** a rule runs on events after the audit row of its last save (`since_seq`), so a
+  rule saved, changed or enabled never acts on a change made before it.
+- **Children done** is one event per transition "the last open child was completed" - the order's words "all
+  sub-tasks completed" read as a completion, so only a completion fires and a move never does:
+  - (a) the last open child of a parent is completed: fires, once, under the parent the child had at its completion;
+    children completed one after another before a pass are one event (the last completion's);
+  - (b) a completed child moved into a parent whose other children are all completed: does not fire - no child was
+    completed;
+  - (c) the last open child moved away from a parent, or made another parent's child, so that all children left are
+    completed: does not fire, for the same reason;
+  - (d) a child reopened and completed again: fires again, a new transition;
+  - (e) the archive of a child's status, or another consequence of the hub on a child (a row naming its `cause`: a
+    workflow change, a sprint completed or archived, a board archived): never fires and never hides a completion - the
+    status that takes over has the same category, so no child is completed or reopened by it;
+  - a child added open, or moved in open, after the last completion and before the job reads it: nothing fires, a child
+    is open; a completed child moved away after its completion: nothing fires for either parent.
+  One request of `PUT /v1/tasks/{task}/fields` writes one `task.fields` row, classified by what it names:
+  - `status` `completed` (or an own status of that category, which the row names with its category) with `parent_id`:
+    a move, case (b) or (c) - it fires for neither the parent the child left nor the one it joined;
+  - `status` `completed` with any other field - `urgency`, `assignee_id`, `topic_id` of a task that is no sub-task
+    (its sub-tasks follow with rows of their own that name `cause`, case (e)), `issue_type` and `type_id` within the
+    level, `resolution_id`, `sprint_id`, `points`, the dates, the estimates, `rank`: a completion, case (a) or (d);
+  - a request the hub refuses (another topic for a sub-task, a colour on a task that is no epic, an archived or unknown
+    status) writes no row and fires nothing.
+  The job judges the state at a completion where no child came, went or was completed since it: a change of the
+  parent's children between the completion and the job's read leaves that completion without an event (the job reads
+  every few seconds; it does not reconstruct the children of an earlier moment).
+  A child that left the parent after the completion is found among the organization's next 5000 audit rows: every
+  `task.fields` row that gives a task another parent names the parent it left (`from_parent_id`), so the job reads
+  nothing per moved task; a move without it (a row of an earlier hub) or more rows than 5000 cannot tell, and the
+  completion has no event.
+  Such a completion leaves the log line `automation.children_undecided` (WARNING, its audit row and the reason
+  `window` or `unnamed_move`), counted per reason; never a run record, which would tell the parent's readers that the
+  organization wrote many rows, also of workgroups they cannot read (invariant 2).
+  A parent and its children are in one workgroup (the trigger `hub.task_tree` refuses another), so a run on a parent
+  never stands in a chain of runs on tasks of another workgroup.
+- **The actor of a trigger** is the audit row's actor of kind `user` without an agent; a rule's change is the hub's,
+  and its audit rows `task.fields`, `task.close`, `task.watch` and `task.offer` name `rule_id` and `run_id`.
+  Its notifications leave nobody out.
+- **Loop protection:** a run caused by a rule's change is in the chain of that run one step deeper; deeper than 5 is
+  `depth`, a rule that ran on the task in the chain already is `loop`, and a rule that set out to act (`done`,
+  `unchanged`, `skipped`, `failed`) 100 times within an hour in the task's workgroup is `throttled`, each recorded
+  without acting.
+  The throttle counts per workgroup, so an outcome a reader sees on a task never depends on runs on tasks of a
+  workgroup the reader cannot read (invariant 2), and runs that did not match count for nothing.
+  It reads a partial index of the runs that acted (`automation_run_recent`), at most 100 of its entries.
+- **The record of every run** (`hub.automation_run`): `done`, `unchanged`, `not_matched`, `skipped` (a status the
+  topic's workflow does not have, a value the task does not take), `no_access`, `failed`, `depth`, `loop`,
+  `throttled`.
+  `GET /v1/orgs/{org}/rules/{rule}/runs?workgroup=` lists the runs on the tasks of one workgroup the caller reads as a
+  member, one range of one index, whatever else the organization holds; `GET /v1/tasks/{task}/rule-runs` those on a
+  task.
+  The cursor of a page is a run's ID, a position the hub never looks up, so a page and its cursor tell nothing of a
+  run on a task the caller cannot read (invariant 2).
+- **The offer** (`hub.automation_offer`): at most one open offer per task, told to the assignee who may write the task,
+  else to its owner (`task.agent_offer`); `GET /v1/tasks/{task}/offers` and `POST …/offers/{offer}/answer`
+  (`taken` or `dismissed`, once, by the person it was made to; an offer made to nobody by whoever may write the task).
+  An open offer whose person may no longer write the task `lapsed` when a rule makes the next offer on the task (the
+  time in `answered_at`, nobody answered it): it never blocks the task's offers for good, and it is never deleted.
+  The hub starts nothing: after `taken` the person starts the agent with a prompt.
+- **Notification kinds** `task.agent_offer` (preference `offer`) and `automation.notice` (preference `rule`), ref
+  `<rule>:<offer>` and `<rule>:<run>`.
+- **The sealed kind** `rule.profile` `{name, description?}` of the organization, written by an admin.
+- **The agent tool** (`agent_platform.automation`): `automation catalog|list|show|save|archive|runs`, `task rule-runs`,
+  `task offers`, `task offer-answer`; `task history` names the rule and the run of a change a rule made.
 
 ### 9. Watchers, notifications, mentions, time logging and estimates
 
@@ -2159,8 +2450,10 @@ What it settled beyond the decision above:
   for every writer, also with the switch off (invariant 10).
   At most 2000 live logs per task (`413 quota_exceeded`,
   scope `task`); an edit adds none.
-- **The time spent** is the sum of a task's live logs, computed when it is read: a voided or replaced log counts
-  nowhere.
+- **The time spent** is the sum of a task's live logs: a voided or replaced log counts nowhere.
+  It is kept on the task's row as `task.spent_seconds` by the statement triggers `work_log_spent` and
+  `work_log_spent_void` (a live log that is inserted adds its seconds, its void subtracts them, once per task and
+  statement, for every writer; migration `20261222131500_task_spent_seconds`, ADR-1191), so the row and the query field `time_spent` read one column instead of summing the logs per task.
   `task_row.time {original, remaining, spent}`; the hub sends the task's frame after every log, edit and
   void.
   A log is no activity of the task: `last_activity_at` stays (the one rule of the Context).
@@ -2235,8 +2528,9 @@ Work package WM-09 built the notification kind of a due day and the one due-day 
   row the run inserted tells the assignee and writes the audit row `task.due {day, notified}`.
 - **Once.**
   The row is the record of "once": two runs at once and a run after a crash tell every task once per due day.
-  It is also the event of the rules of section 8: the trigger "a due day reached" of WM-14 reads the rows in the order
-  of `at`, then `task_id`, and builds no second job.
+  It is also the event of the rules of section 8: the trigger "a due day reached" of WM-14 builds no second job and
+  reads the row through its audit row `task.due`, written in the same transaction, in the order of the audit chain
+  (section 8, "Built by WM-14": the order of `at` is not the order of the commits).
 - **Bounded.**
   A step records at most 200 tasks and a run at most 10 steps; what is left is done by the next run.
 - **The day** is the UTC day (invariant 15): only the current one counts, so a due day that passed while the job did
@@ -2549,9 +2843,309 @@ of work management").
 - *Calm pages* (invariant 13).
   No entry of the calm guard's allow-list; the full list uses the sub-page shell.
 - *Design acceptance.* [design-acceptance/WM-08](../design-acceptance/WM-08/README.md).
-- *Left to later packages:* watchers, notification preferences, time and estimates in the detail column (WM-17), the
-  offer of a rule (WM-15), sprint and points (WM-21), the dates (WM-22) - each a section of `DETAIL_SECTIONS`; the
+- *Left to later packages:* watchers, notification preferences, time and estimates in the detail column (WM-17, built
+  below), the offer of a rule (WM-15), sprint and points (WM-21), the dates (WM-22) - each a section of `DETAIL_SECTIONS`; the
   board's cards open this page (WM-20).
+- *Exceptions to the invariants:* none.
+
+**Built by WM-17: watchers, notifications, mentions and time on the task page** (the web side of sections 9 and 10).
+
+- *What it is.*
+  Two sections of `DETAIL_SECTIONS`: `WatchersField.tsx` (watch and stop watching, the hub's count and the first five watchers, adding a watcher) and `TimeField.tsx` (the hub's estimates and time spent, the sums with the children, changing the estimates, "Log time", the newest five work logs with their sealed notes, "Correct" and "Void").
+  The reads and writes are `web/src/core/work/watchers.ts`, `worklogs.ts` and `preferences.ts`; the client calls the routes of WM-16a and WM-16b and adds no hub route, table or event kind.
+- *The extension point of the notification kinds.*
+  `web/src/core/notifications/work-kinds.ts` maps every kind of the hub's registry to its preference key and its sentence; `core/notifications/text.ts` asks it for every kind it does not render itself.
+  It covers `task.assigned`, `task.status`, `task.changed`, `task.mentioned`, `task.due`, `sprint.state` and `pr.conflict_unfixable`.
+  `web/tests/core/notifications/work-kinds.test.ts` reads the hub's `notification_kinds.py` modules and the contract's `notification_kind`, and fails for a kind without a sentence or a preference key without a switch.
+  WM-14 and WM-15 add their kinds there.
+- *The preferences.*
+  The section "Notifications of tasks" of the page "Preferences" (`ui/settings/sections/work-notifications`), one switch per preference key, a section of the feature.
+- *Mentions.*
+  The chat's prompt offers "Mention a person" while the switch is on: the people of the verified log who read the task's workgroup (`nameable`), inserted as `@[<name>](user:<id>)`.
+  The writer is left out of the picker; the hub would skip a person naming themselves.
+  After the hub stored the prompt the client names them by ID (`POST /v1/tasks/{task}/mentions`) and says "Mentioned" for whom the hub took and "Not mentioned" for whom it skipped; it does not claim that a person was notified, which their preferences decide.
+  Every place that shows a prompt's text - the chat, the Claude Code look, the queued prompts - and a Markdown text show a mention as `@<name>`, never its raw form or the person's ID, and a clipped prompt never cuts a mention in half.
+- *The two new pages* are the full lists `/o/:org/t/:task/watchers` and `/o/:org/t/:task/worklogs`, routes of the feature, entered into the one-place check and measured by the volume gate (`e2e/volume/task-watchers.spec.ts`; the volume data give the big task 200 watchers and 250 work logs).
+- *Settled here because the design left it open.*
+  1. A work log's note is sealed after the hub accepted the log, so a refused log leaves no note; a note that could not be stored is said and stays in the form, to be saved again or left, and the log stands without it; a correction starts from the log and its note.
+  2. A log is sent with an ID chosen once per start, length and replaced log - what the hub compares to know a
+     repetition (`_same` of `worklogs/store.py`) -, so a send after a lost answer is the same log, also with another
+     note or another change of the remaining estimate, which the hub answers with the stored log.
+     The answer carries no mark of a repetition (`_repeated` answers the stored log and the task's time) and the log's
+     `created_at` is on the hub's clock, so the form claims an earlier send only where it is certain: a resend whose
+     "set" the hub did not take (a new log writes "set" in its own transaction) says that the log was already stored by
+     an earlier send and names the remaining estimate; any other resend says that the log is logged and what the
+     remaining estimate is now, with no word about an earlier send.
+     Another start or length is a new log with a new ID.
+  3. A voided log and a replaced log stay in every list, struck through and named; the replaced one reads as voided where its correction is on another page.
+  4. "Correct" and "Void" are offered on a person's own live log to a writer and on every live log to an admin of the organization (D-906-2), in the row's menu (`RowMenu`), "Void" last and in red and asked in the shared confirmation dialog, since it cannot be undone (calm pages C13); the hub judges again.
+  5. The add-a-watcher picker opens on request behind the button "Add a watcher" (calm pages C3/C6: the landing view
+     lists nobody to choose), is a list with its own "Add" button, so its arrow keys never write, and closes by Escape
+     and "Cancel" with the focus back on the button.
+  6. The sentence of a due day names the hub's UTC day as it came (invariant 15).
+  7. The changed fields of `task.changed` are said in words; a field the client cannot name gives the sentence without fields, never a code.
+  8. The notes of a list are read for the rows it renders, and only what is new: the newest page of notes once, an
+     older note by its log's ID batch after batch; a log, a void or a correction reads no page again.
+     The search of the full list covers every note the store holds of the loaded logs; while a search is on, the missing
+     notes of the loaded logs are read as well, and how many are still being read or could not be read is said above
+     the list.
+  9. A mention sent from the terminal tab's prompt is said there as in the chat ("Mentioned", "Not mentioned", or the
+     failure with "Try again").
+  10. A failure to name the people of a prompt is never dropped, whatever order the answers come in.
+      The notice belongs to the last prompt that named people; the failure of an earlier prompt stands above it with
+      its own "Try again", also when it arrives only after the later prompt was sent.
+      An answer that is no failure shows nothing once a later prompt took the notice.
+      At most three earlier notices stand one by one, in the order of their prompts, each keeping its place while it
+      waits and after its answer.
+      Beyond the bound an answered one goes; else the oldest failure moves into one folded line ("{n} earlier mentions
+      could not be named to the hub"), whose one "Try again" names the people of every folded prompt again, each
+      prompt its own request: an answered one leaves the fold, a failed one stays.
+      Only an answered notice is ever dropped, so the page shows at most 3 + 1 lines above the last prompt's notice.
+      A later prompt that names people clears the answered ones and keeps the failures, folded or not
+      (`noticesBefore` and `noticesAfter` of `Mentions.tsx`).
+      The fold has no cap and needs none: it gains at most one entry - the prompt's event and at most 20 people
+      (`MENTION_MAX`) - per prompt the person sent that named people and whose call failed, and the person sends
+      prompts one at a time.
+      The notices belong to the task, not to one composer: an answer that arrives after the person left the chat or the
+      terminal tab is kept, and the task's next composer shows it with its "Try again" (`useMentionNotices`); they are
+      kept per task for the signed-in page load, until the page is loaded anew or the person signs out.
+      So what bounds them is the prompts the person sent in this page load: no failure is lost, and the composer never
+      refuses a prompt for it.
+      While the switch is off they stay hidden and nothing of them is sent; once it is on again they stand as they were.
+  11. One prompt names at most 20 people, the most `POST /v1/tasks/{task}/mentions` takes (`USERS_MAX`); a prompt that
+      names more is not sent, and the composer says calmly how many it names and that some must go - nobody is cut
+      silently.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, no section, no switch, no picker and no page of this package renders, and nothing of it is read or sent; a prompt renders as before.
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full lists use the sub-page shell.
+- *Design acceptance.* [design-acceptance/WM-17](../design-acceptance/WM-17/README.md).
+- *Reused and added:* section 13, "WM-17".
+- *Exceptions to the invariants:* none.
+
+**Built by WM-18: the navigation, the header search and "Create"** (pull request #1835; the specification is
+06-web.md §12.1a; ADR-765 decision 2 amended).
+
+- *What it is.*
+  The list of topics `/o/:org/topics` (a page of the category "Tasks", navigation entry `topics`) with its full list
+  `/o/:org/topics/all`; the shell of an open topic `/o/:org/topics/:topic` with the topic's views as child routes, its
+  summary as the index; the topics in the sidebar from `lg` with the views of the open topic as a further level, and the
+  views as the topic's page bar below `lg`; the header item `work` with the search and "Create"; type and parent in the
+  one capture form.
+  The parts are `web/src/ui/screens/topics/` (`TopicsScreen`, `TopicShell`, `TopicSummary`, `hooks.ts`, `context.ts`),
+  `web/src/ui/work/` (`topicViews.tsx`, `SidebarTopics.tsx`, `HeaderWork.tsx`, `CreateDialog.tsx`),
+  `web/src/ui/shell/header/work.tsx`, `web/src/ui/screens/tasks/CaptureWork.tsx`, `web/src/core/work/search.ts` and
+  `capture.ts`.
+  No hub route, table, migration, event kind or command is added and no hub call changes; the browser newly calls, in
+  these places, `GET /v1/orgs/{org}/tasks/counts` with `query` (`number = n`) and `group=workgroup` and then
+  `GET /v1/workgroups/{wg}/tasks` with the same `query` of the one workgroup it names (two requests at most),
+  `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` with `GET /v1/tasks/{task}`, and, from the capture form opened by
+  "Create", `GET /v1/orgs/{org}/issue-types`, `GET /v1/orgs/{org}/topics/{topic}/types`, `POST /v1/tasks` and
+  `PUT /v1/tasks/{task}/fields` (agent-parity.md, row `work-navigation`).
+  The count of a number is a route of the organization's members: a reader without the organization's scope asks it
+  nothing, finds a number only among the rows already read and is told calmly that the lookup is open to members.
+  Two changes of the one capture form also hold with the switch off, in the capture form of the task overview and of a
+  workgroup's task list: the guard against a second submit (a double click, Enter twice), and the handling of a lost
+  answer - the error line says that the task may already be captured, and a changed input after it asks first ("Try
+  again with the old input" / "Capture as a new task", or "Back to the form", which sends nothing).
+  The guard changes no request the form sends; the handling of a lost answer holds back the new request of a changed
+  input until the person answers the question, and sends the kept request as it was when the person chooses it.
+  Nothing else of that form changes: a submit whose page is left goes on as on develop, at every await - also before
+  its POST -, and a refusal or a lost answer after that sends nothing more; only the form of the dialog of "Create"
+  stops before its POST when it went.
+  A third change holds with the switch off as well, outside the capture form: the shared calm read state
+  (`web/src/ui/calm/ReadState.tsx`), which the topics use, moves the focus to the heading of the page once a "Reload"
+  pressed in it read successfully, never to the body - live also on the pages that already use it, the cost
+  monitoring, the AI value overview, the open pull requests and the monitoring page (06-web.md §9.3); it changes no
+  request and no text.
+- *The extension point of the views of a topic.*
+  A package that builds a view adds `web/src/ui/screens/<area>/topic-views.ts` exporting `topicViews: TopicView[]`:
+  `id`, `order`, `path` (one segment; `''` is the summary; `all` is reserved), `labelKey` (area `worknav`), `Screen`
+  (a `lazyScreen`), optionally `feature`.
+  The router adds each view as a child of the shell with its feature as its handle, the sidebar and the page bar list
+  the views whose feature is on, and a view reads its topic through `useTopicView()`.
+  A path taken twice or out of form stops the app at its start.
+  WM-13, WM-15, WM-19, WM-20, WM-21 and WM-22 hang their views here; WM-11 adds the query as a fourth kind of
+  `SearchText` of `core/work/search.ts`; WM-21 and WM-22 add their fields to `CaptureWork.tsx` and `captureFields`.
+- *Settled here because the design left it open.*
+  1. The word is "Topic" / "Thema": the Context table makes the statements about a project level change only if the
+     owner decides D-906-1 for a project, so this package changed neither the requirements R-2.10 and R-12.2, the
+     glossary, E2E-08 nor the title of the test in `web/e2e/whiteboard.spec.ts`; a decision for a project is a change of
+     the texts of the area `worknav` and of `shell.page.topics`, and of those statements.
+  2. The list of topics is a page of its own as well as a section of the sidebar: the sidebar is not shown on a phone
+     and on the icon rail, and the page is the one place of the list (C3: the sidebar shows eight, the landing page
+     ten, the full list all).
+     A topic is a sealed object: the client orders the topics by name, and the landing page's "Show all {n}" (C3, more
+     than ten topics) and the full list count and search what the reader opened (D-906-11, cases 2 and 5,
+     recommendation (a)); the full list orders them by name (the default) or by key prefix (C4: a search and an order).
+  3. The summary of a topic is the shell's index and the view this package registers itself: the topic's name, its
+     key prefix and the link to the task overview with the topic's filter, the one place of its tasks (E-61) - no
+     second list of tasks.
+  4. The header search jumps: a key through the hub's resolution, a title - and a key or number that found nothing -
+     to the title search of the task overview, the one place that searches titles (titles are sealed, D-906-11,
+     case 1).
+     A number takes two requests at most, whatever the number of the reader's workgroups: the organization's count of
+     the query `number = n` grouped by workgroup names the one workgroup that holds it (the number is the
+     organization's, so one task holds it), and one page of that workgroup's task list names the task.
+     A key or a number of no task and one of a task the reader cannot read are said with the same words (invariant 2);
+     for a reader without the organization key a key is text (invariant 16).
+  5. "Create" presets the workgroup and the topic of the page, never the parent: a child is added by choice, as Jira's
+     "Create" does.
+     Type and parent follow the capture in one write of the fields route (WM-03: `POST /v1/tasks` takes neither), so a
+     refusal leaves a captured task without them; the form says so in words and "Save" writes them again without a
+     second capture, as for the custom values.
+     A sub-task takes its parent's topic in the form already, so the capture names the topic the hub's trigger would
+     give it.
+  6. The type is a native select in the form: choosing writes nothing until "Capture task", so WM-08's rule against a
+     select (a field that writes on every step) does not apply; the parent is chosen in the parent picker of the task
+     page, which serves both (`ParentPicker`).
+  7. The list of topics, its full list and the shell of a topic read the topics (`topic.profile`) and their key
+     prefixes (`topic.key`) again at every visit, side by side, as 06-web.md §12.2a asks of a page ("The page reads
+     everything it shows again at every visit"), and mark when that read is back (`data-read`); the three pages are held
+     to the page budget (`HELD` of `e2e/volume/page-budget.ts`, measured by `e2e/volume/topics.spec.ts` with the data
+     set's 60 topics).
+     Their numbers: before, none (new pages); after, measured at 7afd315 in-app on the desktop and on the phone, the
+     list 17 and 43 ms, the full list 33 and 60 ms, the shell of a topic 13 and 34 ms, each request 5 to 11 ms at the
+     hub (bounds 100 and 400 ms, 50 ms).
+     The sidebar, which stays while pages change, reads them once per sign-in, as the capture form.
+     A visit to another topic is a visit of its own and reads them again.
+     A failed read is said by the calm read state (`ReadState`): its reason and "Reload", which reads anew - the failure
+     goes at once and the page loads, and once a read is back the focus of "Reload" moves to the heading of the page
+     that replaced it; a read of a visit that fails while topics of an earlier read are shown says so above them
+     (`StaleFailure`), and the topics stay - never presented as the current state; the page is not marked read until a
+     read is back.
+  8. A reader whose verified log gives no right on the organization's scope - a support person of a released
+     workgroup - reads no topic (invariant 16): the list and its full list show the empty state, the shell says that
+     the organization has no such topic, never "loading", and the navigation entry and the sidebar section are hidden
+     for that reader; a log not verified yet is still loading.
+  9. Once the chosen topic's list of types is read, a chosen type it does not offer is dropped - for the Task where it
+     offers one, else its first type - with a parent that no longer fits, and the form says so; the form captures only
+     a type of the read list, never while it is read or after a failed read (which offers "Try again").
+     The dialog of "Create" ignores Escape while a capture is on its way, a request whose answer was lost is kept or a
+     captured task waits for "Save" - after a refusal nothing was captured and Escape closes it -, and "Create
+     another" gives the focus to the first field of the new form.
+     The focus never falls to the page's body in the dialog: while a submit runs (its fields disabled) it waits on the
+     dialog's line that says the capture is being sent, and every new form - "Create another", "Start a new task", the
+     answer a waiting dialog followed - takes it at its title, or at its first enabled control for a captured task,
+     whose title is fixed.
+     A request whose answer was lost may have captured the task: its "Cancel" first says so ("Try again" sends the
+     same request, "Close anyway" closes), and the button "Create" keeps the request while the dialog is closed, one
+     per organization (never offered in another, kept across a visit there), so the dialog opened again offers to
+     finish it with the same task ID and the handling it was sealed with ("Start a new task" lets it go, said
+     truthfully); going to another organization closes the dialog, which coming back does not open again.
+     What "Create" keeps is one state machine (`CaptureDraft` of `web/src/ui/screens/tasks/CaptureForm.tsx`), driven
+     by the request's own steps, whether the dialog is still open or went meanwhile (another organization, Back or
+     Forward): gone before the POST - during the uniqueness check or the sealing of the request - nothing is sent and
+     nothing changes; posted - the request is handed to "Create" the moment it goes (sending, a retry of a lost
+     request as well); captured - the request let go
+     at once, and while type and parent or custom values are still written only that is held (writing), nothing once
+     they are; refused - let go; in doubt - kept (lost); a new task chosen - replaced by the new request; a write of
+     type and parent or of the custom values refused or lost after the capture - kept as the captured task, so the
+     dialog opened again shows the form with the task captured, the words of the failed write and "Save", as the open
+     form does, never that the task may have gone through.
+     Opened while the request or the writes after its capture are still on their way, the dialog says so calmly - no
+     form, no retry, no "Start a new task" - until their answer is in, then offers what the answer left, and when
+     nothing is left says how the last capture ended (captured, with the link to the task, or refused, with its reason).
+     Each later step names its request (its task ID), and "Create" takes it only while its draft is still of that
+     request, so a submit still running never writes into a draft of a newer form or of "Start a new task"; the dialog
+     decides from the draft as it is now - "Start a new task" only for a lost request no submit is working on, Escape
+     ignored while a request is on its way, also the retry of the form shown.
+     The table test of `web/tests/ui/work/header.test.tsx` checks every one of these steps with the dialog open, gone
+     and opened again at each await point of the submit: the uniqueness check, the sealing, the POST, the write of type
+     and parent and the write of the custom values, and the retry of a lost request.
+     "Try again with the old input" shows and writes the old title, handling, type and parent; "Capture as a new task"
+     is always a new request, also for an input put back to the old one; a check of the form before the send (a unique
+     value) is said in its own words, never as a lost answer.
+     The question stays while its request is on its way (its buttons only marked busy), so the focus never falls to
+     the body; after a lost answer the form's error line says that the task may already be captured, and a changed
+     input is not sent as a new task unasked: the form asks first ("Try again with the old input" / "Capture as a new
+     task"), in the dialog and in the overview's form.
+     The question can always be left without a send: "Back to the form" (and Escape in the question) shows the form's
+     buttons again with the focus on the field edited last (else the title), and the request stays in doubt, so
+     "Cancel" asks and a changed input asks again.
+     A refusal (`400`-`499`, `429` and `401 time_skew` too: the retry keeps the task ID) created nothing and asks
+     nothing, whether the hub signed it or it came unsigned where the client admits that (`400`, `401`, `413`, `429`:
+     answered before the hub's signature gate or by a proxy in front of it, so before the hub stored anything);
+     `409 id_conflict` (the hub holds a task under that ID), an answer whose signature does not verify, a malformed
+     `2xx`, no answer (status 0), a `5xx` and any other failure after the request went out stay in doubt; a failure
+     before it went out (the device step of a start) created nothing (`answerInDoubt` of `web/src/core/tasks/send.ts`).
+     While the question cannot send - a sub-task without its parent, the topic's types not read - it says why and its
+     sending buttons are marked busy; "Close anyway" and "Back to the form" stay usable.
+     A read of the topic's types that never answers keeps "Capture task" waiting: the base has no wait after which a
+     hanging read is said as failed, so none is invented here.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, the routes are the not-found page, the navigation entry, the sidebar section and the
+  header item do not render, nothing of this package is read, and the capture form shows and writes no type and parent.
+  Three changes also hold with the switch off (above): the capture form's guard against a second submit, its handling
+  of a lost answer, and the focus of the shared read state (`ReadState`), which moves to the page's heading after a
+  successful "Reload" on the cost monitoring, AI value, open pull request and monitoring pages.
+  No other change holds with the switch off: a capture form left during its submit sends as before.
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full list uses the sub-page shell and is entered into the one-place
+  check; the sidebar section, the header item and the dialog load on first use (initial JS 216.1 KiB on develop, 216.5
+  KiB with this package, budget 225 KiB).
+- *Design acceptance.* [design-acceptance/WM-18](../design-acceptance/WM-18/README.md).
+- *Reused and added:* section 13, "Reused and added by WM-18".
+- *Exceptions to the invariants:* none.
+
+**Built by WM-19a: the issue types and the resolutions of an organization** (pull request #2180; the specification is
+06-web.md §12.1c).
+
+- *What it is.*
+  The first part of WM-19 ("Configuration pages"): the organization's configuration that sections 1 and 2 name for
+  WM-19 and that needs no topic - the issue types of the organization and its resolutions - as two pages of the category
+  "Organization" ("Sidebar": "the organization's configuration … get their pages in the same tree"), each with its full
+  list: `/o/:org/settings/issue-types` (`/all`) and `/o/:org/settings/resolutions` (`/all`), routes of the feature.
+  The parts are `web/src/ui/screens/work-config/` (`IssueTypesScreen`, `ResolutionsScreen`, `hooks.ts`, `parts.tsx`,
+  `nav.ts`, `routes.tsx`) and `web/src/core/work/config.ts`.
+  No hub route, table, migration, event kind or command is added and no hub call changes; the browser newly calls
+  `PUT /v1/orgs/{org}/issue-types/{type_id}` with `…/archive` and `…/unarchive`, `PUT /v1/orgs/{org}/resolutions/{resolution}`
+  with `…/archive` and `…/unarchive`, `GET /v1/orgs/{org}/resolutions?archived=true`, and writes the sealed `type.profile`
+  and `resolution.profile` through `POST /v1/events` (agent-parity.md, rows `issue-types` and `workflows`).
+- *What WM-19 still holds* (WM-19b and later, from the same package row): a topic's settings - its workflow with the
+  mapping of a status that goes, the types it offers, its key prefix and the start of its keys -, the workflow editor,
+  and a topic's boards with their quick filters and the unit they count in.
+- *Settled here because the design left it open.*
+  1. **WM-19 in parts.**
+     The package row names five configuration areas over four sections; like WM-11 (a and b) and
+     WM-16 (a and b), it is built in parts that each stand alone behind the switch, the organization's lists first
+     because every topic setting and the workflow editor offer from them.
+  2. **The row first, then the name**, as the agent tool's `type save` and `resolution save` write them: the hub refuses
+     what it refuses (a bound, a right) before a name is sealed, a new object's ID is chosen once by the client so a
+     repeated save after a lost answer is the same object, and a name that could not be stored leaves a row the page
+     names in words and offers to name again - never a name without a row.
+  3. **A resolution moves by its row's menu, one step at a time**, written as the positions 0, 1, … of the new order,
+     only where a position changes: the hub's route sets one position, a list written without positions (all 0) gets
+     distinct ones, and two writes suffice for a list that already counts up; a refused write leaves the order the hub
+     holds, which the page reads and says.
+     Drag and drop (WM-06) is not used here: the list is short (at most 20 live) and a menu is the keyboard way the design names for every drag.
+  4. **What a page lists.**
+     The landing page lists the live rows (the ones a topic and the status button offer), the
+     full list every stored one with the archived ones marked; the own types are ordered by name as the agent tool
+     orders sealed names, the resolutions by the hub's order, which is what every workflow offers.
+  5. **The live bounds are said, not offered**: at 50 live own types and 20 live resolutions (the hub's `LIVE_TYPES`,
+     `LIVE_RESOLUTIONS`) the page says the bound instead of "New …"; a restore beyond it is the hub's refusal, said in
+     words.
+  6. **The focus after a row left the list**: the line that says what happened takes the focus when it fell to the
+     page's body, never when the person moved it elsewhere.
+     A row's menu of these pages opens above its button where below it the phone's bottom navigation, the viewport or
+     the scroll frame that clips it would cover its last entries and above it, 8 px from the button, it stays inside
+     that frame (`opensUp` of `ui/calm/ActionGroup.tsx`; found by the end-to-end run on the short phone).
+     It is an opt-in of the shared menu (`flipUp` of `ActionGroup` and `RowMenu`) that only the rows of these pages set:
+     every other menu opens below as before, so nothing changes while the switch is off (invariant 11).
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, the routes are the not-found page, the entries do not render and nothing is read; a
+  reader without the organization's scope sees no entry and, at the address, that the configuration is open to members
+  only (invariant 16).
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full lists use the sub-page shell, are entered into the one-place check
+  and measured by the volume gate (`e2e/volume/work-config.spec.ts`; the volume data give the organization 100 own types
+  and 100 resolutions, the stored bounds).
+- *ADR-1191.*
+  The eight routes it calls were measured through the served hub at the stored bounds: at most 11.5 ms, 0
+  requests and statements over 100 ms (hub-call-inventory `M-PR2180`).
+- *Design acceptance.* [design-acceptance/WM-19a](../design-acceptance/WM-19a/README.md).
+- *Reused and added:* section 13, "Reused and added by WM-19a".
 - *Exceptions to the invariants:* none.
 
 ### 11. The feature switch per environment
@@ -2919,6 +3513,179 @@ three; a package that adds another names it in its pull request.
 - New: the saved filter
   - Existing element: the saved view (ADR-455 §6)
   - Its different job: a view holds the simple filters, columns and mode in a closed form that older clients apply; a filter holds a query text, which a view must not
+
+**WM-17** (the web side of section 9; places of the branch `feature/wm-17-watchers-time`, named with their function).
+
+Every entry below is checked against the branch by a script: the file exists, the line declares the name, and for a
+reused element of the web client a file of the package imports it and uses it beyond the import.
+
+- Reused (as they are):
+  - the hub routes of WM-16a and WM-16b, called over HTTP: `src/agent_hub/watchers/routes.py:104` (`put_watch`), `:139` (`post_mentions`), `src/agent_hub/worklogs/routes.py:128` (`post_worklog`), `src/agent_hub/me/routes.py:499` (`put_user_settings`, which takes `work_notifications`);
+  - the reads and writes of the task client: `web/src/core/tasks/tickets.ts:276` (`putFields`), `web/src/core/tasks/send.ts:571` (`loadTask`), `web/src/core/tasks/org-events.ts:58` (`readEvents`), `:76` (`postEvent`);
+  - the store: `web/src/core/store/slices/me.ts:38` (`setProfile`), `web/src/core/store/slices/readers.ts:119` (`staleReaders`), `web/src/core/store/slices/notifications.ts:187` (`detailText`), `web/src/core/store/slices/pulls.ts:122` (`AUTO_FIX_REASONS`);
+  - work management: `web/src/core/work/transitions.ts:169` (`pageRefusal`), `web/src/core/work/features.ts:19` (`featureOn`), `:33` (`workManagementOn`);
+  - the per-reader object and its read: `web/src/ui/work/hooks.ts:127` (`useReader`);
+  - the calm building blocks: `web/src/ui/calm/FullListPage.tsx:184` (`FullListPage`), `StateLabel.tsx:42` (`StateLabel`), `TimeLabel.tsx:43` (`TimeLabel`), `RowMenu.tsx:23` (`RowMenu`), `web/src/core/calm/time.ts:115` (`exactTime`);
+  - the confirmation of a destructive change: `web/src/ui/screens/members/ActionDialog.tsx:89` (`ActionDialog`);
+  - the searchable picker of a person, on `lists/Picker.tsx`: `web/src/ui/merges/parts.tsx:69` (`PersonPicker`);
+  - the shared parts of the task page: `web/src/ui/screens/task/work/parts.tsx:39` (`refusedText`), `:26` (`useSaid`), `:17` (`useTaskWords`), `:90` (`focusBack`);
+  - the shared parts of work management: `web/src/ui/work/DragDrop.tsx:737` (`PendingMark`), `:795` (`RefusalBox`), `web/src/ui/work/Avatar.tsx:40` (`Avatar`);
+  - the announcements and the failed read: `web/src/ui/a11y/LiveRegion.tsx:14` (`LiveRegion`), `web/src/ui/screens/errors/pages.tsx:61` (`LoadError`);
+  - names: `web/src/ui/names/names.tsx:16` (`personName`), `web/src/ui/screens/tasks/hooks.ts:36` (`useDirectory`), `:28` (`useOrgView`);
+  - the renderer of a prompt's text: `web/src/ui/task-tabs/chat/LinkedText.tsx:14` (`LinkedText`, inside `MentionText`).
+- Changed (existing elements this package extends):
+  - `web/src/core/tasks/tickets.ts:170` (`WorkFields`: `estimate_seconds`, `remaining_seconds`), `web/src/core/tasks/send.ts:181` (`sealWg`: the kind `task.worklog` and a `ref`);
+  - `web/src/core/chat/actions.ts:119` (`sendPromptEvent`: the stored event's ID for the mention), `web/src/core/notifications/text.ts:405` (`notificationNames`: the acting person and the sprint, and whether the switch is off), `:212` (`notificationMessage`: the kinds of the registry, a kind new with work management only while the switch is on);
+  - `web/src/ui/task-tabs/chat/ChatComposer.tsx:76` (`useComposer`: the mentions of a sent prompt, the failures of earlier prompts, the fold's "Try again" and the bound of 20 people), `:181` (`ChatComposer`: the picker and the notice), `web/src/ui/task-tabs/terminal/TerminalTab.tsx:145` (`ClaudeCodeView`: the notice of the mentions below the terminal's prompt);
+  - `web/src/ui/chat-items/prompt.tsx:55` (`Prompt`: a mention as `@<name>`, never cut by the clip, while the switch is on), `web/src/ui/screens/notifications/text.tsx:51` (`NotificationMessage`: the changed fields in words);
+  - every other place of a prompt's text reads a mention as `@<name>` while the switch is on, and renders as before while it is off: `web/src/ui/claude-items/prompt.tsx:26` (`ClaudePrompt`), `web/src/ui/task-tabs/chat/PromptQueue.tsx:115` (`ClaudeQueueRow`); `web/src/ui/lists/Clipped.tsx:41` (`useClipped`: an optional `boundary`, so a clip cuts no mention in half);
+  - the sub-page of the children (WM-08) uses the shared parts of the sub-pages below instead of its own copies: `web/src/ui/screens/task/work/ChildrenScreen.tsx:190` (`ChildrenScreen`: `TaskOfPage`; its first failed read `FailedRead`, with its own words and test IDs, its markup byte-identical to WM-08's);
+  - the end-to-end helper `web/e2e/helpers/whiteboard.ts:80` (`team`: Bob joins through `addReader`);
+  - `web/src/core/store/slices/notifications.ts:15` (`NOTIFICATION_KINDS`: the kinds of work management and `prompt.waiting_for_device`, a gap of develop), `web/src/core/store/slices/readers.ts:81` (`isTimeSums`);
+  - `web/src/ui/screens/task/work/DetailColumn.tsx:124` (`DETAIL_SECTIONS`), `web/src/ui/screens/task/work/parts.tsx:60` (`DetailItem`: `focusRef`, and `wide` for a section across the whole column), `web/src/ui/task-tabs/chat/Markdown.tsx:101` (`Markdown`: a mention as the marked name);
+  - the registries: `web/src/core/work/kinds.ts:31` (`KIND_FEATURES`: its two kinds by the constants below), `web/src/core/lists/ids.ts:3` (`LIST_IDS`: `task.watchers`, `task.worklogs`), `web/src/core/monitoring/views.ts:8` (`VIEW_PATTERNS`: the two routes), `web/src/ui/screens/task/routes.tsx:15` (`routes`: the two pages).
+- Added:
+  - the event kinds: `web/src/core/work/kinds.ts:26` (`SPRINT_PROFILE`), `:28` (`TASK_WORKLOG`);
+  - the registry of the notification kinds: `web/src/core/notifications/work-kinds.ts:68` (`fieldsOf`: the changed fields of a notification), `:91` (`WORK_KINDS`), `:180` (`preferencesOf`), `:189` (`PREFERENCES`), `:192` (`isWorkKind`);
+  - watchers and mentions: `web/src/core/work/watchers.ts:59` (`parseWatcherPage`), `:68` (`loadWatchers`), `:82` (`setWatching`), `:91` (`addWatcher`), `:99` (`nameable`), `:109` (`byName`), `:124` (`mentionText`), `:135` (`mentionClip`), `:145` (`mentionedIn`: every person, never cut), `:157` (`mentionParts`), `:180` (`postMentions`);
+  - time and the logs: `web/src/core/work/worklogs.ts:62` (`parseTaskTime`), `:80` (`rowTime`: the hub's time of a task row), `:119` (`loadWorkLogs`), `:153` (`logProblem`: what keeps a log from being sent), `:190` (`logWork`), `:215` (`writeNote`), `:230` (`voidWorkLog`);
+  - the notes and the durations: `web/src/core/work/worklogs.ts:252` (`noteOf`), `:265` (`notesOf`: the sealed notes of a log and of a list), `:284` (`NotesKnown`), `:298` (`loadNotes`), `:341` (`applyLogChange`), `:356` (`logState`: live, voided or replaced), `:363` (`mayCorrect`), `:378` (`formatDuration`), `:393` (`parseDuration`);
+  - the preferences: `web/src/core/work/preferences.ts:14` (`selectPreferences`), `:35` (`savePreference`), `web/src/ui/settings/sections/work-notifications/index.tsx:35` (`WorkNotificationsSection`: one change saved at a time, the others waiting in line);
+  - the sections: `web/src/ui/screens/task/work/WatchersField.tsx:52` (`useWatcherList`: the hub's count and first watchers), `:73` (`WatchersSection`), `TimeField.tsx:95` (`useLogPages`: a log applied while a page is read stands once), `:149` (`useNotes`), `:197` (`TimeSection`), `:448` (`LogForm`), `:921` (`LogRow`);
+  - the pages: `web/src/ui/screens/task/work/WatchersScreen.tsx:134` (`WatchersScreen`), `WorkLogsScreen.tsx:174` (`WorkLogsScreen`);
+  - the shared parts of the sub-pages of the task page (also used by the children's sub-page of WM-08): `web/src/ui/screens/task/work/TaskOfPage.tsx:24` (`FailedRead`), `:66` (`TaskOfPage`: the retries and their focus belong to the task of the address);
+  - the notices of the mentions of a prompt input: `web/src/ui/task-tabs/chat/Mentions.tsx:83` (`MentionNotices`: with the fold), `:92` (`NO_NOTICES`), `:95` (`EARLIER`: at most three earlier notices one by one), `:120` (`noticesBefore`), `:129` (`noticesAfter`: the rule of the earlier failures and the fold, section 10 item 10);
+  - the notices kept for the task beyond a composer: `web/src/ui/task-tabs/chat/Mentions.tsx:150` (`HeldNotices`), `:161` (`heldNotices`: per task for the signed-in page load, afresh after a sign-out), `:181` (`useMentionNotices`), `:205` (`heldLatest`);
+  - the mention in the prompt: `web/src/ui/task-tabs/chat/Mentions.tsx:213` (`MentionPicker`), `:403` (`MentionNotice`), `MentionText.tsx:11` (`MentionText`), `ChatComposer.tsx:292` (`ComposerMentions`: the notice of both prompt inputs and the folded line);
+  - the end-to-end helper of a further reader: `web/e2e/helpers/whiteboard.ts:60` (`addReader`);
+  - focus after a commit: `web/src/ui/a11y/focusAfter.ts:9` (`useFocusAfter`: the same function on every render, so a page drops a target it no longer wants).
+- New beside an existing element (`REVIEW.md`, "Deviation"):
+  - New: the mention picker of the prompt (`MentionPicker`)
+  - Existing element: the searchable picker (`web/src/ui/lists/Picker.tsx`, `Picker`)
+  - Its different job: `Picker` is a dialog's list of choices, its search shown only beyond its bound and every row a control of its own; the mention picker completes at the caret of the prompt - a combobox whose search field keeps the focus while the arrow keys move the active option and Enter inserts it; it is bounded the same way (eight people and the picker's note of how many match)
+
+**Reused and added by WM-18** (pull request #1835; places as on its branch).
+
+- Reused: the one capture form `CaptureForm` (`web/src/ui/screens/tasks/CaptureForm.tsx:134`) and its fields `TicketForm` (`web/src/ui/screens/tasks/TicketForm.tsx:40`)
+  - For: "Create" from everywhere, no second form; the form gains type and parent (`CaptureWork.tsx`)
+- Reused: the parent picker of the task page (`web/src/ui/screens/task/work/ParentField.tsx:111`, `ParentPicker`) with its query `parentQuery` (`web/src/core/work/parents.ts:47`)
+  - For: the parent of the capture form; it takes a task not captured yet (`task` null)
+- Reused: the key resolution `useKeyLookup` (`web/src/ui/screens/task/work/useKeyLookup.ts:32`), `typedKey` and `typedNumber` (`web/src/core/work/parents.ts:89`, `:81`)
+  - For: a key and a number in the header search
+- Reused: the hub's count grouped by a hub field, `GET /v1/orgs/{org}/tasks/counts` with `group`; its route `task_counts` (`src/agent_hub/tasks/routes.py:574`), the field `workgroup` (`src/agent_hub/tasks/query_fields.py:79`) it groups by, and the task list with `query`, `queryPage` (`web/src/core/work/children.ts:35`)
+  - For: the number search in two requests at most
+- Reused: the types a topic offers, `loadOffer` and `defaultOffer` (`web/src/core/work/offer.ts:61`, `:26`), `typeLabel` (`web/src/core/work/naming.ts:92`), the write of the hub fields `putFields` (`web/src/core/tasks/tickets.ts:273`)
+  - For: the type of the capture form and the write of type and parent after the capture
+- Reused: the topics `selectTopics` and `loadTopics` (`web/src/core/tasks/tickets.ts:484`, `:492`), the pull `pullEvents` (`web/src/core/tasks/pull.ts:46`), the sealed names `selectWorkNames` (`web/src/core/work/names.ts:92`), `useWorkNames` and `useWorkOn` (`web/src/ui/work/hooks.ts:44`, `:29`)
+  - For: the list of topics, their key prefixes and the switch
+- Changed: the check of invariant 16 `orgSealed` (`web/src/core/work/names.ts:116`) is now the yes-or-no form of the added `orgScope` (`web/src/core/work/names.ts:102`): one check, one source
+  - For: `orgScope` tells `unknown` (the person or the verified log not read yet: the topics are loading) apart from `none` (no right on the organization's scope: no topic, never "loading"); every caller of `orgSealed` gets the same answer as before
+- Reused: the discovery of routes, navigation entries and header items `servedRoutes`, `navEntries` and `headerItems` (`web/src/ui/router.tsx:36`, `web/src/ui/nav.ts:46`, `web/src/ui/registries/header-items.ts:15`), `WORK_ROUTE` and `workManagementOn` (`web/src/core/work/features.ts:51`, `:33`)
+  - For: the routes, the entry "Topics" and the header item `work`, each behind the switch; the registry of a topic's views follows the same discovery
+- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `OverviewList` (`web/src/ui/calm/Overview.tsx:158`), `FullListPage` with its search and its orders `SortDef` (`web/src/ui/calm/FullListPage.tsx:184`, `:40`), as the `sorts` of the children's full list order it (`web/src/ui/screens/task/work/ChildrenScreen.tsx:116`)
+  - For: every new page and the full list of topics, ordered by name (the default) or by key prefix (`byPrefix`, `web/src/ui/screens/topics/TopicsScreen.tsx:54`)
+- Reused: the calm overview `Overview` (`web/src/ui/calm/Overview.tsx:58`) with `total` and `allTo`, which renders the shared "Show all {n}" `calm.overview.show-all` (`web/src/core/i18n/lazy/calm.en.json:2`) with `formatNumber` (`web/src/core/i18n/format.ts:16`)
+  - For: the landing page of the topics with more than ten (C3)
+- Reused: the calm read state `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`): loading, a failed read with its reason and "Reload", a failed re-read above the rows that stay
+  - For: the failed reads of the list of topics, its full list and the shell of a topic, through `readView` (`web/src/ui/screens/topics/hooks.ts:71`)
+- Changed: the failure of the calm read state is its own part `Failed` (`web/src/ui/calm/ReadState.tsx:50`), which moves the focus to the page's heading when it goes while the focus is in it, for every page that uses it, its markup unchanged
+  - For: the base left the focus of a "Reload" that read again to fall to the body
+- Changed: `focusHeadingAfter` (`web/src/ui/a11y/focusHeading.ts:13`), added by this package, moved beside the other focus helpers for `ReadState`
+  - Existing element: the focus handling of dialogs `useInitialFocus` (`web/src/ui/a11y/focus.ts:36`); the base has no helper that moves the focus after a page replaced another
+  - Its different job: after "Reload" replaced the words of a failed read by the page, it focuses that page's heading once it rendered
+- Reused: the plural form of the language, `Intl.PluralRules` (in `optionsForm`, `web/src/core/work/search.ts:49`) beside `formatNumber` (`web/src/core/i18n/format.ts:16`), as `web/src/ui/chat-items/session.tool.tsx:33` and `web/src/ui/claude-items/parts/common.tsx:21` choose `one` or `other`
+  - For: the status of the header search ("1 result", "2 results"; no options have words of their own, without a count)
+- Reused: the dialog `Sheet` and `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`), `ChunkBoundary` (`web/src/ui/lazy/ChunkBoundary.tsx:14`), `LiveRegion` (`web/src/ui/a11y/LiveRegion.tsx:14`)
+  - For: the dialogs, the lazy parts and the announcements
+- Reused: the sidebar's workgroups `SidebarWorkgroups` (`web/src/ui/responsive/Workgroups.tsx:24`) and the tab bar `TONES` and `useScrollCue` (`web/src/ui/screens/task/Tabs.tsx:21`, `:48`)
+  - For: the look of the sidebar's topics and of the topic's page bar
+- Reused: the part that names a task `TaskKey` and `taskWords` (`web/src/ui/work/TaskName.tsx:50`, `web/src/core/work/label.ts:32`), `writableWorkgroups` and `workgroupRows` (`web/src/core/tasks/send.ts:130`, `web/src/core/org/workgroups.ts:56`)
+  - For: the search's option, the chosen parent and the workgroups of the dialog
+- Added: the registry of a topic's views `topicViews` and `topicPath` (`web/src/ui/work/topicViews.tsx:51`, `:81`)
+- Added: the topic pages `TopicsScreen` and `TopicsAllScreen` (`web/src/ui/screens/topics/TopicsScreen.tsx:106`, `:140`), `TopicShell`, `TopicViewsBar` and `useServedViews` (`web/src/ui/screens/topics/TopicShell.tsx:76`, `:40`, `:33`), `TopicSummary` (`web/src/ui/screens/topics/TopicSummary.tsx:13`)
+- Added: the reads of the topic pages `useTopicList`, `readView` and `usePrefixes` (`web/src/ui/screens/topics/hooks.ts:35`, `:71`, `:80`), `useTopicView` (`web/src/ui/screens/topics/context.ts:19`)
+- Added: the discovery files of the topic pages `routes` (`web/src/ui/screens/topics/routes.tsx:14`), `nav` and `topicsHidden` (`web/src/ui/screens/topics/nav.ts:16`, `:11`), the summary as a view `topicViews` (`web/src/ui/screens/topics/topic-views.ts:7`)
+- Added: `answerInDoubt` (`web/src/core/tasks/send.ts:104`) beside `sendErrorCode`
+  - For: one rule which failure of `POST /v1/tasks` may have created its task, for the capture form with and without the switch
+- Added: the step `onPosting` (`web/src/core/tasks/send.ts:536`, `:541`) of `sendTask`, the moment the request goes, and a `choose` (`web/src/ui/composer/HandlingChoice.tsx:30`) of `useHandling` that takes the choice back with `null`
+  - For: `answerInDoubt` knows whether the request went; "Try again with the old input" restores no choice when none was made
+- Changed: the one capture form hands its capture to its owner as one state machine, `CaptureDraft`, `draftTask` and `CaptureSettled` (`web/src/ui/screens/tasks/CaptureForm.tsx:100`, `:114`, `:119`), through its `onKeep` (`CaptureForm`, `web/src/ui/screens/tasks/CaptureForm.tsx:134`)
+  - For: driven by the request's own steps from the moment it goes, also after the form went, the owner "Create" (`CreateButton`, `web/src/ui/work/HeaderWork.tsx:311`) offers a lost request or a captured task whose writes failed when its dialog opens, in the organization it was made in, and says a capture still on its way
+- Added: `SidebarTopics` (`web/src/ui/work/SidebarTopics.tsx:30`), the header item `WorkActions` (`web/src/ui/shell/header/work.tsx:15`), `SearchBox` and `HeaderWork` (`web/src/ui/work/HeaderWork.tsx:96`, `:368`), `CreateDialog` (`web/src/ui/work/CreateDialog.tsx:44`), `CaptureWork` (`web/src/ui/screens/tasks/CaptureWork.tsx:71`)
+- Added: `keepCapture` (`web/src/ui/work/HeaderWork.tsx:298`), the rule of "Create" that takes a step of a request only into a draft of that request
+- Added: `classifySearch`, `overviewSearchPath`, `optionsForm` and `findByNumber` (`web/src/core/work/search.ts:32`, `:43`, `:49`, `:84`), `capturePreset`, `presetFirst` and `captureFields` (`web/src/core/work/capture.ts:30`, `:55`, `:72`)
+- Added: the reads of every visit `readTopics` and `readTopicKeys` (`web/src/core/tasks/tickets.ts:498`, `web/src/core/work/names.ts:132`), the lazy text area `worknav` (`web/src/core/i18n/lazy/worknav.ts:11`)
+- New beside an existing element: the header search
+  - Existing element: the title search of the task overview (`web/src/ui/screens/tasks/OverviewScreen.tsx`, 06-web.md §5.1a)
+  - Its different job: the header search jumps to one task from anywhere (a key, a number) and leads a title to the overview's search; the overview's search filters that page's list
+
+**Reused and added by WM-22** (pull request #2179; places as on its branch).
+
+- Reused: the hub's timeline of WM-09 (`GET /v1/orgs/{org}/topics/{topic}/timeline`), read with the reader's zone `readerZone`, `servedZone`, `markRefused` and `zoneRefused` (`web/src/core/work/zone.ts:36`, `:59`, `:51`, `:41`), its rows and readers stored with `putTasks`, `isTaskRow` and `putListReaders` (`web/src/core/store/slices/tasks.ts:371`, `:249`, `web/src/core/work/reader.ts:67`)
+  - For: the timeline's read, the same zone rule as every read of the per-reader object
+- Reused: the one write of the hub fields `putFields` and `WorkFields` (`web/src/core/tasks/tickets.ts:279`, `:170`), on the task page through `useFieldWrite` (`web/src/ui/screens/task/work/useFieldWrite.ts:20`) with `DetailItem`, `refusedText` and `useTaskWords` (`web/src/ui/screens/task/work/parts.tsx:60`, `:39`, `:17`)
+  - For: the dates of a moved bar, of the section "Dates" and of "Create"; `WorkFields` gains `start_date` and `due_date`
+- Reused: the one drag and drop of WM-06 `useDragDrop`, `DragHandle`, `dropZone`, `PendingMark`, `Refusal`, `RefusalBox`, `Announcer` and `refusalText` (`web/src/ui/work/DragDrop.tsx:146`, `:419`, `:404`, `:738`, `:781`, `:823`, `:733`, `:393`) with `placeOf` and `refusalOf` (`web/src/core/work/dnd.ts:76`, `:84`)
+  - For: moving a bar or its due date, the days of the period as its places; no second behaviour
+- Reused: the shared parts `Progress` (`web/src/ui/work/Progress.tsx:48`), `TaskKey` (`web/src/ui/work/TaskName.tsx:50`), `taskWords` (`web/src/core/work/label.ts:32`),
+  `RowTypeIcon` (`web/src/ui/work/TicketParts.tsx:21`), `useReader` (`web/src/ui/work/hooks.ts:127`), `selectRowsOf` (`web/src/core/work/children.ts:78`), `useOrgView`, `useTitle` and `useTitles` (`web/src/ui/screens/tasks/hooks.ts:28`, `:44`, `:127`)
+  - For: a row of the timeline and of its full list: the key before the title, the type, the overdue state and the progress of the children, the writer's right
+- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:184`), `ToggleGroup` (`web/src/ui/responsive/ToggleGroup.tsx:24`), `FailedRead` (`web/src/ui/screens/task/work/TaskOfPage.tsx:24`)
+  - For: the timeline, its zoom, its failed reads and its full list
+- Reused: the extension point of a topic's views `topicViews` (`web/src/ui/work/topicViews.tsx:51`) with `useTopicView` (`web/src/ui/screens/topics/context.ts:19`),
+  the detail column's `DETAIL_SECTIONS` (`web/src/ui/screens/task/work/DetailColumn.tsx:125`), the capture form `CaptureForm` and `CaptureWork` (`web/src/ui/screens/tasks/CaptureForm.tsx:134`, `web/src/ui/screens/tasks/CaptureWork.tsx:78`) with `captureFields` (`web/src/core/work/capture.ts:75`), the closed list ids `LIST_IDS` (`web/src/core/lists/ids.ts:3`)
+  - For: the view `timeline`, the section `dates`, the dates of "Create" (`captureFields` takes them, `captureDatesProblem` at `web/src/ui/screens/tasks/CaptureWork.tsx:288` holds the capture while they are out of order) and the list id `topic.timeline`
+- Changed: the look of a button and a field of the time section `BUTTON` and `FIELD` (`web/src/ui/screens/task/work/TimeField.tsx:73`, `:75`) are exported, unchanged
+  - For: the section "Dates" in the same look as the section beside it, no copy
+- Added: the calendar days `isDay`, `dayNumber`, `addDays`, `daysBetween`, `weekday`, `formatDay`, `formatMonth`, `fieldDay` and `datesProblem` (`web/src/core/work/days.ts:16`, `:22`, `:33`, `:36`, `:39`, `:42`, `:71`, `:55`, `:62`)
+- Added: the timeline's read and writes `timelineOf`, `timelinePath`, `loadTimeline`, `windowOf`, `movedDates`, `ownDates` and `writeDates` (`web/src/core/work/timeline.ts:109`, `:149`, `:163`, `:193`, `:199`, `:208`, `:214`)
+- Added: the timeline `TimelineScreen`, `useTimelinePage`, `TimelineChart`, `Arrows` and `measureArrows` (`web/src/ui/screens/timeline/TimelineScreen.tsx:248`, `:190`, `:456`, `:989`, `:958`),
+  its parts `shownSpan`, `placeSpan`, `ticksOf` and `spanWords` (`web/src/ui/screens/timeline/TimelineScreen.tsx:111`, `:137`, `:153`, `:168`), its full list `TimelineAllScreen` (`web/src/ui/screens/timeline/TimelineAllScreen.tsx:115`),
+  the discovery files `routes` and `topicViews` (`web/src/ui/screens/timeline/routes.tsx:13`, `web/src/ui/screens/timeline/topic-views.ts:7`), the lazy text area `timeline` (`web/src/core/i18n/lazy/timeline.ts`)
+- Added: the section `DatesSection` (`web/src/ui/screens/task/work/DatesField.tsx:25`)
+- Added: the data of the tests `seedTimeline` (`web/e2e/helpers/work.ts:208`) and of the volume gate `timeline` (`scripts/hub_test_volume.py:1471`)
+
+**Reused and added by WM-11b** (pull request #2056; places as on its branch).
+
+- Reused: the parser of WM-11a, `parsedQuery` and `isProblem` (`web/src/core/query/search.ts:118`, `:129`), with its tokens `tokens` and operators `COMPARE` (`web/src/core/query/parse.ts:167`, `:44`)
+  - For: whether a search text is a query, and the refusal of a text that is none
+- Reused: the query of the task overview `useQuery` (`web/src/ui/screens/tasks/useQuery.ts:39`), its words of a refusal `useProblemText` (`web/src/ui/screens/tasks/QueryBar.tsx:52`) and the query field's key in the fragment `QUERY_TEXT_KEY` (`web/src/core/calm/query.ts:14`)
+  - For: a query resolved with the organization's names and its keys as the query field resolves it, said in the query field's words, and led to that field
+- Reused: the reads of the names `loadTopics` (`web/src/core/tasks/tickets.ts:495`), `loadLabels` (`web/src/core/tasks/labels.ts:83`), `loadFieldDefs` (`web/src/core/tasks/fields.ts:237`),
+  `loadWorkNames` and `loadResolutionNames` (`web/src/core/work/names.ts:125`, `:186`), the shared pull `pullOnce` (`web/src/core/tasks/pull.ts:91`) of `PROFILE_KINDS` (`web/src/core/tasks/directory.ts:27`),
+  and the verified log `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`)
+  - For: whether the names a query reads are read (`useNamesRead`), each read shared with the query field, no read of its own
+- Reused: the search of WM-18, `SearchBox` with its listbox, status and `LiveRegion` (`web/src/ui/work/HeaderWork.tsx:191`, `web/src/ui/a11y/LiveRegion.tsx:14`), `overviewSearchPath` and `optionsForm` (`web/src/core/work/search.ts:85`, `:96`)
+  - For: the option of a query, the refusal in the status and its announcement, the title search of a refused or an unmarked query, the first option of an unmarked one
+- Changed: `SearchText` and `classifySearch` (`web/src/core/work/search.ts:32`, `:71`): the fifth kind `query`, with `marked`; a key, a number and a title keep their search
+- Added: `queryMarked` with `MARK_WORDS` (`web/src/core/work/search.ts:56`, `:49`), `overviewQueryPath` (`web/src/core/work/search.ts:90`)
+- Added: `useNamesRead` with `NamesRead` (`web/src/ui/work/HeaderWork.tsx:122`, `:112`), `QueryResolver` with `Resolution` (`web/src/ui/work/HeaderWork.tsx:162`, `:147`), mounted only while the text is a query the parser takes, so the names are read for a query alone
+- Added: the texts `search.query`, `search.query-refused`, `search.query-unread` and `search.query-unverified` of the area
+  `worknav` (`web/src/core/i18n/lazy/worknav.en.json:29`, `web/src/core/i18n/lazy/worknav.de.json:29`); changed: `search.placeholder` (`web/src/core/i18n/lazy/worknav.en.json:25`)
+
+**Reused and added by WM-19a** (pull request #2180; places as on its branch).
+
+- Reused: the sealed events of the organization, `changeOrgEvent`, `readKindToStart`, `newestByRef` and `refLocked` (`web/src/core/tasks/org-events.ts:308`, `:219`, `:408`, `:273`)
+  - For: a name read to the start at every visit, the newest name of a row, a locked name said in words, a rename that reads the newest name first
+- Reused: `RESOLUTION_KIND`, `TYPE_KIND` and `orgScope` (`web/src/core/work/names.ts:137`, `:22`, `:102`), the own types `ownTypes` (`web/src/core/work/types.ts:16`) and `putTypes` (`web/src/core/store/slices/work.ts:53`)
+  - For: the kinds of the names, the reader without the organization's scope (invariant 16), and the store's own types every type icon reads, filled by the page's read
+- Reused: the codes `ICONS`, `COLORS` and `LEVELS` (`web/src/core/work/codes.ts:31`, `:52`, `:15`) and the drawings `TypeIcon`, `IconOfCode` and `COLOR_TEXT` (`web/src/ui/work/TypeIcon.tsx:52`, `:78`, `:22`)
+  - For: the choice of a type's level, icon and colour and the icons of the rows
+- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `Overview` and `OverviewList` (`web/src/ui/calm/Overview.tsx:58`, `:158`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:184`), `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`)
+  - For: the landing pages with ten rows at most, the full lists with their search, the failed read and "Reload", the row's actions
+- Reused: the one dialog `Sheet` and `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`), `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`), `useReason` (`web/src/ui/settings/sections/github/reason.ts:10`), `workManagementOff` and `WORK_ROUTE` (`web/src/core/work/features.ts:36`, `:51`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`)
+  - For: the dialogs of a type and a resolution, whether the person is an admin, a refusal in words, the switch, the pages as lazy chunks
+- Changed: `ActionGroup` and `ActionGroupProps` (`web/src/ui/calm/ActionGroup.tsx:103`, `:24`) with the added opt-in `flipUp` and `opensUp`, `clippingFrame` and `MENU_GAP` (`web/src/ui/calm/ActionGroup.tsx:81`, `:96`, `:71`): an opted-in menu opens above its button where below it the bottom navigation, the viewport or the clipping frame would cover it
+- Changed: `RowMenu` and `RowMenuProps` (`web/src/ui/calm/RowMenu.tsx:25`, `:15`), which pass `flipUp` on; only the rows of these pages set it, every other menu opens below as before
+- Added: `parseResolutionRows`, `parseIssueTypes`, `readResolutions`, `readIssueTypes`, `readConfigNames` (`web/src/core/work/config.ts:81`, `:94`, `:125`, `:134`, `:147`), `ConfigName`, `configName`, `configNames`, `checkedName`, `writeConfigName` (`web/src/core/work/config.ts:153`, `:160`, `:170`, `:179`, `:186`)
+- Added: `putResolution`, `putIssueType`, `archiveConfig`, `nextPosition`, `moveWrites`, `CONFIG_KIND` (`web/src/core/work/config.ts:197`, `:218`, `:232`, `:255`, `:268`, `:283`), `RESOLUTIONS_LIVE_MAX` and `TYPES_LIVE_MAX` (`web/src/core/work/config.ts:38`, `:39`)
+- Added: `CONFIG_ROWS_MAX`, `POSITION_MAX`, `NAME_MAX` (`web/src/core/work/config.ts:34`, `:42`, `:45`), `ResolutionRow`, `BuiltInRow`, `OwnTypeRow`, `IssueTypes`, `TypeFields` (`web/src/core/work/config.ts:48`, `:55`, `:62`, `:71`, `:211`)
+- Added: `useConfigPage`, `ConfigPage`, `ConfigRead`, `readView`, `useConfigNames` (`web/src/ui/screens/work-config/hooks.ts:41`, `:27`, `:22`, `:83`, `:93`), `nameText`, `Notice`, `NoticeLine`, `NotOpen` (`web/src/ui/screens/work-config/parts.tsx:28`, `:34`, `:47`, `:90`)
+- Added: `writeCode`, `NAME_LOCKED`, `INPUT`, `SECTION`, `SECTION_TITLE` (`web/src/ui/screens/work-config/parts.tsx:13`, `:18`, `:21`, `:24`, `:25`)
+- Added: `IssueTypesScreen`, `IssueTypesAllScreen`, `TypeDialog`, `useTypes`, `TypeRow` (`web/src/ui/screens/work-config/IssueTypesScreen.tsx:437`, `:539`, `:130`, `:348`, `:79`), `ResolutionsScreen`, `ResolutionsAllScreen`, `ResolutionDialog`, `useResolutions`, `ResolutionRowView` (`web/src/ui/screens/work-config/ResolutionsScreen.tsx:355`, `:449`, `:100`, `:233`, `:72`)
+- Reused: the rule that hides a page of work management of the organization, `topicsHidden` (`web/src/ui/screens/topics/nav.ts:11`)
+  - For: the two entries, hidden while the switch is off and for a reader without the organization's scope (invariant 16)
+- Added: `nav` (`web/src/ui/screens/work-config/nav.ts:9`), `routes` (`web/src/ui/screens/work-config/routes.tsx:14`), the texts of the area workconfig, from `not-open` on (`web/src/core/i18n/lazy/workconfig.en.json:2`, `web/src/core/i18n/lazy/workconfig.de.json:2`) and `page.issue-types` (`web/src/core/i18n/catalog/shell.en.json:57`)
 
 ## 14. Open decisions of the owner
 

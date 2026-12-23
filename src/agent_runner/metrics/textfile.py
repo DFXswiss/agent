@@ -79,8 +79,8 @@ The lanes of the hub client (c92f3ca0, `sync.http`; `lane` = `control`, `bulk`; 
 
 GitHub's quota (HOT-52, `github.quota`, once the daemon made a GitHub request):
 `agent_runner_github_requests_total{type,endpoint,outcome}` (`type`: the operation type, `keeper`, `outcomes`,
-`auto_merge`, `auto_merge_attempt` (an auto-merge attempt: its reads under `github.merge`'s lock and the
-merge call, read lane) or `other`; `endpoint`: method and path with names, numbers and SHAs replaced; `outcome`:
+`auto_merge` or `other` (`auto_merge_attempt` no more since RG-04: a device carries out no attempt); `endpoint`:
+method and path with names, numbers and SHAs replaced; `outcome`:
 `counted`, `not_modified`, `cached`, since ADR-798 `fresh` and `coalesced`, since ADR-809 `batched`),
 `agent_runner_github_session_requests_total{session}` (counted requests) and, per `account` (`account:<GitHub account
 ID>`) and `resource` (`core`, `graphql`, ...), `agent_runner_github_rate_limit`, `agent_runner_github_rate_remaining`
@@ -88,7 +88,13 @@ and `agent_runner_github_rate_reset_timestamp_seconds`; since ADR-798 A1
 `agent_runner_github_fallback_reads_total{endpoint}` (reads that asked again only because a fresh window ran out
 while the webhooks were live: the slow fallback poll) and
 `agent_runner_github_webhook_total{what}` (`events` applied from the hub's feed, `woken_event` and `woken_poll`: waits
-for checks that read again after an event or after their fallback time).
+for checks that read again after an event or after their fallback time); since ADR-2032 S0
+`agent_runner_github_owner_requests_total{type,hooked}` (the requests of a `GitHubClient` GitHub answered but a `304`,
+downloads and Git fetches included, `hooked` `yes` or `no` by whether the hub's feed names the repository owner's
+webhooks live, `unknown` for a request that names no repository; the central builds count as `type` `central_build`;
+not the anonymous Git fetch of an external build rule, the installer or `web.request`, `github.quota`; not the plan's
+figure F11, which counts by the anchor's scope: `yes` also holds reads for repositories of hooked owners outside the
+scope, and `no` also holds reads for listed repositories whose owner has no live hook).
 """
 
 from __future__ import annotations
@@ -431,8 +437,15 @@ def _github(snapshot: Snapshot) -> list[Metric]:
         "counter",
         "GitHub webhook events applied from the hub's feed and waits for checks woken by an event or by their poll.",
     )
+    owners = Metric(
+        "agent_runner_github_owner_requests_total",
+        "counter",
+        "GitHub requests GitHub answered by type of work and whether the repository's owner has live webhooks.",
+    )
     found = snapshot.github
     if found is not None:
+        for kind, hooked, value in found.owners:
+            owners.add((("type", kind), ("hooked", hooked)), value)
         for endpoint, value in found.fallbacks:
             fallbacks.add((("endpoint", endpoint),), value)
         for what, value in found.webhooks:
@@ -446,7 +459,7 @@ def _github(snapshot: Snapshot) -> list[Metric]:
             limit.add(labels, most)
             remaining.add(labels, left)
             reset.add(labels, None if until is None else int(until))
-    return [requests, sessions, limit, remaining, reset, fallbacks, webhooks]
+    return [requests, sessions, limit, remaining, reset, fallbacks, webhooks, owners]
 
 
 def _vms(snapshot: Snapshot) -> list[Metric]:

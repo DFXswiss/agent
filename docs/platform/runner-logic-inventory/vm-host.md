@@ -74,6 +74,7 @@
   The device keeps only the physical refusal "does not fit into really free RAM", reported loudly.
 - adr538: none
 - risk: high
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.vm_size.memory_mib`; `VM_MEMORY_MIB` is not read.
 
 ### VM-02  Broken memory probe falls back to the promise
 - where: `src/agent_runner/vm/capacity.py` `measured_used_mib` (236), `plausible_used_mib` (252)
@@ -140,6 +141,7 @@
 - why: the hub knows all workgroups and their priorities and orders "stop VM X" before it places.
 - adr538: none
 - risk: high
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle.vm_s`; `VM_IDLE_SECONDS` is not read.
 
 ### VM-07  Waiting 60 s for a passing refusal
 - where: `src/agent_runner/vm/lifecycle.py` `VmManager.ensure_vm` (512-540)
@@ -249,6 +251,7 @@
   A VM of another size still takes no new session and is replaced or stopped once empty; a pool VM is taken only for a request of the same cores (D6).
 - adr538: none
 - risk: high
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.vm_size` `{cpus, memory_mib, disk_gib}`; `VM_POOL_CPUS`, `VM_CPUS` and `VM_MEMORY_MIB` are not read.
 
 ### VM-15  Cordon and replace are operator state in the device store
 - where: `src/agent_runner/vm/cli_cordon.py` `cmd_cordon` (45), `cmd_uncordon` (55); `src/agent_runner/vm/cli_replace.py` `cmd_replace` (107), `operator_vm` (77); `src/agent_runner/vm/records.py` `cordoned` (545); `src/agent_runner/vm/lifecycle.py` `replace_pass` (1518)
@@ -289,6 +292,7 @@
   Unsure: ADR-538 section 1 names `GUEST_OPERATOR_ROOT` as a setting that stays; listed because it is a device setting that changes rights across devices.
 - adr538: none (ADR-538 section 1 keeps it)
 - risk: high
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.guest_operator_root` per device (true for platform devices, false for an organisation's, an override per device); `GUEST_OPERATOR_ROOT` is not read.
 
 ### VM-18  Tying a test task's VM to the task and deleting it after 300 s
 - where: `src/agent_runner/vm/lifecycle.py` `VmManager._dedicated` (615), `dedicated_pass` (1616); `src/agent_runner/vm/records.py` `dedicated_done` (331)
@@ -342,6 +346,7 @@
 - why: the hub sends the wanted pool size per device; the device fills it.
 - adr538: none
 - risk: medium
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.pool.session`; `POOL_SIZE` and `TEST_POOL_EMPTY` are gone from the device.
 
 ### VM-22  Which pool VM is taken, and pool before clone
 - where: `src/agent_runner/vm/pool.py` `Pool.take` (730); `src/agent_runner/vm/records.py` `take_pool` (213); `src/agent_runner/vm/lifecycle.py` `_new_vm` (1134)
@@ -381,6 +386,7 @@
 - why: the hub sends the idle time (or the stop order).
 - adr538: none
 - risk: medium
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle.vm_s`; `VM_IDLE_SECONDS` is not read.
 
 ### VM-25  Health probe consequences
 - where: `src/agent_runner/vm/lifecycle.py` `VmManager.health_pass` (1675), `_unhealthy` (1707); `src/agent_runner/vm/tasks.py` (51)
@@ -401,9 +407,11 @@
 - names: `agent_runner.vm.lifecycle:VmManager._lost`, `agent_runner.vm.lifecycle:VmManager.rebuild_pass`, `agent_runner.vm.lifecycle:InstanceLost`
 - kind: fallback, schedule, local-state
 - decides: that a fresh VM is made for the workgroup when its instance vanished, unless another VM exists; the list of VMs to rebuild is in memory.
+  Since the ADR-093 addendum of 2026-12-22 no VM is made either when no session of the lost VM waits to continue (`vm.rebuild_unneeded`).
 - inputs: Lima's answer, in-memory `_rebuild`.
 - hub knows today: the outcome (`deleted`, a new VM).
-- two devices differ: after a restart the rebuild is forgotten; a VM is made although nobody needs it.
+- two devices differ: after a restart the rebuild is forgotten.
+  Until the ADR-093 addendum of 2026-12-22 a VM was also made when nobody needed it.
 - verdict: moves
 - why: the device reports the loss; the hub decides whether a successor is wanted.
 - adr538: none
@@ -481,6 +489,7 @@
   `agent_runner.vm.golden_switch:GoldenSwitch._replace`, `agent_runner.vm.golden_switch:GoldenSwitch.replace`, `agent_runner.vm.golden_switch:SESSION_HOLDS`, `agent_runner.vm.golden_switch:REFRESHABLE`, `agent_runner.vm.golden_switch:STAYING`, `agent_runner.vm.golden_switch:RESTING_PARENT`, `agent_runner.vm.lifecycle:VmManager.replacement`, `agent_runner.vm.lifecycle:VmManager._movable`
 - kind: schedule, choose, admit, policy-check
 - decides: which outdated VM moves when; that idle main sessions are paused for it, that resting subagents are ended, that a stopped VM is started for fresh checkpoints, and the order (requested VMs first, then by ID).
+  Since the ADR-093 addendum of 2026-12-22 also that a VM without paused sessions gets no successor and that the successor is left stopped.
 - inputs: local session states, the retire hooks' checkpoint judgement, the hub's `vm_switch` request list.
 - hub knows today: it sends requests and receives the status with holds (`agent_hub/vmswitch/service.py`, `agent_hub/vmswitch/device_state.py`); the rules and the unrequested switches are the device's.
 - two devices differ: sessions are paused and subagents ended at different moments; a hub that shows "waiting" cannot say why another device already switched.
@@ -621,6 +630,7 @@
 - why: the hub queues requests over all devices with a stock.
 - adr538: none
 - risk: medium
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.queue.mac_s`; `MAC_QUEUE_SECONDS` is not read.
 
 ### VM-43  Defaults of scope and duration of a dedicated Mac
 - where: `src/agent_runner/mac/manager.py` `Macs.request` (167-187), `Macs.release` (303)
@@ -660,6 +670,7 @@
 - why: the device reports last use, running jobs and reachability; the hub decides the release (the work on the box is lost with it).
 - adr538: none
 - risk: high
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle.mac_s` and `decisions.idle.mac_lost_s`; the two settings are not read.
 
 ### VM-46  Release when the session or task ended "on this device"
 - where: `src/agent_runner/mac/manager.py` `Macs.session_ended` (615), `Macs.reconcile` (636), `_held` (647); `src/agent_runner/mac/session_state.py` `observe` (22); `src/agent_runner/mac/records.py` `task_active` (272)
@@ -887,3 +898,5 @@ ADR-538 section 1 explicitly keeps `GUEST_OPERATOR_ROOT` on the device, which VM
 **Lost-work risks to implement first within the Mac area:** VM-45 and VM-46 erase a box on a local view; VM-46 is wrong today whenever a task has sessions on more than one device.
 
 **Test-mode branches** (`image adopt`, `--test-model-port`, `TEST_POOL_EMPTY`) are guarded by `TEST_MODE` and were not listed as items of their own.
+
+Since WP-00 (2026-12-21, #1966) the settings of `config.MOVED_TO_HUB` named in this group are the hub's `decisions` (`hub.device_decision`, ADR-820); the device reads none of them.

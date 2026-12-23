@@ -182,6 +182,14 @@
             "sprint": {
               "type": "boolean",
               "description": "sprint.state (WM-07): the start and the end of a sprint"
+            },
+            "offer": {
+              "type": "boolean",
+              "description": "task.agent_offer (contracts/changes/WM-14.md): an offer to start an agent"
+            },
+            "rule": {
+              "type": "boolean",
+              "description": "automation.notice (contracts/changes/WM-14.md): a rule's notice"
             }
           },
           "required": [
@@ -1249,7 +1257,7 @@
               "type": "null"
             }
           ],
-          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, HOT-52, a github_wait record: an operation waits for the GitHub account's quota; FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a model rate limit, an overload or a server error ended) continues by itself (null: unknown); absent for every other reason and from an older hub"
+          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a model rate limit, an overload or a server error ended) continues by itself; for a github_wait record (HOT-52: an operation waits for the GitHub account's quota) the time the operation is checked again, when it goes on by itself or is held again (ADR-1051 addendum of 2026-12-21) (null: unknown); absent for every other reason and from an older hub"
         },
         "agent_state": {
           "type": "string",
@@ -2088,6 +2096,7 @@
             "not_released",
             "not_eligible",
             "runner_refused",
+            "rate_limited",
             null
           ]
         },
@@ -2683,7 +2692,9 @@
         "message.direct",
         "pr.conflict_unfixable",
         "task.due",
-        "sprint.state"
+        "sprint.state",
+        "task.agent_offer",
+        "automation.notice"
       ]
     },
     "notification_ref": {
@@ -2763,6 +2774,11 @@
           "type": "string",
           "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?:(started|completed):[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
           "description": "sprint.state (ADR-906 section 9, WM-07): <by>:<started|completed>:<sprint ID>, by the person who started or completed the sprint"
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "description": "task.agent_offer and automation.notice (ADR-906 section 9, WM-14): <rule ID>:<offer ID> and <rule ID>:<run ID>"
         }
       ],
       "description": "kept for clients of before E-58; clients read detail instead"
@@ -3326,6 +3342,40 @@
             "sprint_id"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rule_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "offer_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "rule_id",
+            "offer_id"
+          ],
+          "additionalProperties": false,
+          "description": "task.agent_offer (WM-14): the rule and the offer"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rule_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "run_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "rule_id",
+            "run_id"
+          ],
+          "additionalProperties": false,
+          "description": "automation.notice (WM-14): the rule and the run"
         }
       ]
     },
@@ -3694,6 +3744,174 @@
         "stale_at": {
           "$ref": "../common.json#/$defs/time",
           "description": "the moment the sample turns stale: ts plus 60 s (agent_hub.monitoring.read.stale_at); a reader that counts the age on its own clock greys the sample once its clock is past it"
+        },
+        "disk_host_probe": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ok",
+                "no_permission",
+                "not_running",
+                "failed"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (optional): the host's read of the entity's disk (disk_used_bytes: a VM's allocated backing blocks, a device's volume): ok; no_permission = the runner may not read the file (a work VM in a slot account's home: the gap stays until the launcher of ADR-2020 reads it); not_running = no host value of a VM that does not run; failed = the read gave nothing. Null from a runner before DISK-SERIES and for a session"
+        },
+        "disk_guest_probe": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ok",
+                "task_unreadable",
+                "not_running",
+                "timeout",
+                "failed",
+                "no_channel"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (optional, vm and workvm): the read of the guest's file systems over its control channel: ok; task_unreadable = the root was read, the task volume a work VM must have was not; else why there is no figure (a gap, never zero); null for the other entity kinds and from a runner before DISK-SERIES"
+        },
+        "disk_avail_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (device only): what can still be written on the volume of the VM storage (f_bavail), beside disk_used_bytes and disk_limit_bytes; null where not read"
+        },
+        "host_work_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (device only): the size of the work VMs' volume while it has a limit of its own (a legacy APFS quota); reported apart, never added to the container's figures"
+        },
+        "host_work_used_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (device only): its used bytes"
+        },
+        "host_work_avail_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (device only): what can still be written there"
+        },
+        "guest_root_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (vm, workvm; with disk_guest_probe ok): the size of the guest's root file system"
+        },
+        "guest_root_used_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: its used bytes (total less free blocks)"
+        },
+        "guest_root_avail_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: the bytes a process without root's reserve can still write there (f_bavail); null where the source does not report it"
+        },
+        "guest_root_inodes_free": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: its free inodes; null where the source does not report it"
+        },
+        "guest_task_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (workvm only): the size of the task volume (/workspace) when it is a file system of its own; never the root counted again"
+        },
+        "guest_task_used_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: its used bytes"
+        },
+        "guest_task_avail_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: the bytes the workload can still write there (f_bavail)"
+        },
+        "guest_task_inodes_free": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: its free inodes"
         }
       },
       "required": [
@@ -6604,7 +6822,7 @@
       }
     },
     "pr_untold": {
-      "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report; basis names which) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task",
+      "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report; basis names which) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, the hub's reader that does not keep the repository of the link's covered pull request current with its cause as read, a named pull request of a covered repository that the hub's records do not tie to the watching task (untied, read by no device), no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task",
       "anyOf": [
         {
           "type": "object",
@@ -6629,6 +6847,8 @@
                 "unplaced",
                 "device_away",
                 "session_ended",
+                "reader",
+                "untied",
                 "unreported",
                 "untold",
                 "unread",
@@ -6647,6 +6867,10 @@
                 "in_turn",
                 "keeper"
               ]
+            },
+            "read": {
+              "$ref": "#/$defs/auto_merge_read_detail",
+              "description": "ADR-1316 P3 and section 4: only with the reason reader - why the hub's reader does not keep the repository of the link's covered pull request current (its App missing or refused, its guard's hold, or its newest failed read with GitHub's code, status, message and the points remaining), source hub"
             }
           },
           "required": [
@@ -7451,7 +7675,7 @@
     },
     "auto_merge_reason": {
       "type": "string",
-      "description": "contracts/changes/ADR-695.md: a reason of auto-merge, exactly enums/auto-merge-reasons.json (the conditions in the order the hub checks them, then refused, outdated, stopped); without facts of the head the hub names why (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5), and unread stays only on a row a previous hub wrote",
+      "description": "contracts/changes/ADR-695.md: a reason of auto-merge, exactly enums/auto-merge-reasons.json (the conditions in the order the hub checks them, then executor_unavailable, out_of_scope and constraints_unjudged - every condition holds but the hub cannot hand the attempt to its merge executor, WP-29a - then refused, outdated, stopped); without facts of the head the hub names why (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5), and unread stays only on a row a previous hub wrote",
       "enum": [
         "workgroup_off",
         "no_merge_account",
@@ -7482,6 +7706,9 @@
         "approvals",
         "named_checks",
         "quiet_time",
+        "executor_unavailable",
+        "out_of_scope",
+        "constraints_unjudged",
         "refused",
         "outdated",
         "stopped"
@@ -7803,7 +8030,7 @@
     },
     "auto_merge_order": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: a merge the hub ordered: the attempt's ID, the opaque keys of the head and of the facts it decided on and, since ADR-1316 P5, the head in the clear; the device merges only when it reads exactly that head on the same base with GitHub's mergeable state right before the merge call, under the merge lock",
+      "description": "contracts/changes/ADR-695.md: a merge a hub before WP-29a ordered a device to carry out: the attempt's ID, the opaque keys of the head and of the facts it decided on and, since ADR-1316 P5, the head in the clear. A hub since WP-29a (RG-04) never sends one (attempt is always null); a runner of WP-29a records one it still receives outdated, with no GitHub write, and carries nothing out",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -7835,7 +8062,7 @@
           ]
         },
         "change_class": {
-          "description": "ADR-1316 P5: only in the report's answer that orders the attempt of a link merged by its class (by_class) - the class of the head in the hub's own facts, which the merge comment names",
+          "description": "ADR-1316 P5: only in the report's answer that orders the attempt of a link merged by its class (by_class) - the class of the head in the hub's own facts; since WP-29a only an order of a hub before WP-29a names it, and a runner of WP-29a writes no merge comment (contracts/changes/ADR-695.md, section Only the hub's merge executor merges)",
           "type": "string",
           "enum": [
             "markdown",
@@ -7854,7 +8081,7 @@
     },
     "auto_merge_assignment": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the auto_merge of an assignment item of GET /v1/device/pr-watch, present only for a candidate link and for a link whose outcome is pending (the hub ordered a merge and has not taken its outcome): the merge account (identity_id, the only identity the device merges with; null for a link whose outcome is pending while the workgroup switch is off or names no valid merge account), the built-in protected paths of ADR-695 section 4 (globs, ** and * as in .gitignore), the branches that are never an auto-merge base, the extra named checks of the link, and the merge the hub ordered that the device has not reported yet (attempt, only while the link is a candidate that no person's setting restarted since the order; null otherwise, and then pending_attempt names that attempt's ID for the report only: the device never carries it out, reports the outcome it stored for it, and records and reports an attempt it has no row for as outdated; a device that cannot open the link carries out neither attempt nor pending_attempt and reports the attempt either names like a pending one; a link whose attempt the hub's merge executor carries out, ADR-1660 section 3, has attempt null and no pending_attempt: the device carries nothing out and reports nothing for it)",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an assignment item of GET /v1/device/pr-watch, present only for a candidate link and for a link whose outcome is pending: the merge account (identity_id, for the answer's ready and dispatch and for settling a stored attempt; null for a link whose outcome is pending while the workgroup switch is off or names no valid merge account), the built-in protected paths of ADR-695 section 4 (globs, ** and * as in .gitignore), the branches that are never an auto-merge base, the extra named checks of the link, and attempt, which a hub since WP-29a (RG-04) always sends null: it orders no device to merge, an attempt goes only to its merge executor (ADR-1660 section 3); pending_attempt names an attempt a hub before WP-29a ordered whose outcome the hub has not taken, for the report only: the device never carries it out, reports the outcome it stored for it, and records and reports an attempt it has no row for as outdated; a device that cannot open the link reports the attempt it names like a pending one; a link whose attempt the executor carries out has attempt null and no pending_attempt",
       "properties": {
         "identity_id": {
           "anyOf": [
@@ -7902,7 +8129,7 @@
           ]
         },
         "pending_attempt": {
-          "description": "contracts/changes/ADR-695.md: present only for a link whose outcome is pending and that may not carry it out (attempt null: no candidate, or restarted by a person's setting): the ID of the attempt the hub ordered and has not taken the outcome of, for the report only - never an order",
+          "description": "contracts/changes/ADR-695.md: present for every link whose outcome is pending (state merging) and whose attempt the hub's merge executor does not hold, a candidate or not - since WP-29a only an attempt a hub before it ordered a device to carry out: its ID, for the report only - never an order",
           "type": "object",
           "properties": {
             "id": {
@@ -7915,7 +8142,7 @@
           "additionalProperties": false
         },
         "by_class": {
-          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14, and contracts/changes/ADR-1276.md: present (true) only for a link whose setting is inherit while its task's mode is off: the device reports change_class with the facts; since ADR-1276 only a head in a class merges",
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14, and contracts/changes/ADR-1276.md: present (true) only for a link whose setting is inherit while its task's mode is off: it marks a link decided by its class alone; since ADR-1276 only a head in a class merges, and since WP-29a no device merges or posts a merge comment (contracts/changes/ADR-695.md, section Only the hub's merge executor merges)",
           "const": true
         },
         "finished": {
@@ -8236,7 +8463,7 @@
     },
     "auto_merge_answer": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the auto_merge of an answer item of POST /v1/device/pr-watch: the link's state after the report, its reason (workgroup_off or no_merge_account while the workgroup switch holds a link that is not set off; null when nothing wants the link any more or its pull request ended without the hub's merge) and the merge the hub orders now (null otherwise)",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an answer item of POST /v1/device/pr-watch: the link's state after the report, its reason (workgroup_off or no_merge_account while the workgroup switch holds a link that is not set off; executor_unavailable, out_of_scope or constraints_unjudged while every condition holds but the hub cannot hand the attempt to its merge executor; null when nothing wants the link any more or its pull request ended without the hub's merge) and attempt, which a hub since WP-29a (RG-04) always answers null: it orders no device to merge",
       "properties": {
         "state": {
           "type": "string",
@@ -8339,7 +8566,7 @@
           ]
         },
         "tell": {
-          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (ADR-695 section 10 point 8): what the device tells the link's live session now (null otherwise): merged (the hub merged the head of head_key), refused or stopped with the refusal's code, readied (the hub had the draft marked ready for review), or waiting with the reason that holds a head whose reviews are clean; the device writes the notice, the hub never sees its text; or waiting with a reason without facts of the head (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5) and its detail, once per new reason",
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (ADR-695 section 10 point 8): what the device tells the link's live session now (null otherwise): merged (the hub merged the head of head_key), refused or stopped with the refusal's code, readied (the hub had the draft marked ready for review), not_ready (the hub's own Ready of the head ended without the write, WP-29b: merge_outdated when the pull request or the hub's facts no longer allowed it, else upstream_error; the hub wants it again, after three of one head no more - reason stopped, a person marks it ready; or reason ready_writer_unavailable without a code: the hub cannot write for the organization and the device writes no Ready, told once per head, a person marks it ready; or reason ready_reverted without a code: a push during the hub's Ready made a newer, unreviewed head ready and the hub set it back to draft, told once), or waiting with the reason that holds a head whose reviews are clean; the device writes the notice, the hub never sees its text; or waiting with a reason without facts of the head (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5) and its detail, once per new reason",
           "anyOf": [
             {
               "type": "object",
@@ -8351,6 +8578,7 @@
                     "stopped",
                     "refused",
                     "readied",
+                    "not_ready",
                     "waiting"
                   ]
                 },
@@ -8358,6 +8586,13 @@
                   "anyOf": [
                     {
                       "$ref": "#/$defs/auto_merge_reason"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "ready_writer_unavailable",
+                        "ready_reverted"
+                      ]
                     },
                     {
                       "type": "null"
@@ -11459,6 +11694,142 @@
       ],
       "additionalProperties": false
     },
+    "step_confirmation": {
+      "type": "object",
+      "description": "ADR-1750 gap G1: an open confirmation of one request of an agent of the user on a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS, or the trust entry of POST /v1/orgs/{org}/log): agent_id the agent, method and route the step, target the concrete path with its query, fields the decisive fields of its body the person decides on; bound to the SHA-256 of the exact body, which the hub keeps and never answers",
+      "properties": {
+        "confirmation_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "agent_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        },
+        "route": {
+          "type": "string",
+          "pattern": "^/v1/[!-~]*$",
+          "maxLength": 256
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^/v1/[!-~]*$",
+          "maxLength": 1024
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "expires_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "fields": {
+          "$ref": "#/$defs/step_confirmation_fields"
+        }
+      },
+      "required": [
+        "confirmation_id",
+        "agent_id",
+        "method",
+        "route",
+        "target",
+        "created_at",
+        "expires_at",
+        "fields"
+      ],
+      "additionalProperties": false
+    },
+    "step_confirmation_fields": {
+      "type": "object",
+      "description": "ADR-1750 gap G1: the decisive fields of the confirmed request's body, shown to the person before the passkey confirmation (for example allow, confirm, business, task_id, minutes): every top-level field of a JSON object body whose value is a boolean, an integer, null or a UUID, then each field the handler fills in with its default when the body leaves it out (for example minutes and confirm of PUT /v1/vault/items/{id}/vm), at most 16; text and nested values are left out, so no secret is answered, and the request stays bound to the SHA-256 of its exact body",
+      "maxProperties": 16,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]{0,63}$"
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          {
+            "type": "null"
+          },
+          {
+            "$ref": "../common.json#/$defs/uuid"
+          }
+        ]
+      }
+    },
+    "step_confirmation_decided": {
+      "type": "object",
+      "description": "ADR-1750 gap G1: a step confirmation the person decided (outcome confirmed, with a passkey assertion) or the person or an agent declined (outcome declined)",
+      "properties": {
+        "confirmation_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "agent_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        },
+        "route": {
+          "type": "string",
+          "pattern": "^/v1/[!-~]*$",
+          "maxLength": 256
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^/v1/[!-~]*$",
+          "maxLength": 1024
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "expires_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "fields": {
+          "$ref": "#/$defs/step_confirmation_fields"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "confirmed",
+            "declined"
+          ]
+        }
+      },
+      "required": [
+        "confirmation_id",
+        "agent_id",
+        "method",
+        "route",
+        "target",
+        "created_at",
+        "expires_at",
+        "fields",
+        "outcome"
+      ],
+      "additionalProperties": false
+    },
     "merge_criteria_values": {
       "type": "object",
       "description": "ADR-1316 D-7: the merge criteria of a workgroup's settings (contracts/events/settings.workgroup.json merge_criteria) with every field named, its default filled in: passed_verdicts of sessions with verdict_profile on exactly the head, checks_green, github_approvals of exactly the head",
@@ -11596,6 +11967,607 @@
         "disputed"
       ],
       "additionalProperties": false
+    },
+    "automation_trigger": {
+      "type": "object",
+      "description": "the trigger of a rule (ADR-906 section 8; contracts/changes/WM-14.md): kind, and for field_changed the field of the registry of task fields it watches",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "task_created",
+            "status_changed",
+            "field_changed",
+            "children_done",
+            "pull_opened",
+            "pull_merged",
+            "due_reached"
+          ]
+        },
+        "field": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,62}$"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "automation_condition": {
+      "type": "object",
+      "description": "the condition of a rule: where, a node of the hub part of a query (query_node) judged on the task of the run, without a function of the reader and without a task (invariant 4); actor, who caused the change - person, nobody, or one person by ID",
+      "properties": {
+        "where": {
+          "$ref": "objects.json#/$defs/query_node"
+        },
+        "actor": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "person",
+                "nobody"
+              ]
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "automation_action": {
+      "description": "one action of a rule, run in order: status (a category or an own status, judged per topic at run time), assign (a person, the actor or nobody), field (one field of the closed list with the value of PUT /v1/tasks/{task}/fields), watch, notify (automation.notice), offer (task.agent_offer; the hub starts nothing)",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "status"
+            },
+            "status": {
+              "$ref": "../common.json#/$defs/task_status"
+            }
+          },
+          "required": [
+            "kind",
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "status"
+            },
+            "status_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "kind",
+            "status_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "assign"
+            },
+            "to": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "actor",
+                    "nobody"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "to"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "field"
+            },
+            "field": {
+              "type": "string",
+              "enum": [
+                "urgency",
+                "topic_id",
+                "resolution_id",
+                "sprint_id",
+                "points",
+                "start_date",
+                "due_date",
+                "estimate_seconds",
+                "remaining_seconds"
+              ]
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "field",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "watch"
+            },
+            "who": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "actor"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "who"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "notify"
+            },
+            "to": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "assignee",
+                    "reporter",
+                    "watchers",
+                    "actor"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "to"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "offer"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "automation_rule_spec": {
+      "type": "object",
+      "properties": {
+        "topic_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trigger": {
+          "$ref": "objects.json#/$defs/automation_trigger"
+        },
+        "condition": {
+          "$ref": "objects.json#/$defs/automation_condition"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/automation_action"
+          },
+          "minItems": 1,
+          "maxItems": 10
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "topic_id",
+        "trigger",
+        "condition",
+        "actions",
+        "enabled"
+      ],
+      "additionalProperties": false,
+      "description": "a rule as PUT /v1/orgs/{org}/rules/{rule} takes it: codes and IDs only, never a task (invariant 4); its name and description are the sealed rule.profile"
+    },
+    "automation_rule": {
+      "type": "object",
+      "properties": {
+        "rule_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "org_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "topic_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trigger": {
+          "$ref": "objects.json#/$defs/automation_trigger"
+        },
+        "condition": {
+          "$ref": "objects.json#/$defs/automation_condition"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/automation_action"
+          },
+          "minItems": 1,
+          "maxItems": 10
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "enabled",
+            "disabled",
+            "archived"
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "saved_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "saved_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "archived_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "rule_id",
+        "org_id",
+        "topic_id",
+        "trigger",
+        "condition",
+        "actions",
+        "state",
+        "version",
+        "saved_by",
+        "saved_at",
+        "created_by",
+        "created_at",
+        "archived_by",
+        "archived_at"
+      ],
+      "additionalProperties": false,
+      "description": "an automation rule of an organization (ADR-906 section 8, hub.automation_rule): it acts with the rights of saved_by, the person who last saved it; a rule of the whole organization has topic_id null; the name and description are the sealed rule.profile whose ref is rule_id"
+    },
+    "automation_run": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "rule_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "rule_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "trigger": {
+          "type": "string",
+          "enum": [
+            "task_created",
+            "status_changed",
+            "field_changed",
+            "children_done",
+            "pull_opened",
+            "pull_merged",
+            "due_reached"
+          ]
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "done",
+            "unchanged",
+            "not_matched",
+            "skipped",
+            "no_access",
+            "failed",
+            "depth",
+            "loop",
+            "throttled"
+          ]
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "run_id",
+        "rule_id",
+        "rule_version",
+        "task_id",
+        "trigger",
+        "outcome",
+        "depth",
+        "at"
+      ],
+      "additionalProperties": false,
+      "description": "one run of a rule on a task (ADR-906 section 8, hub.automation_run), also one that changed nothing or that the loop protection stopped (depth, loop, throttled); it names no task but its own (invariant 4)"
+    },
+    "automation_offer": {
+      "type": "object",
+      "properties": {
+        "offer_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "rule_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "run_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "offered_to": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "taken",
+            "dismissed",
+            "lapsed"
+          ]
+        },
+        "answered_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "answered_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "offer_id",
+        "rule_id",
+        "run_id",
+        "task_id",
+        "offered_to",
+        "created_at",
+        "state",
+        "answered_by",
+        "answered_at"
+      ],
+      "additionalProperties": false,
+      "description": "an offer to start an agent on a task, recorded by a rule's action (ADR-906 section 8, hub.automation_offer): offered_to the person who may start it (null: nobody of the task may write it); answered once, taken or dismissed, by the person it was made to; lapsed (answered_at the time, answered_by null) when its person may no longer write the task and a rule makes the next offer on it; never deleted; the hub starts nothing"
+    },
+    "automation_catalog": {
+      "type": "object",
+      "properties": {
+        "triggers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "task_created",
+              "status_changed",
+              "field_changed",
+              "children_done",
+              "pull_opened",
+              "pull_merged",
+              "due_reached"
+            ]
+          },
+          "maxItems": 20
+        },
+        "trigger_fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$"
+          },
+          "maxItems": 100
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "status",
+              "assign",
+              "field",
+              "watch",
+              "notify",
+              "offer"
+            ]
+          },
+          "maxItems": 20
+        },
+        "set_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20
+        },
+        "notify_to": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10
+        },
+        "actor": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10
+        },
+        "actions_max": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "templates": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "template": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              "rule": {
+                "$ref": "objects.json#/$defs/automation_rule_spec"
+              }
+            },
+            "required": [
+              "template",
+              "rule"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "triggers",
+        "trigger_fields",
+        "actions",
+        "set_fields",
+        "notify_to",
+        "actor",
+        "actions_max",
+        "templates"
+      ],
+      "additionalProperties": false,
+      "description": "the closed catalogs of a rule and the three rules the order names, ready to save (agent_hub.automation.catalog)"
     },
     "release_approval_request": {
       "description": "One release text of DFXswiss/agent on the release pull request staging -> main and its approvals (ADR-1821 sections 3 to 6): request_id is the lower-case hex SHA-256 of the text, pull its pull request, approvals the verified approvals oldest first (each the key's fingerprint, the person and the time), count those that still count (the key still allowlisted by the device and its approval passkey still active), never more than the stored approvals, and 0 for a void request, whose approvals never count again whatever the allowlist says later; state open until the second approval of a distinct key ordered the merge (ordered, with merge_request the ADR-1660 request it created), or void once its facts moved or it expired (never counted again).",

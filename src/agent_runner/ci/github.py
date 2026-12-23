@@ -19,6 +19,9 @@ written anywhere and never leave the controller.
   (`read_definition`; the controller asks for the base branch of the pull request);
 - `archive`: `GET /repos/{repo}/tarball/<sha>` (one redirect to codeload, without the token) into a file of the spool
   (mode 0640), at most `ARCHIVE_MAX` bytes;
+- `archive_url` (ML-20): the same request with the redirect not followed: the short-lived codeload link of the head,
+  which carries GitHub's own grant for that one archive, for the device a check is placed on (spec 16 section 18.1a);
+  the installation token stays here;
 - `status`: `POST /repos/{repo}/statuses/<sha>` with `state` (`pending`, `success`, `failure`, `error`), `context`,
   `description` (cut to 140 characters) and the optional `target_url` - while the repository reports as statuses
   (`Repository.reports`), and as check run while it reports as check runs (`check_run`);
@@ -77,8 +80,9 @@ written anywhere and never leave the controller.
 - `dispatch_gate` (ADR-1145): `POST /repos/{repo}/actions/workflows/ci-after-review-1.yml/dispatches` with `ref` (the
   pull request's base branch) and `inputs.pr` -> `dispatched`, or `absent` when GitHub answers `404` (no such workflow;
   Actions write).
-- `light_workflows` (ADR-902 addendum of 2026-12-18, `light`): `GET /repos/{repo}` (its `default_branch`) and `GET
-  /repos/{repo}/contents/.github/pr-guard.json?ref=<default branch>`, read with the guard's loader
+- `light_workflows` (ADR-902 addendum of 2026-12-18, `light`): `GET /repos/{repo}/contents/.github/pr-guard.json`
+  without `ref` (the file at the tip of the default branch; one request, no `GET /repos/{repo}` before it, whose
+  answer changes with every push and so was counted on almost every poll), read with the guard's loader
   (`agent_cli.pr_guard_config.load_pr_guard_config`) -> the file names of `lifecycle.light_workflows`, None without the
   file or the key; a file the guard's schema refuses is `config_invalid`;
 - `first_review_at`: the reads of `first_review` -> when the oldest comment it counts for the head was posted;
@@ -594,11 +598,13 @@ async def read_definition(client: GitHubClient, repo: str, ref: str) -> bytes | 
     return await read_file(client, repo, PATH, ref)
 
 
-async def read_file(client: GitHubClient, repo: str, path: str, ref: str) -> bytes | None:
-    """The bytes of the file `path` at `ref` (`GET /repos/{repo}/contents/{path}?ref=<ref>`, base64); None when it is
-    missing (`404`); a failure is the client's `GitHubError`."""
+async def read_file(client: GitHubClient, repo: str, path: str, ref: str | None) -> bytes | None:
+    """The bytes of the file `path` at `ref` (`GET /repos/{repo}/contents/{path}?ref=<ref>`, base64), at the tip of
+    the repository's default branch for None (GitHub's default of `ref`); None when it is missing (`404`); a failure
+    is the client's `GitHubError`."""
     try:
-        answer = await client.request("GET", f"/repos/{repo}/contents/{path}", params={"ref": ref})
+        params = None if ref is None else {"ref": ref}
+        answer = await client.request("GET", f"/repos/{repo}/contents/{path}", params=params)
     except GitHubError as error:
         if error.kind == "not_found":
             return None
@@ -630,6 +636,10 @@ class AppGitHub:
     app_id: int | None = None
     """The App's numeric ID as `GET /app` named it (`app_slug`); the configuration's `app.app_id` comes first."""
     cache: quota.ResponseCache = field(default_factory=quota.ResponseCache)
+    meter: quota.Meter = field(default_factory=quota.Meter)
+    """The controller's one meter (ADR-2032 S0): every client counts its requests here by type of work, endpoint and
+    outcome, and the controller's textfile shows them (`controller.Metrics.requests`,
+    `agent_ci_github_requests_total`); before, each client counted into a meter of its own that nobody read."""
     events: list[str] | None = None
     """The webhook events of the App as `GET /app` named them last (`app_slug`), None before the first read."""
     slug: str | None = None
@@ -657,6 +667,7 @@ class AppGitHub:
             transport=self.transport,
             cache=self.cache,
             cache_key=key,
+            meter=self.meter,
         )
 
     def _jwt(self) -> str:
@@ -787,6 +798,17 @@ class AppGitHub:
             target.unlink(missing_ok=True)
             raise
         return written
+
+    async def archive_url(self, repository: Repository, sha: str) -> str:
+        """The short-lived codeload link of the tarball of `sha` (`GET /repos/{repo}/tarball/<sha>`, the redirect not
+        followed): the download of a CI check the hub placed on another device (ML-20). The link carries GitHub's own
+        grant for that one archive for a few minutes; the installation token stays here."""
+
+        async def read(client: GitHubClient) -> str:
+            return await client.location(f"/repos/{repository.repo}/tarball/{sha}")
+
+        found: str = await self._call(repository, read)
+        return found
 
     async def status(
         self,
@@ -1061,17 +1083,13 @@ class AppGitHub:
 
     async def light_workflows(self, repository: Repository) -> tuple[str, ...] | None:
         """The light workflows the repository's trusted `.github/pr-guard.json` names (module docstring,
-        `light_workflows`): the file at the tip of the default branch (`GET /repos/{repo}` names it), read with the
-        guard's own loader; None without the file or without `lifecycle.light_workflows` (the gate stays). A file the
-        guard's schema refuses is `GitHubUnavailable("config_invalid")`: nothing is dispatched and nothing falls back to
-        the gate."""
+        `light_workflows`): the file at the tip of the default branch, read with one request without `ref` (GitHub reads
+        the default branch then, so no read of the repository names it first), with the guard's own loader; None without
+        the file or without `lifecycle.light_workflows` (the gate stays). A file the guard's schema refuses is
+        `GitHubUnavailable("config_invalid")`: nothing is dispatched and nothing falls back to the gate."""
 
         async def read(client: GitHubClient) -> tuple[str, ...] | None:
-            answer = await client.request("GET", f"/repos/{repository.repo}")
-            default = answer.data.get("default_branch") if isinstance(answer.data, dict) else None
-            if not isinstance(default, str) or REF.fullmatch(default) is None:
-                raise GitHubError("invalid_response", status=answer.status)
-            raw = await read_file(client, repository.repo, GUARD_CONFIG, default)
+            raw = await read_file(client, repository.repo, GUARD_CONFIG, None)
             if raw is None:
                 return None
             try:

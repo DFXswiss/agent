@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.follow_retry.json",
+  "title": "audit detail task.follow_retry",
+  "description": "detail of audit rows with action task.follow_retry: a person took the failed follow of a task's sub-tasks up again (POST /v1/tasks/{task}/follow/retry, ADR-906 section 2); the actor is the person, the target the task. reason is the reason the follow had failed with, state the state the retry left it in: running for the job, or done at once when nothing was left to move. from_kind is who had requested the follow before the person took it over: user (a person's move) or hub (an automation rule's action); for a rule's follow rule_id and run_id name the rule and the run, so the rule stays traceable. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "reason": {
+      "type": "string",
+      "enum": [
+        "keys_exhausted",
+        "attempts_exhausted"
+      ]
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "running",
+        "done"
+      ]
+    },
+    "from_kind": {
+      "type": "string",
+      "enum": [
+        "user",
+        "hub"
+      ]
+    },
+    "rule_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "run_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "reason",
+    "state",
+    "from_kind"
+  ],
+  "additionalProperties": false
+}
