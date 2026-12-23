@@ -124,19 +124,20 @@ def opened(account: Account, org: str, record: object) -> tuple[int, dict[str, A
     """`(version, header, body)` of the organization's record: its header names the organization and the kind, its
     author is a reader of the organization's key in the verified log's current state or was one in an earlier state
     (`orgsubs.opened_org_record` with `former`, `orgsubs.former_reader_key`: an admin who stored it and left), a key
-    epoch the caller holds opens it and the body is a KAS login; `unverifiable` with the code otherwise."""
+    epoch the caller holds opens it and the body is a KAS login; `unverifiable` with the code otherwise. No epoch held,
+    or a record under an epoch above every held one after the wraps are read once more, is `org_key_missing`
+    (`orgsubs.with_keys`, the key limit of `agent_platform.orgsubs`)."""
     header = record.get("header") if isinstance(record, dict) else None
     if not isinstance(header, dict) or (header.get("owner"), header.get("kind")) != (org, KIND):
         raise unverified("header_invalid")
-    keys = account.org_cred_keys(org)
-    if not keys:
-        raise unverified("org_key_missing")
     log = account.org_log(org)
     skip = excluded(account, log)
     readers = cred_readers([log.state], org, skip)
     try:
         # an author that left the organization is accepted as a former reader (`orgsubs.former_reader_key`)
-        version, body = orgsubs.opened_org_record(log, readers, keys, record, former=(org, skip))
+        version, body = orgsubs.with_keys(
+            account, org, lambda keys: orgsubs.opened_org_record(log, readers, keys, record, former=(org, skip))
+        )
     except subscriptions.Unverifiable as error:
         raise unverified(error.code) from None
     if not valid_kas(body):
@@ -164,8 +165,9 @@ def own_hint(account: Account) -> dict[str, Any]:
     return {} if found is None else {"own_kas": found}
 
 
-def _seal(account: Account, org: str, record_id: str, version: int, body: dict[str, Any]) -> dict[str, Any]:
-    """`body` sealed as the organization's `kas` record of `version` under its newest key epoch, by the caller."""
+def _seal(account: Account, org: str, record_id: str, version: int, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """`body` sealed as the organization's `kas` record of `version` under its newest key epoch, by the caller, with
+    that epoch."""
     epoch, key = orgsubs.ensure_key(account, org)
     fields = new_header(
         id=record_id,
@@ -176,7 +178,19 @@ def _seal(account: Account, org: str, record_id: str, version: int, body: dict[s
         author=account.actor,
         ts=format_time(datetime.now(UTC)),
     )
-    return seal_credential(key, fields, body_json(body), account.signer.sig)
+    return epoch, seal_credential(key, fields, body_json(body), account.signer.sig)
+
+
+def _write(account: Account, org: str, epoch: int, part: str, body: dict[str, Any]) -> dict[str, Any]:
+    """A write of the organization's record sealed under `epoch`; the hub's `epoch_stale` is `org_key_missing` when the
+    caller still holds no newer epoch after reading its wraps again (`orgsubs.key_behind`), and stays as it is when a
+    newer one arrived (a rotation meanwhile)."""
+    try:
+        return account.call("POST" if part else "PUT", _url(org, part), body)
+    except PlatformError as error:
+        if error.fields.get("hub_error") == "epoch_stale" and orgsubs.key_behind(account, org, epoch):
+            raise unverified(orgsubs.KEY_MISSING) from None
+        raise
 
 
 def _store(account: Account, org: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -184,8 +198,8 @@ def _store(account: Account, org: str, body: dict[str, Any]) -> dict[str, Any]:
     header = None if found is None else found["record"].get("header")
     version = int(header["version"]) if isinstance(header, dict) else 0
     record_id = str(header["id"]) if isinstance(header, dict) else uuid7()
-    record = _seal(account, org, record_id, version + 1, body)
-    answer = account.call("PUT", _url(org), {"record": record, "expected_version": version})
+    epoch, record = _seal(account, org, record_id, version + 1, body)
+    answer = _write(account, org, epoch, "", {"record": record, "expected_version": version})
     return {"stored": True, "version": answer.get("version")}
 
 
@@ -288,11 +302,11 @@ def _move_once(account: Account, org: str) -> dict[str, Any] | None:
         raise unverified("kas_unverifiable")
     version = int(str(header["version"]))
     try:
-        sealed = _seal(account, org, str(header["id"]), version + 1, body)
+        epoch, sealed = _seal(account, org, str(header["id"]), version + 1, body)
         login = body["login"]
     finally:
         body.clear()
-    answer = account.call("POST", _url(org, "/move"), {"record": sealed, "expected_version": version})
+    answer = _write(account, org, epoch, "/move", {"record": sealed, "expected_version": version})
     return {"moved": True, "org_id": org, "version": answer.get("version"), "login": login}
 
 

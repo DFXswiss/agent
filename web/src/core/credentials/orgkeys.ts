@@ -144,7 +144,9 @@ export async function orgKeys(context: RequestsContext, org: string): Promise<Or
   return [...found.values()].sort((a, b) => b.epoch - a.epoch);
 }
 
-/** The code of an organization whose key exists but has not reached the user yet (catch-up, 04-crypto.md §5.11). */
+/** The code of an organization whose key, or whose current epoch of it, the user does not hold: not reached yet
+ *  (catch-up, 04-crypto.md §5.11), or the admin who made the epoch was removed or demoted (ADR-1892, open questions;
+ *  `orgkas.ts`). */
 export const ORG_KEY_MISSING = 'org_key_missing';
 
 /** The code of a first epoch that cannot be made here: the user is no active admin by the verified log, or the readers

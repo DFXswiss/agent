@@ -53,7 +53,7 @@ export class OrgKasHub {
   put(body: { record: Sealed; expected_version: number }): unknown {
     const header = this.header(body.record);
     if (header.owner !== this.t.org || header.kind !== 'kas') throw new HubError('request_invalid', 400);
-    if (header.epoch !== 1) throw new HubError('epoch_stale', 409);
+    if (header.epoch !== this.orgEpoch) throw new HubError('epoch_stale', 409);
     const current = this.stored?.version ?? 0;
     if (body.expected_version !== current) throw new HubError('version_conflict', 409, { expected: current });
     if (header.version !== current + 1) throw new HubError('request_invalid', 400);
@@ -96,6 +96,7 @@ export class OrgKasHub {
     if (body.expected_version !== own.version) throw new HubError('version_conflict', 409, { expected: own.version });
     if (this.stored !== null) throw new HubError('conflict', 409, { reason: 'exists' });
     const header = this.header(body.record);
+    if (header.epoch !== this.orgEpoch) throw new HubError('epoch_stale', 409);
     if (header.id !== this.header(own.record).id || header.version !== own.version + 1 || header.owner !== this.t.org)
       throw new HubError('request_invalid', 400);
     this.t.hub.records.delete('kas');
@@ -169,6 +170,19 @@ export async function orgWrap(
     sig: await signWrap(by.identity.sig.privateKey, slot, wrap),
     wrapped_by: by.id,
   };
+}
+
+/** The mixed case of the key limit (ADR-1892, open questions): the user made epoch 1 (its own wrap); the second admin
+ *  made epoch 2, wrapped it for the user and sealed the login under it; then the second admin is demoted, so the user
+ *  holds epoch 1 only while the login and the hub's current epoch are 2. Returns the key of epoch 2. */
+export async function mixedEpochs(w: KasWorld): Promise<Secret> {
+  const second = Secret.random();
+  w.t.hub.wraps.push(await orgWrap(w.t.org, w.t.me, second, w.cara, 2));
+  w.kas.orgEpoch = 2;
+  await seedOrgKas(w, KAS, { author: w.cara, epoch: 2, key: second });
+  await w.t.world.batch(w.t.ada, [{ type: 'role', subject: w.cara.id, role: 'member' }]);
+  setLog(w.t.store, w.t.org, w.t.world.log!);
+  return second;
 }
 
 /** The organization's record sealed under its key by `author` (default the second admin), stored in the hub. */

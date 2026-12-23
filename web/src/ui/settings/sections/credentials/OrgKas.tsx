@@ -284,7 +284,10 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
       )}
       {found?.status === 'unverifiable' && (
         <p role="alert" className="text-sm text-red-800" data-testid="orgkas.unverifiable" data-code={found.code}>
-          {t('credentials.orgkas.unverifiable', { reason: reason(found.code) })}
+          {/* a key this admin does not hold is no defect of the record: its own words, not "replace or delete it" */}
+          {found.code === ORG_KEY_MISSING
+            ? t('credentials.orgkas.load-failed', { reason: failure(found.code) })
+            : t('credentials.orgkas.unverifiable', { reason: reason(found.code) })}
         </p>
       )}
       {saved && (

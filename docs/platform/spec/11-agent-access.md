@@ -698,7 +698,9 @@ commands and options as `agent-platform <group> --help` lists them):
     `org-rotate` draws the next epoch of the organization's credential key for every reader of the verified log and seals every record of the organization again under it - its subscriptions, its subscription of the second program, its KAS login and its company GitHub records -, all or nothing;
     `org-rotate` counts them by kind (`kinds`) only when the KAS login is among them; a record that does not open stops it with its reason before anything is sent;
     a record whose author left still opens (ADR-418 as amended), but a wrap of an epoch counts only while the admin who made the epoch is an admin (KM-35);
-    when that admin is removed or demoted, every remaining admin gets `hub_refused` `org_key_missing` from `org-rotate`, `credentials show-kas` and `reveal-kas`, and the rotation cannot start (ADR-1892, open questions);
+    when that admin is removed or demoted, every remaining admin gets `hub_refused` `org_key_missing` from `org-rotate`, `credentials show-kas`, `reveal-kas`, `set-kas`, `move-kas` and `subscriptions mailbox --from-kas`, and the rotation cannot start (ADR-1892, open questions);
+    so also an admin that still holds an older epoch: the record's epoch, or the hub's current epoch of a refused write (`epoch_stale`) or rotation (`version_conflict`), lies above every held epoch after the wraps are read once more (`orgsubs`, module docstring); an epoch that arrives on that read is a concurrent rotation and keeps its refusal;
+    `subscriptions org` lists such a subscription as `unverifiable` `org_key_missing`;
     so an admin who stays runs `org-rotate` before the admin who made the current epoch is removed or demoted (the error's `next` says so);
     in a session the hub sends no KAS login and refuses the rotation of an organization that holds one (`403` `human_only`), which the tool answers `not_in_session` (nothing changes; without a KAS login it runs there as before)
 - Command: `vnc (--login R | --session S | --task T) [--wait S]`

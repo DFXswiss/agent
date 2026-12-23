@@ -10,7 +10,16 @@ import { Secret } from '../../src/core/crypto/secret';
 import { HubError } from '../../src/core/net/signedFetch';
 import { CredentialsSection } from '../../src/ui/settings/sections/credentials';
 import { REVEAL_MS } from '../../src/ui/settings/sections/credentials/OrgKas';
-import { KAS, kasWorld, type KasWorld, OTHER_KAS, OWN_RECORD_ID, seedOrgKas } from '../core/credentials/org-kas-hub';
+import {
+  KAS,
+  kasWorld,
+  type KasWorld,
+  mixedEpochs,
+  orgWrap,
+  OTHER_KAS,
+  OWN_RECORD_ID,
+  seedOrgKas,
+} from '../core/credentials/org-kas-hub';
 import { meOrgs } from '../../src/core/account/session';
 import { setProfile } from '../../src/core/store/slices/me';
 import { ensureOrg, setLog } from '../../src/core/store/slices/orgs';
@@ -495,14 +504,40 @@ describe('every state of the card and the move', () => {
     expect(screen.queryByTestId('orgkas.reveal')).toBeNull();
   });
 
+  it('names a key the admin lacks because the admin who made its epoch left, also on a store', async () => {
+    const w = await kasWorld();
+    await mixedEpochs(w);
+    show(w);
+    const missing = await screen.findByTestId('orgkas.unverifiable');
+    expect(missing).toHaveAttribute('data-code', 'org_key_missing');
+    expect(missing).toHaveTextContent(
+      'If the admin who made it was removed or lost the admin role, it never reaches you',
+    );
+    expect(missing).not.toHaveTextContent('Replace or delete it');
+    fireEvent.click(screen.getByTestId('orgkas.edit'));
+    fireEvent.change(screen.getByTestId('orgkas.form.login'), { target: { value: OTHER_KAS.login } });
+    fireEvent.change(screen.getByTestId('orgkas.form.password'), { target: { value: OTHER_KAS.password } });
+    fireEvent.click(screen.getByTestId('orgkas.form.save'));
+    const failed = await screen.findByTestId('orgkas.form.failed');
+    expect(failed).toHaveAttribute('data-code', 'org_key_missing');
+    expect(failed).not.toHaveTextContent('another admin changed the KAS login meanwhile');
+  });
+
   it('replaces a stored login, and names a concurrent change of another admin', async () => {
     const w = await kasWorld();
     await seedOrgKas(w);
     show(w);
     fireEvent.click(await menuAction('edit'));
     expect(screen.getByTestId('orgkas.form.save')).toHaveTextContent('Replace KAS login');
+    let epoch = 1;
     for (const code of ['version_conflict', 'epoch_stale']) {
-      w.t.client.on(`PUT /v1/orgs/${w.t.org}/kas`, () => {
+      w.t.client.on(`PUT /v1/orgs/${w.t.org}/kas`, async () => {
+        // a stale epoch is a concurrent change only while a newer epoch reaches the admin: a rotation of the second
+        // admin, who stays, lands with every write (without it, the text of a missing key applies)
+        if (code === 'epoch_stale') {
+          epoch += 1;
+          w.t.hub.wraps.push(await orgWrap(w.t.org, w.t.me, Secret.random(), w.cara, epoch));
+        }
         throw new HubError(code, 409);
       });
       fireEvent.change(screen.getByTestId('orgkas.form.login'), { target: { value: OTHER_KAS.login } });

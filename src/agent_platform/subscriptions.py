@@ -182,6 +182,9 @@ from agent_runner.crypto.log.wraps import cred_readers
 
 KIND = "claude_subscription"
 CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
+KEY_MISSING = "org_key_missing"
+"""An organization's record under an epoch above every epoch of its key the caller holds (`open_own` with `org`;
+`agent_platform.orgsubs`, module docstring)."""
 REVOKE_AT = "https://claude.ai/settings"
 PRIMARY_NAME = "own sessions"
 DEFAULT_WAIT_S = 30
@@ -398,7 +401,8 @@ def open_own(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The checked header and body of an own subscription record (module docstring), or with `org` of one of that
     organization (ADR-1892); `Unverifiable` otherwise. Only the re-seal after a rotation (`resign_replaced`) passes
-    `resigner`."""
+    `resigner`. A record of an organization under an epoch above every one in `keys` is `org_key_missing`
+    (`agent_platform.orgsubs`, module docstring); every other epoch the caller lacks is `epoch_stale`."""
     owner = account.user_id if org is None else org
     record = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
@@ -411,7 +415,10 @@ def open_own(
     key = _author_key(account, header, resigner, org)
     try:
         checked = verify_credential(record, key)
-        ck = keys.get(int(str(checked["epoch"])))
+        epoch = int(str(checked["epoch"]))
+        if org is not None and epoch > max(keys, default=0):
+            raise Unverifiable(KEY_MISSING)
+        ck = keys.get(epoch)
         if ck is None:
             raise Unverifiable("epoch_stale")
         body = parse_json(open_credential(ck, record, key))

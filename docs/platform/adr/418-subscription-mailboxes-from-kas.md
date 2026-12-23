@@ -207,7 +207,11 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
   The own mailbox is then written only to a record of the organization, in every attempt of the write (`subscriptions.change` with the owner pinned); a record that changed owner or got a mailbox in between is `failed` `store_failed` with `password_replaced` true, and nothing is written into a record of another owner.
   Both checks belong to the organization's path only: while `org_kas` is off the takeover of the user's own subscriptions is the one of before, without the second read and without a pinned owner.
 - The key the remaining admins need: the admin who makes an epoch of `OCK` (`org-rotate`, or the first epoch of an organization, which the admin's first `set-kas`, `move-kas` or transfer makes) signs every wrap of it, and a wrap counts only while its signer is an admin (KM-35, vector `cred_org_removed_admin_is_no_wrapper`).
-  If that admin leaves or is demoted, every wrap of the current epoch is refused: the remaining admins get `org_key_missing` from `credentials show-kas`, `reveal-kas` and `subscriptions org-rotate`, no admin opens the KAS login any more and the rotation cannot start.
+  If that admin leaves or is demoted, every wrap of the current epoch is refused, and no admin opens the KAS login any more and the rotation cannot start.
+  The remaining admins get `org_key_missing` whether they hold no epoch at all or still an older one.
+  The tool answers it when the record's epoch, or the hub's current epoch named by a refused write (`epoch_stale`) or rotation (`version_conflict`), is above every epoch the admin holds after its wraps are read once more (`agent_platform.orgsubs`, module docstring).
+  That holds for `credentials show-kas`, `reveal-kas`, `set-kas`, `move-kas`, `subscriptions mailbox --from-kas` and `subscriptions org-rotate`; the web's load, reveal, store and move answer `ORG_KEY_MISSING` alike (`web/src/core/credentials/orgkas.ts`).
+  An epoch that does reach the admin on the second read is a rotation by an admin who stays: that refusal keeps its own answer.
   The safe order: an admin who stays runs `agent-platform subscriptions org-rotate --org <org>` before the admin who made the current epoch is removed or demoted, so the new epoch is made by an admin who stays.
   ADR-1892, "Open questions", holds the finding and the options for the owner; the tool's hint for `org_key_missing` and the web's `credentials.orgkas.key-missing` name the case.
 

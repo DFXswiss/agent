@@ -2569,9 +2569,11 @@ does not block the rotation - but only while the current epoch of the organizati
 stays; a tool from before blocks on it, which is why `org_kas` is switched on only after every admin's tool is updated.
 The admin who makes an epoch (`org-rotate`, or the first `set-kas`, `move-kas` or transfer of a new organization)
 signs every admin's key of it, and those keys count only while that admin is an admin.
-When that admin is removed or demoted, no remaining admin holds the current epoch any more: `credentials show-kas`,
-`reveal-kas` and `subscriptions org-rotate` answer `org_key_missing`, every record of the organization stays closed
-and the rotation cannot start (ADR-1892, open questions).
+When that admin is removed or demoted, no remaining admin holds the current epoch any more, also one that still holds
+an older epoch: `credentials show-kas`, `reveal-kas`, `set-kas`, `move-kas`, `subscriptions mailbox --from-kas` and
+`subscriptions org-rotate` answer `org_key_missing` (the tool reads its keys once more first, so an epoch an admin who
+stays made meanwhile is used instead), every record of the organization stays closed and the rotation cannot start
+(ADR-1892, open questions); `subscriptions org` lists such a subscription as `unverifiable` `org_key_missing`.
 So the safe order is: before the admin who made the current epoch is removed or demoted, an admin who stays runs
 `agent-platform subscriptions org-rotate --org <org>`, so the new epoch is made by an admin who stays; only then
 remove or demote that admin.
@@ -2594,8 +2596,9 @@ forbidden`, `human_only`), and the tool refuses `show-kas`, `reveal-kas`, `move-
 with `org_kas` on, `set-kas` there (`not_in_session`).
 Before an admin leaves the organization or loses the admin role, an admin who stays runs `agent-platform subscriptions
 org-rotate --org <org>` first (in a new organization the admin's first `set-kas` makes the key's first epoch): if the
-admin who made the current epoch goes first, `show-kas`, `reveal-kas` and `org-rotate` answer `org_key_missing` for
-every remaining admin and the KAS login opens for nobody (see "Subscriptions of an organization" above).
+admin who made the current epoch goes first, `show-kas`, `reveal-kas`, `set-kas`, `move-kas`, `--from-kas` and
+`org-rotate` answer `org_key_missing` for every remaining admin and the KAS login opens for nobody (see "Subscriptions
+of an organization" above).
 A KAS login your user stored for itself before stays until it is moved: `credentials list` marks it (`must_move`,
 `next`), the answers of `set-kas`, `show-kas` and `--from-kas` name it (`own_kas`), and `credentials move-kas` moves it to the organization without the password being typed again
 (`org_kas_exists` when the organization holds one already: compare, then delete one of them).

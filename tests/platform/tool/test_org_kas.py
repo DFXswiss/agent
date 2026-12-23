@@ -103,6 +103,9 @@ class Hub:
         self.session = False
         """The caller is an agent paired to a session: the hub's refusals of `agent_hub.credentials.orgkas` (`403
         human_only` on the routes of the KAS login and on the rotation while it is held, no `kas` item listed)."""
+        self.before_write: list[Any] = []
+        """Steps run once right before the next write of the KAS login or rotation is judged: another admin's change
+        that lands between the caller's read and its write."""
 
     @property
     def epoch(self) -> int:
@@ -200,8 +203,13 @@ class Hub:
                 raise refused("version_conflict", expected=version)
             self.reveals.append((caller.label, body["version"]))
             return {}
+        steps, self.before_write = self.before_write, []
+        for step in steps:
+            step()
         header = body["record"]["header"]
-        assert (header["owner"], header["kind"], header["epoch"]) == (self.org, "kas", self.epoch)
+        assert (header["owner"], header["kind"]) == (self.org, "kas")
+        if header["epoch"] != self.epoch:
+            raise refused("epoch_stale")  # `records.verify_record`: only the current epoch
         if (method, part) == ("PUT", ""):
             if self.put_conflicts:
                 self.put_conflicts -= 1
@@ -247,6 +255,9 @@ class Hub:
         return {"version": header["version"]}
 
     def _rotate(self, caller: Person, body: Json) -> Json:
+        steps, self.before_write = self.before_write, []
+        for step in steps:
+            step()
         if body["epoch"] != self.epoch + 1:
             raise refused("version_conflict", expected=self.epoch + 1)
         for record in body["records"]:
@@ -754,6 +765,79 @@ def test_the_remaining_admins_lose_the_key_when_the_admin_who_made_its_epoch_lea
     assert "passes it on" in hint
     assert "removed or demoted" in hint
     assert "an admin who stays runs `agent-platform subscriptions org-rotate --org <org_id>` before" in hint
+
+
+def _mixed(hub: Hub) -> tuple[Person, Person]:
+    """The mixed case of the key limit (ADR-1892, open questions): `alice` makes epoch 1 and stores the login, `carol`
+    rotates to epoch 2 (signing every wrap of it and the login sealed again), then `carol` is demoted. Alice still holds
+    epoch 1 (her own wraps), not epoch 2 (carol's wraps count for nobody now), while every record lies under epoch 2."""
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    store(alice)
+    orgsubs.org_rotate(cast(Any, carol), SimpleNamespace(org=hub.org), cast(Any, None))
+    hub.demote("carol")
+    assert set(alice.org_cred_keys(hub.org)) == {1}
+    assert (hub.epoch, hub.org_record is not None and hub.org_record["header"]["epoch"]) == (2, 2)
+    return alice, carol
+
+
+def _reason(call: Any) -> object:
+    with pytest.raises(PlatformError) as refused:
+        call()
+    return refused.value.fields.get("reason")
+
+
+def test_a_remaining_admin_without_the_current_epoch_gets_org_key_missing_everywhere(
+    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]]
+) -> None:
+    """The remaining admin holds epoch 1 while the login lies under epoch 2 (`_mixed`): show, reveal, the `--from-kas`
+    dry run, the rotation, a new store and a move answer `org_key_missing` - never `epoch_stale` or
+    `author_not_writer` - and nothing is revealed, rotated, stored or moved."""
+    alice, _carol = _mixed(hub)
+    before = hub.org_record
+    assert _reason(lambda: orgkas.show(cast(Any, alice), _args())) == "org_key_missing"
+    assert _reason(lambda: orgkas.reveal(cast(Any, alice), _args())) == "org_key_missing"
+    assert hub.reveals == []
+    dry = SimpleNamespace(id=None, all_missing=True, dry_run=True, wait=0, device=None, org=None)
+    assert _reason(lambda: kas_mailbox.from_kas(cast(Any, alice), dry, cast(Any, None))) == "org_key_missing"
+    rotate = SimpleNamespace(org=hub.org)
+    sent = ("alice", "POST", f"/v1/orgs/{hub.org}/credentials/rotate")
+    first = hub.calls.count(sent)  # alice's own first epoch, made by her store
+    assert _reason(lambda: orgsubs.org_rotate(cast(Any, alice), rotate, cast(Any, None))) == "org_key_missing"
+    assert hub.calls.count(sent) == first
+    # a store is sealed under epoch 1, which the hub refuses as stale; no newer epoch reaches alice on the second read
+    error = PlatformError("hub_refused", reason="org_key_missing").to_json()
+    assert _reason(lambda: store(alice)) == "org_key_missing"
+    assert hub.org_record is before
+    assert hub.epoch == 2
+    hub.org_record = None
+    _own_record(alice)
+    assert _reason(lambda: orgkas.move(cast(Any, alice), _args())) == "org_key_missing"
+    assert alice.user_id in hub.own
+    assert hub.org_record is None
+    # an organization without any record: the rotation learns the current epoch from the hub's refusal
+    assert _reason(lambda: orgsubs.org_rotate(cast(Any, alice), rotate, cast(Any, None))) == "org_key_missing"
+    assert hub.epoch == 2
+    assert "subscriptions org-rotate" in str(error["next"])
+
+
+def test_a_newer_epoch_from_an_admin_who_stays_is_a_concurrent_change_not_a_missing_key(hub: Hub) -> None:
+    """A rotation by an admin who stays lands between the caller's read and its write: on the second read the caller
+    holds the new epoch, so the hub's refusal keeps its answer (`epoch_stale` of the store, `version_conflict` of the
+    rotation) and the next run works - a real concurrent change is never named `org_key_missing`."""
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    store(alice)
+    rotate = SimpleNamespace(org=hub.org)
+    hub.before_write = [lambda: orgsubs.org_rotate(cast(Any, carol), rotate, cast(Any, None))]
+    with pytest.raises(PlatformError) as stale:
+        store(alice, "KASCANARY-second")
+    assert stale.value.fields["hub_error"] == "epoch_stale"
+    assert set(alice.org_cred_keys(hub.org)) == {1, 2}
+    assert store(alice, "KASCANARY-second")["version"] == 3
+    hub.before_write = [lambda: orgsubs.org_rotate(cast(Any, carol), rotate, cast(Any, None))]
+    with pytest.raises(PlatformError) as conflict:
+        orgsubs.org_rotate(cast(Any, alice), rotate, cast(Any, None))
+    assert (conflict.value.fields["hub_error"], conflict.value.detail["expected"]) == ("version_conflict", 4)
+    assert orgsubs.org_rotate(cast(Any, alice), rotate, cast(Any, None))["epoch"] == 4
 
 
 def test_the_hint_of_a_missing_organization_key_holds_with_the_switch_on_and_off() -> None:

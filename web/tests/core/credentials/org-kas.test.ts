@@ -27,6 +27,7 @@ import {
   KAS,
   kasWorld,
   type KasWorld,
+  mixedEpochs,
   ORG_RECORD_ID,
   orgWrap,
   OTHER_KAS,
@@ -34,7 +35,7 @@ import {
   seedOrgKas,
 } from './org-kas-hub';
 import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
-import { ensureOrgKey, orgAuthorKey, orgKasAuthorKey } from '../../../src/core/credentials/orgkeys';
+import { ensureOrgKey, orgAuthorKey, orgKasAuthorKey, orgKeys } from '../../../src/core/credentials/orgkeys';
 import { setIdentity } from '../../../src/core/store/slices/me';
 import { openSubscription } from '../../../src/core/credentials/subscriptions';
 import type { LogFields } from '../../../src/core/log/entries';
@@ -113,7 +114,13 @@ describe('every answer form of the hub and every refusal', () => {
       updatedAt: UPDATED,
     });
     w.t.client.on(`GET ${base(w)}`, () => w.kas.get());
+    // an epoch above every one the admin holds is a key it lacks (ADR-1892, open questions)
     await seedOrgKas(w, KAS, { author: w.t.me, epoch: 5 });
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', code: ORG_KEY_MISSING });
+    // an older epoch the admin lacks (it holds epoch 2 only) stays `epoch_stale`
+    const kept = w.t.hub.wraps.filter((wrap) => wrap.scope_id !== w.t.org);
+    w.t.hub.wraps.splice(0, w.t.hub.wraps.length, ...kept, await orgWrap(w.t.org, w.t.me, Secret.random(), w.t.me, 2));
+    await seedOrgKas(w, KAS, { author: w.t.me, epoch: 1 });
     expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', code: 'epoch_stale' });
   });
 
@@ -153,16 +160,58 @@ describe('every answer form of the hub and every refusal', () => {
     });
     expect(await putOrgKas(w.t.context, w.t.org, KAS)).toBe(1);
     expect(w.t.client.of(`PUT ${base(w)}`)).toHaveLength(2);
+    // `epoch_stale` while no newer epoch reaches the admin: a key it lacks, named at once, without a second write
     w.t.client.on(`PUT ${base(w)}`, () => {
       throw new HubError('epoch_stale', 409);
     });
-    expect(requestErrorCode(await failure(putOrgKas(w.t.context, w.t.org, KAS)))).toBe('epoch_stale');
-    expect(w.t.client.of(`PUT ${base(w)}`)).toHaveLength(4);
+    expect(requestErrorCode(await failure(putOrgKas(w.t.context, w.t.org, KAS)))).toBe(ORG_KEY_MISSING);
+    expect(w.t.client.of(`PUT ${base(w)}`)).toHaveLength(3);
     w.t.client.on(`PUT ${base(w)}`, () => {
       throw new HubError('forbidden', 403);
     });
     expect(requestErrorCode(await failure(putOrgKas(w.t.context, w.t.org, KAS)))).toBe('forbidden');
-    expect(w.t.client.of(`PUT ${base(w)}`)).toHaveLength(5);
+    expect(w.t.client.of(`PUT ${base(w)}`)).toHaveLength(4);
+    // a fresh read that finds no epoch at all names the missing key as well
+    w.t.client.on(`PUT ${base(w)}`, () => {
+      w.t.hub.wraps.splice(0, w.t.hub.wraps.length, ...w.t.hub.wraps.filter((wrap) => wrap.scope_id !== w.t.org));
+      throw new HubError('epoch_stale', 409);
+    });
+    expect(requestErrorCode(await failure(putOrgKas(w.t.context, w.t.org, KAS)))).toBe(ORG_KEY_MISSING);
+  });
+
+  it('stores again under the newer epoch of a rotation by an admin who stays, a real concurrent change', async () => {
+    const w = await kasWorld();
+    const second = Secret.random();
+    let rotated = false;
+    w.t.client.on(`PUT ${base(w)}`, async (body) => {
+      if (!rotated) {
+        // the second admin rotates between the user's read and its write, and the user gets a wrap of epoch 2
+        rotated = true;
+        w.kas.orgEpoch = 2;
+        w.t.hub.wraps.push(await orgWrap(w.t.org, w.t.me, second, w.cara, 2));
+      }
+      return w.kas.put(body as never);
+    });
+    expect(await putOrgKas(w.t.context, w.t.org, KAS)).toBe(1);
+    expect(w.t.client.of(`PUT ${base(w)}`)).toHaveLength(2);
+    expect((w.kas.stored!.record.header as Record<string, unknown>).epoch).toBe(2);
+    expect(await bodyOf(second, w.kas.stored!.record, w.t.me)).toEqual(KAS);
+    // the move reports such a refusal as it is (`epoch_stale`), not as a missing key
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    w.kas.stored = null;
+    w.kas.orgEpoch = 3;
+    w.t.hub.wraps.push(await orgWrap(w.t.org, w.t.me, Secret.random(), w.cara, 3));
+    let sealedUnder = 0;
+    w.t.client.on(`POST ${base(w)}/move`, async (body) => {
+      sealedUnder = (body as { record: { header: { epoch: number } } }).record.header.epoch;
+      // a rotation to epoch 4 lands right before the move, with a wrap for the user
+      w.kas.orgEpoch = 4;
+      w.t.hub.wraps.push(await orgWrap(w.t.org, w.t.me, Secret.random(), w.cara, 4));
+      return w.kas.move(body as never);
+    });
+    expect(requestErrorCode(await failure(moveKasToOrg(w.t.context, w.t.org)))).toBe('epoch_stale');
+    expect(sealedUnder).toBe(3);
+    expect(w.t.hub.records.has('kas')).toBe(true);
   });
 
   it('passes a refusal of the delete other than not_found on', async () => {
@@ -491,6 +540,41 @@ describe('an organization without a credential key yet', () => {
     const w = await kasWorld({ member: true, noKey: true });
     expect(requestErrorCode(await failure(putOrgKas(w.t.context, w.t.org, KAS)))).toBe(ORG_READERS_UNKNOWN);
     expect(w.t.client.of(`POST /v1/orgs/${w.t.org}/credentials/rotate`)).toEqual([]);
+  });
+});
+
+describe('an admin who lacks the current epoch because the admin who made it left (ADR-1892, open questions)', () => {
+  it('opens it while the admin who made epoch 2 is an admin', async () => {
+    const w = await kasWorld();
+    const second = Secret.random();
+    w.t.hub.wraps.push(await orgWrap(w.t.org, w.t.me, second, w.cara, 2));
+    w.kas.orgEpoch = 2;
+    await seedOrgKas(w, KAS, { author: w.cara, epoch: 2, key: second });
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'stored', login: KAS.login });
+  });
+
+  it('names the missing key for the load and the reveal, and reveals nothing', async () => {
+    const w = await kasWorld();
+    await mixedEpochs(w);
+    expect((await orgKeys(w.t.context, w.t.org)).map((item) => item.epoch)).toEqual([1]);
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', code: ORG_KEY_MISSING });
+    expect(requestErrorCode(await failure(revealOrgKas(w.t.context, w.t.org)))).toBe(ORG_KEY_MISSING);
+    expect(w.t.client.of(`POST /v1/orgs/${w.t.org}/kas/reveal`)).toEqual([]);
+  });
+
+  it('names the missing key for a store and a move, after one write each, and changes nothing', async () => {
+    const w = await kasWorld();
+    await mixedEpochs(w);
+    const before = w.kas.stored;
+    expect(requestErrorCode(await failure(putOrgKas(w.t.context, w.t.org, OTHER_KAS)))).toBe(ORG_KEY_MISSING);
+    expect(w.t.client.of(`PUT /v1/orgs/${w.t.org}/kas`)).toHaveLength(1);
+    expect(w.kas.stored).toBe(before);
+    w.kas.stored = null;
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    expect(requestErrorCode(await failure(moveKasToOrg(w.t.context, w.t.org)))).toBe(ORG_KEY_MISSING);
+    expect(w.t.client.of(`POST /v1/orgs/${w.t.org}/kas/move`)).toHaveLength(1);
+    expect(w.t.hub.records.has('kas')).toBe(true);
+    expect(w.kas.stored).toBeNull();
   });
 });
 

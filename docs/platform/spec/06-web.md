@@ -4424,6 +4424,7 @@ The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS log
   - "No KAS login is stored.";
   - "Login {login}, version {version}, changed {time}" with the kit's time label (ADR-796 C7);
   - a record that does not open: "The stored KAS login cannot be opened here ({reason})." with "Replace or delete it.";
+  - a record under an epoch above every one this admin holds (`ORG_KEY_MISSING`): "The KAS login could not be loaded:" with the text `credentials.orgkas.key-missing` (below), not "Replace or delete it.";
   - a failed read: "The KAS login could not be loaded: {reason}".
 - Actions (ADR-796 C13, the menu "More actions for the KAS login"): without a login the primary action "Store KAS login"; with one "Show password" (or "Hide password" while it is shown), "Replace KAS login" in the menu and "Delete" apart in red.
 - "Store KAS login" and "Replace KAS login" open a form of "Login" and "Password", the password never prefilled.
@@ -4438,8 +4439,8 @@ The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS log
 - "Delete" asks with "Cancel" and "Delete" (`credentials.orgkas.delete.body`: it is deleted for every admin, and the agent tool can no longer take mailboxes over with it), titled "Delete the organization's KAS login?"
   It sends `DELETE /v1/orgs/{org}/kas` (`404` counts as done); a failure is "Deleting failed: {reason}".
 - The failure texts name their cases:
-  - `credentials.orgkas.conflict` for a version or epoch written meanwhile (`version_conflict`, `epoch_stale`): "another admin changed the KAS login meanwhile.";
-  - `credentials.orgkas.key-missing` for a key that exists but that this admin does not hold.
+  - `credentials.orgkas.conflict` for a version or epoch written meanwhile (`version_conflict`, and `epoch_stale` when a newer epoch reached the admin meanwhile): "another admin changed the KAS login meanwhile.";
+  - `credentials.orgkas.key-missing` for a key that exists but that this admin does not hold, also when it still holds an older epoch: no epoch at all, a record under an epoch above every held one (load, show), or the hub's `epoch_stale` for a store or move while a fresh read of the wraps holds no newer epoch (`orgkas.ts`).
     Either it has not reached the admin yet (a device or another admin's browser passes it on), or the admin who made the current epoch was removed or demoted, so every admin's key of that epoch is refused and nothing passes it on (ADR-1892, open questions).
     The text names both and the safe order: an admin who stays runs `agent-platform subscriptions org-rotate` before another admin is removed or demoted;
   - `credentials.orgkas.readers-unknown` when the members cannot be verified in this browser, so the first epoch was not made;

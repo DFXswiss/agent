@@ -21,8 +21,14 @@
 //   password is typed again. `409 conflict` with reason `exists` (the organization holds one already) is `KAS_EXISTS`,
 //   and the user's record stays as it is.
 // - An organization without a credential key yet gets its first epoch from the admin's store or move
-//   (`ensureOrgKey`, as the agent tool's `ensure_key`); `ORG_KEY_MISSING` remains only for a key that exists but has
-//   not reached this admin yet (catch-up by another holder).
+//   (`ensureOrgKey`, as the agent tool's `ensure_key`).
+// - `ORG_KEY_MISSING` (ADR-1892, open questions): the organization has an epoch of its key above every epoch this admin
+//   holds - its key has not reached the admin yet, or the admin who made the epoch was removed or demoted, so its
+//   wraps count for nobody. The load and the reveal name it for a record under such an epoch, and the store and the
+//   move for the hub's `epoch_stale` when a fresh read of the wraps (`orgKeys` reads them on every call) still holds
+//   no newer epoch; a newer one that arrived meanwhile is a real concurrent rotation, whose refusal stays
+//   (`epoch_stale`: the store tries once more, the move reports it). Without any epoch held it comes from
+//   `ensureOrgKey`.
 //
 // No password leaves this module except the return value of `revealOrgKas`; errors carry codes only.
 import { uuid7 } from '../encoding/ids';
@@ -38,7 +44,7 @@ import type { StoreState } from '../store';
 import { meOrgs } from '../account/session';
 import { adminOrgIds } from '../subscriptions/orgs';
 import { featureOn } from '../work/features';
-import { ensureOrgKey, type OrgKey, orgKasAuthorKey, orgKeys } from './orgkeys';
+import { ensureOrgKey, ORG_KEY_MISSING, type OrgKey, orgKasAuthorKey, orgKeys } from './orgkeys';
 import { fetchRecord, isKasBody, type KasBody, listCredentials, listOwnKeys, openRecord, sealRecord } from './records';
 
 export const ORG_KAS = 'org_kas';
@@ -133,8 +139,10 @@ async function openOrgKas(
   const author = orgKasAuthorKey(context.store, org, header.author) ?? refuse('author_not_writer');
   const sigKey = author.key;
   const checked = await verifyCredential(record, sigKey);
-  // a former reader's record only under the newest epoch the user holds (an older one the former reader still holds)
   const newest = Math.max(0, ...keys.map((item) => item.epoch));
+  // an epoch of the organization above every one the user holds (module comment)
+  if ((checked.epoch as number) > newest) refuse(ORG_KEY_MISSING);
+  // a former reader's record only under the newest epoch the user holds (an older one the former reader still holds)
   if (author.former && checked.epoch !== newest) refuse('author_not_writer');
   const key = keys.find((item) => item.epoch === checked.epoch)?.key ?? refuse('epoch_stale');
   const body = parseJson(await openCredential(key, record, sigKey));
@@ -167,6 +175,24 @@ function newestKey(context: RequestsContext, org: string): Promise<OrgKey> {
   return ensureOrgKey(context, org);
 }
 
+/** A write sealed under the epoch `used`: the hub's `epoch_stale` is `ORG_KEY_MISSING` while a fresh read of the
+ *  wraps holds no epoch above `used` (module comment); any other answer passes. */
+async function written(
+  context: RequestsContext,
+  org: string,
+  used: number,
+  send: () => Promise<unknown>,
+): Promise<unknown> {
+  try {
+    return await send();
+  } catch (error) {
+    if (!(error instanceof HubError) || error.code !== 'epoch_stale') throw error;
+    const held = await orgKeys(context, org);
+    if ((held[0]?.epoch ?? 0) <= used) refuse(ORG_KEY_MISSING);
+    throw error;
+  }
+}
+
 function signer(context: RequestsContext): {
   readonly userId: string;
   readonly identity: Identity;
@@ -196,9 +222,11 @@ async function putOnce(context: RequestsContext, org: string, body: KasBody): Pr
     body,
     signer: me.key,
   });
-  const answer = await context.client.request('PUT', `/v1/orgs/${encodeURIComponent(org)}/kas`, {
-    body: { record, expected_version: expected },
-  });
+  const answer = await written(context, org, latest.epoch, () =>
+    context.client.request('PUT', `/v1/orgs/${encodeURIComponent(org)}/kas`, {
+      body: { record, expected_version: expected },
+    }),
+  );
   if (!isRecord(answer) || answer.version !== expected + 1) throw new HubError('unavailable', 200);
   return expected + 1;
 }
@@ -261,9 +289,11 @@ export async function moveKasToOrg(context: RequestsContext, org: string): Promi
   });
   let answer: unknown;
   try {
-    answer = await context.client.request('POST', `/v1/orgs/${encodeURIComponent(org)}/kas/move`, {
-      body: { record: sealed, expected_version: version },
-    });
+    answer = await written(context, org, latest.epoch, () =>
+      context.client.request('POST', `/v1/orgs/${encodeURIComponent(org)}/kas/move`, {
+        body: { record: sealed, expected_version: version },
+      }),
+    );
   } catch (error) {
     if (exists(error)) refuse(KAS_EXISTS);
     throw error;

@@ -36,11 +36,24 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   login of the organization (the owner's order "never to a session", `agent_platform.orgkas`) and refuses a rotation
   of an organization that holds one (`403 forbidden` `human_only`): the command answers `not_in_session`, nothing
   changes, and the person rotates; without a KAS login it runs in a session as before.
+
+A key epoch the caller does not hold (ADR-1892, open questions): a wrap of the organization's key counts only while the
+admin who made its epoch is an admin, so when that admin is removed or demoted the remaining admins lose that epoch,
+and with it every newer record. Whenever an epoch the organization has - the verified epoch of one of its records, or
+the hub's current epoch named by a refused write (`epoch_stale`) or rotation (`version_conflict`) - is above every
+epoch the caller holds, the caller's wraps are read once more (an epoch an admin who stays made meanwhile reaches the
+caller then, which is a real concurrent change and keeps its answer), and if it is still above, the answer is
+`hub_refused` `org_key_missing`: in `org-rotate` before anything is sent, in `credentials show-kas`, `reveal-kas`,
+`set-kas`, `move-kas` and `subscriptions mailbox --from-kas` (`agent_platform.orgkas`). The same holds when the caller
+holds no epoch at all. Every other command that opens an organization's subscription (`subscriptions org`, and the
+commands that take one by `--id`) names such a record `org_key_missing` instead of `epoch_stale`, without the second
+read; `subscriptions transfer` keeps the hub's `epoch_stale` for an item written under an epoch the caller lacks.
 """
 
 from __future__ import annotations
 
 import secrets
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -64,6 +77,8 @@ KIND = subscriptions.KIND
 KAS = "kas"
 ORG = "org"
 DOMAIN_MAX = 253
+KEY_MISSING = subscriptions.KEY_MISSING
+"""The code of an organization's epoch above every epoch of its key the caller holds (`with_keys`, `key_behind`)."""
 
 
 def _base(org: str) -> str:
@@ -537,7 +552,8 @@ def opened_org_record(
     former admin or admin's agent by `former_reader_key`, checked with the key it had then and only for a record under
     the newest epoch the caller holds (`max(keys)`, else `author_not_writer`): so the remaining admins read and rotate
     the KAS login when its author left, and nothing a former admin signs under an older epoch opens. With `former` no
-    device is an author at all, also not a current reader: no device writes the `kas` record (ADR-418 as amended)."""
+    device is an author at all, also not a current reader: no device writes the `kas` record (ADR-418 as amended).
+    A record under an epoch above every one in `keys` is `org_key_missing` (module docstring)."""
     header = record.get("header") if isinstance(record, dict) else None
     author = header.get("author") if isinstance(header, dict) else None
     member = log.state.principals.get(author) if isinstance(author, str) else None
@@ -553,7 +569,10 @@ def opened_org_record(
     try:
         checked = verify_credential(record, b64u_decode(sig, 32))
         epoch = int(str(checked["epoch"]))
-        if newest_only and (not keys or epoch != max(keys)):
+        if epoch > max(keys, default=0):
+            # an epoch of the organization above every one the caller holds (module docstring)
+            raise subscriptions.Unverifiable(KEY_MISSING)
+        if newest_only and epoch != max(keys):
             raise subscriptions.Unverifiable("author_not_writer")
         key = keys.get(epoch)
         if key is None:
@@ -586,14 +605,40 @@ def _rotate(account: Account, org: str, epoch: int, opened: list[tuple[str, int,
     return epoch, key
 
 
+def with_keys[T](account: Account, org: str, read: Callable[[dict[int, bytes]], T]) -> T:
+    """`read` with every epoch of the organization's key the caller holds; when it finds none, or an epoch of the
+    organization above all of them (`Unverifiable` `org_key_missing`), the wraps are read once more and `read` runs
+    again: an epoch an admin who stays made meanwhile reaches the caller then (module docstring)."""
+    try:
+        return read(_held(account, org))
+    except subscriptions.Unverifiable as error:
+        if error.code != KEY_MISSING:
+            raise
+    account.refresh_wraps()
+    return read(_held(account, org))
+
+
+def _held(account: Account, org: str) -> dict[int, bytes]:
+    """The caller's epochs of the organization's key; `org_key_missing` without any."""
+    keys = account.org_cred_keys(org)
+    if not keys:
+        raise subscriptions.Unverifiable(KEY_MISSING)
+    return keys
+
+
+def key_behind(account: Account, org: str, used: int) -> bool:
+    """After the hub refused a write sealed under the epoch `used` (`epoch_stale`, or a rotation's `version_conflict`):
+    whether the organization's current epoch is still one the caller holds no key of once its wraps are read again
+    (module docstring); False when a newer epoch reached the caller meanwhile - a real concurrent change."""
+    account.refresh_wraps()
+    return max(account.org_cred_keys(org), default=0) <= used
+
+
 def org_rotate(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     """`subscriptions org-rotate` (module docstring)."""
     org = uuid_argument(args.org)
-    keys = account.org_cred_keys(org)
-    if not keys:
-        raise unverified("org_key_missing")
     try:
-        opened = _org_records(account, org, keys)
+        keys, opened = with_keys(account, org, lambda keys: (keys, _org_records(account, org, keys)))
     except subscriptions.Unverifiable as error:
         raise unverified(error.code) from None
     kinds: dict[str, int] = {}
@@ -606,6 +651,11 @@ def org_rotate(account: Account, args: Any, _context: Context) -> dict[str, Any]
             # in a session the hub sends no KAS login of the organization and refuses a rotation without it (the
             # owner's order "never to a session", `relay.ORG_KAS_IN_SESSION`); nothing changed
             raise PlatformError("not_in_session") from None
+        expected = error.detail.get("expected")
+        conflict = error.fields.get("hub_error") == "version_conflict"
+        if conflict and isinstance(expected, int) and expected > max(keys) + 1 and key_behind(account, org, max(keys)):
+            # the hub's current epoch is one the caller holds no key of (module docstring); nothing changed
+            raise unverified(KEY_MISSING) from None
         raise
     finally:
         for _kind, _version, body in opened:
