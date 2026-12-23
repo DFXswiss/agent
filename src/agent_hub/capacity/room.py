@@ -242,6 +242,55 @@ def need_mib(connection: Connection, task_id: UUID | str, now: datetime) -> int:
     return max(-(-int(cast(tuple[int], vms)[0]) // MIB) + queued, int(cast(tuple[int], booked)[0]))
 
 
+def need_many(connection: Connection, task_ids: Iterable[UUID | str], now: datetime) -> dict[str, int]:
+    """`need_mib` of every task of `task_ids` at once, keyed by the task's text (0 for a task that needs nothing), in
+    statements whose number does not depend on the number of tasks (ADR-1191; `booked_many` reads it for the tasks a
+    move books): the work VMs of all of them (`session_task`, then `metric_sample_workvm` of each of their sessions in
+    `FRESH_SAMPLE`), the needs their moves booked (`session_task`, `session_moved_from`), the devices whose VM start
+    queue holds a start of one of them (every row of `hub.device_vm_queue`, one per device, at most 100 entries each,
+    as in `need_mib`) and, only when one does, those queues (`monitoring.vm_queue.queues`, by primary key). No task: no
+    statement. Each task gets exactly what `need_mib` gives it, whose statements its own callers keep."""
+    wanted = sorted({str(task) for task in task_ids})
+    found = dict.fromkeys(wanted, 0)
+    if not wanted:
+        return found
+    vms = connection.execute(
+        "SELECT w.task_id::text, COALESCE(sum(w.mem_limit_bytes), 0) FROM (SELECT DISTINCT ON (s.task_id, m.entity_id)"
+        " s.task_id, m.mem_limit_bytes, m.state FROM hub.metric_sample m JOIN hub.session s ON s.id = m.session_id"
+        " AND m.device_id = s.device_id WHERE s.task_id = ANY(%(tasks)s::uuid[])"
+        " AND s.state NOT IN ('stopped', 'failed') AND m.entity_kind = 'workvm' AND m.ts > %(now)s - %(fresh)s"
+        " ORDER BY s.task_id, m.entity_id, m.ts DESC) w WHERE w.state IS NULL OR w.state = ANY(%(live)s)"
+        " GROUP BY w.task_id",
+        {"tasks": wanted, "now": now, "fresh": FRESH_SAMPLE, "live": list(LIVE_VM)},
+    ).fetchall()
+    booked = connection.execute(
+        "SELECT s.task_id::text, COALESCE(max(s.release_need_mib), 0) FROM hub.session s"
+        " WHERE s.task_id = ANY(%(tasks)s::uuid[]) AND ((s.release_requested_at IS NOT NULL"
+        " AND s.release_closed_at IS NULL) OR EXISTS (SELECT 1 FROM hub.session n WHERE n.moved_from = s.id"
+        " AND n.task_id = s.task_id AND n.vm_id IS NULL AND n.state NOT IN ('stopped', 'failed'))) GROUP BY s.task_id",
+        {"tasks": wanted},
+    ).fetchall()
+    holding = connection.execute(
+        "SELECT DISTINCT q.device_id FROM hub.device_vm_queue q, jsonb_array_elements(q.entries) e"
+        " WHERE e->>'task_id' = ANY(%s::text[])",
+        (wanted,),
+    ).fetchall()
+    # a start of a task stands only in the queues of the devices that hold it, so the sum over all of them is its own
+    queued = dict.fromkeys(wanted, 0)
+    for queue in queues(connection, (row[0] for row in holding), now).values():
+        if queue["stale"]:
+            continue
+        for entry in queue["entries"]:
+            task = str(entry.get("task_id"))
+            if task in queued:
+                queued[task] += int(entry.get("memory_mib") or 0)
+    sizes = {str(task): -(-int(total) // MIB) for task, total in vms}
+    stored = {str(task): int(need) for task, need in booked}
+    for task in wanted:
+        found[task] = max(sizes.get(task, 0) + queued[task], stored.get(task, 0))
+    return found
+
+
 def booked_mib(connection: Connection, device_id: str, now: datetime, *, without: UUID | str | None = None) -> int:
     """What is booked on the device (module docstring): the need of the task of every open release mark whose target
     it is and of every main session a move created there that has no VM yet (`need_mib`: at least the need stored at
@@ -273,10 +322,11 @@ def booked_mib(connection: Connection, device_id: str, now: datetime, *, without
 def booked_many(
     connection: Connection, device_ids: Iterable[UUID | str], now: datetime, *, without: UUID | str | None = None
 ) -> dict[str, int]:
-    """`booked_mib` of every device of `device_ids` at once (ADR-1191): one statement for the moves to all of them, one
-    for their open grants and one for their unstarted children, plus `need_mib` once per task a move books - never one
-    round of statements per device. A placed run judges every eligible target with it (`agent_hub.capacity.starts.
-    _admit_run`), so no target is left unweighed for the cost of reading its bookings."""
+    """`booked_mib` of every device of `device_ids` at once (ADR-1191): one statement for the moves to all of them, the
+    needs of the tasks those moves book in one batched read (`need_many`, none without such a task), one statement for
+    their open grants and one for their unstarted children - never one round of statements per device or per moving
+    task. A placed run judges every eligible target with it (`agent_hub.capacity.starts._admit_run`), so no target is
+    left unweighed for the cost of reading its bookings."""
     wanted = sorted({str(device) for device in device_ids})
     found = dict.fromkeys(wanted, 0)
     if not wanted:
@@ -288,13 +338,10 @@ def booked_many(
         " AND s.moved_from IS NOT NULL AND s.vm_id IS NULL AND s.state NOT IN ('stopped', 'failed')",
         (wanted, wanted),
     ).fetchall()
-    needs: dict[str, int] = {}
-    for device, task in rows:
-        if without is not None and str(task) == str(without):
-            continue
-        if str(task) not in needs:
-            needs[str(task)] = need_mib(connection, task, now)
-        found[str(device)] += needs[str(task)]
+    moving = [(str(device), str(task)) for device, task in rows if without is None or str(task) != str(without)]
+    needs = need_many(connection, (task for _device, task in moving), now)
+    for device, task in moving:
+        found[device] += needs[task]
     granted = connection.execute(
         "SELECT target::text, COALESCE(sum(memory_mib), 0) FROM hub.work_start WHERE target = ANY(%s::uuid[])"
         " AND closed_at IS NULL AND expires_at > %s GROUP BY target",

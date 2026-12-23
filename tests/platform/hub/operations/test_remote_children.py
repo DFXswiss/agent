@@ -712,8 +712,9 @@ def test_short_and_room_are_the_terms_of_the_capacity_warning(ops: Ops) -> None:
 def test_the_bookings_of_a_childs_candidates_are_read_at_once(ops: Ops, setting: bool) -> None:
     """ADR-1191: the room of a child's candidates (`placement.with_room`, which the first placement and
     `child_retry.fitting` use) reads the bookings of all of them at once (`capacity_room.booked_many`), so one candidate
-    and 300 cost the same statements; the outcome and its order are those of `capacity_room.booked_mib` per candidate,
-    and a move booked on the scene's other device still leaves it no room."""
+    and 300 cost the same statements, and so do one task and six that a move books there (`capacity_room.need_many`);
+    the outcome and its order are those of `capacity_room.booked_mib` per candidate, and a move booked on the scene's
+    other device still leaves it no room."""
     budget = {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_measured_free_mib": BUDGET}
     fits = Capacity.of({**budget, "memory_free_mib": 2 * placement.CHILD_MIB})
     warned = Capacity.of({**budget, "memory_free_mib": 1024})
@@ -721,7 +722,8 @@ def test_the_bookings_of_a_childs_candidates_are_read_at_once(ops: Ops, setting:
     _moving_task, moving_session = ops.session()
     # a move booked on the other device: it leaves no room there for a child (`capacity_room.booked_mib`)
     ops.desk.execute(
-        "UPDATE hub.session SET release_target = %s, release_requested_at = %s, release_need_mib = %s WHERE id = %s",
+        "UPDATE hub.session SET release_target = %s, release_requested_at = %s, release_cut = false,"
+        " release_need_mib = %s WHERE id = %s",
         other.id,
         ops.hub.clock(),
         2 * placement.CHILD_MIB,
@@ -768,6 +770,22 @@ def test_the_bookings_of_a_childs_candidates_are_read_at_once(ops: Ops, setting:
     one, _ = sent(lambda connection: fitting(connection, many[2:3], ops.device.id, now, setting=setting, attempt=False))
     alls, _ = sent(lambda connection: fitting(connection, many[1:], ops.device.id, now, setting=setting, attempt=False))
     assert len(alls) == len(one), (one, alls)
+    # five more tasks a move books on the other device: their needs are read in one batch (`capacity_room.need_many`),
+    # so the placement sends the same statements as with one moving task, with the same outcome
+    single, _ = sent(lambda connection: placement.with_room(connection, many, now))
+    for _index in range(5):
+        _task, session = ops.session()
+        ops.desk.execute(
+            "UPDATE hub.session SET release_target = %s, release_requested_at = %s, release_cut = false,"
+            " release_need_mib = %s WHERE id = %s",
+            other.id,
+            now,
+            placement.CHILD_MIB,
+            session,
+        )
+    moving, again = sent(lambda connection: placement.with_room(connection, many, now))
+    assert len(moving) == len(single), (single, moving)
+    assert [item.device_id for item in again] == found
 
 
 def test_a_move_booked_on_a_device_leaves_a_child_no_room_there(ops: Ops) -> None:

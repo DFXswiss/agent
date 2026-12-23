@@ -44,7 +44,8 @@ and the workspace pass between the two devices as sealed records (`agent_runner.
 
 ADR-1191: every function issues a fixed, small number of statements over primary keys or the partial indexes of the
 live placements (`work_placement_live`, `work_placement_target`); `admit` reads the workgroup's candidates once and the
-bookings of the ranked devices in three statements (`booked`, which is `agent_hub.capacity.room.booked_many`).
+bookings of the ranked devices in three statements plus the batched needs of the tasks a move books there, at most four
+more (`booked`, which is `agent_hub.capacity.room.booked_many` with `need_many`).
 """
 
 from __future__ import annotations

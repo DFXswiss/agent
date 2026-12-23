@@ -199,8 +199,9 @@ def room(connection: Connection, item: Candidate, now: datetime) -> bool:
 def with_room(connection: Connection, items: list[Candidate], now: datetime) -> list[Candidate]:
     """The candidates of `items` whose device has room for one more child beyond everything booked on it (`room`), in
     their order: the bookings of all of them in one read (`capacity_room.booked_many`: the same sum as
-    `capacity_room.booked_mib`, with statements that do not grow with the number of candidates, ADR-1191), never one
-    round of statements per candidate; none without a statement for no candidate."""
+    `capacity_room.booked_mib`, with statements that grow neither with the number of candidates nor with the number of
+    tasks a move books on them, ADR-1191), never one round of statements per candidate; none without a statement for
+    no candidate."""
     if not items:
         return []
     booked = capacity_room.booked_many(connection, [item.device_id for item in items], now)

@@ -3,7 +3,10 @@
 
 The estate: the scene's two devices and `DEVICES` copies of the parent's device, all assigned to the workgroup, online,
 with a fresh load score and room for children, so the order of a child's candidates (`placement.order`) judges every
-one of them; `SESSIONS` ended main sessions spread over the devices, as the occupancy count reads them.
+one of them; `SESSIONS` ended main sessions spread over the devices, as the occupancy count reads them. A placement
+reads the bookings of all its candidates at once (`placement.with_room`: `room.booked_many`, with the needs of the
+tasks a move books there in one batched read, `room.need_many`); the estate books no move, so that batch sends no
+statement here, and at most four whatever the number of moving tasks (`test_moves.py`).
 
 Measured (each of `TRIES` calls on its own, the slowest held to the bound):
 

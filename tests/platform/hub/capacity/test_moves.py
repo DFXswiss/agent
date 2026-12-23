@@ -1977,8 +1977,11 @@ def test_four_devices_the_second_candidate_takes_a_task_when_the_best_one_is_boo
 
 
 def _need(moves: Moves, task: str) -> int:
+    """`need_mib` of the task; the batched read of the needs (`room.need_many`) gives the same in every scene."""
     with moves.desk.hub.pool.connection() as connection:
-        return room.need_mib(connection, task, moves.now())
+        need = room.need_mib(connection, task, moves.now())
+        assert room.need_many(connection, [task], moves.now()) == {str(task): need}
+        return need
 
 
 def _booked(moves: Moves, device: Actor, without: str | None = None) -> int:
@@ -2080,6 +2083,63 @@ def test_a_stale_queue_of_an_offline_device_books_nothing(moves: Moves) -> None:
         assert room.need_mib(connection, task, moves.now()) == 4096
     assert moves.run() == 1
     assert moves.mark(session).target == moves.room.id
+
+
+def test_the_needs_of_several_tasks_are_read_at_once(moves: Moves) -> None:
+    """ADR-1191: `room.need_many` gives every task exactly what `need_mib` gives it - its work VMs, its starts in a
+    fresh queue but not in a stale one, the need a move booked for it, nothing for a task without any - in statements
+    whose number does not grow with the number of tasks; no task sends no statement."""
+    first, _first_session = moves.task()  # each task: a work VM of 4096 MiB sampled now on `S`
+    second, _second_session = moves.task()
+    third, third_session = moves.task()
+    nothing = new_id()
+    now = moves.now()
+    since = format_time(now)
+    start = {"kind": "work", "memory_mib": 2048, "cpus": 1, "since": since, "reason": "memory", "hold": False}
+    moves.desk.execute(  # `S` holds two starts of the first task and one of the second
+        "INSERT INTO hub.device_vm_queue (device_id, ts, counts, entries) VALUES (%s, %s, %s, %s)"
+        " ON CONFLICT (device_id) DO UPDATE SET ts = EXCLUDED.ts, counts = EXCLUDED.counts, entries = EXCLUDED.entries",
+        moves.short.id,
+        now,
+        Jsonb({"session": 0, "work": 3, "ci": 0}),
+        Jsonb([{**start, "task_id": first}, {**start, "task_id": second}, {**start, "task_id": first}]),
+    )
+    gone = moves.device()
+    moves.desk.offline(gone)
+    moves.queue(gone, second, ts=now - timedelta(hours=6))  # a stale queue: it counts nothing
+    moves.desk.execute(  # an open release mark books the need stored at the request
+        "UPDATE hub.session SET release_target = %s, release_requested_at = %s, release_cut = false,"
+        " release_need_mib = %s WHERE id = %s",
+        moves.room.id,
+        now,
+        9000,
+        third_session,
+    )
+    tasks = [first, second, third, nothing]
+
+    def sent(wanted: list[str]) -> tuple[list[str], dict[str, int]]:
+        found: list[str] = []
+        with moves.desk.hub.pool.connection() as connection:
+            execute = connection.execute
+
+            def counted(query: Any, *args: Any, **kwargs: Any) -> Any:
+                found.append(str(query))
+                return execute(query, *args, **kwargs)
+
+            connection.execute = counted
+            try:
+                return found, room.need_many(connection, wanted, now)
+            finally:
+                del connection.execute
+
+    with moves.desk.hub.pool.connection() as connection:
+        each = {str(task): room.need_mib(connection, task, now) for task in tasks}
+    assert each == {str(first): 4096 + 2 * 2048, str(second): 4096 + 2048, str(third): 9000, str(nothing): 0}
+    one, alone = sent([first])
+    alls, many = sent(tasks)
+    assert (alone, many) == ({str(first): each[str(first)]}, each)
+    assert len(one) == len(alls) == 4, alls  # work VMs, booked needs, the queues that hold a start, those queues
+    assert sent([]) == ([], {})
 
 
 def test_two_hub_processes_never_book_the_same_room(moves: Moves) -> None:
