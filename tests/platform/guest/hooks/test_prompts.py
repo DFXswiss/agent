@@ -289,6 +289,40 @@ def test_a_stale_registration_is_withdrawn_before_it_is_written(
     assert prompts_module.withdraw_stale(context.journal, session_id(), PROMPT_ID) is False
 
 
+def test_a_stale_continuation_typed_into_the_pane_is_refused_and_not_a_turn_without_author(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """#2335 (Review 1 of #2335 at 5706a02, finding 5): outside a delivery, the text of a continuation whose turn
+    passed is not taken as text typed into the pane either - refused with the continuation's own prompt ID, its row
+    withdrawn and the count unchanged."""
+    _start(context, 3)
+    prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3)
+    assert prompts.decide(session_id(), "typed") == (True, None)
+    assert prompts.decide(session_id(), "Go on.") == (False, None)
+    refused = bodies(context, "session.state")[-1]
+    assert refused["prompt_id"] == PROMPT_ID
+    assert refused["reason"] == "unregistered"
+    with context.journal.transaction() as db:
+        count = db.execute("SELECT value FROM guest_meta WHERE key = ?", (f"turns:{session_id()}",)).fetchone()
+        rows = db.execute("SELECT count(*) FROM prompt_registry WHERE prompt_id = ?", (PROMPT_ID,)).fetchone()
+    assert count == ("4",)
+    assert rows == (0,)
+
+
+def test_the_purge_forgets_the_count_and_the_turns_the_rows_hold(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """`forget` (the session's purge, `agent_guest.sessions`; Review 1 of #2335 at 5706a02, finding 5): the session's
+    count (`turns:`) and the turn its row holds (`turn_hold:`) go, the count of another session stays."""
+    _start(context, 3)
+    prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3)
+    with context.journal.transaction() as db:
+        prompts_module.started(db, OTHER_SESSION_ID, 5)
+        prompts_module.forget(db, session_id())
+        rows = db.execute("SELECT key FROM guest_meta WHERE key LIKE 'turn%' ORDER BY key").fetchall()
+    assert [row[0] for row in rows] == [f"turns:{OTHER_SESSION_ID}"]
+
+
 def session_id() -> str:
     return make_session().id
 
@@ -336,6 +370,26 @@ def test_register_route_conflicts(control_client: ControlClient, session: Sessio
     assert control_client.request("POST", target, {"prompt_id": PROMPT_ID, "text": "x"}).status == 200
     reply = control_client.request("POST", target, {"prompt_id": PROMPT_ID, "text": "y"})
     assert (reply.status, reply.json()) == (409, {"error": "id_conflict"})
+
+
+def test_register_route_takes_a_turn_only_at_the_session_s_count(
+    control_client: ControlClient, session: Session, context: ControlContext, schemas: SchemaSet
+) -> None:
+    """#2335 (Review 1 of #2335 at 5706a02, finding 5): the route passes `turn` to the registry - another turn than the
+    count is `409 state_conflict`, the count's turn is registered and held with the row."""
+    with context.journal.transaction() as db:
+        prompts_module.started(db, session.id, 3)
+    target = f"/v1/sessions/{session.id}/prompts"
+    early = {"prompt_id": PROMPT_ID, "text": "Go on.", "turn": 2}
+    assert schemas.errors("guest/session-prompts.request.json", early) == []
+    reply = control_client.request("POST", target, early)
+    assert (reply.status, reply.json()) == (409, {"error": "state_conflict"})
+    reply = control_client.request("POST", target, {**early, "turn": 3})
+    assert (reply.status, reply.json()) == (200, {"state": "registered"})
+    with context.journal.transaction() as db:
+        held = db.execute("SELECT value FROM guest_meta WHERE key = ?", (f"turn_hold:{session.id}:{PROMPT_ID}",))
+        found = held.fetchone()
+    assert found == ("3",)
 
 
 def test_register_route_needs_the_control_token(control_client: ControlClient, session: Session) -> None:

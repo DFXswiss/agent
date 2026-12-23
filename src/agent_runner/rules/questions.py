@@ -35,8 +35,10 @@ alone can do. The hub names the closed list of such reasons in the device state 
 The pre-check and the guest therefore agree about a session whose guest acknowledges the start it accepted: the guest
 passes `AskUserQuestion` on as a `human.question` without a reason exactly when its start held no rule, and exactly
 then the pre-check checks nothing, so a question the guest passed on is never refused (no session believes it asked
-while nobody sees the question). That holds unless an acknowledgement matched no outstanding attempt (the record stays,
-logged) - and for an older guest of `WORK-THROUGH` unless a retried start changed the rule (above). Such a session is
+while nobody sees the question). The guarantee holds for a start the runner recorded an attempt for; after an
+acknowledgement that matches no outstanding attempt, for example for a start an older runner prepared, the previous
+record stays until the next start, so a question the guest passed on can be refused once. For an older guest of
+`WORK-THROUGH` the record can also differ after a retried start that changed the rule (above). Such a session is
 unchecked until its next start - the switch was off or went on later, the hub is older, the guest lacks the change,
 the session started on a runner before this record, or the hub's rule was out of form.
 

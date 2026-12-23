@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from agent_guest import delivery, sessions, tmux, toolsready
+from agent_guest import prompts as guest_prompts
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import prompts as control_prompts
 from agent_guest.driver import ClaudeCodeDriver
@@ -440,6 +441,26 @@ def test_an_accepted_or_unknown_prompt_is_not_delivered_again(
     assert engine.deliver(SESSION_ID, PROMPT_ID, "Done before.")
     assert engine.deliver(SESSION_ID, SECOND_ID, "Never registered.")
     assert tui.keys == []
+
+
+def test_a_registration_a_newer_turn_overtook_is_withdrawn_and_never_typed(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui
+) -> None:
+    """#2335 (`prompts.withdraw_stale` in `Delivery._write`; Review 1 of #2335 at 5706a02, finding 5): a continuation
+    registered at turn 3, whose session counted a newer turn before the delivery took the pane lock, is withdrawn under
+    the lock, journaled `prompt_refused unregistered` with its own prompt ID and never typed; the delivery ends there,
+    without `delivery_failed`."""
+    put(context, "idle")
+    with context.journal.transaction() as db:
+        guest_prompts.started(db, SESSION_ID, 3)
+    PromptRegistry(context.journal, context.state).register(SESSION_ID, PROMPT_ID, "Go on.", None, 3)
+    with context.journal.transaction() as db:
+        guest_prompts.started(db, SESSION_ID, 4)  # a newer turn was counted meanwhile
+    assert engine.deliver(SESSION_ID, PROMPT_ID, "Go on.") is True
+    assert tui.keys == []
+    unregistered = {"state": "prompt_refused", "prompt_id": PROMPT_ID, "reason": "unregistered"}
+    assert without_at(journal(context)) == [unregistered]
+    assert registered(context) is False
 
 
 def test_a_prompt_waits_while_the_session_works(

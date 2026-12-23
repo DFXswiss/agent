@@ -193,6 +193,71 @@ def test_a_continuation_registered_with_its_turn_is_reported_once_the_guest_deci
     assert (hands, posts, outcomes, delivery.memory(ctx).registered) == ([KEY], [held], [], {})
 
 
+def test_a_registered_continuation_never_settled_is_given_up_after_its_tries(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2335 (Review 1 of #2335 at 5706a02, finding 5): a continuation registered with its turn whose outcome never
+    settles is asked for at most `UNREPORTED_TRIES` fetches after the hub stopped listing it, then given up
+    (`settle_given_up`): it leaves the memory, nothing is reported and it is never asked for again."""
+    stop = {**NOTICE, "kind": "early_stop", "turn": 3}
+    key = delivery.notice_of(stop).key
+    asked: list[str] = []
+
+    async def hand(_context: Any, _notice: delivery.Notice) -> str:
+        return delivery.REGISTERED
+
+    async def settled(_context: Any, notice: delivery.Notice) -> str | None:
+        asked.append(notice.id)
+        return None
+
+    monkeypatch.setattr(delivery, "hand", hand)
+    monkeypatch.setattr(delivery, "settled", settled)
+    ctx = context()
+    hub.listed += [{"notices": [stop]}] + [{"notices": []}] * 3
+
+    async def body() -> None:
+        await delivery.run_once(ctx)
+        delivery.memory(ctx).tries[key] = delivery.UNREPORTED_TRIES - 1
+        await delivery.run_once(ctx)  # the last try: asked once more, still not settled
+        await delivery.run_once(ctx)  # beyond the tries: given up
+        await delivery.run_once(ctx)  # gone: never asked again
+
+    asyncio.run(body())
+    assert asked == [KEY]
+    assert delivery.memory(ctx).registered == {}
+    assert key not in delivery.memory(ctx).tries
+    assert [call for call in hub.calls if call[0] == "POST"] == []
+    assert ctx.log.lines == [f"runner.notices settle_given_up id={KEY}"]
+
+
+def test_a_registered_continuation_whose_settling_fails_stays_kept(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2335 (Review 1 of #2335 at 5706a02, finding 5): a failure while an unlisted registered continuation is settled
+    ends only its round - logged `notice_failed`, nothing reported, still kept for the next fetch."""
+    stop = {**NOTICE, "kind": "early_stop", "turn": 3}
+
+    async def hand(_context: Any, _notice: delivery.Notice) -> str:
+        return delivery.REGISTERED
+
+    async def settled(_context: Any, _notice: delivery.Notice) -> str | None:
+        raise RuntimeError("store")
+
+    monkeypatch.setattr(delivery, "hand", hand)
+    monkeypatch.setattr(delivery, "settled", settled)
+    ctx = context()
+    hub.listed += [{"notices": [stop]}, {"notices": []}]
+
+    async def body() -> None:
+        await delivery.run_once(ctx)
+        await delivery.run_once(ctx)
+
+    asyncio.run(body())
+    assert list(delivery.memory(ctx).registered) == [delivery.notice_of(stop).key]
+    assert [call for call in hub.calls if call[0] == "POST"] == []
+    assert ctx.log.lines == [f"runner.notices notice_failed id={KEY} error=RuntimeError"]
+
+
 def test_a_job_of_the_coordinator_is_handed_as_a_mode_s_prompt(hub: Hub, handed: list[Any]) -> None:
     """ADR-1417: a notice of the kind `coordinator` is handed unchanged with the cause of a mode's prompt."""
     job = {**ITEM, "kind": "coordinator", "covers": [KEY]}

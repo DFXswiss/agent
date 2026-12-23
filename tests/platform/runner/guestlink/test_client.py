@@ -754,3 +754,19 @@ def test_a_prompt_registered_first_names_it_and_no_other_does() -> None:
     speaker = "agent.dfx.swiss instruction from: x"
     assert json.loads(seen[0].content) == {"prompt_id": "p1", "text": "fix", "speaker": speaker, "first": True}
     assert json.loads(seen[1].content) == {"prompt_id": "p2", "text": "plain"}
+
+
+def test_a_prompt_registered_with_a_turn_names_it_and_no_other_does() -> None:
+    """#2335 (Review 1 of #2335 at 5706a02, finding 5): the hub's continuation of an early stop goes to the guest with
+    its `turn`; a prompt without one sends no field, so an older guest never sees it."""
+    seen, client = recorder()
+
+    async def body() -> None:
+        async with client:
+            await client.register_prompt(SESSION, "p1", "Go on.", "agent.dfx.swiss instruction from: x", turn=3)
+            await client.register_prompt(SESSION, "p2", "plain", turn=None)
+
+    run(body())
+    speaker = "agent.dfx.swiss instruction from: x"
+    assert json.loads(seen[0].content) == {"prompt_id": "p1", "text": "Go on.", "speaker": speaker, "turn": 3}
+    assert json.loads(seen[1].content) == {"prompt_id": "p2", "text": "plain"}

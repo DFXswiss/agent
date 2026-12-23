@@ -39,6 +39,7 @@ PROMPT = "0193000c-0000-7000-8000-0000000000e2"
 EVENT = "0193000c-0000-7000-8000-0000000000e3"
 TEXT = "You ended your turn with a question. Decide it yourself by the principle and go on."
 LINE = "the platform continues the work."
+AT = "2026-12-23T00:00:00.000Z"
 TURN = 1
 """The turn the hub's case names: the session's first accepted prompt (`records.turn_began`)."""
 NOTICE = delivery.Notice(KEY, "early_stop", MAIN, PROMPT, TEXT, LINE, (KEY,), TURN)
@@ -399,7 +400,7 @@ async def _refused(pool: AsyncConnectionPool[Any], prompt_id: str, reason: str) 
     async with pool.connection() as conn, conn.transaction():
         found = await records.get(conn, MAIN)
         assert found is not None
-        body = {"state": "prompt_refused", "prompt_id": prompt_id, "reason": reason, "at": "2026-12-23T00:00:00.000Z"}
+        body = {"state": "prompt_refused", "prompt_id": prompt_id, "reason": reason, "at": AT}
         await credentials_state.observe(None, conn, found, body)
 
 
@@ -418,6 +419,59 @@ def test_a_registered_continuation_the_guest_refused_is_settled_held(store_dsn: 
         assert await delivery.settled(_context(), NOTICE) is None
         await _refused(pool, PROMPT, reason)
         assert await delivery.settled(_context(), NOTICE) == delivery.HELD
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.usefixtures("newer")
+def test_a_new_hand_over_of_a_refused_continuation_clears_its_refusal(store_dsn: str, rig: Any) -> None:
+    """Review 1 of #2335 at 5706a02, finding 5 (`acting.continuation`): the refusal marks the platform prompt; a new
+    hand-over of the same prompt stores it again without the refusal (`refused_at` NULL), so its outcome is open again
+    until the guest decides it."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool)
+        rig(Locking(env))
+        await _idle(pool)
+        assert await delivery.hand(_context(), NOTICE) == delivery.REGISTERED
+        await _refused(pool, PROMPT, "delivery_failed")
+        assert await delivery.settled(_context(), NOTICE) == delivery.HELD
+        cause = delivery.CAUSES["early_stop"]
+        async with pool.connection() as conn:
+            await acting.continuation(conn, session_id=MAIN, prompt_id=PROMPT, actor_id=None, cause=cause)
+            found = await conn.execute("SELECT refused_at FROM runner.platform_prompt WHERE prompt_id = %s", (PROMPT,))
+            assert await found.fetchone() == (None,)
+        assert await delivery.settled(_context(), NOTICE) is None
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.usefixtures("newer")
+def test_a_refusal_never_marks_an_accepted_prompt_a_child_s_record_or_an_id_that_is_no_uuid(
+    store_dsn: str, rig: Any
+) -> None:
+    """Review 1 of #2335 at 5706a02, finding 5 (`acting.prompt_refused`, `credentials.session_state`): a refusal of a
+    subagent session's record, of an ID that is no UUID, or of a prompt the guest already accepted leaves the platform
+    prompt as it was."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool)
+        rig(Locking(env))
+        await _idle(pool)
+        assert await delivery.hand(_context(), NOTICE) == delivery.REGISTERED
+        async with pool.connection() as conn, conn.transaction():
+            found = await records.get(conn, MAIN)
+            assert found is not None
+            record = {"state": "prompt_refused", "prompt_id": PROMPT, "reason": "unregistered", "at": AT}
+            await credentials_state.observe(None, conn, replace(found, depth=1), record)
+        await _refused(pool, "not-a-uuid", "unregistered")
+        assert await delivery.settled(_context(), NOTICE) is None
+        await _accepted(pool, PROMPT)
+        await _refused(pool, PROMPT, "unregistered")
+        async with pool.connection() as conn:
+            row = await conn.execute("SELECT refused_at FROM runner.platform_prompt WHERE prompt_id = %s", (PROMPT,))
+            assert await row.fetchone() == (None,)
+        assert await delivery.settled(_context(), NOTICE) == delivery.DELIVERED
 
     _run(store_dsn, body)
 
@@ -459,6 +513,22 @@ def test_at_turn_without_a_deliverer_is_false(monkeypatch: pytest.MonkeyPatch) -
         assert await delivery.at_turn(_context(), MAIN, TURN) is False
 
     asyncio.run(body())
+
+
+def test_settled_without_a_deliverer_or_without_a_turn_is_open(
+    store_dsn: str, rig: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2335 at 5706a02, finding 5 (`delivery.settled`): for a notice without a turn, or without a
+    deliverer, nothing is decided - None, never `held` or `delivered`."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        rig(Locking(Env(pool)))
+        await _idle(pool)
+        assert await delivery.settled(_context(), replace(NOTICE, turn=None)) is None
+        monkeypatch.setattr(delivery, "deliverer_for", lambda _context: None)
+        assert await delivery.settled(_context(), NOTICE) is None
+
+    _run(store_dsn, body)
 
 
 def test_at_turn_of_a_session_the_runner_does_not_know_is_false(store_dsn: str, rig: Any) -> None:

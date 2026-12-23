@@ -21,6 +21,7 @@ from typing import Any
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_guest import questions as guest_rule
 from agent_hub.features import WORK_THROUGH, Switches
@@ -539,6 +540,27 @@ def test_an_older_guests_record_promotes_the_retry_also_from_off_to_on(
     assert (stored(store), attempts(store)) == ((list(REASONS), None), [])
     passed_on = {"question": "Which database should the service use?"}
     assert refused(retried, "human.question", passed_on)["code"] == "question_needs_reason"
+
+
+def test_a_start_an_older_runner_prepared_leaves_the_previous_record_until_the_next_start(
+    monkeypatch: pytest.MonkeyPatch, store: str
+) -> None:
+    """Review 1 of #2335 at 5706a02, finding 4, the stated exception: a runner of #2310 prepared the start without an
+    attempt (only `pending`, here without a rule) and the guest's `sandbox_ready` is seen after the runner's upgrade.
+    The acknowledgement matches no outstanding attempt, so the previous start's record stays - the session stays
+    checked - and a question the guest passed on from `AskUserQuestion` is refused until the next start."""
+    ctx = device(monkeypatch, store, ON)
+    start(ctx)
+    with psycopg.connect(store, autocommit=True) as conn:
+        conn.execute(
+            "UPDATE runner.session_question_rule SET pending = %s WHERE session_id = %s",
+            (Jsonb({"reasons": None}), session().id),
+        )
+    accept_named(ctx, None)
+    assert stored(store) == (list(REASONS), {"reasons": None})
+    passed_on = {"question": "Which database should the service use?"}
+    assert refused(ctx, "human.question", passed_on)["code"] == "question_needs_reason"
+    assert ctx.log.lines == unmatched()
 
 
 def test_a_subagents_record_is_never_written(monkeypatch: pytest.MonkeyPatch, store: str) -> None:

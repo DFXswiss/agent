@@ -540,6 +540,10 @@ def test_a_finished_turn_is_no_early_stop(text: str) -> None:
         ("Nur auflisten.", False),
         ("Nur zusammenfassen.", False),
         ("Beschreibe nur den Fehler.", False),  # answer-only before #2310: "beschreiben" is not of class (4)
+        # Review 1 of #2335 at 5706a02, finding 2: "only" opens a clause as "just" and "nur" do
+        ("Explain the failure and only fix the test.", False),
+        ("Explain the other findings; only fix the typo.", False),
+        ("Explain it and only explain the rest.", True),
     ],
 )
 def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:
@@ -553,12 +557,16 @@ def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: st
         "Explain the failure and if needed fix it.",
         "Is the build green? If so merge it.",
         "Erkläre den Fehler und falls nötig behebe ihn.",
+        "Explain the failure and after that fix it.",
+        "Explain the bug and for now revert the commit.",
+        "Erkläre es mir und nach dem Merge behebe es.",
     ],
 )
-def test_a_work_clause_after_a_condition_without_punctuation_is_not_recognised(prompt: str) -> None:
-    """The stated limit (Review 1 of #2335, finding 2; `agent_hub.earlystop.rule`, ADR-2194 "Early stop" decision 7):
-    a work clause that follows a condition without punctuation is not recognised, so the instruction reads as
-    answer-only - pinned here, so a change of it is a decision."""
+def test_a_work_clause_the_rule_states_as_a_limit_is_not_recognised(prompt: str) -> None:
+    """The stated limits (`agent_hub.earlystop.rule`, ADR-2194 "Early stop" decision 7): a work clause that follows a
+    condition without punctuation (Review 1 of #2335, finding 2), and one that opens with a preposition or a time word
+    (Review 1 of #2335 at 5706a02, finding 3), is not recognised, so the instruction reads as answer-only - pinned
+    here, so a change of either is a decision."""
     assert COMPILED is not None
     assert early_stop.asks_only(COMPILED, prompt) is True
 

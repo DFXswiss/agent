@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.modes import drivers
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.speaker import (
@@ -261,6 +262,31 @@ def test_register_marks_a_platform_line_whose_text_holds_a_look_alike() -> None:
         (forged, None),
     ]
     assert person.endswith(IMITATION)
+
+
+def test_register_with_a_turn_never_retries_as_for_an_older_guest() -> None:
+    """#2335 (Review 1 of #2335 at 5706a02, finding 5): a guest that is sent a `turn` knows the sender line, so its
+    `request_invalid` is passed on as it came - no second registration without the line and without the turn."""
+    refusal = GuestRefused("prompts", 400, "request_invalid")
+    calls: list[dict[str, Any]] = []
+
+    class Refusing:
+        async def register_prompt(
+            self, sid: str, prompt_id: str, text: str, line: str | None = None, **bound: Any
+        ) -> None:
+            calls.append({"line": line, **bound})
+            raise refusal
+
+    async def body() -> None:
+        await speaker.register(
+            None, Refusing(), vm_id="vm", session_id="s", prompt_id="p", text="Go on.", line="x", turn=4
+        )
+
+    with pytest.raises(GuestRefused) as raised:
+        asyncio.run(body())
+    assert raised.value is refusal
+    assert speaker.refused_by_older_guest(refusal) is True  # without a turn, the same refusal would be retried
+    assert calls == [{"line": "x", "turn": 4}]
 
 
 def test_a_name_cannot_imitate_the_member_part() -> None:

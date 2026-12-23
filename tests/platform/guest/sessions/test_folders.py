@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import contexts, files, fscrypt, journalseal, sessions
+from agent_guest import contexts, files, fscrypt, journalseal, prompts, sessions
 from agent_guest.control import ControlContext
 from agent_guest.journal import JournalError
 from agent_guest.state import StateError
@@ -29,6 +29,7 @@ from tests.platform.guest.sessions.conftest import SESSION, request
 from tests.platform.guest.sessions.test_contexts import LIMITS, OLD, build_session, exported_archive
 
 RESUME = "01a1ee56-5e00-7003-8f1b-340691d99fd1"
+PROMPT = "01a1ee56-5e00-7003-8f1b-340691d99fd2"
 
 
 class FakeKernel:
@@ -415,6 +416,21 @@ def test_a_session_without_a_folder_key_is_purged_as_before(
     context.journal.ack(context.journal.head)
     assert manager.purge(SESSION) is None
     assert kernel.policies == {}
+
+
+def test_the_purge_takes_the_count_and_the_turns_of_the_session(
+    manager: sessions.SessionManager, kernel: FakeKernel, context: ControlContext
+) -> None:
+    """#2335 (Review 1 of #2335 at 5706a02, finding 5): `SessionManager.purge` calls `prompts.forget` - the count a
+    start with `accepted_turns` wrote (`turns:`) and the turn a continuation's row held (`turn_hold:`) are gone."""
+    manager.create(request(accepted_turns=3))
+    prompts.PromptRegistry(context.journal, context.state).register(SESSION, PROMPT, "Go on.", None, 3)
+    manager.stop(SESSION)
+    context.journal.ack(context.journal.head)
+    assert manager.purge(SESSION) is None
+    with context.journal.transaction() as db:
+        left = db.execute("SELECT key FROM guest_meta WHERE key LIKE 'turn%'").fetchall()
+    assert left == []
 
 
 def test_the_staging_of_a_restored_context_is_encrypted_with_the_key_of_the_header(

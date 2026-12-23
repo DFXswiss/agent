@@ -178,10 +178,11 @@ the rule's version and the kind, the hub decides from its own state and continue
      Class (4) names exactly these verbs, "analyze" and "prüfen" counting as review: every other verb after only/just/nur ("just check the build", "nur auflisten") is work.
      Outside a request form, "or" and "oder" join a clause as "and" and "und" do ("explain the failure or fix it" is work), and an auxiliary ("do", "have", "hat") asks for no work only before a subject or a negation ("then do it" is work).
      A work clause that follows a condition without punctuation - "and if needed fix it", "If so merge it", "und falls nötig behebe ihn" - is not recognised; this leans to answer-only.
+     A work clause that opens with a preposition or a time word - "and after that fix it", "and for now revert the commit", "und nach dem Merge behebe es" - is not recognised; this leans to answer-only, as before version 3.
      Inside a request form, a part joined with "and", "plus", "also", "or" or "but" counts as work unless it opens with a word that asks for none.
      So an answer request that joins two nouns, adjectives or verbs with one of the conjunctions (und, sowie, oder, aber; and, plus, also, or, but) is read as work - the cheap direction: "the difference between merge and rebase", "whether it fails or passes".
      A request for work worded as another kind of question (for example in the third person or the passive: "Is someone going to fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued.
-     This is one of the places where the rule leans to answer-only, because every question would otherwise count as work; another is a work clause after a condition (above).
+     This is one of the places where the rule leans to answer-only, because every question would otherwise count as work; another is a work clause after a condition or a preposition or time word (above).
      The third is an imperative of class (2): only "explain", "erklär", "erkläre", "erklärt", "erklären" and "tell me/us" or "sag mir/uns" before a question word (why, which, what, how, whether, if; warum, weshalb, welche…, was, wie, ob) open one.
      A noun or adjective of these stems ("Erklärung", "erklärende Kommentare"), a compound ("Explain-Plan") and the database command "explain analyze" are work, as are "answer", "clarify" and "tell me when", while such an imperative that names a document to write ("explain the flag in the README") is still read as an answer.
    - Outside a question, a clause asks for work unless its opening word is known to ask for none (a question word, an auxiliary, a pronoun, an article, a negation, an imperative of class (2) or (4), or a verb of review, plan or stop), and another sentence that asks for work makes the whole instruction one of work.
@@ -237,6 +238,8 @@ Pull request #2335 fixes the findings of the first and the second review of #231
    A guest named the rule back and the runner took it, so a null or a list it never sent, or a repeated acknowledgement, could change the record.
    Every start is now an attempt of the runner's own with the rule it handed (`runner.session_question_attempt`, runner migration `20261223203015_session_question_attempt`); the guest acknowledges only which attempt it accepted, and an acknowledgement no outstanding attempt matches changes nothing and is logged (`runner.rules question_ack_unmatched`).
    The guarantee that a question the guest passed on is never refused holds for guests of `WORK-THROUGH-ACCEPTED` and `WORK-THROUGH-HANDOVER`; its exception is a guest with `WORK-THROUGH` alone after a changed retry, in both directions ("Question gate" decision 6).
+   The guarantee holds for a start the runner recorded an attempt for; after an acknowledgement that matches no outstanding attempt, for example for a start an older runner prepared, the previous record stays until the next start, so a question the guest passed on can be refused once.
+   The runner keeps that record on purpose: an acknowledgement it cannot match never loosens the check.
 7. **Plans and imperatives.**
    A plan request counts only where the plan ends after the word "plan", also with an inflected verb and without a question mark, and outside a request form an imperative that is not of class (2) or (4) opens work ("Early stop" decision 7, which states the limits in the same words as `agent_hub.earlystop.rule` and `contracts/changes/EARLY-STOP.md`).
    The differences from the rule before #2310 are named in `contracts/changes/EARLY-STOP-RULE-3.md`.
@@ -250,6 +253,9 @@ Pull request #2335 fixes the findings of the first and the second review of #231
 11. **Review 1 of #2335.**
     "or" and "oder" join a clause as "and" and "und" do, an auxiliary asks for no work only before a subject or a negation, and class (4) names exactly its documented verbs ("Early stop" decision 7, which also states the limit of a work clause after a condition).
     A continuation the guest refused is settled `held`, and a session an older runner started has its continuations held until its next start (point 5).
+12. **Review 1 of #2335 at 5706a02.**
+    "only" opens a clause as "just" and "nur" do, so the verb after it decides, and a work clause that opens with a preposition or a time word is a stated limit ("Early stop" decision 7).
+    The exception of the question guarantee after an acknowledgement that matches no outstanding attempt is stated (point 6).
 
 ## Alternatives
 

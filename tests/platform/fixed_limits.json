@@ -4398,7 +4398,11 @@
    "/properties/omitted/maxItems": "answer",
    "/properties/skipped/maxItems": "answer"
   },
+  "contracts/guest/session-prompts.request.json": {
+   "/properties/turn/maximum": "integer"
+  },
   "contracts/guest/sessions-create.request.json": {
+   "/properties/accepted_turns/maximum": "integer",
    "/properties/limits/properties/cpu_quota/maximum": "integer",
    "/properties/limits/properties/memory_max/maximum": "integer",
    "/properties/limits/properties/runtime_max_sec/maximum": "integer",
