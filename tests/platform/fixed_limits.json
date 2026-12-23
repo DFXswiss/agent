@@ -2766,6 +2766,15 @@
   },
   "src/agent_hub/subscriptions/shared.py": {
    "ADMIN_PRIVATE_LIMIT": "rate"
+  },
+  "src/agent_hub/deliveryledger/askstore.py": {
+   "MAX_ASKS": "retry"
+  },
+  "src/agent_hub/deliveryledger/listing.py": {
+   "MAX_ATTEMPT_ID": "integer"
+  },
+  "src/agent_hub/deliveryledger/redelivery.py": {
+   "MAX_HOLD_SECONDS": "time"
   }
  },
  "slices": {
@@ -3287,6 +3296,8 @@
    "/oneOf/1/properties/requests/maxItems": "answer",
    "/oneOf/1/properties/review2_fallbacks/maxProperties": "answer",
    "/oneOf/1/properties/review2_models/maxProperties": "answer",
+   "/oneOf/1/properties/review2_task_models/additionalProperties/maxProperties": "answer",
+   "/oneOf/1/properties/review2_task_models/maxProperties": "answer",
    "/oneOf/1/properties/rotation_pending/maxItems": "answer",
    "/oneOf/1/properties/run_vm_lifetime/anyOf/0/properties/finalize_seconds/maximum": "time",
    "/oneOf/1/properties/run_vm_lifetime/anyOf/0/properties/limit_seconds/maximum": "time",
@@ -4841,6 +4852,7 @@
   "contracts/api/platform-github-mirror.response.json": {
    "/$defs/differences/items/properties/count/maximum": "integer",
    "/$defs/differences/maxItems": "answer",
+   "/properties/budgets/maxItems": "answer",
    "/properties/gaps/items/properties/http_status/maximum": "integer",
    "/properties/gaps/maxItems": "page",
    "/properties/hooks/items/properties/reasons/maxItems": "answer",

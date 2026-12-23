@@ -1176,7 +1176,10 @@ class Pipeline:
     def _refusal(self, op: Operation, decision: register.Decision) -> dict[str, Any]:
         """The error object of a refusal the hub decided, which it answers with its code only: every refusal names its
         reason - from the facts of the pre-check where they tell it (the missing fact of the label `ci`, ADR-983; the
-        existing review comment, ADR-1145; the subagent limits), else the reason of the code (`failures.hub_reason`)."""
+        existing review comment, ADR-1145; the subagent limits), else the reason of the code (`failures.hub_reason`).
+        A review comment the hub refuses with `params_invalid` gets that reason too, in both states of the switch
+        `records_decide`: the code and the facts do not tell the hub's end of the comment (`reviews.ended`) from its
+        refusal of a merge signal of the wrong shape (`reviews.shaped`)."""
         code = str(decision.error_code)
         data = (op.checked or {}).get("data") or {}
         repo, number = op.params.get("repo"), op.params.get("number")
