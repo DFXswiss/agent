@@ -101,6 +101,8 @@ describe('the views of a topic', () => {
       ['summary', '', 'worknav.view.summary'],
       // WM-22: the timeline
       ['timeline', 'timeline', 'worknav.view.timeline'],
+      // WM-19b: the settings, the last view
+      ['settings', 'settings', 'worknav.view.settings'],
     ]);
     const views = topicViews({
       'b.ts': { topicViews: [view('board', 20, 'board'), view('reports', 20, 'reports', { feature: 'other' })] },
