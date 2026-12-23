@@ -49,7 +49,34 @@ def test_pr_name_names_every_opened_link_and_counts_the_rest(tool: Tool, hub: Hu
     assert (done["unavailable"], done["locked"], done["unverified"]) == (1, 0, 0)
 
 
-@pytest.mark.parametrize("answer", [{"named": -1, "unchanged": 0, "kept": 0, "no_link": 0}, {"named": 1}])
+def test_pr_name_counts_a_locked_and_an_unverified_link_and_sends_neither(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """A link of an epoch whose key the user does not hold is `locked`; one whose sealed body names another pull request
+    than its tag is left out and counted `unverified`; neither is sent."""
+    wg = default_wg(hub, account)
+    task = new_task(tool, wg)
+    opened = device_link(hub, account, task, "Octo/Repo", 5)
+    locked = device_link(hub, account, task, "Octo/Repo", 6)
+    locked["epoch"] += 7  # an epoch the user holds no key of
+    dropped = device_link(hub, account, task, "Octo/Repo", 7)
+    dropped["sealed"] = opened["sealed"]  # the body of another link: it does not verify against this tag
+    bodies = install(hub)
+    code, done = tool.run("pr", "name", "--wg", wg)
+    assert code == 0, done
+    assert bodies == [{"items": [{"epoch": opened["epoch"], "tag": opened["tag"], "repo": "Octo/Repo", "number": 5}]}]
+    assert (done["open_links"], done["sent"], done["named"]) == (3, 1, 1)
+    assert (done["locked"], done["unavailable"], done["unverified"]) == (1, 0, 1)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"named": -1, "unchanged": 0, "kept": 0, "no_link": 0},
+        {"named": 1},
+        {"named": True, "unchanged": 0, "kept": 0, "no_link": 0},
+    ],
+)
 def test_pr_name_refuses_an_answer_of_another_form(tool: Tool, hub: HubFake, account: User, answer: Any) -> None:
     wg = default_wg(hub, account)
     device_link(hub, account, new_task(tool, wg), "Octo/Repo", 5)

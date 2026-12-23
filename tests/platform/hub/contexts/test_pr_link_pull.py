@@ -25,6 +25,7 @@ from agent_hub.errors import HubError
 from agent_hub.operations import limits
 from agent_hub.pulls import handoff, linked, tasks
 from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer, GraphQLIssue, RateGuard
+from agent_hub.sessions.effects import Effects
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import WK, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, REPO, TAG, done, involve
@@ -261,6 +262,85 @@ def test_a_delivery_carries_the_end(ops: Ops, core_org: CoreOrg) -> None:
         assert linked.from_delivery(connection, orgs, REPO, older, at(ops)) == 0
     assert job(ops, None, None) == 1
     assert open_list(ops)[0] == [614]
+
+
+@pytest.mark.parametrize("merged", [False, None, "absent"])
+def test_a_closed_delivery_with_a_merge_time_is_merged(ops: Ops, core_org: CoreOrg, merged: object) -> None:
+    """`from_delivery`: a closed pull request whose `merged` is not true but that carries a time-zone aware `merged_at`
+    is stored `merged`, and its link leaves the open list."""
+    close(ops, scene(ops, core_org))
+    stamp = at(ops).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    pull: dict[str, Any] = {"number": 544, "state": "closed", "merged_at": stamp, "updated_at": stamp}
+    if merged != "absent":
+        pull["merged"] = merged
+    with transaction(ops.hub.pool) as connection:
+        assert linked.from_delivery(connection, [ops.scene.org], REPO, {"pull_request": pull}, at(ops)) == 1
+    assert named(ops)[0] == (544, "device", "merged", None)
+    assert job(ops, None, None) == 1
+    assert open_list(ops)[0] == [614]
+
+
+def test_a_time_without_a_utc_value_is_unreadable(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 1 of 2b564c22: a time at the edge of the range (`OverflowError` in UTC) is unreadable, as in
+    `handoff._time`: a delivery carrying it writes nothing."""
+    close(ops, scene(ops, core_org))
+    edge = "0001-01-01T00:00:00+05:00"
+    assert linked._time(edge) is None
+    payload = {"pull_request": {"number": 544, "state": "closed", "merged": True, "updated_at": edge}}
+    with transaction(ops.hub.pool) as connection:
+        assert linked.from_delivery(connection, [ops.scene.org], REPO, payload, at(ops)) == 0
+    assert named(ops)[0] == (544, "device", None, None)
+
+
+def test_the_frames_skip_only_a_workgroup_gone_after_the_settling(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 1 of 2b564c22: a settled link of a workgroup removed before its frames are queued sends no frame; the
+    other links' frames still go."""
+    scene(ops, core_org)
+    effects = Effects()
+    settled = [(UUID(new_id()), 1, TAG, "merged"), (UUID(ops.scene.wg), 1, TAG, "merged")]
+    with ops.hub.pool.connection() as connection:
+        linked.frames(connection, settled, effects, at(ops))
+    assert [frame[1] for frame in effects.frames] == ["pr_watch"]
+
+
+@pytest.mark.parametrize("refusal", [GitHubAppError("forbidden", 403), GitHubAppError("not_found", 404)])
+def test_a_refused_repository_records_its_code_and_keeps_the_links_open(
+    ops: Ops, core_org: CoreOrg, refusal: GitHubAppError
+) -> None:
+    """`read_repo`: GitHub refusing the repository records that code on every pull request of the query, in two
+    passes, and never ends a link."""
+    close(ops, scene(ops, core_org))
+    github, scope = GitHub(), scope_of(ops.scene.org, NAME)
+    github.refusal = refusal
+    for _ in range(2):
+        assert job(ops, github, scope) == 0
+        assert named(ops) == [(544, "device", None, refusal.code), (614, "device", None, refusal.code)]
+        assert open_list(ops)[0] == [544, 614]
+        ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
+    assert len(github.asked) == 2
+
+
+def test_a_devices_name_stays_the_first(ops: Ops, core_org: CoreOrg) -> None:
+    """`name` with source `device`: the same pull request again is `unchanged`, another one `kept`, and the first name
+    stays."""
+    scene(ops, core_org)
+    wg, now = UUID(ops.scene.wg), at(ops)
+
+    def again(number: int) -> str:
+        with transaction(ops.hub.pool) as connection:
+            return linked.name(
+                connection,
+                link=(wg, 1, TAG),
+                org_id=ops.scene.org,
+                pull=(REPO, number),
+                source="device",
+                by=None,
+                now=now,
+            )
+
+    assert again(544) == "unchanged"
+    assert again(545) == "kept"
+    assert named(ops)[0] == (544, "device", None, None)
 
 
 def test_a_core_repository_takes_the_readers_state(ops: Ops, core_org: CoreOrg) -> None:

@@ -16,8 +16,9 @@ epoch, in the clear - its organization, repository (`owner/name` in lower case) 
   `GET /v1/device/core-repos` (`agent_hub.pulls.tasks.device_list`), which names the core repositories and every
   repository the core organization's installation reaches, as this job last kept GitHub's answer in
   `hub.installation_reach` (`keep_installed`: the route answers from the database, E-93; while that answer is stale or
-  missing it names the core repositories alone). A device decides nothing: the hub's list says which pull
-  requests it names (E-76). A tag named already keeps its first name (a replay or another row names the same).
+  missing it names the core repositories alone). The hub's list tells a device which pull requests to name (E-76);
+  the hub accepts a `pull` of any session of the core organization (`tasks.check_pull`). A tag named already keeps
+  its first name (a replay or another row names the same).
 - `named_by_member` with source `member` (`POST /v1/workgroups/{wg}/pr-links/pulls`, `wg:write`, the command
   `agent-platform pr name`): a member who opened the workgroup's open links with the workgroup key names their pull
   requests - for the links stored before, and for a wiped task whose device can name nothing any more. Only a tag of a
@@ -99,7 +100,7 @@ import asyncio
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, LiteralString, cast
 from uuid import UUID
 
@@ -299,9 +300,10 @@ def _time(value: object) -> datetime | None:
         return None
     try:
         found = datetime.fromisoformat(value)
-    except ValueError:
+        # a time at the edge of the range (0001-01-01T00:00:00+05:00) has no UTC value: OverflowError, unreadable
+        return found.astimezone(UTC) if found.tzinfo is not None else None
+    except (ValueError, OverflowError):
         return None
-    return found if found.tzinfo is not None else None
 
 
 _STORE = (
@@ -571,6 +573,8 @@ def frames(
     wgs = sorted({row[0] for row in settled})
     orgs = dict(connection.execute("SELECT id, org_id FROM hub.wg WHERE id = ANY(%s)", (wgs,)).fetchall())
     for wg_id, epoch, tag, _state in settled:
+        if wg_id not in orgs:  # the workgroup went after the settling committed: no frame of it, the others go
+            continue
         watch.link_frame(connection, effects, orgs[wg_id], (str(wg_id), epoch, tag), now=now, shown=None)
 
 
