@@ -386,7 +386,8 @@ def record_reviews(
         )
     owner.execute(
         "UPDATE hub.core_pull_facts f SET source_read_at = GREATEST(f.source_read_at, p.changed_at)"
-        " FROM hub.core_pull p WHERE p.repo_id = f.repo_id AND p.number = f.number AND f.repo_id = %s AND f.number = %s",
+        " FROM hub.core_pull p WHERE p.repo_id = f.repo_id AND p.number = f.number"
+        " AND f.repo_id = %s AND f.number = %s",
         (repo, number),
     )
 
@@ -415,7 +416,7 @@ def test_the_switch_off_reads_the_statements_from_before_the_switch() -> None:
     columns, rest = facts._FACTS.split(" FROM ", 1)
     assert "review" not in columns
     scope = ", (r.unlisted_at IS NULL AND r.coordinated)"
-    assert facts._FACTS_RECORDED == columns + ", " + review_columns.COLUMNS + scope + " FROM " + rest
+    assert columns + ", " + review_columns.COLUMNS + scope + " FROM " + rest == facts._FACTS_RECORDED
     off, on = hubfacts._KEPT_MANY, hubfacts._KEPT_MANY_RECORDED
     assert "review" not in off.split(" FROM ", 1)[0]
     assert on.replace(" " + review_columns.NAMED + ",", "").replace(

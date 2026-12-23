@@ -183,7 +183,7 @@ def test_the_statement_of_the_switch_off_is_the_one_from_before_and_the_switched
     columns, rest = decide._ROW.split(" FROM ", 1)
     assert len(columns.split(",")) == decide.REVIEWS
     assert "review" not in columns
-    assert decide._ROW_RECORDED == columns + ", " + review_columns.COLUMNS + " FROM " + rest
+    assert columns + ", " + review_columns.COLUMNS + " FROM " + rest == decide._ROW_RECORDED
 
 
 @pytest.mark.parametrize("review2", ["missing", "waived"])

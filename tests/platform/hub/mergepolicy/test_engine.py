@@ -298,7 +298,7 @@ def test_the_switched_statement_appends_the_review_columns_to_the_one_from_befor
     """Review 2 of #2296, defect 4: the executor's statement of the switch off is the one from before the switch."""
     columns, rest = engine._ROW.split(" FROM ", 1)
     assert "review" not in columns
-    assert engine._ROW_RECORDED == columns + ", " + review_columns.COLUMNS + " FROM " + rest
+    assert columns + ", " + review_columns.COLUMNS + " FROM " + rest == engine._ROW_RECORDED
 
 
 def test_install_takes_the_switch_records_decide() -> None:
