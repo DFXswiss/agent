@@ -8,13 +8,13 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "each hook's deliveries and newest delivery, kept by the feed's write (V66, 20261222203238_github_hook_delivered)"
+      "each hook's deliveries and newest delivery, kept by the feed's write (V67, 20261222203238_github_hook_delivered)"
     ],
     "primary_key": [
-      "one row per hook (V66)"
+      "one row per hook (V67)"
     ],
     "writer": [
-      "each hook's kept figures only grow (E-66, ADR-798 A1.2, V66)"
+      "each hook's kept figures only grow (E-66, ADR-798 A1.2, V67)"
     ]
   }
 }

@@ -15,6 +15,7 @@
     ["disk_mib", "integer"],
     ["reason", "text"],
     ["yield_pool", "boolean"],
+    ["operation_id", "uuid"],
     ["granted_at", "timestamp with time zone"],
     ["room_elsewhere", "boolean"]
   ],
@@ -24,6 +25,7 @@
       "the central queue of pending work VM starts, unassigned until admission (WORK-START, migration",
       "20261217193407_work_start_queue); its primary key is the single column `seq`",
       "the disk of the size and why the ticket has no grant (WORK-DISK, migration 20261218034512_work_start_reason)",
+      "the test operation of a ticket of kind `run` (ADR-1776, migration 20261219103000_run_placement)",
       "when it was granted, so the hub counts its disk until the device measures it (#1855, migration",
       "20261219213156_work_start_granted_at)",
       "whether another eligible device had room while the ticket had no grant (ML-18, migration",

@@ -5,7 +5,7 @@
 -- `received_at` of them, the two figures the operator's list of hooks shows (`GET /v1/platform/github-hooks`,
 -- `agent_hub.webhooks.store.LISTED_HOOKS`). That list counted every feed row of each hook at every request, so it grew
 -- with the feed, which is never deleted (E-66): 126 to 152 ms at 975,000 feed rows on develop 17d7b1eb, the violation
--- V66 of `docs/platform/hub-call-inventory.md`. Now the feed's one write (`store.record`) moves the row of its hook in
+-- V67 of `docs/platform/hub-call-inventory.md`. Now the feed's one write (`store.record`) moves the row of its hook in
 -- the same statement (`store.RECORD`, an insert with a data-modifying `WITH`), and the list reads it by the hook's key.
 -- An update only adds to `deliveries` and only raises `last_received_at`; no row is deleted (E-66).
 --
@@ -13,7 +13,7 @@
 -- the step, not by the feed), inside the transaction of `agent-hub migrate`, which runs while the hub is stopped
 -- (runbooks/platform-release.md steps 4 and 5), so no feed row is written meanwhile and the table starts equal to the
 -- feed's counts. Measured on a work VM with 1 core and PostgreSQL 16 at 975,000 feed rows over 450 hooks
--- (`tests/platform/hub/monitoring/test_github_hooks_list_timing.py`): see `docs/platform/hub-call-inventory.md`, V66.
+-- (`tests/platform/hub/monitoring/test_github_hooks_list_timing.py`): see `docs/platform/hub-call-inventory.md`, V67.
 
 CREATE TABLE hub.github_hook_delivered (
   hook_id          uuid        PRIMARY KEY,

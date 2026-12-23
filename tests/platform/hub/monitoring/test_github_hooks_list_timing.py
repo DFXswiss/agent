@@ -1,5 +1,5 @@
 """U-HUB-webhooks (timing, rule E-87, ADR-1191 sections 2 and 6): the operator's list of GitHub hooks reads each hook's
-figures by key and stays within 100 ms however long the feed is (the repair of V66 of
+figures by key and stays within 100 ms however long the feed is (the repair of V67 of
 `docs/platform/hub-call-inventory.md`).
 
 At `HOOKS` hooks and `FEED_ROWS` rows of the feed `hub.github_delivery` spread over them - about two weeks of production
