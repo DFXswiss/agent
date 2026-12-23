@@ -646,7 +646,8 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
         session_latest = latest_samples(connection, "session", (session[0] for session in view.sessions))
         workvm_latest = latest_samples(connection, "workvm", (workvm[0] for workvm in view.workvms))
         usage = usage_rows(connection, (session[0] for session in view.sessions))
-    # every sample judged once against the hub clock (`Staleness`: a comparison of texts; V57, #2273)
+    # the staleness of each sample by a comparison of texts against the hub clock (`Staleness`; V57, #2273): once per
+    # listed entity, a work VM once more for the alarm count below
     is_old = Staleness(now)
     workvms_alarmed = view.workvms_alarmed
     if workvms_alarmed is None:

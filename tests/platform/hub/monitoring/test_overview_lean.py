@@ -1,8 +1,8 @@
 """U-HUB-monitoring (V57, #2273, release suites run 51277376431): `GET /v1/monitoring/overview` passes the ID lists of
 its sample and usage reads as array literals (`agent_hub.db.arrays.entity_array`, `uuid_array`) instead of lists
-psycopg dumps element by element, and judges every sample once against the hub clock (`read.Staleness`) - with the
-same answers. Red on develop d1ad0a53: the lists went as Python lists, and neither `Staleness` nor `entity_array`
-existed."""
+psycopg dumps element by element, and judges the staleness of each listed entity against the hub clock by a comparison
+of texts (`read.Staleness`, once per entity and once more per work VM for the alarm count) - with the same answers. Red
+on develop d1ad0a53: the lists went as Python lists, and neither `Staleness` nor `entity_array` existed."""
 
 from __future__ import annotations
 
@@ -19,10 +19,19 @@ from agent_hub.monitoring import read
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_workvm import WVM, overview
 
+READS = {
+    "samples": "FROM hub.metric_sample m WHERE m.entity_kind = %s AND m.entity_id = e.id",
+    "usage": "FROM hub.usage_counter WHERE session_id = ANY(%s::uuid[])",
+    "work VMs": "FROM hub.metric_latest WHERE entity_kind = 'workvm' AND ts > %s AND session_id = ANY(%s::uuid[])",
+}
+"""The reads of the overview whose ID lists go as array literals: a part of each statement's whole text."""
 
-def test_the_overview_passes_its_id_lists_as_array_literals_and_judges_each_sample_once(
+
+def test_the_overview_passes_its_id_lists_as_array_literals_and_judges_staleness_by_text(
     watch: Watch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Each read of `READS` runs, and none of them gets a Python list or tuple as a parameter (red when one of them
+    passes its IDs as a list again, as develop d1ad0a53 did); every `stale` of the answer comes from `Staleness`."""
     default = watch.mine.default_wg
     _task, session = watch.session(watch.own, default)
     vm = watch.vm(watch.own, default)
@@ -30,13 +39,17 @@ def test_the_overview_passes_its_id_lists_as_array_literals_and_judges_each_samp
     watch.sample("vm", vm, watch.own, age=5)
     watch.sample("session", session, watch.own, age=90)
     watch.sample("workvm", WVM, watch.own, age=5, session=session, state="running")
+    ran: dict[str, int] = dict.fromkeys(READS, 0)
     lists: list[str] = []
     real_execute = psycopg.Connection.execute
 
     def execute(self: Any, query: Any, params: Any = None, **kwargs: Any) -> Any:
-        # every parameter of a statement of the overview: no Python list or tuple (an array goes as its literal)
-        values = params.values() if isinstance(params, dict) else (params or ())
-        lists.extend(str(query)[:60] for value in values if isinstance(value, list | tuple))
+        text = query if isinstance(query, str) else str(getattr(query, "as_string", lambda _c: query)(self))
+        for name, part in READS.items():
+            if part in text:
+                ran[name] += 1
+                values = params.values() if isinstance(params, dict) else (params or ())
+                lists.extend(name for value in values if isinstance(value, list | tuple))
         return real_execute(self, query, params, **kwargs)
 
     judged: list[int] = []
@@ -52,8 +65,11 @@ def test_the_overview_passes_its_id_lists_as_array_literals_and_judges_each_samp
         with watch.hub.pool.connection() as connection:
             online = watch.hub.config.device_online_seconds
             found = read.overview(connection, UUID(watch.mine.id), UUID(watch.member.id), watch.now(), online)
-    assert [text for text in lists if "metric_sample" in text or "usage_counter" in text] == []
-    assert judged  # every staleness of the answer through `Staleness`
+    assert ran == {"samples": 4, "usage": 1, "work VMs": 1}, ran  # four kinds of samples
+    assert lists == []
+    # one judgement per listed entity and one more per work VM for the alarm count of an uncut list
+    entities = len(found["devices"]) + len(found["vms"]) + len(found["sessions"]) + 2 * len(found["workvms"])
+    assert len(judged) == entities
     device = next(item for item in found["devices"] if item["device_id"] == watch.own.id)
     assert (device["latest"] is not None, device["stale"]) == (True, False)
     assert next(item for item in found["vms"] if item["vm_id"] == vm)["stale"] is False
