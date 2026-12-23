@@ -392,16 +392,50 @@ def test_an_unfinished_run_only_raises_the_entry_of_a_whole_file(
     assert shard.load_seconds(table) == {"zzprobe/test_whole.py": 4.0, "test_slower.py": 7.5, "test_new.py": 1.0}
 
 
+@pytest.mark.parametrize("report", ["directory", "missing", "undecodable", "list", "nofiles", "badfiles"])
+def test_a_report_that_cannot_be_read_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], report: str
+) -> None:
+    """Every report is read and decoded once (`_read_report`): a table directory given as a report (Review 2 of #2201:
+    `pytest_shard.py <table> tests/platform/shard_seconds` ended in an uncaught IsADirectoryError), a missing,
+    undecodable or malformed file is refused with the message `main` prints, and the table stays as it was."""
+    table = tmp_path / "seconds"
+    shard.write_seconds(table, {"test_a.py": 1.0})
+    path = tmp_path / "report.json"
+    if report == "directory":
+        path = tmp_path / "shard_seconds"
+        shard.write_seconds(path, {"test_a.py": 9.0})
+    elif report != "missing":
+        content = {"undecodable": "{", "list": "[]", "nofiles": '{"shard": "1/1"}', "badfiles": '{"files": [1]}'}
+        path.write_text(content[report], encoding="utf-8")
+    assert shard.main([str(table), str(path)]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith(f"{path}: ")
+    assert "Traceback" not in err
+    assert shard.load_seconds(table) == {"test_a.py": 1.0}
+
+
 def finished(exitstatus: int = 0, shouldfail: object = False, shouldstop: object = False) -> dict[str, Any]:
     """The arguments pytest gives `pytest_sessionfinish`."""
     return {"session": SimpleNamespace(shouldfail=shouldfail, shouldstop=shouldstop), "exitstatus": exitstatus}
 
 
+def logged(nodeid: str, duration: float, when: str = "teardown") -> SimpleNamespace:
+    """A report of `pytest_runtest_logreport`: by default the last phase of a test, its teardown."""
+    return SimpleNamespace(nodeid=nodeid, duration=duration, when=when)
+
+
+def collected(report: Any, *nodeids: str) -> None:
+    """The tests of a run without xdist workers, as `pytest_collection_finish` gives them."""
+    report.pytest_collection_finish(session=SimpleNamespace(items=list(nodeids)))
+
+
 def test_the_report_names_the_pieces_of_its_split_files(tmp_path: Path) -> None:
     path = tmp_path / "times.json"
     report = shard.Report(str(path), "2/4", {"tests/test_a.py": [2, 3], "tests/test_c.py": [1, 4]}, "p1")
-    report.pytest_runtest_logreport(SimpleNamespace(nodeid="tests/test_a.py::x", duration=1.0))
-    report.pytest_runtest_logreport(SimpleNamespace(nodeid="tests/test_b.py::y", duration=2.0))
+    collected(report, "tests/test_a.py::x", "tests/test_b.py::y")
+    report.pytest_runtest_logreport(logged("tests/test_a.py::x", 1.0))
+    report.pytest_runtest_logreport(logged("tests/test_b.py::y", 2.0))
     # while it runs: no `complete`, so a shard cut off by its time limit leaves its report without it
     assert json.loads(path.read_text(encoding="utf-8")) == {
         "shard": "2/4",
@@ -436,9 +470,65 @@ def test_a_report_is_complete_only_when_its_tests_ran_to_the_end(
 ) -> None:
     path = tmp_path / "times.json"
     report = shard.Report(str(path), "1/2", {"test_a.py": [1, 2]}, "p1")
-    report.pytest_runtest_logreport(SimpleNamespace(nodeid="test_a.py::x", duration=1.0))
+    collected(report, "test_a.py::x")
+    report.pytest_runtest_logreport(logged("test_a.py::x", 1.0))
     report.pytest_sessionfinish(**arguments)
     assert json.loads(path.read_text(encoding="utf-8")).get("complete", False) is complete
+
+
+def _crash_run(tmp_path: Path, split: dict[str, list[int]], down: object, crashed: bool, unrun: bool) -> bool:
+    """A run of three tests of test_m.py with xdist workers, as the controller sees it: the tests the workers
+    collected, the reports of the tests that finished, of a test whose worker crashed (`???`, as xdist reports it) and
+    of tests that never ran when the restarts ran out, and the end of a worker (`error`); whether it is `complete`."""
+    path = tmp_path / "times.json"
+    report = shard.Report(str(path), "1/1", split, "p1" if split else "")
+    ids = ["test_m.py::test_a", "test_m.py::test_crash", "test_m.py::test_b"]
+    report.pytest_xdist_node_collection_finished(node=SimpleNamespace(), ids=ids)
+    for phase in ("setup", "call", "teardown"):
+        report.pytest_runtest_logreport(logged("test_m.py::test_a", 0.5, phase))
+    if crashed:
+        report.pytest_runtest_logreport(logged("test_m.py::test_crash", 0.0, "???"))
+    if not unrun:
+        for phase in ("setup", "call", "teardown"):
+            report.pytest_runtest_logreport(
+                logged("test_m.py::test_b" if crashed else "test_m.py::test_crash", 0.5, phase)
+            )
+        if not crashed:
+            report.pytest_runtest_logreport(logged("test_m.py::test_b", 0.5))
+    report.pytest_testnodedown(node=SimpleNamespace(), error=down)
+    report.pytest_sessionfinish(**finished(1 if crashed else 0))
+    return bool(json.loads(path.read_text(encoding="utf-8")).get("complete", False))
+
+
+@pytest.mark.parametrize("split", [{}, {"test_m.py": [1, 1]}])
+def test_a_run_that_lost_a_worker_is_not_complete(tmp_path: Path, split: dict[str, list[int]]) -> None:
+    """Review 2 of #2201 (pytest 8.4.2, xdist 3.8.0: 61 tests, one calling `os._exit`, `-n 2 --max-worker-restart 0`:
+    28 ran, exit status 1, and the report said `complete`): a crashed worker leaves a report without `complete`,
+    for a whole file as for a split one, also when the other tests all ran (a restarted worker) and also when xdist
+    ended the run with tests unrun; a run whose workers ended without an error and ran every test is complete."""
+    assert _crash_run(tmp_path, split, down=None, crashed=False, unrun=False)
+    assert not _crash_run(tmp_path, split, down="worker 'gw0' crashed", crashed=True, unrun=False)
+    assert not _crash_run(tmp_path, split, down="worker 'gw0' crashed", crashed=True, unrun=True)
+    # also without the worker's error: a test without its teardown, or tests that never ran, leave it incomplete
+    assert not _crash_run(tmp_path, split, down=None, crashed=True, unrun=False)
+    assert not _crash_run(tmp_path, split, down=None, crashed=False, unrun=True)
+
+
+def test_a_run_whose_tests_were_never_counted_is_not_complete(tmp_path: Path) -> None:
+    """Without the count of its collected tests (neither hook came) a report cannot tell that all ran."""
+    path = tmp_path / "times.json"
+    report = shard.Report(str(path), "1/1")
+    report.pytest_runtest_logreport(logged("test_a.py::x", 1.0))
+    report.pytest_sessionfinish(**finished())
+    assert "complete" not in json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_the_xdist_hooks_of_the_report_are_optional() -> None:
+    """A run without xdist does not know its hooks; `pytest_configure` marks them optional before it registers the
+    report, so pytest does not refuse them as unknown."""
+    shard._optional_xdist_hooks()
+    for name in ("pytest_xdist_node_collection_finished", "pytest_testnodedown"):
+        assert getattr(shard.Report, name).pytest_impl["optionalhook"] is True
 
 
 def test_the_plan_identity_tells_two_plans_apart() -> None:
@@ -557,7 +647,7 @@ def test_the_report_renews_the_table(tmp_path: Path) -> None:
     """A report of a whole run is a table as it is."""
     path = tmp_path / "times.json"
     report = shard.Report(str(path), "")
-    report.pytest_runtest_logreport(SimpleNamespace(nodeid="test_a.py::x", duration=2.0))
+    report.pytest_runtest_logreport(logged("test_a.py::x", 2.0))
     report.pytest_sessionfinish(**finished())
     assert shard.load_seconds(path) == {"test_a.py": 2.0}
 
@@ -580,10 +670,11 @@ def test_the_report_sums_the_seconds_per_file_and_keeps_them_after_every_file(tm
     def written() -> object:
         return json.loads(path.read_text(encoding="utf-8"))
 
-    report.pytest_runtest_logreport(SimpleNamespace(nodeid="tests/test_a.py::x", duration=1.25))
-    report.pytest_runtest_logreport(SimpleNamespace(nodeid="tests/test_a.py::y", duration=2.0))
+    collected(report, "tests/test_a.py::x", "tests/test_a.py::y", "tests/test_b.py::z")
+    report.pytest_runtest_logreport(logged("tests/test_a.py::x", 1.25))
+    report.pytest_runtest_logreport(logged("tests/test_a.py::y", 2.0))
     assert not path.exists()  # nothing finished yet
-    report.pytest_runtest_logreport(SimpleNamespace(nodeid="tests/test_b.py::z", duration=0.5))
+    report.pytest_runtest_logreport(logged("tests/test_b.py::z", 0.5))
     # test_a.py finished: a run killed now still leaves it
     assert written() == {"shard": "2/12", "files": {"tests/test_a.py": 3.2}}
     report.pytest_sessionfinish(**finished())

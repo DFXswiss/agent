@@ -136,10 +136,24 @@ def load_seconds(path: Path = SECONDS_FILE) -> dict[str, float]:
     format; a missing or malformed table stops the run."""
     if path.is_dir():
         return _load_directory(path)
+    return _files(path, _read_report(path))
+
+
+def _read_report(path: Path) -> dict[str, Any]:
+    """The JSON object of a file of the report's format at `path`, read and decoded once; a directory, an unreadable or
+    undecodable file and anything but an object with `files` are refused."""
     try:
-        files = json.loads(path.read_text(encoding="utf-8"))["files"]
-    except (OSError, ValueError, KeyError, TypeError) as error:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
         raise ShardError(f"{path}: no table of seconds per test file ({error})") from error
+    if not isinstance(payload, dict) or "files" not in payload:
+        raise ShardError(f"{path}: no table of seconds per test file (no object with files)")
+    return payload
+
+
+def _files(path: Path, payload: Mapping[str, Any]) -> dict[str, float]:
+    """The seconds per test file of a report's `payload` (`_read_report`)."""
+    files = payload["files"]
     if not isinstance(files, dict) or not all(
         isinstance(name, str) and _is_seconds(seconds) for name, seconds in files.items()
     ):
@@ -299,7 +313,8 @@ def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
 class Report:
     """The seconds per test file of this run, written to `path` whenever the reported test file changes; with the
     pieces of every split file it names (`split`: {file: the shard of each piece}, `SPLIT`), the plan they belong to
-    (`plan`, `plan_id`) and, once the session finished its tests, `complete` (`pytest_sessionfinish`)."""
+    (`plan`, `plan_id`) and, once the session ran every collected test to its end, `complete` (`pytest_sessionfinish`).
+    """
 
     def __init__(self, path: str, shard: str, split: Mapping[str, list[int]] | None = None, plan: str = "") -> None:
         self.path = Path(path)
@@ -309,6 +324,23 @@ class Report:
         self.files: dict[str, float] = {}
         self.current = ""
         self.complete = False
+        self.collected: int | None = None
+        self.finished: set[str] = set()
+        self.crashed = False
+
+    def pytest_collection_finish(self, session: Any) -> None:
+        """The tests of a run without xdist workers (`-n 0`), after the shard's deselection."""
+        self.collected = len(session.items)
+
+    def pytest_xdist_node_collection_finished(self, node: Any, ids: list[str]) -> None:
+        """The tests of a run with xdist workers, as each worker collected them (every worker collects the same)."""
+        self.collected = len(ids)
+
+    def pytest_testnodedown(self, node: Any, error: object) -> None:
+        """An xdist worker that went down with an error (it crashed): its running test never finished, and when the
+        restarts run out (`--max-worker-restart`) xdist ends the run with tests unrun, still with exit status 1."""
+        if error:
+            self.crashed = True
 
     def pytest_runtest_logreport(self, report: Any) -> None:
         name = report.nodeid.split("::", 1)[0]
@@ -316,12 +348,24 @@ class Report:
             self.write()
         self.current = name
         self.files[name] = self.files.get(name, 0.0) + float(report.duration)
+        # a test is finished with its teardown; xdist reports the test of a crashed worker as `???`, without one
+        if report.when == "teardown":
+            self.finished.add(report.nodeid)
 
     def pytest_sessionfinish(self, session: Any, exitstatus: int) -> None:
-        """The last write; `complete` only when every collected test ran: the session ended with its tests passed or
-        failed (not interrupted, as by the job's time limit, nor stopped early by `--maxfail` or `-x`). A shard that
-        ran out of time leaves its report without it, and the renewal counts none of its pieces (`_renewed`)."""
-        self.complete = int(exitstatus) in (0, 1) and not session.shouldfail and not session.shouldstop
+        """The last write; `complete` only when every collected test ran to its end: the session ended with its tests
+        passed or failed (not interrupted, as by the job's time limit, nor stopped early by `--maxfail` or `-x`), no
+        xdist worker crashed, and every collected test finished its teardown. A shard that ran out of time or lost a
+        worker leaves its report without it: the renewal counts none of its pieces and lets it only raise the entry of
+        a whole file (`_renewed`)."""
+        self.complete = (
+            int(exitstatus) in (0, 1)
+            and not session.shouldfail
+            and not session.shouldstop
+            and not self.crashed
+            and self.collected is not None
+            and len(self.finished) >= self.collected
+        )
         self.write()
 
     def write(self) -> None:
@@ -336,6 +380,15 @@ class Report:
         if self.complete:
             payload["complete"] = True
         self.path.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _optional_xdist_hooks() -> None:
+    """Mark the hooks of xdist that `Report` implements as optional, so a run without xdist does not refuse them as
+    unknown hooks. pytest is imported here, in a run, not at the top: the job `plan` imports this module without it."""
+    import pytest  # noqa: PLC0415
+
+    for name in ("pytest_xdist_node_collection_finished", "pytest_testnodedown"):
+        pytest.hookimpl(optionalhook=True)(getattr(Report, name))
 
 
 def plan_id(dealt: Mapping[str, list[int]], count: int) -> str:
@@ -364,6 +417,7 @@ def pytest_configure(config: Any) -> None:
     path = os.environ.get(REPORT_VARIABLE, "")
     # an xdist worker sends its reports to the controller, which counts every test once
     if path and not hasattr(config, "workerinput"):
+        _optional_xdist_hooks()
         report = Report(path, os.environ.get(VARIABLE, ""), getattr(config, SPLIT, {}), getattr(config, PLAN, ""))
         config.pluginmanager.register(report, "pytest_shard_report")
 
@@ -378,11 +432,11 @@ class _Meta:
         self.complete = complete
 
 
-def _report_meta(path: Path) -> _Meta:
+def _report_meta(path: Path, payload: Mapping[str, Any]) -> _Meta:
     """The shard (`(index, count)`, None for a report of a run without `PYTEST_SHARD`), the pieces of the split files
     (`{file: [shard of each piece]}`, each among the shards of its count), their plan (`plan_id`) and whether the run
-    finished (`complete`) of a report `load_seconds` has read; anything malformed stops the renewal."""
-    payload = cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
+    finished (`complete`) of the report at `path` (`payload`, `_read_report`); anything malformed stops the
+    renewal."""
     value = payload.get("shard", "")
     if not isinstance(value, str):
         raise ShardError(f"{path}: the shard must be <index>/<count> or empty")
@@ -436,8 +490,10 @@ def _renewed(reports: list[Path], table: Mapping[str, float]) -> tuple[dict[str,
     counts: set[int] = set()
     named: dict[str, list[tuple[Path, _Meta, float]]] = {}
     for report in reports:
-        measured = load_seconds(report)
-        meta = _report_meta(report)
+        # each report read and decoded once; a table directory or a broken file is refused (`main` prints it)
+        payload = _read_report(report)
+        measured = _files(report, payload)
+        meta = _report_meta(report, payload)
         if meta.shard is not None:
             if meta.shard in seen:
                 raise ShardError(f"{report}: shard {meta.shard[0]}/{meta.shard[1]} another report names too")
