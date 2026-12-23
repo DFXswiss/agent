@@ -163,10 +163,11 @@ def test_the_runs_of_a_workgroup_whose_runs_are_older_read_their_own_range(
     desk: Desk, owner: psycopg.Connection[Any]
 ) -> None:
     """V-PR2241 (WM-15a): the runs of a rule for a workgroup whose runs are older than most of the table are one range
-    of the index `automation_run_rule`, read in its order without a sort. The statement orders by the index's columns,
-    an order the primary key cannot give, so the planner never walks the primary key backwards with a filter, which at
-    500,000 runs read every newer run (204.5 ms, measured through the served hub; this scene is smaller and checks the
-    plan's shape)."""
+    of the index `automation_run_rule`, read in its order without a sort: the statement's order (`rule_id = ANY` keeps
+    the rule in it) is one the primary key cannot give, so the planner never walks the primary key backwards with a
+    filter, which at 500,000 runs read every newer run (204.5 ms through the served hub). This scene is smaller, so
+    random reads are priced higher to make the primary key look cheap, as it did there; ordered by `id DESC` with
+    `rule_id =` the statement then takes it."""
     rule_id, old, new, org, person = (str(uuid7()) for _ in range(5))
     # the rule's 3,000 runs in `old` are the oldest, its 60,000 runs in `new` follow (IDs ordered as uuid7): the planner
     # takes the workgroups as spread evenly over the table
@@ -181,6 +182,9 @@ def test_the_runs_of_a_workgroup_whose_runs_are_older_read_their_own_range(
     )
     owner.execute("ANALYZE hub.automation_run")
     with desk.hub.pool.connection() as connection:
+        # random reads priced higher, as on a table whose matching runs are spread over its pages: the primary key, read
+        # in its own order, then looks cheap, and only a statement whose order that key cannot give keeps to the index
+        connection.execute("SET random_page_cost = 50")
         plan = "\n".join(
             row[0]
             for row in connection.execute(
@@ -190,6 +194,8 @@ def test_the_runs_of_a_workgroup_whose_runs_are_older_read_their_own_range(
     assert "automation_run_rule" in plan
     assert "automation_run_pkey" not in plan
     assert "Sort" not in plan
+    with desk.hub.pool.connection() as connection:
+        connection.execute("RESET random_page_cost")
     scene = desk.scene
     rule(desk, spec("task_created", {"kind": "offer"}))
     task = capture(desk)

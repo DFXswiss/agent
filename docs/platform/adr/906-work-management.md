@@ -3273,9 +3273,11 @@ of work management").
      Measured through the served hub at 500,000 runs, the runs of a rule for a workgroup whose runs are older than most
      of the table took 204.5 ms: ordered by `id DESC` alone, the planner walked the primary key backwards and filtered
      every newer run (hub-call inventory `V-PR2241`).
-     The page offers that workgroup, so the statement of `store.rule_runs` (`rule_runs_sql`) now orders by the columns of
-     `automation_run_rule` (`rule_id, wg_id, id DESC`), the same order for one rule and one workgroup, which only that
-     index gives; the route, its answer and its pages are unchanged.
+     The page offers that workgroup, so the statement of `store.rule_runs` (`rule_runs_sql`) now binds the rule by
+     `rule_id = ANY` of a one-element array and orders by the columns of `automation_run_rule` (`rule_id, wg_id, id DESC`):
+     the same rows in the same order, but a column bound by `=` leaves the order, while the rule bound so stays in it, so
+     the order is one only that index gives and the primary key would need a sort of every match.
+     The route, its answer and its pages are unchanged.
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, the entry and the view are not offered, every address is the not-found page and
   nothing is read; a reader without the organization's scope is told that the configuration is open to members only and
