@@ -1918,7 +1918,9 @@ def test_an_involvement_report_holds_no_names_lock_while_its_link_insert_waits(o
             if waiting:
                 names_held = ops.desk.rows(
                     "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid = 0"
-                    " AND objid = %s AND objsubid = 1",
+                    " AND objid = %s AND objsubid = 1"
+                    # only this test's database: the workers of a run share one server (platform-runner.yml)
+                    " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
                     linked.NAMES_LOCK,
                 )[0][0]
                 break
