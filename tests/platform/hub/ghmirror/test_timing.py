@@ -309,6 +309,7 @@ def _superseded(object_id: int, seq: int) -> dict[str, Any]:
         "owner": OWNER,
         "cause": "tie",
         "detail": None,
+        "head": None,
     }
 
 
@@ -347,7 +348,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         _uses(writer, statement, params, index)
     for statement in (store.CLOSE, store.REPAIR):  # the move of the reasons' totals in the same statement
         _uses(writer, statement, finds[statement][0], "gh_total_pkey")
-    opened = (UUID(int=2), "pull", MIDDLE, 25, OWNER, "tie", None, 2, NOW)
+    opened = (UUID(int=2), "pull", MIDDLE, 25, OWNER, "tie", None, 2, NOW, None)
     _uses(writer, store.OPEN, opened, "gh_total_pkey")
     _uses(writer, store.SUPERSEDE, _superseded(REASONS_EVERY * 7, 10**9), "gh_sync_reason_open", "gh_total_pkey")
     _uses(writer, store.MOVED, _moved(REASONS_EVERY * 7), "gh_sync_reason_open", "gh_total_pkey")
@@ -423,13 +424,13 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         _each_call(
             "store.OPEN",
             lambda: writer.execute(
-                store.OPEN, (UUID(int=next(counter)), "pull", middle, 25, OWNER, "tie", None, 2, NOW)
+                store.OPEN, (UUID(int=next(counter)), "pull", middle, 25, OWNER, "tie", None, 2, NOW, None)
             ),
         )
         _each_call(
             "store.RECORD",
             lambda: writer.execute(
-                store.RECORD, (UUID(int=next(counter)), None, 25, OWNER, "unreadable", None, 2, NOW, NOW, 2)
+                store.RECORD, (UUID(int=next(counter)), None, 25, OWNER, "unreadable", None, 2, NOW, NOW, 2, None)
             ),
         )
         marked = iter(range(10, 10_000))  # each call a repository of its own: its rows get their reasons once
@@ -601,16 +602,18 @@ def _rebuild(writer: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
         rebuild.CLEARED_THROUGH,
         rebuild.CLEARED,
     }
-    for statement in (rebuild.START, rebuild.CLEARED):
-        _uses(writer, statement, (NOW,), "gh_position_pkey")
+    _uses(writer, rebuild.START, (NOW,), "gh_position_pkey")
+    _uses(writer, rebuild.CLEARED, (NOW, True), "gh_position_pkey")
     _uses(writer, rebuild.CLEARED_THROUGH, ("gh_pull", 7, NOW), "gh_position_pkey")
     for table, statement in rebuild.CLEAR.items():
+        if table in rebuild.CHECK_TABLES:
+            continue  # S4's batches, seeded and checked at volume by test_checks_timing._clear
         _uses(writer, statement, (0, rebuild.BATCH), f"{table}_pkey")
     with writer.transaction(force_rollback=True):
         _each_call("rebuild.REQUEST", lambda: writer.execute(rebuild.REQUEST, (NOW,)).fetchone())
         _each_call("rebuild.START", lambda: writer.execute(rebuild.START, (NOW,)))
         _each_call("rebuild.CLEARED_THROUGH", lambda: writer.execute(rebuild.CLEARED_THROUGH, ("gh_pull", 7, NOW)))
-        _each_call("rebuild.CLEARED", lambda: writer.execute(rebuild.CLEARED, (NOW,)))
+        _each_call("rebuild.CLEARED", lambda: writer.execute(rebuild.CLEARED, (NOW, True)))
     writer.execute(rebuild.START, (NOW,))
     took: list[float] = []
     with migrated_db.connect(migrated_db.writer_role) as reader:

@@ -1,10 +1,11 @@
 """Renewal of the owner's subscription login of the second agent program (`openai_subscription`; owner decision of
 2026-12-14: renewed exactly like the first program's logins, ADR-092 section 2 and `quota.renewal`, item MQ-51). An
 owner is a user or an organization that holds the record (ADR-1882 as amended on 2026-12-21, ADR-1892 section 6 as
-amended, KONZEPT E-95): the hub names an organization in `quota_poll_owners` to the device it elects (only central
-executors once one holds the organization's credential key, `agent_hub.usage.polling`) and takes the renewal write of
-its record only from a central executor that holds that key (`agent_hub.credentials.routes`), and `cache` keys the
-record and its `cred` scope by the owner's ID, so the record is opened and sealed under the organization's key.
+amended): the hub names an organization in `quota_poll_owners` to the device it elects (only central executors once
+one holds the organization's credential key, `agent_hub.usage.polling`) and takes the renewal write of its record from
+that elected device, which holds the organization's key - the rule of its first-program subscriptions (ADR-1882
+amendment of 2026-12-23, `agent_hub.credentials.routes`) -, and `cache` keys the record and its `cred` scope by the
+owner's ID, so the record is opened and sealed under the organization's key.
 
 **One renewing party.** The provider rotates the refresh token with every renewal, so two devices that renew the same
 login would revoke each other's tokens. As for the first program's further subscriptions, only the device the hub

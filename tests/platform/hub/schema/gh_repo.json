@@ -21,7 +21,7 @@
     "columns": [
       "a GitHub repository as the newest stored delivery names it (ADR-2032 S3a, migration",
       "20261222201947_github_mirror), one row per owner whose hook spoke for it (ADR-2032 S3b, migration",
-      "20261223114456_github_mirror_owner)"
+      "20261223170743_github_mirror_owner)"
     ],
     "writer": [
       "a fact is replaced by its newer one; the rows are deleted only by the projector's rebuild of the class projection, which",

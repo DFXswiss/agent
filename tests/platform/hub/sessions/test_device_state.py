@@ -12,7 +12,7 @@ from agent_hub import features
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.device.access import device_view
 from agent_hub.device.state import StateRequest
-from agent_hub.sessions import prompts, review2, run_lifetime, test_rule, work_cap
+from agent_hub.sessions import prompts, question_rule, review2, run_lifetime, test_rule, work_cap
 from agent_hub.sessions.device_state import provide
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
@@ -224,6 +224,7 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
             "default_cpus": 1,
             "session_vm_order": {},  # ADR-1872: no session of the device, no order of its VMs
             "test_rule": test_rule.rule(desk.hub.config.features),
+            "question_rule": question_rule.rule(desk.hub.config.features),
             "warm_pool": desk.hub.config.features.enabled(features.WARM_VM_POOL),
             "work_max_cpus": work_cap.work_max_cpus(desk.hub.config.features),
             "work_cap_scopes": work_cap.work_cap_scopes(desk.hub.config.features),
@@ -231,6 +232,8 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
             "run_vm_lifetime": run_lifetime.policy(desk.hub.config.features),
             # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says
             "review2_models": review2.models(),
+            # ADR-1882 amendment of 2026-12-23: no session, no task whose Review 2 fell back
+            "review2_fallbacks": {},
             "sessions": [],
             "pending_prompts": [],
             "delivered_prompt_event_ids": {},
@@ -244,6 +247,13 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
         ):
             switched = replace(request, config=replace(desk.hub.config, features=switches))
             assert provide(switched)["warm_pool"] is warm
+        # ADR-2194: the question rule follows the hub's switch `work_through`, null while it is off
+        for switches, reasons in (
+            (features.Switches("prd"), None),
+            (features.Switches("dev", frozenset({features.WORK_THROUGH})), {"reasons": list(question_rule.REASONS)}),
+        ):
+            switched = replace(request, config=replace(desk.hub.config, features=switches))
+            assert provide(switched)["question_rule"] == reasons
 
 
 def test_only_the_last_hundred_delivered_prompts(world: World, fleet: Fleet) -> None:

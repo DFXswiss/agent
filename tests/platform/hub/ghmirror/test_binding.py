@@ -47,7 +47,9 @@ def owned(changed: int) -> Repo:
 
 
 ROWS = "SELECT owner, {columns} FROM hub.{table} ORDER BY owner"
-OPEN = "SELECT kind, object_id, owner, cause FROM hub.gh_sync_reason WHERE closed_at IS NULL ORDER BY kind, owner, cause"
+OPEN = (
+    "SELECT kind, object_id, owner, cause FROM hub.gh_sync_reason WHERE closed_at IS NULL ORDER BY kind, owner, cause"
+)
 
 
 def rows(writer: Connection, table: str, columns: str) -> list[tuple[object, ...]]:

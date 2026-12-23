@@ -89,13 +89,16 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "default_cpus": lambda: OMIT,  # KONZEPT E-84 point 2: always provided by the sessions area (`vm_size`)
     "session_vm_order": lambda: OMIT,  # ADR-1872: always provided by the sessions area (`placement.density`)
     "test_rule": lambda: OMIT,  # ADR-1594: always provided by the sessions area (`sessions.test_rule`)
+    "question_rule": lambda: OMIT,  # ADR-2194: always provided by the sessions area (`sessions.question_rule`)
     "warm_pool": lambda: False,  # ADR-1824: always provided by the sessions area (the switch `warm_vm_pool`)
     "work_max_cpus": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
     "work_cap_scopes": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
     "report_vm_purpose": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
     "run_vm_lifetime": lambda: OMIT,  # ADR-1849: always provided by the sessions area (`sessions.run_lifetime`)
     "review2_models": lambda: OMIT,  # ADR-1882: always provided by the sessions area (`sessions.review2`)
+    "review2_fallbacks": lambda: OMIT,  # ADR-1882 amendment of 2026-12-23: by the sessions area (`sessions.review2`)
     "moved_target_rule_version": lambda: OMIT,  # ADR-1316 P9b: always provided by `agent_hub.movedtarget`
+    "early_stop_rule_version": lambda: OMIT,  # #2194: `agent_hub.earlystop`, only while `work_through` is on
     "ci_retry": lambda: OMIT,  # CI-RETRY: always provided by `agent_hub.capacity` (the retry schedule of CI checks)
     "ci_placements": lambda: OMIT,  # ML-20: a runner of `ci.placed_check`, switch on or placements open (`ciplace`)
     "ci_place": lambda: OMIT,  # ML-20: with `ci_placements`, true only while `ci_check_anywhere` is on (`ciplace`)

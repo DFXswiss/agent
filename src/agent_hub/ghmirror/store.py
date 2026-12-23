@@ -49,7 +49,9 @@ A repository fact a delivery writes as new or newer for its owner while other ow
 (`OTHERS`) marks each row older than it with the reason `moved` (`MOVED`), and its own row when another owner's is as
 new or newer: by GitHub's time only the newest row of a repository ID is current. Such a pair is a transfer, or a hook
 that names a foreign object - the hub cannot tell them apart without a read -, so a marked row is no longer current
-until a newer fact of its own owner closes the reason (`CLOSE`) or a read decides (S3c). A delivery whose owner is unknown writes nothing (`agent_hub.ghmirror.projector`).
+until a newer fact of its own owner closes the reason (`CLOSE`) or a read decides (S3c). A delivery whose owner is
+unknown writes nothing (`agent_hub.ghmirror.projector`). The rows of S4's tables (`agent_hub.ghmirror.checkstore`) are
+not bound to an owner yet; their reasons are, like every other reason.
 """
 
 from __future__ import annotations
@@ -114,8 +116,8 @@ WRITE_REPO = (
     "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
     " deleted, fact_digest, seq, as_of, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
     " %s, 'delivery') ON CONFLICT (id, owner) DO UPDATE SET owner_id = EXCLUDED.owner_id, owner_login ="
-    " EXCLUDED.owner_login, full_name = EXCLUDED.full_name, private = EXCLUDED.private, fork = EXCLUDED.fork, archived ="
-    " EXCLUDED.archived, default_ref = EXCLUDED.default_ref, deleted = EXCLUDED.deleted, fact_digest ="
+    " EXCLUDED.owner_login, full_name = EXCLUDED.full_name, private = EXCLUDED.private, fork = EXCLUDED.fork,"
+    " archived = EXCLUDED.archived, default_ref = EXCLUDED.default_ref, deleted = EXCLUDED.deleted, fact_digest ="
     " EXCLUDED.fact_digest, seq = EXCLUDED.seq, as_of = EXCLUDED.as_of, written_at = EXCLUDED.written_at, source ="
     " EXCLUDED.source"
 )
@@ -127,10 +129,10 @@ MOVED_MAX = 8
 not marked (`moved`), which the comparison shows as a difference."""
 FIND_PULL = "SELECT as_of, fact_digest, false FROM hub.gh_pull WHERE id = %s AND owner = %s FOR UPDATE"
 WRITE_PULL = (
-    "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login, head_ref,"
-    " head_sha, head_repository_id, base_ref, base_sha, label_ids, labels, created_at, closed_at, merged_at, merged_by,"
-    " merge_sha, auto_merge, declared_class, declared_switches, text_seq, text_digest, fact_digest, seq, as_of,"
-    " written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+    "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
+    " head_ref, head_sha, head_repository_id, base_ref, base_sha, label_ids, labels, created_at, closed_at, merged_at,"
+    " merged_by, merge_sha, auto_merge, declared_class, declared_switches, text_seq, text_digest, fact_digest, seq,"
+    " as_of, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
     " %s, %s, %s, %s, %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id, owner) DO UPDATE SET repository_id ="
     " EXCLUDED.repository_id, number = EXCLUDED.number, state = EXCLUDED.state, merged = EXCLUDED.merged, draft ="
     " EXCLUDED.draft, author_id = EXCLUDED.author_id, author_login = EXCLUDED.author_login, head_ref ="
@@ -210,17 +212,27 @@ a delivery that fails again (`note_reason`). A `moved` reason is neither opened 
 the reasons outlive a rebuild, so it ends in the open reasons the first projection left."""
 REPAIRED = ("failed", "field_missing")
 """The causes a replayed delivery that applies without error closes for its object (`REPAIR`)."""
+REPLAY_CLOSE = (
+    "WITH c AS (UPDATE hub.gh_sync_reason SET closed_at = %s, closed_seq = %s"
+    " WHERE kind = %s AND object_id = %s AND owner = %s AND closed_at IS NULL AND seq <= %s RETURNING kind, cause)"
+    + _MOVE_REASONS.format(sign="-", rows="c")
+)
+"""A replay's close of every open reason of an object of S4's kinds (`CHECK_KINDS`) whose replayed fact is written as
+new or newer, as `CLOSE` closes them at a first projection, but only those of this delivery and earlier ones, so a
+reason a later delivery opened stays open (`_Step.settle`); timed with S4's statements (`checkstore.STATEMENTS`)."""
 OPEN = (
     "WITH o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, detail, seq,"
-    " opened_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING kind, cause)"
+    " opened_at, head_sha) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING kind, cause)"
     + _MOVE_REASONS.format(sign="", rows="o")
 )
+"""The opening of a reason; `head_sha` is the commit a reason of S4's kinds names (`Subject.head_sha`), else NULL."""
 SUPERSEDE = (
     "WITH c AS (UPDATE hub.gh_sync_reason SET closed_at = %(now)s, closed_seq = %(seq)s WHERE kind = %(kind)s"
     " AND object_id = %(object)s AND owner = %(owner)s AND cause = %(cause)s AND closed_at IS NULL AND seq < %(seq)s"
     " RETURNING kind, cause),"
-    " o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, detail, seq, opened_at)"
-    " SELECT %(id)s, kind, %(object)s, %(repository)s, %(owner)s, cause, %(detail)s, %(seq)s, %(now)s FROM c LIMIT 1"
+    " o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, detail, seq, opened_at,"
+    " head_sha) SELECT %(id)s, kind, %(object)s, %(repository)s, %(owner)s, cause, %(detail)s, %(seq)s, %(now)s,"
+    " %(head)s FROM c LIMIT 1"
     " RETURNING kind, cause) INSERT INTO hub.gh_total (figure, label, name, count) SELECT 'reason', kind, cause,"
     " sum(n) FROM (SELECT kind, cause, -1 AS n FROM c UNION ALL SELECT kind, cause, 1 FROM o) m GROUP BY kind, cause"
     " ON CONFLICT (figure, label, name) DO UPDATE SET count = hub.gh_total.count + EXCLUDED.count"
@@ -234,8 +246,11 @@ FIND_OPEN = (
 )
 RECORD = (
     "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, detail, seq, opened_at,"
-    " closed_at, closed_seq) VALUES (%s, 'delivery', %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " closed_at, closed_seq, head_sha) VALUES (%s, 'delivery', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
+"""The record of a delivery whose object cannot be read, closed as it is recorded; `head_sha` is the commit a
+delivery of S4's events names where its payload names one (`Subject.head_sha`), which it keeps `unknown` for good
+(`agent_hub.ghmirror.ci.UNHELD`), else NULL."""
 MOVED = (
     "WITH o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, seq, opened_at)"
     " SELECT t.id, 'repository', %(object)s, %(object)s, t.owner, 'moved', %(seq)s, %(now)s"
@@ -273,13 +288,15 @@ STATEMENTS = (
 
 @dataclass(frozen=True)
 class Subject:
-    """The object a reason names: its kind, GitHub's identifier (None for a delivery), its repository and the owner
-    whose row it is (module docstring, "The binding"; None for a delivery that names no owner)."""
+    """The object a reason names: its kind, GitHub's identifier (None for a delivery), its repository, the owner
+    whose row it is (module docstring, "The binding"; None for a delivery that names no owner) and, for a check run, a
+    status or a workflow run whose payload names one, its commit (ADR-2032 S4, `ghmirror.ci.UNHELD`)."""
 
     kind: str
     object_id: int | None = None
     repository_id: int | None = None
     owner: str | None = None
+    head_sha: str | None = None
 
 
 def _new_id(now: datetime) -> UUID:
@@ -292,7 +309,7 @@ def open_reason(
     """Record a reason of `hub.gh_sync_reason` (appended; closed once by a newer fact, `CLOSE`)."""
     reason = _new_id(now)
     found = (subject.kind, subject.object_id, subject.repository_id, subject.owner)
-    connection.execute(OPEN, (reason, *found, cause, detail, seq, now))
+    connection.execute(OPEN, (reason, *found, cause, detail, seq, now, subject.head_sha))
 
 
 def record_reason(
@@ -301,10 +318,8 @@ def record_reason(
     """Record the reason of a delivery whose object cannot be read (kind `delivery`): an event, closed as it is
     recorded, so it is in no gauge of open reasons and nothing closes it later; it is counted with the delivery's
     outcome in `hub.gh_count`."""
-    connection.execute(
-        RECORD,
-        (_new_id(now), subject.object_id, subject.repository_id, subject.owner, cause, detail, seq, now, now, seq),
-    )
+    found = (subject.object_id, subject.repository_id, subject.owner)
+    connection.execute(RECORD, (_new_id(now), *found, cause, detail, seq, now, now, seq, subject.head_sha))
 
 
 def note_reason(
@@ -313,7 +328,8 @@ def note_reason(
     """The reason of a delivery the projector could not apply: recorded closed for a delivery whose object cannot be
     read (`record_reason`), else opened for the object; when the object has an open one of the same cause from an
     earlier delivery, that one is superseded by one at this delivery (`SUPERSEDE`), so the open reason always names the
-    newest failing delivery. A replay calls it too for a delivery that fails again, never for kind `delivery`."""
+    newest failing delivery. A replay calls it too for a delivery that fails again, for kind `delivery` only where the
+    record names a commit no record of its delivery names yet (S4, `agent_hub.ghmirror.projector._failed`)."""
     if subject.kind == "delivery":
         record_reason(connection, subject, cause, seq, now, detail=detail)
         return
@@ -332,6 +348,7 @@ def note_reason(
                 "owner": subject.owner,
                 "cause": cause,
                 "detail": detail,
+                "head": subject.head_sha,
             },
         )
 
@@ -350,8 +367,22 @@ def _row(connection: Any, statement: str, key: int, owner: str) -> Found | None:
     return Found(found[0], bytes(found[1]), bool(found[2]))
 
 
-TABLES = {"repository": "gh_repo", "pull": "gh_pull", "label": "gh_label", "comment": "gh_comment"}
-"""The table of each kind of object a tie is counted by (`hub.gh_count`, outcome `tie`)."""
+TABLES = {
+    "repository": "gh_repo",
+    "pull": "gh_pull",
+    "label": "gh_label",
+    "comment": "gh_comment",
+    "check_run": "gh_check_run",
+    "status": "gh_status",
+    "workflow_run": "gh_workflow_run",
+}
+"""The table of each kind of object a tie is counted by (`hub.gh_count`, outcome `tie`); the last three are S4's
+(`agent_hub.ghmirror.checkstore`)."""
+CHECK_KINDS = frozenset({"check_run", "status", "workflow_run"})
+"""S4's kinds of object. Their deliveries stored while the switch `github_mirror_checks_model` was off have their first
+projection in a rebuild's replay, so a replay leaves the `tie` and `future` reasons of these kinds as a first
+projection does (`_Step.open_once`, `_Step.settle`); S3a's kinds open none in a replay, since their first projection
+did."""
 
 
 def open_causes(connection: Any, subject: Subject) -> set[str]:
@@ -383,8 +414,9 @@ class _Step:
         self.connection.execute(REPAIR, (self.now, seq, *found, list(REPAIRED), seq))
 
     def open_once(self, subject: Subject, cause: str, detail: str | None = None) -> bool:
-        """Open a reason of `cause` unless the object has an open one; whether it opened one."""
-        if not self.record or cause in open_causes(self.connection, subject):
+        """Open a reason of `cause` unless the object has an open one; whether it opened one. A replay opens one only
+        for S4's kinds (`CHECK_KINDS`), whose first projection it may be."""
+        if not (self.record or subject.kind in CHECK_KINDS) or cause in open_causes(self.connection, subject):
             return False
         open_reason(self.connection, subject, cause, self.delivery.seq, self.now, detail=detail)
         return True
@@ -392,19 +424,26 @@ class _Step:
     def settle(self, subject: Subject, decision: str) -> None:
         """The reasons of one decision: a tie opens one - none while the object has an open one, so a second hook's
         copy of the losing fact neither opens nor counts a second -, and a fact written as new or newer closes the
-        open ones of the object. A rebuild's replay opens none and closes only the reasons a failed first projection
-        left (`repair`) when the object's fact applies as new or newer - or as no change (`_guarded`) -, never on a tie:
-        an open `tie` stays open, and so does a `failed` reason a tie's delivery did not cause."""
-        if not self.record:
+        open ones of the object. A rebuild's replay counts no tie; for S3a's kinds it opens none and closes only the
+        reasons a failed first projection left (`repair`) when the object's fact applies as new or newer - or as no
+        change (`_guarded`) -, never on a tie: an open `tie` stays open, and so does a `failed` reason a tie's delivery
+        did not cause. For S4's kinds (`CHECK_KINDS`) a replay ends in the reasons a first projection leaves: a tie
+        opens one once, and a fact written as new or newer closes the object's open reasons of its own and earlier
+        deliveries (`REPLAY_CLOSE`), never a later delivery's; over two rebuilds the open reasons stay the same."""
+        if not self.record and subject.kind not in CHECK_KINDS:
             if decision in (INSERT, REPLACE):
                 self.repair(subject)
             return
         if decision in TIES:
-            if self.open_once(subject, "tie"):
+            if self.open_once(subject, "tie") and self.record:
                 self.applied.ties.append(TABLES[subject.kind])
-        else:  # INSERT or REPLACE: a skipped fact never comes here (`_guarded`)
+        elif self.record:  # INSERT or REPLACE: a skipped fact never comes here (`_guarded`)
             found = (subject.kind, subject.object_id, subject.owner)
             self.connection.execute(CLOSE, (self.now, self.delivery.seq, *found))
+        else:
+            seq = self.delivery.seq
+            found = (subject.kind, subject.object_id, subject.owner)
+            self.connection.execute(REPLAY_CLOSE, (self.now, seq, *found, seq))
 
 
 def _future(step: _Step, as_of: datetime) -> bool:
@@ -668,4 +707,8 @@ def apply(connection: Any, found: Facts, delivery: Delivery, now: datetime, *, r
         )
     if found.comment is not None:
         _comment(step, found.comment)
+    if found.checks is not None:  # S4's tables, which build on this module's step (agent_hub.ghmirror.checkstore)
+        from agent_hub.ghmirror import checkstore  # noqa: PLC0415 - checkstore imports this module
+
+        checkstore.apply(step, found.checks)
     return step.applied

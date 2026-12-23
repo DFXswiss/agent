@@ -502,6 +502,10 @@
       "group": "runner"
     },
     {
+      "action": "session.stopped_early",
+      "group": "runner"
+    },
+    {
       "action": "runner.task_wiped",
       "group": "runner"
     },
@@ -542,6 +546,10 @@
       "group": "session"
     },
     {
+      "action": "session.early_stop",
+      "group": "session"
+    },
+    {
       "action": "attachment.stored",
       "group": "attachment"
     },
@@ -555,6 +563,10 @@
     },
     {
       "action": "pr.assignee",
+      "group": "pr"
+    },
+    {
+      "action": "pr.same",
       "group": "pr"
     },
     {
@@ -958,6 +970,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.tasks.counts.status",
+      "group": "read"
+    },
+    {
       "action": "read.org.audit",
       "group": "read"
     },
@@ -1151,6 +1167,10 @@
     },
     {
       "action": "read.device.moved_target_rule",
+      "group": "read"
+    },
+    {
+      "action": "read.device.early_stop_rule",
       "group": "read"
     },
     {
@@ -2351,6 +2371,26 @@
     },
     {
       "action": "read.deploy_target.entries",
+      "group": "read"
+    },
+    {
+      "action": "task.todo_add",
+      "group": "task"
+    },
+    {
+      "action": "task.todo_done",
+      "group": "task"
+    },
+    {
+      "action": "task.todo_drop",
+      "group": "task"
+    },
+    {
+      "action": "read.task.todos",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull_todos",
       "group": "read"
     }
   ]

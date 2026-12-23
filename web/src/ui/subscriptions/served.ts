@@ -1,10 +1,10 @@
 // Which Claude subscriptions served a session (ADR-103 section 5), as text: shared by every session row of the tab
-// "Consumption" and the session detail. Each subscription is named as the reader may read it - an own record as "My
-// subscriptions" names it (the records are opened once, only when an own record served a session), a further one of
-// another owner - which the reader's sessions may only use as a shared one - "Shared subscription" with its ID, never
-// by its owner (ADR-703 §6, ADR-754 §9), another person's own one as "Subscription of
-// <person>" - with its tokens (and the four counts), requests, its share of the session's tokens and its first and
-// last use (any other record is named, never shown by its ID: E-19, ADR-073; the agent tool names the ID); the one in
+// "Consumption" and the session detail. Each subscription is named by its e-mail address (owner order of 2026-12-23,
+// `titleById` and `fullName` of `texts.ts`) - an own record as "My subscriptions" names it (the records are opened once,
+// only when an own record served a session), one of another owner by the address sealed for the reader's
+// organizations (another person's own one too: its owner seals it where a row of it is visible), never by its owner's
+// name (ADR-703 §6, ADR-754 §9), one without a stored address by that fact, its ID and the repair - with its tokens
+// (and the four counts), requests, its share of the session's tokens and its first and last use; the one in
 // use now is marked; a session on no subscription says so with its access (the names the notifications use); the
 // tokens no subscription holds; an older hub's answer "not reported".
 import '../../core/i18n/lazy/notifications';
@@ -13,12 +13,9 @@ import type { ServedBy, SessionSubscriptions } from '../../core/consumption/cons
 import { relativeTime } from '../../core/calm/time';
 import { formatNumber, localTimeZone } from '../../core/i18n';
 import '../../core/i18n/lazy/consumption';
-import '../../core/i18n/lazy/subusage';
 import { loadSubscriptions, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
-import { selectDirectory } from '../../core/tasks/directory';
 import { useStore } from '../hooks/useStore';
 import type { useI18n } from '../i18n';
-import { personName } from '../names/names';
 import { useAppEnv } from '../shell/context';
 import { useTexts } from './texts';
 
@@ -76,17 +73,25 @@ export function servedText(
   return lines.join(' · ');
 }
 
+/** The rows of "My subscriptions" by record ID (`useSubscriptionRows`): null until they are read, `failed` when the read
+ *  failed. */
+export type RowsRead = ReadonlyMap<string, SubscriptionRow> | null | 'failed';
+
+/** The title of a subscription of the reader that `rows` do not hold: still read, not loaded, or no longer listed. */
+export const absentReason = (rows: RowsRead): 'loading' | 'unloaded' | 'gone' =>
+  rows === null ? 'loading' : rows === 'failed' ? 'unloaded' : 'gone';
+
 /** The rows of "My subscriptions" by record ID, read once and only when `wanted` (a record of the reader is to be
- *  named); null until they are read, empty when the read failed. */
-export function useSubscriptionRows(wanted: boolean): ReadonlyMap<string, SubscriptionRow> | null {
+ *  named). */
+export function useSubscriptionRows(wanted: boolean): RowsRead {
   const { app } = useAppEnv();
-  const [rows, setRows] = useState<ReadonlyMap<string, SubscriptionRow> | null>(null);
+  const [rows, setRows] = useState<RowsRead>(null);
   useEffect(() => {
     if (!wanted || rows !== null) return undefined;
     let live = true;
     loadSubscriptions(app.tasks).then(
       (found) => live && setRows(new Map(found.map((row) => [row.key, row]))),
-      () => live && setRows(new Map()),
+      () => live && setRows('failed'),
     );
     return () => {
       live = false;
@@ -96,29 +101,23 @@ export function useSubscriptionRows(wanted: boolean): ReadonlyMap<string, Subscr
 }
 
 /** The names of the subscriptions that served the given sessions as the reader may read them (module comment). */
-export function useServedName(orgId: string, blocks: readonly (SessionSubscriptions | null)[]): ServedName {
+export function useServedName(blocks: readonly (SessionSubscriptions | null)[]): ServedName {
   const { app } = useAppEnv();
-  const { t, fullName, sharedName, locale } = useTexts();
+  const { fullName, titleById, missingText } = useTexts();
   const me = useStore((state) => state.me.userId, app.store);
-  const directory = useStore(selectDirectory(orgId), app.store);
   const own = blocks.some((block) => block?.served.some((served) => served.ownerId === me) === true);
   const rows = useSubscriptionRows(own);
   // one namer while what it names by stays the same, so a list is not rebuilt on every render
   return useCallback<ServedName>(
     (served) => {
-      if (served.ownerId !== me) {
-        // a further subscription of another owner is never named by its owner here (ADR-703 §6, ADR-754 §9): the
-        // sentence "Shared subscription" with its ID; another person's own one by its owner (ADR-103 section 3)
-        return served.primary
-          ? t('subusage.foreign', { name: personName(t, directory, served.ownerId) })
-          : sharedName(served.subscriptionId);
-      }
-      const row = rows?.get(served.subscriptionId);
-      // an own record with the address of its account (`fullName`)
-      return row === undefined ? t('subscriptions.unnamed') : fullName(row);
+      // every subscription by its e-mail address (owner order of 2026-12-23): of another owner the address sealed for
+      // the reader's organizations (`titleById`, also of another person's own one), never its owner's name
+      if (served.ownerId !== me) return titleById(served.subscriptionId, served.ownerId);
+      const row = rows === null || rows === 'failed' ? undefined : rows.get(served.subscriptionId);
+      // an own record with its second line (`fullName`); one the list does not hold says why with its ID
+      if (row !== undefined) return fullName(row);
+      return missingText(absentReason(rows), served.subscriptionId);
     },
-    // `t`, `fullName` and `sharedName` are new functions on every render and change only with the locale
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [me, directory, rows, locale],
+    [me, rows, fullName, titleById, missingText],
   );
 }

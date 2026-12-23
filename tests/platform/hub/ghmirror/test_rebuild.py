@@ -111,7 +111,8 @@ def test_a_rebuild_ends_in_the_rows_the_projector_wrote_and_writes_no_second_eve
     assert steps[0] == projector.Step(0, "rebuild", "start")
     cleared = [step.name for step in steps if step.outcome == "rebuild"]
     assert cleared[-1] == "cleared"
-    assert set(cleared[1:-1]) == set(rebuild.TABLES)
+    # S4's tables hold no row here: their switch is off in this projection (test_checks.py rebuilds them)
+    assert set(cleared[1:-1]) == {"gh_a38_review", "gh_comment", "gh_label", "gh_pull", "gh_repo"}
     replayed = [step for step in steps if step.outcome == "replayed"]
     assert [step.seq for step in replayed] == list(range(1, position + 1))
     assert digests(writer) == before
@@ -640,7 +641,7 @@ def test_a_database_error_of_a_rebuild_step_rolls_it_back(writer: Connection, mo
         cli.request_rebuild(writer, NOW)
         projector.project_one(writer, NOW)
 
-    def cancelled(connection: Connection, *_: Any) -> str:
+    def cancelled(connection: Connection, *_: Any, **__: Any) -> str:  # also the keyword `checks_on` (ADR-2032 S4)
         connection.execute("SET LOCAL statement_timeout = '10ms'")
         connection.execute("SELECT pg_sleep(1)")
         return "never"

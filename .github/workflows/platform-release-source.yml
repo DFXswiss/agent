@@ -5,8 +5,24 @@
 # develop -> staging -> main and only through the automation's pull requests. The check refuses; it blocks a merge only
 # where the branch protection of staging and main requires it (ADR-758, Consequences).
 #
-# The first step reads the facts of the event only. Only after it passed - the head is develop or staging of this
-# repository, opened by the automation - the job checks out that head without credentials and runs the release ancestry
+# Two events start it. A `pull_request` event of a pull request into staging or main (opened, reopened, synchronize,
+# edited) runs it on that event's head. GitHub holds the `pull_request` run of a pull request the workflow token opened
+# until a person approves it, so the release automation starts the check itself right after it opened a release pull
+# request: a `workflow_dispatch` on the head branch with the pull request's number (`pr`), whose run checks the tip of
+# that branch. GitHub does not evaluate the check run of a dispatched run for a required check, so a dispatched run
+# reports its result in its last step as the commit status `release source branch` on the commit it checked, which the
+# rulesets of staging and main evaluate (integration 15368, GitHub Actions, as for the status `release gate`); a
+# `pull_request` run reports through its check run alone. Marking the draft ready for review starts no run: the result
+# of its head stands already. A status belongs to the commit, like a check run, not to one pull request: another pull
+# request with exactly the release head carries the release's own commit, and its own `pull_request` run fails it where
+# GitHub starts one (a check run and a status of one name must both pass).
+#
+# The first step reads the facts of the pull request fresh from GitHub (`gh api`), not from the event: its state, base,
+# head repository, head branch, head commit and author. It fails unless the pull request is open, its head is develop
+# or staging of this repository before the base on the release path, the automation opened it, and its head is still
+# the commit this run checks (`HEAD_SHA`: the event's head, or the dispatched commit); a dispatch must also run on the
+# head branch itself. A run whose head moved on fails on its own, older head only; the run of the newer head decides.
+# Only after the first step passed does the job check out that head without credentials and run the release ancestry
 # check of scripts/release-ancestry.sh from it: GitHub judges a pull request against one merge base, and with two (a
 # criss-cross, for example after staging was recreated from main while releases still went develop -> main) it may
 # pick an old one and report a conflict for content that merges cleanly (DFXswiss/app#1854). Rule 1, both bases:
@@ -15,53 +31,85 @@
 # staging). Rule 2 alone lets app#1854 pass, rule 1 alone a commit made directly on main. On failure the script prints
 # the offending commits and the repair: a merge commit built locally, because a pull request between the two branches
 # on GitHub shows the same false conflict. GitHub starts no pull_request run while it reports the pull request as
-# conflicting, which two merge bases often cause: then this check has no run (a missing required check blocks the
-# merge; it does not pass), and the failing run of auto-release-pr.yaml, which runs the same script on every push to
-# develop or staging, is the signal.
+# conflicting, which two merge bases often cause: then only the automation's dispatch checks such a head, and its
+# failing run posts the status `failure`; without a dispatch the head has no result at all (a missing required check
+# blocks the merge; it does not pass). The failing run of auto-release-pr.yaml, which runs the same script on every
+# push to develop or staging, is the signal either way.
 #
 # No CI before Review 1 (ADR-902): `release source branch` (`platform-release-source.yml`) is a narrow fail-closed
 # exception for the owner to confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull
 # request targets, and fails a pull request that is not the bot-opened release pull request in its first step, which
-# reads only event facts; gated or skipped, the required job would report success and let such a pull request pass into
-# STG or production. Removing its runner would need a commit status posted by a schedule sweep instead, which this
-# change does not build.
+# reads the facts of the pull request fresh from GitHub and checks out nothing; gated or skipped, the required job would
+# report success and let such a pull request pass into STG or production. Removing its runner would need a commit
+# status posted by a schedule sweep instead, which this change does not build.
 #
 # No concurrency group: GitHub cancels no run of this workflow. With one group per pull request and
 # `cancel-in-progress`, the run of another event of the pull request for the same head, or a new attempt of an
 # earlier run of that head - a re-run, or the approval of a run that waited for approval, which GitHub records as the
 # run's next attempt - cancelled the run in the group, and the cancelled check run stayed on the head and turned the
 # release pull request red although the other one passed (#1997: the `opened` run 51037535471 waited for approval from
-# 10:45; its approval at 11:14:37, attempt 2, and the `ready_for_review` run 51043233105 at 11:14:38 met in one group,
-# and the latter was cancelled). Without a group every run and every attempt ends by itself within its one minute and
-# reports on the head it started on: a run of an older head reports on that older head only, a failed run stays red,
-# and no run replaces the result of another.
+# 10:45; its approval at 11:14:37, attempt 2, and the run of the then trigger `ready_for_review`, 51043233105, at
+# 11:14:38 met in one group, and the latter was cancelled). Without a group every run and every attempt ends by itself
+# within its one minute and reports on the head it started on: a run of an older head reports on that older head only,
+# a failed run stays red, and no run replaces the result of another.
 name: platform-release-source
 
 on:
   pull_request:
     branches: [staging, main]
-    types: [opened, reopened, synchronize, edited, ready_for_review]
+    types: [opened, reopened, synchronize, edited]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: the number of the release pull request whose head branch this run checks
+        required: true
+        type: string
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   source:
     name: release source branch
+    # statuses: write for the commit status of a dispatched run (its last step)
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
     runs-on: ubuntu-latest
-    # the checkout of the history takes longer than the event check alone
+    # the checkout of the history takes longer than the check of the pull request's facts alone
     timeout-minutes: 1
     steps:
       - name: The head is the branch before the base on the release path
+        id: source
         env:
+          GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          AUTHOR: ${{ github.event.pull_request.user.login }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           AUTOMATION: 'github-actions[bot]'
         run: |
           set -euo pipefail
+          case "$PR" in
+            '' | *[!0-9]*) echo "release source: '$PR' is no pull request number"; exit 1 ;;
+          esac
+          # the facts of the pull request as GitHub has them now, one per line; a branch name holds no newline
+          facts=$(gh api "repos/$REPO/pulls/$PR" \
+            --jq '.state, .base.ref, (.head.repo.full_name // ""), .head.ref, .head.sha, .user.login')
+          mapfile -t fact <<< "$facts"
+          if [ "${#fact[@]}" -ne 6 ]; then
+            echo "release source: GitHub answered no complete pull request #$PR"
+            exit 1
+          fi
+          STATE="${fact[0]}" BASE_REF="${fact[1]}" HEAD_REPO="${fact[2]}" HEAD_REF="${fact[3]}"
+          CURRENT_SHA="${fact[4]}" AUTHOR="${fact[5]}"
+          if [ "$STATE" != open ]; then
+            echo "release source: pull request #$PR is $STATE, not open"
+            exit 1
+          fi
           case "$BASE_REF" in
             staging) want=develop ;;
             main) want=staging ;;
@@ -75,11 +123,20 @@ jobs:
             echo "release source: only the release automation ($AUTOMATION) opens $want -> $BASE_REF, not $AUTHOR"
             exit 1
           fi
-          echo "release source: $want -> $BASE_REF of $REPO, opened by $AUTOMATION"
+          if [ "$EVENT" = workflow_dispatch ] && [ "$REF" != "refs/heads/$want" ]; then
+            echo "release source: a dispatch for #$PR runs on $want, not on $REF"
+            exit 1
+          fi
+          if [ "$CURRENT_SHA" != "$HEAD_SHA" ]; then
+            echo "release source: this run checks $HEAD_SHA, but the head of #$PR is $CURRENT_SHA now; the run of that head decides"
+            exit 1
+          fi
+          echo "base=$BASE_REF" >> "$GITHUB_OUTPUT"
+          echo "release source: $want -> $BASE_REF of $REPO at $HEAD_SHA, opened by $AUTOMATION"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           # the check reads commits only: the history without the blobs of old commits
           filter: blob:none
@@ -87,9 +144,46 @@ jobs:
 
       - name: The head has one merge base with the base branch
         env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ steps.source.outputs.base }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           git fetch --quiet origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
           bash scripts/release-ancestry.sh "$BASE_REF" "origin/${BASE_REF}" "$HEAD_SHA"
+
+      # The result of a dispatched run as the commit status `release source branch` on its commit, the head it checked:
+      # GitHub does not evaluate the check run of a `workflow_dispatch` run for a required check, but it does evaluate
+      # a commit status of the workflow token. Pinned whole by tests/platform/dispatch_status.py; it runs no code of the
+      # head, and a failed post fails the job.
+      - name: Report the result of the dispatched run as a commit status
+        if: always() && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: release source branch
+          RESULT: ${{ job.status }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-2111: every value reaches this script through env; the description is fixed words only
+          case "$RESULT" in
+            pending) state=pending description=running ;;
+            success) state=success description=passed ;;
+            failure) state=failure description=failed ;;
+            cancelled) state=error description=cancelled ;;
+            *) state=error description="unknown result" ;;
+          esac
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for try in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$state" = pending ]; then
+            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
+            exit 0
+          fi
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          exit 1

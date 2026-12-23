@@ -74,8 +74,12 @@ OTHER_BRACES = {
     # the quantifier of an automation rule's trigger field (ADR-906), which no entry listed: the test failed on
     # develop from 20261219174512_automation_rules on (found by ADR-2032 S3b, #2243)
     "20261219174512_automation_rules": "'^[a-z][a-z0-9_]{0,62}$'",
+    # the closed form of the class of a failed step of the kept task counts and the counters' route in a comment (#2196)
+    "20261223094944_task_counts_kept": "'^[A-Za-z][A-Za-z0-9_]{0,63}$'",
+    # the quantifiers of the commits of the mirror's check runs, statuses, workflow runs and reasons (ADR-2032 S4)
+    "20261223164829_github_mirror_checks": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
     # the quantifier of the owner a row of the mirror is bound to and of the owner mapping (ADR-2032 S3b)
-    "20261223114456_github_mirror_owner": "'^[a-z0-9][a-z0-9-]{0,38}$'",
+    "20261223170743_github_mirror_owner": "'^[a-z0-9][a-z0-9-]{0,38}$'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

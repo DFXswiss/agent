@@ -4,8 +4,8 @@
 | Route | Right |
 |---|---|
 | `PUT /v1/orgs/{org}/github-owners/{owner}` | `org:admin`: the organization asks for the owner (`owners.request`) |
-| `POST /v1/platform/github-owners/{owner}/confirm` | `platform:operator`: confirms the open request (`owners.confirm`) |
-| `DELETE /v1/orgs/{org}/github-owners/{owner}` | an admin of the organization or a platform operator ends it (`owners.end`) |
+| `POST /v1/platform/github-owners/{owner}/confirm` | `platform:operator`: confirms the request (`owners.confirm`) |
+| `DELETE /v1/orgs/{org}/github-owners/{owner}` | an admin of the organization or an operator ends it (`owners.end`) |
 
 `{owner}` is the GitHub owner's login, compared in lower case like every login of the hub's GitHub tables. Each route is
 one transaction of at most four statements (the right, the open row by the partial unique index `gh_owner_map_open`,
