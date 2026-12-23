@@ -40,7 +40,7 @@ The inventory names no clock time for that hour of the session operations; secti
 In the hour 11:43 to 12:43 UTC the hub received 65 `issue_comment` deliveries across all workgroups.
 A delivery for a pull request queues a read of that pull request; pending reads of the same pull request are coalesced.
 The queue reads one pull request at most once every 3 seconds and holds at most 10 000 waiting keys; a new key beyond that is refused (`agent_hub.pulls.queue`).
-What the queue refuses, the reconciliation reads on its next round: every 60 seconds, every 300 seconds below 1 000 remaining points, and not while paused (`agent_hub.pulls.github_app`).
+Reconciliation lists open pull requests and tries to queue reads for differences and for stored open pull requests missing from the list; it runs every 60 seconds, every 300 seconds below 1 000 remaining points, and not while paused (`agent_hub.pulls.reader`, `agent_hub.pulls.github_app`).
 
 ## Principles
 
