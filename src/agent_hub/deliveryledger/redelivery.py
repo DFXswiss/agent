@@ -34,12 +34,17 @@ counted `error` and never stops the comparison).
 
 **The bounds, per identity GitHub counts the asks against** (`Source.identity`, the App's JWT `app:<App ID>`): GitHub's
 secondary limits for content writes are 80 a minute and 500 an hour per identity, shared by every write of that
-identity. The App's JWT writes nothing else that counts as content, so its asks may take half of the hour: `PER_PASS` =
-4 a pass (8 a minute) and `PER_HOUR` = 240 a rolling hour. The pass bound counts across the hooks of one run of the job
-(`Spent`); the hour bound is kept in the database per identity (`gh_redelivery_budget`: this hour of the hub's clock
-and the hour before, the rolling hour the sum of this hour and the share of the hour before still inside it, rounded
-up, so a clock hour's boundary never doubles it), checked in the same statement that counts the ask. So the plan's 90
-seconds of section 5.2 hold for the first 4 missing deliveries of an App's webhook in a pass, and a burst of `n` takes
+identity. The App's JWT writes nothing else that counts as content: `PER_PASS` = 4 a pass (8 a minute) and `PER_HOUR`
+= 240 in the estimated rolling hour. The pass bound counts across the hooks of one run of the job (`Spent`); the hour
+bound is kept in the database per identity (`gh_redelivery_budget`: this hour of the hub's clock and the hour before,
+the estimated rolling hour the sum of this hour and the share of the hour before still inside it, rounded up), checked
+in the same statement that counts the ask. The estimate counts the hour before as if its asks were spread evenly, so a
+real 60 minutes can hold more than `PER_HOUR`: a clock hour holds at most 240 and the next one admits by its minute `x`
+at most `240 - a * (60 - x) / 60` (`a` the hour before's asks), so any 60 minutes hold at most `240 + a * x / 60`, fewer
+than 480 (2 x `PER_HOUR`). At one run of the job every 30 seconds (8 a minute) the 240 of an hour take its last 30
+minutes, and the worst case is 360 (1.5 x `PER_HOUR`): 240 from minute 30 to 60, then 120 in the first half of the next
+hour. Both stay below GitHub's 500 an hour (`PER_HOUR <= 500 / 2`, pinned by the tests). So the plan's 90 seconds of
+section 5.2 hold for the first 4 missing deliveries of an App's webhook in a pass, and a burst of `n` takes
 `ceil(n / 4)` passes while the hour has room: 240 in the first half hour, then 240 an hour, so the 2 000 a walk still
 redelivers (above `ledger.MAX_MISSING` the owner is imported instead) take about 8.3 hours, and 5 000 are an import,
 never asks.
@@ -61,7 +66,8 @@ WAITS = (120, 900, 7200, 43200)
 PER_PASS = 4
 """Asks of one identity in one run of the job at most (module docstring)."""
 PER_HOUR = 240
-"""Asks of one identity in a rolling hour at most (module docstring)."""
+"""Asks of one identity in the estimated rolling hour at most; a real 60 minutes can hold up to 1.5 times this at a
+run every 30 seconds and always fewer than twice this (module docstring)."""
 HOLD_SECONDS = 300
 """The first hold of a hook after an answer of the hook that names no time (ten passes); it doubles with each hold in a
 row: 5, 10, 20, 40 minutes, then `MAX_HOLD_SECONDS`."""

@@ -11,7 +11,9 @@ every hook. Since S1c every `failed` gap is due for its redelivery, every `signa
 (its worst case: all 250 000 still to arm), 17 280 more `signature` gaps were asked after the newest accepted delivery
 and wait for the next one (`PARKED`, newer than the others, so an arm passes over them first - the case `armed_through`
 keeps to once per accepted delivery), the `unstored` gaps are due only in an hour, and 500 000 redeliveries are recorded
-(`hub.gh_redelivery`); every statement of `askstore` is measured beside the others.
+(`hub.gh_redelivery`); the newest `GONE` `failed` gaps of each of the 49 other hooks were asked and wait for their
+answer (`ask_pending`), so each measured call that answers `gone` closes one; every statement of `askstore` is measured
+beside the others.
 The route's test adds the mirror's volume of ADR-2032 S3a (`tests/platform/hub/ghmirror/test_timing.py`:
 a year of counts, 300 000 reasons of which 30 000 open, 1 000 000 differing results of the comparison and their running
 totals), since the route reads the mirror's figures while the switch `github_mirror` is on - from the running totals,
@@ -70,9 +72,10 @@ SELECT 'app:' || (g %% %(hooks)s), 'closed-' || g, 'push', 502, 'failed', %(now)
   %(now)s - interval '10 days', %(now)s - interval '9 days', 'expired'
   FROM generate_series(1, %(closed)s) g;
 INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,
-  attempt_id, ask_at)
+  attempt_id, ask_at, asks, asked_at, ask_pending)
 SELECT 'app:' || h, 'raw-' || (%(raw)s - g), 'push', 0, 'failed',
-  %(now)s - make_interval(secs => g), %(now)s - make_interval(secs => g), g, %(now)s - make_interval(secs => g)
+  %(now)s - make_interval(secs => g), %(now)s - make_interval(secs => g), g, %(now)s - make_interval(secs => g),
+  (g <= %(gone)s)::int, CASE WHEN g <= %(gone)s THEN %(now)s::timestamptz END, g <= %(gone)s
   FROM generate_series(1, %(hooks)s - 1) h, generate_series(1, %(failed)s) g;
 INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,
   attempt_id)
@@ -116,6 +119,10 @@ PARKED = 72 * 240
 """`signature` gaps of the measured hook asked after the newest accepted delivery and parked (S1c): three days of the
 App's hour bound (`redelivery.PER_HOUR`), the most a second wrong secret parks; they are newer than every other
 `signature` gap, so an arm with an older accepted delivery passes over all of them first."""
+GONE = -(-(WARM + CALLS) // (HOOKS - 1))
+"""`failed` gaps of each of the 49 other hooks seeded asked and waiting for their answer (`ask_pending`, S1c), the
+newest ones: every call of the measured `answered gone` closes one of them, none twice (`ANSWER_GAP` changes only a
+pending gap)."""
 
 
 def _seed(watch: Watch, owner: psycopg.Connection[Any]) -> None:
@@ -131,6 +138,7 @@ def _seed(watch: Watch, owner: psycopg.Connection[Any]) -> None:
         "closed": CLOSED,
         "asked": ASKED,
         "parked": PARKED,
+        "gone": GONE,
     }
     for statement in SEED.split(";"):
         if statement.strip():
@@ -373,7 +381,7 @@ def test_every_statement_of_the_job_stays_below_100_ms(
     holder = uuid.uuid4()
     hooks = frozenset({HOOK, *(f"app:{n}" for n in range(1, HOOKS))})
     asked, taken = itertools.count(), itertools.count()
-    gone_hooks = itertools.cycle(range(1, HOOKS))
+    pending = iter([(hook, n) for n in range(1, GONE + 1) for hook in range(1, HOOKS)])
 
     def run(work: Callable[[Any], Any]) -> Callable[[], Any]:
         def call() -> Any:
@@ -381,6 +389,25 @@ def test_every_statement_of_the_job_stays_below_100_ms(
                 return work(connection)
 
         return call
+
+    def answered_gone(connection: Any) -> None:
+        """One of the `GONE` waiting gaps of another hook, closed `expired`: the closing form of `ANSWER_GAP`."""
+        hook, n = next(pending)
+        closed = askstore.answered(
+            connection,
+            f"app:{hook}",
+            askstore.Due(f"raw-{RAW - n}", n, 1, now, "failed"),
+            outcome="gone",
+            status=404,
+            sent_at=now,
+            back=False,
+            resume=now,
+            hold=None,
+            note_hook=False,
+            log=True,
+            now=now,
+        )
+        assert closed == ["failed"]
 
     def claim_hold_release(connection: Any) -> None:
         until = now + timedelta(seconds=ledger.LEASE_SECONDS)
@@ -481,22 +508,7 @@ def test_every_statement_of_the_job_stays_below_100_ms(
                 now=now,
             )
         ),
-        "answered gone (closes the gap)": run(
-            lambda c: askstore.answered(
-                c,
-                f"app:{next(gone_hooks)}",
-                askstore.Due(f"raw-{RAW - 1}", 1, 1, now, "failed"),
-                outcome="gone",
-                status=404,
-                sent_at=now,
-                back=False,
-                resume=now,
-                hold=None,
-                note_hook=False,
-                log=True,
-                now=now,
-            )
-        ),
+        "answered gone (closes a waiting gap)": run(answered_gone),
         "note_address": run(lambda c: askstore.note_address(c, HOOK, "ours", now)),
         "budgets (the route's)": run(askstore.budgets),
     }

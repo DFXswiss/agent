@@ -4,9 +4,9 @@ The scene of `test_delivery_ledger` (the double's App webhook posting into the h
 reading its list through `DoubleSource`) with the redelivery switched on (`Scene.redeliver`): the double's
 `HookLedger.redeliver` posts the delivery again as GitHub does. Each case is one test (`agent_hub.deliveryledger.
 redelivery`, steps 1 to 6): the plan's "never comes" closed within 90 seconds of the listing; the ask counted before
-its request and an answer never recorded made visible; the bounds per pass and per rolling hour of an identity; a
-gap's asks spread over GitHub's three days; the answers that are the hook's (a rate limit, a refusal, GitHub's own
-failure) holding the hook instead of spending the gap's asks; a request without an answer; a request the source did
+its request and an answer never recorded made visible; the bounds per pass and per estimated rolling hour of an
+identity, and that estimate's worst case in a real 60 minutes; a gap's asks spread over GitHub's three days; the
+answers that are the hook's (a rate limit, a refusal, GitHub's own failure) holding the hook instead of spending the gap's asks; a request without an answer; a request the source did
 not send; the webhook's address; the App's budget; a wrong secret asked only after the secret works again, and again
 after a second wrong secret; a gap of S1a's version; an unfinished walk and a pending import, which ask nothing; a
 failure of the step that never stops the comparison; the lease; the deadline; the route, the textfile and the job's
@@ -233,9 +233,10 @@ def test_the_pass_bound_is_shared_by_every_hook_of_an_identity(scene: Scene) -> 
 
 
 def test_the_rolling_hour_bounds_the_asks_of_an_identity(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`PER_HOUR` per identity in a rolling hour, kept in `gh_redelivery_budget` across passes: never more than the
-    bound within any hour - the passes right after a clock hour's boundary add nothing - and the hour before counts
-    by its share still inside the rolling hour."""
+    """`PER_HOUR` per identity in the estimated rolling hour, kept in `gh_redelivery_budget` across passes: asks early
+    in an hour (10 seconds in) stay within the bound in any 60 minutes - the passes right after a clock hour's boundary
+    add nothing - and the hour before counts by its share still inside the rolling hour. Asks late in an hour can
+    exceed the bound in a real 60 minutes (`test_asks_late_in_an_hour_reach_the_worst_case_of_the_estimate`)."""
     monkeypatch.setattr(redelivery, "PER_HOUR", 5)
     start = at_hour(scene, 10)
     lost_ones(scene, 9)
@@ -266,6 +267,43 @@ def test_the_rolling_hour_bounds_the_asks_of_an_identity(scene: Scene, monkeypat
     for index, first in enumerate(times):
         inside = [t for t in times[index:] if t - first < timedelta(hours=1)]
         assert len(inside) <= 5
+
+
+def test_asks_late_in_an_hour_reach_the_worst_case_of_the_estimate(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The estimate counts the hour before's asks as if they were spread evenly. `PER_HOUR` asks in the last minute of
+    an hour, then a pass every 150 seconds through the next hour, which admits one more each time the hour before's
+    share drops by `1 / PER_HOUR` (at 7:30, 15:00, ... 52:30): the 60 minutes from the first ask hold
+    `2 * PER_HOUR - 1`, more than the bound and fewer than `2 * PER_HOUR`, while no clock hour holds more than
+    `PER_HOUR`. At a run every 30 seconds the 240 asks of an hour take its last 30 minutes, so the worst case there is
+    360, 1.5 times the bound (`redelivery`'s module docstring, `test_the_bounds_are_pinned`)."""
+    bound = 8
+    monkeypatch.setattr(redelivery, "PER_HOUR", bound)
+    start = at_hour(scene, 59 * 60)  # the clock at minute 59 of the hour that begins at `start`
+    lost_ones(scene, 2 * bound)
+    times: list[datetime] = []
+    original = scene.source.redeliver
+
+    def timed(attempt_id: int) -> listing.Answered:
+        times.append(scene.watch.hub.clock())
+        return original(attempt_id)
+
+    scene.source.redeliver = timed  # type: ignore[method-assign]
+    scene.run()
+    scene.later()
+    assert len(times) == bound  # 4 at minute 59, 4 at 59:30: the hour before is empty
+    hour = start + timedelta(hours=1)
+    scene.later()  # the next clock hour's first second: the hour before counts whole
+    for _ in range(23):
+        scene.later(150)
+    assert scene.watch.hub.clock() == hour + timedelta(minutes=57, seconds=30)
+    assert [t - hour for t in times[bound:]] == [timedelta(seconds=450 * n) for n in range(1, bound)]
+    budget = scene.watch.desk.rows("SELECT hour_start, this_hour, last_hour FROM hub.gh_redelivery_budget")[0]
+    assert tuple(budget) == (hour, bound - 1, bound)
+    windows = [[t for t in times[index:] if t - first < timedelta(hours=1)] for index, first in enumerate(times)]
+    assert max(len(window) for window in windows) == 2 * bound - 1 == len(windows[0])
+    assert len([t for t in times if t < hour]) == bound
 
 
 def test_a_gap_is_asked_at_its_waits_over_github_s_three_days_and_at_most_max_asks_times(scene: Scene) -> None:
@@ -895,7 +933,9 @@ def test_the_job_redelivers_only_while_its_switch_is_on(scene: Scene, monkeypatc
 
 def test_the_bounds_are_pinned() -> None:
     """The bounds of the module docstring, reasoned against GitHub's secondary limits (80 content writes a minute,
-    500 an hour per identity): about half the hour for the App's JWT."""
+    500 an hour per identity): `PER_HOUR` in the estimated rolling hour lets a real 60 minutes hold fewer than
+    `2 * PER_HOUR` (`test_asks_late_in_an_hour_reach_the_worst_case_of_the_estimate`), and at a run every 30 seconds
+    the asks of an hour take 30 minutes, so the worst case is `1.5 * PER_HOUR`; both stay below 500."""
     assert redelivery.PER_PASS == 4
     assert redelivery.PER_HOUR == 240
     assert redelivery.WAITS == (120, 900, 7200, 43200)
@@ -905,7 +945,9 @@ def test_the_bounds_are_pinned() -> None:
     assert redelivery.SENT_CODES == ("timeout", "unreachable", "invalid_answer")
     assert redelivery.HOOK_OUTCOMES == ("rate_limited", "unauthorized", "forbidden", "server_error")
     assert redelivery.PER_PASS * 60 / ledger.PASS_SECONDS <= 80 / 4  # a quarter of a minute's limit
-    assert redelivery.PER_HOUR <= 500 / 2
+    assert redelivery.PER_HOUR <= 500 / 2  # fewer than 2 * PER_HOUR in any 60 minutes
+    assert redelivery.PER_HOUR / (redelivery.PER_PASS * 60 / ledger.PASS_SECONDS) == 30  # minutes for an hour's asks
+    assert redelivery.PER_HOUR * 3 / 2 < 500  # the worst case at that pace, 360
 
 
 @pytest.mark.parametrize(("asked", "expected"), [(0, 120), (1, 900), (2, 7200), (3, 43200), (4, None)])

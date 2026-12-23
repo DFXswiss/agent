@@ -17,8 +17,9 @@ that starts with `hook`, one row of `gh_redelivery_budget` by its identity, or a
   delivery) are not read again each pass.
 - `due`: the due gaps of a hook in the order they became due (index `gh_delivery_gap_due`).
 - `take`, before the request leaves, in the pass's lease-checked transaction: the gap's ask (`asks`, `asked_at`, the
-  next `ask_at`, `ask_pending`) and the ask of its identity in the rolling hour (`gh_redelivery_budget`); `NoRoom`,
-  which rolls the transaction back, when the identity's bound is reached.
+  next `ask_at`, `ask_pending`) and the ask of its identity in the estimated rolling hour (`gh_redelivery_budget`);
+  `NoRoom`, which rolls the transaction back, when the identity's bound is reached; a real 60 minutes can hold more
+  than the bound, always fewer than twice it (`redelivery`'s module docstring).
 - `answered`, after GitHub's answer: its row in `gh_redelivery`, the pending mark cleared, a gap GitHub cannot send
   again (`gone`) closed `expired`, an answer that is the hook's (or a request never sent) taking the gap's ask back,
   and the hook's hold set or cleared.
@@ -39,7 +40,7 @@ MAX_ASKS = 5
 
 
 class NoRoom(Exception):
-    """The identity's bound of the rolling hour is reached: the transaction of `take` is rolled back."""
+    """The identity's bound of the estimated rolling hour is reached: the transaction of `take` is rolled back."""
 
 
 RECOVER_PENDING = (
@@ -143,10 +144,12 @@ def take(
     now: datetime,
 ) -> bool:
     """Count the ask of `gap` before its request (module docstring): the gap's ask due again at `next_at` (None: not
-    again) and pending, and one ask of `identity` in the hour `hour`; the rolling hour is this hour's asks and the share
-    `rest` of the hour before's, rounded up (so the first minutes of a clock hour still count nearly all of the hour
-    before, and the boundary never doubles the bound). False when the gap is no longer open or already pending (nothing
-    changed); `NoRoom` when the rolling hour holds `bound` asks of the identity already."""
+    again) and pending, and one ask of `identity` in the hour `hour`; the estimated rolling hour is this hour's asks and
+    the share `rest` of the hour before's, rounded up (so the first minutes of a clock hour still count nearly all of
+    the hour before). The estimate spreads the hour before's asks evenly, so a real 60 minutes can hold more than
+    `bound`, always fewer than `2 * bound` (`redelivery`'s module docstring). False when the gap is no longer open or
+    already pending (nothing changed); `NoRoom` when the estimated rolling hour holds `bound` asks of the identity
+    already."""
     params = {
         "hook": hook,
         "delivery": gap.delivery_id,

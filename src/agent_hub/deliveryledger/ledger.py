@@ -78,7 +78,8 @@ listing `r` attempts an hour, a pass reads `ceil(r * (PASS_SECONDS + RECENT_SECO
 `ceil(r * (PASS_SECONDS + SWEEP_REACH_SECONDS) / 360 000)`: 120 an hour up to 375 attempts an hour, 240 at 4 000 (one
 page a pass, eleven a sweep: 108 + 12 x 11), 432 at the measured peak of 6 417 (216 + 12 x 18), at most
 `WALK_PAGES + 1` a pass (1 560 an hour) while a walk catches up. The redeliveries add at most
-`redelivery.PER_PASS` a run and `redelivery.PER_HOUR` a rolling hour per identity, and one read of the webhook's
+`redelivery.PER_PASS` a run and `redelivery.PER_HOUR` in the estimated rolling hour per identity (up to 1.5 times
+that in a real 60 minutes, `redelivery`'s module docstring), and one read of the webhook's
 address an hour per App hook (`caller` the same, endpoints `POST /app/hook/deliveries/*/attempts`, `GET
 /app/hook/config`). A hook stays unhealthy (`missing`) until its last gap closed; the reader's reconciliation of
 ADR-1137 keeps the listed repositories current meanwhile, as in S1a.

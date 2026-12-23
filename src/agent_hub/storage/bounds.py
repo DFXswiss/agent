@@ -868,8 +868,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "gh_redelivery": (
             "record",
-            "one row per redelivery the hub asked GitHub for, never deleted (ADR-2032 S1c, E-66): at most 240 a rolling"
-            " hour per App (agent_hub.deliveryledger.redelivery.PER_HOUR)",
+            "one row per redelivery the hub asked GitHub for, never deleted (ADR-2032 S1c, E-66): 240 in the estimated"
+            " rolling hour per App (agent_hub.deliveryledger.redelivery.PER_HOUR), up to 360 in a real 60 minutes at a"
+            " run every 30 seconds and always fewer than 480",
         ),
         "gh_redelivery_budget": (
             "latest",

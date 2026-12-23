@@ -214,7 +214,7 @@
     "budgets": {
       "type": "array",
       "maxItems": 50,
-      "description": "ADR-2032 S1c: per identity GitHub counts the redeliveries against (`app:<App ID>`, the App's JWT) the hour of the hub's clock of its last ask, the asks of that hour and of the hour before; the rolling hour is bounded at 240.",
+      "description": "ADR-2032 S1c: per identity GitHub counts the redeliveries against (`app:<App ID>`, the App's JWT) the hour of the hub's clock of its last ask, the asks of that hour and of the hour before; the estimated rolling hour (this hour plus the hour before's share still inside it) is bounded at 240, which lets a real 60 minutes hold up to 360 at a run every 30 seconds and always fewer than 480.",
       "items": {
         "type": "object",
         "properties": {

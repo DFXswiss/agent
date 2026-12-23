@@ -240,7 +240,7 @@ Amended on 2026-12-23 (decision O-3, section 10): the permissions of the App are
 Amended on 2026-12-23 (#2299): `github.get_pull_request` asks GitHub for the pull request once per operation, with the brief query or with REST.
 A `mergeable` GitHub still computes is answered `null` (unknown) and is not read again in the same operation; a session reads it again with a later operation, and `null` never counts as free of conflicts.
 This removes the device's repeated read of this operation (R-026, R-027 of [runner-operations.md](../github-request-inventory/runner-operations.md)); it replaces no read by the mirror, so section 3.7 does not apply to it.
-Amended on 2026-12-23 (#2187): S1c asks GitHub to redeliver the missing deliveries of the App's webhooks behind the switch `github_delivery_redelivery`, bounded per App's JWT, the identity GitHub counts them against: 4 a pass and 240 a rolling hour.
+Amended on 2026-12-23 (#2187): S1c asks GitHub to redeliver the missing deliveries of the App's webhooks behind the switch `github_delivery_redelivery`, bounded per App's JWT, the identity GitHub counts them against: 4 a pass and 240 in the estimated rolling hour, which lets a real 60 minutes hold up to 360 at a run every 30 seconds and always fewer than 480, below GitHub's 500 an hour.
 S1c lists and redelivers no organization webhook, since that needs the exception from E-62 and KM-36 that is not granted.
 So the plan's bound of 90 seconds from the listing to the stored redelivery holds for the first 4 of a pass, and a larger burst takes longer ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
 

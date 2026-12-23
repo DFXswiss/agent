@@ -1319,8 +1319,9 @@ groups:
             own 5XX). The last four hold
             the webhook's asks (until GitHub's named time, else 5 minutes
             doubling up to an hour) and spend no ask of the gap; a gap is
-            asked at most 5 times, and an App at most 240 times a rolling
-            hour. hub.gh_redelivery names
+            asked at most 5 times, and an App at most 240 times in the
+            estimated rolling hour (up to 360 in a real 60 minutes at a run
+            every 30 seconds, always fewer than 480). hub.gh_redelivery names
             GitHub's answers, the route GET /v1/platform/github-mirror the
             hold (runbook hub-operation.md section 2.5).
         data:
