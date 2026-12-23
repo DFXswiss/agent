@@ -1,0 +1,348 @@
+"""U-HUB-workflows (ADR-906 section 12, invariant 6; inventory V-PR2190-b): the reconciliation of the job
+`workflows.moves` (`moves.reconcile`) and the probe of a change of a topic's workflow (`moves.held`).
+
+A task may hold a status that is no live status of its topic's workflow and that no move names: a write of the previous
+hub code during a rolling deploy, which knows no `hub.topic_move` (an archive, another workflow for a topic), or a task
+written under the previous trigger that committed after the migration recorded the moves. The database records no move
+for such a write. The job finds it instead: it goes round every topic, a bounded number per pass, each in a transaction
+of its own, and records the move of every such status (its cursor in `hub.topic_move_scan`; it never ends, it starts
+again). A change of the topic's workflow probes the statuses the topic's tasks hold before it computes its mapping, so
+such a status gets its successor in the new mapping, and going back to a workflow such a status belongs to is refused
+like going back to one a move names.
+
+The previous code's writes are written here as it writes them: the same rows, no `hub.topic_move`. `_unrecorded`
+writes a status no move names whichever code runs: it says that it records its move itself, which the triggers of the
+earlier rollout honoured."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.workflows import moves
+from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.workflows.support import assign, audited, topic
+from tests.platform.hub.workflows.test_topic_move import (
+    _changed,
+    _context,
+    _drain,
+    _flow,
+    _held,
+    _read,
+    _row,
+    _tasks,
+    _unannounced,
+)
+
+
+def _old_code(desk: Desk, query: str, *params: object) -> None:
+    """A write as the previous hub code makes it during a rolling deploy: the same row, no `hub.topic_move`."""
+    desk.execute(query, *params)
+
+
+def _unrecorded(desk: Desk, query: str, *params: object) -> None:
+    """A write that leaves a status no move names (module docstring)."""
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT pg_catalog.set_config('agent_hub.moves_recorded', 'on', true)")
+        connection.execute(query, params)
+
+
+def _archive(desk: Desk, status: str, successor: str, write: Any = _unrecorded) -> None:
+    write(
+        desk,
+        "UPDATE hub.workflow_status SET archived_at = %s, archived_by = %s, move_to = %s WHERE id = %s",
+        desk.hub.clock(),
+        desk.scene.admin.id,
+        successor,
+        status,
+    )
+
+
+def _old_workflow(desk: Desk, subject: str, workflow: str, mapping: dict[str, str], write: Any = _old_code) -> None:
+    """The previous code gives `subject` another workflow."""
+    pairs = ", ".join(f'"{source}": "{target}"' for source, target in mapping.items())
+    write(
+        desk,
+        "UPDATE hub.topic_workflow SET workflow_id = %s, mapping = %s::jsonb, updated_by = %s, updated_at = %s"
+        " WHERE topic_id = %s AND org_id = %s",
+        workflow,
+        "{" + pairs + "}",
+        desk.scene.admin.id,
+        desk.hub.clock(),
+        subject,
+        desk.org,
+    )
+
+
+def _moves(desk: Desk) -> list[Any]:
+    return desk.rows("SELECT topic_id::text, state, statuses::text[] FROM hub.topic_move ORDER BY topic_id")
+
+
+def _cursor(desk: Desk) -> tuple[str, str] | None:
+    found = desk.rows("SELECT org_id::text, topic_id::text FROM hub.topic_move_scan")
+    return None if not found or found[0][1] is None else (found[0][0], found[0][1])
+
+
+def _round(desk: Desk) -> int:
+    """Passes of the reconciliation until it went round every topic once: the moves it recorded."""
+    recorded = moves.reconcile(_context(desk))
+    for _ in range(1000):
+        if _cursor(desk) is None:
+            return recorded
+        recorded += moves.reconcile(_context(desk))
+    raise AssertionError("the reconciliation did not go round")
+
+
+def _settle(desk: Desk) -> None:
+    """Move and reconcile until a round after the moves finds nothing left."""
+    for _ in range(20):
+        _drain(desk)
+        if not _round(desk):
+            return
+    raise AssertionError("the reconciliation did not settle")
+
+
+def _topics(desk: Desk, count: int) -> tuple[list[str], str, str]:
+    """`count` topics of one workflow, each with one task in its first status: the topics in the order the
+    reconciliation goes round them (the key of `hub.topic_workflow`), and the workflow's two statuses."""
+    flow, (a1, a2) = _flow(desk)
+    made = [topic(desk) for _ in range(count)]
+    for subject in made:
+        assert assign(desk, subject, flow.id).status_code == 200
+        _tasks(desk, subject, a1, 1)
+    ordered = [row[0] for row in desk.rows("SELECT topic_id::text FROM hub.topic_workflow ORDER BY org_id, topic_id")]
+    assert sorted(ordered) == sorted(made)
+    return ordered, a1, a2
+
+
+# ------------------------------------------------------------------------------------------------ the reconciliation
+
+
+def test_a_status_no_move_names_is_found_by_the_reconciliation_and_moved(desk: Desk) -> None:
+    flow, (a1, a2) = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, flow.id).status_code == 200
+    tasks = _tasks(desk, subject, a1, 2)
+    _archive(desk, a1, a2)
+    assert _moves(desk) == []
+    assert moves.reconcile(_context(desk)) == 1
+    assert _row(desk, subject) == ("running", 0, None, 1, desk.scene.admin.id)
+    assert _moves(desk) == [(subject, "running", [a1])]
+    _drain(desk)
+    assert _held(desk, tasks) == [a2, a2]
+    rows = [row for row in audited(desk, "task.fields") if row[2] in tasks and row[3].get("cause")]
+    assert {row[3]["cause"] for row in rows} == {"status_archived"}
+    # nothing is left: the next round records nothing
+    assert _round(desk) == 0
+    assert _unannounced(desk) == []
+
+
+def test_the_reconciliation_goes_round_in_bounded_passes_and_starts_again(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two topics per pass: the first pass looks at the first two topics and keeps its place, the second at the third
+    and starts again; a status no move names that appears behind the place is found when the job comes round again."""
+    monkeypatch.setattr(moves, "SCAN_TOPICS", 2)
+    ordered, a1, a2 = _topics(desk, 3)
+    assert moves.reconcile(_context(desk)) == 0
+    assert _cursor(desk) == (desk.org, ordered[1])
+    _archive(desk, a1, a2)
+    assert moves.reconcile(_context(desk)) == 1
+    assert _cursor(desk) is None
+    assert [row[0] for row in _moves(desk)] == [ordered[2]]
+    assert moves.reconcile(_context(desk)) == 2
+    assert _cursor(desk) == (desk.org, ordered[1])
+    assert sorted(row[0] for row in _moves(desk)) == sorted(ordered)
+    assert moves.reconcile(_context(desk)) == 0
+    assert _cursor(desk) is None
+
+
+def test_a_lock_failure_in_a_pass_loses_no_topic(desk: Desk) -> None:
+    """The second topic's row is held by another transaction longer than the pass waits (`ROW_LOCK_WAIT_MS`): the pass
+    keeps the first topic's move, stops before the second and keeps its place; the next pass starts with the second."""
+    ordered, a1, a2 = _topics(desk, 3)
+    _archive(desk, a1, a2)
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute(
+            "SELECT 1 FROM hub.topic_workflow WHERE org_id = %s AND topic_id = %s FOR UPDATE", (desk.org, ordered[1])
+        )
+        assert moves.reconcile(_context(desk)) == 1
+    assert _cursor(desk) == (desk.org, ordered[0])
+    assert [row[0] for row in _moves(desk)] == [ordered[0]]
+    assert moves.reconcile(_context(desk)) == 2
+    assert sorted(row[0] for row in _moves(desk)) == sorted(ordered)
+    _drain(desk)
+    assert {row[0] for row in desk.rows("SELECT status_id::text FROM hub.task WHERE status_id IS NOT NULL")} == {a2}
+
+
+# ----------------------------------------------------------------------------------------------- the change's probe
+
+
+def test_a_change_before_the_reconciliation_keeps_the_successor_of_a_status_no_move_names(desk: Desk) -> None:
+    """The topic's tasks hold A1, which no move names, after the topic was given B with `{A1: B2}`; before the job
+    comes to the topic, an admin gives it C with `{B2: C2}`. The change probes the statuses the tasks hold, so its
+    mapping carries A1 to C2 - not to the default status of the category, which A1 alone in C would read as."""
+    old, (a1, _a2) = _flow(desk)
+    new, (_b1, b2) = _flow(desk)
+    third, (_c1, c2) = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, old.id).status_code == 200
+    tasks = _tasks(desk, subject, a1, 2)
+    _old_workflow(desk, subject, new.id, {a1: b2}, write=_unrecorded)
+    assert _moves(desk) == []
+    answer = assign(desk, subject, third.id, {b2: c2})
+    assert answer.status_code == 200, answer.text
+    (mapping,) = desk.rows("SELECT mapping FROM hub.topic_workflow WHERE topic_id = %s", subject)[0]
+    assert mapping[a1] == c2
+    assert _moves(desk) == [(subject, "running", [a1])]
+    _settle(desk)
+    assert _held(desk, tasks) == [c2, c2]
+
+
+def test_going_back_to_a_workflow_whose_status_no_move_names_is_held_is_refused(desk: Desk) -> None:
+    """The topic's tasks still hold A1 of its earlier workflow A, unnamed: giving the topic A back is refused as when a
+    move names A1 (`409 moving`), until the job moved them."""
+    old, (a1, _a2) = _flow(desk)
+    new, (b1, _b2) = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, old.id).status_code == 200
+    tasks = _tasks(desk, subject, a1, 1)
+    _old_workflow(desk, subject, new.id, {a1: b1}, write=_unrecorded)
+    back = assign(desk, subject, old.id)
+    assert back.status_code == 409, back.text
+    assert back.json()["detail"]["reason"] == "moving"
+    _settle(desk)
+    assert _held(desk, tasks) == [b1]
+    assert assign(desk, subject, old.id).status_code == 200
+
+
+# -------------------------------------- the previous code's changes: found by the reconciliation, no trigger needed
+
+
+def test_a_change_of_the_previous_code_is_found_and_finished_by_the_job(desk: Desk) -> None:
+    """No trigger records it: the reconciliation does, and the job moves the tasks by the mapping the previous code
+    stored."""
+    old, (a1, a2) = _flow(desk)
+    new, own = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, old.id).status_code == 200
+    tasks = _tasks(desk, subject, a1, 3) + _tasks(desk, subject, a2, 1)
+    _old_workflow(desk, subject, new.id, {a1: own[0]})
+    assert _moves(desk) == []
+    assert moves.reconcile(_context(desk)) == 1
+    assert _row(desk, subject) == ("running", 0, None, 1, desk.scene.admin.id)
+    assert sorted(_moves(desk)[0][2]) == sorted([a1, a2])
+    assert _read(desk, subject)["move"]["pending"] == 4
+    _settle(desk)
+    # a1 by the mapping, a2 (unnamed) by the default status of its category
+    held = _held(desk, tasks)
+    assert held[:3] == [own[0]] * 3
+    assert held[3] != a2
+    assert _row(desk, subject)[0] == "done"
+    rows = [row for row in audited(desk, "task.fields") if row[2] in tasks and row[3].get("cause")]
+    assert sorted(row[2] for row in rows) == sorted(tasks)
+    assert {row[3]["cause"] for row in rows} == {"workflow_change"}
+
+
+def test_an_archive_of_the_previous_code_is_found_for_every_topic_that_holds_the_status(desk: Desk) -> None:
+    flow, (a1, a2) = _flow(desk)
+    holding, empty = topic(desk), topic(desk)
+    for subject in (holding, empty):
+        assert assign(desk, subject, flow.id).status_code == 200
+    tasks = _tasks(desk, holding, a1, 2)
+    _archive(desk, a1, a2, write=_old_code)
+    assert _moves(desk) == []
+    _settle(desk)
+    assert [row[0] for row in _moves(desk)] == [holding]
+    assert _held(desk, tasks) == [a2, a2]
+    rows = [row for row in audited(desk, "task.fields") if row[2] in tasks and row[3].get("cause")]
+    assert {row[3]["cause"] for row in rows} == {"status_archived"}
+
+
+def test_a_change_of_the_previous_code_after_a_move_of_the_new_code_takes_the_same_row(desk: Desk) -> None:
+    subject, tasks, _new, own = _changed(desk, count=2)
+    _drain(desk)
+    assert _held(desk, tasks) == [own[0]] * 2
+    third, (c1, _c2) = _flow(desk)
+    _old_workflow(desk, subject, third.id, {own[0]: c1})
+    assert _row(desk, subject)[:4] == ("done", 0, None, 1)
+    # the request's done move (generation 1) taken up again by the reconciliation under generation 2
+    assert moves.reconcile(_context(desk)) == 1
+    assert _row(desk, subject)[:4] == ("running", 0, None, 2)
+    _settle(desk)
+    assert _held(desk, tasks) == [c1, c1]
+
+
+def test_a_change_of_the_previous_code_while_a_move_runs_is_finished_by_the_configuration_at_each_step(
+    desk: Desk,
+) -> None:
+    """The previous code gives the topic a third workflow while the move of the new code still runs: the job moves
+    every task by the configuration as it is at its step (the old code carries the mapping forward)."""
+    old, (a1, _a2) = _flow(desk)
+    new, own = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, old.id).status_code == 200
+    tasks = _tasks(desk, subject, a1, 2)
+    assert assign(desk, subject, new.id, {a1: own[0]}).status_code == 200
+    third, (c1, _c2) = _flow(desk)
+    _old_workflow(desk, subject, third.id, {a1: c1, own[0]: c1})
+    assert _row(desk, subject)[:4] == ("running", 0, None, 1)
+    _settle(desk)
+    assert _held(desk, tasks) == [c1, c1]
+
+
+def test_a_return_of_the_previous_code_and_a_new_departure_lose_no_task(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The new job moved the last tasks of A (its cursor stands on A, high, until its next probe finds A empty); the
+    previous code gives the topic A again - no task holds A -, moves the tasks back into A, IDs below the cursor
+    included, and gives the topic a third workflow before the job's next step. The move ends without them (they are
+    below its cursor); the reconciliation then finds A held and named by no running move, and the job moves them."""
+    monkeypatch.setattr(moves, "BATCH", 2)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
+    old, (a1, _a2) = _flow(desk)
+    new, (b1, _b2) = _flow(desk)
+    third, (c1, _c2) = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, old.id).status_code == 200
+    tasks = _tasks(desk, subject, a1, 2)
+    assert assign(desk, subject, new.id, {a1: b1}).status_code == 200
+    assert moves.run(_context(desk)) == 2
+    assert desk.rows("SELECT cursor_status, cursor FROM hub.topic_move WHERE topic_id = %s", subject) == [
+        (UUID(a1), max(UUID(task) for task in tasks))
+    ]
+    _old_workflow(desk, subject, old.id, {b1: a1})
+    _old_code(desk, "UPDATE hub.task SET status_id = %s WHERE id = ANY(%s::uuid[])", a1, tasks)
+    _old_workflow(desk, subject, third.id, {a1: c1})
+    _settle(desk)
+    assert _held(desk, tasks) == [c1, c1]
+    assert _unannounced(desk) == []
+
+
+def test_an_archive_taken_back_by_the_previous_code_and_archived_again_loses_no_task(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same for an archive: the previous code takes the archive of A back after the job moved its last tasks,
+    moves the tasks back into A and archives A again before the job's next step."""
+    monkeypatch.setattr(moves, "BATCH", 2)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
+    flow, (a1, a2) = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, flow.id).status_code == 200
+    tasks = _tasks(desk, subject, a1, 2)
+    gone = next(item for item in flow.statuses if item["status_id"] == a1)
+    gone["archived"], gone["move_to"] = True, a2
+    response = flow.put()
+    assert response.status_code == 200, response.text
+    assert moves.run(_context(desk)) == 2
+    assert desk.rows("SELECT cursor_status FROM hub.topic_move WHERE topic_id = %s", subject) == [(UUID(a1),)]
+    _old_code(
+        desk, "UPDATE hub.workflow_status SET archived_at = NULL, archived_by = NULL, move_to = NULL WHERE id = %s", a1
+    )
+    _old_code(desk, "UPDATE hub.task SET status_id = %s WHERE id = ANY(%s::uuid[])", a1, tasks)
+    _archive(desk, a1, a2, write=_old_code)
+    _settle(desk)
+    assert _held(desk, tasks) == [a2, a2]
+    assert _unannounced(desk) == []

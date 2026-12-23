@@ -240,8 +240,11 @@ def test_switched_off_the_job_still_finishes_what_was_stored(desk: Desk) -> None
         now,
     )
     desk.execute("UPDATE hub.task SET topic_id = %s, status_id = %s WHERE id = %s", subject, review, task)
-    # an archive written as the previous hub code writes it: the trigger `workflow_status_move` records the move
+    # an archive written as the previous hub code writes it: no move is recorded with it, the job's reconciliation
+    # records it
     desk.execute("UPDATE hub.workflow_status SET archived_at = %s, archived_by = %s WHERE id = %s", now, admin, review)
+    assert desk.rows("SELECT 1 FROM hub.topic_move WHERE topic_id = %s", subject) == []
+    assert moves.reconcile(_context(desk)) == 1
     assert desk.rows("SELECT state, statuses FROM hub.topic_move WHERE topic_id = %s", subject) == [
         ("running", [UUID(review)])
     ]

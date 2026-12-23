@@ -216,10 +216,9 @@ def test_a_step_goes_on_above_its_cursor_and_forgets_it_with_its_status(
 def test_a_probe_starts_above_the_cursor_and_a_status_live_again_forgets_it(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The probes of a change read the statuses of the topic's move above its cursor, never the index entries of the
-    tasks the move took away (a probe over 80,000 of them took 263.4 ms, inventory M-PR2190): going back to the old
-    workflow is refused while a task above the cursor waits, and taken once none does - and then the status is live
-    for the topic again, so its cursor is forgotten and no later probe skips a task given that status."""
+    """Going back to the old workflow is refused while a task of its status waits (the change's probe, `moves.held`),
+    and taken once none does - and then the status is live for the topic again, so its cursor is forgotten and no later
+    step skips a task given that status."""
     monkeypatch.setattr(moves, "BATCH", 2)
     monkeypatch.setattr(moves, "PASS_STEPS", 1)
     old, (a1, _a2) = _flow(desk)
@@ -231,7 +230,7 @@ def test_a_probe_starts_above_the_cursor_and_a_status_live_again_forgets_it(
     assert moves.run(_context(desk)) == 2
     assert desk.rows("SELECT cursor_status FROM hub.topic_move WHERE topic_id = %s", subject) == [(UUID(a1),)]
     with desk.hub.pool.connection() as connection:
-        assert moves.holding(connection, UUID(desk.org), UUID(subject), [UUID(a1)]) == [UUID(a1)]
+        assert UUID(a1) in moves.held(connection, UUID(desk.org), UUID(subject))
     response = assign(desk, subject, old.id, {own[0]: a1})
     assert refusal(response)[:2] == (409, "conflict"), response.text
     assert moves.run(_context(desk)) == 1
@@ -610,8 +609,7 @@ def test_a_task_another_transaction_holds_is_skipped_and_taken_later(
         assert desk.rows("SELECT skipped FROM hub.topic_move WHERE topic_id = %s", subject) == [([UUID(held)],)]
         assert _read(desk, subject)["move"]["pending"] == 1
         with desk.hub.pool.connection() as connection:
-            found = moves.holding(connection, UUID(desk.org), UUID(subject), [UUID(waiting_status)])
-            assert found == [UUID(waiting_status)]
+            assert UUID(waiting_status) in moves.held(connection, UUID(desk.org), UUID(subject))
         # going back to the old workflow stays refused while the skipped task waits
         response = assign(desk, subject, old_workflow, {own[0]: waiting_status})
         assert refusal(response)[:2] == (409, "conflict"), response.text
@@ -1421,201 +1419,3 @@ def test_an_archive_waits_for_a_task_that_comes_in_with_the_status(desk: Desk) -
     assert _unannounced(desk) == []
     _drain(desk)
     assert _held(desk, [task]) == [own[1]]
-
-
-def _old_code(desk: Desk, query: str, *params: object) -> None:
-    """A write as the previous hub code makes it during a rolling deploy: the same row, but no `hub.topic_move` and
-    no `agent_hub.moves_recorded` (migration 20261223205700_topic_move)."""
-    desk.execute(query, *params)
-
-
-def test_a_change_of_the_previous_code_is_recorded_by_the_database_and_finished_by_the_job(desk: Desk) -> None:
-    old, (a1, a2) = _flow(desk)
-    new, own = _flow(desk)
-    subject = topic(desk)
-    assert assign(desk, subject, old.id).status_code == 200
-    tasks = _tasks(desk, subject, a1, 3) + _tasks(desk, subject, a2, 1)
-    admin = desk.scene.admin.id
-    _old_code(
-        desk,
-        "UPDATE hub.topic_workflow SET workflow_id = %s, mapping = %s::jsonb, updated_by = %s, updated_at = %s"
-        " WHERE topic_id = %s",
-        new.id,
-        f'{{"{a1}": "{own[0]}"}}',
-        admin,
-        desk.hub.clock(),
-        subject,
-    )
-    assert _row(desk, subject) == ("running", 0, None, 1, admin)
-    (statuses,) = desk.rows("SELECT statuses FROM hub.topic_move WHERE topic_id = %s", subject)[0]
-    assert sorted(map(str, statuses)) == sorted([a1, a2])
-    assert _read(desk, subject)["move"]["pending"] == 4
-    _drain(desk)
-    # a1 by the mapping, a2 (unnamed) by the default status of its category
-    held = _held(desk, tasks)
-    assert held[:3] == [own[0]] * 3
-    assert held[3] != a2
-    assert _row(desk, subject)[0] == "done"
-    rows = [row for row in audited(desk, "task.fields") if row[2] in tasks and row[3].get("cause")]
-    assert sorted(row[2] for row in rows) == sorted(tasks)
-    assert {row[3]["cause"] for row in rows} == {"workflow_change"}
-
-
-def test_an_archive_of_the_previous_code_is_recorded_for_every_topic_that_holds_the_status(desk: Desk) -> None:
-    flow, (a1, a2) = _flow(desk)
-    holding, empty = topic(desk), topic(desk)
-    for subject in (holding, empty):
-        assert assign(desk, subject, flow.id).status_code == 200
-    tasks = _tasks(desk, holding, a1, 2)
-    _old_code(
-        desk,
-        "UPDATE hub.workflow_status SET archived_at = %s, archived_by = %s, move_to = %s WHERE id = %s",
-        desk.hub.clock(),
-        desk.scene.admin.id,
-        a2,
-        a1,
-    )
-    assert _row(desk, holding)[:4] == ("running", 0, None, 1)
-    assert desk.rows("SELECT 1 FROM hub.topic_move WHERE topic_id = %s", empty) == []
-    _drain(desk)
-    assert _held(desk, tasks) == [a2, a2]
-    rows = [row for row in audited(desk, "task.fields") if row[2] in tasks and row[3].get("cause")]
-    assert {row[3]["cause"] for row in rows} == {"status_archived"}
-
-
-def test_a_change_of_the_previous_code_after_a_move_of_the_new_code_takes_the_same_row(desk: Desk) -> None:
-    subject, tasks, _new, own = _changed(desk, count=2)
-    _drain(desk)
-    assert _held(desk, tasks) == [own[0]] * 2
-    third, (c1, _c2) = _flow(desk)
-    _old_code(
-        desk,
-        "UPDATE hub.topic_workflow SET workflow_id = %s, mapping = %s::jsonb, updated_by = %s, updated_at = %s"
-        " WHERE topic_id = %s",
-        third.id,
-        f'{{"{own[0]}": "{c1}"}}',
-        desk.scene.admin.id,
-        desk.hub.clock(),
-        subject,
-    )
-    # the request's done move (generation 1) taken up again by the trigger under generation 2
-    assert _row(desk, subject)[:4] == ("running", 0, None, 2)
-    _drain(desk)
-    assert _held(desk, tasks) == [c1, c1]
-
-
-def test_a_change_of_the_previous_code_while_a_move_runs_adds_the_statuses_it_leaves(desk: Desk) -> None:
-    """The previous code gives the topic a third workflow while the move of the new code still runs: the trigger
-    records the statuses of the second workflow the topic's tasks hold - none yet, so the running move stays as it is -
-    and the job moves every task by the configuration as it is at its step (the old code carries the mapping
-    forward)."""
-    old, (a1, _a2) = _flow(desk)
-    new, own = _flow(desk)
-    subject = topic(desk)
-    assert assign(desk, subject, old.id).status_code == 200
-    tasks = _tasks(desk, subject, a1, 2)
-    assert assign(desk, subject, new.id, {a1: own[0]}).status_code == 200
-    third, (c1, _c2) = _flow(desk)
-    _old_code(
-        desk,
-        "UPDATE hub.topic_workflow SET workflow_id = %s, mapping = %s::jsonb, updated_by = %s, updated_at = %s"
-        " WHERE topic_id = %s",
-        third.id,
-        f'{{"{a1}": "{c1}", "{own[0]}": "{c1}"}}',
-        desk.scene.admin.id,
-        desk.hub.clock(),
-        subject,
-    )
-    assert _row(desk, subject)[:4] == ("running", 0, None, 1)
-    _drain(desk)
-    assert _held(desk, tasks) == [c1, c1]
-
-
-def _old_workflow(desk: Desk, subject: str, workflow: str, mapping: dict[str, str]) -> None:
-    """The previous code gives `subject` another workflow (`_old_code`)."""
-    pairs = ", ".join(f'"{source}": "{target}"' for source, target in mapping.items())
-    _old_code(
-        desk,
-        "UPDATE hub.topic_workflow SET workflow_id = %s, mapping = %s::jsonb, updated_by = %s, updated_at = %s"
-        " WHERE topic_id = %s",
-        workflow,
-        "{" + pairs + "}",
-        desk.scene.admin.id,
-        desk.hub.clock(),
-        subject,
-    )
-
-
-def test_a_return_of_the_previous_code_and_a_new_departure_before_the_probe_lose_no_task(
-    desk: Desk, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The new job moved the last tasks of A (its cursor stands on A, high, until its next probe finds A empty); the
-    previous code gives the topic A again - allowed, no task holds A -, moves the tasks back into A, IDs below the
-    cursor included, and gives the topic a third workflow before the job's next step. A is live for the topic again
-    at the return: the database takes it out of the move with its cursor, so the departure records A from its start
-    and the job moves every task."""
-    monkeypatch.setattr(moves, "BATCH", 2)
-    monkeypatch.setattr(moves, "PASS_STEPS", 1)
-    old, (a1, _a2) = _flow(desk)
-    new, (b1, _b2) = _flow(desk)
-    third, (c1, _c2) = _flow(desk)
-    subject = topic(desk)
-    assert assign(desk, subject, old.id).status_code == 200
-    tasks = _tasks(desk, subject, a1, 2)
-    assert assign(desk, subject, new.id, {a1: b1}).status_code == 200
-    assert moves.run(_context(desk)) == 2
-    assert desk.rows("SELECT cursor_status, cursor FROM hub.topic_move WHERE topic_id = %s", subject) == [
-        (UUID(a1), max(UUID(task) for task in tasks))
-    ]
-    _old_workflow(desk, subject, old.id, {b1: a1})
-    assert desk.rows("SELECT statuses, cursor_status FROM hub.topic_move WHERE topic_id = %s", subject) == [
-        ([UUID(b1)], None)
-    ]
-    _old_code(desk, "UPDATE hub.task SET status_id = %s WHERE id = ANY(%s::uuid[])", a1, tasks)
-    _old_workflow(desk, subject, third.id, {a1: c1})
-    _drain(desk)
-    assert _held(desk, tasks) == [c1, c1]
-    assert _unannounced(desk) == []
-
-
-def test_an_archive_taken_back_by_the_previous_code_and_archived_again_before_the_probe_loses_no_task(
-    desk: Desk, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The same for an archive: the previous code takes the archive of A back after the job moved its last tasks,
-    moves the tasks back into A and archives A again before the job's next step. A is live again at the take-back:
-    the database takes it out of the move with its cursor."""
-    monkeypatch.setattr(moves, "BATCH", 2)
-    monkeypatch.setattr(moves, "PASS_STEPS", 1)
-    flow, (a1, a2) = _flow(desk)
-    subject = topic(desk)
-    assert assign(desk, subject, flow.id).status_code == 200
-    tasks = _tasks(desk, subject, a1, 2)
-    gone = next(item for item in flow.statuses if item["status_id"] == a1)
-    gone["archived"], gone["move_to"] = True, a2
-    response = flow.put()
-    assert response.status_code == 200, response.text
-    assert moves.run(_context(desk)) == 2
-    assert desk.rows("SELECT cursor_status FROM hub.topic_move WHERE topic_id = %s", subject) == [(UUID(a1),)]
-    _old_code(
-        desk, "UPDATE hub.workflow_status SET archived_at = NULL, archived_by = NULL, move_to = NULL WHERE id = %s", a1
-    )
-    assert desk.rows("SELECT statuses, cursor_status FROM hub.topic_move WHERE topic_id = %s", subject) == [([], None)]
-    _old_code(desk, "UPDATE hub.task SET status_id = %s WHERE id = ANY(%s::uuid[])", a1, tasks)
-    _old_code(
-        desk,
-        "UPDATE hub.workflow_status SET archived_at = %s, archived_by = %s, move_to = %s WHERE id = %s",
-        desk.hub.clock(),
-        desk.scene.admin.id,
-        a2,
-        a1,
-    )
-    _drain(desk)
-    assert _held(desk, tasks) == [a2, a2]
-    assert _unannounced(desk) == []
-
-
-def test_the_new_code_records_its_move_once(desk: Desk) -> None:
-    """The request says that it records its move itself (`agent_hub.moves_recorded`): the trigger adds no second
-    generation."""
-    subject = _changed(desk, count=1)[0]
-    assert _row(desk, subject)[:4] == ("running", 0, None, 1)

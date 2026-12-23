@@ -3,11 +3,10 @@
 workflow's row, to the one of 20261223205700, which holds it `FOR SHARE` for a task that enters a status.
 
 A transaction that wrote a task under the previous trigger and had not committed when 20261223205700 recorded the
-moves (its backfill) is not seen by that backfill: a status archived meanwhile, which a task of it holds, would be named
-by no move, and once the previous code's job, which read every task, is gone nothing would find the task.
-20261223205701 builds its index concurrently, which waits for every transaction that wrote `hub.task` before the
-build began; once it is recorded, the job `workflows.moves` records the moves again (`moves.handover`): the task's
-status is named."""
+moves (its backfill) is not seen by that backfill: a status archived meanwhile, which a task of it holds, is named by
+no move. The job `workflows.moves` goes round every topic for good and records the move of every status a topic's
+tasks hold that is no live status of its workflow and that no move names (`moves.reconcile`): its first round after
+the migration names the task's status, and a later round finds nothing more."""
 
 from __future__ import annotations
 
@@ -112,9 +111,9 @@ def test_a_task_written_under_the_previous_trigger_and_committed_after_the_backf
     pool = open_pool(parse_connection_string(hub_db.writer_url), min_size=1, max_size=2)
     try:
         context = SimpleNamespace(pool=pool, clock=lambda: AT)
-        # the job's first pass after the migration looks at every topic again, then never in this process
-        assert moves.handover(context) == 1
-        assert moves.handover(context) == 0
+        # the job's first pass after the migration finds the task's status; the next one, a round later, nothing
+        assert moves.reconcile(context) == 1
+        assert moves.reconcile(context) == 0
     finally:
         pool.close()
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:

@@ -400,9 +400,6 @@ def test_a_step_moves_nothing_where_the_change_it_gave_way_to_left_nothing_to_do
     assert _archive(flow, a, b).status_code == 200
 
     def write(connection: Any) -> None:
-        # as the request writes it: it says that it keeps the moves itself (`moves.recorded_here`), so the triggers
-        # of the previous code's writes stay out
-        moves.recorded_here(connection)
         connection.execute(
             "UPDATE hub.workflow_status SET archived_at = NULL, archived_by = NULL, move_to = NULL WHERE id = %s", (a,)
         )

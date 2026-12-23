@@ -100,3 +100,57 @@ def test_two_organizations_with_one_topic_ref_keep_their_configuration_and_their
     _drain(desk)
     assert stored(other, theirs[0])[1] == c1
     assert [stored(desk, task)[1] for task in ours] == [n1, n1]
+
+
+def _unrecorded_archive(desk: Desk, status_id: str, successor: str) -> None:
+    """An archive no move names (`test_topic_move_reconcile`): the previous hub code's write."""
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT pg_catalog.set_config('agent_hub.moves_recorded', 'on', true)")
+        connection.execute(
+            "UPDATE hub.workflow_status SET archived_at = %s, archived_by = %s, move_to = %s WHERE id = %s",
+            (desk.hub.clock(), desk.scene.admin.id, successor, status_id),
+        )
+
+
+def _reconciled(desk: Desk) -> int:
+    """One round of the reconciliation over every topic (`moves.reconcile`): the moves it recorded."""
+    recorded = 0
+    for _ in range(100):
+        recorded += moves.reconcile(_context(desk))
+        if desk.rows("SELECT 1 FROM hub.topic_move_scan WHERE topic_id IS NULL"):
+            return recorded
+    raise AssertionError("the reconciliation did not go round")
+
+
+def test_the_reconciliation_records_each_organizations_move_by_its_own_configuration(desk: Desk) -> None:
+    """Both organizations name one topic ref, each with its own workflow and a task in a status of it. A's status is
+    archived without a move (the previous code's write): the reconciliation records A's move alone, with A's status and
+    A's admin, and B's topic none. Then B's status as well: B's own move, and the job moves each task to the successor
+    of its own organization's archive."""
+    flow, (a1, a2) = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, flow.id).status_code == 200
+    ours = _tasks(desk, subject, a1, 1)
+    other = _other(desk)
+    _same_topic(other, subject)
+    theirs_flow, (b1, b2) = _flow(other)
+    assert assign(other, subject, theirs_flow.id).status_code == 200
+    theirs = _tasks(other, subject, b1, 1)
+    _unrecorded_archive(desk, a1, a2)
+    assert _reconciled(desk) == 1
+    moved = desk.rows(
+        "SELECT org_id::text, statuses::text[], requested_by::text FROM hub.topic_move WHERE topic_id = %s", subject
+    )
+    assert moved == [(desk.org, [a1], desk.scene.admin.id)]
+    _unrecorded_archive(other, b1, b2)
+    assert _reconciled(desk) == 1
+    moved = desk.rows(
+        "SELECT org_id::text, statuses::text[] FROM hub.topic_move WHERE topic_id = %s ORDER BY org_id = %s",
+        subject,
+        desk.org,
+    )
+    assert moved == [(other.org, [b1]), (desk.org, [a1])]
+    _drain(desk)
+    assert stored(desk, ours[0])[1] == a2
+    assert stored(other, theirs[0])[1] == b2
+    assert _reconciled(desk) == 0
