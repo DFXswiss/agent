@@ -722,9 +722,9 @@ def test_a_configuration_request_of_the_organization_waits_for_no_step(
     """ADR-1191 section 3: a job holds no lock a call waits for beyond the bound. A step holds the configuration it
     moves by - the topic's row of `hub.topic_workflow` and its workflow's row, `FOR SHARE` as a status change holds
     them - never the organization's lock of the configuration, so a configuration request of another workflow or topic
-    of the organization goes on while a step runs, also one whose pages are cold (a step of 5 tasks held that lock up to
-    228.5 ms at 100,000 tasks, inventory M-PR2190). A change of the moving topic itself waits for the step's commit
-    (`test_a_change_that_waits_for_a_running_step_is_carried_out_by_the_next`)."""
+    of the organization goes on while a step runs, also one whose pages are cold (a step of 5 tasks held the
+    organization's lock up to 228.5 ms at 100,000 tasks before, inventory M-PR2190). A change of the moving topic
+    itself waits for the step's commit (`test_a_change_that_waits_for_a_running_step_is_carried_out_by_the_next`)."""
     subject, tasks, _new, own = _changed(desk, count=2)
     other, _other_own = _flow(desk)
     elsewhere = topic(desk)
