@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.ghmirror import checks, ci, cli, projector, rebuild, store
+from agent_hub.ghmirror import checks, ci, cli, facts, projector, rebuild, store
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.ghmirror.support import APP_HOOK, INSTALLATION, MARKER, Connection, Sent, one, stored
 
@@ -582,8 +582,15 @@ def test_a_nameless_delivery_stored_with_the_switch_off_keeps_its_commit_unknown
     nameless = run(1, "completed", 2, conclusion="failure")
     nameless["check_run"] = {key: value for key, value in nameless["check_run"].items() if key != "id"}
     records = "SELECT count(*) FROM hub.gh_sync_reason WHERE kind = 'delivery' AND head_sha = %s"
+    # one without its commit either: its replay records nothing, as a replay records no delivery of S3a again
+    blind_run = {key: value for key, value in nameless["check_run"].items() if key != "head_sha"}
+    blind = {**nameless, "check_run": blind_run}
     with writer.transaction(force_rollback=True):
-        for item in (Sent("check_run", nameless), Sent("check_run", run(2, "completed", 3, conclusion="success"))):
+        for item in (
+            Sent("check_run", nameless),
+            Sent("check_run", blind),
+            Sent("check_run", run(2, "completed", 3, conclusion="success")),
+        ):
             stored(writer, item, NOW)
         while projector.project_one(writer, NOW) is not None:  # the switch off
             pass
@@ -592,6 +599,7 @@ def test_a_nameless_delivery_stored_with_the_switch_off_keeps_its_commit_unknown
             cli.request_rebuild(writer, NOW)
             project_all(writer)
             assert one(writer, records, HEAD) == (1,)
+            assert one(writer, "SELECT count(*) FROM hub.gh_sync_reason WHERE head_sha IS NULL") == (0,)
             found = head(writer)
             assert (found.state, found.reasons) == ("unknown", ("unsettled",))
 
@@ -731,3 +739,109 @@ def test_a_commit_with_more_rows_than_read_is_unknown(writer: Connection, table:
         writer.execute(rows[table], (REPO_ID, HEAD, NOW, NOW, ci.MAX_ROWS + 1))
         found = head(writer)
         assert (found.state, found.reasons, found.workflow_runs) == ("unknown", ("too_many",), ())
+
+
+def test_a_delivery_taken_with_the_switch_off_is_not_projected_before_any_further_step(writer: Connection) -> None:
+    """The range counts only while the projector's last step ran with the switch on: a failing run taken with it off
+    makes the head `unknown` at once, also when the switch is on again and the projector took no step since."""
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("check_run", run(1, "completed", 2, conclusion="success"))])
+        assert head(writer).state == "success"
+        stored(writer, Sent("check_run", run(2, "completed", 3, conclusion="failure", name="test")), NOW)
+        assert projector.project_one(writer, NOW) is not None  # the switch off: skipped
+        found = head(writer, enabled=True)
+        assert (found.state, found.reasons) == ("unknown", ("not_projected",))
+
+
+def test_a_held_status_repairs_a_failed_copy_in_a_rebuild(writer: Connection) -> None:
+    """Copy B of a status fails with an error of the projector and opens its reason `failed`; a rebuild replays copy A
+    (written) and copy B (held), which repairs B's reason, so the head reads `success` again."""
+    payload = status(70, "success", 2)
+
+    def failing(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("the write of copy B fails")
+
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("status", payload)])
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(store, "apply", failing)
+            deliver(writer, [Sent("status", {**payload, "installation": {"id": INSTALLATION}}, APP_HOOK)])
+        found = head(writer)
+        assert (found.state, found.reasons) == ("unknown", ("unsettled",))
+        assert one(writer, "SELECT kind, object_id, cause FROM hub.gh_sync_reason WHERE closed_at IS NULL") == (
+            "status",
+            70,
+            "failed",
+        )
+        cli.request_rebuild(writer, NOW)
+        project_all(writer)
+        assert one(writer, "SELECT count(*) FROM hub.gh_sync_reason WHERE closed_at IS NULL") == (0,)
+        assert head(writer).state == "success"
+
+
+@pytest.mark.parametrize("first", ["success", "failure"])
+def test_a_tie_ends_alike_in_both_orders(writer: Connection, first: str) -> None:
+    """Two facts of one run at the same order key with different digests: whichever comes first, the larger digest is
+    kept, and the run has its open reason `tie` (both decisions of `checkstore.decide`, written and kept)."""
+    second = "failure" if first == "success" else "success"
+    sent = [Sent("check_run", run(1, "completed", 3, conclusion=first))]
+    sent.append(Sent("check_run", run(1, "completed", 3, conclusion=second)))
+    rows = in_order(writer, sent)
+    assert rows == in_order(writer, list(reversed(sent)))
+    assert [(kind, object_id, cause) for kind, object_id, _, cause, _ in rows["open_reasons"]] == [
+        ("check_run", 1, "tie")
+    ]
+
+
+def test_the_readers_of_a_payload_at_their_edges() -> None:
+    """The branches of `agent_hub.ghmirror.checks` no delivery above reaches."""
+    assert checks._word(5) is None
+    assert checks._numbers("12") == ()
+    assert checks._numbers([{"number": 3}, {"number": 3}, {"number": "x"}, 7]) == (3,)
+    # an App that names itself only on the run's suite
+    payload = run(1, "completed", 3, conclusion="success")
+    item = {key: value for key, value in payload["check_run"].items() if key != "app"}
+    item["check_suite"] = {**item["check_suite"], "app": {"id": INVENTED[0], "slug": INVENTED[1]}}
+    found = checks.read_all("check_run", {**payload, "check_run": item}, enabled=True).checks
+    assert found is not None
+    assert isinstance(found.fact, checks.CheckRunFact)
+    assert (found.fact.app_id, found.fact.app_slug) == INVENTED
+    # a workflow run ID too large for the object of its reasons
+    huge = workflow_run(1, "completed", 3, conclusion="success", run_id=checks.RUN_ID_MAX + 1)
+    with pytest.raises(facts.Missing) as refused:
+        checks.read_all("workflow_run", huge, enabled=True)
+    assert (refused.value.field, refused.value.kind, refused.value.object_id) == ("workflow_run.id", "delivery", None)
+    assert checks.named("workflow_run", huge) == ("delivery", None, REPO_ID)
+    assert checks.named("workflow_run", workflow_run(3, "completed", 3)) == (
+        "workflow_run",
+        checks.reason_object(900, 3),
+        REPO_ID,
+    )
+    # the commit of a status, and none of an event outside S4
+    assert checks.head_of("status", status(70, "success", 1)) == HEAD
+    assert checks.head_of("check_suite", {"check_suite": {"head_sha": HEAD}}) is None
+    assert checks.known("status", None)
+    assert not checks.known("check_run", "moved")
+
+
+def test_an_error_of_a_delivery_with_the_switch_on_names_s4_s_object_or_s3a_s(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An error that is no `Missing` (`projector._project`): with the switch on, a delivery of S4 names its object and
+    commit (`checks.named`, `checks.head_of`), and a delivery of another event the object S3a names (`facts.named`)."""
+
+    def failing(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("the write fails")
+
+    suite = {"action": "completed", "check_suite": {"id": 500}, **REPOSITORY}
+    monkeypatch.setattr(store, "apply", failing)
+    with writer.transaction(force_rollback=True):
+        failed_run = Sent("check_run", run(1, "completed", 3, conclusion="failure"))
+        steps = deliver(writer, [failed_run, Sent("check_suite", suite)])
+        assert [(step.outcome, step.name) for step in steps] == [("failed", "check_run"), ("failed", "check_suite")]
+        reasons = "SELECT kind, object_id, repository_id, cause, head_sha FROM hub.gh_sync_reason ORDER BY seq"
+        kind, object_id, repository_id = facts.named("check_suite", suite)
+        assert writer.execute(reasons).fetchall() == [
+            ("check_run", 1, REPO_ID, "failed", HEAD),
+            (kind, object_id, repository_id, "failed", None),
+        ]

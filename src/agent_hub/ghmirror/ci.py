@@ -23,10 +23,12 @@ before it completed, a status's its state and none while `pending`. The state is
 - `switch_off`: the switches `github_mirror` and `github_mirror_checks_model` are not both on (`enabled`, `enabled_in`);
 - `not_projected`: S4's events were not projected over the whole stored range - the projector took a delivery with the
   switch off since its last replay from the first stored delivery (`gh_position.checks_since` is not 0); a rebuild of
-  the mirror with the switch on (`agent-hub ghmirror rebuild`) covers the range again. A projector that has taken no
-  step yet (position 0 with `checks_cleared`, `checks_since` still NULL) has nothing outside the range, so it counts as
-  projected (`POSITION`); a rebuild's start sets `checks_cleared` false, so its position 0 counts so only after a
-  clearing with the switch on emptied S4's tables;
+  the mirror with the switch on (`agent-hub ghmirror rebuild`) covers the range again. The range counts only while the
+  projector's last step ran with the switch on (`checks_through` is its position), so a delivery taken with the switch
+  off makes it `not_projected` at once, before any further step; a projector that has taken no step yet (position 0
+  with `checks_cleared`, `checks_since` still NULL) has nothing outside the range, so it counts as projected
+  (`POSITION`); a rebuild's start sets `checks_cleared` false, so its position 0 counts so only after a clearing with
+  the switch on emptied S4's tables;
 - `rebuilding`: a rebuild of the mirror is requested, clears or replays (`agent_hub.ghmirror.rebuild`), before or
   after the rows are read, or one started while they were read (`AGAIN`);
 - `projector_behind`: a stored delivery waits for the projector longer than `LAG_SECONDS`;
@@ -72,7 +74,8 @@ _OPEN = (
 )
 POSITION = (
     "SELECT p.replay_until IS NOT NULL OR p.clearing OR p.rebuild_requested_at IS NOT NULL,"
-    " COALESCE(p.checks_since, CASE WHEN p.seq = 0 AND p.checks_cleared THEN 0 END),"
+    " CASE WHEN p.seq = 0 AND p.checks_cleared AND p.checks_since IS NULL THEN 0"
+    " WHEN p.checks_through = p.seq THEN p.checks_since END,"
     " (SELECT r.received_at FROM hub.github_delivery_raw r WHERE r.seq > p.seq ORDER BY r.seq LIMIT 1),"
     " p.checks_rebuilds FROM hub.gh_position p WHERE p.name = 'projector'"
 )
@@ -165,7 +168,7 @@ class HeadChecks:
     """`success`, `failure`, `pending` or `unknown`."""
     as_of: datetime | None = None
     counts: dict[str, int] = field(default_factory=dict)
-    """The counted runs and statuses per result, as `hub.core_pull.ci_counts` names them."""
+    """The counted runs and statuses per result, as `hub.core_pull.ci_counts` names them; empty while `unknown`."""
     reasons: tuple[str, ...] = ()
     """Why the state is `unknown`; empty otherwise."""
     runs: tuple[Run, ...] = ()
@@ -189,18 +192,9 @@ def head_checks(connection: Any, repository_id: int, head_sha: str, now: datetim
     still_rebuilding, rebuilds_after = connection.execute(AGAIN).fetchone()
     rebuilding = bool(rebuilding or still_rebuilding or rebuilds_after != rebuilds)  # `AGAIN`
     newest_statuses: dict[str, Any] = {}
-    for row in statuses:  # newest first: the first status of a context is its newest
+    for row in statuses:  # newest first: the first status of a context is its newest (the highest ID)
         newest_statuses.setdefault(row[1], row)
-    rows = [
-        derive.CheckRow("check_run", row[9] or "", str(row[3]), int(row[0]), row[6] if row[5] == "completed" else None)
-        for row in runs
-    ]
     flow_missing = any(row[2] == ACTIONS_SLUG and row[9] is None for row in runs)
-    rows += [
-        derive.CheckRow("status", "", str(row[1]), int(row[0]), None if row[2] == "pending" else row[2])
-        for row in newest_statuses.values()
-    ]
-    state, counts = derive.rollup(derive.counted_results(rows))
     times = [row[7] for row in runs] + [row[4] for row in newest_statuses.values()]
     unsettled = unheld or flow_missing or any(row[8] for row in runs) or any(row[5] for row in newest_statuses.values())
     reasons = [
@@ -217,8 +211,17 @@ def head_checks(connection: Any, repository_id: int, head_sha: str, now: datetim
         if holds
     ]
     as_of = max(times) if times else None
-    if reasons or state not in ("success", "failure", "pending"):
-        return HeadChecks(UNKNOWN, as_of, counts, tuple(reasons) or ("not_held",))
+    if reasons:  # decided before the rollup, which a commit read whole and current only needs
+        return HeadChecks(UNKNOWN, as_of, {}, tuple(reasons))
+    # The pull reader's rule supersedes only a check run by a check run (`derive._superseded`), so only the runs go
+    # through it; a status counts once per context at its newest, as read above. A commit with a run or a status (no
+    # `not_held`) has a result, so the state is `success`, `failure` or `pending`.
+    results = derive.counted_results(
+        derive.CheckRow("check_run", row[9] or "", str(row[3]), int(row[0]), row[6] if row[5] == "completed" else None)
+        for row in runs
+    )
+    results += [None if row[2] == "pending" else row[2] for row in newest_statuses.values()]
+    state, counts = derive.rollup(results)
     return HeadChecks(
         state,
         as_of,

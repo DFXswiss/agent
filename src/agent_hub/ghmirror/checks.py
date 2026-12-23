@@ -258,9 +258,7 @@ OBJECTS: Mapping[str, str] = {"check_run": "check_run", "workflow_run": "workflo
 
 
 def known(event: str, action: object) -> bool:
-    """Whether S4 projects this event and action (a `status` has no action)."""
-    if event not in ACTIONS:
-        return False
+    """Whether S4 projects this action of one of its events (`EVENTS`; a `status` has no action)."""
     actions = ACTIONS[event]
     return actions is None or (isinstance(action, str) and action in actions)
 

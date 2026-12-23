@@ -120,9 +120,12 @@ def _workflow_run(step: _Step, fact: WorkflowRunFact) -> None:
 
 def _status(step: _Step, fact: StatusFact) -> None:
     """A status is written once: a copy of a status already held writes nothing and is not judged by its time, so two
-    copies with different `received_at` end in the same state in either order."""
+    copies with different `received_at` end in the same state in either order. In a replay a held copy still repairs
+    the reasons its delivery's failed first projection left (`store._Step.repair`), as a skipped fact does."""
     subject = Subject("status", fact.id, fact.repository_id, fact.sha)
     if step.connection.execute(FIND_STATUS, (fact.id,)).fetchone() is not None:
+        if not step.record:
+            step.repair(subject)
         return
     if not _guarded(step, subject, INSERT, fact.as_of):
         return
