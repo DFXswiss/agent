@@ -36,7 +36,7 @@ in…", "If the browser didn't open, visit:", the code page's authorize URL (sco
 with ``--email``) and "Paste code here if prompted >", then "Finishing sign-in…". A refused code ends it at once with
 `REFUSED` ("Couldn't log in: That code wasn't accepted. …") and exit 1, as the real program does - a missing code,
 a code without its state, a wrong state, or a grant the endpoint refuses (``invalid_grant``, any description);
-a technical failure of the exchange (whatever the request or a read raises, an error answer whose ``error`` is not
+a technical failure (every other exception of the request or a read, an error answer whose ``error`` is not
 ``invalid_grant`` (also an error body that is no object or cannot be read), an answer that cannot
 be read or parsed or is no object or holds no valid token, an ``expires_in`` that is missing, malformed or too large,
 a ``refresh_token``, ``scope`` or ``account.email_address`` that is neither text nor null) ends with `FAILED_PREFIX`
@@ -108,8 +108,8 @@ REFUSED = (
 """The full login's answer to a refused code, word for word as the real program shows it before it ends."""
 FAILED_PREFIX = "Couldn't log in: "
 """The start of the full login's answer to a technical failure of the code exchange (the token endpoint not
-reached or any other failure of the request or a read, an error answer other than a refused grant, an answer that
-cannot be read or parsed or is no object, no valid token, no valid expiry, a malformed field it stores).
+reached, any other exception of the request or a read than an error answer, an error answer other than a refused
+grant, an answer that cannot be read or parsed or is no object, no valid token or expiry, a malformed stored field).
 Measured: the real program ends a refused code with `REFUSED` and exit 1, with 2.1.330 and 2.1.355 (CLI-355
 decision 7); it ends a failed keychain lookup, a failure to save the login, with ``Couldn't log in: Couldn't
 save your login …`` and exit 1, with 2.1.330 only (KOR-71).
@@ -131,7 +131,7 @@ class LoginError(Exception):
 
 class ExchangeFailed(LoginError):
     """A technical failure of the code exchange, not a refused code, state or grant: the request or a read failed in
-    any way (`_transport_failure`), the token endpoint answered with an error other than a refused grant, gave an
+    outright (`_transport_failure`), the token endpoint answered with an error other than a refused grant, gave an
     answer that cannot be read or parsed or is no object, or gave no valid token, no valid expiry or a malformed field
     the full login stores. ``setup-token`` shows its message as every other ``OAuth error`` (KOR-21 decision 6): for
     an error answer the endpoint's description when it is non-empty text, else the status; the full login shows
