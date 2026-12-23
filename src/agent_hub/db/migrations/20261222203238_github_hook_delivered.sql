@@ -5,7 +5,7 @@
 -- `received_at` of them, the two figures the operator's list of hooks shows (`GET /v1/platform/github-hooks`,
 -- `agent_hub.webhooks.store.LISTED_HOOKS`). That list counted every feed row of each hook at every request, so it grew
 -- with the feed, which is never deleted (E-66): 126 to 152 ms at 975,000 feed rows on develop 17d7b1eb, the violation
--- V67 of `docs/platform/hub-call-inventory.md`. Now the feed's one write (`store.record`) moves the row of its hook in
+-- V68 of `docs/platform/hub-call-inventory.md`. Now the feed's one write (`store.record`) moves the row of its hook in
 -- the same statement (`store.RECORD`, an insert with a data-modifying `WITH`), and the list reads it by the hook's key.
 -- An update only adds to `deliveries` and only raises `last_received_at`; no row is deleted (E-66).
 --
@@ -19,7 +19,7 @@
 -- about 50 ms in every run. Those runs timed the fill right after the seed; two later runs at 25,000 had one step of
 -- 66.2 and 103.5 ms each (the others 5 to 16 ms), the server still working off the seed, so the test now quiets the
 -- database before the fill as before its timed calls (`tests/platform/hub/quiet.py`): then the slowest step of three
--- runs 10.5, 17.6 and 12.0 ms. See `docs/platform/hub-call-inventory/V67.md`.
+-- runs 10.5, 17.6 and 12.0 ms. See `docs/platform/hub-call-inventory/V68.md`.
 
 CREATE TABLE hub.github_hook_delivered (
   hook_id          uuid        PRIMARY KEY,

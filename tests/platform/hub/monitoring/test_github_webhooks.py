@@ -881,7 +881,7 @@ def kept_and_counted(owner: psycopg.Connection[Any]) -> tuple[set[tuple[Any, ...
 
 
 def test_the_hook_list_shows_the_figures_the_feed_s_write_keeps(watch: Watch, owner: psycopg.Connection[Any]) -> None:
-    """V67 (`docs/platform/hub-call-inventory.md`): the operator's list no longer counts the feed; the feed's write
+    """V68 (`docs/platform/hub-call-inventory.md`): the operator's list no longer counts the feed; the feed's write
     moves its hook's kept deliveries and newest delivery in the same statement (`store.RECORD`), and the list shows
     them - the same figures a count of the feed gives, a hook without a delivery 0 and no time."""
     operator = admin(watch)

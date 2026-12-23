@@ -78,7 +78,7 @@ PULL_QUERY = (
     pullRequest(number: $number) {"""
     + _LIST_FIELDS
     + """
-      baseRefOid merged mergedAt closedAt changedFiles
+      id baseRefOid merged mergedAt closedAt changedFiles
       mergedBy { __typename login }
       allComments: comments(first: 100, after: $comments) @include(if: $withComments) {
         pageInfo { hasNextPage endCursor }
@@ -539,6 +539,19 @@ class Pull:
     """GitHub's `changedFiles`: the number of files of the diff from the merge base with the base branch to
     `head_sha`, of the same answer (`hub.core_pull.changed_files`); `parse_pull` always sets it, None only for a pull
     request built without it, which the coordinator reads as unknown (`coordinator.machine.Facts.unchanged`)."""
+    node_id: str | None = None
+    """GitHub's node ID of the pull request (`id`), kept in `hub.core_pull.node_id` for the hub's own Ready write
+    (`agent_hub.prflow.ready`, WP-29b): the writer reads no node ID of its own (E-93). None when GitHub's answer names
+    none in GitHub's form (an older answer, a test's)."""
+
+
+NODE_ID_RE = re.compile(r"[A-Za-z0-9_=+/-]{1,128}")
+"""The form of a node ID as GitHub answers it (the CHECK of `hub.core_pull.node_id`)."""
+
+
+def _node_id(node: Any) -> str | None:
+    found = node.get("id") if isinstance(node, Mapping) else None
+    return found if isinstance(found, str) and NODE_ID_RE.fullmatch(found) else None
 
 
 def _state(node: Any) -> str:
@@ -622,6 +635,7 @@ def parse_pull(node: Any, *, comments: bool = True, contexts: bool = True) -> Pu
         checks=checks,
         checks_cursor=checks_cursor,
         changed_files=_count(node, "changedFiles"),
+        node_id=_node_id(node),
     )
 
 

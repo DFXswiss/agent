@@ -664,7 +664,15 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
-        "core_pull": (Kept(ORG, ("id",), bumped=("read_at", "written_by", "delivery_seq", "claimed", "changed_at")),),
+        # `claimed` and `responsible_task` are derived by the database (20261214231556_core_pull_claimed,
+        # 20261222190503_core_pull_responsible_task): a change of them alone keeps no version
+        "core_pull": (
+            Kept(
+                ORG,
+                ("id",),
+                bumped=("read_at", "written_by", "delivery_seq", "claimed", "changed_at", "responsible_task"),
+            ),
+        ),
         "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes

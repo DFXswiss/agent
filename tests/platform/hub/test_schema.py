@@ -196,6 +196,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("core_pull_changed_by",),
             ("core_pull_claimed",),
             ("core_pull_claimed_now",),
+            # the stored responsible task (ADR-1191 V47, migration 20261222190503_core_pull_responsible_task)
+            ("core_pull_responsible_now",),
+            ("core_pull_title_lock",),
+            ("core_pull_title_task",),
             ("device_presence_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
@@ -242,6 +246,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_workflow_status",),
             ("vault_send_subject",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
+            ("work_log_spent",),  # ADR-1191, migration 20261222131500_task_spent_seconds: the time spent on the task
             *((f"{table}_removed",) for table in ARCHIVED if table not in NOT_COPIED),
         ]
     )
@@ -433,7 +438,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # 20261211180947_work_watchers); a due day the job reached likewise (20261216091853_work_dates)
     # SELECT, INSERT, UPDATE:
     # a hook is retired, never deleted; the daily counters and each hook's kept figures only grow (E-66, ADR-798 A1.2,
-    # V67 of docs/platform/hub-call-inventory.md)
+    # V68 of docs/platform/hub-call-inventory.md)
     # SELECT, INSERT, UPDATE:
     # a board and a column are archived, a status leaves a column by an ended row (E-66; ADR-906 section 3,
     # migration 20261214072649_boards);
@@ -543,6 +548,9 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "device_retired_final",
         "core_pull_claimed",
         "core_pull_claimed_now",
+        "core_pull_responsible_now",
+        "core_pull_title_lock",
+        "core_pull_title_task",
         "core_pull_changed",
         "core_pull_changed_by",
         "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull

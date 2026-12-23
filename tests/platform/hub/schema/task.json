@@ -41,7 +41,8 @@
     ["sprint_id", "uuid"],
     ["points", "integer"],
     ["start_date", "date"],
-    ["due_date", "date"]
+    ["due_date", "date"],
+    ["spent_seconds", "integer"]
   ],
   "unique": [
     "org_id, number"
@@ -91,7 +92,9 @@
       "20261214072516_work_logs)",
       "the rank in the one order of the organization (ADR-906 section 3, migration 20261214072649_boards)",
       "the sprint and the story points (ADR-906 section 4, migration 20261216091619_sprints)",
-      "the start and the due date (ADR-906 section 5, migration 20261216091853_work_dates)"
+      "the start and the due date (ADR-906 section 5, migration 20261216091853_work_dates)",
+      "the time spent, the sum of the live work logs kept by the trigger `work_log_spent` (ADR-1191, migration",
+      "20261222131500_task_spent_seconds)"
     ],
     "unique": [
       "KOR-52"
