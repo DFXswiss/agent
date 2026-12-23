@@ -72,6 +72,7 @@ https://agent.dfx.swiss/github/DFXswiss/agent/pull/2029
 - A later change of the text keeps the line: the same component puts it first whatever the session sent.
 - A pull request a person opened on GitHub directly gets the line by a job the hub starts when the `opened` delivery arrives.
 - A change of the text on GitHub itself gets the line back by a job the hub starts when the `edited` delivery arrives; it writes only when the line is not first.
+- That job must not lose a crossing update: when an update of a session or a person whose text already carries the line crosses the job's own write, the newer text stays on GitHub, never the job's older one.
 - The rule for pull request texts ([pull request text sections](adr/702-pull-request-text-sections.md), `CONTRIBUTING.md` "Pull request text") is amended: the line stands before the summary and counts for no limit.
   Both copies of the rule, the device's and the hub's, change together, and their parity test covers the line.
 - The cost is one more write per created pull request; the measured hour had 14 creations.
@@ -79,17 +80,9 @@ https://agent.dfx.swiss/github/DFXswiss/agent/pull/2029
 How the line is built (pull request #2279, behind the switch `pull_page_link`):
 
 - The hub decides at the registration: the runner names the repository of a creation or of a change of the text, and the hub answers the address without its number while the switch is on and it coordinates the repository (`agent_hub.operations.pullpage`); the runner appends the number and applies the answer, nothing more.
-- A second write of a creation that fails leaves the pull request as it is: the runner logs it, and the job of the `opened` or `edited` delivery puts the line first.
-- A creation of the session found again after a lost answer gets the line; a pull request somebody else opened is left to the job of its `opened` delivery.
-- The job (`pulls.page_link`) takes the text from the delivery, never from a read, waits a few seconds after noting it so that a newer delivery of the same pull request replaces the older one, and writes through the hub's coordination writer with the operation `pull.text`, which sends nothing but the text.
-- The echo of the job's own write is never noted, so a person's edit that crossed the write is judged and gets the line first in the person's text.
-- The job never writes a text older than a delivery the hub stored for that pull request: right before a write it looks for a newer stored delivery of it, and with one it writes nothing and judges the newer one when it is noted.
-- Only a delivery the job notes counts as newer: the noting, the search after a start and the look before a write take the rows from one definition, so a copy of the App's own hook, the echo of the job's own write and a delivery out of form never hold a write back.
-- When the look before a write reaches its bound without an answer, the note stays and the next pass looks on from the last row read, until the job knows.
-- The job keeps nothing of its own: after a start of the hub, and after a note left out for its bound, it notes again the stored `opened` and `edited` deliveries of the last hour, which the hub keeps anyway.
-  A pull request opened while the hub was stopped for longer gets the line with its next delivery.
-- A note leaves the job only with a decision: while the writer is not ready after a start, or does not yet know which repositories it reaches, the job judges nothing and keeps every note.
-  A write that reached nothing at GitHub, was held by GitHub's rate limit or got no usable answer is tried again later, with a growing pause and a bound on the attempts.
+- A second write of a creation that fails leaves the pull request as it is: the runner logs it, and the line follows with the hub's job of the `opened` and `edited` deliveries, which comes as its own pull request.
+- A creation of the session found again after a lost answer gets the line; a pull request somebody else opened gets it from that job.
+- A change through the platform that sends no text leaves the text as it is; a missing line there also follows with that job.
 
 ### What a record is
 
@@ -375,6 +368,9 @@ Each step is complete in itself and behind its own switch.
 - The classes: prompts, `REVIEW.md`, the harms, the hub's writing of to-dos from a record, and the changed merge condition.
 - The record decides: the hub takes reviews from records only, and the light checks start on the record.
 - The comments end, repository by repository, and the link line is written.
+  The link line comes in two steps.
+  First the runner's write and the rule for pull request texts (pull request #2279).
+  Then the hub's job for pull requests opened or edited on GitHub, as its own pull request after it.
 - The other kinds of record follow the review, one kind at a time.
 - All other repositories, after the core repositories: the hub keeps repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request` and `github.push`.
   It keeps them in a row of its own per pull request (`hub.pull_record_pull`), because `hub.core_pull`, `hub.core_pull_task` and the route `GET …/pulls/{owner}/{name}/{number}` serve the core repositories only.

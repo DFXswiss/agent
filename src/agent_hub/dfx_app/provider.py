@@ -37,8 +37,7 @@ the merge writer, the coordination writes and the approval check - takes its tok
   attribute, repr or error that holds it. The client sends only below `/repos/<owner>/<name>/` of its repository
   (`cross_repo` otherwise), sends a write only to the paths of its operation (`WRITES`; a ref update through
   `/git/refs` is never one), refuses a commit status named like the approval check outside the role `approval`
-  (`approval_forgery`), sends the text write of `pull.text` with exactly the field `body` (`TEXT_ONLY`, `body_refused`
-  otherwise), and sends GraphQL only for an operation that allows it, a mutation only from the fixed texts of
+  (`approval_forgery`), and sends GraphQL only for an operation that allows it, a mutation only from the fixed texts of
   its operation (`MUTATIONS`); a protected operation sends only its merge (`PUT .../pulls/{number}/merge` with `sha`
   the authorized head) and the two queue mutations of ADR-1471.
 - **One quota**: every token of the installation shares one rate limit at GitHub, so the provider keeps one
@@ -147,14 +146,9 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
         ("POST", re.compile(r"check-runs")),
         ("PATCH", re.compile(r"check-runs/[0-9]{1,20}")),
     ),
-    # the text of one pull request with the address of its page first (PR-2279, `agent_hub.pulls.page_link`): only the
-    # field `body` (`TEXT_ONLY`), never its title, state, base or anything else of the pull request
-    "pull.text": (("PATCH", re.compile(r"pulls/[0-9]{1,10}")),),
 }
 """The only write paths (below `/repos/<owner>/<name>/`) each operation may send; an operation not named writes
 nothing. `tests/platform/hub/dfx_app/test_identity_file.py` keeps this table and `dfx_app.json` in step."""
-TEXT_ONLY = frozenset({"pull.text"})
-"""The operations whose write carries exactly the one field `body` (`ScopedClient._check_write`, `body_refused`)."""
 ENQUEUE = (
     "mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head})"
     " { mergeQueueEntry { id } } }"
@@ -1107,10 +1101,6 @@ class ScopedClient:
                 break
         else:
             raise DfxAppError("path_refused")
-        if name in TEXT_ONLY and (
-            not isinstance(body, dict) or set(body) != {"body"} or not isinstance(body["body"], str)
-        ):
-            raise DfxAppError("body_refused")
         if self.operation.protected:
             authorization = self._authorization
             if (

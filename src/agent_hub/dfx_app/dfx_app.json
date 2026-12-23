@@ -94,13 +94,6 @@
         "pull_requests": "write"
       }
     },
-    "pull.text": {
-      "role": "coordinator",
-      "permissions": {
-        "metadata": "read",
-        "pull_requests": "write"
-      }
-    },
     "approval.check": {
       "role": "approval",
       "permissions": {
