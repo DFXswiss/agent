@@ -110,7 +110,12 @@ What stood in the way:
    The review record names the model the reviewer ran with, as every record does ([KONZEPT E-80](../KONZEPT.md#e-80)); the reason is the row of the task.
 5. **Every gate counts it.**
    For a pull request one of whose tasks has a fallback (`review2_fallback.for_pulls` over `hub.core_pull_task`), a Review 2 whose pass lanes all name the base's `review2_model` counts beside one of the preferred model; lanes of the two mixed never count.
-   That holds for the merge executor's, auto-merge's and the Ready rule's facts (`agent_hub.automerge.hubfacts.build` with `fell_back`, `rules.guard.guarded`), the hub's pull request rows (`agent_hub.pulls.store.counted_review`), the coordinator (`coordinator.store.reviews_of`, `carry`, `writes.record_review`), the guard of open pull requests (`openpulls.store.review2_due`) and the merge obligations: the hub names the model in its answer to `POST /v1/device/pr-outcomes` (`review2_fallback`), and the runner's facts of a merged link count it (`agent_runner.contexts.obligations`, `review_rule.Requirement.fallback`).
+   That holds for:
+   - the merge executor's, auto-merge's and the Ready rule's facts (`agent_hub.automerge.hubfacts.build` with `fell_back`, `rules.guard.guarded`);
+   - the hub's pull request rows (`agent_hub.pulls.store.counted_review`);
+   - the coordinator (`coordinator.store.reviews_of`, `carry`, `writes.record_review`);
+   - the guard of open pull requests (`openpulls.store.review2_due`);
+   - the merge obligations: the hub names the model in its answer to `POST /v1/device/pr-outcomes` (`review2_fallback`), and the runner's facts of a merged link count it (`agent_runner.contexts.obligations`, `review_rule.Requirement.fallback`).
 6. **Runner version.**
    An older runner reads past `review2_fallback` and would report such a Review 2 as one of another model, so this amendment raises `RUNNER_VERSION` by the raise file `runner_raises/PR-2218.json` of the kind `rule`; the hub's `MINIMUM` stays.
    Release the hub first or together with the runners: a runner of this change beside an older hub gets no `review2_fallback` and reads as before.

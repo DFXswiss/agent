@@ -199,7 +199,7 @@ def _linked(keys: Keys, task: str) -> UUID:
     repo = UUID(new_id())
     keys.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, open_issues)"
-        " VALUES (%s, %s, 'DFXswiss/agent', %s, %s, 0)",
+        " VALUES (%s, %s, 'dfxswiss/agent', %s, %s, 0)",
         repo, desk.org, now, now,
     )  # fmt: skip
     keys.execute(

@@ -56,9 +56,11 @@ _WRONG_HEAD_REASON = re.compile(
 
 @dataclass(frozen=True)
 class Requirement:
-    """The base asks for A38 reviews; `model` is the model number Review 2 must name (None: any)."""
+    """The base asks for A38 reviews; `model` is the model number Review 2 must name (None: any); `fallback` the model
+    it may name instead for a pull request whose task fell back (ADR-1882 amendment of 2026-12-23)."""
 
     model: str | None = None
+    fallback: str | None = None
 
 
 @dataclass(frozen=True)
