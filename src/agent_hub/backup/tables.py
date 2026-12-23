@@ -649,6 +649,8 @@ RULES: tuple[TableRule, ...] = (
     # the merge state of a link and the conflict notice that waits for a session (ADR-608): after their link
     TableRule("pr_link_watch", WG_ROWS),
     TableRule("pr_link_notice", WG_ROWS),
+    # the hub's own outcome of a link beside the booked one (ADR-1316 P8, `agent_hub.tasks.hub_outcomes`)
+    TableRule("pr_outcome_compare", WG_ROWS),
     # auto-merge (ADR-695 section 10): the setting of a link and the hub's decision state, after their link
     TableRule("pr_link_auto_merge", WG_ROWS),
     TableRule("auto_merge_state", WG_ROWS),

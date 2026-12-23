@@ -196,6 +196,9 @@ Paths are below `src/agent_runner`, except where a path names its package.
   - The request kind, its handler `github/pull_status.py`, the purpose `pull_status` and `P2.json` are gone; rows stored before stay readable (`stored_request_kind`, contracts/changes/ADR-1316-P2.md).
 - **Outcomes and obligations** (P8): `contexts/outcomes.py`, `contexts/obligations.py`, `POST /v1/device/pr-outcomes`, in the task `contexts`.
   - Moves to: the hub's state of merged pull requests.
+  - First slice, compare first (pull request #2178): behind the switch `pr_outcomes_compare` the hub's job `contexts.pr_outcomes_compare` derives the outcome of every link of an open task whose core pull request the hub's reader keeps (the links P3 covers) from `hub.core_pull` and keeps it beside the booked outcome with the kind of their difference (`agent_hub.tasks.hub_outcomes`, `hub.pr_outcome_compare`).
+  - It books nothing and changes nothing on the device, so `P8.json` keeps its entries.
+  - Still open: booking the outcomes of covered links from the hub's state once the counted differences allow it, the review facts and the instruction of an obligation from the hub (the instruction as a notice of P4), the links of other repositories (D-2), and then the removal of the device's round.
 - **Notices to sessions** (P4): the hub's route for its notices is built (`GET /v1/device/notices`, `POST /v1/device/notices/{id}`, hint `notice_now`; pull request #1333).
   - The device's task `notices` (`notices/delivery.py`) hands the hub's text unchanged into a session it runs and reports the outcome: delivery of the hub's order, so `execution:support`, like the delivery of the fix orders.
   - Moved: the notices of monitors to the hosted orchestrator; the hub writes their prompt, and `monitor/notices.py` with `PUT /v1/device/monitor/notices/{}` is gone.

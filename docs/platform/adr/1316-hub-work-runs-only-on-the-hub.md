@@ -172,6 +172,8 @@ The inventory lists them with their items:
 - P6: the auto-merge is carried out on the hub (with the write credential of D-1, `criteria` as D-7 says); the owner settled D-1 on 2026-12-19, and ADR-1660 builds the hub's merge executor on the shared credential provider of DFX Agent's one App.
 - P7: the pull request text rule runs on the hub.
 - P8: outcomes and obligations of merged pull requests come from the hub's state.
+  Status of 2026-12-23 (pull request #2178, first slice): the hub compares first - behind the switch `pr_outcomes_compare` its job `contexts.pr_outcomes_compare` derives the outcome of every link of an open task whose core pull request its reader keeps and keeps it beside the booked outcome with the kind of their difference (`agent_hub.tasks.hub_outcomes`, `hub.pr_outcome_compare`).
+  Nothing switches yet: the device still reads and reports, and the entries of `P8.json` stay (runner-coordination-inventory.md, "Outcomes and obligations").
 - P9: the branch keeper and the moved-target check run on the hub (D-4, D-5); P9a, the branch keeper, is done (#1965), except its migration notice to a session, which no hub code replaces yet and stays open (status lines above); P9b, the moved-target check, is open.
 - P10: the approval gate runs as a job of the hub (its check run `agent/approval` with the write credential of D-1; it moves into the hub process as D-3 says); it waits for the owner's decision D-1.
 - P11a: the coordination part of the CI controller moves to the hub (its statuses, check runs and gate dispatches with the write credential of D-1); it waits for the owner's decision D-1.

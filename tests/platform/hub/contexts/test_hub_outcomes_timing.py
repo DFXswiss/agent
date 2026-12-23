@@ -5,8 +5,9 @@
 The volume is that of `test_pr_watch_pull_timing.py` (the core pull requests' timing seed of 50 repositories with 1,000
 pull requests each and about 303,000 task links, the 6,000 links of the workgroup, `reasons_timing.prepare`), with every
 link of the workgroup joined to a pull request of the seed that the hub's records tie to the link's task and every
-repository read by a reader that is `ok` (`JOIN`), so every link is covered. A third of those pull requests are merged
-and a third closed on GitHub, and a sixth of the links have an outcome booked (`ENDS`), so every kind is written.
+repository read by a reader that is `ok` (`JOIN`), so every link of an open task is covered (about 5,650 of the 6,050
+watch rows). A third of those pull requests are merged and a third closed on GitHub, and a sixth of the links have an
+outcome booked (`ENDS`, beside the outcomes the seed's links carry), so every kind is written.
 
 Three passes are measured, each window by window as the job runs them: the first, which inserts a row for every link;
 a second without a change, which writes nothing; and a third after every merged pull request was reopened, which
@@ -119,9 +120,9 @@ def test_every_statement_of_a_compare_pass_stays_below_100_ms(
         return counts
 
     first = measured("first pass", lambda took: _pass(migrated_db, hub.clock(), generic=False, took=took))
-    # every link of the workgroup is covered, so each kind of the seed is written
-    assert sum(first.values()) >= 6000, (watched, first)
-    assert {"same", "hub_ahead", "time"} <= set(first), first
+    # every link of an open task is covered, and each kind is written
+    assert sum(first.values()) >= 5000, (watched, first)
+    assert set(first) == set(hub_outcomes.KINDS), first
     hub.clock.advance(300)
     second = hub.clock()
     again = measured("unchanged pass", lambda took: _pass(migrated_db, second, generic=False, took=took))
