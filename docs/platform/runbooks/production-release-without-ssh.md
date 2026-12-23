@@ -26,7 +26,7 @@ into the hub's download area when the feed's signature verifies with a key `rele
 the feed, manifest and package name that commit.
 A commit that raises the minimum runner version publishes its package by hand before the hub (ADR-2207 §4a).
 The approval never signs the package, and the release key never decides when a commit goes live.
-Until the gate's publication step is built, the package is published by hand
+Until the publication timer runs on the device, the package is published by hand
 ([own-device-release.md §4](own-device-release.md#4-publish)).
 
 ## 2. What an approver needs, in order
@@ -55,5 +55,5 @@ The gate counts any key type of its allowlist (an SSH key, also one on a YubiKey
 
 ## 5. The device side, once
 
-The operator's steps on the production device - the gate with its keys and its mirror, its configuration with `REQUIRED_KEYS=1`, the target and reader key, the allowlist, the hook and `release-gated` with `mode approved-commit`, then the timer - stand in the order to run them in the stack's README of the infrastructure repository (DFXServer/dfxstuff `agent-hub/README.md`, "Einschalten: PRD-Release ohne SSH").
+The operator's steps on the production device - the gate with its keys and its mirror, its configuration with `REQUIRED_KEYS=1`, the target and reader key, the allowlist, the hook and `release-gated` with `mode approved-commit`, then the gate's timer and the publication timer of the runner package (`agent-hub-runner-publish`) - stand in the order to run them in the stack's README of the infrastructure repository (DFXServer/dfxstuff `agent-hub/README.md`, "Einschalten: PRD-Release ohne SSH").
 Each is a change of a running system with its own go of the owner.

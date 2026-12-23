@@ -60,7 +60,7 @@ The check needs no secret, and a device verifies the same signature again with t
 ### 4a. A release that raises the runner minimum
 
 - A commit that raises the hub's minimum runner version (`MINIMUM`, ADR-1299, ADR-1932) releases its runners before its hub (platform-release.md §1.2); its own-device package must reach the devices first, or they get no work until they install it.
-- For such a commit the holder of a release key publishes the package of `C` by hand while the hub still runs the previous commit ([own-device-release.md §4](../runbooks/own-device-release.md#4-publish), with the owner's go for that step on the device), and the approver approves the request only once `agent-platform device list` shows the own devices on the new version, or their owners accepted the wait.
+- For such a commit an operator with the deployment access to the device publishes the package of `C`, which a holder of a release key built and uploaded, by hand while the hub still runs the previous commit; this one step is outside the path without SSH ([own-device-release.md §4](../runbooks/own-device-release.md#4-publish), with the owner's go for that step on the device), and the approver approves the request only once `agent-platform device list` shows the own devices on the new version, or their owners accepted the wait.
 - The timer then finds the package of `C` published (`current`) and does nothing.
 
 ### 5. Several holders of release keys
