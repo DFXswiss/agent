@@ -53,6 +53,7 @@ from tests.platform.hub.models.test_access import (
     _settings,
 )
 from tests.platform.hub.models.test_binding import _dfx
+from tests.platform.hub.models.test_logs_kept import _read
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
@@ -575,6 +576,30 @@ def test_a_relayed_api_key_gets_the_relay_order_and_binds_its_family(
     assert entry["agent_program"] == "antigravity-cli"
 
 
+def test_a_served_relayed_pin_gets_no_access_once_the_task_read_production_logs(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-775 section 3 as amended on 2026-12-23: the relayed family is outside the permitted provider families
+    (`combinations.LOG_PROVIDERS`). With a usable record and a relay that serves it, the session gets the relay order;
+    once its task read production logs the hub's own decision gives it no access with `model_quota_exhausted` -
+    whatever record and relay - before any record is asked, and never leaves that to a runner's check."""
+    desk = _desk(keys)
+    _pooled(keys)
+    assert _put(keys, GOOGLE_KEY).status_code == 200
+    asked = _relay_ready(keys, monkeypatch, "agent.antigravity-cli", relay.RUNNER_FEATURE)
+    _platform(monkeypatch)
+    _task, session = desk.started()
+    assert _order(keys, session)[:3] == ("api_key", "own", None)
+    _read(keys, session, "ok")
+    asked.clear()
+    decided = _decide(keys, session, keys.hub.clock(), trigger=access_module.TIMER)
+    assert decided == Order(reason=access_module.QUOTA)
+    kind, _source, _key, cause = _order(keys, session)
+    assert kind is None
+    assert cause.get("reason") == access_module.QUOTA
+    assert asked == []  # failed closed before any record was asked
+
+
 @pytest.mark.parametrize(
     "features",
     [("agent.antigravity-cli",), ("agent.antigravity-cli", "model.relay")],
@@ -684,13 +709,14 @@ def test_the_second_program_walks_its_own_record_under_ck_like_the_first(
 
 
 @pytest.mark.parametrize("body", [CODEX_KEY, CODEX_LOGIN], ids=["api_key", "subscription"])
-def test_the_second_programs_family_is_left_out_once_the_task_read_production_logs(
+def test_the_second_programs_family_keeps_its_access_once_the_task_read_production_logs(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, body: dict[str, str]
 ) -> None:
-    """Production logs stay with Anthropic (ADR-775 section 3, the rule of `walk` for the first program's steps): once
-    the task has read production logs the second program's family is outside, its own step is left out before any
-    record is read (fail closed), and the session gets no access with `model_quota_exhausted` - with a usable record
-    too, never a fallback."""
+    """ADR-775 section 3 as amended on 2026-12-23 (the two programs are treated alike):
+    once the task has read production logs the second program's family keeps its access - the same order as before the
+    read. A pinned family outside the permitted provider families (here: the list without `openai`) is left out before
+    any record is read (fail closed), and the session gets no access with `model_quota_exhausted` - with a usable
+    record too, never a fallback."""
     desk = _desk(keys)
     _obeying(keys, "agent.codex-app-server")
     assert _put(keys, body).status_code == 200
@@ -703,12 +729,22 @@ def test_the_second_programs_family_is_left_out_once_the_task_read_production_lo
         assert facts is not None
         assert not facts.logs
 
+        read = dataclasses.replace(facts, logs=True)
+        reader = access_module.Reader(connection, read, hub.config.model_catalog, read.org)
+        kept = access_module._program_order(connection, read, reader)
+        assert kept is not None
+        assert (kept.kind, kept.source) == (body["access_kind"], "own")
+        assert not access_module._logs_bar(read)
+
         def never(*_args: Any) -> Any:
             raise AssertionError("no record is read once the task has read production logs")
 
+        # a family outside the closed list fails closed exactly as before the amendment
+        monkeypatch.setattr(combinations, "LOG_PROVIDERS", frozenset({"claude"}))
         monkeypatch.setattr(access_module, "program_step", never)
-        read = dataclasses.replace(facts, logs=True)
+        monkeypatch.setattr(access_module, "org_program_step", never)
         reader = access_module.Reader(connection, read, hub.config.model_catalog, read.org)
+        assert access_module._logs_bar(read)
         assert access_module._program_order(connection, read, reader) == Order(reason=access_module.QUOTA)
         # no step was read (`Reader.program`), so the former access is judged fail closed (`Reader._former_program`)
         assert reader.program == {}

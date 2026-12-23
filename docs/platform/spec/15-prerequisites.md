@@ -225,8 +225,8 @@ packages that add them.
 - Code: `claim_unanswered`
   - Where: session start (internal)
   - Class: `technical`
-  - Why it is needed: a start or resume on an access outside Anthropic claims it at the hub first, because a task that read production logs must not leave Anthropic (ADR-775 §3); the hub did not answer the claim
-  - Handling: the step the platform starts (E-05): never reported: the runner takes the start up again after a pause (`CLAIM_ATTEMPTS`, `CLAIM_PAUSE_S`) or the resume with its next attempt (`prompts.resume.MAX_ATTEMPTS`); once the attempts are used up the session fails `model_access_unavailable`, never on a guess outside Anthropic
+  - Why it is needed: a start or resume on an access outside the permitted provider families (DFX access; ADR-775 §3 as amended on 2026-12-23: the first and the second program's families are permitted) claims it at the hub first, because a task that read production logs must not leave them (ADR-775 §3); the hub did not answer the claim
+  - Handling: the step the platform starts (E-05): never reported: the runner takes the start up again after a pause (`CLAIM_ATTEMPTS`, `CLAIM_PAUSE_S`) or the resume with its next attempt (`prompts.resume.MAX_ATTEMPTS`); once the attempts are used up the session fails `model_access_unavailable`, never on a guess outside the permitted provider families
   - Started by: runner
 - Code: `client_data_invalid`
   - Where: passkey ceremony

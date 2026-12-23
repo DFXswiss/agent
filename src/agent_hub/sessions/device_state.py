@@ -101,8 +101,11 @@
   failing `agent_exited` with its subagents and its task's work VM (task 01a29fc0, four cases on 2026-12-22); the runner
   passes it to the guest in the start's limits (`agent_runner.sessions.lifetime`).
   `logs_read: true` once the hub ran a production log query for a session of the task that answered or has not
-  finished (`hub.log_query`, outcome `ok` or none yet; ADR-775 section 3): the runner never starts, resumes or moves a
-  session of that task outside Anthropic. The record is never deleted (rule E-66), so the mark outlives the task's
+  finished (`hub.log_query`, outcome `ok` or none yet; ADR-775 section 3 as amended on 2026-12-23): the runner never
+  starts, resumes or moves a session of that task outside the permitted provider families (the first program's family
+  `claude` and the second program's family `openai` on their own access kinds,
+  `agent_hub.agents.combinations.LOG_PROVIDERS`; never DFX access or another family). The record is never deleted (rule
+  E-66), so the mark outlives the task's
   close, the runner's wipe of a closed task and a move to another device.
   `agent_program` while the session's task is pinned to a combination (`hub.task_combination`, ADR-1027 owner decision
   6): every session of the task - a start, a resume, a restart, a failover successor, a subagent - names that program,
@@ -368,7 +371,7 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
     if row[13]:
         item["task_closed"] = True
     if row[22]:
-        item["logs_read"] = True  # the task's production logs stay with Anthropic (ADR-775 section 3)
+        item["logs_read"] = True  # production logs stay with the permitted provider families (ADR-775 section 3)
     # the program the task is pinned to (ADR-1027 owner decision 6), left out for a task without a pin
     item.update({} if row[23] is None else {"agent_program": row[23]})
     _program(item, row[23], row[24], row[25])

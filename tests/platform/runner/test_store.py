@@ -888,7 +888,8 @@ def test_the_agent_program_migration_keeps_production_logs_readable_for_the_firs
     migration still reads production logs after it (`loki.reads.task_outside`); a session without an access yet keeps
     no program, and a row written later without one counts as outside (fail closed)."""
     from agent_runner.loki import reads  # noqa: PLC0415
-    from agent_runner.loki.access import ANTHROPIC_ACCESS  # noqa: PLC0415
+    from agent_runner.loki.access import PERMITTED_ACCESS  # noqa: PLC0415
+    from agent_runner.model.provision import LOG_PROGRAMS  # noqa: PLC0415
 
     early = tmp_path / "early"
     early.mkdir()
@@ -913,7 +914,7 @@ def test_the_agent_program_migration_keeps_production_logs_readable_for_the_firs
 
     async def outside(task: str) -> bool:
         async with await psycopg.AsyncConnection.connect(runner_dsn) as conn:
-            return await reads.task_outside(conn, task, ANTHROPIC_ACCESS)
+            return await reads.task_outside(conn, task, PERMITTED_ACCESS, LOG_PROGRAMS)
 
     assert asyncio.run(outside(read_task)) is False
     assert asyncio.run(outside(waiting_task)) is True

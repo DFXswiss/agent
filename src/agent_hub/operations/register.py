@@ -610,7 +610,8 @@ def _replay(
     local_error_matches = request.local_check == "passed" or tuple(decision) == ("rejected", request.error_code)
     if stored != given or not local_error_matches:
         raise HubError("id_conflict")
-    child = children.child_of(connection, operation)
+    # only an accepted operation has a child: a refusal reads none (ADR-1191, DFXswiss/intern#787)
+    child = children.child_of(connection, operation) if decision[0] == "accepted" else None
     announced_now = features_of(connection, row[11])  # one statement for every feature flag of the answer
     knows = compat.KNOWS_CODE in announced_now
     body = _answer(
@@ -790,11 +791,9 @@ def _refusal(
         return "rejected", request.error_code
     if not rights.can(connection, task.owner_id, rights.WG_WRITE, wg_id=task.wg_id):
         return "denied", "rights_denied"
-    if (
-        not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task))
-        # ADR-1882: a review child of the second program registers only its review scope
-        or review_child.out_of_scope(connection, request.session_id, request.type)
-    ):
+    # ADR-1882 as amended on 2026-12-23: a review child of the second program is bounded by its `review` profile exactly
+    # like a first-program review subagent - no scope of its own
+    if not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task)):
         return "denied", "rights_denied"
     refused_type = _type_refusal(connection, request, parent.device_id, features)
     if refused_type is not None:

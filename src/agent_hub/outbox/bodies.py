@@ -729,8 +729,9 @@ class AccessRefusedBody(Strict):
     `record_invalid` (the record does not verify), `token_expired`, `unreadable` (the record does not open on the
     device, or the token file is not the runner's own or not readable), `missing` (no such record, file or key),
     `order_invalid` (the order names nothing the runner can provision), `model_not_served` (the ordered access does
-    not serve the session's model) or `logs_read` (an order of DFX access for a task that has read production logs,
-    or whose claim the hub refused, ADR-775 section 3)."""
+    not serve the session's model) or `logs_read` (an order outside the permitted provider families - DFX access, or
+    from a runner older than 2026-12-23 an own access of the second program's family - for a task that has read
+    production logs, or whose claim the hub refused, ADR-775 section 3)."""
 
     session_id: Uuid7
     seq: Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER, strict=True)]
