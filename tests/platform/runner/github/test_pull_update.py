@@ -260,7 +260,9 @@ def test_through_the_pipeline_a_task_changes_title_and_text(store_dsn: str, gith
         assert op.result is not None
         assert (op.result["title"], op.result["draft"]) == ("Fix the login", False)
         # the comment gate reads the base branch and the repository's rule of the text first (ADR-382)
-        gate = [f"GET {PULL}", *(f"GET /repos/{REPO}/contents/{path}" for path in text_gate.CONTRIBUTING)]
+        # the listing of `.github` names no `CONTRIBUTING.md`, so that path is not asked (`pull_text._named`)
+        rule = (".github", *text_gate.CONTRIBUTING[1:])
+        gate = [f"GET {PULL}", *(f"GET /repos/{REPO}/contents/{path}" for path in rule)]
         assert github.paths() == [
             "GET /user",
             f"GET /repos/{REPO}",
