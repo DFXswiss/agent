@@ -103,8 +103,9 @@ BOUNDS: dict[str, str] = {
     "/v1/device/launcher/orders": "capped:32",
     # ADR-1316 P4: the open notices of the device's sessions, cut at `agent_hub.monitorops.notices.LIST_MAX`
     "/v1/device/notices": "capped:100",
-    # ADR-1137 section 6: the listed core repositories of the one core organization (`pulls.tasks.device_list`)
-    "/v1/device/core-repos": "structural: the listed core repositories of docs/a38.md (a closed list)",
+    # ADR-1137 section 6 and ADR-1316 D-2: the listed core repositories of the one core organization and the
+    # repositories its installation reaches, at most `agent_hub.pulls.tasks.DEVICE_LIST_MAX` (`pulls.tasks.device_list`)
+    "/v1/device/core-repos": "capped:1000",
     "/v1/device/core-pulls/{owner}/{name}/{number}": ONE,  # ADR-1417 addendum of 2026-12-21 (`pulls.device_pull`)
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",

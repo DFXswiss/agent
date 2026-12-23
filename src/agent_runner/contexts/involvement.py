@@ -5,7 +5,8 @@ Every succeeded operation of this device that touched a pull request is register
 before ADR-650 too (the back-fill: an operation without a row in `runner.context_pr_involvement` is due), oldest
 first: `{session_id, operation_id, epoch, tag, role, sealed}` with the tag and the sealed body of a link
 (`crypto.context.pr_link_tag`/`seal_pr_link` under the workgroup's current key, origin `device:<session>`), so the hub
-learns the role and the time but never the repository or the number - except for a core repository (below).
+learns the role and the time but never the repository or the number - except for a repository of the hub's list
+(below).
 
 | Operation | Pull request | Role |
 |---|---|---|
@@ -19,8 +20,9 @@ learns the role and the time but never the repository or the number - except for
 | `github.merge` | `params.repo`, `params.number` | `merged` |
 | `github.get_pull_request`, `github.list_commits`, `github.list_reviews` | `params.repo`, `params.number` | `read` |
 
-**Core repositories** (ADR-1137 section 6): a round with due registrations first reads the hub's list of core
-repositories and their organization (`GET /v1/device/core-repos`, `core_repos`); a row of an operation of that
+**Core repositories** (ADR-1137 section 6) **and the installation's repositories** (ADR-1316 D-2): a round with due
+registrations first reads the hub's list - the core repositories and every repository the core organization's
+installation reaches - and their organization (`GET /v1/device/core-repos`, `core_repos`); a row of an operation of that
 organization and of a repository on that list (compared in lower case) also carries `pull {repo, number}` in the clear,
 so the hub joins the pull request to its task - a row of another organization never does, even for a listed
 repository (its tag stays opaque, ADR-650). The device decides nothing about it (E-76): the hub's answer names the
@@ -129,14 +131,15 @@ async def target(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str] |
 
 Core = tuple[str | None, frozenset[str]]
 """The hub's answer of `GET /v1/device/core-repos`: the core organization (None: no core organization for this
-device) and its listed repositories, `owner/name` in lower case. Only the hub's answer gives it; the device has no
+device) and the repositories it lists - its core repositories and those its installation reaches (ADR-1316 D-2) -,
+`owner/name` in lower case. Only the hub's answer gives it; the device has no
 default of its own."""
 
 
 async def core_repos(env: ContextEnv) -> Core | str:
-    """The core organization and repositories the hub names (`GET /v1/device/core-repos`, ADR-1137 section 6; module
-    docstring); without the hub's answer - a transport failure or any refusal, also an older hub's `404` - the failure
-    (logged once), and the round sends nothing."""
+    """The core organization and repositories the hub names (`GET /v1/device/core-repos`, ADR-1137 section 6 and
+    ADR-1316 D-2; module docstring); without the hub's answer - a transport failure or any refusal, also an older
+    hub's `404` - the failure (logged once), and the round sends nothing."""
     try:
         answer = await env.hub.request("GET", CORE_TARGET)
     except HubTransportError as failed:

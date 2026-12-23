@@ -679,6 +679,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # `core_pull_change` and `core_pull_task` are append-only
         # `reconciled_at` moves with every completed reconciliation (ADR-1490, 20261217214854_core_repo_reconciled)
         "core_repo": (Kept(ORG, ("id",), bumped=("read_at", "reconciled_at")),),
+        # the repositories an organization's installation reaches as GitHub last answered (ADR-1316 D-2, migration
+        # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
+        "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)

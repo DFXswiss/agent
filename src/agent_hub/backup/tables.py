@@ -321,6 +321,7 @@ RULES: tuple[TableRule, ...] = (
     # the pull requests of the core repositories the hub reads itself (ADR-1137 section 4): the repository first, its
     # branches, pull requests, checks, review comments, changes and task links after it (foreign keys)
     TableRule("core_repo", ORG_ROWS),
+    TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
     TableRule("core_pull", ORG_ROWS),
     TableRule("core_check", ORG_ROWS),

@@ -14,7 +14,9 @@ epoch, in the clear - its organization, repository (`owner/name` in lower case) 
 - `name` with source `device`: a device's involvement row of ADR-650 that carries `pull` (`POST
   /v1/device/pr-involvement`, `agent_hub.contexts.involvement.register`), for a repository of the hub's list of
   `GET /v1/device/core-repos` (`agent_hub.pulls.tasks.device_list`), which names the core repositories and every
-  repository the core organization's installation reaches. A device decides nothing: the hub's list says which pull
+  repository the core organization's installation reaches, as this job last kept GitHub's answer in
+  `hub.installation_reach` (`keep_installed`: the route answers from the database, E-93; while that answer is stale or
+  missing it names the core repositories alone). A device decides nothing: the hub's list says which pull
   requests it names (E-76). A tag named already keeps its first name (a replay or another row names the same).
 - `named_by_member` with source `member` (`POST /v1/workgroups/{wg}/pr-links/pulls`, `wg:write`, the command
   `agent-platform pr name`): a member who opened the workgroup's open links with the workgroup key names their pull
@@ -53,8 +55,12 @@ decides whether the pull request ended.
   answers. A hold of the budget ends the pass and records no state and no error; what it claimed is read again once
   due.
 - A delivery of `pull_request` (`agent_hub.pulls.handoff`, ADR-2032: the stored delivery carries the fact) writes the
-  state of every row naming that pull request at once (`from_delivery`), without a read.
+  state of the rows naming that pull request at once (`from_delivery`), without a read.
 - Both keep GitHub's `updated_at` (`github_at`): an older read or delivery never replaces a newer state.
+- Both write only the rows of the organization they belong to: a read those of the installation's organization, a
+  delivery those of the organizations whose installation reaches its repository (`delivery_orgs`,
+  `hub.installation_reach`). Another organization's row naming the same repository and number keeps its state, so a
+  member there never learns the end of a pull request through an installation that is not its organization's.
 
 **Settling** (`settle`, in the same job, after the read): a link of a closed task without an outcome, whose watch does
 not hold it `merged`, takes the state of its named pull request on its watch row (`hub.pr_link_watch`, the state the
@@ -301,20 +307,26 @@ def _time(value: object) -> datetime | None:
 _STORE = (
     "UPDATE hub.pr_link_pull p SET state = k.state, github_at = k.github_at, read_at = %(now)s, read_error = NULL"
     " FROM unnest(%(numbers)s::int[], %(states)s::text[], %(times)s::timestamptz[]) AS k(number, state, github_at)"
-    " WHERE p.repo = %(repo)s AND p.number = k.number AND (p.github_at IS NULL OR p.github_at <= k.github_at)"
+    " WHERE p.org_id = ANY(%(orgs)s::uuid[]) AND p.repo = %(repo)s AND p.number = k.number"
+    " AND (p.github_at IS NULL OR p.github_at <= k.github_at)"
     " AND (p.state IS DISTINCT FROM k.state OR p.github_at IS DISTINCT FROM k.github_at OR p.read_error IS NOT NULL)"
 )
-"""Write the state of the read or delivered pull requests of one repository on every row naming them, unless a row
-holds a newer state already (GitHub's `updated_at`); a row whose state is current is not written again."""
+"""Write the state of the read or delivered pull requests of one repository on the rows of the organizations the read
+or delivery belongs to (the installation's), unless a row holds a newer state already (GitHub's `updated_at`); a row
+whose state is current is not written again. Another organization's row naming the same repository and number keeps
+its state: its links never learn the end of a pull request through an installation that is not theirs."""
 
 
-def from_delivery(connection: Connection, full_name: str, payload: Mapping[str, Any], now: datetime) -> int:
-    """Write the state a `pull_request` delivery carries on every row naming that pull request (module docstring,
-    "The state"), in the hand-off's transaction; the number of rows written. A payload without a number, state or
-    `updated_at` writes nothing."""
+def from_delivery(
+    connection: Connection, orgs: Sequence[UUID | str], full_name: str, payload: Mapping[str, Any], now: datetime
+) -> int:
+    """Write the state a `pull_request` delivery carries on the rows naming that pull request of the organizations
+    `orgs` the delivery belongs to (`delivery_orgs`; module docstring, "The state"), in the hand-off's transaction; the
+    number of rows written. A payload without a number, state or `updated_at` writes nothing, nor does a delivery of no
+    organization."""
     repo = repo_name(full_name)
     pull = payload.get("pull_request")
-    if repo is None or not isinstance(pull, dict):
+    if repo is None or not isinstance(pull, dict) or not orgs:
         return 0
     number, state, updated = pull.get("number"), pull.get("state"), _time(pull.get("updated_at"))
     if type(number) is not int or not 1 <= number <= NUMBER_MAX or state not in ("open", "closed") or updated is None:
@@ -322,7 +334,15 @@ def from_delivery(connection: Connection, full_name: str, payload: Mapping[str, 
     if state == "closed" and (pull.get("merged") is True or _time(pull.get("merged_at")) is not None):
         state = "merged"
     found = connection.execute(
-        _STORE, {"repo": repo, "numbers": [number], "states": [state], "times": [updated], "now": now}
+        _STORE,
+        {
+            "orgs": [str(org) for org in orgs],
+            "repo": repo,
+            "numbers": [number],
+            "states": [state],
+            "times": [updated],
+            "now": now,
+        },
     )
     return found.rowcount
 
@@ -443,6 +463,7 @@ def store_reads(connection: Connection, org_id: str, repo: str, reads: Sequence[
     found = connection.execute(
         _STORE,
         {
+            "orgs": [org_id],
             "repo": repo,
             "numbers": [read.number for read in answered],
             "states": [read.state for read in answered],
@@ -564,6 +585,8 @@ class _State:
     app: GitHubApp | None = None
     scope: github_access.Scope | None = None
     made: bool = False
+    kept: tuple[int, int] = (0, 0)
+    """The scope's `(answers, failures)` last kept in `hub.installation_reach` (`keep_installed`)."""
     loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
 
 
@@ -585,12 +608,46 @@ def _spare(app: GitHubApp, now: datetime) -> bool:
     return app.guard.state(now.timestamp()) == "ok"
 
 
+_ANSWERED: LiteralString = (
+    "INSERT INTO hub.installation_reach AS r (org_id, repos, read_at, failed_at) VALUES (%s, %s, %s, NULL)"
+    " ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos, read_at = EXCLUDED.read_at, failed_at = NULL"
+)
+_FAILED: LiteralString = (
+    "INSERT INTO hub.installation_reach AS r (org_id, repos, read_at, failed_at) VALUES (%s, '{}', NULL, %s)"
+    " ON CONFLICT (org_id) DO UPDATE SET failed_at = EXCLUDED.failed_at"
+)
+
+
+def keep_installed(connection: Connection, scope: github_access.Scope, now: datetime) -> None:
+    """Keep what the installation reaches as GitHub last answered in `hub.installation_reach` (migration
+    `20261222193000_pr_link_pull`), the table `GET /v1/device/core-repos` answers from (KONZEPT E-93: the API answers
+    from the database, only the synchronizer asks GitHub): a new answer replaces the list and its time, a failed ask
+    records only its time and keeps the last answer."""
+    if scope.answers > STATE.kept[0]:
+        connection.execute(_ANSWERED, (scope.org_id, sorted(scope.installed), now))
+    elif scope.failures > STATE.kept[1]:
+        connection.execute(_FAILED, (scope.org_id, now))
+
+
+def delivery_orgs(connection: Connection, repo: str) -> list[UUID]:
+    """The organizations a delivery of `repo` belongs to: those whose installation reached it at GitHub's last answer
+    (`hub.installation_reach`); a delivery's state is written only on their naming rows (`from_delivery`)."""
+    rows = connection.execute(
+        "SELECT org_id FROM hub.installation_reach WHERE %s = ANY(repos) ORDER BY org_id", (repo,)
+    ).fetchall()
+    return [cast(UUID, row[0]) for row in rows]
+
+
 def read_pass(context: Any, app: GitHubApp | None, scope: github_access.Scope | None) -> int:
     """Read the due pull requests (module docstring, "The state"); the number of rows whose state was written."""
     now = context.clock()
     if app is None or scope is None or not _spare(app, now):
         return 0
     scope.refresh_installed()  # GitHub's word on the installation, outside every transaction (ADR-1778)
+    if (scope.answers, scope.failures) != STATE.kept:
+        with transaction(context.pool) as connection:
+            keep_installed(connection, scope, now)
+        STATE.kept = (scope.answers, scope.failures)
     if not scope.known:
         return 0  # before GitHub has answered once no repository is known to be out of reach
     with transaction(context.pool) as connection:

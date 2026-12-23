@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["repos", "ARRAY"],
+    ["read_at", "timestamp with time zone"],
+    ["failed_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the repositories an organization's installation reaches as GitHub last answered, kept by the synchronizer for",
+      "GET /v1/device/core-repos (ADR-1316 D-2, migration 20261222193000_pr_link_pull)"
+    ],
+    "writer": [
+      "overwritten, never deleted (E-66, ADR-1316 D-2, migration 20261222193000_pr_link_pull)"
+    ]
+  }
+}

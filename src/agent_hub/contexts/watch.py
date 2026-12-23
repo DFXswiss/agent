@@ -138,34 +138,33 @@ itself. It decides centrally **who** watches what and keeps the result:
   when they changed; `nonconforming` reads them for the hub's central pull request state. A report without `text` (not
   judged) keeps what is stored. The device tells the task's live main session itself, once per text (`agent_runner.
   github.watch`), and `github.merge` and auto-merge refuse such a pull request on their own reads.
-- **The state from the hub's reader** (ADR-1316 work package P3, ADR-1137): the hub keeps the pull requests of the
-  core repositories itself (`hub.core_pull`), so the watching device does not read their state at GitHub. A link is a
-  sealed tag, so the hub learns which pull request it is only from the device: a report item of a link of a workgroup
-  of the core organization (`AGENT_HUB_CORE_REPOS_ORG`) names it in the clear (`pull {repo, number}`) when the
-  repository is one the assignment lists (`core_repos`, the coordinated core repositories as `GET /v1/device/core-repos`
-  lists them, ADR-1137 section 6); the hub keeps it on the link's watch row (`repo_id`, `number`, by the
-  report's set-based writes, also item by item, no statement of its own) only for a listed coordinated core repository
-  of the core organization, and ignores every other name. The device's name is never taken as the binding: the
-  assignment joins a kept pull request to the reader's row only while the hub's own records tie it to the link's
+- **The state from the hub's reader** (ADR-1316 work package P3, ADR-1137): the hub keeps the pull requests of the core
+  repositories itself (`hub.core_pull`), so the watching device does not read their state at GitHub. A link is a sealed
+  tag, so the hub learns which pull request it is only from the device: a report item of a link of a workgroup of the
+  core organization (`AGENT_HUB_CORE_REPOS_ORG`) names it in the clear (`pull {repo, number}`) when the repository is
+  one the assignment lists (`core_repos`, the coordinated core repositories, the coordinated subset of what `GET
+  /v1/device/core-repos` lists, ADR-1137 section 6); the hub keeps it on the link's watch row (`repo_id`, `number`, by
+  the report's set-based writes, also item by item, no statement of its own) only for a listed coordinated core
+  repository of the core organization, and ignores every other name. The device's name is never taken as the binding:
+  the assignment joins a kept pull request to the reader's row only while the hub's own records tie it to the link's
   watching task (`hub.core_pull_task`: the task's involvement of ADR-1137 section 6 or its title prefix); a kept one
-  they do not tie gets no state. While the reader keeps the repository current (`reader` `ok`, no read
-  error or failure), the item carries `pull` with the **hub's** state of the link (`_derived`: `merged` or `closed`,
-  `checking` while GitHub's merge state is not computed for the current head and base, else `conflict` or `clean`),
-  the branches, the head, the base tip of a conflict and whether the title and text are due to be judged again
-  (`text_due`: the reader's head, base, base tip or GitHub's `updated_at` moved since the mark the last judgement was
-  made under, `text_mark` on the watch row). The device decides none of it: it reports that state, and reads GitHub only
-  for what the hub asks it to - the title and text while `text_due` (P7; an older runner also its keeper's merge for a
-  conflict's files, which ADR-1316 P9a removed: a newer one tells a conflict with no read), whose judgement it reports
-  with the mark (`Item.text_mark`). Every item
-  carries `core`; a link of a listed repository whose item carries no `pull` (before its first report named it, while
-  the reader does not keep the repository current, or while the hub's records do not tie its named pull request to
-  the watching task) is reported `checking` and read by no device (ADR-1316 section 5: no device fallback); past the
-  bound its `untold` names the hub's own reason (`reader` with `read` for the reader's state, `untied` for a name its
-  records do not tie; "Bound"), never the device's `pending`. The hub hands no such link to a device to read: since
-  the follow-up of #1968 no item carries `unbound`, which a runner of version 10 read at GitHub. A link of another
-  organization, or of a repository the reader does not read, which this coordination does not cover yet (of D-2 of
-  ADR-1316 only the end of a closed task's link is built, `agent_hub.pulls.linked`), is read by the device as before.
-  A runner before P3 works unchanged: it ignores `core`, `pull` and `core_repos` and names no pull request.
+  they do not tie gets no state. While the reader keeps the repository current (`reader` `ok`, no read error or
+  failure), the item carries `pull` with the **hub's** state of the link (`_derived`: `merged` or `closed`, `checking`
+  while GitHub's merge state is not computed for the current head and base, else `conflict` or `clean`), the branches,
+  the head, the base tip of a conflict and whether the title and text are due to be judged again (`text_due`: the
+  reader's head, base, base tip or GitHub's `updated_at` moved since the mark the last judgement was made under,
+  `text_mark` on the watch row). The device decides none of it: it reports that state, and reads GitHub only for what
+  the hub asks it to - the title and text while `text_due` (P7; an older runner also its keeper's merge for a conflict's
+  files, which ADR-1316 P9a removed: a newer one tells a conflict with no read), whose judgement it reports with the
+  mark (`Item.text_mark`). Every item carries `core`; a link of a listed repository whose item carries no `pull` (before
+  its first report named it, while the reader does not keep the repository current, or while the hub's records do not
+  tie its named pull request to the watching task) is reported `checking` and read by no device (ADR-1316 section 5: no
+  device fallback); past the bound its `untold` names the hub's own reason (`reader` with `read` for the reader's state,
+  `untied` for a name its records do not tie; "Bound"), never the device's `pending`. The hub hands no such link to a
+  device to read: since the follow-up of #1968 no item carries `unbound`, which a runner of version 10 read at GitHub. A
+  link of another organization, or of a repository the reader does not read, which this coordination does not cover yet
+  (of D-2 of ADR-1316 only the end of a closed task's link is built, `agent_hub.pulls.linked`), is read by the device as
+  before. A runner before P3 works unchanged: it ignores `core`, `pull` and `core_repos` and names no pull request.
 """
 
 from __future__ import annotations
@@ -512,8 +511,9 @@ _CORE_REPOS = (
     "SELECT full_name FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND full_name IS NOT NULL"
     " AND coordinated ORDER BY full_name"
 )
-"""The core repositories whose pull request a device names in its report (`core_repos`), as `GET /v1/device/core-repos`
-lists them (`agent_hub.pulls.tasks.device_list`)."""
+"""The core repositories whose pull request a device names in its report (`core_repos`): the coordinated core
+repositories of `GET /v1/device/core-repos` (`agent_hub.pulls.tasks.device_list`), without the installation's other
+repositories that list also names (ADR-1316 D-2)."""
 
 
 def assigned(

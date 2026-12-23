@@ -23,7 +23,7 @@ from agent_hub.crypto import context
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.operations import limits
-from agent_hub.pulls import linked
+from agent_hub.pulls import handoff, linked, tasks
 from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer, GraphQLIssue, RateGuard
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import WK, Checkpoints, error
@@ -51,9 +51,9 @@ def fresh_budget() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def fresh_state() -> Iterator[None]:
-    linked.STATE.app, linked.STATE.scope, linked.STATE.made = None, None, False
+    linked.STATE.app, linked.STATE.scope, linked.STATE.made, linked.STATE.kept = None, None, False, (0, 0)
     yield
-    linked.STATE.app, linked.STATE.scope, linked.STATE.made = None, None, False
+    linked.STATE.app, linked.STATE.scope, linked.STATE.made, linked.STATE.kept = None, None, False, (0, 0)
 
 
 @pytest.fixture
@@ -81,6 +81,8 @@ class GitHub:
         self.guard = RateGuard()
         self.answers: dict[int, tuple[str, datetime] | None] = {}
         self.refusal: GitHubAppError | None = None
+        self.raw: GraphQLAnswer | None = None
+        """An answer given as it is, for an answer of another form."""
         self.asked: list[tuple[str, list[int]]] = []
 
     async def graphql(self, query: str, variables: dict[str, Any]) -> GraphQLAnswer:
@@ -88,6 +90,8 @@ class GitHub:
         self.asked.append((f"{variables['owner']}/{variables['name']}", numbers))
         if self.refusal is not None:
             raise self.refusal
+        if self.raw is not None:
+            return self.raw
         found: dict[str, Any] = {}
         issues = []
         for number in numbers:
@@ -242,19 +246,19 @@ def test_a_delivery_carries_the_end(ops: Ops, core_org: CoreOrg) -> None:
     close(ops, scene(ops, core_org))
     stamp = at(ops).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     payload = {"pull_request": {"number": 544, "state": "closed", "merged": True, "updated_at": stamp}}
+    orgs = [ops.scene.org]
     with transaction(ops.hub.pool) as connection:
-        # a repository of another form, no pull request, no number or state, no time: nothing
-        assert linked.from_delivery(connection, "no-slash", payload, at(ops)) == 0
-        assert linked.from_delivery(connection, REPO, {"pull_request": None}, at(ops)) == 0
+        # a repository of another form, no pull request, no number or state, no time, no organization: nothing
+        assert linked.from_delivery(connection, orgs, "no-slash", payload, at(ops)) == 0
+        assert linked.from_delivery(connection, orgs, REPO, {"pull_request": None}, at(ops)) == 0
+        assert linked.from_delivery(connection, [], REPO, payload, at(ops)) == 0
         for broken in ({"number": "544"}, {"state": "draft"}, {"updated_at": "yesterday"}):
-            assert (
-                linked.from_delivery(connection, REPO, {"pull_request": {**payload["pull_request"], **broken}}, at(ops))
-                == 0
-            )
-        assert linked.from_delivery(connection, REPO, payload, at(ops)) == 1
+            changed = {"pull_request": {**payload["pull_request"], **broken}}
+            assert linked.from_delivery(connection, orgs, REPO, changed, at(ops)) == 0
+        assert linked.from_delivery(connection, orgs, REPO, payload, at(ops)) == 1
         # an older delivery changes nothing
         older = {"pull_request": {**payload["pull_request"], "state": "open", "updated_at": "2020-01-01T00:00:00Z"}}
-        assert linked.from_delivery(connection, REPO, older, at(ops)) == 0
+        assert linked.from_delivery(connection, orgs, REPO, older, at(ops)) == 0
     assert job(ops, None, None) == 1
     assert open_list(ops)[0] == [614]
 
@@ -294,19 +298,121 @@ def test_a_core_repository_takes_the_readers_state(ops: Ops, core_org: CoreOrg) 
     assert open_list(ops)[0] == [614]
 
 
-def test_the_device_list_names_the_installations_repositories(
-    ops: Ops, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch
+def test_the_same_pull_request_named_in_two_organizations_ends_only_for_the_installations_own(
+    ops: Ops, core_org: CoreOrg
 ) -> None:
+    """Review 2 of 79be33df: a read or a delivery writes the state only on the naming rows of the organization it
+    belongs to. Another organization's row naming the same repository and number keeps its state, so a member there who
+    named a pull request of a repository its organization cannot see never learns its end."""
+    close(ops, scene(ops, core_org))
+    stranger = new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+        " SELECT %s, epoch, tag, %s, repo, number, 'member', named_at FROM hub.pr_link_pull",
+        new_id(),
+        stranger,
+    )
+    others = "SELECT number, state FROM hub.pr_link_pull WHERE org_id = %s ORDER BY number"
+    github = GitHub()
+    github.answers = {544: ("MERGED", at(ops)), 614: ("OPEN", at(ops))}
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
+    assert ops.desk.rows(others, ops.scene.org) == [(544, "merged"), (614, "open")]
+    assert ops.desk.rows(others, stranger) == [(544, None), (614, None)]
+    # a delivery: the hand-off takes the organizations whose installation reaches the repository
+    # (`hub.installation_reach`, kept by the job's pass above), so the other organization's row stays as it was
+    assert ops.desk.rows("SELECT org_id, repos FROM hub.installation_reach") == [(UUID(ops.scene.org), [NAME])]
+    stamp = at(ops, 60).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    payload = {
+        "repository": {"full_name": REPO},
+        "pull_request": {"number": 614, "state": "closed", "merged": False, "updated_at": stamp},
+    }
+    with transaction(ops.hub.pool) as connection:
+        assert linked.delivery_orgs(connection, NAME) == [UUID(ops.scene.org)]
+        assert linked.delivery_orgs(connection, "example-org/elsewhere") == []
+        handoff.hand_off(connection, "pull_request", payload, 1, at(ops, 60))
+    assert ops.desk.rows(others, ops.scene.org) == [(544, "merged"), (614, "closed")]
+    assert ops.desk.rows(others, stranger) == [(544, None), (614, None)]
+
+
+def test_the_device_list_names_the_installations_repositories_from_the_database(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of 79be33df (E-93): `GET /v1/device/core-repos` answers from `hub.installation_reach`, which the job
+    keeps from GitHub's answers; while that answer is stale or missing the device gets the core repositories alone."""
     core_org(ops.scene.org)
     client = ops.fleet.client(ops.device)
-    monkeypatch.setattr(github_access, "scope_of", lambda _context: None)
-    assert error(client.get("/v1/device/core-repos")) == (200, {"org_id": ops.scene.org, "repositories": []})
-    reached = scope_of(ops.scene.org, NAME, "Bad Name")
-    monkeypatch.setattr(github_access, "scope_of", lambda _context: reached)
-    assert error(client.get("/v1/device/core-repos")) == (200, {"org_id": ops.scene.org, "repositories": [NAME]})
+    listed = "/v1/device/core-repos"
+    assert error(client.get(listed)) == (200, {"org_id": ops.scene.org, "repositories": []})
+    # the job keeps GitHub's answer; a failed ask keeps the list and records only its time
+    answers: list[frozenset[str] | None] = [frozenset({NAME, "bad name"}), None]
+    clock = [0.0]
+    scope = github_access.Scope(ops.scene.org, lambda: answers.pop(0), clock=lambda: clock[0])
+    github = GitHub()
+    job(ops, github, scope)
+    kept = "SELECT repos, read_at, failed_at FROM hub.installation_reach WHERE org_id = %s"
+    assert ops.desk.rows(kept, ops.scene.org) == [(sorted([NAME, "bad name"]), at(ops), None)]
+    assert error(client.get(listed)) == (200, {"org_id": ops.scene.org, "repositories": [NAME]})
+    clock[0] = github_access.INSTALLED_SECONDS + 1
+    ops.hub.clock.advance(60)
+    job(ops, github, scope)
+    assert ops.desk.rows(kept, ops.scene.org) == [(sorted([NAME, "bad name"]), at(ops, -60), at(ops))]
+    assert error(client.get(listed))[1]["repositories"] == [NAME]
+    # a list older than `INSTALLED_FRESH_S` names nothing beyond the core repositories
+    ops.hub.clock.advance(tasks.INSTALLED_FRESH_S)
+    assert error(client.get(listed)) == (200, {"org_id": ops.scene.org, "repositories": []})
     # the installation of another organization names nothing
-    monkeypatch.setattr(github_access, "scope_of", lambda _context: scope_of(new_id(), NAME))
-    assert error(client.get("/v1/device/core-repos"))[1]["repositories"] == []
+    ops.desk.execute("UPDATE hub.installation_reach SET read_at = %s, org_id = %s", at(ops), new_id())
+    assert error(client.get(listed))[1]["repositories"] == []
+
+
+@pytest.mark.parametrize(
+    ("data", "issues", "expected"),
+    [
+        # the repository GitHub does not find: no end
+        ({"repository": None}, [("NOT_FOUND", ("repository",))], ["not_found", "not_found"]),
+        # no repository without GitHub's word why, or no field at all: an answer of another form
+        ({"repository": None}, [], ["failed", "failed"]),
+        ({}, [], ["failed", "failed"]),
+        # an item of another form
+        ({"repository": {"p544": ["OPEN"], "p614": "MERGED"}}, [], ["failed", "failed"]),
+        # an unknown state, a missing, invalid or zoneless updatedAt
+        (
+            {
+                "repository": {
+                    "p544": {"state": "DRAFT", "updatedAt": "2026-12-22T10:00:00Z"},
+                    "p614": {"state": "MERGED"},
+                }
+            },
+            [],
+            ["failed", "failed"],
+        ),
+        (
+            {
+                "repository": {
+                    "p544": {"state": "MERGED", "updatedAt": "yesterday"},
+                    "p614": {"state": "CLOSED", "updatedAt": "2026-12-22T10:00:00"},
+                }
+            },
+            [],
+            ["failed", "failed"],
+        ),
+        # a partial error other than NOT_FOUND: no end, and not taken for a missing pull request
+        (
+            {"repository": {"p544": None, "p614": None}},
+            [("FORBIDDEN", ("repository", "p544")), ("INTERNAL", ("repository", "p614"))],
+            ["failed", "failed"],
+        ),
+    ],
+)
+def test_no_answer_of_another_form_ends_a_link(
+    ops: Ops, core_org: CoreOrg, data: dict[str, Any], issues: list[tuple[str, tuple[str, ...]]], expected: list[str]
+) -> None:
+    """Review 2 of 79be33df (CONTRIBUTING.md, every answer of an external service): whatever GitHub answers besides a
+    pull request's state and `updatedAt` records an error code and never ends the link."""
+    close(ops, scene(ops, core_org))
+    github = GitHub()
+    github.raw = GraphQLAnswer({"rateLimit": {}, **data}, tuple(GraphQLIssue(kind, path) for kind, path in issues))
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
+    assert [(row[2], row[3]) for row in named(ops)] == [(None, code) for code in expected]
+    assert open_list(ops)[0] == [544, 614]
 
 
 def test_a_member_names_a_stored_link(ops: Ops, core_org: CoreOrg) -> None:
@@ -420,7 +526,7 @@ def test_a_renamed_link_is_open_again_until_its_new_pull_request_is_read(ops: Op
         assert linked.store_reads(connection, ops.scene.org, NAME, [linked.Read(614, "merged", at(ops))], at(ops)) == 0
         stamp = at(ops).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         late = {"pull_request": {"number": 614, "state": "closed", "merged": True, "updated_at": stamp}}
-        assert linked.from_delivery(connection, REPO, late, at(ops)) == 0
+        assert linked.from_delivery(connection, [ops.scene.org], REPO, late, at(ops)) == 0
     assert job(ops, github, scope) == 0
     assert open_list(ops)[0] == [544, 614]
 

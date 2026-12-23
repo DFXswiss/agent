@@ -55,7 +55,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, LiteralString, cast
 from uuid import UUID
 
@@ -87,17 +87,22 @@ NAMED_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}")
 """A repository as the hub names and keeps it: `owner/name` in lower case (`hub.pr_link_pull.repo`)."""
 
 
-def device_list(
-    connection: Connection, view: DeviceView, core_org: str | None, installed: frozenset[str] = frozenset()
-) -> dict[str, Any]:
+INSTALLED_FRESH_S = 3600
+"""How long the installation's list of repositories (`hub.installation_reach`) counts as fresh after GitHub's last
+answer: the synchronizer asks again every `github_access.INSTALLED_SECONDS`, so an older list means it failed or has
+not run for an hour."""
+
+
+def device_list(connection: Connection, view: DeviceView, core_org: str | None, now: datetime) -> dict[str, Any]:
     """`GET /v1/device/core-repos`: the organization of `AGENT_HUB_CORE_REPOS_ORG` (`org_id`) and its listed core
     repositories (`owner/name`, lower case, sorted) for a device assigned to a workgroup of it - the device names a pull
     request in the clear only for a row of that organization; `org_id` null and an empty list for every other device
-    or a hub without that organization. An alias without its mapping is no entry (no name to compare). `installed`
-    adds every repository the organization's installation reaches (ADR-1316 D-2, `github_access.Scope.installed`), so
-    the device names the pull request of those rows too and the hub keeps it with the link
-    (`agent_hub.pulls.linked`); the list stays at most `DEVICE_LIST_MAX` names (beyond that the core repositories are
-    kept first), sorted."""
+    or a hub without that organization. An alias without its mapping is no entry (no name to compare). The list adds
+    every repository the organization's installation reaches (ADR-1316 D-2) as the hub's synchronizer last kept it
+    (`hub.installation_reach`, `agent_hub.pulls.linked.keep_installed`), only while that answer is fresher than
+    `INSTALLED_FRESH_S`: while it is stale or missing the device gets the core repositories alone, as before D-2, so it
+    names no other pull request until the hub knows again what its installation reaches. The list stays at most
+    `DEVICE_LIST_MAX` names (beyond that the core repositories are kept first), sorted."""
     org = None if core_org is None else view.org(core_org)
     if org is None or not org.wgs:
         return {"org_id": None, "repositories": []}
@@ -107,6 +112,11 @@ def device_list(
         (core_org,),
     ).fetchall()
     core = [str(row[0]) for row in rows]
+    kept = connection.execute(
+        "SELECT repos FROM hub.installation_reach WHERE org_id = %s AND read_at >= %s",
+        (core_org, now - timedelta(seconds=INSTALLED_FRESH_S)),
+    ).fetchone()
+    installed: list[str] = [] if kept is None else [str(name) for name in kept[0]]
     reached = {name for name in installed if NAMED_RE.fullmatch(name)} - set(core)
     more = sorted(reached)[: max(0, DEVICE_LIST_MAX - len(core))]
     return {"org_id": core_org, "repositories": sorted(core + more)}

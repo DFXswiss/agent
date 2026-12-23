@@ -15,7 +15,7 @@
 | `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` (`store.set_assignee`) | `task:write` |
 | `POST /v1/workgroups/{wg}/pr-links/pulls` (ADR-1316 D-2, `agent_hub.pulls.linked.named_by_member`) | `wg:write` |
 | `POST /v1/device/pr-involvement` (ADR-650, `agent_hub.contexts.involvement`) | `device:session` |
-| `GET /v1/device/core-repos` (ADR-1137 section 6, `agent_hub.pulls.tasks.device_list`) | `device:wg` |
+| `GET /v1/device/core-repos` (ADR-1137 section 6, ADR-1316 D-2, `agent_hub.pulls.tasks.device_list`) | `device:wg` |
 | `GET /v1/device/core-pulls/{owner}/{name}/{number}` (ADR-1417 addendum, `agent_hub.pulls.device_pull`) | `device:wg` |
 | `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650) | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-involvement` (ADR-650) | `wg:write` |
@@ -44,7 +44,7 @@ from uuid import UUID
 from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from agent_hub import features, github_access
+from agent_hub import features
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import metrics
 from agent_hub.automerge import store as automerge
@@ -770,15 +770,14 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
 @router.get("/v1/device/core-repos", auth="device", right="device:wg", read_resource="device.core_repos")
 async def get_core_repos(context: Context, principal: ActiveDevice) -> dict[str, Any]:
     """The core repositories whose involvement rows carry `pull` (ADR-1137 section 6, `pulls.tasks.device_list`), and
-    every repository the core organization's installation reaches (ADR-1316 D-2, as the process last read it)."""
+    every repository the core organization's installation reaches (ADR-1316 D-2, as the hub's synchronizer last kept
+    it in `hub.installation_reach`), all from the database."""
     core_org = context.config.core_repos_org
-    scope = github_access.scope_of(context)
-    mine = scope is not None and core_org is not None and scope.org_id == str(core_org)
-    installed = scope.installed if scope is not None and mine else frozenset()
+    now = context.clock()
     return await _device_work(
         context,
         principal,
-        lambda connection, view, _device: tasks.device_list(connection, view, core_org, installed),
+        lambda connection, view, _device: tasks.device_list(connection, view, core_org, now),
         read=True,
     )
 

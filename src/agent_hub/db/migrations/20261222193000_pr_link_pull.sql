@@ -65,6 +65,26 @@ CREATE TRIGGER pr_link_watch_history AFTER UPDATE OR DELETE ON hub.pr_link_watch
 REVOKE ALL ON hub.pr_link_pull FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.pr_link_pull TO {writer};
 
+-- `hub.installation_reach`: the repositories an organization's installation reaches as GitHub last answered
+-- (`GET /installation/repositories`), kept by the hub's synchronizer (the job `pulls.linked`, KONZEPT E-93) so that
+-- `GET /v1/device/core-repos` answers from this database: `repos` (`owner/name` in lower case, sorted), the hub's
+-- time of that answer (`read_at`, null before the first) and of the newest failed ask (`failed_at`, null after an
+-- answer). A failed ask keeps the last answer; the route names these repositories only while `read_at` is fresh
+-- (`agent_hub.pulls.tasks.INSTALLED_FRESH_S`). One row per organization, overwritten, never deleted (E-66): the row
+-- history keeps an earlier list, but not a change of the two times alone (bump columns).
+CREATE TABLE hub.installation_reach (
+  org_id    uuid        PRIMARY KEY,
+  repos     text[]      NOT NULL,
+  read_at   timestamptz NULL,
+  failed_at timestamptz NULL
+);
+
+CREATE TRIGGER installation_reach_history AFTER UPDATE OR DELETE ON hub.installation_reach
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'org_id', '', '', '', 'read_at,failed_at');
+
+REVOKE ALL ON hub.installation_reach FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON hub.installation_reach TO {writer};
+
 INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at)
 SELECT DISTINCT ON (i.wg_id, i.epoch, i.tag) i.wg_id, i.epoch, i.tag, x.org_id, r.full_name, x.number, 'device',
   i.session_id, i.created_at

@@ -693,8 +693,9 @@ def hand_off(connection: Any, event: str, payload: Mapping[str, Any], seq: int, 
     if handler is None or full_name is None:
         return []
     if event == "pull_request":
-        # the state of a linked pull request of any repository the installation reaches (ADR-1316 D-2)
-        linked.from_delivery(connection, full_name, payload, now)
+        # the state of a linked pull request of any repository the installation reaches (ADR-1316 D-2), written only for
+        # the organizations whose installation reaches it (the delivery's)
+        linked.from_delivery(connection, linked.delivery_orgs(connection, full_name), full_name, payload, now)
     reads: list[Read] = []
     for repo in listed_repos(connection, full_name):
         reads.extend(handler(Hand(connection, repo, event, payload, seq, now)))

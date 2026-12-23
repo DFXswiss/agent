@@ -17,8 +17,10 @@ No runner change: the runner names a pull request for every repository of the hu
 ## API
 
 - `GET /v1/device/core-repos` (`api/device-core-repos.response.json`): the list names, besides the coordinated core
-  repositories, every repository the core organization's installation reaches as the hub last read it (at most 1000
-  names in all).
+  repositories, every repository the core organization's installation reaches as the hub's synchronizer last kept it
+  (`hub.installation_reach`; at most 1000 names in all).
+  The route answers from the database only (KONZEPT E-93); while that list is older than an hour or missing it names
+  the core repositories alone, as before.
   A device of the organization so names the pull request of its involvement rows of those repositories too (`pull` of
   `POST /v1/device/pr-involvement`).
 - `POST /v1/device/pr-involvement`: a row's `pull` writes the task link of ADR-1137 section 6 only for a coordinated
@@ -46,6 +48,10 @@ No runner change: the runner names a pull request for every repository of the hu
   read: `state` (`open`, `merged`, `closed`), GitHub's `updated_at` of it (`github_at`), `read_at`, `read_error`
   (`not_installed`, `not_found`, `forbidden`, `failed`) and `tried_at`.
   History trigger with the bump columns `read_at` and `tried_at`; writer grants SELECT, INSERT, UPDATE.
+- The same migration: `hub.installation_reach` (key: organization) with `repos` (the repositories the organization's
+  installation reaches as GitHub last answered), `read_at` (that answer) and `failed_at` (the newest failed ask, which
+  keeps the last answer); history trigger with the bump columns `read_at` and `failed_at`; writer grants SELECT, INSERT,
+  UPDATE.
 - The migration names every tag a device's involvement row named for a core repository before (`hub.core_pull_task`
   under the row's ID): those links settle by themselves after the deploy.
 
@@ -53,7 +59,8 @@ No runner change: the runner names a pull request for every repository of the hu
 
 - A pass claims what it reads in a short transaction (one process at a time) and holds no connection while GitHub
   answers; the settling locks the links, their naming rows and their watch rows without waiting (`SKIP LOCKED`).
-
+- It keeps each new answer of GitHub on the installation's repositories, and each failed ask, in
+  `hub.installation_reach`.
 - It reads the state of the named pull requests of closed tasks' links without an outcome that are not known merged,
   in repositories the hub does not keep itself.
   It reads with the installation of the core organization bound to every repository it reaches
@@ -63,6 +70,9 @@ No runner change: the runner names a pull request for every repository of the hu
   A repository the installation does not reach is not read (`not_installed`); a failed read keeps the stored state.
 - A `pull_request` delivery writes the state it carries at once (`pulls.handoff`); the newer of GitHub's `updated_at`
   wins.
+- A read or a delivery writes the state only on the naming rows of the organization it belongs to (the read's
+  installation; for a delivery the organizations whose installation reaches the repository in `hub.installation_reach`):
+  another organization's row naming the same repository and number keeps its state.
 - It settles at most 200 links per pass.
   A closed task's link without an outcome whose watch does not hold `merged` takes `merged` or `closed` on its watch row
   (`hub.pr_link_watch`) when its pull request ended - by the reader's state for a repository the hub keeps current, by

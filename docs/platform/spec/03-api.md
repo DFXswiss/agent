@@ -5291,7 +5291,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device:wg
   - Request → Response: → `{org_id,repositories:[owner/name]}`: the organization of `AGENT_HUB_CORE_REPOS_ORG` and the core repositories the hub lists for it (`core_repo`, not unlisted, with a name; lower case, sorted) for a device assigned to a workgroup of that organization; `org_id` null and an empty list for every other device or without that organization (`agent_hub.pulls.tasks.device_list`).
     The device adds `pull` to `POST /v1/device/pr-involvement` only for a row of an operation of that organization and one of these repositories (the hub decides, E-76); a row of another organization stays opaque.
-    **PR-LINK-PULLS (ADR-1316 D-2):** the list also names every repository the organization's installation reaches as the hub last read it (`github_access.Scope.installed`; at most 1000 names in all, the core repositories first), so a device names those pull requests too.
+    **PR-LINK-PULLS (ADR-1316 D-2):** the list also names every repository the organization's installation reaches as the hub's synchronizer last kept it (`hub.installation_reach`, the job `pulls.linked`; at most 1000 names in all, the core repositories first), so a device names those pull requests too.
+    While that list is older than an hour (`agent_hub.pulls.tasks.INSTALLED_FRESH_S`) or missing, the answer names the core repositories alone; the route answers from the database only (E-93).
     Read audit `read.device.core_repos`
 - Endpoint: `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<id>` **(ADR-1417 addendum of 2026-12-21)**
   - Right: device:wg

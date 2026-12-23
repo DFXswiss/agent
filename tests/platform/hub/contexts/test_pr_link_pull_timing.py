@@ -22,7 +22,6 @@ from datetime import timedelta
 
 import pytest
 
-from agent_hub import github_access
 from agent_hub.crypto import context
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import linked
@@ -164,7 +163,7 @@ def test_the_jobs_statements_within_100_ms(checkpoints: Checkpoints, seeded: str
 
 
 @pytest.mark.timing
-def test_the_routes_within_100_ms(checkpoints: Checkpoints, seeded: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_routes_within_100_ms(checkpoints: Checkpoints, seeded: str) -> None:
     scene = checkpoints.scene
     numbers = itertools.count(1)
     # links of the request's own form, made through the route of a person's link
@@ -186,9 +185,13 @@ def test_the_routes_within_100_ms(checkpoints: Checkpoints, seeded: str, monkeyp
     took = measured(name)
     report("POST pr-links/pulls (50 items)", took)
     assert took[-1] <= BUDGET_MS
-    reached = github_access.Scope(str(scene.org))
-    reached.set_installed(frozenset(f"example-org/repo-{index}" for index in range(1000)))
-    monkeypatch.setattr(github_access, "scope_of", lambda _context: reached)
+    # the installation's 1000 repositories as the synchronizer keeps them (`hub.installation_reach`)
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)",
+        scene.org,
+        sorted(f"example-org/repo-{index}" for index in range(1000)),
+        checkpoints.outbox.hub.clock(),
+    )
     state = checkpoints.outbox.hub.app.state
     original = state.hub
     state.hub = replace(original, config=replace(original.config, core_repos_org=str(scene.org)))

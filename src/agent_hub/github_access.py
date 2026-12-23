@@ -247,6 +247,11 @@ class Scope:
         """When GitHub last answered which repositories the installation reaches (None: never)."""
         self._failed_at: float | None = None
         """When the last read failed (None: the last read answered); the next is due after `INSTALLED_RETRY_SECONDS`."""
+        self.answers = 0
+        """How often GitHub answered which repositories the installation reaches (the synchronizer keeps each new
+        answer in `hub.installation_reach`, `agent_hub.pulls.linked.keep_installed`)."""
+        self.failures = 0
+        """How often that ask failed."""
 
     def refresh(self, connection: Any) -> frozenset[str]:
         """Read what the organization lists (`AUTHORIZED`, one keyed statement); the scope after it."""
@@ -268,14 +273,17 @@ class Scope:
             found = self._source()
             if found is None:
                 self._failed_at = now
+                self.failures += 1
             else:
                 self._installed, self._installed_at, self._failed_at = found, now, None
+                self.answers += 1
         return self.repos
 
     def set_installed(self, repos: frozenset[str]) -> None:
         """Take the installation's repositories as read elsewhere (a caller that read them itself, and tests)."""
         self._installed = frozenset(repo.lower() for repo in repos)
         self._installed_at, self._failed_at = self._clock(), None
+        self.answers += 1
 
     @property
     def known(self) -> bool:

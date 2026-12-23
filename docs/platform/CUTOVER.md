@@ -57,6 +57,7 @@ infrastructure repository and its operator notes, never to this public document.
   the workgroups it serves and is trusted with it ([00 §3](spec/00-overview.md#3-trust-boundaries)).
   Since 2026-12-16 the central executor runs on the hub device (ADR-538 D-538-2 as changed): this holds for the hub application only; whoever controls the hub device reaches the central executor's keys and the credentials they open (ADR-538 §8 "Compromised hub host").
   Second exception ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), rule E-83): the hub holds the private key of its read-only GitHub App and keeps the state of the core repositories' pull requests in the clear.
+  Third exception ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) D-2): for a named linked pull request of any repository its installation reaches the hub keeps the repository, number and state in the clear and reads whether it ended.
 - **Legacy stays untouched**: no legacy module, configuration or legacy runner installation is changed by the
   cutover ([ADR-001](adr/001-platform-packages-and-coexistence.md)).
 

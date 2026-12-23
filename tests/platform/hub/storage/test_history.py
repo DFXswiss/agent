@@ -937,6 +937,9 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # ADR-1316 D-2: a read of a linked pull request that changes nothing but its times
         # (20261222193000_pr_link_pull)
         "pr_link_pull",
+        # ADR-1316 D-2: an answer or failed ask of the installation's repositories that changes only its times
+        # (20261222193000_pr_link_pull)
+        "installation_reach",
     }
 
 
