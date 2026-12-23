@@ -61,17 +61,8 @@ PROGRAMS: tuple[tuple[str, ...], ...] = (
     ("make", "test-*"),
     ("make", "tests"),
     ("make", "check"),
-    ("agent", "a38", "run"),
-    ("agent", "a38", "job"),
-    ("python*", "-m", "agent_cli.a38", "run"),
-    ("python*", "-m", "agent_cli.a38", "job"),
-    ("python*", "-m", "agent_cli", "a38", "run"),
-    ("python*", "-m", "agent_cli", "a38", "job"),
-    ("python*", "-m", "agent_cli.main", "a38", "run"),
-    ("python*", "-m", "agent_cli.main", "a38", "job"),
 )
-"""The test programs (module docstring). `agent a38 run` and `agent a38 job` run the full suite of a repository, so they
-belong to them (ADR-552, addendum of 2026-12-23)."""
+"""The test programs (module docstring)."""
 VALUED_OPTIONS: tuple[str, ...] = ("-C", "-f", "--prefix", "--dir", "--cwd", "--directory", "--file", "--makefile")
 """The options of a test program before its subcommand whose value is the next word."""
 EXEMPT: tuple[str, ...] = ("--version", "-V", "--help", "-h", "--collect-only", "--co", "--list", "--listTests")

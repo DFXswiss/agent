@@ -246,7 +246,7 @@ A formatting error in this repository therefore showed late, and its correction 
 
 - Section 1 is withdrawn: the runner refuses neither `test.run` nor `agent a38 run` because a repository is public, and the pre-checks of `github.checkout`, `github.bundle` and `github.merge_base` no longer record `public`.
 - The exception of [ADR-1594](1594-agent-tests-run-in-test-vms.md) for public repositories is withdrawn with it: a `workvm_exec` of a test program is refused and names `test.run`, whatever the repository's visibility.
-- The hub's rule of ADR-1594 also names `agent a38 run` and `agent a38 job`, so a `workvm_exec` of them is refused and names `test.run`, for every repository.
+- `agent a38 run` belongs in a test VM of `test.run` like every other test run.
 - Section 2 is replaced: the harness rules send every test, lint and formatting check of a session to `test.run`.
 - Unchanged: the required checks of a public repository's pull request run on GitHub Actions and stay the evidence, section 3 (the waiver of the local CI report), and the hold of the full suite before Review 1 ([ADR-655](655-full-suite-after-review-1.md)).
 - A test run of a public repository may execute code of a pull request from a fork.

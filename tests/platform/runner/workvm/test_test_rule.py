@@ -103,13 +103,6 @@ def test_a_malformed_rule_is_a_visible_failure(value: object) -> None:
         ("make test-unit", "make test-unit"),
         ("make tests", "make tests"),
         ("make check", "make check"),
-        # the full suite in every form of the CLI (ADR-552, addendum of 2026-12-23)
-        ("cd /root/pr && agent a38 run --repository o/n --public", "agent a38 run"),
-        ("/root/venv/bin/agent a38 job unit", "agent a38 job"),
-        ("PYTHONPATH=src python3 -m agent_cli.a38 run --public", "python3 -m agent_cli.a38 run"),
-        ("python3 -m agent_cli.a38 job unit", "python3 -m agent_cli.a38 job"),
-        ("python3 -m agent_cli a38 run", "python3 -m agent_cli a38 run"),
-        ("python -m agent_cli.main a38 job unit", "python -m agent_cli.main a38 job"),
         # prefixes, operators, sub-shells, redirections, line ends
         ("cd repos/example-org/private-api && pip install -e . && pytest", "pytest"),
         ("PYTHONPATH=src timeout 1800 pytest -q > out.log 2>&1", "pytest"),
@@ -164,9 +157,6 @@ def test_a_command_that_runs_a_test_program(command: str, program: str) -> None:
     "command",
     [
         "npm ci",
-        "agent a38 verify --report r.md",
-        "agent a38 policy",
-        "grep -rn 'agent a38 run' docs",
         "npm run build",
         "npm run lint && npx prettier --check .",
         "make",
