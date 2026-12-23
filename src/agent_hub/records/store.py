@@ -26,10 +26,12 @@ Writes
   row, then the pull request's row. The row of `hub.core_review` with the record as its source and the review columns
   of `hub.core_pull` are written by the part that records reviews, in its own transaction around this call.
 - `add_todo`, `finish_todo`, `drop_todo`, `reopen_todo`: a to-do of a task of an organization, both named by the
-  caller and read by key (`not_found` for another), and the task's count, in one transaction of three or four
-  statements (a done to-do also reads the organization of its repository, `not_found` for another; the task's row
-  before the to-do's); a transition from another state is `conflict` (reason `todo_state`), and opening one again
-  respects `MAX_OPEN_TODOS`.
+  caller and read by key (`not_found` for another), and the task's count, in one transaction: `add_todo` four
+  statements (the task's organization, its count with its row, its next position, the to-do), `finish_todo` four (the
+  to-do's task and organization, the organization of the repository that did it, `not_found` for another, the task's
+  count, the to-do), `drop_todo` three (the same without the repository) and `reopen_todo` four (the to-do's task and
+  organization, the task's organization, its count, the to-do); the task's row before the to-do's. A transition from
+  another state is `conflict` (reason `todo_state`), and opening one again respects `MAX_OPEN_TODOS`.
 
 Reads (`PAGE` rows a page, keyset pagination)
 - `record` by its ID; `records_of_pull` newest first; `head_records` the review record of each run and the newest
