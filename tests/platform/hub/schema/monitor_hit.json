@@ -1,0 +1,36 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["task_id", "uuid"],
+    ["digest", "text"],
+    ["fingerprint", "text"],
+    ["severity", "text"],
+    ["state", "text"],
+    ["opened_run", "uuid"],
+    ["changed_run", "uuid"],
+    ["cleared_run", "uuid"],
+    ["opened_at", "timestamp with time zone"],
+    ["changed_at", "timestamp with time zone"],
+    ["cleared_at", "timestamp with time zone"],
+    ["acked", "boolean"],
+    ["muted_until", "timestamp with time zone"],
+    ["told_at", "timestamp with time zone"],
+    ["told_wake", "uuid"]
+  ],
+  "unique": [
+    "task_id, digest) WHERE (state = 'open'::text"
+  ],
+  "indexes": [
+    "(task_id, opened_at DESC, id DESC)"
+  ],
+  "closed": [
+    ["severity", ["info", "warn", "critical"]],
+    ["state", ["open", "cleared"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "unique": [
+      "one open hit per digest of a monitor (ADR-940, migration 20261211141501_monitor)"
+    ]
+  }
+}

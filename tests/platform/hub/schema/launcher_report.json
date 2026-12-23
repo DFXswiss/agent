@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["received_at", "timestamp with time zone"],
+    ["measured_at", "timestamp with time zone"],
+    ["version", "text"],
+    ["uptime_s", "bigint"],
+    ["instances", "jsonb"],
+    ["images", "jsonb"],
+    ["capacity", "jsonb"],
+    ["health", "jsonb"],
+    ["running", "jsonb"],
+    ["evidence", "jsonb"],
+    ["evidence_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "writer": [
+      "replaced, never deleted (E-66, migration 20261222201830_launcher_orders)"
+    ]
+  }
+}

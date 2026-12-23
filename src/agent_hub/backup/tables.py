@@ -404,6 +404,9 @@ RULES: tuple[TableRule, ...] = (
     # the work VM starts of the org's sessions, waiting, granted and closed (WORK-START, migration
     # 20261217193407_work_start_queue): their own record, never deleted; after session and device (foreign keys)
     TableRule("work_start", SESSION_ROWS),
+    # the attempts of the org's placed test runs (ADR-1776, migration 20261219103000_run_placement): metadata only (IDs,
+    # devices, size, states, times), never deleted; after work_start, session, task and device (foreign keys)
+    TableRule("run_placement", SESSION_ROWS),
     # instructions of a child on another device than its parent (ADR-631 section 7): they go with their child
     TableRule("child_prompt", SESSION_ROWS),
     TableRule("child_jobs", SESSION_ROWS),
@@ -703,6 +706,10 @@ EXCLUDED: Mapping[str, str] = {
         "the relay's position in github_delivery_raw (ADR-1937 section 4.5), which no export carries: a restored hub"
         " starts at 0 against an empty table"
     ),
+    "hub_start": (
+        "the starts and orderly stops of the hub process (agent_hub.health.restarts), no org's data: a restored hub"
+        " starts its own record anew; the hub's backup of its database holds them"
+    ),
     "github_budget_word": (
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
         " has it again within ten seconds"
@@ -758,7 +765,9 @@ EXCLUDED: Mapping[str, str] = {
     ),
 }
 
-EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery", "github_delivery_raw", "prompt_route_start"})
+EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
+    {"github_delivery", "github_delivery_raw", "prompt_route_start", "hub_start"}
+)
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 

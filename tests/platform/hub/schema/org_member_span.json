@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["principal_id", "uuid"],
+    ["kind", "text"],
+    ["joined_seq", "integer"],
+    ["removed_seq", "integer"]
+  ],
+  "primary_key": ["org_id", "principal_id", "joined_seq"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "every membership of a member, one row per join (a projection of the log, the device capacity chart)"
+    ]
+  }
+}

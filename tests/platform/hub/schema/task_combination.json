@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["agent_program", "text"],
+    ["provider_family", "text"],
+    ["access_kind", "text"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the combination a task is pinned to (ADR-1027, migration 20261212110500_agent_combinations)"
+    ]
+  }
+}

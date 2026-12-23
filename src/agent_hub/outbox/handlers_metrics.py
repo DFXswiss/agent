@@ -234,26 +234,46 @@ def steady_entries(stored: list[dict[str, Any]] | None, reported: list[dict[str,
     return stored
 
 
+SESSION_OF_WORKVM = (
+    "SELECT wg_id, device_id, EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.session_id = s.id)"
+    " FROM hub.session s WHERE s.id = %s"
+)
+"""The session of a work VM sample with its workgroup, device and pull-request link (`session_of_workvm`)."""
+PLACED_ON = "SELECT 1 FROM hub.run_placement WHERE session_id = %s AND target = %s LIMIT 1"
+"""Whether the hub placed a test run of the session on the device (ADR-1776), read only for a sample the first
+statement would refuse: the index `run_placement_session` serves it."""
+
+
 def session_of_workvm(item: ItemContext, session_id: str) -> None:
-    """The session a work VM sample names: one that runs on the pushing device, or one of a workgroup the device is
+    """The session a work VM sample names: one that runs on the pushing device, one of a workgroup the device is
     assigned to that registered a pull-request link (a CI VM runs on the controller's device under the session that
-    created the pull request, wherever that session runs; spec 16 section 18.6). An unknown session is
-    `404 not_found`, any other `403 forbidden`."""
-    row = item.connection.execute(
-        "SELECT wg_id, device_id, EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.session_id = s.id)"
-        " FROM hub.session s WHERE s.id = %s",
-        (session_id,),
-    ).fetchone()
+    created the pull request, wherever that session runs; spec 16 section 18.6), or one whose test run the hub placed
+    on the pushing device (`PLACED_ON`, ADR-1776: the target holds the run's VM under the run's session, also while it
+    stops after the attempt ended). An unknown session is `404 not_found`, any other `403 forbidden`. The common path
+    is one statement over primary keys; only a sample it would refuse reads the placed runs as well."""
+    row = item.connection.execute(SESSION_OF_WORKVM, (session_id,)).fetchone()
     if row is None:
         raise HubError("not_found")
-    workvm_session_allowed(item, row[1], row[0], row[2])
+    if _allowed(item, row[1], row[0], row[2]):
+        return
+    placed = item.connection.execute(PLACED_ON, (session_id, item.device)).fetchone() is not None
+    workvm_session_allowed(item, row[1], row[0], row[2], placed=placed)
 
 
-def workvm_session_allowed(item: ItemContext, device: UUID | None, wg: UUID, linked: bool) -> None:
+def _allowed(item: ItemContext, device: UUID | None, wg: UUID, linked: bool) -> bool:
+    """The session runs on the pushing device, or lies in a workgroup the device is assigned to and registered a link.
+    The device's view is read only for a session of another device."""
+    return device == item.device or (item.view().reads_wg(wg) and linked)
+
+
+def workvm_session_allowed(
+    item: ItemContext, device: UUID | None, wg: UUID, linked: bool, *, placed: bool = False
+) -> None:
     """The rule of `session_of_workvm` over the session's device, workgroup and pull-request link as read: the session
-    runs on the pushing device, or lies in a workgroup the device is assigned to and registered a link; else
-    `403 forbidden`. The device's view is read only for a session of another device."""
-    if device != item.device and not (item.view().reads_wg(wg) and linked):
+    runs on the pushing device, or lies in a workgroup the device is assigned to and registered a link, or the hub
+    placed a test run of it on the pushing device (`placed`, read by `PLACED_ON` or `PLACED_MANY` only for a session the
+    other two refuse, ADR-1776); else `403 forbidden`."""
+    if not placed and not _allowed(item, device, wg, linked):
         raise HubError("forbidden")
 
 
@@ -274,12 +294,16 @@ NEWEST_WORKVM = (
 """Per work VM the item samples (`Owners`): device and session of its newest stored sample (per ID a backward primary
 key probe with `LIMIT 1`), and the version (`xmin`) of its `metric_latest` row (by its primary key), which the claim of
 a work VM without a stored sample compares against (`LATEST`); one statement for at most 256 IDs (WORKVM-CAP)."""
+PLACED_MANY = "SELECT DISTINCT session_id FROM hub.run_placement WHERE session_id = ANY(%s::uuid[]) AND target = %s"
+"""`PLACED_ON` for every session of the item's work VM samples the rule of `session_of_workvm` would refuse (`Owners`,
+ADR-1776): one read over the index `run_placement_session` for at most 1000 IDs, none when no session is refused."""
 
 
 @dataclass(frozen=True)
 class Owners:
     """What `check_entity` needs to know about the entities of one item, read in three bounded statements before the
-    item's checks (`owners`; task 01a298c9, ADR-1191).
+    item's checks (`owners`; task 01a298c9, ADR-1191), and a fourth (`PLACED_MANY`) only for work VM samples of a
+    session the rule would refuse, the samples a placed run's target pushes (ADR-1776).
 
     Every read is by key, has no side effect and happens in the item's transaction before any of its writes; the checks
     then run over the samples in their order with the rules of `session_on_device` (`on_device`) and `session_of_workvm`
@@ -292,6 +316,8 @@ class Owners:
     newest: dict[str, tuple[UUID, UUID | None]]
     seen: dict[str, Seen]
     """The version of the `metric_latest` row of each work VM of the item without a stored sample (None for no row)."""
+    placed: frozenset[UUID] = frozenset()
+    """The sessions of work VM samples the rule would refuse whose test run the hub placed on the pushing device."""
 
 
 def owners(item: ItemContext, body: MetricsBody) -> Owners:
@@ -301,6 +327,7 @@ def owners(item: ItemContext, body: MetricsBody) -> Owners:
     vms: set[str] = set()
     sessions: set[UUID] = set()
     workvms: set[str] = set()
+    workvm_sessions: set[UUID] = set()
     seen: set[CheckKey] = set()
     for sample in body.samples:
         key = (sample.entity_kind, sample.entity_id, sample.session_id)
@@ -312,6 +339,7 @@ def owners(item: ItemContext, body: MetricsBody) -> Owners:
         elif sample.entity_kind == "workvm":
             assert sample.session_id is not None  # `MetricSample` requires it for a work VM
             sessions.add(UUID(sample.session_id))
+            workvm_sessions.add(UUID(sample.session_id))
             workvms.add(sample.entity_id)
         elif sample.entity_kind == "session":
             sessions.add(UUID(sample.entity_id))
@@ -330,7 +358,15 @@ def owners(item: ItemContext, body: MetricsBody) -> Owners:
                 newest[vm] = (device, session)
             else:
                 latest[vm] = version
-    return Owners(found_vms, found_sessions, newest, latest)
+    refused = sorted(
+        session
+        for session in workvm_sessions
+        if (row := found_sessions.get(session)) is not None and not _allowed(item, *row)
+    )
+    placed = (
+        frozenset(row[0] for row in connection.execute(PLACED_MANY, (refused, item.device))) if refused else frozenset()
+    )
+    return Owners(found_vms, found_sessions, newest, latest, placed)
 
 
 def check_entity(item: ItemContext, sample: MetricSample, known: Owners, claims: dict[str, tuple[UUID, str]]) -> bool:
@@ -352,7 +388,7 @@ def check_entity(item: ItemContext, sample: MetricSample, known: Owners, claims:
         session = known.sessions.get(UUID(sample.session_id))
         if session is None:
             raise HubError("not_found")
-        workvm_session_allowed(item, *session)
+        workvm_session_allowed(item, *session, placed=UUID(sample.session_id) in known.placed)
         owner = claims.get(sample.entity_id)
         if owner is None:
             newest = known.newest.get(sample.entity_id)

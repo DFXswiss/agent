@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["private", "boolean"],
+    ["platform_access", "boolean"],
+    ["default_wg", "uuid"],
+    ["created_by", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["log_head_seq", "integer"],
+    ["log_head_hash", "text"],
+    ["rotation_pending", "jsonb"],
+    ["platform_access_grant", "boolean"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "2.2",
+      "0023 (ADR-079)"
+    ]
+  }
+}

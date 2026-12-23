@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["last", "bigint"],
+    ["rank_last", "bigint"],
+    ["rank_offset", "bigint"]
+  ],
+  "checks": [
+    ["task_counter_rank_offset", "CHECK (((rank_offset >= 0) AND (rank_offset < '3656158440062976'::bigint)))"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)",
+      "... and the last head of its tasks with how far its heads run ahead of the clock, the source of the rank of a new",
+      "task (ADR-906 section 3, migration 20261214072649_boards)"
+    ]
+  }
+}

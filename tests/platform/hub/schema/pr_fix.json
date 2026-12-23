@@ -1,0 +1,47 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["pull_id", "uuid"],
+    ["org_id", "uuid"],
+    ["task_id", "uuid"],
+    ["head_sha", "text"],
+    ["base_sha", "text"],
+    ["base_ref", "text"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["priority", "integer"],
+    ["text", "text"],
+    ["session_id", "uuid"],
+    ["started_session_id", "uuid"],
+    ["error_code", "text"],
+    ["ordered_at", "timestamp with time zone"],
+    ["handed_at", "timestamp with time zone"],
+    ["taken_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["cleared_at", "timestamp with time zone"],
+    ["notified_at", "timestamp with time zone"],
+    ["checked_at", "timestamp with time zone"],
+    ["settled_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(pull_id, head_sha, base_sha) WHERE ((cleared_at IS NULL) AND (state <> 'blocked'::text))",
+    "(pull_id, ordered_at DESC)",
+    "(ordered_at) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text, 'taken'::text]))",
+    "(task_id)",
+    "(task_id) WHERE ((state = ANY (ARRAY['ordered'::text, 'handed'::text, 'taken'::text])) AND (settled_at IS NULL))",
+    "(session_id) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text]))"
+  ],
+  "plaintext_allowed": [
+    "error_code"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "plaintext_allowed": [
+      "the refusal of an auto-fix order: an error code of the contract, of the session's operation or the guest",
+      "(ADR-1088 section 8, migration 20261214082911_pr_auto_fix)"
+    ],
+    "indexes": [
+      "ADR-1088, migration 20261214082911_pr_auto_fix"
+    ]
+  }
+}

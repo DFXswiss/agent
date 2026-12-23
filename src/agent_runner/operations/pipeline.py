@@ -53,12 +53,12 @@
    **GitHub's quota** (HOT-52): a check that fails while the GitHub account's request quota is used up (the client
    noted it, `github.quota.NOTE`) is held the same way with the reason `github_quota`, whatever the code of the
    failure: until `QUOTA_HOLD_S` after the request, checked again once the wait the client noted has passed - the
-   quota's reset, or below a floor of the hub the end of the hub's view that named it (`quota.Budget.recheck`) - with
-   no request to GitHub before, then it goes on by itself or is held again. Nobody is asked to do anything, so there is
-   no `waiting` event and no `HOLD_MAX`; at `until` it is rejected with `QUOTA_TIMEOUT`. A check that failed with
-   `upstream_error` after a request found GitHub unreachable or failing (`quota.Note.transient`; after a reset every
-   waiting step asks at once) is held the same way with the reason `github_unavailable` and checked again after
-   `UNAVAILABLE_RECHECK_S`.
+   quota's reset, or below a floor of the hub the end of the hub's view that named it, or below the daemon's own floor
+   at most `quota.OWN_FLOOR_RECHECK_S` (`quota.Budget.recheck`) - with no request to GitHub before, then it goes on by
+   itself or is held again. Nobody is asked to do anything, so there is no `waiting` event and no `HOLD_MAX`; at
+   `until` it is rejected with `QUOTA_TIMEOUT`. A check that failed with `upstream_error` after a request found GitHub
+   unreachable or failing (`quota.Note.transient`; after a reset every waiting step asks at once) is held the same way
+   with the reason `github_unavailable` and checked again after `UNAVAILABLE_RECHECK_S`.
    **Telling it** (HOT-52, `GITHUB_WAITS`): while an operation waits for GitHub (held, or an executor waiting for the
    reset), its `pending` answer carries `waiting {reason, until, message}` (`waiting_of`); a guest that knows it
    (`guest_features.WAITING`) gets that answer at once (`_tell_waiting`) and the final one with `operation.finished`;
@@ -262,7 +262,7 @@ HANDED_MARKS = ("handed_to", "handed_in")
 (`handed_to`) or took from one (`handed_in`): such an operation found after the update ends visibly (`_withdrawn`)."""
 WITHDRAWN = (
     "The handover of test runs to another device was withdrawn: the hub stores no copy of a workspace (ADR-631,"
-    " addendum of 2026-12-12). Start the run again; it runs on the device of its session."
+    " addendum of 2026-12-12). Start the run again."
 )
 ANSWER_ATTEMPTS = 3
 ANSWER_BACKOFF_S = 1.0
