@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["kind", "text"],
+    ["name", "text"],
+    ["count", "bigint"]
+  ],
+  "primary_key": ["kind", "name"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the running totals of gh_sync_count over every day (ADR-2032 S6, migration 20261223115756_github_mirror_merge_reads)"
+    ],
+    "primary_key": [
+      "one total per kind and name (ADR-2032 S6, migration 20261223115756_github_mirror_merge_reads)"
+    ],
+    "writer": [
+      "a merge state read is queued, answered and closed, an answer kept once and compared once, a count added to, a",
+      "position moved; nothing is deleted (E-66, ADR-2032 S6, migration 20261223115756_github_mirror_merge_reads)"
+    ]
+  }
+}

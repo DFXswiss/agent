@@ -1002,6 +1002,29 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted; closed_at and closed_seq are set once by a newer fact of the object, or as the reason is"
             " recorded for a delivery whose object cannot be read (ADR-2032 S3a, ghmirror/store.py)",
         ),
+        # the synchronizer's read by event of the merge state, ADR-2032 S6 (20261223115756_github_mirror_merge_reads)
+        "gh_merge_read": (
+            "3c",
+            "the queue of the merge state reads, one row per listed pull request, opened again by each push that"
+            " concerns it and closed by its outcome; the answers are kept in gh_pull_merge and counted in"
+            " gh_sync_count (ADR-2032 S6, ghmirror/merges.py)",
+        ),
+        "gh_pull_merge": (
+            "kept",
+            "never deleted; GitHub's answer for one pair of head and base tip is written once, and its comparison is"
+            " set once (compare_due_at to null, compare_cause and compared_at) (ADR-2032 S6, ghmirror/merges.py)",
+        ),
+        "gh_sync_position": (
+            "cursor",
+            "the merge state walk's position in github_delivery_raw, moved by its job (ADR-2032 S6,"
+            " ghmirror/merges.py)",
+        ),
+        "gh_sync_count": ("additive", "an update only adds (ADR-2032 S6, ghmirror/merges.py)"),
+        "gh_sync_total": (
+            "3c",
+            "the running totals of gh_sync_count over every day, moved in the same statement as the day's row"
+            " (ADR-2032 S6, ghmirror/merges.py)",
+        ),
         "platform_role": ("projection", "rebuilt from platform_entry (platform/projections.py)"),
         "platform_policy": ("projection", "rebuilt from platform_entry (platform/projections.py)"),
         "whiteboard_entry": ("projection", "rebuilt from the whiteboard events (whiteboards/projection.py)"),

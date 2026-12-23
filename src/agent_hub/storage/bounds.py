@@ -804,6 +804,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per tie, missing field or failed delivery of the projector, closed once and kept (ADR-2032)",
         ),
         "gh_count": ("record", "the projector's deliveries and the comparison's differences per UTC day (ADR-2032)"),
+        "gh_merge_read": ("latest", "one row per listed pull request a push concerned: its merge state (ADR-2032)"),
+        "gh_pull_merge": (
+            "record",
+            "one row per pull request, head and base tip GitHub answered the merge state of, kept (ADR-2032)",
+        ),
+        "gh_sync_position": ("latest", "one row: the position of the merge state walk (ADR-2032)"),
+        "gh_sync_count": ("record", "the merge state reads and their comparison per UTC day and name (ADR-2032)"),
+        "gh_sync_total": ("latest", "the running totals of gh_sync_count: one row per name of merges.NAMES (ADR-2032)"),
         "gh_position": ("latest", "three rows: the positions of the projector and of the comparison (ADR-2032)"),
         "gh_compare": ("latest", "one row per row of core_pull and core_review: the comparison's result (ADR-2032)"),
         "gh_total": (

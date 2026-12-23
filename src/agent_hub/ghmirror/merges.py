@@ -1,4 +1,4 @@
-"""The synchronizer's read by event of whether a pull request can be merged (ADR-2032 S6, first slice; plan section 4.3).
+"""The synchronizer's read by event of whether a pull request can be merged (ADR-2032 S6, first slice; plan 4.3).
 
 GitHub computes whether a pull request can be merged on demand and sends no event when it knows (ADR-2032 section 5),
 so this fact stays a read: once per pair of head commit and base tip, started by the `push` that changes either
@@ -26,8 +26,8 @@ holds one), and does three steps, each statement keyed:
    index), at most `COMPARE_MAX`, `SETTLE_SECONDS` after the read so the reader had time to read the same pair.
 
 **An answer** (`decide`): GitHub's answer `CONFLICTING`, or `MERGEABLE` whose test merge commit has exactly the head
-and the base tip of the same answer as its two parents, is kept for that pair in `hub.gh_pull_merge` (once: a second read
-of the same pair keeps the first answer and is counted `kept` or `changed`). `MERGEABLE` with a test merge of another
+and the base tip of the same answer as its two parents, is kept for that pair in `hub.gh_pull_merge` (once: a second
+read of the same pair keeps the first answer and is counted `kept` or `changed`). `MERGEABLE` with a test merge of another
 pair (GitHub has not computed the new base or head yet), `UNKNOWN` and a base branch GitHub no longer has are asked
 again after `UNKNOWN_DELAYS` and are closed `unknown` after the last. A closed or merged pull request is closed
 `closed`, one GitHub does not have `gone`. A failed read (any `GitHubAppError` but a hold, an answer out of form) is
@@ -86,7 +86,8 @@ WINDOW_SECONDS = 10.0
 COMPARE_MAX = 200
 """Kept answers one pass compares."""
 UNKNOWN_DELAYS = (2.0, 4.0, 8.0, 16.0, 30.0)
-"""The waits before an answer `unknown` is asked again (plan section 4.3); after the last one the read closes `unknown`."""
+"""The waits before an answer `unknown` is asked again (plan section 4.3); after the last one the read closes
+`unknown`."""
 FAILURE_DELAYS = (2.0, 8.0, 30.0)
 """The waits before a failed read is asked again (plan section 4.3); after the last one it closes `failed`."""
 SETTLE_SECONDS = 120.0

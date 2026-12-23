@@ -58,6 +58,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_unclean_starts` | gauge | `window` (`24h`: starts whose process before ended without its orderly stop) |
 | `agent_hub_memory_events_total` | counter | `event` (`max`, `oom`, `oom_kill` of the container's `memory.events`) |
 | `agent_hub_github_mirror_*` | gauge, counter | the mirror of ADR-2032 S3 (`agent_hub.ghmirror.figures`) |
+| `agent_hub_github_mirror_merge_*` | gauge, counter | the merge state reads of ADR-2032 S6 (`ghmirror.merge_figures`) |
 
 `agent_hub_github_requests_total`, `agent_hub_github_request_count_failures_total` and
 `agent_hub_github_delivery_bytes_total` are kept in the hub process (`agent_hub.github_calls`,
@@ -143,7 +144,7 @@ from typing import Any
 
 import psycopg
 
-from agent_hub.ghmirror import figures
+from agent_hub.ghmirror import figures, merge_figures
 from agent_hub.github_budgets import defects, hub_meter, view
 from agent_hub.github_budgets import store as budget_store
 from agent_hub.health import restarts
@@ -498,7 +499,10 @@ def write(
                 *ledger.lines(connection, now, hooks, expected),
             ],
             starts=restarts.prom_lines(restarts.STATE, now),
-            mirror=figures.lines(figures.measured(connection, now)),
+            mirror=[
+                *figures.lines(figures.measured(connection, now)),
+                *merge_figures.lines(merge_figures.measured(connection, now)),
+            ],
         ),
     )
     timing.TIMINGS.written()

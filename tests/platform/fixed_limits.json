@@ -2042,6 +2042,13 @@
   "src/agent_hub/ghmirror/projector.py": {
    "PASS_LIMIT": "page"
   },
+  "src/agent_hub/ghmirror/merges.py": {
+   "COMPARE_MAX": "page",
+   "DUE_MAX": "page",
+   "PULLS_MAX": "answer",
+   "QUERIES_MAX": "rate",
+   "WALK_MAX": "page"
+  },
   "src/agent_hub/webhooks/routes.py": {
    "MAX_BODY": "size"
   },

@@ -1,0 +1,35 @@
+{
+  "columns": [
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["org_id", "uuid"],
+    ["full_name", "text"],
+    ["seq", "bigint"],
+    ["cause", "text"],
+    ["round_at", "timestamp with time zone"],
+    ["due_at", "timestamp with time zone"],
+    ["unknown", "smallint"],
+    ["failures", "smallint"],
+    ["read_at", "timestamp with time zone"],
+    ["outcome", "text"],
+    ["error", "text"],
+    ["head_sha", "text"],
+    ["base_sha", "text"]
+  ],
+  "primary_key": ["repo_id", "number"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the queue of the synchronizer's merge state reads, one row per listed pull request a push concerned (ADR-2032",
+      "S6, migration 20261223115756_github_mirror_merge_reads)"
+    ],
+    "primary_key": [
+      "one row per repository of the pull reader and pull request number (ADR-2032 S6,",
+      "migration 20261223115756_github_mirror_merge_reads)"
+    ],
+    "writer": [
+      "a merge state read is queued, answered and closed, an answer kept once and compared once, a count added to, a",
+      "position moved; nothing is deleted (E-66, ADR-2032 S6, migration 20261223115756_github_mirror_merge_reads)"
+    ]
+  }
+}

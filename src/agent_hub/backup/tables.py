@@ -762,6 +762,24 @@ EXCLUDED: Mapping[str, str] = {
         " records them again"
     ),
     "gh_count": "hub-wide counts of the projector's deliveries and of the comparison's differences: no org's data",
+    # the synchronizer's read by event of the merge state, ADR-2032 S6 (20261223115756_github_mirror_merge_reads)
+    "gh_merge_read": (
+        "the queue of the merge state reads of the listed pull requests (ADR-2032 S6), runtime state: a restored hub's"
+        " next push opens its reads again"
+    ),
+    "gh_pull_merge": (
+        "GitHub's answers whether a pull request can be merged per head and base tip, hub-wide and compared only"
+        " (ADR-2032 S6): no org's export carries them, a restored hub reads them again after the next push"
+    ),
+    "gh_sync_position": (
+        "the merge state walk's position in github_delivery_raw (ADR-2032 S6), which no export carries: a restored hub"
+        " starts at its newest stored delivery"
+    ),
+    "gh_sync_count": "hub-wide counts of the merge state reads and their comparison per day (ADR-2032 S6): no org data",
+    "gh_sync_total": (
+        "the running totals of gh_sync_count (ADR-2032 S6): no org's data; like the rows they total no export carries"
+        " them, so a restored hub starts at none"
+    ),
     "gh_position": (
         "the positions of the projector and of the comparison (ADR-2032 S3a), which no export carries: a restored hub"
         " starts at 0 against an empty github_delivery_raw"
@@ -844,9 +862,10 @@ EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 
-EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position"})
+EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position", "gh_sync_position"})
 """The tables of `EXCLUDED` a migration seeds (`20261221213000_github_delivery_raw`: the relay's position at 0;
-`20261222201947_github_mirror`: the positions of the mirror's projector and comparison): a
+`20261222201947_github_mirror`: the positions of the mirror's projector and comparison;
+`20261223115756_github_mirror_merge_reads`: the position of the merge state walk): a
 restore target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays
 as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty
 table."""

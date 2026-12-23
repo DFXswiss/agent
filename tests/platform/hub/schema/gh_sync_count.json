@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["day", "date"],
+    ["kind", "text"],
+    ["name", "text"],
+    ["count", "bigint"]
+  ],
+  "primary_key": ["day", "kind", "name"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the merge state reads and their comparison per UTC day (ADR-2032 S6, migration 20261223115756_github_mirror_merge_reads)"
+    ],
+    "primary_key": [
+      "one count per UTC day, kind and name (ADR-2032 S6, migration 20261223115756_github_mirror_merge_reads)"
+    ],
+    "writer": [
+      "a merge state read is queued, answered and closed, an answer kept once and compared once, a count added to, a",
+      "position moved; nothing is deleted (E-66, ADR-2032 S6, migration 20261223115756_github_mirror_merge_reads)"
+    ]
+  }
+}

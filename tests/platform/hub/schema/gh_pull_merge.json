@@ -1,0 +1,33 @@
+{
+  "columns": [
+    ["repository_id", "bigint"],
+    ["number", "integer"],
+    ["head_sha", "text"],
+    ["base_sha", "text"],
+    ["recorded_base_sha", "text"],
+    ["repo_id", "uuid"],
+    ["mergeable", "text"],
+    ["seq", "bigint"],
+    ["read_at", "timestamp with time zone"],
+    ["source", "text"],
+    ["compare_due_at", "timestamp with time zone"],
+    ["compare_cause", "text"],
+    ["compared_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["repository_id", "number", "head_sha", "base_sha"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "GitHub's answer whether a pull request can be merged, per head commit and base tip, and its comparison with the",
+      "pull reader's answer (ADR-2032 S6, migration 20261223115756_github_mirror_merge_reads)"
+    ],
+    "primary_key": [
+      "one answer per GitHub repository, pull request, head commit and base tip (ADR-2032 S6,",
+      "migration 20261223115756_github_mirror_merge_reads)"
+    ],
+    "writer": [
+      "a merge state read is queued, answered and closed, an answer kept once and compared once, a count added to, a",
+      "position moved; nothing is deleted (E-66, ADR-2032 S6, migration 20261223115756_github_mirror_merge_reads)"
+    ]
+  }
+}
