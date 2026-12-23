@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by the kept task counts (ADR-108 section 1b; ADR-1191, inventory V67): the state of the counts the hub keeps for the task counters; 03-api.md section 4.6.",
+  "rights": [
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/tasks/counts/status",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

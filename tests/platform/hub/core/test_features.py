@@ -89,6 +89,7 @@ ALL = frozenset(
         "github_write_echo",
         "github_mirror",
         "pr_outcomes_compare",
+        "hub_pull_facts",
         "pull_records",
         "task_todos",
         "finding_classes",
@@ -199,12 +200,15 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "github_write_echo",
         "github_mirror",
         "pr_outcomes_compare",
+        "hub_pull_facts",
         "pull_records",
         "task_todos",
         "finding_classes",
         "records_decide",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
+    assert features.HUB_PULL_FACTS == "hub_pull_facts"
+    assert features.HUB_PULL_FACTS not in features.KIND_FEATURES.values()
     assert features.PR_OUTCOMES_COMPARE == "pr_outcomes_compare"
     assert features.PR_OUTCOMES_COMPARE not in features.KIND_FEATURES.values()
     assert features.WORK_VM_ANYWHERE == "work_vm_anywhere"
@@ -396,7 +400,7 @@ def test_switches_of_an_environment() -> None:
             " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_mirror, github_write_echo,"
             " head_read_installation, hub_pr_live,"
             " hub_pr_merge_handoff,"
-            " hub_pr_orchestration, mac_booking,"
+            " hub_pr_orchestration, hub_pull_facts, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare, pull_records,"
             " pull_supervision,"
@@ -594,6 +598,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "github_write_echo",
                 "github_mirror",
                 "pr_outcomes_compare",
+                "hub_pull_facts",
                 "pull_records",
                 "task_todos",
                 "finding_classes",

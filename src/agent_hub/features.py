@@ -361,6 +361,11 @@ a link a session made for which the watch serves its reader's state, also a clos
 and keeps it beside the booked outcome in `hub.pr_link_outcome_compare`, with the kind of their difference and the
 day's count of each new kind. It books, closes and answers nothing. Off, the job reads and writes nothing; the rows
 stay. No route is behind it."""
+HUB_PULL_FACTS = "hub_pull_facts"
+"""The checks around a session's writes read the pull request's facts from the hub instead of GitHub (ADR-2032, pull
+request B, `agent_hub.pulls.device_pull`): the query `operation` of `GET /v1/device/core-pulls/{owner}/{name}/{number}`,
+which answers the facts of that operation's write. Off, the query is no parameter of the route and every device reads
+GitHub as before. No route of its own and nothing recorded behind it."""
 PULL_RECORDS = "pull_records"
 """Records of a pull request in the Agent database (docs/platform/pull-request-records.md, "Records in addition"): the
 extended `review.verdict` stores a review record beside the comment and the page shows the reviews. The tables
@@ -435,6 +440,7 @@ FEATURES = (
     GITHUB_WRITE_ECHO,
     GITHUB_MIRROR,
     PR_OUTCOMES_COMPARE,
+    HUB_PULL_FACTS,
     PULL_RECORDS,
     TASK_TODOS,
     FINDING_CLASSES,

@@ -682,7 +682,8 @@ def test_prechecks_check_connection_and_repository_access(store_dsn: str, github
                 else {}
             )
             assert (found.dedupe, found.data) == ({}, {**facts, **await own(env)})
-        rule = [f"GET /repos/{REPO}/contents/{path}" for path in text_gate.CONTRIBUTING]
+        # the listing of `.github` names no `CONTRIBUTING.md`, so that path is not asked (`pull_text._named`)
+        rule = [f"GET /repos/{REPO}/contents/{path}" for path in (".github", *text_gate.CONTRIBUTING[1:])]
         # the repository's answer is fresh for `quota.FRESH_REPO_S` (ADR-798): asked once, then given again
         assert github.paths() == ["GET /user", f"GET /repos/{REPO}", *rule]
         assert await refused(env, "github.comment", {"repo": "octo-org/hidden"}) == "repo_not_accessible"

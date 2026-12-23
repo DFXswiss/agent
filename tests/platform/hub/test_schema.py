@@ -239,6 +239,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("session_open_fold",),
             ("session_transition_active_at",),  # V57, the same migration: the order key moved by a new transition
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
+            # the marks of the kept task counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept)
+            ("task_attention_count_mark",),
+            ("task_attention_count_unmark",),
+            ("task_count_mark",),
             ("task_key_assign",),
             ("task_level",),
             ("task_number",),
