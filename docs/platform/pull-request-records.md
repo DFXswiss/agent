@@ -267,7 +267,8 @@ The details this concept left open, decided in its sense when the list was built
 - A session acts on the list of its own task; a review runs as a subagent of the task whose pull request it reviews, so "every review of one of its pull requests" is a session of that task.
 - `task.todo_add` is in the class `ask`, so a review session, whose profile does not write, may add one; `task.todo_list` is `read`, `task.todo_done` and `task.todo_drop` are `write`.
 - The hub denies `task.todo_drop` to every session (`rights_denied`); a person drops a to-do in the web, with `agent-platform todo drop`, or through the hosted orchestrator, which runs that command for its person.
-- `done` names a pull request of a listed core repository of the organization by `owner/name`, number and head; another repository is not found, because the table names core repositories only until the last step of the work.
+- `done` names a pull request of a listed and coordinated core repository of the organization by `owner/name`, number and head; another repository is not found, because the table names core repositories only until the last step of the work.
+  A repository the hub reads only for the overview is what an unlisted one is ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 2).
 - Answers name a repository by `owner/name`, never by its row ID.
 - A refused session operation answers its reason with an existing operation error: `not_found`, `limit_exceeded` for 200 open to-dos, and `params_invalid` for a to-do that is not open (`todo_state`) or an ID that is taken (`todo_exists`).
 - A repeated registration writes nothing and answers the to-do as it stands.

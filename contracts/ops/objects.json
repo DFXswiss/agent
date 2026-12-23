@@ -2068,7 +2068,13 @@
           "$ref": "#/$defs/result_task_todo_list"
         },
         {
-          "$ref": "#/$defs/result_task_todo"
+          "$ref": "#/$defs/result_task_todo_add"
+        },
+        {
+          "$ref": "#/$defs/result_task_todo_done"
+        },
+        {
+          "$ref": "#/$defs/result_task_todo_drop"
         },
         {
           "$ref": "#/$defs/result_github_list_identities"
@@ -3490,6 +3496,18 @@
         "open_todos"
       ],
       "additionalProperties": false
+    },
+    "result_task_todo_add": {
+      "description": "the result of task.todo_add (pull-request-records.md, The to-do list of a task): result_task_todo",
+      "$ref": "#/$defs/result_task_todo"
+    },
+    "result_task_todo_done": {
+      "description": "the result of task.todo_done (pull-request-records.md, The to-do list of a task): result_task_todo",
+      "$ref": "#/$defs/result_task_todo"
+    },
+    "result_task_todo_drop": {
+      "description": "the result of task.todo_drop (pull-request-records.md, The to-do list of a task): result_task_todo",
+      "$ref": "#/$defs/result_task_todo"
     },
     "result_milestone_list": {
       "type": "object",
