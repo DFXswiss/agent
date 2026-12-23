@@ -10,7 +10,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_runner.operations import pipeline, register
+from agent_runner.operations import failures, pipeline, register
 from agent_runner.operations import review_record as record
 
 TYPE = "review.verdict"
@@ -73,6 +73,31 @@ def test_a_refusal_of_h3f_fails_the_verdict_with_its_sentence() -> None:
     assert error == {"code": "params_invalid", "message": record.message("stale_head")}
     plain = register.Decision("rejected", error_code="params_invalid")
     assert pipeline.Pipeline._refusal(cast(Any, None), cast(Any, op), plain)["message"] != error["message"]
+
+
+def test_a_refused_review_comment_names_the_neutral_reason_of_its_code() -> None:
+    """A review comment the hub refuses with `params_invalid` names the neutral reason of the code (`hub_reason`), as
+    before #2359: the hub's end of the comment while `records_decide` is on (`reviews.ended`) and its refusal of a
+    merge signal of the wrong shape in either state of the switch (`reviews.shaped`) carry the same code and facts, so
+    the runner tells them apart by nothing and names `review.verdict` for neither."""
+    head = "a" * 40
+    pull = {"epoch": 1, "tag": "t" * 43}
+    first = {"review": True, "run": "first", "head": head, "defects": 0, "blocks_merge": None}
+    second = {"review": True, "run": "second", "head": head, "defects": 1}
+    cases = (
+        first,  # a clean Review 1: the facts of a comment the hub ends while `records_decide` is on
+        {**second, "blocks_merge": False},  # a Review 2 of the old shape while `finding_classes` is on
+        {**second, "merge_blockers": 1},  # a Review 2 of the new shape while `finding_classes` is off
+    )
+    neutral = failures.hub_reason("github.comment", "rejected", "params_invalid")
+    assert "review.verdict" not in neutral
+    params = {"repo": "invented-org/invented-core", "number": 7}
+    for facts in cases:
+        checked = {"data": {"review_once": {**facts, "posted": [], "pull": pull}}}
+        op = SimpleNamespace(type="github.comment", params=params, checked=checked)
+        decision = register.Decision("rejected", error_code="params_invalid")
+        error = pipeline.Pipeline._refusal(cast(Any, None), cast(Any, op), decision)
+        assert error == {"code": "params_invalid", "message": neutral}
 
 
 def test_the_verdicts_result_names_what_the_hub_decided() -> None:
