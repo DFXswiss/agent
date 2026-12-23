@@ -4647,7 +4647,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     A stored `merge` means that the pull request's own rules pass and no hub-wide gate is closed (ADR-1869 section 3), never that it can merge: the conditions of one merge request (its origin, the workgroup's kept constraints, grant, freeze, scope, pin) are not in it.
   - `reviews` holds the review comments only (rows of `hub.core_review` with a comment ID); a row whose source is a review record (pull request records) is served as a record, never in `reviews`.
   - While the switch `pull_records` is on (docs/platform/pull-request-records.md, "The Agent API") the answer adds
-    `counts:{open_blockers, todos_left, contained_open_todos, agreement:{agreed, differed}}` and `head_records`: the
+    `counts:{open_blockers, todos_left, contained_open_todos}` and `head_records`: the
     review record of each run and the newest record of every other kind at the head (`pull_record`,
     `contracts/api/objects.json`); three rows by key and one statement of at most seven rows; `open_blockers` counts
     the merge blockers of those review records.
@@ -5631,6 +5631,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     (an own `api_key` or `subscription` of the first program's family `claude` or the second program's family `openai`, `agent_hub.agents.combinations.LOG_PROVIDERS`, ADR-775 section 3 as amended on 2026-12-23; DFX access and every other family are outside),
     without a known one, resuming or holding an open claim of a start outside it (LOKI-02, `POST /v1/device/loki/claim`) (`rights_denied`),
     a hub without a login (`upstream_error`), parameters outside the rules (`params_invalid`), an attempt that ran already (`upstream_error`) and the bounds (4 at the store, 2 of a task owner at once, 20 of a task owner and 20 of a task per minute: `limit_exceeded`).
+    When the only sessions against a query are ones whose access the hub does not know yet - none reported, or `resuming` - the refusal is `rights_denied` with `retryable` true and its own sentence (`agent_hub.loki.service.NOT_KNOWN`), since their reports reach the hub through the outbox and may arrive after the query (ADR-775 §3).
+    That refusal comes only after the login, the parameters, the attempt and the bounds passed, whose refusals no report can change.
+    A session with a known access outside, an open claim or another provider family keeps the refusal final, also next to one whose access is not known.
     Otherwise, in one transaction, it stores the attempt in `hub.log_query` and audits `loki.read` (outcome `started`, the time range, limit, direction and the SHA-256 of the query text);
     then it sends `GET {url}/loki/api/v1/query_range` (one total deadline of 20 s, no redirects, the answer read as a stream of at most 16 MiB - beyond: `upstream_error`), parses and shapes the answer in a worker thread, records the outcome and the number of entries and audits them in a second `loki.read` (`ok`/`failed`);
     before it relays an `ok` answer it checks the task's sessions again (ADR-775 §3): a session the hub by then knows to resume, run outside the permitted access or hold an open claim of a start outside it withholds the result - the answer is `failed` `rights_denied`, while the record and the second `loki.read` stay `ok` with the entry count, so `logs_read` stays set;
@@ -6330,7 +6333,8 @@ ADR-1145 sends no facts, and its comments pass as before, ADR-1145 as amended 20
 for a second run also `blocks_merge`; a Review 2 with `blocks_merge` false clears an older blocking one) or an unknown
 `defects`, or (after H5) another accepted operation that has not failed holds the same pull request, head, kind and result (`hub.review_claim`);
 a second run of another model is no repetition only when both models are known and differ, an unknown model on either side stays one (ADR-1145 as amended 2026-12-19),
-and a claim whose model was never recorded (`model_read` false) stops holding a second run of a known model once its operation succeeded `reviews.SETTLED` (15 minutes) ago; H3c a release (ADR-695 addendum of 2026-12-14): a `github.merge` is
+and a claim whose model was never recorded (`model_read` false) stops holding a second run of a known model once its operation succeeded `reviews.SETTLED` (15 minutes) ago;
+while the switch `records_decide` is on, a review whose `pull` names a link the workgroup watches on a listed coordinated core repository is `rejected` with `params_invalid`, because the record of `review.verdict` replaces it (docs/platform/pull-request-records.md, "When the comments end"); H3c a release (ADR-695 addendum of 2026-12-14): a `github.merge` is
 `rejected` with `runner_outdated` (a device that did not announce `code.runner_outdated` reads `rights_denied`) when its registration names no `merge_release` (`{base_release,head_release}`, sent only
 to a hub with `limits.api` 5) and with `merge_release_base` when either fact is not `false`;
 H3d a session's merge is the hub's merge request (ADR-1905): a `github.merge` without `merge_target` (`{repo,number,head_sha}`, sent only to a hub with `limits.api` 8) is `rejected` with `runner_outdated`, an accepted one answers the hub's merge request of the task owner as `merge_request`;
@@ -6383,8 +6387,9 @@ to the to-dos from findings, a part of its own); nothing is stored.
 H3f refuses after the dedupe slot (H5/H6): the same verdict repeated under a new operation ID (the runner's tag of
 repository, number, head and session) is the `duplicate` of the first, never `review_recorded`.
 An accepted one with a record stores the record and its findings in the accepting transaction (the hub counts the
-classes), compares it with the review comment of the same head and run the reader keeps (`hub.core_pull.record_agreed`,
-`record_differed`; a comment read later is compared by the reader) and answers `review_record:{accepted:true}`.
+classes) and answers `review_record:{accepted:true}`; nothing compares it with a review comment (contract change
+`PULL-RECORDS-NO-COMPARISON`), and the retired columns `hub.core_pull.record_agreed` and `record_differed` keep their
+values unwritten.
 While the switch `records_decide` is on, the record decides in the same transaction, right after it is stored
 (`agent_hub.records.store.decide_review`, only in a listed coordinated repository): it writes the row of
 `hub.core_review` with the record as its source and the review columns of `hub.core_pull` from the review records of

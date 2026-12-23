@@ -116,12 +116,8 @@ def pages(desk: Desk, path: str) -> list[list[str]]:
 def test_the_pull_request_names_its_counts_and_the_records_at_its_head(desk: Desk, seed: Seed) -> None:
     world = World(desk, seed)
     empty = get(desk, pull_path(desk))
-    assert empty["counts"] == {
-        "open_blockers": 0,
-        "todos_left": 0,
-        "contained_open_todos": 0,
-        "agreement": {"agreed": 0, "differed": 0},
-    }
+    # no field of agreement between a comment and a record (contract change PULL-RECORDS-NO-COMPARISON)
+    assert empty["counts"] == {"open_blockers": 0, "todos_left": 0, "contained_open_todos": 0}
     assert empty["head_records"] == []
     first = world.review(1, Finding("merge_blocker", "security"), Finding("hint"), seconds=1)
     world.review(1, Finding("task_todo"), head=SHA_B, seconds=2)  # another head: not at the head
