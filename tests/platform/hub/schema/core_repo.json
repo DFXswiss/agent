@@ -23,7 +23,11 @@
     ["read_failure_remaining", "integer"],
     ["read_failure_reset_at", "timestamp with time zone"],
     ["coordinated", "boolean"],
-    ["reconciled_at", "timestamp with time zone"]
+    ["reconciled_at", "timestamp with time zone"],
+    ["decision_revision", "bigint"]
+  ],
+  "defaults": [
+    ["decision_revision", "0"]
   ],
   "plaintext_allowed": [
     "default_branch",
@@ -31,7 +35,8 @@
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
-    ["core_repo_core_pull_titles", "O", ["row", "update"], "core_pull_claimed"]
+    ["core_repo_core_pull_titles", "O", ["row", "update"], "core_pull_claimed"],
+    ["core_repo_decision_revision", "O", ["row", "before", "insert", "update"], "core_repo_decision_revision"]
   ],
   "notes": {
     "columns": [
@@ -41,7 +46,11 @@
       "migration 20261215194512_auto_merge_read_reasons)",
       "a repository read only for the open pull request overview takes no part in coordination (ADR-1516 section 2,",
       "migration 20261217195912_pull_overview)",
-      "the start of the newest completed reconciliation (ADR-1490, migration 20261217214854_core_repo_reconciled)"
+      "the start of the newest completed reconciliation (ADR-1490, migration 20261217214854_core_repo_reconciled)",
+      "the revision of the columns the stored decision reads (#2383, migration 20261223230115_core_repo_decision_revision)"
+    ],
+    "defaults": [
+      "#2383: 0 for every existing row; the previous hub code names the column nowhere"
     ],
     "plaintext_allowed": [
       "the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8, migration",
@@ -53,7 +62,9 @@
     "triggers": [
       "and the stored responsible task of a core pull request: before an update of its title, after the insert",
       "of a task and after an update of a repository's `coordinated` (ADR-1137 section 6 amendment of",
-      "2026-12-22, migration 20261222190503_core_pull_responsible_task; 4 = insert, 16 = update)"
+      "2026-12-22, migration 20261222190503_core_pull_responsible_task; 4 = insert, 16 = update)",
+      "the revision of the columns the stored decision reads: one more before every insert and every update that changes",
+      "one of them, as exported during a restore (#2383, migration 20261223230115_core_repo_decision_revision)"
     ]
   }
 }
