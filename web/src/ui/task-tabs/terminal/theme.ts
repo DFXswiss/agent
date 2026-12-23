@@ -1,6 +1,6 @@
 // The look of Claude Code for the task tab "Claude Code" (KONZEPT E-43, E-46, ADR-105 addendum of 2026-12-02): the
-// colours of its dark theme, read from the program of the version the platform runs (Claude Code 2.1.330, theme
-// `dark`), its symbols and a terminal font. The tab shows the task's text protocol in this look; nothing of a terminal
+// colours of its dark theme, read from the program of the version the platform ran when the look was taken (Claude
+// Code 2.1.330, theme `dark`), its symbols and a terminal font. The tab shows the task's text protocol in this look; nothing of a terminal
 // screen is recorded or replayed (E-46).
 
 /** Claude Code's dark theme (the entries the tab uses, with the theme's own names). */

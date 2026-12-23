@@ -55,14 +55,16 @@ holds, else `FLOOR_READ` (15 %, the write reserve) and `RESERVE_SHARE` (40 %) of
 `FAIR_FROM` (50 %), and only while the budget is used faster than its window passes (`Budget.behind`: less of it left
 than of the hour), a session that spent more than its even part of the window (`Budget.fair`: the limit without the
 write reserve, split between the sessions of every daemon that spent a read of their own in it - neither background
-work done for a session nor a write is counted) waits, so one busy session cannot use up what the others need, and
-nobody waits while the budget lasts to the reset. A held request fails `rate_limited` with the seconds to its next
-check, never past the reset (for the fair share: until the budget is on pace again; below a floor of the hub: at most
-until the hub's view that named the floor runs out, since the hub decides its floors anew every few seconds and they
-fall with the time left; below the daemon's own floor: at most `OWN_FLOOR_RECHECK_S`, since the next report may bring a
-view; `Budget.recheck`), counts as a hold of its lane (`Budget.waited`) and writes them into the step's note: the
-pipeline holds or waits the step and goes on by itself at that time - the scheduler admits it then or holds it again -,
-the conflict watch skips the link this round.
+work done for a session nor a write is counted) waits, so one busy session cannot use up what the others need - and,
+while the hub's view names it, only below the hub's floor of the fair share (`fair`: the read floor plus the reads'
+own demand until the reset; ADR-1051 addendum of 2026-12-23): above it that demand is covered, and no session waits
+for another one, however front-loaded the window's use was. A held request fails `rate_limited` with the seconds to
+its next check, never past the reset (for the fair share: until the budget is on pace again, and below the hub's
+`fair` at most until its view runs out; below a floor of the hub: at most until the hub's view that named the floor
+runs out, since the hub decides its floors anew every few seconds and they fall with the time left; below the daemon's
+own floor: at most `OWN_FLOOR_RECHECK_S`, since the next report may bring a view; `Budget.recheck`), counts as a hold
+of its lane (`Budget.waited`) and writes them into the step's note: the pipeline holds or waits the step and goes on by
+itself at that time - the scheduler admits it then or holds it again -, the conflict watch skips the link this round.
 
 **Shared view** (ADR-1051 section 2, `Shared`, `github.budgets`): every central executor counts against the same
 budget of an identity, but each daemon sees only GitHub's answers to its own requests. Each daemon reports its budgets
@@ -117,7 +119,8 @@ FLOOR_READ = 0.15
 reserve of ADR-1051, while the daemon has no shared view of the hub)."""
 FAIR_FROM = 0.5
 """Below this share, while the budget is behind its window, a session that spent more than its even part of the window
-waits (`Budget.fair`, `Budget.behind`)."""
+waits (`Budget.fair`, `Budget.behind`) - while the hub names a floor of the fair share, only below that floor too
+(`Budget.hold`)."""
 WINDOW_S = 3600.0
 """GitHub's window of a primary rate limit."""
 DEFAULT_WAIT_S = 60.0
@@ -363,8 +366,10 @@ class Shared:
     section 2): GitHub's `limit` and `remaining` of the word with the most used and the `reset` of the window of the
     word GitHub gave last (among equally new words the earliest) any daemon reported, the `sessions` of all daemons
     that spent a read of their own in it (neither background work nor writes count), the remaining below which each
-    lane waits (`floors`, `read` and `background`; a write never waits) and the floors of the window that follows the
-    reset (`following`: held operations go on at the reset, all at once, before the next view arrives), whether the
+    lane waits (`floors`, `read` and `background`; a write never waits) and, from a hub that names it, below which the
+    fair share holds a session over its even part (`fair`; ADR-1051 addendum of 2026-12-23), and the floors of the
+    window that follows the reset (`following`: held operations go on at the reset, all at once, before the next view
+    arrives), whether the
     hub raised the low alarm (`low`), and the wall-clock time until which the view holds (`until`: the hub's
     `valid_for` after the answer arrived). `spent` is what this daemon counted since the view arrived: it is taken
     from `remaining`."""
@@ -461,13 +466,17 @@ class Budget:
     def floors(self, limit: int, now: float) -> dict[str, float]:
         """The remaining below which a read and background work wait: the hub's (`Shared.floors`) while its view
         holds, the hub's floors of the following window (`Shared.following`) once its reset passed while the view
-        still holds, else `FLOOR_READ` and `RESERVE_SHARE` of the limit."""
+        still holds, else `FLOOR_READ` and `RESERVE_SHARE` of the limit. With the hub's floors also the floor of the
+        fair share (`fair`) when the hub named it; the daemon has none of its own (E-76: the hub decides it)."""
         found = self.shared
         named: dict[str, int] | None = None
         if found is not None and found.until > now:
             named = found.floors if found.reset > now else (found.following or None)
         if named is not None:
-            return {"read": float(named.get("read", 0)), "background": float(named.get("background", 0))}
+            kept = {"read": float(named.get("read", 0)), "background": float(named.get("background", 0))}
+            if "fair" in named:
+                kept["fair"] = float(named["fair"])
+            return kept
         return {"read": limit * FLOOR_READ, "background": limit * RESERVE_SHARE}
 
     def low(self, now: float) -> bool:
@@ -548,12 +557,18 @@ class Budget:
     def hold(self, lane: str, session: str | None, now: float) -> float | None:
         """How many seconds a request of `lane` and `session` waits (None: it goes now; module docstring, "Budget
         scheduler"): a write never; background work below its floor; a read below its floor (`floors`), and below
-        `FAIR_FROM` while the budget is `behind` its window and its session spent more than its even part (`fair`).
-        A floor's wait ends at the reset, or earlier once the hub's view that named the floor runs out, or after at
-        most `OWN_FLOOR_RECHECK_S` for the daemon's own floor (`recheck`): then the next view decides again. The fair
-        share's wait ends earlier as well, once the window has passed as far as the budget (it is no longer `behind`
-        then, whatever the session spent). A budget that is used up is the rate
-        gate's (`blocked_until`: it waits a reset up to a minute away)."""
+        `FAIR_FROM` while the budget is `behind` its window and its session spent more than its even part (`fair`) -
+        and, while the hub names a floor of the fair share (`floors`, `fair`), only below it: above it the reads' own
+        demand until the reset is covered (ADR-1051 addendum of 2026-12-23). `behind` judges the use of every lane on a
+        straight line, but a window's use is front-loaded (the operations held to the reset go on at once) and
+        background work stops by itself at its floor, so a budget can be `behind` while the reads and writes are
+        covered to the reset. Without that floor (an older hub, no view, an organization's own device) the fair share
+        holds as before. A floor's wait ends at the reset, or earlier once the hub's view that named the floor runs
+        out, or after at most `OWN_FLOOR_RECHECK_S` for the daemon's own floor (`recheck`): then the next view decides
+        again. The fair share's wait ends earlier as well, once the window has passed as far as the budget (it is no
+        longer `behind` then, whatever the session spent), and below the hub's `fair` floor also once that view runs
+        out, since the floor falls with the time left. A budget that is used up is the rate gate's (`blocked_until`: it
+        waits a reset up to a minute away)."""
         if lane == "write" or self.blocked_until > now:
             return None
         found = self.current(now)
@@ -568,8 +583,10 @@ class Budget:
             return self.recheck(wait, now)
         share = remaining / limit
         over = session is not None and self.spent.get(session, 0) > self.fair(now)
-        if share < FAIR_FROM and over and self.behind(share, now):
-            return min(wait, (self.left(now) - share) * WINDOW_S)  # Review 2: on pace again, the session goes on
+        covered = floors.get("fair")  # the hub's floor of the fair share; None: as before
+        if share < FAIR_FROM and over and self.behind(share, now) and (covered is None or remaining < covered):
+            paced = min(wait, (self.left(now) - share) * WINDOW_S)  # Review 2: on pace again, the session goes on
+            return paced if covered is None else self.recheck(paced, now)
         return None
 
 

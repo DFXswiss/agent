@@ -228,6 +228,23 @@
           "type": "object",
           "description": "ADR-820 (rule E-76, work package WP-00): what a device used to decide from its own settings, as the hub stores it per device (agent_hub.device.decisions: the platform default, a default per device kind, an override per device). A leaf the hub has no value for is left out, and the runner refuses the work that needs it visibly (decision_missing <group>.<leaf>) instead of a default of its own; a device state without the field (an older hub) leaves running work alone and refuses new work (decision_missing decisions). Older runners read past it and keep their own settings. Later work packages add their fields (<area>/decisions.py:FIELDS) and declare each here (a closed object)",
           "properties": {
+            "default_models": {
+              "type": "object",
+              "description": "decisions/CLI-355.md decision 9 (agent_hub.models.decisions): the models the first agent program takes for its own Opus and Sonnet choice, the catalog's first_program_defaults; the runner passes them to the guest of every start of that program on subscription or api_key access as the program's two default-model variables and refuses such a start without them (decision_missing default_models.opus); absent while the catalog names none",
+              "properties": {
+                "opus": {
+                  "$ref": "../common.json#/$defs/model_id"
+                },
+                "sonnet": {
+                  "$ref": "../common.json#/$defs/model_id"
+                }
+              },
+              "required": [
+                "opus",
+                "sonnet"
+              ],
+              "additionalProperties": false
+            },
             "vm_size": {
               "type": "object",
               "description": "the cores of the session-VM warm pool and of the golden image, with the RAM and disk of that size in the table of the device's class (agent_hub.vm_size); absent for a device without a class",

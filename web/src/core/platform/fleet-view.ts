@@ -7,6 +7,7 @@ import {
   type Fleet,
   type FleetDevice,
   type FleetVm,
+  GROUPS,
   runnerOutdated,
   type TestCounts,
   type VmGroupEntry,
@@ -29,6 +30,10 @@ export const vmNeedsAttention = (vm: FleetVm): boolean => vm.broken || (vmMemory
 export const groupNeedsAttention = (entry: VmGroupEntry): boolean =>
   (entry.group === 'broken' && entry.count > 0) || entry.vms.some(vmNeedsAttention);
 
+/** The listed VMs of a device as the hub counts them, over all groups. */
+export const vmCount = (device: FleetDevice): number =>
+  GROUPS.reduce((sum, group) => sum + device.group_counts[group], 0);
+
 /** A device needs attention for its physical host only (08-monitoring.md section 1.2): it is offline or not certified,
  *  its hub cannot reach it, the hub flags its capacity as low, or the hub judged its runner below the minimum runner
  *  version (KONZEPT E-89: "Outdated", it gets no new work until its runner is updated). A VM set aside after a failed
@@ -42,10 +47,10 @@ export const deviceNeedsAttention = (device: FleetDevice): boolean =>
   device.capacity_low ||
   runnerOutdated(device) !== null;
 
-/** The figures the page opens with (rule E-58: each a value of the hub, no count or sum of the page's own): the hub's
- *  counts of the whole platform – the inventory of VMs (`vms`) apart from the work they carry now (`activeVms`,
- *  `activeSessions`) and the paused devices apart from the online ones. A figure an older hub does not send is null
- *  ("not known"). The hub's count of the VMs
+/** The figures the page opens with (rule E-58: each a value of the hub or a number of its rows, no sum of the page's
+ *  own): the hub's counts of the whole platform – the inventory of VMs (`vms`) apart from the work they carry now
+ *  (`activeVms`, `activeSessions`) and the paused devices apart from the online ones – and the listed devices the hub
+ *  flags as low on capacity. A figure an older hub does not send is null ("not known"). The hub's count of the VMs
  *  with a memory alarm (`summary.memory_alarms`) is a figure of VM monitoring: the device lists show it nowhere
  *  (08-monitoring.md section 1.2, 06-web.md section 7.6); a VM's alarm stands in its line on the device's page. */
 export interface FleetCounts {
@@ -59,6 +64,8 @@ export interface FleetCounts {
    *  hub. */
   readonly testVms: TestCounts | null;
   readonly activeTestVms: TestCounts | null;
+  /** The listed devices whose capacity is low (the hub's flag `capacity_low`). */
+  readonly low: number;
 }
 
 export function fleetCounts(fleet: Fleet): FleetCounts {
@@ -72,6 +79,7 @@ export function fleetCounts(fleet: Fleet): FleetCounts {
     activeSessions: fleet.summary.active_sessions,
     testVms: fleet.summary.test_vms,
     activeTestVms: fleet.summary.active_test_vms,
+    low: fleet.devices.filter((device) => device.capacity_low).length,
   };
 }
 
@@ -206,6 +214,7 @@ export const DEVICE_SORTS = [
   'disk',
   'state',
   'active',
+  'vms',
   'cpu',
   'memory',
   'disk_use',
@@ -213,13 +222,22 @@ export const DEVICE_SORTS = [
 export type DeviceSort = (typeof DEVICE_SORTS)[number];
 
 /** The columns that hold a number: a person orders them with the most first. */
-export const NUMERIC_SORTS: readonly DeviceSort[] = ['cores', 'ram', 'disk', 'active', 'cpu', 'memory', 'disk_use'];
+export const NUMERIC_SORTS: readonly DeviceSort[] = [
+  'cores',
+  'ram',
+  'disk',
+  'active',
+  'vms',
+  'cpu',
+  'memory',
+  'disk_use',
+];
 
 /** The ascending order of the devices by a column: by name as the page shows it, by the parts of the hardware name
  *  (a device without the part before every other; the chips by their number, "M3" before "M10"), by the hardware's
  *  figures (a device without the figure before every other), by state (the ones that need attention first, then
  *  online before offline, then open before paused), by the hub's active work (its sessions, then its VMs; a device
- *  whose work the hub did not send before every other), and by the hub's shares of CPU, memory and disk
+ *  whose work the hub did not send before every other), by their VMs, and by the hub's shares of CPU, memory and disk
  *  (a device without a share before every other). The model is ordered by what its column shows (`model`, by default the
  *  model of the hardware name): the page also shows a whole hardware name there that is not of a Mac's form. */
 export function deviceOrder(
@@ -254,6 +272,7 @@ export function deviceOrder(
     disk: figure('diskBytes'),
     state: (a, b) => state(a) - state(b),
     active,
+    vms: (a, b) => vmCount(a) - vmCount(b),
     cpu: (a, b) => share(a.cpu_share) - share(b.cpu_share),
     memory: (a, b) => share(a.latest?.mem_share) - share(b.latest?.mem_share),
     disk_use: (a, b) => share(a.latest?.disk_share) - share(b.latest?.disk_share),

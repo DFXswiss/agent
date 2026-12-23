@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-github-budgets.response.json",
   "title": "POST /v1/device/github-budgets response",
-  "description": "The hub's view of each budget of the report across every central executor (03-api.md section 6.1, ADR-1051): the reset (Unix seconds) of the window of the word GitHub gave last (its `seen`; among equally new words the earliest reset) and, of the words of that window, the limit and the remaining of the executors' word that shows the most used (limit less remaining; of equally used words the newer reading; the lowest remaining while the limit stays), the sessions of all of them in it, the remaining below which a read and background work wait (`floors`, background work also paced over the window; a write never waits), the floors of the window that follows the reset (`following`) and the low alarm (`low`); how long the executor goes by the view (`valid_for`, seconds) and when it reports next (`next`, seconds). A budget without a view (only words of ended windows) is left out.",
+  "description": "The hub's view of each budget of the report across every central executor (03-api.md section 6.1, ADR-1051): the reset (Unix seconds) of the window of the word GitHub gave last (its `seen`; among equally new words the earliest reset) and, of the words of that window, the limit and the remaining of the executors' word that shows the most used (limit less remaining; of equally used words the newer reading; the lowest remaining while the limit stays), the sessions of all of them in it, the remaining below which a read and background work wait (`floors`, background work also paced over the window; a write never waits; `fair`, the floor of the fair share, optional), the floors of the window that follows the reset (`following`) and the low alarm (`low`); how long the executor goes by the view (`valid_for`, seconds) and when it reports next (`next`, seconds). A budget without a view (only words of ended windows) is left out.",
   "type": "object",
   "properties": {
     "budgets": {
@@ -143,6 +143,11 @@
           "minimum": 0
         },
         "background": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fair": {
+          "description": "The remaining below which the fair share holds a session that spent more than its even part of the window (ADR-1051 addendum of 2026-12-23): the read floor plus the reads' demand until the reset at their measured rate with a safety factor; above it no session waits for another one. Absent from a hub older than the floor: the executor then holds as before (below half of the limit while the budget is behind its window). An executor older than the floor ignores it.",
           "type": "integer",
           "minimum": 0
         }

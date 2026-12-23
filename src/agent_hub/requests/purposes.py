@@ -27,8 +27,8 @@ last live-channel connection (`agent_hub.device.features`):
   organization's subscription of the second program, ADR-1882 amendment of 2026-12-21) of an active admin of `org`
   while the switch `org_subscriptions` is on, the rows of that organization are the devices that hold its credential
   key now (ADR-1892: the devices a login of its subscription goes to, also for an admin admitted without consent or
-  without own workgroup access) - for `program_login` only the valid central executors among them (KONZEPT E-95,
-  `agent_hub.requests.store.ORG_CENTRAL_KINDS`) -, with `can`, presence and the runner-version rule as for every row;
+  without own workgroup access; for `program_login` the same devices, ADR-1882 amendment of 2026-12-23), with `can`,
+  presence and the runner-version rule as for every row;
 - `task` (a task the caller reads, `404 not_found` otherwise) names the device of its current main session;
 - the order: the task's device first, then the devices that serve the purpose, then online ones, then those assigned
   to `wg`, then by device ID (ascending); the rows of one device stay together;

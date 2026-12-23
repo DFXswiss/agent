@@ -239,7 +239,7 @@ def shown(found: view.View) -> dict[str, Any]:
         "sessions": found.sessions,
         "devices": found.devices,
         "rates": {lane: round(found.rates.get(lane, 0.0)) for lane in view.LANES},
-        "floors": dict(found.floors),
+        "floors": {lane: found.floors[lane] for lane in ("read", "background")},  # the lanes' floors, not `fair`
         "held": {lane: found.held.get(lane, 0) for lane in view.LANES},
         "longest": {lane: round(found.longest.get(lane, 0.0)) for lane in view.LANES},
         "low": found.low,
