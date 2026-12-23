@@ -821,6 +821,11 @@ Title: the first eight characters of the session id, then ` - `, then the title.
 Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines.
 `EN:` comes first, `DE:` is optional; each label stands alone on its own line, once, also for a single sentence.
 
+Page line: while the switch `pull_page_link` (`src/agent_hub/features.json`) is on, the first line of the text may be the address of the pull request's page on the platform alone (`https://<host>/github/<owner>/<repo>/pull/<number>`).
+That line stands before the summary and counts for no limit; the summary and the sections are judged on the rest of the text ([ADR-702](docs/platform/adr/702-pull-request-text-sections.md), amendment of 2026-12-23).
+With the switch off the line is judged like any other.
+The platform writes the line itself while the switch is on; a session never writes it.
+
 Required sections: `Production impact` and `Depends on`, visible after the summary in every pull request that is not Markdown-only, each once and at most six sentences or lines.
 The check accepts exactly these headings, in either order: `Production impact`, and `Depends on` or `Depends on / conflicts with`; as a Markdown heading (`## Production impact`), in bold, or as the name followed by `:` and its text.
 A section must have text.

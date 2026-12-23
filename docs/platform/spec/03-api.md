@@ -735,7 +735,8 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Right: wg:read
   - Request → Response: → `{task_id,session_id,linked_by,sealed,created_at,outcome,outcome_at,watch,untold,auto_merge,obligation}` of the pull request whose opaque tag (`04-crypto.md` §4.11) is linked under an epoch of the workgroup:
     exactly one of `session_id` (registered by the device) and `linked_by` (linked by a person), `sealed` the body of §4.11a (null from an older runner), `outcome`/`outcome_at` as in `pr_link_row` below, `watch` the merge state the platform keeps `{state,checked_at,conflict_since,told_at,current}` (ADR-608; null before the first report;
-    `current` is the hub's decision, on its own clock, whether the state may be shown as it is - `merged` always, `clean`, `conflict` and `closed` while the report that read them is at most 15 minutes old, `checking` never -, so no client computes that rule, KONZEPT E-58), `untold` `{since,basis,reason}` or null (ADR-608 amendment of 2026-12-12, `api/objects.json#/$defs/pr_untold`;
+    `current` is the hub's decision, on its own clock, whether the state may be shown as it is - `merged` always, `clean`, `conflict` and `closed` while the report that read them, or the hub's own write of a closed task's link from its reader (ADR-608 amendment of 2026-12-22), is at most 15 minutes old (counted from `checked_at`), `checking` never -,
+    so no client computes that rule, KONZEPT E-58), `untold` `{since,basis,reason}` or null (ADR-608 amendment of 2026-12-12, `api/objects.json#/$defs/pr_untold`;
     `basis` `conflict`, `read` or `linked` says what `since` is - the time the conflict became untold - its first report, or the first key after one a session of the task was told of;
     a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report:
     the link of an open task - its own or one that works on the link of a closed task - whose current conflict no session of that task was told of, or that no report read, for longer than the bound of 15 minutes (`watch.BOUND_S`), with the time it counts from (the time the conflict became untold - its first report, or the first key after one a session of the task was told of,
@@ -1067,6 +1068,21 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Right: task:write
   - Request → Response: `{remaining_seconds?}` → `{worklog,time}`: the live log is voided (`voided_at`, `voided_by`; the row stays, E-66); the remaining estimate stays unless `remaining_seconds` names it; another person's log needs an admin of the organization (`403 forbidden`); a log of another task or none is `404 not_found`, a voided one `409 conflict` `voided`.
     Audit `task.worklog_void`
+- Endpoint: `GET /v1/tasks/{task}/todos?after` **(new, pull-request-records.md "The to-do list of a task"; feature `task_todos`)**
+  - Right: task:read
+  - Request → Response: → `{todos:[task_todo],next_after,open_todos}`: 50 to-dos of the task by position after `after` (the `next_after` of the page before; null at the end), one range of `task_todo_item_position`, and the count of open to-dos the task keeps;
+    `task_todo` `{id,task_id,position,origin,record_id,finding_position,pull,session_id,created_by,created_at,state,state_at,done,dropped_by}` with `pull {repo,number}` and `done {repo,number,head_sha,session_id,by}` (repositories as `owner/name`);
+    the texts stay sealed (`task.todo`, or the `operation.params` of a session's `task.todo_add`, `ref` = the to-do); read log `read.task.todos`; `404 not_found` for a task the caller cannot read
+- Endpoint: `POST /v1/tasks/{task}/todos` **(new, pull-request-records.md; feature `task_todos`)**
+  - Right: task:write
+  - Request → Response: `{todo_id}` → `{todo,open_todos}`: a person's to-do (origin `person`) at the end of the list; `todo_id` is the `ref` of its sealed `task.todo` the client stores; an existing ID `409 conflict` `todo_exists`, the 201st open to-do `413 quota_exceeded` `open_todos_limit`; audit `task.todo_add`
+- Endpoint: `POST /v1/tasks/{task}/todos/{todo}/done` / `POST /v1/tasks/{task}/todos/{todo}/drop` **(new, pull-request-records.md; feature `task_todos`)**
+  - Right: task:write
+  - Request → Response: `{repo,number,head_sha}` / `{}` → `{todo,open_todos}`: an open to-do done by a pull request of a listed core repository of the organization at its head (another repository `404 not_found`), or dropped naming the caller (only a person drops a to-do);
+    a to-do that is not open `409 conflict` `todo_state`, one of another task `404`; the row stays; audit `task.todo_done` / `task.todo_drop`
+- Endpoint: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos?before` **(new, pull-request-records.md; feature `task_todos`)**
+  - Right: org:member
+  - Request → Response: → `{todos:[task_todo],next_before}`: the to-dos the pull request left, newest first, 50 a page (`before` the ID of the last to-do of the page before), one range of `task_todo_item_pull`; members only, also for a public repository; an unlisted repository `404 not_found`; read log `read.org.pull_todos`
 - Endpoint: `PUT /v1/tasks/{task}/pin` / `DELETE /v1/tasks/{task}/pin` **(new, ADR-715)**
   - Right: task:read
   - Request → Response: `{}` / – → `{task_id,pinned_at}`: the caller's pin of a task it reads (`404 not_found` otherwise), stored on the hub (`hub.task_pin`, rule E-50); a repeated pin keeps its time; removing a pin ends it (`unpinned_at`, the row stays, E-66) and removing a missing one changes nothing; audit `task.pin` / `task.unpin` on the task
@@ -4476,7 +4492,8 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     the deliveries it took by outcome in the order `failed`, `unreadable`, `projected`, `skipped`, then by event or action, at most 100 cut from the end - the tail of the skipped names first (`deliveries_truncated` when more were counted); the ties by table; the open reasons by kind and cause;
     the comparison's current differences and every change of a row to a difference counted so far, by subject and cause; the state of a rebuild (`none`, `requested`, `clearing`, `replaying`).
     While `github_mirror` is off, `mirror` is absent and no statement of the mirror runs; nothing of it is served from the mirror's facts, only these counts.
-    The counts are the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`, at most 303 rows), never a count of the rows they total; an outcome names at most 60 events or actions, every further one under the name `other`.
+    The counts are the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`, at most `totals.ROWS_MAX` rows, 321 since ADR-2032 S4), never a count of the rows they total; an outcome names at most 60 events or actions, every further one under the name `other`.
+    Since ADR-2032 S4 the ties also name S4's three tables and the reasons its three kinds.
 - Method and path: `GET /v1/platform/github-capacity?hours=<1-168>` **(new, ADR-1914)**
   - Auth, right: browser, `platform:admin`
   - Answer: `{hours, target_share, budgets:[{identity, resource, limit, summary, hours, limits}]}`: the consumption of every GitHub credential per hour against the limit GitHub names, for the last `hours` hours (default 168, the current hour included; `hub.github_budget_hour`, `agent_hub.github_budgets.capacity`).
@@ -4795,6 +4812,7 @@ A refused client waits the
 - Frame: `pr_watch`
   - Data: `{wg_id, epoch, tag, watch, untold}` after a device's watch report changed what a reader is shown of a link (a first report, another state or conflict, a state no longer current read again, or another `untold`: a session told, another reason; ADR-608, contracts/changes/PR-LIST-OPEN.md), and from the job `contexts.pr_watch_untold` for each link it audits past the bound;
     `watch` and `untold` as `GET /v1/workgroups/{wg}/pr-links` serves them (a client sets or clears both from the frame); only to readers of the link's workgroup.
+    The job `contexts.pr_watch_outcomes` sends it as well, after its commit, for each closed task's link whose watch row it wrote from the hub's reader (`watch.reader_ended`, ADR-608 amendment of 2026-12-22), with `untold` null.
 - Frame: `direct_message`
   - Data: `{org, id, with}` – a new direct message of the conversation with `with` (ADR-1050 C6), to the sender's and the recipient's user channel; content-free, the client reads the conversation again
 - Frame: `resync`
@@ -5289,6 +5307,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     the hub's job `contexts.pr_watch_outcomes` (every 60 s) books its outcome from the conflict watch's kept state instead - `merged` or `closed` at the hub's time of the read that saw it, `open` again for a later `clean` or `conflict` read of a link it booked `closed` - audited `pr.outcome {epoch, outcome}` with the hub as actor, followed by the same completion of the task;
     an outcome recorded at or after the watch's read wins over that read.
     The same job books the watch's `merged` (never its `closed`) of every other link of a session while its device has not reported it yet (HOT-53, 2026-12-16); a merged link of that kind keeps its task open with `waiting` `reviews` until its device reported the review facts at the merged head, and fixes no obligation before.
+    Before it books, the same job writes the watch row of a closed task's link from the hub's reader (ADR-608 amendment of 2026-12-22, `watch.reader_ended`; `POST /v1/device/pr-watch` above): no outcome is booked, no task is completed and nothing is audited by it.
     Reconciliation: the hub's job `contexts.pulls_done` (every 60 s) applies the completion again to every open task whose pull requests all ended, on which no session runs or starts, whose attention record is `done` or `blocked`, which nobody reopened since its last outcome and that has no open obligation, so a task closes also when no report arrives after its agent went idle.
     [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4 (rule [E-62](../KONZEPT.md#e-62), step P1, built; §4.16a): a device named in a valid central certificate may also report for sessions that ran on a platform device - never on a device of an organization (D-538-1) - in a workgroup it serves (checked as for its own sessions), since the outcome reads move to the central executor with P4
 - Endpoint: `POST /v1/device/relay-grants` **(ADR-538)**
@@ -5349,7 +5368,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `items` (at most 500, the least recently reported first (`polled_at`), never reported before all, so a device with more reads the rest in its next reads):
     every link of an open task - whatever made it (`origin` `device:<session>` or `user:<person>`) - with a sealed body and no final outcome (or the outcome `closed` the hub booked from the watch for a link made from a `github.merge_base` row, which may be reopened) and not reported `merged`, and every link with a sealed body whose auto-merge outcome is pending (state `merging`:
     the hub ordered a merge and has not taken its outcome; also with an outcome, reported `merged`, of a closed task, wanted by nothing any more, with the workgroup switch off or without a valid merge account, until the device's report of that attempt is taken), in a workgroup the device serves, whose task's newest main session is on the device, in any state (`session_id`, `session_state`);
-    `state` and `told_key` are the stored state and the conflict a session was told of, `checked_at` the hub's time of the report that read that state (each null before the first report; a device that no longer knows when it read the pull request `clean` takes `checked_at` for that read).
+    `state` and `told_key` are the stored state and the conflict a session was told of, `checked_at` the hub's time of the report that read that state or of the hub's own write of the link while its task was closed (ADR-608 amendment of 2026-12-22), whichever came last.
+    Each is null before the first report; a device that no longer knows when it read the pull request `clean` takes `checked_at` for that read.
     `notices` (at most 50, those of links read with their last report first, then oldest first): the conflict notices that wait for an open task whose newest main session is on the device and live (not `failed`, `stopped`, `stopping`), while the link has no final outcome and its stored state is a conflict (also a newer one than the notice names:
     the device then takes only the person sealed into it); `sealed` is the notice of `04-crypto.md` §4.11b.
     An item of a link that is a candidate for auto-merge (ADR-695 §10 point 2; `auto_merge.effective` of the link routes) or has such a pending outcome carries `auto_merge` `{identity_id, protected_paths, release_bases, checks, attempt, pending_attempt?}`: the merge account (the only identity of the device's `ready`, `dispatch` and the settling of a stored attempt; it merges nothing since WP-29a;
@@ -5393,6 +5413,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     a new main session is created like a follow-up, its first transition `requested` with the reason `platform_branch`, no `triggered_by`; like HOT-51's attempt it takes over the prompts its predecessor did not deliver, §4.6.3, and HOT-51's count of attempts goes on across it) or `waits` (it waits for the next main session of the task).
     A closed task answers `found:false` (its conflict stays visible from the last report; it is never reopened) - except a link whose auto-merge outcome is pending (assigned above):
     only its `auto_merge` is decided and its place in the assignment order is renewed (`polled_at`) - no other merge state is stored, no notice kept, no session started and no `pr.conflict` audited, so a conflict it reported counts as new (`detected`) once the task is reopened.
+    A closed task's conflict stays visible only until the hub stores its reader's state of the pull request over it, which clears the conflict (job `contexts.pr_watch_outcomes`, ADR-608 amendment of 2026-12-22).
     Audited on the task `pr.conflict {epoch, event}` (actor the device, target the link): `detected` for a new conflict key, `told` when a session was told of the current one, `started` when a session was started for its notice; a report that only confirms a known state audits nothing.
     **Auto-merge (ADR-695 §10 points 3-6, ADR-1316 P5):** an item whose assignment carried `auto_merge` may carry `auto_merge` `{attempt}` - `attempt` the outcome of an ordered merge `{id, outcome (merged, refused, outdated), code}` or null.
     The hub builds the facts of the head itself (`agent_hub.automerge.hubfacts`, kept in `hub.core_pull_facts`) and decides on them only while they are fresh (`hubfacts.fresh`: built for the pull request's current head without a failure since, at most 10 minutes ago, after the reader's newest change of the pull request, its checks and its review comments, while the reader reads the repository).
@@ -6202,8 +6223,8 @@ all others → `{}`.
 ### 8.3 Operation registration (runner → hub)
 
 `POST /v1/device/operations`:
-`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1},review_once?:{review,run,head,defects,blocks_merge,model?,posted:[{comment_id,defects,blocks_merge,model?}],pull},merge_release?:{base_release,head_release},dispatch_pull?:{epoch,tags,workflow?},ready_target?:{wanted,repo?,number?,head_sha?,pull?:{epoch,tag}}}`
-→ `{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?,dispatch_pull?:{tag}|{refused},ready_target?:{accepted}|{refused}}` (the ADR-631 fields and `executor_id` below).
+`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1},review_once?:{review,run,head,defects,blocks_merge,model?,posted:[{comment_id,defects,blocks_merge,model?}],pull},merge_release?:{base_release,head_release},dispatch_pull?:{epoch,tags,workflow?},ready_target?:{wanted,repo?,number?,head_sha?,pull?:{epoch,tag}},pull_page?:{repo}}`
+→ `{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?,dispatch_pull?:{tag}|{refused},ready_target?:{accepted}|{refused},pull_page?:{prefix}}` (the ADR-631 fields and `executor_id` below).
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
 now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can set labels (`github.create_issue`,
 `github.update_issue`, `github.update_pull_request`, `web.request`) is `rejected` with `runner_outdated` when its registration names no
@@ -6253,6 +6274,10 @@ Review 2) and the hub's writer can write for the organization.
 A refusal is `rejected` with `rights_denied` and answers `ready_target:{refused}` (also on a repetition, `replayed` when the facts would pass now); an accepted one records the hub's `ready` intent (mode `hub`, carried out by `agent_hub.prflow.ready`) and answers `ready_target:{accepted:true}`, only with a recorded intent.
 The decision is one statement per registration, reused for the refusal and the answer (ADR-1191): per given tag one probe of the primary key of `hub.pr_link` with workgroup, epoch and tag in the index condition, so it does not grow with the links of the workgroup.
 The runner carries out only a dispatch whose answer names one of its tags and fails it `upstream_error` (`decision_missing`) otherwise.
+The page address of a pull request (pull request #2279, `agent_hub.operations.pullpage`): a `github.create_pull_request`, and a `github.update_pull_request` that changes `body`, that passed names `pull_page:{repo}` in plaintext, sent only to a hub with `limits.api` 11 (the device state's `limits.api` is 11 since this change) whose device state publishes `limits.pull_page_link` true.
+With the switch off, absent or of any other value the registration is the one it was before the change.
+An accepted one is answered `pull_page:{prefix}` - the hub's public address, `/github/`, the repository as the hub keeps it and `/pull/` - while the switch `pull_page_link` is on and the repository is a listed, coordinated repository of the task's organization (one probe of `hub.core_repo`), also on a repetition; otherwise, and to a registration without the fact, the answer names nothing of it.
+The runner puts that address with the number first in the text it writes; no registration is refused for the fact.
 GitHub identities (KOR-47, ADR-078 §6): `triggered_by` is the human whose instruction the operation follows and
 `github_identity` the identity a `github.*` operation acts with (for `subagent.request`: the child session's
 identity).
@@ -6991,6 +7016,19 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Window: –
   - Result: `{milestone_id, link_id, created, state}` – only a link row of the session's own task, only the own task, as the task owner (a contributor of the milestone);
     no such link row ⇒ `params_invalid` (`pr_not_linked`), a reached or cancelled milestone ⇒ `params_invalid` (`milestone_ended`), another workgroup ⇒ `params_invalid` (`other_workgroup`), no right ⇒ `rights_denied`, a bound ⇒ `limit_exceeded`; the same live link ⇒ `created: false`
+- Type: `task.todo_list` / `task.todo_add` (pull-request-records.md "The to-do list of a task"; feature `task_todos`)
+  - Params: `{after?}` / `{text}`
+  - Formal checks (runner): `after` 0–2147483647; `text` 1–300; class `read` / `ask` (every session of the task, a review too); the registration carries `task_todo {after?}` / `{}` - the text stays sealed and the to-do's ID is the operation's ID
+  - Dedupe fields: –
+  - Window: –
+  - Result: `{todos, next_after, open_todos}` (as `GET /v1/tasks/{task}/todos`) / `{todo, open_todos}`; only the session's own task; the hub answers when it accepts the registration, a repetition answers the to-do as it stands; 200 open to-dos ⇒ `limit_exceeded`; while the feature is off ⇒ `unknown_type`
+- Type: `task.todo_done` / `task.todo_drop` (pull-request-records.md; feature `task_todos`)
+  - Params: `{todo_id, repo, number, head_sha}` / `{todo_id}`
+  - Formal checks (runner): `repo` and `number` as `github.get_pull_request`, `head_sha` a full SHA; class `write`; the registration carries `task_todo` with the same fields
+  - Dedupe fields: –
+  - Window: –
+  - Result: `{todo, open_todos}`; a to-do of the session's own task done by a pull request of a listed core repository at its head (another repository ⇒ `not_found`, a to-do that is not open ⇒ `params_invalid` `todo_state`); `task.todo_drop` is always `denied` `rights_denied`: only a person drops a to-do (`POST /v1/tasks/{task}/todos/{todo}/drop`, `agent-platform todo drop`)
+- `task.complete` towards a hub of `limits.api` 10 carries `task_todo {}`; while the feature `task_todos` is on and the task has an open to-do the hub answers `todo {error: params_invalid, reason: open_todos, open_todos}` and the operation fails naming their count (the second condition of a finished task)
 - Type: `mac.request` / `mac.release` (ADR-325)
   - Params: `{purpose, duration_minutes?, scope?}` / `{scope?}`
   - Formal checks (runner): purpose 1–500, duration 15–10080 minutes (default 240), scope `task`/`session` (a subagent always `session`)

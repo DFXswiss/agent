@@ -103,6 +103,27 @@ after the commit (`watch.link_frame`; a crash between the two loses only that fr
 row). The task stays closed, no outcome is booked (ADR-1153: a merge's obligations are not touched), no device is
 told. An open task's links stay the watching device's (ADR-608): this job never writes them.
 
+**Two jobs settle a closed task's link** (#2216 and this module): `contexts.pr_watch_outcomes` (`watch.reader_ended`)
+takes a link whose watch row names a pull request (`repo_id`, `number`) of a listed, coordinated core repository the
+reader keeps current (reader `ok`, no read error or failure) with a `hub.core_pull` row that `hub.core_pull_task` ties
+to the link's own task; `settle` here takes every named link (`hub.pr_link_pull`) no open task watches, with the
+reader's state where the reader holds the pull request current (`held.READER_HOLDS`: the same repository conditions
+without `coordinated` and without the tie) and the hub's own read everywhere else. The two conditions are no
+complements: they overlap, and the overlap is harmless.
+
+- A link both take names one pull request in both rows (the device names its watch row and its involvement row from
+  the same pull request; a member's other number clears `repo_id` and `number` of the watch row, `_REOPENED`, so it
+  leaves `reader_ended`), and both then read the same `hub.core_pull` row: the same target (`merged`, `closed`, or
+  `checking` for a stored `closed` open again), the same columns (`state`, `checked_at`, `polled_at`, the conflict
+  columns and `reason` cleared), and each skips a row whose state is the target already, so the second job writes
+  nothing (`test_both_jobs_settle_a_link_once_in_either_order`).
+- Only `reader_ended`: a link an open task adopted (develop's rule of #2216, the watching device writes it as well)
+  and a link no row of `hub.pr_link_pull` names.
+- Only `settle`: an overview-only repository, a pull request the hub's records do not tie to the link's task, every
+  repository outside the core list, and a core repository whose reader is not current (a read error or failure, a
+  reader not `ok`, unlisted): there `reader_ended` takes nothing and this job reads the pull request itself, so no
+  named link falls between the two.
+
 **Locks.** One order for every transaction that writes these rows; each takes only the locks it needs, never one after
 a later one:
 
@@ -858,9 +879,11 @@ def _settle_sql() -> LiteralString:
         " WHERE n.missing AND n.pull IN ('merged', 'closed')"
         ' ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" FOR UPDATE OF l SKIP LOCKED),'
         # 5. the writes: the locked watch rows by their locked state, a missing one inserted (a row committed since
-        # the statement began is left to the next pass)
-        " updated AS (UPDATE hub.pr_link_watch w SET state = d.state, checked_at = %(now)s, conflict_key = NULL,"
-        " conflict_since = NULL, reason = NULL FROM (SELECT v.wg_id, v.epoch, v.tag,"
+        # the statement began is left to the next pass); an update writes the columns `watch.reader_ended` writes, so
+        # a link both jobs may settle ends in the same row whichever writes it (module docstring, "Two jobs")
+        " updated AS (UPDATE hub.pr_link_watch w SET state = d.state, checked_at = %(now)s, polled_at = %(now)s,"
+        " conflict_key = NULL, conflict_since = NULL, conflict_at = NULL, reason = NULL"
+        " FROM (SELECT v.wg_id, v.epoch, v.tag,"
         " CASE WHEN n.pull = 'open' THEN 'checking' ELSE n.pull END AS state FROM watched v"
         " JOIN named n ON n.wg_id = v.wg_id AND n.epoch = v.epoch AND n.tag = v.tag"
         " WHERE v.state IS DISTINCT FROM 'merged' AND ((n.pull IN ('merged', 'closed') AND v.state IS DISTINCT FROM"

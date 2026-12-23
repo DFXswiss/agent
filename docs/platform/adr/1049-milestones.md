@@ -334,11 +334,13 @@ of workgroups the reader cannot read left out (section 5), so a list never names
 **Known limit.**
 The watch reads the links of open tasks only (ADR-608).
 A pull request a person linked to a task
-(`linked_by`) that was closed before the pull request ended has no reported outcome; since 2026-12-22 (ADR-608 §4
-amendment, ADR-1316 D-2) the hub settles its watch state `merged` or `closed` by its own state of the pull request once
-the hub knows it in the clear (`agent_hub.pulls.linked`: a device's involvement row or a member named it), and only
-then; until then, and for a pull request no installation of the hub reaches, it keeps its last watch state and the
-milestone shows it `open` until the task is reopened or the pull request is linked to an open task.
+(`linked_by`) that was closed before the pull request ended has no reported outcome and keeps its last watch state;
+the milestone shows it `open` until the task is reopened or the pull request is linked to an open task.
+Since the ADR-608 amendment of 2026-12-22 the hub stores the end of such a pull request itself when the link's watch
+row names it, the hub's own records tie it to the link's task (`hub.core_pull_task`), its repository is one the hub's
+reader keeps current and the reader keeps it ended.
+For every other pull request the hub knows in the clear (a device's involvement row or a member named it), the job
+`pulls.linked` stores it by the reader's state or the hub's own read (ADR-1316 D-2, ADR-608 section 4).
 A pull
 request a device registered keeps getting its outcome from that device (`POST /v1/device/pr-outcomes`).
 
@@ -706,8 +708,8 @@ commands.
 
 - A dated goal across repositories and workgroups has one place, one state and one person who is told.
 - The state follows what the platform keeps for linked pull requests; a pull request no task holds must first be
-  linked to a task, and a person's link of a closed task keeps its last state until the hub knows its pull request in
-  the clear and reads its end (section 3, known limit).
+  linked to a task, and a person's link of a closed task keeps its last state (section 3, known limit).
+  The hub's reader or its own read settles such a link where section 3 names it (ADR-608 amendment of 2026-12-22).
 - Three notification kinds, two sealed kinds, four operation types, twelve audit actions with two read actions and
   one job are added;
   no existing route, command or page changes its behaviour.

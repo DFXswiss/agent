@@ -650,7 +650,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "told_key",
                     "told_at",
                     "told_session_id",
-                    # the columns `agent_hub.pulls.linked` clears (ADR-1316 D-2, migration 20261222193000_pr_link_pull)
+                    # columns a write of the hub (`watch.reader_ended` clears `reason` and `conflict_at`) or a device's
+                    # report overwrites, kept since migration 20261222225014_pr_link_watch_reader (E-66); also the
+                    # columns `agent_hub.pulls.linked` clears (ADR-1316 D-2, migration 20261222193000_pr_link_pull,
+                    # the same trigger: whichever of the two ran first)
                     "reason",
                     "conflict_at",
                     "repo_id",
@@ -1044,6 +1047,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_label": ("projection", f"{_MIRROR} (ghmirror/store.py)"),
         "gh_comment": ("projection", f"{_MIRROR} (ghmirror/store.py)"),
         "gh_a38_review": ("projection", f"{_MIRROR}, derived from the comment's text (ghmirror/store.py)"),
+        "gh_check_run": ("projection", f"{_MIRROR} (ghmirror/checkstore.py)"),
+        "gh_status": ("projection", f"{_MIRROR} (ghmirror/checkstore.py)"),
+        "gh_workflow_run": ("projection", f"{_MIRROR} (ghmirror/checkstore.py)"),
         "gh_compare": (
             "3c",
             "the comparison's current result per row of core_pull and core_review, recomputed by each pass of"

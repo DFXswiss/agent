@@ -2364,6 +2364,26 @@
     {
       "action": "read.deploy_target.entries",
       "group": "read"
+    },
+    {
+      "action": "task.todo_add",
+      "group": "task"
+    },
+    {
+      "action": "task.todo_done",
+      "group": "task"
+    },
+    {
+      "action": "task.todo_drop",
+      "group": "task"
+    },
+    {
+      "action": "read.task.todos",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull_todos",
+      "group": "read"
     }
   ]
 }

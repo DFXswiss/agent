@@ -43,8 +43,11 @@ from agent_hub.stream import publish
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.conftest import HubDatabase, contracts_registry
 from tests.platform.hub.contexts import test_pr_link_same as one_pull
+from tests.platform.hub.contexts import test_pr_watch_pull as reader_side
 from tests.platform.hub.contexts.support import WK, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, REPO, TAG, done, involve
+from tests.platform.hub.contexts.test_pr_links import TAG as LINK_TAG
+from tests.platform.hub.contexts.test_pr_watch import scene as watch_scene
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -1318,6 +1321,75 @@ def test_a_settled_link_of_a_group_marked_same_follows_the_rule_of_one_pull_requ
     body = page(ops)
     assert body["items"] == []
     assert {key: body["counts"][key] for key in FIGURES} == NONE
+
+
+@pytest.mark.parametrize("ended", ["merged", "closed"])
+@pytest.mark.parametrize("first", ["reader_ended", "settle"])
+def test_both_jobs_settle_a_link_once_in_either_order(
+    checkpoints: Checkpoints, core_org: CoreOrg, first: str, ended: str
+) -> None:
+    """#2216 and this change meet here (module docstring of `agent_hub.pulls.linked`, "Two jobs"): a closed task's link
+    of a coordinated core repository the reader keeps current, tied to the task and named in the clear, is a candidate
+    of both `watch.reader_ended` (`contexts.pr_watch_outcomes`) and the settling of `pulls.linked`. Whichever runs
+    first writes the reader's end - the same row in either order: the state, `checked_at` and `polled_at` the pass's
+    time, the conflict and the reason cleared, nothing else - and the other writes nothing; the same for a reopened pull
+    request (`checking`) after a stored `closed`, while a stored `merged` stays final for both."""
+    core_org(str(checkpoints.scene.org))
+    repo_id = reader_side.core_repo(checkpoints)
+    reader_side.core_pull(checkpoints, repo_id)
+    task, session = watch_scene(checkpoints)
+    reader_side.tied(checkpoints, repo_id, task)
+    seeded = reader_side.conflict_with_reason(checkpoints)
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    link = (UUID(str(desk.wg)), 1, LINK_TAG)
+    pull = ("Example-Org/Example-Repo", reader_side.NUMBER)
+    with transaction(hub.pool) as connection:
+        found = linked.name(
+            connection, link=link, org_id=checkpoints.scene.org, pull=pull, source="device", by=session, now=at_of(hub)
+        )
+        assert found == "named"
+    closed = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    column = "merged_at" if ended == "merged" else "closed_at"
+    desk.execute(f"UPDATE hub.core_pull SET state = %s, {column} = read_at WHERE repo_id = %s", ended, repo_id)
+    second = "settle" if first == "reader_ended" else "reader_ended"
+
+    def run(job_name: str) -> int:
+        with transaction(hub.pool) as connection:
+            if job_name == "reader_ended":
+                return len(watch.reader_ended(connection, now=at_of(hub)))
+            return len(linked.settle(connection, at_of(hub)))
+
+    hub.clock.advance(60)
+    assert run(first) == 1
+    stored = reader_side.settled_row(checkpoints, seeded, ended, at_of(hub))
+    assert run(second) == 0
+    assert reader_side.watch_row(checkpoints) == stored
+    # reopened at GitHub: a stored `closed` is open again by whichever runs first, a stored `merged` stays
+    desk.execute(
+        "UPDATE hub.core_pull SET state = 'open', merged_at = NULL, closed_at = NULL WHERE repo_id = %s", repo_id
+    )
+    hub.clock.advance(60)
+    if ended == "merged":
+        assert (run(first), run(second)) == (0, 0)
+        assert reader_side.watch_row(checkpoints) == stored
+        return
+    assert run(first) == 1
+    reopened = reader_side.watch_row(checkpoints)
+    assert reopened == {
+        **stored,
+        "state": "checking",
+        "checked_at": reopened["checked_at"],
+        "polled_at": reopened["polled_at"],
+    }
+    assert datetime.fromisoformat(reopened["checked_at"]) == datetime.fromisoformat(reopened["polled_at"]) == at_of(hub)
+    assert run(second) == 0
+    assert reader_side.watch_row(checkpoints) == reopened
+
+
+def at_of(hub: Any) -> datetime:
+    now: datetime = hub.clock()
+    return now
 
 
 def test_a_delivery_and_an_involvement_report_of_the_same_tag_take_the_locks_in_one_order(

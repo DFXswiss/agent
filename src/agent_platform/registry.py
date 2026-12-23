@@ -81,6 +81,7 @@ from agent_platform import (
     telegrambot,
     telegramprompt,
     testruns,
+    todos,
     vault,
     vmswitch,
     vnc,
@@ -137,6 +138,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     prname.register,  # after `pulls`: `pr name` joins its group
     prsame.register,
     milestones.register,
+    todos.register,
     subscriptions.register,
     subhours.register,
     subhistory.register,

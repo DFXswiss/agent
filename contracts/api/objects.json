@@ -6734,7 +6734,7 @@
       "description": "metadata of a personal_rules record (ADR-478 section 3): the general record is primary with wg null, a record of one workgroup names it in wg (the plaintext mirror of the sealed one); never the text"
     },
     "pr_watch": {
-      "description": "the merge state the device of the task's newest main session last read (ADR-608): state, the hub's time of that report, since when the link has been in a conflict without a break (also across newer conflicts) and when a session of the task was told of it; a pull request with an outcome (merged or closed) shows that outcome as its state; null before the first report",
+      "description": "the merge state the device of the task's newest main session last read (ADR-608): state, the hub's time of that report, since when the link has been in a conflict without a break (also across newer conflicts) and when a session of the task was told of it; for a closed task's link the hub may instead write the state its own reader keeps of the pull request (merged, closed, or checking once reopened; ADR-608 amendment of 2026-12-22, job contexts.pr_watch_outcomes), with the hub's time of that write as checked_at and no conflict; a pull request with an outcome (merged or closed) shows that outcome as its state; null before the first report",
       "anyOf": [
         {
           "type": "object",
@@ -6774,7 +6774,7 @@
             },
             "current": {
               "type": "boolean",
-              "description": "the hub's decision, on its own clock, whether the state may be shown as it is: merged always, clean, conflict and closed while the report that read them is at most 15 minutes old, checking never; a client reads a state that is not current fresh through a device, except the state of a link with an outcome, which no client reads by itself (agent-platform never, the web only on a person's \"Check again\"; contracts/changes/PR-LINKS.md)"
+              "description": "the hub's decision, on its own clock, whether the state may be shown as it is: merged always, clean, conflict and closed while the report that read them, or the hub's own write of a closed task's link from its reader (ADR-608 amendment of 2026-12-22), is at most 15 minutes old (counted from checked_at), checking never; a client reads a state that is not current fresh through a device, except the state of a link with an outcome, which no client reads by itself (agent-platform never, the web only on a person's \"Check again\"; contracts/changes/PR-LINKS.md)"
             },
             "text": {
               "$ref": "#/$defs/pr_text"
