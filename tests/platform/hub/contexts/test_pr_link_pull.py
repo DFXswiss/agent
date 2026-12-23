@@ -481,7 +481,8 @@ HELD_CASES: dict[str, tuple[dict[str, Any], bool]] = {
     "unlisted": ({"unlisted_at": "now"}, False),
     "read error": ({"read_error": "forbidden"}, False),
     "read failure": ({"read_failure": "unavailable", "read_failure_at": "now"}, False),
-    "reader not ok": ({"reader": "throttled"}, False),
+    # `core_repo_check`: `throttled` only with `reader_reset_at`, `reconcile_seconds` only with `ok`
+    "reader not ok": ({"reader": "throttled", "reader_reset_at": "now", "reconcile_seconds": None}, False),
     "another repository": ({"full_name": "example-org/another"}, False),
     "another number": ({"number": 545}, False),
 }
@@ -503,20 +504,25 @@ def test_the_job_leaves_exactly_what_the_reader_holds_current(ops: Ops, core_org
         "read_failure": None,
         "read_failure_at": None,
         "reader": "ok",
+        "reader_reset_at": None,
+        "reconcile_seconds": 60,
         "coordinated": True,
         "number": 544,
     }
     repo.update({key: now if value == "now" else value for key, value in changes.items()})
     repo_id = new_id()
     ops.desk.execute(
-        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, unlisted_at, reader, reconcile_seconds,"
-        " read_error, read_failure, read_failure_at, coordinated) VALUES (%s, %s, %s, %s, %s, %s, 60, %s, %s, %s, %s)",
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, unlisted_at, reader, reader_reset_at,"
+        " reconcile_seconds, read_error, read_failure, read_failure_at, coordinated)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         repo_id,
         ops.scene.org,
         repo["full_name"],
         now,
         repo["unlisted_at"],
         repo["reader"],
+        repo["reader_reset_at"],
+        repo["reconcile_seconds"],
         repo["read_error"],
         repo["read_failure"],
         repo["read_failure_at"],
