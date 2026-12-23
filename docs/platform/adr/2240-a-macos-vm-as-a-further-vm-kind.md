@@ -104,7 +104,7 @@ Meaning for this concept:
    Before a VM may transmit, the hub records that attempt's authorization to upload, with the identity of its archive (its SHA-256 and the UUIDs of its binaries); every authorized attempt counts as one that may have transmitted.
    Checking the earlier attempts and recording the new authorization are one atomic step per order: the hub authorizes an attempt only while every other, previously authorized attempt of the same order has a confirmed terminal failure, so the first authorized attempt transmits and a competing attempt cannot.
    After the upload the order records the identifiers App Store Connect returns for the delivery (Q-open 7 settles which); a response that is lost, for example because the device died, leaves the attempt unresolved.
-   An attempt is resolved only by a terminal state of its own delivery, Complete or Failed of Apple's build upload statuses; Processing is not terminal (Q6).
+   An attempt is resolved only by a terminal state of its own delivery, Complete or Failed of Apple's build upload statuses, or by a person's audited confirmation after the bound of the case Unknown; Processing is not terminal (Q6).
    A build with the same bundle ID, version and build number is no proof by itself that this order uploaded it.
    Below, a build is a delivery with that triple that is Processing or Complete; a Failed delivery of an authorized attempt of this order is that attempt's terminal failure, not a build.
    The cases are checked in this order, and the first that holds applies, so exactly one applies:
@@ -118,9 +118,15 @@ Meaning for this concept:
      The order stays pending without another upload: the hub waits and reads again and never takes this as absence, because a build is processed before it appears in App Store Connect and Processing can still end in Failed (Q6).
      A matching build that turns from Processing to Complete moves the order to the first case; one that turns to Failed resolves its attempt as failed.
      An unresolved later attempt takes precedence over an earlier failure: a Failed first attempt never frees an upload while a later one is unresolved.
+     The wait is bounded: when an authorized attempt shows no visible delivery, its build stays Processing, or the reads keep failing for longer than a stated limit, the hub stops the order for a person and still uploads nothing.
+     The limit is the one Q-open 7 measures, and never less than the 24 hours after which Apple calls a build still Processing a possible issue (Q6).
+     Only that person, by an audited confirmation, may mark such an attempt as not transmitted or as failed; that confirmation counts as the attempt's terminal failure for the case Free to upload.
+     A device that died after the authorization and before Apple registered any delivery thus ends in this stop, never in an endless wait and never in an automatic upload.
    - **Free to upload.**
-     The read succeeded, and every authorized attempt of this order has a confirmed terminal failure (Failed), or there is none: the hub authorizes the next attempt, which uploads with the same number, which App Store Connect allows after a failed upload (Q6).
+     The read succeeded, and every authorized attempt of this order has a confirmed terminal failure (Failed, or a person's confirmation after the bound), or there is none: the hub authorizes the next attempt, which uploads with the same number, which App Store Connect allows after a failed upload (Q6).
    The hub never raises the number by itself.
+   The attempts of an order are bounded too: after a stated number of failed attempts, set with MV-04, the hub stops the order for a person instead of authorizing another one.
+   Every stop for a person ends only by that person's audited act: the order is ended, or the attempt in question is confirmed and the order goes on in the case that then applies.
 6. **Only a release tag of an allowed repository reaches a release build.**
    App repositories may be public; code of a pull request, of a fork or of any branch never runs in a VM of a release order, and a release order never runs code that is not the tagged commit (section "Security").
 7. **At most two macOS VMs per device.**
@@ -305,6 +311,7 @@ No legal advice.
 - Upload needs the role Account Holder, Admin, App Manager or Developer (Help "Upload builds").
 - Hence Decision point 5: the number is fixed per order, every upload is authorized and recorded before it transmits, and a build counts as this order's only with a match to an authorized attempt; only Complete finishes the order, and a matching Processing build keeps it pending.
   A new upload needs a confirmed Failed for every attempt that may have transmitted, an unknown state is waited out and never taken as absence, and a build of the same number that is not shown to be this order's, or a refusal as a duplicate, goes to a person, never to a new number chosen by the hub.
+  The wait has an exit: past the limit Q-open 7 measures, at least the 24 hours of the statuses page, the order stops for a person, and only that person's audited confirmation that an attempt did not transmit, or failed, counts as its terminal failure.
   Which identifiers of a delivery or a build the API returns, and whether they match a recorded archive with certainty, is **open** (Q-open 7).
 
 ### Q7 Could the app be signed outside macOS (the alternative of D-2240-2)?
@@ -468,8 +475,9 @@ Each with the check that settles it.
    Check: MV-01 builds the same tag on 4 and on 8 cores and records the duration and the peak memory.
 6. For the alternative (b) of D-2240-2: does App Store Connect accept an app built unsigned in the guest and signed with `rcodesign` at the executor, with its extensions and frameworks?
    Check: one TestFlight upload of a test build of one DFX app in MV-01b, signed at the central executor.
-7. Which identifiers does the App Store Connect API return for a delivery and a build, and does one of them, or the archive's SHA-256 or binary UUIDs, tie a build to a recorded attempt of an order with certainty, as Decision point 5 needs; and how long does a build stay invisible while it is processed?
+7. Which identifiers does the App Store Connect API return for a delivery and a build, and does one of them, or the archive's SHA-256 or binary UUIDs, tie a build to a recorded attempt of an order with certainty, as Decision point 5 needs; and how long does a delivery stay invisible, and a build Processing, after an upload?
    Check: MV-05 with a test app: record an archive, upload it, read during processing and after, upload the same number again, fail a delivery on purpose, and record each answer and identifier.
+   The longest time measured, with a margin and never below 24 hours, becomes the limit of the case Unknown in Decision point 5.
 8. Transfer time and storage of the image to every device, and where it is kept within the Xcode agreement.
    Check: MV-02 records the image's size and its transfer time to one device on the network of the devices; D-2240-3 answers the place.
 9. Is the one App "DFX Agent" (ADR-1759) installed on each app repository and authorized for it in the organization's company record, are its webhook deliveries of a tag push stored (E-94), and does an existing operation of the role `coordinator` cover a release status, or is a new release-status operation of that role needed (D-2240-4)?
@@ -536,6 +544,8 @@ Each package is one pull request; none starts before the owner's decisions it de
     - version and build number are fixed in the order before its first attempt;
     - a failed device or VM leads to the same order on another device, never to a second upload of a build App Store Connect already holds, and an unknown state never leads to an upload;
     - a build of the same number that matches no recorded attempt of the order stops the order for a person;
+    - the number of attempts per order is bounded by a stated setting, and the attempt after the last allowed one is a stop for a person, not a new authorization;
+    - every stop for a person ends only by that person's audited act, which ends the order or confirms the attempt in question;
     - every request and statement stays within 100 ms ([E-87](../KONZEPT.md#e-87)).
 - **MV-05 Code, secrets and upload state through the central executor.**
   - Depends on: D-2240-2, MV-01, MV-01b, the enrollment of the central executor's device of Q-open 15 (for D-2240-2 (c)), and the owner's change of E-78 point 5 and of ADR-538 section 4c (only for D-2240-2 (a)).
@@ -546,7 +556,9 @@ Each package is one pull request; none starts before the owner's decisions it de
     - a test shows that neither the VM's disk nor the device's disk nor the image holds a private key, the `.p12` or the keychain password; the profile and certificates embedded in the signed product are expected there;
     - the state check before a repeated attempt and before an upload follows Decision point 5, with a test for each of its four cases, including a read that fails and a build still processing;
     - a test of the sequence "attempt 1 Failed, attempt 2 authorized, its device dies before the response is recorded, only attempt 1's failure is visible" ends in the case Unknown, never in Free to upload, until attempt 2 reaches a terminal state;
-    - every upload has a recorded authorization before it transmits, and no upload starts while any other, previously authorized attempt of the same order lacks a confirmed terminal failure;
+    - every upload has a recorded authorization before it transmits, and no upload starts while any other, previously authorized attempt of the same order lacks a confirmed terminal failure, that is Failed or a person's audited confirmation after the bound;
+    - a test "attempt authorized, its device dies before transmitting, no delivery ever appears" ends after the limit of the case Unknown in a stop for a person, never in an endless wait and never in an automatic upload; only the person's audited confirmation frees the next attempt;
+    - a build that stays Processing past the limit, and reads that keep failing past it, end in the same stop for a person;
     - checking the earlier attempts and recording the new authorization are one atomic step per order: of two competing attempts, the first authorized one transmits and the other is refused;
     - a matching build that is Processing keeps the order pending without another upload, and the transition Processing to Failed resolves that attempt as failed and only then frees the next upload, while Processing to Complete finishes the order;
     - the identifiers of the delivery and of the build that App Store Connect returns are recorded, and their match to a recorded upload attempt is shown or refuted (Q-open 7);
