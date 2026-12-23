@@ -31,6 +31,8 @@ from tests.platform.hub.orgs.support import new_id
 TYPE = "review.verdict"
 REPO = "invented-org/invented-core"
 HEAD = "a" * 40
+REOPENS = "0193002d-0000-7000-8000-000000000042"
+"""A done to-do a finding finds not done (`reopens`)."""
 IN_ADDITION = Switches("dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
 """Records in addition: `pull_records` on, `records_decide` off - the comment decides."""
 RECORDS_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULL_RECORDS, features.RECORDS_DECIDE})
@@ -262,6 +264,8 @@ def test_a_comment_read_after_the_record_is_compared_by_the_reader(ops: Ops) -> 
         ({"findings": [{"class": "merge_blocker", "harm": "style"}]}, "harm_missing"),
         ({"findings": [{"class": "nit"}]}, "finding"),
         ({"findings": [{"class": "hint", "harm": "data"}]}, "finding"),
+        ({"findings": [{"class": "hint", "reopens": REOPENS}]}, "finding"),
+        ({"findings": [{"class": "task_todo", "reopens": REOPENS}] * 2}, "finding"),
         ({"head_sha": "b" * 40}, "stale_head"),
     ],
 )
@@ -580,6 +584,9 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
         ({"findings": [{"class": "nit"}]}, False),
         ({"findings": [{"class": "merge_blocker", "harm": "style"}]}, False),
         ({"findings": [{"class": "hint", "note": "text"}]}, False),
+        # a value of another type is out of form, never an error of the check
+        ({"findings": [{"class": ["hint"]}]}, False),
+        ({"findings": [{"class": "merge_blocker", "harm": {"data": 1}}]}, False),
         ({"run": 3}, False),
         ({"run": True}, False),
         ({"passes": 6}, False),

@@ -265,8 +265,9 @@ def _finding(item: object) -> bool:
         isinstance(item, dict)
         and "class" in item
         and set(item) <= {"class", "harm", "reopens"}
+        and isinstance(item["class"], str)
         and item["class"] in FINDING_CLASSES
-        and ("harm" not in item or item["harm"] in FINDING_HARMS)
+        and ("harm" not in item or (isinstance(item["harm"], str) and item["harm"] in FINDING_HARMS))
         and ("reopens" not in item or UUID(item["reopens"]))
     )
 

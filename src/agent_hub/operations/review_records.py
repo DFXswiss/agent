@@ -56,7 +56,7 @@ accepted while the switch was off stored no record and answers without the field
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Annotated, Any, cast
 from uuid import UUID
@@ -193,6 +193,13 @@ class RecordFacts(Strict):
             findings=tuple(store.Finding(finding.cls, finding.harm) for finding in self.findings),
         )
 
+    def given_findings(self) -> tuple[store.Finding, ...]:
+        """The findings as given, each with its `reopens`, which the hub checks (`store.check`) before it decides."""
+        return tuple(
+            store.Finding(finding.cls, finding.harm, None if finding.reopens is None else UUID(finding.reopens))
+            for finding in self.findings
+        )
+
 
 @dataclass(frozen=True)
 class Decision:
@@ -241,7 +248,9 @@ def _decide(  # noqa: PLR0911 - one check, its answers in their order
         return Decision(reason="not_core")
     new = facts.new_record(org=org, wg=wg, repo=repo[0], session=session, task=task, at=now)
     try:
-        store.check(new)
+        # the findings with their `reopens`, so its rules hold (at most once, only on a `task_todo`); the record is
+        # stored without them (`RecordFacts.new_record`)
+        store.check(replace(new, findings=facts.given_findings()))
     except HubError as error:
         return Decision(reason=str((error.detail or {}).get("reason", "finding")))
     params = {"org": org, "repo": repo[0], "number": facts.number, "task": task}
