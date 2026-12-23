@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from agent_doubles.login_cli import codes
-from agent_doubles.login_cli.authpage import CHALLENGE_BOX, CONTINUE_BOX, Scenario
+from agent_doubles.login_cli.authpage import CHALLENGE_BOX, Scenario
 
 from ..credentials.kit import ALICE
 from ..credentials.subscription_kit import SubscriptionHub, subscription_body
@@ -118,6 +118,71 @@ def test_a_failed_save_of_the_full_login_stays_login_cli_failed(store_dsn: str, 
 
     body = {"mode": "manual", "subscription_id": RECORD}
     argv = script_argv(FULL_THEN)
+    run_request(store_dsn, tmp_path, "claude.login", body, check, config={"subscription_login_argv": argv})
+
+
+def test_a_technical_failure_of_the_full_login_stays_login_cli_failed(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
+) -> None:
+    """The login double's full login against a token endpoint that answers the code exchange with a server error (the
+    auth-page double's fault ``token``): the double ends without the refusal text, so the relay answers
+    `login_cli_failed`, not `code_invalid`, and stores nothing (CLI-355 follow-up)."""
+    login = doubles(Scenario(fault="token"))
+
+    async def check(run: Run) -> None:
+        hub = SubscriptionHub(run.env.hub).install()
+        first = await run.wait_bodies(1)
+        pasted = await asyncio.to_thread(code_for, login, first[0]["url"])
+        follow = await run.follow({"code": pasted})
+        await run.settle()
+        assert run.bodies(follow) == [{"step": "failed", "code": "login_cli_failed"}]
+        assert hub.puts == []
+
+    body = {"mode": "manual", "subscription_id": RECORD}
+    run_request(store_dsn, tmp_path, "claude.login", body, check, config={"subscription_login_argv": full_argv(login)})
+
+
+COLLIDING = """
+import io, json, sys, urllib.error
+from email.message import Message
+from agent_doubles.login_cli import cli
+
+body = json.dumps({"error": "server_error", "error_description": sys.argv[1]}).encode()
+
+
+def urlopen(request, **_kwargs):
+    raise urllib.error.HTTPError(request.full_url, 500, "refused", Message(), io.BytesIO(body))
+
+
+argv = ["auth", "login", "--claudeai", "--auth-url", "https://127.0.0.1:9", "--seed", "s", "--prompt-delay", "0"]
+sys.exit(cli.main(argv, urlopen=urlopen))
+"""
+"""The login double's own full login whose token endpoint answers the code exchange with a server error and the
+description in the first argument (`urlopen` injected, as the double's tests do in process)."""
+
+
+@pytest.mark.parametrize(
+    "description",
+    ["OAuth error: That code wasn't accepted", "That code wasn't accepted. It may be incomplete"],
+    ids=["oauth-error", "refusal-text"],
+)
+def test_a_description_that_holds_a_relay_label_stays_login_cli_failed(
+    store_dsn: str, tmp_path: Path, description: str
+) -> None:
+    """A server error whose description would match `setup_token.ERROR_LABEL`, or with the prefix the full login's
+    `full_login.REFUSED_LABEL`: the double shows its own reason, so the relay answers `login_cli_failed`, not
+    `code_invalid`, and stores nothing (CLI-355 follow-up)."""
+
+    async def check(run: Run) -> None:
+        hub = SubscriptionHub(run.env.hub).install()
+        await run.wait_bodies(1)
+        follow = await run.follow({"code": f"some-code#{codes.oauth_state('s')}"})
+        await run.settle()
+        assert run.bodies(follow) == [{"step": "failed", "code": "login_cli_failed"}]
+        assert hub.puts == []
+
+    body = {"mode": "manual", "subscription_id": RECORD}
+    argv = script_argv(COLLIDING, description)
     run_request(store_dsn, tmp_path, "claude.login", body, check, config={"subscription_login_argv": argv})
 
 
@@ -290,13 +355,14 @@ def _centre(box: tuple[int, ...], image: dict[str, int]) -> dict[str, float]:
     return {"x": (left + width / 2) / image["width"], "y": (top + height / 2) / image["height"]}
 
 
-def test_after_the_owner_sends_the_address_in_the_check_the_own_mailbox_finishes_the_login(
+def test_one_answer_of_the_owner_passes_the_check_and_the_own_mailbox_finishes_the_login(
     store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
 ) -> None:
-    """The production shape of 2026-12-02: the e-mail page carries a Turnstile widget, so the owner solves it and
-    presses "Continue with email" in the picture; the page after it keeps the solved widget. The check ends there
-    (`verify_passed kind=check_email`), the sign-in link is read from the subscription's own mailbox and the login is
-    stored with its address."""
+    """The production shape of 2026-12-02: the e-mail page carries a Turnstile widget. The owner ticks it in the picture
+    once; the solved widget blocks nothing, so the check ends there (`verify_passed kind=email`) and the automation
+    sends the address itself (2026-12-22: before, the solved widget kept the page a check, the same picture came back
+    after every click, and only a second click on "Continue with email" in the picture went on). The sign-in link is
+    read from the subscription's own mailbox and the login is stored with its address."""
     login = doubles(Scenario(fault="turnstile", expect=("challenge_passed", "mail_sent", "signed_in", "token")))
     hubs: list[SubscriptionHub] = []
 
@@ -309,16 +375,17 @@ def test_after_the_owner_sends_the_address_in_the_check_the_own_mailbox_finishes
         assert [body["step"] for body in bodies] == ["progress", "verify"]
         image = run.env.hub.pictures(run.root)[-1][1]["image"]  # relayed, never in a response (ADR-100, 2026-12-12)
         assert login.auth.state()["milestones"] == ["email_page"]  # the automation passes no check by itself
-        await run.follow({"click": _centre(CHALLENGE_BOX, image)})  # the owner solves the widget
-        await run.follow({"click": _centre(CONTINUE_BOX, image)})  # and sends the address
+        await run.follow({"click": _centre(CHALLENGE_BOX, image)})  # the owner solves the widget - that is all
         await run.settle()
         done = run.bodies()
         assert [body["stage"] for body in done if body["step"] == "progress"] == [
             "browser_started",
             "verified",
+            "email_entered",
             "magic_link_received",
             "authorized",
         ]
+        assert [body["step"] for body in done].count("verify") == 1  # one picture, one answer
         assert done[-1] == {"step": "done", "email": USER}
         state = login.auth.state()
         assert (state["done"], state["failures"]) == (True, [])
@@ -327,7 +394,7 @@ def test_after_the_owner_sends_the_address_in_the_check_the_own_mailbox_finishes
         assert stored["token"] == codes.access_token(codes.DEFAULT_SEED, 1)
         log = run.env.log()
         assert "runner.login verify_started" in log
-        assert "runner.login verify_passed kind=check_email" in log
+        assert "runner.login verify_passed kind=email" in log
         assert "automation_failed" not in log
         run.secrets_absent(stored["token"], codes.magic_token(codes.DEFAULT_SEED, 1), "mailbox-password")
 

@@ -737,7 +737,8 @@ def urlopen(request, **kwargs):
         import io, urllib.error
         detail = io.BytesIO(b'{{"error_description": "Invalid code"}}')
         raise urllib.error.HTTPError(request.full_url, 400, "bad", {{}}, detail)
-    return Answer(json.dumps({{"access_token": codes.access_token(seed, 1)}}).encode())
+    answer = {{"access_token": codes.access_token(seed, 1), "expires_in": codes.TOKEN_LIFETIME}}
+    return Answer(json.dumps(answer).encode())
 
 argv = ["setup-token", "--auth-url", "https://auth.invalid", "--prompt-delay", "0.05", "--code-timeout", "3"]
 sys.exit(cli.main(argv, stdin_fd=read, environ={{"BROWSER": "browser"}}, run=browser, urlopen=urlopen))
