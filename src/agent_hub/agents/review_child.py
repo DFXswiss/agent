@@ -17,11 +17,14 @@ keep the task's pin.
   decides the base's `review2_model` for Review 2, `policy.decide`, and the request takes the ordinary path, which
   refuses a model outside the task's pin) -, the switch `multi_agent` is off, or the task is pinned to another program
   than the first one (whose own subagents need no exception);
-- `Refused` - such a request the hub refuses with `combination_unavailable`: the task has read production logs (ADR-775
-  section 3: its sessions stay with Anthropic, so it gets no session of another provider, also not as a reviewer), or
-  neither the task's organization holds a subscription of the family nor the task owner an own record of it
-  (`openai_subscription`, else `openai_api_key`): nothing falls back to another model, program or credential
-  (ADR-1027 decision 6);
+- a `Fallback` (ADR-1882 amendment of 2026-12-23, `agent_hub.agents.review2_fallback`) - such a request whose
+  preferred model cannot be used for the task: it has read production logs (ADR-775 section 3: its sessions stay with
+  Anthropic, so it gets no session of another provider, also not as a reviewer), neither the task's organization holds
+  a subscription of the family nor the task owner an own record of it (`openai_subscription`, else `openai_api_key`),
+  the reviewer's subscription is used up, or a reviewer of the program for the task failed before it worked. The
+  registration then starts the reviewer on the base's `review2_model` with the task's own pin (ADR-1027 decision 6
+  holds: the child runs the task's program), and that Review 2 counts. Before that amendment such a request was
+  refused with `combination_unavailable`, and no Review 2 of the base could count;
 - the `Combination` of the child: the program, its family and the access kind - the subscription where the task's
   organization holds one of the family (ADR-1882 as amended on 2026-12-21: the organization's `openai_subscription`,
   held like its Claude subscriptions, ADR-1892) or the owner holds an own one, else the owner's API key.
@@ -49,8 +52,9 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents import combinations
+from agent_hub.agents import combinations, review2_fallback
 from agent_hub.agents.combinations import Combination
+from agent_hub.agents.review2_fallback import Fallback
 from agent_hub.features import MULTI_AGENT, Switches
 
 Connection = psycopg.Connection[Any]
@@ -76,14 +80,16 @@ class Refused:
 LOGS, CREDENTIAL = "logs_read", combinations.CREDENTIAL
 
 
-_PREFERRED: dict[int, dict[str, str]] = {}
-"""The preferred Review 2 models of the shipped policy with their programs, per shipped policy (`preferred_program`)."""
+_PREFERRED: dict[int, dict[str, tuple[str, str]]] = {}
+"""The preferred Review 2 models of the shipped policy with their programs and their bases' `review2_model`, per
+shipped policy (`preferred_of`)."""
 
 
-def preferred_program(model: str) -> str | None:
-    """The program of `model` when it is the preferred Review 2 model of a base of the shipped policy, else None. The
-    map is read once per shipped policy (a fact of the release, ADR-1191: no request parses the policy again); a policy
-    that does not load names none."""
+def preferred_of(model: str) -> tuple[str, str] | None:
+    """`(program, fallback)` of `model` when it is the preferred Review 2 model of a base of the shipped policy - its
+    program and the base's `review2_model`, the model of a fallback (`agent_hub.agents.review2_fallback`) -, else None.
+    The map is read once per shipped policy (a fact of the release, ADR-1191: no request parses the policy again); a
+    policy that does not load names none."""
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
 
     key = id(policy.SHIPPED)
@@ -94,13 +100,22 @@ def preferred_program(model: str) -> str | None:
         except ValueError:
             bases = []
         found = {
-            base.review2_preferred: base.review2_program
+            base.review2_preferred: (base.review2_program, base.review2_model)
             for base in bases
-            if base.review2_preferred is not None and base.review2_program is not None
+            if base.review2_preferred is not None
+            and base.review2_program is not None
+            and base.review2_model is not None
         }
         _PREFERRED.clear()  # one release has one map: a test's other policy replaces it
         _PREFERRED[key] = found
     return found.get(model)
+
+
+def preferred_program(model: str) -> str | None:
+    """The program of `model` when it is the preferred Review 2 model of a base of the shipped policy, else None
+    (`preferred_of`)."""
+    found = preferred_of(model)
+    return None if found is None else found[0]
 
 
 def decide(
@@ -113,44 +128,86 @@ def decide(
     model: str | None,
     features: Switches,
     org: UUID | None = None,
-) -> Combination | Refused | None:
+    now: datetime | None = None,
+) -> Combination | Fallback | None:
     """The decision for a `subagent.request` (module docstring); `held` is the task's effective pin, `org` the task's
-    organization, whose subscription of the family comes first (`access.org_record`)."""
+    organization, whose subscription of the family comes first (`access.org_record`). Whenever the preferred model
+    cannot be used for the task, the `Fallback` to the base's `review2_model` with its reason (ADR-1882 amendment of
+    2026-12-23, `agent_hub.agents.review2_fallback`): the task read production logs, nobody holds a record of the
+    family, the reviewer's subscription is used up, or a reviewer of the program for the task failed before it worked
+    within `review2_fallback.start_window` (`now`; None reads no failed reviewer). The placement adds `no_device`
+    (`agent_hub.operations.register`)."""
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
 
-    if profile != PROFILE or model is None or not features.enabled(MULTI_AGENT):
+    found_preferred = None if model is None else preferred_of(model)
+    if profile != PROFILE or model is None or found_preferred is None or not features.enabled(MULTI_AGENT):
         return None
-    program = preferred_program(model)
-    if program is None or not policy.in_effect(program) or program not in FAMILY_OF:
+    program, base_model = found_preferred
+    if not policy.in_effect(program) or program not in FAMILY_OF:
         return None
     if held is not None and held.program != combinations.CLAUDE_CODE:
         return None
     row = connection.execute(LOGS_READ, (task_id,)).fetchone()
     if row is not None and row[0]:
-        return Refused(LOGS)
-    found = _held(connection, program, FAMILY_OF[program], owner, org)
-    return Refused(CREDENTIAL) if found is None else found
+        return Fallback(model=base_model, preferred=model, program=program, reason=review2_fallback.LOGS)
+    found, reason = _access(connection, program, owner=owner, org=org, model=model, now=now)
+    if reason is None and now is not None and review2_fallback.start_failed(connection, task_id, program, now):
+        reason = review2_fallback.START_FAILED
+    if reason is not None or found is None:
+        return Fallback(
+            model=base_model, preferred=model, program=program, reason=reason or review2_fallback.CREDENTIAL
+        )
+    return found
 
 
-def _held(connection: Connection, program: str, family: str, owner: UUID, org: UUID | None) -> Combination | None:
-    """The combination of the access the reviewer runs on (module docstring): the subscription of the family when the
-    task's organization holds one (ADR-1882 as amended, `access.org_record`) or the owner holds an own one, else the
-    owner's API key of it; None without any of them."""
-    from agent_hub.models import access  # noqa: PLC0415 - the access module imports this package
+def _access(
+    connection: Connection,
+    program: str,
+    *,
+    owner: UUID,
+    org: UUID | None,
+    model: str,
+    now: datetime | None,
+) -> tuple[Combination | None, str | None]:
+    """The combination the reviewer runs on and, when there is none it could use now, why (`decide`): in the order of
+    the access walk of a session pinned to the family (`agent_hub.models.access._program_order`) - the organization's
+    subscription of the family (`access.org_record`), else the owner's own subscription, both by the access decision's
+    rule of a used-up subscription (`review2_fallback.quota_used_up`, only with `now`) - and else the owner's API key of
+    the family, which is never used up. `credential` when neither the organization nor the owner holds a record of the
+    family, `quota` when every subscription of it is used up and the owner holds no API key. A record the session
+    cannot open now (the organization's without a relay that serves it, `access.org_relayed`) is the access decision's
+    to judge when the reviewer starts: a reviewer that gets no access before it works fails (`model_quota_exhausted`,
+    ADR-1882 amendment of 2026-12-21 point 7), and the parent's next request falls back with `start_failed`."""
+    from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
 
+    family = FAMILY_OF[program]
     subscription = combinations.find(program, family, combinations.SUBSCRIPTION)
-    if (
-        subscription is not None
-        and org is not None
-        and access.org_record(connection, org, subscription.credential_kind) is not None
+    api_key = combinations.find(program, family, combinations.API_KEY)
+    record = (
+        None
+        if org is None or subscription is None
+        else access.org_record(connection, org, subscription.credential_kind)
+    )
+    own = subscription is not None and access.has_record(connection, owner, subscription.credential_kind)
+    key = api_key is not None and access.has_record(connection, owner, api_key.credential_kind)
+    usable: list[tuple[UUID, list[str]]] = []
+    if record is not None and org is not None:
+        usable.append((org, [str(record), limits.own_key(org, family)]))
+    if own:
+        usable.append((owner, [limits.own_key(owner, family)]))
+    if usable and (
+        now is None
+        or any(
+            not review2_fallback.quota_used_up(
+                connection, owner_ref=holder, keys=keys, family=family, model=model, now=now
+            )
+            for holder, keys in usable
+        )
     ):
-        # the organization's subscription of the family, held like its Claude subscriptions (ADR-1882 as amended)
-        return subscription
-    for kind in (combinations.SUBSCRIPTION, combinations.API_KEY):
-        found = combinations.find(program, family, kind)
-        if found is not None and access.has_record(connection, owner, found.credential_kind):
-            return found
-    return None
+        return subscription, None
+    if key:
+        return api_key, None
+    return None, review2_fallback.QUOTA if usable else review2_fallback.CREDENTIAL
 
 
 SCOPE = frozenset(

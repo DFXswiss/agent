@@ -69,7 +69,7 @@ Three parts of the platform take the deliveries.
 | `pull_request_review` | queues a read of the pull request | nothing | nothing |
 | `pull_request_review_comment` | queues a read of the pull request | nothing | nothing |
 | `issue_comment` | queues a read of the pull request | nothing | nothing |
-| `push` | writes the head of a listed branch, queues reads of the pull requests it touches | ends every kept answer of the repository | early round |
+| `push` | writes the head of a listed branch, queues reads of the pull requests it touches | ends every kept answer of the repository but its own | early round |
 | `status` | writes the check row, queues a read when the CI state changed | ends the checks of the commit, wakes their waits | nothing |
 | `check_run` `created`, `rerequested` | writes the check row, queues a read when the CI state changed | ends the checks of the commit, wakes their waits | nothing |
 | `check_run` `completed` | writes the check row, queues a read when the CI state changed | ends and wakes only for a conclusion that is no success | nothing |

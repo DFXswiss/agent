@@ -368,8 +368,8 @@ def expire_due(connection: Connection, now: datetime, *, user_id: UUID | None = 
 
 def serves(connection: Connection, device_id: UUID, row: RequestRow, root_key: bytes) -> bool:
     """The device still serves the request: for an admin's request about an organization's subscription (ADR-1892) a
-    device that holds the organization's credential key (for `ORG_CENTRAL_KINDS` a valid central executor, `org_device`)
-    while the sender is still an active admin of it - the rule
+    device that holds the organization's credential key (`org_device`) while the sender is still an active admin of
+    it - the rule
     `create_request` admitted the device by (`_require_device`) -, for every other request a device eligible for the
     user's `CK`. The device end of a VNC tunnel asks the same (`agent_hub.vnc.routes.addressed`)."""
     org = request_org(connection, row.id) if row.kind in ORG_KINDS else None
@@ -380,18 +380,13 @@ def serves(connection: Connection, device_id: UUID, row: RequestRow, root_key: b
     return is_eligible(connection, device_id, row.user_id)
 
 
-ORG_CENTRAL_KINDS = frozenset({PROGRAM_LOGIN})
-"""The kinds of an admin's request about an organization's subscription that only a valid central executor takes
-(KONZEPT E-95, ADR-1892 section 6 as amended on 2026-12-21, ADR-1882 as amended on 2026-12-21): the login of the
-organization's subscription of the second agent program, which only a central executor's relay opens."""
-
-
 def org_device(connection: Connection, device_id: UUID, org: UUID, kind: str, root_key: bytes) -> bool:
     """The device serves an admin's request of `kind` about the organization's subscription (ADR-1892): it holds the
-    organization's credential key (`holds`), and for a kind of `ORG_CENTRAL_KINDS` it is a valid central executor."""
-    if not holds(connection, device_id, org, root_key):
-        return False
-    return kind not in ORG_CENTRAL_KINDS or central.is_executor(connection, device_id, root_key)
+    organization's credential key (`holds`) - one rule for every kind of `ORG_KINDS`, the login of the organization's
+    subscription of the second agent program (`PROGRAM_LOGIN`) as that of its first-program subscriptions
+    (`claude.login`, ADR-1882 amendment of 2026-12-23)."""
+    del kind  # every kind of `ORG_KINDS` goes to the holders of the organization's key alike
+    return holds(connection, device_id, org, root_key)
 
 
 def fail_ineligible(connection: Connection, now: datetime, root_key: bytes = b"") -> int:
@@ -570,8 +565,8 @@ def _require_device(
     kind: str = "",
 ) -> None:
     """The device may take the request: one the user may reach (`403 device_not_assigned` otherwise) - for a request
-    about an organization's subscription (`org_holder`, ADR-1892) one that holds the organization's credential key,
-    a valid central executor for a kind of `ORG_CENTRAL_KINDS` (`org_device`) -, and, for a new request (not a step
+    about an organization's subscription (`org_holder`, ADR-1892) one that holds the organization's credential key
+    (`org_device`) -, and, for a new request (not a step
     that `follows` a chain running there already, which is running work), one whose runner meets the minimum
     runner version (KONZEPT E-89, `409 peer_outdated` with the device)."""
     if org_holder is not None:
@@ -601,8 +596,7 @@ def create_request(
     a root; a `telegram.link` always takes the user); `root_key` the platform root key that judges the central
     certificates of a kind of `CENTRAL_ONLY`; `kinds` the kinds the hub takes now (`request_kinds`);
     `org_subscriptions` the switch of ADR-1892: an admin's request of `ORG_KINDS` about an organization's subscription
-    names the organization (`org_id`) and goes to a device that holds its credential key, for `ORG_CENTRAL_KINDS` a
-    valid central executor (`org_device`)."""
+    names the organization (`org_id`) and goes to a device that holds its credential key (`org_device`)."""
     header = _checked_header(
         connection, user_id, envelope, org_id, sender or user_id, kinds=kinds, org_subscriptions=org_subscriptions
     )

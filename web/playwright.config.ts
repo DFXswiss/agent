@@ -51,6 +51,8 @@ const MOBILE_SPECS = [
   'timeline.spec.ts',
   // the organization's configuration of work management (ADR-906 section 10, WM-19a): its pages and dialogs on a phone
   'work-config.spec.ts',
+  // the task table with the hub's ranges (ADR-906 section 6, WM-25a) on a phone too
+  'hub-table.spec.ts',
   // the settings of a topic (ADR-906 section 10, WM-19b): its view, its dialogs and the full list of its types on a phone
   'topic-settings.spec.ts',
 ].map((name) => `**/e2e/${name}`);
