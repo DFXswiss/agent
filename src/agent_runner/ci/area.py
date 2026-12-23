@@ -6,7 +6,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | Operation | Body | Answer |
 |---|---|---|
 | `pull` | `repo`, `number`, `org_id` (optional) | `owner`: task, workgroup, organization and creating session |
-| `review` | `repo`, `sha` | `first`: the defect-free Review 1 comment of the head was posted (`full_suite.reviewed`) |
+| `review` | `repo`, `sha` | `first`: the defect-free Review 1 of the head (`records`: from the hub's review records) |
 | `capacity` | `cpus`, `owner`? | `fits`: a CI VM would start (`elsewhere`: on another device); else `reason` |
 | `check` | `owner`, `key`, `archive`, `check` (name, command, cwd, cpus, timeout), `head`, `fetch`? | `check_id` |
 | `result` | `check_id` | `state`; final: `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM, job |
@@ -64,7 +64,10 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   workgroup key (`ci.links.HubPulls`, spec 16 section 18.6; `hub_unavailable` when the hub cannot answer). The owner
   is that operation's (or link's) task, workgroup and organization, and its session bears the runtime.
 - **review**: this device's record of the defect-free Review 1 comment only; the controller reads a Review 1 comment
-  posted on another device from GitHub itself (`controller.Controller._reviewed`).
+  posted on another device from GitHub itself (`controller.Controller._reviewed`). While the hub answers that the
+  review records decide for the repository (docs/platform/pull-request-records.md, switch `records_decide`), the
+  answer is the hub's count of a clean Review 1 record of the head (`records` true, `full_suite.ReviewFacts`), false
+  when that read failed, and the controller reads no comment.
 - **check** answers at once; a check with the same `key` that runs or ran within `KEEP_S` is joined (a restarted
   controller asks again) unless the controller cancelled it as `superseded` (the head or the base's definition came
   back, so the check is wanted again) or `stopped` (`NOT_JOINED`), else the new check runs in its own task of the
@@ -695,9 +698,16 @@ class Area:
         return {"owner": None if found is None else found.body()}
 
     async def review(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Module docstring, **review**: while the hub answers that the review records decide for the repository
+        (`Deps.review_facts`, `review_records.read`), `first` is the hub's count of a clean Review 1 record of the head
+        with `records` true, also false when that read failed; else this device's record of the comment."""
         repo, sha = repo_name(body.get("repo")), body.get("sha")
         if repo is None or not isinstance(sha, str) or SHA.fullmatch(sha) is None:
             raise LinkRefused("request_invalid")
+        facts = getattr(self.workvms.deps, "review_facts", None)  # a harness without a hub: the comments
+        found = None if facts is None else await facts(repo, sha)
+        if found is not None and found.records:
+            return {"first": found.clean(1), "records": True}
         async with self.db.connection() as conn:
             return {"first": await full_suite.reviewed(conn, repo, sha)}
 

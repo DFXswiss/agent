@@ -42,7 +42,8 @@ only when the hub counts a defect-free Review 1 record of exactly that head (`he
 read of the hub that failed holds it with its reason (`UNREAD`). Without the head's pull request the hub answers no
 review, so the head of an earlier bundle whose pull request moved on is held as well. While the hub answers that the
 comments decide - the switch off, a repository outside the coordinated core list - the comment decides as above. The
-CI controller's `review` (`ci.area`) still asks `reviewed`: the controller is a later step of the records.
+CI controller's `review` (`ci.area`) takes the same answer of the hub first and asks `reviewed` only while the
+comments decide.
 """
 
 from __future__ import annotations

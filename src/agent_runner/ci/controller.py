@@ -1353,6 +1353,11 @@ class Controller:
     light_config: dict[str, tuple[float, tuple[str, ...] | None]] = field(default_factory=dict)
     """Repository key -> when `_light_of` read its trusted `lifecycle.light_workflows` (its clock) and the answer;
     read again after `poll_seconds`."""
+    records_repos: set[str] = field(default_factory=set)
+    """Repository keys for which the runner's last answer of `review` said that the review records decide
+    (`_runner_review`; docs/platform/pull-request-records.md, switch `records_decide`): no Review 1 comment is read
+    there, and the hub dispatches the light checks of a clean Review 1 record (`ci_dispatch`), not the gate (`_gate`).
+    In memory only, at most one key per repository of the configuration."""
     ledger_loaded: bool = False
     ledger_text: str | None = None
     """The ledger as last written (`_save_ledger` writes only a change)."""
@@ -1531,12 +1536,15 @@ class Controller:
         still queued or running, or the gate's own run of that comment ended without dispatching every light workflow) -
         never in the window between the comment, or the platform's own start after the label, and the dispatch of its
         gate. For a head the controller follows, its own finding of the Review 1 comment counts (`Head.reviewed`);
-        GitHub is read at most once per `poll_seconds` per head while the gate is not due."""
+        GitHub is read at most once per `poll_seconds` per head while the gate is not due. Nothing is started for a
+        repository whose review records decide (`records_repos`): the hub dispatches the light checks there."""
         key = (repository.key, pull.number, pull.head_sha)
         if not light_allowed(pull) or key in self.gated:  # the label compared as the gate compares it
             return
         if release_attribution(repository, pull.number, pull.head_ref, pull.base_ref, pull.same_repository) is not None:
             return  # a release pull request keeps its light checks without Review 1 and without the gate (ADR-957)
+        if repository.key in self.records_repos:
+            return  # the review records decide: the hub dispatches the light checks of the record (`ci_dispatch`)
         followed = self.heads.get((repository.key, pull.number))
         known = followed is not None and followed.sha == pull.head_sha
         if known and not followed.reviewed:  # type: ignore[union-attr]
@@ -2933,18 +2941,36 @@ class Controller:
         if head.reviewed:
             head.reviewed_at = self.clock()
 
-    async def _reviewed(self, head: Head) -> bool:
-        """Whether the defect-free Review 1 comment of the head was posted (ADR-655): the runner's record of this device
-        (`review`) every tick, else GitHub at most once per `poll_seconds` (`first_review`, a Review 1 comment posted
-        on another device; spec 16 section 18.6). A runner or GitHub that does not answer holds the checks."""
+    async def _runner_review(self, head: Head) -> bool | None:
+        """The runner's answer about the head's Review 1 (`review`): True when it names the head reviewed - this
+        device's record of the comment, or, while the review records decide for the repository
+        (docs/platform/pull-request-records.md, switch `records_decide`), the hub's count of a clean Review 1 record -;
+        False while the records decide and none counts, also when the runner does not answer for a repository whose
+        records decided at its last answer (`records_repos`, fail closed); None: GitHub's comments are read."""
+        key = head.repository.key
         try:
             answer = await self._call("review", repo=head.repository.repo, sha=head.sha)
         except (LinkDown, LinkRefused) as error:
             self.log(f"ci.review_unknown number={head.number} error={type(error).__name__}")
-            answer = {}
+            return False if key in self.records_repos else None
+        records = answer.get("records") is True
+        if records:
+            self.records_repos.add(key)
+        else:
+            self.records_repos.discard(key)
         if answer.get("first") is True:
-            self.log(f"ci.review_found number={head.number} source=runner")
+            self.log(f"ci.review_found number={head.number} source={'records' if records else 'runner'}")
             return True
+        return False if records else None
+
+    async def _reviewed(self, head: Head) -> bool:
+        """Whether the defect-free Review 1 comment of the head was posted (ADR-655): the runner's record of this device
+        (`review`) every tick, else GitHub at most once per `poll_seconds` (`first_review`, a Review 1 comment posted
+        on another device; spec 16 section 18.6). A runner or GitHub that does not answer holds the checks. While the
+        review records decide, the runner's answer alone (`_runner_review`)."""
+        found = await self._runner_review(head)
+        if found is not None:
+            return found
         now = self.clock()
         if head.review_read_at is not None and now - head.review_read_at < self.config.poll_seconds:
             return False

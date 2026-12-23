@@ -681,7 +681,7 @@ A place that reads only what people write by hand stays, and its entry says so.
   Replaced by: the Review 1 record of the head, read from the hub.
   Precondition: the switch `records_decide`.
   Built: `refusal` (`src/agent_runner/workvm/full_suite.py:162`) reads the hub's answer for the bundled head, for `test.run` and `workvm_exec`; with records deciding only a clean Review 1 record of that head lets the run start and no comment is read (`held_by_records`, `src/agent_runner/workvm/full_suite.py:152`).
-  The CI controller's own question to the runner still reads the comment; it follows with the controller.
+  The CI controller's own question to the runner takes the same answer (below).
 - `src/agent_runner/github/a38_report.py:84`: a local CI report is posted only when its run started after the defect-free Review 1 comment of the head.
   Replaced by: the time of the Review 1 record of the head.
   Precondition: the switch `records_decide`.
@@ -692,15 +692,20 @@ A place that reads only what people write by hand stays, and its entry says so.
 - `src/agent_runner/github/review_rule.py:214`: the merge pre-check of a device reads the review comments at the head ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
   Replaced by: the review records of the head, which the hub's merge reads ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)).
   Precondition: the switch `records_decide`.
+  Built: `facts` and `refusal` of `src/agent_runner/github/review_rule.py` take the hub's answer for the head; with records deciding the two words are the hub's count of the records of exactly that head (`from_records`) and no comment is read, and a failed read is `unread`.
+  No visual baseline carry applies to a record; the hub counts the model of Review 2 and the fallback itself.
 - `src/agent_runner/contexts/obligations.py:134`, with `src/agent_runner/github/review_rule.py:344` and `src/agent_runner/github/review_rule.py:224`: after a merge a device reads the review comments at the merged head and sends their facts with `POST /v1/device/pr-outcomes`.
   The hub opens an obligation of the task from those facts (`src/agent_hub/tasks/obligations.py`, [ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
   The text the session then gets asks it to post the missing reviews as review comments on the merged pull request (`src/agent_runner/contexts/obligations.py:61` to `src/agent_runner/contexts/obligations.py:66`).
   Replaced by: the review records of the merged head, read from the hub, and a text that asks for `review.verdict`.
   Precondition: the switch `records_decide`.
+  Built: `read` of `src/agent_runner/contexts/obligations.py` hands the hub's answer to `review_rule.facts`, so with records deciding the facts are those of the records, and the instruction asks for `review.verdict` (`TEXT_RECORDS`).
 - `src/agent_runner/github/approval_gate.py:361` and `src/agent_runner/github/approval_gate.py:458`, with `src/agent_cli/a38_guard.py:3592`: the approval gate reads the review comments for its review rule and for the review evaluation of its live assessment (`assess_pull`, called at `src/agent_runner/github/approval_gate.py:476`).
   The check run `agent/approval` depends on it.
   Replaced by: the review records of the head, read from the hub.
   Precondition: the switch `records_decide`.
+  Built: with records deciding, the review rule of the gate is a clean Review 1 record and a clean counted Review 2 record of exactly the head (`record_reasons`), with the review threads and the owner's waiver read as before, and the gate's own assessment leaves out the reasons of its review evaluation of the comments (`_without_reviews`); a failed read of the hub is a reason.
+  The trusted `one_review_authors` waive no Review 2 while the records decide, as for a merge.
 - `src/agent_cli/a38_guard.py:3567` to `src/agent_cli/a38_guard.py:3570`: the same live assessment selects the author's local CI report among the comments, apart from the reviews.
   It reads the report comment while the switch of the kind `local_ci` is off; that switch turns on in the one activation together with `records_decide`.
   Replaced by: the `local_ci` record of the head, read from the hub.
@@ -716,6 +721,9 @@ A place that reads only what people write by hand stays, and its entry says so.
   In a repository whose `.github/pr-guard.json` names `lifecycle.light_workflows`, it reads that key and dispatches those workflows itself after the Review 1 comment (`src/agent_runner/ci/github.py:1084`, `src/agent_runner/ci/controller.py:1516`).
   Replaced by: the Review 1 record of the head, read from the hub; the dispatch is the hub's job `ci_dispatch`.
   Precondition: the switch `records_decide`.
+  Built: the runner's answer of `review` (`src/agent_runner/ci/area.py`) is the hub's count of a clean Review 1 record of the head with `records` true, and the controller then reads no comment (`_runner_review`) and starts neither the gate nor the light workflows for that repository (`records_repos`), since the hub dispatches them.
+  A runner that does not answer for such a repository holds the checks.
+  So the switch may turn on only once the hub's `ci_dispatch` is carried out.
 
 #### When the comments end
 
