@@ -920,6 +920,12 @@ def test_a_refusal_of_the_profile_names_who_is_asked_and_why(text: str) -> None:
 # session reads exactly the rules before it (`harness.switched`, the fixture `text`), while it is on the new rules and
 # none of the old sentences they replace.
 
+DEFECTS_OF_A_COMMENT = (
+    "Where a review is still a comment, `defects` of that comment counts the merge blockers only, and a Review 2 block"
+    " names that count as `merge_blockers` in place of `blocks_merge`."
+)
+"""The reading of a review comment while `finding_classes` is on: comments stay in cases (b) and (c) of
+`records_decide`, so it holds whatever `records_decide` says (Review 1 of #2364, D1)."""
 SWITCHED = {
     "pull_records": [
         "## Review records",
@@ -939,7 +945,7 @@ SWITCHED = {
         "Merge and Ready need Review 1 and Review 2 at the head without an open merge blocker;"
         " the count of to-dos is no condition",
         "Where these rules name a defect of a review, they mean a merge blocker",
-        "In a review comment `defects` counts the merge blockers only",
+        DEFECTS_OF_A_COMMENT,
     ],
     "task_todos": [
         "## The to-do list of your task",
@@ -1127,6 +1133,19 @@ def test_the_three_cases_of_records_decide_are_stated_while_it_is_on(switches: f
         outside = [body for body in blocks if "## Where records decide" not in body]
         for body in outside:
             assert 'section "Where records decide", case (a)' in " ".join(body.split()), body
+
+
+@pytest.mark.parametrize(
+    "switches",
+    [frozenset(on) for count in range(5) for on in itertools.combinations(sorted(harness.RULE_SWITCHES), count)],
+    ids=lambda on: "+".join(sorted(on)) or "off",
+)
+def test_the_reading_of_a_comment_follows_finding_classes_alone(switches: frozenset[str]) -> None:
+    """Review 1 of #2364, D1: the comments that stay (cases (b) and (c) of `records_decide`) are read by the classes
+    while `finding_classes` is on, whatever `records_decide` says; the sentence is in no block of another switch."""
+    assert (DEFECTS_OF_A_COMMENT in flat_of(switches)) is ("finding_classes" in switches)
+    assert DEFECTS_OF_A_COMMENT not in BOTH
+    assert all(DEFECTS_OF_A_COMMENT not in sentences for sentences in REPLACED.values())
 
 
 def test_records_decide_alone_defines_the_terms_it_uses() -> None:

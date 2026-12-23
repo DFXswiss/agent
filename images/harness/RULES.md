@@ -1049,8 +1049,8 @@ Every finding of a review has exactly one class.
 - Where these rules name a defect of a review, they mean a merge blocker: a merge blocker is fixed in the pull request
   itself, a to-do in a later pull request of the same task.
 - Review 1 runs until it finds no merge blocker; the limit of five complete passes stays.
-- In a review comment `defects` counts the merge blockers only, and a Review 2 block names that count as
-  `merge_blockers` in place of `blocks_merge`.
+- Where a review is still a comment, `defects` of that comment counts the merge blockers only, and a Review 2 block
+  names that count as `merge_blockers` in place of `blocks_merge`.
 <!-- switch end -->
 <!-- switch: task_todos -->
 
