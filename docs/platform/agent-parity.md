@@ -52,8 +52,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 The rows deploy-targets-list, deploy-target-add, deploy-target-ask and deploy-target-retire describe the deploy targets of its section 4, which the web client and the tool both offer.
 Registering an approval passkey (release-keys-add) and giving an approval (release-approve) stay `n/a` for the tool: each is the person's gesture with their own authenticator (ADR-849 section 5, ADR-1528 section 3).
 The device's routes `POST /v1/deploy-targets/{id}/proposals` and `PUT /v1/deploy-targets/{id}/status` are the device's alone and no row names them; `GET /v1/deploy-targets/{id}/entries` is read by the device and by a member (release-request-show).
-The approval page of a deploy request, `deploy pending`, `deploy sign` and the notification `deploy.attention` (ADR-849 steps 6 to 8) are not built yet, so no row names them.
+The approval page of a deploy request, `deploy pending` and `deploy sign` (ADR-849 steps 6 and 7) are not built yet, so no row names them.
 The change that builds each adds its rows, its route mappings and its guide example, in the web client and in the tool together.
+The records of open deploy requests and their notification `deploy.attention` (ADR-849 step 8) are the row deploy-pending with its route `GET /v1/orgs/{org}/deploy-attention`, `n/a` for the tool until step 7 brings `deploy pending`.
 
 ## Actions
 

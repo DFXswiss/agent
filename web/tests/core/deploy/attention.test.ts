@@ -2,7 +2,7 @@
 // `deploy.attention`: the hub's rows are read as they come (a row of another form is left out), the pages follow
 // `next_before`, and the notification names its sentence and opens the approval page.
 import { describe, expect, it } from 'vitest';
-import { approvalPath, deployApproval, loadDeployApprovals } from '../../../src/core/deploy/attention';
+import { approvalPath, DEPLOY_PAGES, deployApproval, loadDeployApprovals } from '../../../src/core/deploy/attention';
 import { DEPLOY_ATTENTION_KIND, notificationMessage, notificationTarget } from '../../../src/core/notifications/text';
 import { isNotificationRow, NOTIFICATION_KINDS } from '../../../src/core/store/slices/notifications';
 import type { RequestsContext } from '../../../src/core/requests/client';
@@ -80,6 +80,17 @@ describe('the records of open deploy requests', () => {
       `/v1/orgs/${ORG}/deploy-attention?limit=50`,
       `/v1/orgs/${ORG}/deploy-attention?limit=50&before=cursor1`,
     ]);
+  });
+
+  it('stops after DEPLOY_PAGES pages even while the hub names a next page', async () => {
+    const pages = Array.from({ length: DEPLOY_PAGES + 1 }, (_, index) => ({
+      items: [item(T1, R1)],
+      next_before: `cursor${index + 1}`,
+    }));
+    const { context: ctx, paths } = context(pages);
+    const found = await loadDeployApprovals(ctx, ORG);
+    expect(paths).toHaveLength(DEPLOY_PAGES);
+    expect(found).toHaveLength(DEPLOY_PAGES);
   });
 
   it('fails the read on an answer of another form, never answering an empty or partial list', async () => {

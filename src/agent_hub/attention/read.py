@@ -245,7 +245,7 @@ record whose request expired before the job `deploy.attention` ended it is left 
 def deploy_approvals(connection: Connection, org: UUID, user: UUID, wgs: list[UUID], now: datetime) -> int:
     """How many records of open deploy requests wait for the caller in the org (module docstring)."""
     found = connection.execute(f"SELECT count(*) FROM ({DEPLOY_MINE}) mine", (user, org, wgs, now)).fetchone()
-    return 0 if found is None else int(found[0])
+    return int(cast(tuple[int], found)[0])
 
 
 COUNTERS = ("needs_decision", "needs_decision_mine", "blocked", "working", "done_since", "closed_since")

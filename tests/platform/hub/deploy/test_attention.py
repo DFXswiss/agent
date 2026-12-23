@@ -333,6 +333,19 @@ def test_the_mailbox_order_decides_not_the_receive_time(bench: Bench) -> None:
     assert _records(bench, target) == []
 
 
+def test_an_unknown_target_derives_nothing(bench: Bench) -> None:
+    """`refresh` of a target the hub does not know writes no record and no notification."""
+    count = "SELECT count(*) FROM hub.deploy_attention"
+    with bench.hub.pool.connection() as connection:
+        records = connection.execute(count).fetchone()
+    told = _told(bench)
+    with bench.hub.pool.connection() as connection, connection.transaction():
+        assert attention.refresh(connection, UUID(uuid7()), bench.hub.clock()) == []
+    with bench.hub.pool.connection() as connection:
+        assert connection.execute(count).fetchone() == records
+    assert _told(bench) == told
+
+
 def test_the_job_derives_a_lost_record(bench: Bench) -> None:
     scene = bench.desk.scene
     target, device = bench.created()
