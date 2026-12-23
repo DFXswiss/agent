@@ -395,6 +395,8 @@ The evidence run of task #2609 on DFXswiss/agent#2149 (2026-12-22) showed four g
 - **The first `review_1` job of a head named no light checks** (22:41Z, head `123f23a`).
   The hub named them only while its last build of the pull request's facts said "no fork", and auto-merge had built none yet: its rows `pr.auto_merge` of the task read `not_read_yet` until 22:43Z.
   The job of a head that names them is its first (`State.lit`), so the head never got them; every later head had a build.
+  The same happened on DFXswiss/agent#2159: its job `review_1` of 23:56Z at `9cc571a` named no light checks, and auto-merge read that link `not_read_yet` until its first build at 00:14Z.
+  The job for DFXswiss/agent#2144 at `cfea41f` named them, because auto-merge had built the facts of an earlier head of that pull request already (a build of any head counts).
   Now `store.light_of` names them unless a build says the head is a fork's ([ADR-1478](1478-coordinator-light-checks-on-push.md), amendment of 2026-12-23).
   Check H4c of the hub still admits a light dispatch only for the head branch of the task's own pull request in the repository itself, so a fork's branch is refused there.
 - **A light dispatch was refused although GitHub ran it** (22:57Z, head `fb2bbb7`, `platform-pr-check.yml`; run 51192021828 succeeded).
