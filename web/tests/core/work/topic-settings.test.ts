@@ -14,6 +14,7 @@ import {
   checkedPrefix,
   defaultEntries,
   nextKeyBody,
+  offersLikeNoList,
   parseTopicTypes,
   parseTopicWork,
   parseWorkflowFacts,
@@ -331,9 +332,32 @@ describe('the list of types of a topic', () => {
 
   it('hides and offers an entry, never the last offered one', () => {
     const list = [entry('task'), entry('custom', A)];
-    expect(withHidden(list, entry('task'), true)).toEqual([entry('task', null, true), entry('custom', A)]);
-    expect(withHidden([entry('task', null, true), entry('custom', A)], entry('custom', A), true)).toBeNull();
-    expect(withHidden([entry('task', null, true)], entry('task', null, true), false)).toEqual([entry('task')]);
+    expect(withHidden(list, entry('task'), true, owns)).toEqual([entry('task', null, true), entry('custom', A)]);
+    expect(withHidden([entry('task', null, true), entry('custom', A)], entry('custom', A), true, owns)).toBeNull();
+    expect(withHidden([entry('task', null, true)], entry('task', null, true), false, owns)).toEqual([entry('task')]);
+  });
+
+  it('counts only an offered entry that is built-in or a live own type, as the hub does', () => {
+    // B is archived: a list that offers only it offers like no list - every type (`store.offered`)
+    const list = [entry('task'), entry('custom', B), entry('bug', null, true)];
+    expect(withHidden(list, entry('task'), true, owns)).toBeNull();
+    expect(withHidden([...list, entry('custom', A)], entry('task'), true, owns)).toEqual([
+      entry('task', null, true),
+      entry('custom', B),
+      entry('bug', null, true),
+      entry('custom', A),
+    ]);
+    // an own type the organization's list does not name is no live one either
+    expect(withHidden([entry('task'), entry('custom', 'gone')], entry('task'), true, owns)).toBeNull();
+    // offering is never refused
+    expect(withHidden([entry('task', null, true), entry('custom', B)], entry('task', null, true), false, owns)).toEqual(
+      [entry('task'), entry('custom', B)],
+    );
+    expect(offersLikeNoList({ listed: true, entries: [entry('task', null, true), entry('custom', B)] }, owns)).toBe(
+      true,
+    );
+    expect(offersLikeNoList({ listed: true, entries: [entry('task'), entry('custom', B)] }, owns)).toBe(false);
+    expect(offersLikeNoList({ listed: false, entries: [] }, owns)).toBe(false);
   });
 
   it('moves an entry one step, never out of the list', () => {

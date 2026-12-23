@@ -353,7 +353,7 @@ describe('the settings of a topic', () => {
     mount(t, settings(t));
     await read();
     await choose(screen.getAllByTestId('topicconfig.types.list.item')[0]!, 'topicconfig.type.hide');
-    expect(await screen.findByTestId('topicconfig.notice')).toHaveTextContent('At least one type stays offered.');
+    expect(await screen.findByTestId('topicconfig.notice')).toHaveTextContent('At least one type that is not archived stays offered.');
     expect(t.client.of(`PUT /v1/orgs/${t.org}/topics/${TOPIC}/types`)).toHaveLength(0);
     // the hub refuses the list; the re-read is held, so no action is offered meanwhile
     let release = () => {};
@@ -389,6 +389,43 @@ describe('the settings of a topic', () => {
     await act(async () => release());
     await read();
     expect(screen.getByTestId('topicconfig.types.add')).toBeEnabled();
+  });
+
+  it('keeps an offered type that is not archived, and says a list that offers only archived ones as the hub takes it', async () => {
+    const t = await world();
+    hub(t, {
+      listed: true,
+      items: [
+        { issue_type: 'task', type_id: null, hidden: false },
+        { issue_type: 'custom', type_id: id(1), hidden: false },
+        { issue_type: 'bug', type_id: null, hidden: true },
+      ],
+      types: [ownType(id(1), { archived_at: AT })],
+    });
+    name(t, TYPE_KIND, [[id(1), { name: 'Legacy' }]]);
+    mount(t, settings(t));
+    await read();
+    // the archived own type does not keep the topic's list offering: hiding Task would offer every type
+    await choose(screen.getAllByTestId('topicconfig.types.list.item')[0]!, 'topicconfig.type.hide');
+    expect(await screen.findByTestId('topicconfig.notice')).toHaveTextContent(
+      'At least one type that is not archived stays offered.',
+    );
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/topics/${TOPIC}/types`)).toHaveLength(0);
+    cleanup();
+    const u = await world();
+    hub(u, {
+      listed: true,
+      items: [
+        { issue_type: 'task', type_id: null, hidden: true },
+        { issue_type: 'custom', type_id: id(1), hidden: false },
+      ],
+      types: [ownType(id(1), { archived_at: AT })],
+    });
+    mount(u, settings(u));
+    await read();
+    expect(screen.getByTestId('topicconfig.types.intro')).toHaveTextContent(
+      'offers only own types that are archived, so it offers the five built-in types and every live own type',
+    );
   });
 
   it('starts its own list from the default one with the first change', async () => {
