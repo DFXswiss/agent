@@ -803,7 +803,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
   There is no comparison with `hub.core_check`, none of the rollup with the anchor's query, and none of the merge facts' check lists with `filter=latest` and `filter=all`.
   There is no comparison of a status's sender with its creator.
   There are no differences per day by cause, no clean days of comparison (ADR section 3.7) and no answers to V1, V4 and V5 of [webhook-facts.md](github-request-inventory/webhook-facts.md).
-  In their place `head_checks` answers `unknown` while the data is missing or not current (E-93).
+  What gates the use of S4's answers in place of the comparison of ADR section 3.7 is not decided here; it is left to the plan's amendment (#2596) or to the owner.
 - Amended on 2026-12-23 (#2318): `head_checks` reads the projector's position before and after a commit's rows and answers `unknown` with the reason `moved` when a step of the projector lies between them, so its rows always come from one state.
   This holds before any reader uses `head_checks` and before the switch `github_mirror_checks_model` goes on in stg or prd.
 

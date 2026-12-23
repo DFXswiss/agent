@@ -93,9 +93,11 @@ rebuild requested, clearing or replaying, or, when it ended meanwhile, as one mo
 counted by `rebuild.START`): the answer is then `unknown` with the reason `rebuilding`.
 A projector step that committed between the reads moved the position (`seq`): the answer is then `unknown` with the
 reason `moved`.
-Only the projector's steps write the mirror's rows, each in the transaction that moves `seq`, and only a rebuild moves
-`seq` back (counted by `checks_rebuilds`), so the same `seq` and rebuild count before and after mean that every read
-saw the rows of one state.
+Every step of the projector outside a rebuild moves `seq` in the transaction that writes its rows. A rebuild's start
+and its clearing batches write without moving `seq`, but they run only after `rebuild.START`, which sets the rebuild
+state and raises `checks_rebuilds` in its own transaction, so `POSITION` or `AGAIN` always shows them as `rebuilding`;
+only `rebuild.CLEARED` moves `seq` back, within the rebuild. So the same `seq`, no rebuild and the same rebuild count
+before and after mean that every read saw the rows of one state.
 This is exact without a transaction of its own: `head_checks` reads on the caller's connection, in whatever
 transaction the caller holds, as the hub's other readers read with READ COMMITTED, and a REPEATABLE READ snapshot could
 only be opened by a caller whose connection holds no transaction yet."""
