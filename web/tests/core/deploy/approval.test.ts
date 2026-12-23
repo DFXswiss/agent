@@ -460,12 +460,21 @@ describe('the address and the reader', () => {
       store: { getState: () => ({ me: { userId: ME, profile: { orgs } }, orgs: { byId: {}, platform: null } }) },
     }) as unknown as TasksContext;
 
-  it("passes the hub's forbidden on for a person who does not read the target's workgroup", async () => {
+  it("is forbidden for a person who does not read the target's workgroup, whom the hub answers not_found", async () => {
+    // the hub's answer to such a person on the target and on its mailbox (tests/platform/hub/deploy/test_targets.py)
     const client = new FakeClient();
     client.on(`GET /v1/deploy-targets/${TARGET}`, () => {
-      throw new HubError('forbidden', 403);
+      throw new HubError('not_found', 404);
+    });
+    client.on(`GET /v1/deploy-targets/${TARGET}/entries`, () => {
+      throw new HubError('not_found', 404);
     });
     expect(await failure(() => loadApproval(contextOf(client), TARGET, 'a'.repeat(64), ORIGIN))).toBe('forbidden');
+    // another failure keeps its own code
+    client.on(`GET /v1/deploy-targets/${TARGET}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    expect(await failure(() => loadApproval(contextOf(client), TARGET, 'a'.repeat(64), ORIGIN))).toBe('unavailable');
   });
 
   it('is forbidden when no verified log of the person holds the workgroup', async () => {

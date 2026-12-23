@@ -310,6 +310,13 @@ async function placeOf(context: TasksContext, wg: string): Promise<Place> {
   return refused('forbidden');
 }
 
+/** The hub answers a person who does not read the target's workgroup `not_found` on the target and its mailbox, so that
+ *  a stranger learns nothing of it; on this page that person gets `forbidden` (ADR-849 section 7). */
+const hidden = (caught: unknown): never => {
+  if (caught instanceof HubError && caught.code === 'not_found') return refused('forbidden');
+  throw caught;
+};
+
 /** Whether a route's parameters name a target and a request (a UUIDv7 and 64 lower-case hex characters). */
 export const validAddress = (target: unknown, request: unknown): boolean =>
   typeof target === 'string' && UUID7.test(target) && typeof request === 'string' && REQUEST_ID.test(request);
@@ -324,9 +331,11 @@ export async function loadApproval(
   if (!validAddress(targetId, requestId)) return refused('not_found', 404);
   // the mailbox read needs only the target ID: it runs side by side with the target read (06-web.md section 12.2a);
   // a target that does not open refuses with its own code and drops the entries unread
-  const mailbox = readEntries(context, targetId);
+  const mailbox = readEntries(context, targetId).catch(hidden);
   mailbox.catch(() => undefined);
-  const answer = await context.client.request('GET', `/v1/deploy-targets/${encodeURIComponent(targetId)}`);
+  const answer = await context.client
+    .request('GET', `/v1/deploy-targets/${encodeURIComponent(targetId)}`)
+    .catch(hidden);
   const row = isPlainObject(answer) ? answer.target : undefined;
   const wg = isPlainObject(row) && typeof row.wg === 'string' ? row.wg : refused('unavailable', 200);
   const place = await placeOf(context, wg);
