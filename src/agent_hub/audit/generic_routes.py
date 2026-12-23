@@ -44,6 +44,10 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   (`POST /v1/device/central-checks/route`, `POST /v1/device/central-checks`, `POST /v1/device/central-transfers/answer`,
   `/peek`, `/take`, `/redeliver`) are recorded as metadata in `hub.central_route` and `hub.central_transfer` (their own
   record, append-only), several per operation, and the operation itself is audited by its registration and steps;
+* it is a step of a placed run (rule E-92, ADR-1776): a target's report of an attempt and a source's cancel of it
+  (`POST /v1/device/run-placements/report`, `/cancel`) are recorded in `hub.run_placement` (its own record, never
+  deleted) with every change of state kept in `hub.row_history`, and a target renews its attempt's lease every thirty
+  seconds, so an audit row each would only repeat that table; the `test.run` itself is audited by its registration;
 * it is a step of a CI check the hub placed on another device (ML-20, `agent_hub.ciplace`): the question for room, the
   placement, the controller's poll and cancel and the target's report (`POST /v1/device/ci-placements`, `/room`,
   `/poll`, `/cancel`, `/report`) are kept in `hub.ci_placement` (its own record, never deleted, every change of its
@@ -84,6 +88,8 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/central-transfers/peek"),
         ("POST", "/v1/device/central-transfers/take"),
         ("POST", "/v1/device/central-transfers/redeliver"),
+        ("POST", "/v1/device/run-placements/report"),
+        ("POST", "/v1/device/run-placements/cancel"),
         ("POST", "/v1/device/ci-placements"),
         ("POST", "/v1/device/ci-placements/room"),
         ("POST", "/v1/device/ci-placements/poll"),

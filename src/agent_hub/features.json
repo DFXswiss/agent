@@ -385,6 +385,14 @@
         "local": true
       }
     },
+    "placed_test_runs": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "ci_check_anywhere": {
       "environments": {
         "dev": true,

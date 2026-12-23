@@ -404,6 +404,9 @@ RULES: tuple[TableRule, ...] = (
     # the work VM starts of the org's sessions, waiting, granted and closed (WORK-START, migration
     # 20261217193407_work_start_queue): their own record, never deleted; after session and device (foreign keys)
     TableRule("work_start", SESSION_ROWS),
+    # the attempts of the org's placed test runs (ADR-1776, migration 20261219103000_run_placement): metadata only (IDs,
+    # devices, size, states, times), never deleted; after work_start, session, task and device (foreign keys)
+    TableRule("run_placement", SESSION_ROWS),
     # the CI checks of the org's sessions the hub placed on a device with room (ML-20, migration
     # 20261222190103_ci_placement): kept after they ended (KONZEPT E-66); after session and device (foreign keys)
     TableRule("ci_placement", SESSION_ROWS),

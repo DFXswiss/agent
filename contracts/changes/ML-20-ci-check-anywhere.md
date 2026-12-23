@@ -42,7 +42,8 @@ in the audit chain while another transaction holds it (`agent_hub.audit.readwait
 
 - The runner announces `ci.placed_check` with a CI area (`agent_runner.sync.ws.PLACED_CHECK`); the hub places a check
   only on such a device.
-  The hub keeps up to 56 announced tokens (`agent_hub.device.features.MAX_FEATURES`, before 48;
+  The hub keeps up to 56 announced tokens (`agent_hub.device.features.MAX_FEATURES`, 52 since ADR-1776's `run.placed`;
+  with both the largest valid announcement is 49 tokens;
   `api/me-devices.response.json` `devices[].features` up to 56).
 - One raise file of the runner version, `PR-2098.json` in `src/agent_hub/runner_raises/` and `src/agent_runner/runner_raises/` (kind `rule`): the minimum does not rise.
 

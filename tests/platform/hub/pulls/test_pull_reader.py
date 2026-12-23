@@ -484,6 +484,23 @@ def test_githubs_unknown_merge_state_is_read_again_until_answered(scene: Scene) 
     assert scene.operations()[count:] == ["reconcile", "reconcile", "pull"]
 
 
+def test_a_count_of_changed_files_is_kept_only_once_github_computed_the_new_head(scene: Scene) -> None:
+    """ADR-1417 addendum of 2026-12-22 (Review 1 of #2149 on 0122094): GitHub answers a new head's `changedFiles` as 0
+    while its merge state is `UNKNOWN`. A read then keeps the row's earlier count and head, so the coordinator reads
+    the new head as not counted yet; the read after GitHub's answer writes the real count of that head."""
+    scene.run()
+    pull = scene.github.repos[NAME].pulls[11]
+    first = pull.head_sha
+    assert scene.pull(11, "changed_files, changed_files_head") == (1, first)
+    new = "e" * 40
+    pull.head_sha, pull.mergeable, pull.changed_files, pull.updated = new, "UNKNOWN", 3, "2026-11-21T12:01:00Z"
+    scene.run(60)
+    assert scene.pull(11, "head_sha, changed_files, changed_files_head") == (new, 1, first)  # the stale 0 is not kept
+    pull.mergeable = "MERGEABLE"
+    scene.run(60)
+    assert scene.pull(11, "head_sha, changed_files, changed_files_head") == (new, 3, new)
+
+
 def test_an_unknown_merge_state_keeps_the_last_answer_for_its_head(scene: Scene) -> None:
     scene.run()
     pull = scene.github.repos[NAME].pulls[11]
