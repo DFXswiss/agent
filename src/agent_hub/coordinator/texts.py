@@ -554,8 +554,9 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
             )
     # ADR-1882: the model of Review 2 only where the central policy governs Review 2 of the base. The profile `review`
     # and the session's posting for Review 1 (amendment of 2026-12-23) and for such a Review 2; a Review 2 outside the
-    # policy keeps the job before it
-    model = review2_model(repo, order.base) if run == 2 else None
+    # policy keeps the job before it; the base's model where the pull request's task cannot start the preferred one
+    # (`Order.review2`, ADR-1882 second amendment of 2026-12-23)
+    model = (order.review2 or review2_model(repo, order.base)) if run == 2 else None
     if model is not None:
         chosen = f'the model_id "{model}" (the Review 2 model of the base now), the profile "{REVIEW2_PROFILE}"'
     elif run == 1:
