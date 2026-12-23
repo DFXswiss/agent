@@ -4378,6 +4378,34 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ändert [ADR-1836](adr/1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md) und [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md); hält [E-89](#e-89) (die Mindestversion der Runner steigt dafür nicht).
 - **Umsetzung:** gebaut – [ADR-2054](adr/2054-every-work-vm-has-one-core-test-run-included.md), Pull Request #2054: das fehlende Angebot ohne Schalter, die Ablehnung zur Laufzeit beim Hub und für die Deklaration eines `test.run` hinter dem Schalter `work_vm_one_core_all` (`src/agent_hub/features.json`).
 
+<a id="regel-pull-request-records"></a>
+
+### Alles zu einem Pull Request liegt in der Agent-Datenbank, und ein Review trennt Merge-Blocker von To-dos des Tasks
+
+- **Entschieden am:** 2026-12-23
+- **Regel:** Alles, was die Plattform zu einem Pull Request weiss, seine Reviews eingeschlossen, liegt nur in der Agent-Datenbank und wird nur auf der Seite des Pull Requests gezeigt; nichts davon wird mehr auf GitHub geschrieben.
+  Der Text eines Pull Requests trägt als erste Zeile die Adresse seiner Seite.
+  Ob es Review 1 am neusten Commit gibt, beantwortet die Datenbank.
+  Jeder Task hat eine Liste von To-dos; ein Review liest sie und ergänzt sie.
+  Ein Review trennt, was den Pull Request selbst zu einem Rückschritt für das Repository macht (Merge-Blocker), von dem, was nur heisst, dass der Task noch nicht fertig ist (To-do des Tasks).
+  Nur ein Merge-Blocker hält den Merge auf; ein To-do bleibt im Task offen, und der Pull Request wird gemergt.
+  Ein fehlender Test ist ein To-do.
+  Der Hub schreibt keinen Status auf GitHub: Schreibrecht auf die Repositories haben nur Admins, alle Mitarbeiter arbeiten und mergen über die Plattform.
+  Offene To-dos halten keinen Release auf: Ein Release ist der Entscheid eines Admins in eigener Verantwortung, und die Regeln der Plattform binden ihn dabei nicht.
+  Die Einträge zu einem Pull Request sehen nur Mitglieder, auch bei öffentlichen Repositories.
+  Jeder Aufruf der Agent-API bleibt dabei innerhalb von 100 ms.
+- **Wortlaut:** „neu sollen alle informationen zu diesem pr und seinen reviews und co nur noch auf agent in der zentralen datenbank liegen […], nicht mehr in das github gepusht werden.
+  es genügt wenn wir diese informationen für uns haben […]“.
+  „ein veröffentlichter pr soll im pr beschrieb immer einen Link zu seinem agent Page haben.
+  direkt ganz oben“.
+  „ist dieser gefundene mangel ein echter blocker um diesen pr zu blockieren oder ist es nur ein blocker um den task noch nicht als erledigt zu betrachten? […] dann ist es besser den pr schon einmal zu mergen und die offenen punkte als Mangel bzw als offenes To-Do im entsprechenden Task zu erfassen“.
+  Am selben Tag entschieden, in seinen Worten: „neu geben wir nur noch admins schreibrechte, alle mitarbeiter können neu nur noch via agent arbeiten, und mergen“; „ja, fehlender test ist nur ein to-do“; „nein, offene to-dos halten den release nicht auf, releases sind admin entscheidungen und admins sind nicht gebunden an die agent regeln“; „ja, reviews sind nur noch für mitglieder sichtbar“.
+- **Bezug:** Führt [E-93](#e-93) weiter: Auch die Einträge der Reviews entstehen in der Agent-Datenbank, statt aus Kommentaren gelesen zu werden.
+  Ändert die Merge-Bedingung von [ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) und die Qualitätsregeln für Pull Requests in `docs/a38.md` (vollständige Tests, in sich geschlossener Pull Request).
+  Hält [E-66](#e-66) und [E-67](#e-67).
+- **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
+  Dieser Eintrag trägt keine Kennung `E-NN` (Entscheid des Auftraggebers vom 2026-12-23, [Teil D](#teil-d--pflege) Punkt 1).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**
@@ -4573,11 +4601,13 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 ## Teil D – Pflege
 
 1. **Zuerst hier.**
-   Jede neue Vorgabe des Auftraggebers kommt am selben Tag zuerst in diese Datei: neue Kennung
-   (nächste freie Nummer `E-NN`, nie wiederverwendet), Datum (und Uhrzeit, wenn bekannt), die Regel in einem klaren
+   Jede neue Vorgabe des Auftraggebers kommt am selben Tag zuerst in diese Datei: ein Anker mit sprechendem Namen
+   (`regel-<thema>`) statt einer Nummer, Datum (und Uhrzeit, wenn bekannt), die Regel in einem klaren
    Satz, der Wortlaut (gekürzt nur um interne Namen, Adressen, Konten oder Personen; jede Kürzung als „[…]“
    kenntlich), Bezug (welche Idee oder welchen Absatz sie ersetzt oder ergänzt, mit Anker) und Umsetzung (Paket, ADR;
    „offen“, solange nicht gebaut).
+   Neue Regeln tragen keine Nummer mehr (Entscheid des Auftraggebers vom 2026-12-23: „ich will keine nummern, die produzieren nur merge-conflicts und sind zu nichts nütze“); die vergebenen Kennungen `E-01` bis `E-97` bleiben, bis sie entfernt sind.
+   Eine Regel ohne Nummer nennt ihr Datum als „Entschieden am“ und hat keine Zeile im Block R-E.
 2. **Dann Spezifikation und Code.** [spec/01-requirements.md](spec/01-requirements.md) bekommt eine Zeile im Block
    R-E; neue ADRs und Entscheidungsnotizen verweisen mit einem Link auf den Anker (`KONZEPT.md#e-NN`), nicht mit
    einer bloßen Abschnittsnummer.
