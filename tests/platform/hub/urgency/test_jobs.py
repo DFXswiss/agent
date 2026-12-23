@@ -89,7 +89,10 @@ def test_a_pass_computes_first_and_holds_no_lock_while_it_computes(keys: Keys, m
         " WHERE c.relname = 'urgency_figure' AND l.mode = 'RowExclusiveLock'"
     )
 
-    def org_figures(_connection: object, org: UUID, now: datetime, _platform: object) -> tuple[OrgFigure, None]:
+    def org_figures(
+        _connection: object, org: UUID, now: datetime, _platform: object, *, admin: bool = False
+    ) -> tuple[OrgFigure, None]:
+        del admin  # ADR-1907: the switch of an admin's private organization plays no part in this pass
         if org == last:
             # the pass computed the first organization already: nothing of it is written yet
             [(count,)] = keys.rows(held)

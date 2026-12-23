@@ -559,11 +559,7 @@ def message(facts: object, repo: object, number: object, *, models: bool = False
         and (
             item.get("defects") is None
             or (second and _unread_count(item))
-            or (
-                item.get("defects") == defects
-                and (not second or _blocks(item) == blocks)
-                and not other(item)
-            )
+            or (item.get("defects") == defects and (not second or _blocks(item) == blocks) and not other(item))
         )
     ]
     shown = f", merge_blockers {json.dumps(known.get(BLOCKERS))}" if classes else f", blocks_merge {json.dumps(blocks)}"
