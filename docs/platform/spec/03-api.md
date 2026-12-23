@@ -1121,6 +1121,10 @@ kinds (`kind_not_allowed`).
 by_urgency:{low,normal,high,urgent},total}` over the tasks of the workgroups of the organization the user can read
 (`wg`: one of them; an unreadable one `404`), with the filters of `GET /v1/workgroups/{wg}/tasks`; the counters per
 status ignore `status` and those per urgency ignore `urgency` (facets), `total` applies both.
+Since #2196 (ADR-108 section 1b, inventory V67) a counter request without `assignee`, `topic`, `mine`, `query` and `group` reads the counts the hub keeps as tasks change (`agent_hub.tasks.kept`), with the same answer; for a workgroup whose counts are still being built, and for those filters, the hub reads every task as before.
+`GET /v1/orgs/{org}/tasks/counts/status` (org:member, audit read `read.org.tasks.counts.status`; contracts/changes/KEPT-COUNTS.md) → `{job: {attempts, failed_at, error, marked}, workgroups: [{wg_id, state, generation, built, started_at, ready_at, checked_at, drifts, drift_at}]}`.
+It is the state of the job `tasks.counts` and of the kept counts of each workgroup of the organization the caller reads (at most 1,000, in the order of their IDs), `building` or `ready`; `marked` counts the tasks of those workgroups written since the job's last round, up to 1,001.
+The job's part names only its health (its failed steps in a row, the time and the class of the last failure), never a figure other tenants' writes move.
 `GET /v1/me/tasks/counts` (user, audit read `read.me.tasks.counts`; HOME-TOTALS, rule E-58) takes the same filters
 and gives the same answer over the readable workgroups of every organization the caller is an active member of except
 the ones `exclude_org` names (repeated, 1-100 IDs, `400 request_invalid` `/exclude_org` otherwise; the organizations
@@ -4688,7 +4692,17 @@ Rate limits per target, counted only after the authentication: entry reads 60 pe
 
 Audit (ADR-849 section 8): `deploy.target {target, wg, action: created|people_changed|retired, by}`, `deploy.entry {target, seq, kind, request, fingerprint?, by}`, `deploy.auth_refused {target, reason}` and the three reads.
 In `deploy.entry`, `by` is the person of a signature or `device`, and `request` of a status is its `meta.deployed`; `deploy.auth_refused` is written at most once per target and minute.
-No audit row holds a text, a signature, a label or a repository.
+In `deploy.target`, `by` is the person also when the person's own-identity agent wrote, whose ID is the row's `agent_id`.
+A `deploy.entry` row of the device has the actor kind `anonymous`, a signature's row the actor kind `user`; an idempotent repeat of an entry writes no `deploy.entry` row, and the write log's `request.write` (`agent_hub.http.writelog`, ADR-063) is its audit.
+`deploy.auth_refused` names only the refusals after the target is known and active: `time_skew`, `signature_invalid` and `nonce_replayed`.
+A device request without its headers, with a malformed header or request line, or for an unknown or retired target writes no `deploy.auth_refused` row, nor does a refusal within the minute after one.
+Besides these rows the routes are audited like every route: a write by the write log of ADR-063 §1 (`request.write`, `request.refused` when the route committed no row of the outcome; refusals before a principal is known and the source's `429` not), and a member's read that reached the route by its read row.
+The read rows are `read.workgroup.deploy_targets`, `read.deploy_target` and `read.deploy_target.entries`, each with the result of the answer.
+The device's requests are anonymous, so its reads leave no read row.
+No `deploy.*` audit row holds a text, a signature, a label or a repository.
+
+Not built yet (ADR-849 steps 6 to 8): the approval page `/deploy/<target>/<request ID>`, the agent tool's `deploy pending` and `deploy sign`, and the attention record of an open request with its notification `deploy.attention`.
+Until they are, the hub keeps no attention record for a deploy request and sends no notification of one; a signature reaches the mailbox through `POST /v1/deploy-targets/{id}/signatures` from the web client's release approval of ADR-1821.
 
 ## 5. Browser live channel
 
@@ -4856,6 +4870,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     each while the parent's device has not completed the operation, and for a child that failed at its start because no model access serves the model it took from its owner's setting for subagents `setting_failure:{model_id,reason}` (ADR-1032 §3: the device fails the `subagent.request` with the sentence that names the setting, §8.3);
     `failovers[].cut:true` – the session repeats a turn the device of `from_session` cut for a move: the accepted row of the cut prompt is reopened (also on the same device) and the restore waits for the final checkpoint of `from_session`.
     `review2_models:{<base>:<model>}` (ADR-1882) – the hub's decision of the Review 2 model of each base of the approval policy that names a preferred one; the device's gates take it, and without it for such a base they refuse with `decision_missing review2_models`.
+    `review2_fallbacks:{<task_id>:{reason,model,preferred,at}}` (ADR-1882 amendment of 2026-12-23) – per task of the device's sessions whose Review 2 fell back to the base's `review2_model`, the newest reason (`logs_read`, `credential`, `quota`, `start_failed`, `no_device`), the model the reviewer ran on, the preferred model and the time; visible only, no gate of the device reads it.
     `mac_bookings:[{booking_id,wg_id,minimum_hours,minimum_until,ends_at,holder_session_id,holder_seq}]` – only while the switch `mac_booking` is on (ADR-1106): the live bookings of a dedicated Mac whose box is in this device's stock.
     The runner books a box for a member's booking that has none, gives the Mac to the holder whose `holder_seq` is above the one it carried out, ends a booked Mac at `ends_at`, never before `minimum_until`, and one the list no longer names once its minimum period passed.
     `central:{api:3,functions,executor,certificates,operations,routed,renewals,platform_head?}` (rule E-62, ADR-538 steps P1, P2 and P4, §4.16a; `agent_hub.central.device_state`;
@@ -5220,6 +5235,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     An item whose session is unknown, did not run on the device or lies outside its workgroups, or whose link is unknown, a person's or another session's, is `found:false` and changes nothing; a changed outcome is stored with the link and audited `pr.outcome {epoch, outcome}`.
     A merge never waives Review 2 or its fixes ([ADR-1153](../adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), `agent_hub.tasks.obligations`): a runner of that change sends every merged item with `reviews {review1, review2}`, the A38 review facts at the merged head, two words, never a comment.
     They are `unread` until the device read them on the hub's order (`read_reviews`: while none were read for the link, and while its obligation waits for its reviews or its instruction, at most 10 links per answer), and both `none` for a base whose rule asks no A38 reviews.
+    With `read_reviews`, an item whose task fell back to the base's Review 2 model also carries `review2_fallback` (ADR-1882 amendment of 2026-12-23): that model, which a Review 2 of the merged head may name beside the decided one; an older runner reads past it.
     Read facts that are not complete and clean open an obligation of the link (`hub.merge_obligation`); `unread`, `none` and an item without `reviews` (an older runner) open none.
     A run the hub carried over to the merged head of a named core pull request in the working mode `coordinator` ([ADR-1468](../adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md)) counts first: its `missing` or `stale` is `ok` (Review 1) or `clean` (Review 2) before an obligation opens, and the words are kept as read.
     `obligation` = `{id, state, instruct, session_id?}` for a link that has one: `state` `review`, `fix` or `met`; `instruct` while no `instructed` was reported for it, with `session_id` the session the device hands the instruction to (the task's newest main session on the reporting device); the device then names it in `instructed`.

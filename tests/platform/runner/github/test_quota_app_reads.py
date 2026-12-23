@@ -203,7 +203,7 @@ def test_a_refused_token_without_a_read_token_drops_its_own(start_github: Any, m
 
 
 def test_the_repository_answer_of_an_app_is_fresh_whatever_its_push_says() -> None:
-    raw = b'{"permissions": {"push": false}}'
+    raw = b'{"size": 1, "permissions": {"push": false}}'
     assert not quota.keeps(f"/repos/{REPO}", raw)
     assert quota.keeps(f"/repos/{REPO}", raw, app=True)
     assert quota.keeps(f"/repos/{REPO}/pulls/1", b"")
