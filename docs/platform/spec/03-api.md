@@ -4620,9 +4620,14 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     review record of each run and the newest record of every other kind at the head (`pull_record`,
     `contracts/api/objects.json`); three rows by key and one statement of at most seven rows; `open_blockers` counts
     the merge blockers of those review records.
+    The records are those of the `head_sha` of the same answer, the head the route's own read returned: a push that
+    moves the head between the two reads never mixes the records of the new head into the answer of the old one.
 - Method and path: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records?before` **(pull request records, switch `pull_records`)**
   - Auth, right: browser, `org:member`, members only also for a public repository (read resource `org.pull_records`; histogram label `records`)
-  - Answer: `{records:[pull_record], next}` the records of the pull request, newest first, 50 a page; `before` is the `next` of the page before (`<time>,<id>` of its last record), any other form `400 request_invalid` at `/before`; an unknown pull request, or one of another organization, `404 not_found`; three rows by key and one range of `pull_record_by_pull`
+  - Answer: `{records:[pull_record], next}` the records of the pull request, newest first, 50 a page; three rows by key and one range of `pull_record_by_pull`.
+  - `before` is the `next` of the page before: `<time>,<id>` of its last record, any other form `400 request_invalid` at `/before`.
+    The time has microseconds (`YYYY-MM-DDTHH:MM:SS.ffffffZ`), the exact stored time the range compares, so a record of the same millisecond is never skipped.
+  - An unknown pull request, or one of another organization, is `404 not_found`.
   - With the switch off it answers as an unknown route.
 - Method and path: `GET /v1/orgs/{org}/records/{record}/findings` **(pull request records, switch `pull_records`)**
   - Auth, right: browser, `org:member`, members only also for a public repository (read resource `org.pull_record_findings`; histogram label `findings`)
@@ -6297,9 +6302,10 @@ H3f refuses after the dedupe slot (H5/H6): the same verdict repeated under a new
 repository, number, head and session) is the `duplicate` of the first, never `review_recorded`.
 An accepted one with a record stores the record and its findings in the accepting transaction (the hub counts the
 classes), compares it with the review comment of the same head and run the reader keeps (`hub.core_pull.record_agreed`,
-`record_differed`; a comment read later is compared by the reader) and answers `review_record:{accepted:true}`; only
-while `records_decide` is on as well it writes the row of `hub.core_review` with the record as its source and the run's
-review columns of `hub.core_pull`.
+`record_differed`; a comment read later is compared by the reader) and answers `review_record:{accepted:true}`.
+It writes nothing else, whatever the switch `records_decide` says: no row of `hub.core_review` and no review column of
+`hub.core_pull`, which the review comment alone keeps writing; the step in which the record decides is a change of its
+own.
 The audit row of the decision keeps what H3f decided (detail `review_record`: `accepted` or the reason; absent when it
 decided nothing, also when an earlier check refused with the same code), and a repetition answers exactly that, read
 with the audit row the repetition reads anyway.

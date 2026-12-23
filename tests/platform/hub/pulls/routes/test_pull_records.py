@@ -7,7 +7,7 @@ the switch off the new routes answer as unknown routes and the pull request's an
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -16,6 +16,7 @@ import pytest
 from agent_hub import features
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import Switches
+from agent_hub.pulls import read
 from agent_hub.records import lists, store
 from agent_hub.records.store import Finding, NewRecord
 from tests.platform.hub.contexts.support import NOT_CONTRACT
@@ -84,7 +85,7 @@ class World:
             )
         )
 
-    def notice(self, seconds: int, head: str = SHA_A) -> store.Record:
+    def notice(self, seconds: int, head: str = SHA_A, *, at: datetime | None = None) -> store.Record:
         return self.write(
             NewRecord(
                 org=self.org,
@@ -95,9 +96,21 @@ class World:
                 head=head,
                 session=None,
                 task=None,
-                at=self.seed.now + timedelta(seconds=seconds),
+                at=self.seed.now + timedelta(seconds=seconds) if at is None else at,
             )
         )
+
+
+def pages(desk: Desk, path: str) -> list[list[str]]:
+    """The IDs of every page of `path`, following `next` until it is null."""
+    found: list[list[str]] = []
+    before: str | None = None
+    while True:
+        page = get(desk, path) if before is None else get(desk, path, before=before)
+        found.append([item["id"] for item in page["records"]])
+        before = page["next"]
+        if before is None:
+            return found
 
 
 def test_the_pull_request_names_its_counts_and_the_records_at_its_head(desk: Desk, seed: Seed) -> None:
@@ -142,18 +155,56 @@ def test_the_records_of_a_pull_request_newest_first_in_pages(
     assert whole["next"] is None
     assert whole["records"][0] == written[-1].api()
     monkeypatch.setattr(lists, "PAGE", 2)
-    pages: list[list[str]] = []
-    before: str | None = None
-    while True:
-        page = get(desk, path) if before is None else get(desk, path, before=before)
-        pages.append([item["id"] for item in page["records"]])
-        before = page["next"]
-        if before is None:
-            break
-    assert pages == [[str(item.id) for item in reversed(written)][i : i + 2] for i in (0, 2, 4)]
-    for value in ("17", "2026-12-23T10:00:00.000Z", f"2026-13-40T10:00:00.000Z,{written[0].id}"):
+    assert pages(desk, path) == [[str(item.id) for item in reversed(written)][i : i + 2] for i in (0, 2, 4)]
+    refusals = (
+        "17",
+        "2026-12-23T10:00:00.000000Z",
+        f"2026-13-40T10:00:00.000000Z,{written[0].id}",
+        f"2026-12-23T10:00:00.000Z,{written[0].id}",  # milliseconds only: the cursor keeps the exact time
+    )
+    for value in refusals:
         refused = get(desk, path, status=400, before=value)
         assert refused == {"error": "request_invalid", "detail": {"pointers": ["/before"]}}, value
+
+
+def test_a_page_boundary_inside_one_millisecond_skips_no_record(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cursor keeps the exact stored time (microseconds), the time the range compares: three records of the same
+    millisecond, one a page, are all listed in order; a cursor cut to the millisecond would skip the two older ones."""
+    world = World(desk, seed)
+    base = seed.now.replace(microsecond=0) + timedelta(seconds=10)
+    written = [world.notice(0, at=base + timedelta(microseconds=micros)) for micros in (100, 200, 300)]
+    monkeypatch.setattr(lists, "PAGE", 1)
+    path = pull_path(desk) + "/records"
+    first = get(desk, path)
+    assert first["next"] == f"{base.astimezone(UTC):%Y-%m-%dT%H:%M:%S}.000300Z,{written[-1].id}"
+    assert pages(desk, path) == [[str(item.id)] for item in reversed(written)]
+
+
+def test_the_records_are_those_of_the_head_the_answer_names(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A push that moves the head between the route's read of the pull request and the read of its records: the
+    records and counts are those of the head the answer names (`pull_extension` takes it from the route's read), never
+    the records of the new head beside the old one."""
+    world = World(desk, seed)
+    old = world.review(1, Finding("merge_blocker", "security"), seconds=1)
+    world.review(1, head=SHA_B, seconds=2)
+    original = read.pull
+
+    def read_then_push(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        found = original(*args, **kwargs)
+        # the push commits on another connection after the route's read returned
+        moving = "UPDATE hub.core_pull SET head_sha = %(head)s WHERE repo_id = %(repo)s"
+        seed.run(moving, {"head": SHA_B, "repo": world.repo})
+        return found
+
+    monkeypatch.setattr(read, "pull", read_then_push)
+    answer = get(desk, pull_path(desk))
+    assert answer["head_sha"] == SHA_A
+    assert [item["id"] for item in answer["head_records"]] == [str(old.id)]
+    assert answer["counts"]["open_blockers"] == 1
 
 
 def test_the_findings_of_a_record(desk: Desk, seed: Seed) -> None:

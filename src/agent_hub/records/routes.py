@@ -40,7 +40,8 @@ Both check the membership of the organization first (`rights.ORG_MEMBER`), and a
 organization is `404 not_found` like an unknown one.
 
 - `records`: the records of a pull request of a listed core repository, newest first, `PAGE` a page
-  (`{records, next}`); `before` is the `next` of the page before, `<time>,<id>` of the last record of that page. Three
+  (`{records, next}`); `before` is the `next` of the page before, `<time>,<id>` of the last record of that page, the
+  time with microseconds (`CURSOR_RE`). Three
   rows by key (`records.store.pull_of`, the same pull requests `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`
   answers, and the repository's organization) and one range of `pull_record_by_pull`.
 - `findings`: the record (`{record, findings}`) and its findings by position, at most `MAX_FINDINGS`: two rows by key
@@ -57,14 +58,13 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Annotated, Any, cast
 from uuid import UUID
 
 from pydantic import Field
 
 from agent_hub.auth.fields import Strict, Uuid7
-from agent_hub.crypto.encoding import format_time, parse_time
-from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
@@ -228,13 +228,16 @@ async def post_todo_drop(
 
 
 CURSOR_RE = re.compile(
-    r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z),"
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z),"
     r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
 )
-"""`before`: the time and the ID of the last record of the page before (`next`)."""
+"""`before`: the time and the ID of the last record of the page before (`next`). The time keeps its microseconds, the
+exact stored time the range of `store.RECORDS_OF_PULL_BEFORE` compares: a time cut to milliseconds would skip a record
+of the same millisecond before the boundary."""
+CURSOR_TIME = "%Y-%m-%dT%H:%M:%S.%fZ"
 
 
-def _record_cursor(value: str | None) -> tuple[Any, UUID] | None:
+def _record_cursor(value: str | None) -> tuple[datetime, UUID] | None:
     """`before` as (time, ID); `400 request_invalid` at `/before` for any other form."""
     if value is None:
         return None
@@ -242,8 +245,8 @@ def _record_cursor(value: str | None) -> tuple[Any, UUID] | None:
     if found is None:
         raise HubError("request_invalid", detail={"pointers": ["/before"]})
     try:
-        return parse_time(found.group(1)), UUID(found.group(2))
-    except (CryptoError, ValueError):
+        return datetime.strptime(found.group(1), CURSOR_TIME).replace(tzinfo=UTC), UUID(found.group(2))
+    except ValueError:
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
 
 
@@ -251,7 +254,7 @@ def _next_record_cursor(page: store.Page) -> str | None:
     if page.next is None:
         return None
     at, record_id = page.next
-    return f"{format_time(at)},{record_id}"
+    return f"{at.astimezone(UTC).strftime(CURSOR_TIME)},{record_id}"
 
 
 def _pull_key(owner: str, name: str, number: str) -> tuple[str, int]:

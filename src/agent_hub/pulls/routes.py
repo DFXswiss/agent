@@ -502,8 +502,12 @@ async def get_pull(
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         found = read.pull(connection, org_id, user, full_name, wanted, decision=decision)
-        # pull request records: the counts and the records at the head, only while the switch is on
-        return found | records_store.pull_extension(connection, org_id, full_name, wanted) if records else found
+        if not records:
+            return found
+        # pull request records, only while the switch is on: the counts and the records at exactly the head this read
+        # returned, never a head read again (a push between the two statements)
+        head = str(found["head_sha"])
+        return found | records_store.pull_extension(connection, org_id, full_name, wanted, head=head)
 
     return await _read(context, principal, org, "pull", work)
 

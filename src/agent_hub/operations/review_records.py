@@ -41,11 +41,10 @@ An accepted registration with a record writes, after the decision (`record`, in 
 record and its findings (`store.insert_record`, which computes the counts per class and the pull request's merge
 blockers), the comparison with the review comment of the same head and run when the reader keeps one
 (`store.compare_with_comment`; a comment read later is compared by the reader, `store.compare_with_record`), and
-answers `review_record: {accepted: true}`. Only while `records_decide` is also on - the record decides - it writes the
-row of `hub.core_review` with the record as its source and the review columns of `hub.core_pull` from the records of
-the run (`_review_columns`, the reader's rules of `agent_hub.pulls.rules` and `derive` with the hand-off's repository
-facts); while it is off the comment decides, and a row from the record beside the comment's would count the review
-twice.
+answers `review_record: {accepted: true}`. It writes nothing else, whatever the switch `records_decide` says: no row of
+`hub.core_review` and no review column of `hub.core_pull`, which the review comment alone keeps writing (the reader,
+`agent_hub.pulls.store`). The step in which the record decides is a change of its own; `record` names the place where it
+is called.
 
 The decision keeps what H3f decided (`outcome`): `accepted` for a stored record, else its reason, in the detail
 `review_record` of the registration's audit row (`agent_hub.operations.steps.audit_step`, absent when H3f decided
@@ -58,17 +57,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Annotated, Any, cast
+from typing import Annotated, Any
 from uuid import UUID
 
 import psycopg
 from pydantic import Field, StringConstraints
 
 from agent_hub.auth.fields import Strict
-from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.features import PULL_RECORDS, RECORDS_DECIDE, Switches
-from agent_hub.pulls import derive, handoff, rules
+from agent_hub.features import PULL_RECORDS, Switches
 from agent_hub.records import lists, store
 
 Connection = psycopg.Connection[Any]
@@ -98,8 +95,6 @@ REFUSING = tuple(reason for reason in REASONS if reason not in ACCEPTING)
 MAX_GIVEN_FINDINGS = 100
 """The most findings a registration may name: more than `lists.MAX_FINDINGS`, so the hub refuses a longer list with
 its reason (`findings_limit`) instead of a malformed registration."""
-AUTHOR_PREFIX = "record:"
-"""`hub.core_review.author` of a row with the record as its source: the prefix and the giving session's ID."""
 
 REPO = (
     "SELECT id FROM hub.core_repo WHERE org_id = %(org)s AND full_name = lower(%(repo)s) AND unlisted_at IS NULL"
@@ -117,31 +112,6 @@ PULL = (
 `core_pull_repo_id_number_key`, then the links of the pull request by `core_pull_task_pull`)."""
 PULL_HELD = PULL + " FOR NO KEY UPDATE OF p"
 """`PULL`, the row held to the end of the registration (module docstring)."""
-REVIEW_ROW = (
-    "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, record_id, run, head_sha, result, defects,"
-    " model, model_read, author, at, read_at, blocks_merge) VALUES (%(id)s, %(org)s, %(repo)s, %(number)s, NULL,"
-    " %(record)s, %(run)s, %(head)s, %(result)s, %(defects)s, %(model)s, true, %(author)s, %(at)s, %(at)s,"
-    " %(blocks)s)"
-)
-"""The row of `hub.core_review` with the record as its source (only with `records_decide`, `_review_columns`)."""
-RUN_ROWS = (
-    "SELECT record_id, result, head_sha, at FROM hub.core_review WHERE repo_id = %s AND number = %s AND run = %s"
-    " AND record_id IS NOT NULL"
-)
-"""The rows of a run with a record as their source (`core_review_number`, the review rows of one pull request)."""
-REVIEW1_COLUMNS = (
-    "UPDATE hub.core_pull SET review1_count = %(count)s, review1_result = %(result)s, review1_head_sha = %(head)s,"
-    " class = %(class)s, counted = %(counted)s, merge_ready = %(merge_ready)s, release = %(release)s,"
-    " review1_on_head = %(review1_on_head)s, review2_on_head = %(review2_on_head)s, read_at = %(now)s"
-    " WHERE repo_id = %(repo)s AND number = %(number)s"
-)
-REVIEW2_COLUMNS = (
-    "UPDATE hub.core_pull SET review2_count = %(count)s, review2_result = %(result)s, review2_head_sha = %(head)s,"
-    " class = %(class)s, counted = %(counted)s, merge_ready = %(merge_ready)s, release = %(release)s,"
-    " review1_on_head = %(review1_on_head)s, review2_on_head = %(review2_on_head)s, read_at = %(now)s"
-    " WHERE repo_id = %(repo)s AND number = %(number)s"
-)
-"""The review columns of a run and the derived columns of `hub.core_pull` (key), as the reader writes them."""
 
 _NAME = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
 _UUID7 = Annotated[
@@ -296,13 +266,17 @@ def field(found: str | None) -> dict[str, Any]:
     return {FIELD: {"refused": found}}
 
 
-def record(connection: Connection, decision: Decision | None, *, switches: Switches, now: datetime) -> None:
-    """Store the record of an accepted decision (module docstring); nothing for a decision without one."""
+def record(connection: Connection, decision: Decision | None) -> None:
+    """Store the record of an accepted decision (module docstring); nothing for a decision without one. It writes the
+    record, its findings, the counts and the agreement counter only, whatever `records_decide` says."""
     if decision is None or decision.record is None:
         return
     # to-dos from findings (`task_todos`, a part of its own): it passes the task whose list a `task_todo` finding
     # opens (`todo_task`) and the findings with their `reopens` here; until then the findings are stored as rows only
     stored = store.insert_record(connection, decision.record)
+    # HOOK (DFXswiss/agent#2296, the record decides): with the switch `records_decide` on, `decide_review` of that
+    # change is called here, with the stored record, in this transaction - it alone writes the row of `hub.core_review`
+    # with the record as its source and the review columns of `hub.core_pull`. This change writes neither.
     found = stored.record
     counts = found.counts or {}
     facts: store.ReviewFacts = (
@@ -312,74 +286,3 @@ def record(connection: Connection, decision: Decision | None, *, switches: Switc
     )
     run = int(found.run or 0)
     store.compare_with_comment(connection, found.repo, found.number, found.head, run=run, record=facts)
-    if switches.enabled(RECORDS_DECIDE):
-        _review_columns(connection, found, facts, now)
-
-
-def _review_columns(connection: Connection, found: store.Record, facts: store.ReviewFacts, now: datetime) -> None:
-    """With `records_decide` (module docstring): the row of `hub.core_review` with the record as its source - result
-    `no_defect` without a merge blocker or to-do, else `defects` with their count; the model of a Review 2 whose lanes
-    all ran one model; for a Review 2 whether it blocks the merge (a merge blocker) - and the run's review columns and
-    the derived columns of `hub.core_pull` from the run's rows with a record as their source, by the reader's rules
-    (`rules.reviews`, `handoff.derived`). The columns stay as they are for a repository the hand-off no longer holds in
-    effect (`handoff.listed_repo`: one a save of the overview setting or an unlisting committed after `REPO` read it);
-    the pull request's row is the one `PULL_HELD` holds since the decision, and the hub deletes none."""
-    blockers, todos, models = facts
-    run = int(found.run or 0)
-    defects = blockers + todos
-    connection.execute(
-        REVIEW_ROW,
-        {
-            "id": UUID(uuid7()),
-            "org": found.org,
-            "repo": found.repo,
-            "number": found.number,
-            "record": found.id,
-            "run": run,
-            "head": found.head,
-            "result": "defects" if defects else "no_defect",
-            "defects": defects,
-            "model": models[0] if run == 2 and len(set(models)) == 1 else None,
-            "author": f"{AUTHOR_PREFIX}{found.session}",
-            "at": found.at,
-            "blocks": blockers > 0 if run == 2 else None,
-        },
-    )
-    repo = handoff.listed_repo(connection, found.repo)
-    if repo is None:
-        return
-    old = cast(dict[str, Any], handoff.pull_row(connection, repo, found.number))
-    rows = connection.execute(RUN_ROWS, (found.repo, found.number, run)).fetchall()
-    comments = [rules.ReviewComment(0, run, row[2], row[1], row[3]) for row in rows]
-    first, second = rules.reviews(comments)
-    state = first if run == 1 else second
-    row = {**old, f"review{run}_result": state.result, f"review{run}_head_sha": state.head}
-    facts_of = derive.Facts(
-        state=row["state"],
-        draft=row["draft"],
-        title=row["title"],
-        labels=row["labels"],
-        base=row["base"],
-        head=row["head"],
-        head_sha=row["head_sha"],
-        mergeable=row["mergeable"],
-        mergeable_current=row["mergeable_current"],
-        ci=row["ci"],
-        review1_result=row["review1_result"],
-        review1_head_sha=row["review1_head_sha"],
-        review2_result=row["review2_result"],
-        review2_head_sha=row["review2_head_sha"],
-    )
-    derived = handoff.derived(facts_of, repo, row["author"], old)
-    connection.execute(
-        REVIEW1_COLUMNS if run == 1 else REVIEW2_COLUMNS,
-        {
-            **derived,
-            "count": state.count,
-            "result": state.result,
-            "head": state.head,
-            "now": now,
-            "repo": found.repo,
-            "number": found.number,
-        },
-    )

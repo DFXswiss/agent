@@ -1485,7 +1485,7 @@ def _answer_work(
             outcome.body.update(readying.answer(request.type, request.ready_target))
         # H3f: the review record, its findings and its comparison with the review comment of the head (the answer's
         # field is `review_records.field` of the decision's outcome)
-        review_records.record(connection, decided.recorded, switches=switches, now=now)
+        review_records.record(connection, decided.recorded)
         # PR-2279: the page address the device puts first in the text (`agent_hub.operations.pullpage`)
         outcome.body.update(
             pullpage.answer(

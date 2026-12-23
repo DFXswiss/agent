@@ -153,10 +153,11 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
   The form allows 100 findings, so the hub refuses more than 50 with its own reason instead of a malformed registration.
 - The same verdict given again under a new operation ID (the runner's dedupe tag of repository, number, head and session) is the `duplicate` of the first: the hub decides the record after the dedupe slot, so it never answers `review_recorded` for it.
 - The decision keeps what the record check decided (the detail `review_record` of the decision's audit row), and a repetition of the registration answers exactly that: a reason only where the record check decided it, never one derived anew from later facts.
-- While the comment decides (`records_decide` off) the record writes no row of `hub.core_review` and no review column of `hub.core_pull`: beside the comment's row it would count the review twice.
-  With `records_decide` it writes them, with the record as their source, by the reader's rules.
+- The record writes no row of `hub.core_review` and no review column of `hub.core_pull`, whatever the switch `records_decide` says: the review comment alone keeps writing them, and a row from the record beside the comment's would count the review twice.
+  An accepted record writes only `hub.pull_record`, `hub.pull_finding`, the counts and the agreement counters.
+  The step in which the record decides is a change of its own (DFXswiss/agent#2296); `agent_hub.operations.review_records.record` names the place where it is called.
 - The parsed comment and the record of the same head and run are compared where the second of the two arrives: in the registration when the reader already keeps the comment, in the reader when the comment is new to the hub.
-  The comment agrees when it is valid, its defects are the record's merge blockers and to-dos (a hint is no defect), and the model of a Review 2 comment is the model of every lane.
+  The comment agrees when it is valid, its defects are the record's merge blockers and to-dos (a hint is no defect), and a Review 2 comment names a model that is the model of every lane; a Review 2 comment whose model the reader could not read agrees with no record.
   The two counters `record_agreed` and `record_differed` of `hub.core_pull` hold the result; the Agent API serves them as `counts.agreement`.
 - The to-do a finding finds not done (`reopens`) is carried in the registration but not stored by this step: opening and reopening to-dos from findings is the step of the switch `task_todos`, which passes them to `agent_hub.records.store.insert_record` at the place `agent_hub.operations.review_records.record` names.
 
@@ -395,8 +396,8 @@ Clear columns only; every text is a sealed event.
 - The route of the first row serves listed core repositories only (`contracts/api/pull.request.json`).
   From the last step on, the page of a pull request outside them reads its head and counts from its row of `hub.pull_record_pull` by key, returned with the first page of `…/records`, and its records, findings and to-dos through the other calls of this table: each call is one row by key and at most one index range; such a pull request has no stored decision.
 - The texts come through the events of the workgroup, which the browser already reads and opens.
-- The first step (records in addition, switch `pull_records`) serves the counts and the records at the head in the first row's answer (`counts`, `head_records`), the records of a pull request (`before` is the time and ID of the last record of the page before) and the findings of a record; the stored decision stays unserved until ADR-1869's change.
-  The merge blockers it serves are those of the review records at the head the hub keeps, read with them, so a count of an older head is never shown.
+- The first step (records in addition, switch `pull_records`) serves the counts and the records at the head in the first row's answer (`counts`, `head_records`), the records of a pull request (`before` is the exact time, with microseconds, and the ID of the last record of the page before) and the findings of a record; the stored decision stays unserved until ADR-1869's change.
+  The records and merge blockers it serves are those of the head the same answer names, the head the route's own read returned, so a count of an older head is never shown and a push between the two reads never mixes two heads.
   Every route is for members only, also for a public repository, and answers as an unknown route while the switch is off.
 
 ### Why every call stays within 100 ms

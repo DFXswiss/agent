@@ -24,7 +24,7 @@ While the switch is off the hub stores no record, the two new routes answer as u
 - Contract: `api/pull.response.json`, `api/objects.json`
   - Added: `counts` (`$defs/pull_record_counts`: `open_blockers`, `todos_left`, `contained_open_todos`, `agreement:{agreed, differed}`) and `head_records` (at most seven `$defs/pull_record`), only while the switch is on.
 - Contract: `api/pull-records.request.json`, `api/pull-records.response.json`
-  - Added: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records` (read resource `org.pull_records`): `{records:[pull_record], next}`, newest first, 50 a page, `before` the `next` of the page before (`<time>,<id>`).
+  - Added: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records` (read resource `org.pull_records`): `{records:[pull_record], next}`, newest first, 50 a page, `before` the `next` of the page before (`<time>,<id>`, the time with microseconds, `YYYY-MM-DDTHH:MM:SS.ffffffZ`).
 - Contract: `api/pull-record-findings.request.json`, `api/pull-record-findings.response.json`
   - Added: `GET /v1/orgs/{org}/records/{record}/findings` (read resource `org.pull_record_findings`): `{record, findings:[pull_finding]}`, at most 50 by position.
 - Contract: `api/INDEX.json`
@@ -37,6 +37,8 @@ No field of an existing answer changes while the switch is off.
 ## Hub
 
 - Check H3f of the registration (`agent_hub.operations.review_records`) checks the facts and stores the record in the accepting transaction (`agent_hub.records.store.insert_record`).
+- An accepted record writes only the record, its findings, the counts and the agreement counters, whatever the switch `records_decide` says; the review comment alone keeps writing `hub.core_review` and the review columns of `hub.core_pull`.
+- The counts and records at the head in `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` are those of the `head_sha` of the same answer.
 - H3f refuses after the dedupe slot: the same verdict repeated under a new operation ID is a `duplicate`.
 - A repository that is no listed core repository and a pull request without a kept row refuse nothing: the verdict is accepted and the review stays a comment.
 - Both routes are members only, also for a public repository; a record of another organization is `404 not_found`.
@@ -50,7 +52,7 @@ No field of an existing answer changes while the switch is off.
 - `ops/review.verdict.result/valid/record-stored.json`, `valid/record-not-core.json`, `invalid/record-refused-without-message.json`.
 - `audit/operation.accepted/valid/review-record.json`, `invalid/review-record-refusing-reason.json`; `audit/operation.rejected/valid/review-record.json`, `invalid/review-record-accepted.json`.
 - `api/pull.response/valid/with-records.json`, `invalid/records-without-agreement.json`.
-- `api/pull-records.request/valid/first.json`, `valid/before.json`, `invalid/before-without-id.json`, `invalid/extra-field.json`.
+- `api/pull-records.request/valid/first.json`, `valid/before.json`, `invalid/before-without-id.json`, `invalid/before-milliseconds.json`, `invalid/extra-field.json`.
 - `api/pull-records.response/valid/basic.json`, `valid/more.json`, `invalid/unknown-kind.json`, `invalid/missing-next.json`.
 - `api/pull-record-findings.request/valid/empty.json`, `invalid/extra-field.json`.
 - `api/pull-record-findings.response/valid/basic.json`, `invalid/unknown-harm.json`, `invalid/missing-record.json`.

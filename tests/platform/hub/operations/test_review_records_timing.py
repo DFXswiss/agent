@@ -5,9 +5,10 @@ The registration of a `review.verdict` with `review_record` adds the statements 
 (`agent_hub.operations.review_records`): the repository by its name (`REPO`), the pull request's row held with the link
 of the session's task (`PULL_HELD`), the probe of a review record of the run at the head (`store.review_recorded`), and
 for an accepted one the record, its findings and the pull request's counts (`store.insert_record`), the comparison with
-the review comment of the head (`store.compare_with_comment`, `AGREEMENT`) and, with `records_decide`, the review row
-and columns from the record. A repetition answers what its registration decided, read with the audit row the repetition
-reads anyway (no statement of its own); the same verdict under a new operation ID is the dedupe slot's `duplicate`.
+the review comment of the head (`store.compare_with_comment`, `AGREEMENT`); nothing else, whatever `records_decide`
+says, so one state of the switches is measured (the test hub's own, every feature on). A repetition answers what its
+registration decided, read with the audit row the repetition reads anyway (no statement of its own); the same verdict
+under a new operation ID is the dedupe slot's `duplicate`.
 
 The volume: `REPOS` coordinated core repositories of `PULLS` pull requests each, every pull request with `LINKS` links
 of tasks, `HEADS` heads of two review records (both runs, three findings each) and two review comments each; and the
@@ -19,10 +20,9 @@ keeps: an accepted record, its repetition, the same verdict under a new operatio
 the same run and head (`review_recorded`), the repetition of that refusal, a record of an earlier head (`stale_head`)
 and one of a pull request the hub keeps no row of (`not_kept`, accepted without a record) - every single request
 through the hub app from the client's call to its answer, and at the hub (`agent_hub.http.timing`): every request and
-every statement of the route must hold the bound, no percentile and no second round (ADR-1191 section 2). Both states
-of the switch `records_decide` (the record decides, or the comment does and the record is stored in addition). The
-test prints the figures of the hub call inventory. Marked `timing`: CI runs it without coverage tracing
-(CONTRIBUTING, "Tests marked `timing`")."""
+every statement of the route must hold the bound, no percentile and no second round (ADR-1191 section 2). The test
+prints the figures of the hub call inventory. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING,
+"Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -32,8 +32,6 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub import features
-from agent_hub.features import Switches
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
@@ -108,8 +106,6 @@ SEEDED = (
 )
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 ANALYZED = "ANALYZE " + ", ".join(SEEDED)
-IN_ADDITION = Switches("dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
-"""`pull_records` on, `records_decide` off: the comment decides and the record is stored in addition."""
 CASES = (
     "accepted",
     "accepted repeated",
@@ -153,7 +149,6 @@ def _round(owner: psycopg.Connection[Any], ops: Ops, repo: Any, round_: int) -> 
 
 
 @pytest.mark.timing
-@pytest.mark.parametrize("switches", [None, IN_ADDITION], ids=["records-decide", "records-in-addition"])
 def test_every_registration_of_a_review_record_stays_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:

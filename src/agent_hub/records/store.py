@@ -51,7 +51,7 @@ Reads (`PAGE` rows a page, keyset pagination)
   its key (the repository for the ranges of a pull request, the task for its to-dos, the record for its findings) and
   reads no range for another organization: two statements, an empty answer in one.
 
-Records in addition (switch `pull_records`, `records_decide` off: the review comment decides)
+Records in addition (switch `pull_records`; the review comment decides, whatever `records_decide` says)
 - `review_recorded`: the review record of a run at a head, one probe of `pull_record_review`.
 - `compare_with_comment`, `compare_with_record`: a review record and the review comment of the same head and run are
   compared where the second of them arrives - the record in the registration that stores it, the comment in the
@@ -855,17 +855,19 @@ def pull_of(connection: Any, org: UUID, full_name: str, number: int) -> PullOf |
     return PullOf(row[0], row[1], Counts(*(int(value) for value in row[2:])))
 
 
-def pull_extension(connection: Any, org: UUID, full_name: str, number: int) -> dict[str, Any]:
+def pull_extension(connection: Any, org: UUID, full_name: str, number: int, *, head: str) -> dict[str, Any]:
     """The fields `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` adds while `pull_records` is on: `counts` and
-    `head_records`, the review record of each run and the newest record of every other kind at the pull request's
-    head (`pull_of`, `head_records`: three rows by key and one statement of at most seven rows). The stored decision
-    (`hub.core_pull_decision`) is not served: serving it is the change of its own that ADR-1869 names. `not_found`
-    for an unknown pull request, as the route's own read answers it."""
+    `head_records`, the review record of each run and the newest record of every other kind at `head` (`pull_of`,
+    `head_records`: three rows by key and one statement of at most seven rows). `head` is the head the route's own
+    read returned (`head_sha` of its answer), never the head `pull_of` reads again: a push that moves the head between
+    the two statements (each reads the rows committed when it starts) would otherwise answer the records of the new
+    head beside the old head. The stored decision (`hub.core_pull_decision`) is not served: serving it is the change
+    of its own that ADR-1869 names. `not_found` for an unknown pull request, as the route's own read answers it."""
     pull = pull_of(connection, org, full_name, number)
     if pull is None:
         raise HubError("not_found")
-    found = head_records(connection, org, pull.repo, number, pull.head)
-    # the merge blockers at the head the hub keeps now: those of its review records, so a kept count of an older head
+    found = head_records(connection, org, pull.repo, number, head)
+    # the merge blockers at the answer's head: those of its review records, so a kept count of an older head
     # (the column is written only for a record at the current head) is never served
     blockers = sum((item.counts or {}).get("merge_blocker", 0) for item in found if item.kind == "review")
     counts = replace(pull.counts, open_blockers=blockers)
@@ -886,13 +888,13 @@ def review_recorded(connection: Any, repo: UUID, number: int, head: str, run: in
 
 def agrees(comment: CommentFacts, record: ReviewFacts, run: int) -> bool:
     """A review comment and the review record of the same head and run say the same: the comment is valid, its defects
-    are the record's merge blockers and to-dos (a hint is no defect), and the model a Review 2 comment names is the
-    model of every lane of the record."""
+    are the record's merge blockers and to-dos (a hint is no defect), and a Review 2 comment names a model, which is the
+    model of every lane of the record: a Review 2 comment whose model the reader could not read agrees with none."""
     result, defects, model = comment
     blockers, todos, models = record
     if result == "invalid" or defects is None or int(defects) != blockers + todos:
         return False
-    return run != 2 or model is None or set(models) == {model}
+    return run != 2 or (model is not None and set(models) == {model})
 
 
 def count_agreement(connection: Any, repo: UUID, number: int, *, agreed: bool) -> None:
