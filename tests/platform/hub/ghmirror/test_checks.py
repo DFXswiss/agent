@@ -802,7 +802,9 @@ def _rebuild_on(writer: Connection) -> dict[str, list[tuple[Any, ...]]]:
 
 
 @pytest.mark.parametrize("case", ["tie", "future"])
-def test_a_replay_is_the_first_projection_of_deliveries_taken_with_the_switch_off(writer: Connection, case: str) -> None:
+def test_a_replay_is_the_first_projection_of_deliveries_taken_with_the_switch_off(
+    writer: Connection, case: str
+) -> None:
     """S4's deliveries stored while the switch was off are first projected by the replay of a rebuild with it on, which
     leaves the reasons a first projection leaves: a tie keeps its reason `tie`, a status timed far after its arrival
     its reason `future` (no row), so the head is `unknown`, never the green of the rest; a second rebuild changes

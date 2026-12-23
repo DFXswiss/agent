@@ -21,9 +21,10 @@ Their projector rebuilds them instead, in its normal bounded steps:
    - `gh_pull_event`: the event of each pull request delivery, with `ON CONFLICT DO NOTHING` on the unique index
      `gh_pull_event_once` (NULLS NOT DISTINCT), so an event the first projection wrote is not written twice - also not
      over two hooks or by a second rebuild - and an event a failed first projection never wrote is written now;
-   - `gh_sync_reason`: no reason of a tie or of a fact from the future (but of S4's kinds, below), and a reason of kind `delivery` (recorded
-     closed) is not recorded again; a delivery that fails again for an object keeps its reason open or opens one when
-     the object has none of that cause (`store.note_reason`; the reason names the newest failing delivery). When a
+   - `gh_sync_reason`: no reason of a tie or of a fact from the future (but of S4's kinds, below), and a reason of
+     kind `delivery` (recorded closed) is not recorded again; a delivery that fails again for an object keeps its
+     reason open or opens one when the object has none of that cause (`store.note_reason`; the reason names the newest
+     failing delivery). When a
      replayed delivery applies without error for an object - its fact new, newer or no change, or a `label` `created` -
      it closes the object's open `failed` and `field_missing` reasons up to its own `seq`, which a failed first
      projection left (`store.REPAIR`); never on a tie and never a later delivery's reason: an open tie stays open

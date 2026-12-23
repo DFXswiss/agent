@@ -390,7 +390,9 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         counter = iter(range(3, 10_000))
         _each_call(
             "store.OPEN",
-            lambda: writer.execute(store.OPEN, (UUID(int=next(counter)), "pull", middle, 25, "tie", None, 2, NOW, None)),
+            lambda: writer.execute(
+                store.OPEN, (UUID(int=next(counter)), "pull", middle, 25, "tie", None, 2, NOW, None)
+            ),
         )
         _each_call(
             "store.RECORD",
