@@ -651,12 +651,11 @@ def test_the_admission_reserves_its_slot_before_the_hand_over() -> None:
     began: list[threading.Thread] = []
 
     class Held(JobRunner):
-        @property
-        def executor(self) -> ThreadPoolExecutor:
+        def _submit(self, slot: Any, job: Job, context: Any) -> Any:
             if threading.current_thread().name == "caller-a":
                 entered.set()
                 proceed.wait(10)
-            return super().executor
+            return super()._submit(slot, job, context)
 
     def run(name: str) -> Callable[[Any], None]:
         def pass_(_context: Any) -> None:
