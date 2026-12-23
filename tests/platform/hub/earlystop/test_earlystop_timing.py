@@ -38,7 +38,6 @@ from agent_hub.http import limits
 from agent_hub.notices import early_stop
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, figures, ok
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.earlystop.test_earlystop import _runner
 from tests.platform.hub.monitorops.test_notices_timing import _measure
 from tests.platform.hub.movedtarget.test_movedtarget import _pull, _turn
 from tests.platform.hub.movedtarget.test_movedtarget_timing import _seed
@@ -56,7 +55,7 @@ SELECT c.id, c.case_id, %(org)s, %(wg)s, c.task, c.session, c.event,
   CASE WHEN c.event = 'found' THEN 1 END, CASE WHEN c.event = 'found' THEN 'question' END,
   CASE WHEN c.event = 'found' THEN c.at END, CASE WHEN c.event = 'found' THEN 1 END,
   NULL, CASE WHEN c.event = 'ordered' THEN 1 END,
-  CASE WHEN c.event = 'delivered' THEN %(device)s::uuid END, c.at
+  CASE WHEN c.event IN ('found', 'delivered') THEN %(device)s::uuid END, c.at
 FROM (SELECT CASE WHEN g %% 3 = 0 THEN k.case_id ELSE gen_random_uuid() END AS id, k.case_id, k.task, k.session,
   (ARRAY['found', 'ordered', 'delivered'])[1 + g %% 3] AS event, %(now)s - make_interval(mins => g / 3) AS at
   FROM generate_series(0, %(rows)s - 1) g,
@@ -67,13 +66,15 @@ FROM (SELECT CASE WHEN g %% 3 = 0 THEN k.case_id ELSE gen_random_uuid() END AS i
 
 
 def _order(ops: Ops, session: str, task: str, now: Any) -> str:
-    """A new case of `session` the hub ordered a continuation for, appended outside any timer; its ID."""
+    """A new case of `session` the hub ordered a continuation for, reported by the scene's device, appended outside any
+    timer; its ID."""
     case = str(uuid7())
-    found = (1, "question", now - timedelta(seconds=30), TURN_SEQ, None)
-    for event, extra in (("found", found), ("ordered", (None, None, None, None, 1))):
+    found = (1, "question", now - timedelta(seconds=30), TURN_SEQ, None, str(ops.device.id))
+    for event, extra in (("found", found), ("ordered", (None, None, None, None, 1, None))):
         ops.desk.execute(
             "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause,"
-            " turn_at, turn_seq, answers, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " turn_at, turn_seq, answers, device_id, at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             case if event == "found" else str(uuid7()),
             case,
             ops.desk.org,
@@ -113,7 +114,6 @@ def test_every_route_and_decision_of_the_early_stop_check_stays_below_100_ms(  #
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     now = ops.hub.app.state.hub.clock()
-    _runner(ops)
     values = {"org": ops.desk.org, "wg": ops.desk.wg, "device": str(ops.scene.other_device.id), "now": now}
     owner.execute(VOLUME, {**values, "rows": OTHER_ROWS})
     owner.execute("ANALYZE hub.early_stop_event")

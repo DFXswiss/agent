@@ -4,8 +4,8 @@
 The guest of a main session reports a turn end that stopped early - a question in plain text, an announced next step or
 open work (`session.stopped_early`); the hub decides it from its own state - the session's place, the legitimate reasons
 to stop and the bound of continuations per instruction of a person - and continues the session through its notices,
-only while the switch `work_through` is on and only to a runner of `EARLY_STOP_RUNNER` (the version the raise file
-`ADR-2194.json` gives) or later. Red on the old state: nothing continued a session that stopped early
+only while the switch `work_through` is on and only to the device that reported the case, whose runner carries the
+change. Red on the old state: nothing continued a session that stopped early
 (`agent_guest.hooks` answered `Stop` with `{}` and nothing else looked at the turn end).
 """
 
@@ -43,7 +43,8 @@ from tests.platform.hub.tasks.support import audit_rows
 ON = features.Switches("dev", frozenset({features.WORK_THROUGH}))
 OFF = features.Switches("prd")
 RAISE_FILE = Path(__file__).resolve().parents[4] / "src" / "agent_hub" / runner_version.RAISES_DIR / "ADR-2194.json"
-"""The raise file of this change (ADR-1299, amendment of 2026-12-22), which gives `EARLY_STOP_RUNNER`."""
+"""The raise file of this change (ADR-1299, amendment of 2026-12-22): the rule and `question_rule` an older runner
+ignores; the kind `early_stop` is gated by the reporting device, not by its version."""
 SEQ = [0]
 
 
@@ -56,10 +57,6 @@ def _first_pass() -> None:
 def _now(ops: Ops) -> datetime:
     now: datetime = ops.hub.app.state.hub.clock()
     return now
-
-
-def _runner(ops: Ops, version: int = early_stop.EARLY_STOP_RUNNER) -> None:
-    ops.desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, ops.device.id)
 
 
 def _report(ops: Ops, session: str, at: datetime, cause: str = "question") -> list[tuple[int, str, str | None]]:
@@ -121,7 +118,6 @@ def _continued(ops: Ops, session: str, began: datetime, *, work: bool = True) ->
 
 
 def test_an_early_stop_is_continued_once_through_the_notices(ops: Ops, published: MemoryPublisher) -> None:
-    _runner(ops)
     _task, session, ended = _case(ops, "announced")
     assert _events(ops, session) == [("found", None, None)]
     assert _decide(ops, _now(ops)) == {"ordered": 1}
@@ -164,7 +160,6 @@ def test_an_early_stop_is_continued_once_through_the_notices(ops: Ops, published
 
 @pytest.mark.parametrize("cause", ["question", "announced", "open"])
 def test_each_cause_is_named_in_the_continuation(ops: Ops, cause: str) -> None:
-    _runner(ops)
     _case(ops, cause)
     assert _decide(ops, _now(ops)) == {"ordered": 1}
     [notice] = _notices(ops)
@@ -172,26 +167,34 @@ def test_each_cause_is_named_in_the_continuation(ops: Ops, cause: str) -> None:
     assert texts.CAUSES[cause] in notice["text"]
 
 
-def test_an_older_runner_is_listed_no_continuation(ops: Ops) -> None:
-    """An older runner knows no kind `early_stop` and would drop it: the continuation goes only to `EARLY_STOP_RUNNER`
-    or later, the version of the raise file `ADR-2194.json`, and the minimum runner version does not rise for it."""
-    _runner(ops, early_stop.EARLY_STOP_RUNNER - 1)
-    _case(ops)
+def test_only_the_device_that_reported_the_case_is_listed_its_continuation(ops: Ops) -> None:
+    """Review 1 of #2194 at 3ef9efb: a gate written as the runner version of an unmerged raise file went stale with
+    every raise file develop merged first. The gate is the reporting device instead: only a runner that carries this
+    change reports an early stop (`session.stopped_early`), and the continuation is listed only to the device that
+    reported the case. A session that runs on another device by now - a failover or a move to a runner that may not
+    know the kind `early_stop` - is listed nothing, and a case not decided yet is ended `superseded`. The raise file
+    stays for the rule and `question_rule` (E-89), and the minimum runner version stays a frozen raise."""
+    other = str(ops.scene.other_device.id)
+    _task, session, _ended = _case(ops)
     assert _decide(ops, _now(ops)) == {"ordered": 1}
-    assert _notices(ops) == []
-    _runner(ops)
     assert len(_notices(ops)) == 1
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", other, session)
+    with transaction(ops.hub.pool) as connection:
+        for device in (UUID(str(ops.device.id)), UUID(other)):
+            assert early_stop.listed(connection, device, 10, _now(ops), ON) == []
+    # a case whose session moved before the job decided it: the new device never reported it
+    _task, moved, _ended = _case(ops)
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", other, moved)
+    assert _decide(ops, _now(ops)) == {"superseded": 1}
+    assert _events(ops, moved)[-1] == ("final", "superseded", None)
     assert "ADR-2194.json" in runner_version.raise_files()
     assert runner_version.read_raise(RAISE_FILE).kind == runner_version.RULE
-    assert runner_version.FROZEN_VERSION < early_stop.EARLY_STOP_RUNNER <= runner_version.RELEASE_VERSION
-    assert early_stop.EARLY_STOP_RUNNER not in runner_version.RAISES
-    assert runner_version.MINIMUM < early_stop.EARLY_STOP_RUNNER
+    assert runner_version.MINIMUM in runner_version.RAISES
 
 
 def test_with_the_switch_off_nothing_is_decided_listed_served_or_named(ops: Ops) -> None:
     """The switch `work_through` off behaves as before the change: the job reads nothing, no continuation is listed,
     the route of the rule does not exist and the device state does not name the rule."""
-    _runner(ops)
     _task, session, _ended = _case(ops)
     assert _decide(ops, _now(ops), OFF) == {}
     assert _events(ops, session) == [("found", None, None)]
@@ -247,7 +250,6 @@ def test_the_rule_and_its_version_for_the_device(ops: Ops) -> None:
     ],
 )
 def test_a_legitimate_wait_is_left_alone(ops: Ops, op_type: str, op_state: str) -> None:
-    _runner(ops)
     now = _now(ops)
     task, session = ops.session()
     _turn(ops, session, now - timedelta(minutes=2))
@@ -262,7 +264,6 @@ def test_an_open_person_request_of_an_earlier_instruction_is_a_legitimate_wait(o
     """A task captured with `person.request` under an earlier instruction of a person is still open: its answers come on
     that task's whiteboard, so the session waits legitimately until it is closed (`store._REQUESTED`, the read of
     `agent_hub.tasks.completion._asked`); once it is closed the next early stop is continued."""
-    _runner(ops)
     now = _now(ops)
     task, session = ops.session()
     asked = str(uuid7())
@@ -301,7 +302,6 @@ def test_an_open_person_request_of_an_earlier_instruction_is_a_legitimate_wait(o
 
 
 def test_operations_that_did_nothing_count_for_nothing(ops: Ops) -> None:
-    _runner(ops)
     now = _now(ops)
     task, session = ops.session()
     _turn(ops, session, now - timedelta(minutes=2))
@@ -312,7 +312,6 @@ def test_operations_that_did_nothing_count_for_nothing(ops: Ops) -> None:
 
 
 def test_a_subagent_at_work_is_legitimate_and_a_subagents_report_is_refused(ops: Ops) -> None:
-    _runner(ops)
     now = _now(ops)
     task, session = ops.session()
     child = str(uuid7())
@@ -343,7 +342,6 @@ def test_a_subagent_at_work_is_legitimate_and_a_subagents_report_is_refused(ops:
 def test_a_mode_with_its_own_continuation_is_left_alone(ops: Ops, mode: str, reason: str | None) -> None:
     """The coordinator mode's jobs continue the session (its turn rule `answer_turn_end` false: counted, never
     answered); a monitor rests until its check wakes it; another mode changes nothing."""
-    _runner(ops)
     task, session, _ended = _case(ops)
     _mode(ops, task, mode)
     assert _decide(ops, _now(ops)) == ({reason: 1} if reason else {"ordered": 1})
@@ -352,7 +350,6 @@ def test_a_mode_with_its_own_continuation_is_left_alone(ops: Ops, mode: str, rea
 
 
 def test_a_hosted_orchestrator_and_a_process_analysis_are_left_alone(ops: Ops) -> None:
-    _runner(ops)
     task, session, _ended = _case(ops)
     ops.desk.execute(
         "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, now(), 1)",
@@ -370,7 +367,6 @@ def test_a_hosted_orchestrator_and_a_process_analysis_are_left_alone(ops: Ops) -
 
 
 def test_a_paused_session_is_left_alone(ops: Ops) -> None:
-    _runner(ops)
     now = _now(ops)
     # suspended (the platform paused it)
     _task, session, _ended = _case(ops)
@@ -423,14 +419,12 @@ def _control(ops: Ops, session: str, action: str) -> None:
 
 @pytest.mark.parametrize("action", ["interrupt", "stop"])
 def test_a_session_a_person_stopped_or_interrupted_is_left_alone(ops: Ops, action: str) -> None:
-    _runner(ops)
     _task, session, _ended = _case(ops)
     _control(ops, session, action)
     assert _decide(ops, _now(ops)) == {"stopped": 1}
 
 
 def test_a_session_that_went_on_or_ended_is_not_continued(ops: Ops) -> None:
-    _runner(ops)
     _task, session, ended = _case(ops)
     _turn(ops, session, ended + timedelta(seconds=10))  # a person's prompt (or a wake) came first
     assert _decide(ops, _now(ops) + timedelta(minutes=5)) == {"newer_turn": 1}
@@ -458,7 +452,6 @@ def test_a_session_that_went_on_or_ended_is_not_continued(ops: Ops) -> None:
 
 
 def test_a_continuation_is_not_listed_once_a_new_turn_began(ops: Ops) -> None:
-    _runner(ops)
     _task, session, _ended = _case(ops)
     assert _decide(ops, _now(ops)) == {"ordered": 1}
     _turn(ops, session, _now(ops) + timedelta(seconds=5))  # a person's prompt came first and its turn ended
@@ -466,7 +459,6 @@ def test_a_continuation_is_not_listed_once_a_new_turn_began(ops: Ops) -> None:
 
 
 def test_a_session_without_a_persons_prompt_is_not_continued(ops: Ops) -> None:
-    _runner(ops)
     now = _now(ops)
     _task, session = ops.session()
     _turn(ops, session, now - timedelta(minutes=2), "platform_prompt")
@@ -478,7 +470,6 @@ def test_a_session_without_a_persons_prompt_is_not_continued(ops: Ops) -> None:
 
 
 def test_two_continuations_per_instruction_of_a_person_and_a_new_instruction_starts_over(ops: Ops) -> None:
-    _runner(ops)
     now = _now(ops)
     _task, session, _ended = _case(ops)
     assert _decide(ops, now) == {"ordered": 1}
@@ -500,7 +491,6 @@ def test_two_continuations_per_instruction_of_a_person_and_a_new_instruction_sta
 
 
 def test_a_continuation_that_changed_nothing_ends_the_row(ops: Ops) -> None:
-    _runner(ops)
     now = _now(ops)
     _task, session, _ended = _case(ops)
     assert _decide(ops, now) == {"ordered": 1}
@@ -515,7 +505,6 @@ def test_a_continuation_that_changed_nothing_ends_the_row(ops: Ops) -> None:
 
 
 def test_a_decision_another_decider_wrote_first_writes_nothing(ops: Ops) -> None:
-    _runner(ops)
     now = _now(ops)
     _task, session, _ended = _case(ops)
     with transaction(ops.hub.pool) as connection:
@@ -529,7 +518,6 @@ def test_a_decision_another_decider_wrote_first_writes_nothing(ops: Ops) -> None
 
 
 def test_a_failing_case_is_logged_and_the_pass_goes_on(ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: Any) -> None:
-    _runner(ops)
     _case(ops)
     _case(ops)
     original = store.decide
@@ -550,7 +538,6 @@ def test_a_failing_case_is_logged_and_the_pass_goes_on(ops: Ops, monkeypatch: py
 
 
 def test_an_outcome_of_other_covers_is_refused(ops: Ops) -> None:
-    _runner(ops)
     _task, session, _ended = _case(ops)
     _decide(ops, _now(ops))
     [notice] = _notices(ops)
@@ -588,7 +575,6 @@ def _reported(ops: Ops, case: UUID, session: UUID, outcome: str) -> tuple[dict[s
 
 
 def test_a_case_whose_session_is_gone_or_no_longer_the_newest_is_superseded(ops: Ops) -> None:
-    _runner(ops)
     now = _now(ops)
     task, _session, ended = _case(ops)
     # a newer main session of the same task: the case's session is no longer the one that works on it
@@ -605,7 +591,9 @@ def test_a_case_whose_session_is_gone_or_no_longer_the_newest_is_superseded(ops:
     )
     assert _decide(ops, now) == {"superseded": 1}
     # a report of a session the hub holds no turn end of is bound to nothing and stored as no case (`store.record`)
-    gone = store.Report(UUID(ops.desk.org), UUID(ops.desk.wg), UUID(task), UUID(str(uuid7())), 1, "question")
+    gone = store.Report(
+        UUID(ops.desk.org), UUID(ops.desk.wg), UUID(task), UUID(str(uuid7())), 1, "question", UUID(str(ops.device.id))
+    )
     with transaction(ops.hub.pool) as connection:
         assert store.record(connection, gone, now) is None
     assert _events(ops, str(gone.session_id)) == []
@@ -613,7 +601,8 @@ def test_a_case_whose_session_is_gone_or_no_longer_the_newest_is_superseded(ops:
     lost = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause,"
-        " turn_at, turn_seq, at) VALUES (%s, %s, %s, %s, %s, %s, 'found', 1, 'question', %s, 1, %s)",
+        " turn_at, turn_seq, device_id, at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 'found', 1, 'question', %s, 1, %s, %s)",
         lost,
         lost,
         ops.desk.org,
@@ -621,6 +610,7 @@ def test_a_case_whose_session_is_gone_or_no_longer_the_newest_is_superseded(ops:
         task,
         str(gone.session_id),
         ended,
+        ops.device.id,
         now,
     )
     assert _decide(ops, now) == {"superseded": 1}
@@ -630,7 +620,6 @@ def test_a_case_whose_session_is_gone_or_no_longer_the_newest_is_superseded(ops:
 def test_a_delivery_that_raced_another_one_writes_it_once(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     """Two reports that both read the continuation undelivered: the unique index keeps one delivery and one audit
     row, and the second writes nothing (`written is None`)."""
-    _runner(ops)
     _task, session, _ended = _case(ops)
     _decide(ops, _now(ops))
     [notice] = _notices(ops)
@@ -645,7 +634,6 @@ def test_a_delivery_that_raced_another_one_writes_it_once(ops: Ops, monkeypatch:
 def test_a_held_audit_lock_answers_busy_and_writes_nothing(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     """The delivery waits for the global audit lock at most `LOCK_WAIT_MS`: a held lock answers `503` busy, and the
     transaction writes nothing, so the device reports the delivery again (ADR-1191)."""
-    _runner(ops)
     _task, session, _ended = _case(ops)
     _decide(ops, _now(ops))
     [notice] = _notices(ops)
@@ -668,7 +656,6 @@ def test_a_pass_takes_at_most_its_limit_and_the_next_goes_on_after_it(
 ) -> None:
     """More cases than one pass takes: the pass goes on after its last case (`jobs._after`), reading page after page
     past the decided cases (`store.undecided`), and starts at the first again once it reached the end."""
-    _runner(ops)
     monkeypatch.setattr(jobs, "DECIDE_LIMIT", 2)
     monkeypatch.setattr(store, "SCAN_PAGE_LIMIT", page)
     for _ in range(3):
@@ -681,7 +668,6 @@ def test_a_pass_takes_at_most_its_limit_and_the_next_goes_on_after_it(
 
 
 def test_a_hub_without_switches_decides_nothing(ops: Ops) -> None:
-    _runner(ops)
     _case(ops)
     context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: _now(ops), config=SimpleNamespace(features=None))
     assert jobs.decide_pass(context) == {}
@@ -693,7 +679,6 @@ def test_a_legitimate_wait_counts_also_without_a_turn_start_the_hub_holds(ops: O
     """A session whose reported turn end has no `working` transition before it (its start reached the hub with an
     older runner): the legitimate reasons are read from the case's own record time (`moved.legitimate`, `start` None),
     and a running test of the task still keeps the session at rest."""
-    _runner(ops)
     now = _now(ops)
     task, session = ops.session()
     _session(ops, session, "idle", now - timedelta(minutes=1))
@@ -717,7 +702,6 @@ def test_a_coordinator_task_is_left_to_its_jobs_only_while_the_hub_drives_its_pu
     request of the task (its next job continues the session); after a hand-back with no open pull request driven the
     task gets the turn rules of a task without the mode (`coordinator.store.normal_turns`), as for the moved-target
     answer, and its early stop is continued like any other (images/harness/RULES.md says exactly that)."""
-    _runner(ops)
     task, _session, _ended = _case(ops)
     _pull(ops, task)
     _mode(ops, task, "coordinator")

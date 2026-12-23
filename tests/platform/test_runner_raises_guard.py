@@ -351,14 +351,14 @@ def test_the_source_of_runner_version_is_read_strictly() -> None:
 
 
 GATES = {
-    "ADR-2194.json": ("agent_hub.notices.early_stop", "EARLY_STOP_RUNNER"),
     "PR-1970.json": (
         "agent_hub.notices.moved_target",
         "MOVED_TARGET_RUNNER",
     ),
 }
 """The runner version gates of the hub's notices and the raise file each one names (ADR-1299, amendment of
-2026-12-22)."""
+2026-12-22). The kind `early_stop` (#2194) has none: it is listed only to the device that reported its case, whose
+runner carries the change (`agent_hub.notices.early_stop`)."""
 
 
 def merge_versions(root: Path) -> dict[str, int]:

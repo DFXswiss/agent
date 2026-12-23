@@ -7,8 +7,10 @@
 -- moved-target check (20261221212136_moved_target_event). `early_stop_event` is append-only, one row per step of a case:
 --
 -- - `found`: the report (`case_id` = `id`): the session, its task, the rule's version, the kind of the early stop
---   (`cause`) and the turn's end - the session's `idle` or `suspended` transition the hub held when the report came
---   (`turn_seq`, its `seq`, and `turn_at`, its `at`): the hub orders turns by `seq` only;
+--   (`cause`), the turn's end - the session's `idle` or `suspended` transition the hub held when the report came
+--   (`turn_seq`, its `seq`, and `turn_at`, its `at`): the hub orders turns by `seq` only - and the device whose runner
+--   pushed the report (`device_id`): only that runner is known to carry this change, so the continuation is listed to
+--   that device alone and needs no runner version;
 -- - `final`: the case is not continued, with the reason (`reason`: legitimate, paused, stopped, a newer turn, the
 --   session no longer the task's newest main session, a mode or a kind of task that rests by its own rules, `limit` or
 --   `no_progress` with the count of continuations, `answers`);
@@ -40,7 +42,7 @@ CREATE TABLE hub.early_stop_event (
   CHECK ((event = 'final') = (reason IS NOT NULL)),
   CHECK (event <> 'ordered' OR answers IS NOT NULL),
   CHECK (answers IS NULL OR event IN ('ordered', 'final')),
-  CHECK ((event = 'delivered') = (device_id IS NOT NULL))
+  CHECK ((event IN ('found', 'delivered')) = (device_id IS NOT NULL))
 );
 -- one decision and one delivery per case, also against two deciders at once
 CREATE UNIQUE INDEX early_stop_event_decided ON hub.early_stop_event (case_id) WHERE event IN ('final', 'ordered');

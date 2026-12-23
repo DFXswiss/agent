@@ -103,14 +103,15 @@ the rule's version and the kind, the hub decides from its own state and continue
    - The `idle` record then names `early_stop {rule, cause}`, never the text; the runner carries it as the outbox audit `session.stopped_early {rule, cause, at}`, and the hub stores the case in `hub.early_stop_event` (migration `20261223084500_early_stop_event`, append-only).
 2. **Decision (the hub, job `earlystop.decide` at the moved-target check's interval, `agent_hub.movedtarget.jobs.DECIDE_INTERVAL_SECONDS` (30 s), while the switch is on, `agent_hub.earlystop.store`).**
    Each case once, in one transaction, in this order, each a `final` with its reason:
-   - the place: the task is open (`task_closed`), the session is its newest main session (`superseded`, also every subagent; the outbox refuses a subagent's report), it rests at the reported turn end (`newer_turn`: a person's prompt or a wake came first);
+   - the place: the task is open (`task_closed`), the session is its newest main session and still runs on the device that reported the case (`superseded`, also every subagent - the outbox refuses a subagent's report - and a session moved to another device), it rests at the reported turn end (`newer_turn`: a person's prompt or a wake came first);
    - the kinds of task that rest by their own rules: a hosted orchestrator (`orchestrator`), a process analysis (`analysis`), the mode `monitor` (`monitor`), a mode whose turn rule answers no turn end (`unanswered`: the coordinator mode while its machine drives an open pull request of the task,
      whose next job continues the session; after a hand-back with no open pull request driven, `agent_hub.coordinator.store.normal_turns`, the task gets the turn rules of a task without the mode, as for the moved-target answer, and its early stops are decided like any other);
    - pauses and stops: a session that is `suspended`, held by urgency or whose turn ended with a reason - a credit, budget or quota pause, a cut of the device (`paused`); one a person stopped or whose turn a person interrupted (`stopped`);
    - every legitimate wait (`legitimate`): a `human.question`, `human.approval` or `person.request` of the session since the person's prompt; a `task.complete` or `review.verdict` of the task that succeeded since the turn began; a `test.run` of the task that has not ended; a subagent of the task at
      work; an operation of the session that has not ended (one that answered `pending` with a wake, checks waited for with `wait_seconds`); a task the task captured with `person.request` that is not closed, also one of an earlier instruction (the read `agent_hub.tasks.completion._asked` keeps the task open for);
    - the bound (below): `no_person`, `limit`, `no_progress`.
-   Else `ordered`: the session's device gets the hint `notice_now` and lists the notice of the kind `early_stop` (`agent_hub.notices.early_stop`), only to a runner of the version the raise file `ADR-2194.json` gives (`EARLY_STOP_RUNNER`) or later.
+   Else `ordered`: the session's device gets the hint `notice_now` and lists the notice of the kind `early_stop` (`agent_hub.notices.early_stop`), only while it is the device that reported the case.
+   That gate needs no runner version: only a runner that carries this change reports an early stop, so the reporting device knows the kind; a number for the raise file `ADR-2194.json` would move with every raise file develop merges first and never converge (Review 1 at 3ef9efb).
    It is listed within the moved-target window `agent_hub.notices.moved_target.LIST_WINDOW` (six hours), while the session is idle, the task's newest main session and began no turn since.
    The device hands it only while the session rests at its turn end and no instruction of a person waits (`TURN_BOUND`), as an instruction of the platform (not a person) with the hub's sentence (`agent_hub.earlystop.texts`), and reports its delivery.
 3. **The bound.**
@@ -123,7 +124,7 @@ the rule's version and the kind, the hub decides from its own state and continue
    Continued stops and reached bounds are counted from these rows per reason and from the job's log line `earlystop.decide ordered=… limit=… no_progress=…`; no new metric.
 5. **The switch off.**
    The device state names no `early_stop_rule_version`, the route `GET /v1/device/early-stop-rule` does not exist, the job reads nothing and no continuation is listed: the behaviour before the change.
-   An older runner under a new hub hands no rule and is listed nothing; a new runner under an older hub finds no version and hands no rule; an older guest gets no rule.
+   An older runner under a new hub hands no rule, reports no case and is listed nothing; a new runner under an older hub finds no version and hands no rule; an older guest gets no rule.
 6. **ADR-1191.**
    The job's reads of a session's operations ask for the newest match in the order of `operation_session` (`ORDER BY created_at DESC, id DESC LIMIT 1`), as migration `20261222232441_attention_inputs_open` taught: without it the planner scanned `hub.operation` for a session with a long history.
    The route and the notice reads are timed with `tests/platform/hub/earlystop/test_earlystop_timing.py` and, in generic plans at a long-running volume, `test_earlystop_plan_timing.py` (hub-call inventory [M-PR2194](../hub-call-inventory/M-PR2194.md)).

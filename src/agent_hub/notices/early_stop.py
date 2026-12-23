@@ -4,8 +4,11 @@
   `LIST_WINDOW` that was not delivered, whose session is its open task's newest main session, runs on the requesting
   device, rests at the end of its turn (`idle`) and has started no turn after the case's turn ended (its `turn_seq`, in
   the hub's order of the session's transitions) - a prompt of a person or a wake that came first started that turn, and
-  the continuation is then left. Only while the switch `work_through` is on and only to a runner of
-  `EARLY_STOP_RUNNER` or later: an older runner knows no kind `early_stop` and would drop it. The text is the hub's
+  the continuation is then left. Only while the switch `work_through` is on and only to the device that reported the
+  case (`device_id` of the `found` row, `agent_hub.earlystop.outbox`): only a runner that carries this change reports
+  an early stop, so the gate needs no runner version, and an older runner, which knows no kind `early_stop`, is never
+  listed one; a session that moved to another device since is listed nothing (the job ends such a case `superseded`,
+  `agent_hub.earlystop.store.decide`). The text is the hub's
   (`agent_hub.earlystop.texts`), `prompt_id` derived from the case and the session
   (`agent_hub.autofix.delivery.prompt_id`), so a repeated hand-over is the same prompt and the guest takes it once.
 - `outcome`: `delivered` appends the case's `delivered` row once (the unique index `early_stop_event_delivered`) with
@@ -37,20 +40,13 @@ from agent_hub.notices import moved_target
 
 KIND = "early_stop"
 LINE = texts.LINE
-EARLY_STOP_RUNNER = 24
-"""The first runner version that hands notices of this kind: the version the raise file `runner_raises/ADR-2194.json`
-gives in merge order (ADR-1299, amendment of 2026-12-22), the thirteenth after the frozen 11, after `PR-2227.json`.
-Only this line names the number: the guard's merge order pins it (`tests/platform/test_runner_raises_guard.py`,
-`GATES`), so should another raise file merge first, that test fails until this number follows; every other text names
-the raise file."""
 LIST_WINDOW = moved_target.LIST_WINDOW
 """How old an ordered continuation the devices are still listed, the moved-target answers' window of the same job: one
 that waited longer is stale."""
-_RUNNER = "SELECT COALESCE(runner_version >= %s, false) FROM hub.device WHERE id = %s"
 _LISTED = (
     "SELECT o.case_id, s.id, o.cause FROM hub.session s"
     " CROSS JOIN LATERAL (SELECT e.case_id, f.cause, e.at FROM hub.early_stop_event e"
-    " JOIN hub.early_stop_event f ON f.id = e.case_id"
+    " JOIN hub.early_stop_event f ON f.id = e.case_id AND f.device_id = %(device)s"
     " WHERE e.session_id = s.id AND e.event = 'ordered' AND e.at > %(since)s"
     " AND NOT EXISTS (SELECT 1 FROM hub.early_stop_event d WHERE d.case_id = e.case_id AND d.event = 'delivered')"
     " AND COALESCE((SELECT w.seq FROM hub.session_transition w WHERE w.session_id = s.id AND w.state = 'working'"
@@ -65,8 +61,8 @@ _LISTED = (
 `agent_hub.notices.moved_target._LISTED` reads its answers (ADR-1191): a partial index of the device's sessions
 (`session_device_live`, or `session_device_occupying` where the planner prefers it) finds the sessions, and for each
 one a lateral subquery, kept from being pulled up by `OFFSET 0`, reads its ordered continuations of `LIST_WINDOW` by
-`early_stop_event_session` (`session_id`, `at`); the task, the delivery and the newest turn are lookups per row
-(`tests/platform/hub/earlystop/test_earlystop_plan_timing.py`)."""
+`early_stop_event_session` (`session_id`, `at`); the case's `found` row (its reporting device), the task, the delivery
+and the newest turn are lookups per row (`tests/platform/hub/earlystop/test_earlystop_plan_timing.py`)."""
 _ONE = (
     "SELECT f.org_id, f.wg_id, f.task_id, f.session_id, f.rule, f.cause, f.turn_at, f.at, f.turn_seq"
     " FROM hub.early_stop_event o"
@@ -87,11 +83,8 @@ _DELIVER = (
 
 def listed(connection: Any, device: UUID, limit: int, now: datetime, switches: Switches) -> list[dict[str, Any]]:
     """At most `limit` continuations the device is to hand now (module docstring), the oldest first; none for a `limit`
-    below one, while the switch `work_through` is off or for a runner before `EARLY_STOP_RUNNER`."""
+    below one or while the switch `work_through` is off; only the cases this device reported."""
     if limit < 1 or not switches.enabled(WORK_THROUGH):
-        return []
-    newer = connection.execute(_RUNNER, (EARLY_STOP_RUNNER, device)).fetchone()
-    if newer is None or not newer[0]:
         return []
     params = {"device": device, "since": now - LIST_WINDOW, "limit": limit}
     return [

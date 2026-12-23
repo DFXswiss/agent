@@ -30,6 +30,7 @@
     "cause": "question",
     "turn_at": {"time": "now"},
     "turn_seq": 1,
+    "device_id": {"uuid": "new"},
     "at": {"time": "now"}
   },
   "indexes": [
@@ -49,7 +50,7 @@
       "every step of a case of the early-stop check (#2194, migration 20261223084500_early_stop_event)"
     ],
     "append_only_sample": [
-      "a found row, its own case (case_id = id), of the early-stop check (#2194)"
+      "a found row, its own case (case_id = id), with the device that reported it, of the early-stop check (#2194)"
     ],
     "indexes": [
       "one decision and one delivery per case, the cases the job decides oldest first, and the session's continuations",

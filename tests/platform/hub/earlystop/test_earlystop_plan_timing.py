@@ -85,7 +85,7 @@ _SEED = (
     " SELECT md5('rt' || g)::uuid, %(org)s, %(wg)s, %(owner)s, (ARRAY['idle', 'closed'])[1 + g %% 2],"
     " %(now)s - make_interval(secs => g), %(now)s, %(now)s, CASE WHEN g %% 2 = 1 THEN %(now)s END,"
     " md5('pr' || g)::uuid FROM generate_series(1, %(requested)s) g",
-    # their cases: found, ordered and every second one delivered, half within the list window
+    # their cases: found (by the session's device), ordered and every second one delivered, half within the list window
     "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause, turn_at,"
     " turn_seq, answers, device_id, at)"
     " SELECT CASE WHEN e = 'found' THEN md5('c' || c)::uuid ELSE gen_random_uuid() END, md5('c' || c)::uuid,"
@@ -93,7 +93,7 @@ _SEED = (
     " CASE WHEN e = 'found' THEN 1 END, CASE WHEN e = 'found' THEN 'question' END,"
     " CASE WHEN e = 'found' THEN %(now)s - make_interval(mins => c %% 720) END,"
     " CASE WHEN e = 'found' THEN c END, CASE WHEN e = 'ordered' THEN 1 END,"
-    " CASE WHEN e = 'delivered' THEN md5('d' || (c %% %(devices)s))::uuid END,"
+    " CASE WHEN e IN ('found', 'delivered') THEN md5('d' || ((1 + c %% %(tasks)s) %% %(devices)s))::uuid END,"
     " %(now)s - make_interval(mins => c %% 720)"
     " FROM generate_series(1, %(cases)s) c CROSS JOIN unnest(ARRAY['found', 'ordered', 'delivered']) e"
     " WHERE e <> 'delivered' OR c %% 2 = 0",
@@ -119,11 +119,12 @@ _SEED = (
     " SELECT md5('ms' || g)::uuid, 1, 'working', NULL, %(now)s - interval '10 minutes', %(now)s - interval '10 minutes'"
     " FROM generate_series(0, %(listed)s - 1) g",
     "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause, turn_at,"
-    " turn_seq, answers, at)"
+    " turn_seq, answers, device_id, at)"
     " SELECT CASE WHEN e = 'found' THEN md5('mc' || g)::uuid ELSE gen_random_uuid() END, md5('mc' || g)::uuid,"
     " %(org)s, %(wg)s, md5('mt' || g)::uuid, md5('ms' || g)::uuid, e, CASE WHEN e = 'found' THEN 1 END,"
     " CASE WHEN e = 'found' THEN 'open' END, CASE WHEN e = 'found' THEN %(now)s - interval '2 minutes' END,"
-    " CASE WHEN e = 'found' THEN 2 END, CASE WHEN e = 'ordered' THEN 1 END, %(now)s - interval '1 minute'"
+    " CASE WHEN e = 'found' THEN 2 END, CASE WHEN e = 'ordered' THEN 1 END,"
+    " CASE WHEN e = 'found' THEN %(device)s::uuid END, %(now)s - interval '1 minute'"
     " FROM generate_series(0, %(listed)s - 1) g CROSS JOIN unnest(ARRAY['found', 'ordered']) e",
 )
 
@@ -163,7 +164,6 @@ def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]
     """Every parameterised read of the check with the parameters of the measured device, session, task and case."""
     session, task, case, device = ids["session"], ids["task"], ids["case"], ids["device"]
     return {
-        "notices._RUNNER": (early_stop._RUNNER, (early_stop.EARLY_STOP_RUNNER, device)),
         "notices._LISTED": (
             early_stop._LISTED,
             {"device": device, "since": now - early_stop.LIST_WINDOW, "limit": 100},

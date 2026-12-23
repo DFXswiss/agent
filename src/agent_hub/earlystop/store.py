@@ -12,7 +12,9 @@ or `suspended` transition the hub holds when the report comes, as a case of the 
 1. **Still the session's turn end, of a session that works a task through**: the task is open, the session is its newest
    main session, rests at the end of its turn (`idle`) and has no `working` transition after the reported turn's end;
    else `final` `task_closed`, `superseded` (also every subagent: it reports to its main agent) or `newer_turn` (a
-   person's prompt or a wake came first). A session of a hosted orchestrator (`orchestrator`), of a process analysis
+   person's prompt or a wake came first). A session that no longer runs on the device that reported the case (a
+   failover, a move) is `final` `superseded` as well: only the reporting device's runner is known to carry this change
+   (`agent_hub.notices.early_stop`). A session of a hosted orchestrator (`orchestrator`), of a process analysis
    (`analysis`) or of a task with the working mode `monitor` on (`monitor`) is never continued: each has its own
    rules of when it rests. A task whose mode answers no turn end (the coordinator mode, `answer_turn_end` false of
    `agent_hub.coordinator.turns`, read as the moved-target check reads it) is `final` `unanswered`: counted and
@@ -95,8 +97,9 @@ changed nothing (step 4)."""
 
 @dataclass(frozen=True)
 class Case:
-    """A `found` row: the case's ID, its place, the rule and cause it was matched with and the turn end it is bound to
-    (`turn_seq`, `turn_at`: the session's `idle` or `suspended` transition, `record`)."""
+    """A `found` row: the case's ID, its place, the rule and cause it was matched with, the turn end it is bound to
+    (`turn_seq`, `turn_at`: the session's `idle` or `suspended` transition, `record`) and the device that reported it
+    (`device_id`; None where a caller does not need it, as the delivery's `_ONE`)."""
 
     id: UUID
     org_id: UUID
@@ -108,6 +111,7 @@ class Case:
     turn_at: datetime
     at: datetime
     turn_seq: int = 0
+    device_id: UUID | None = None
 
     def as_moved_target(self) -> moved.Case:
         """The same case in the form of the moved-target check, whose legitimate reasons step 3 reads."""
@@ -128,8 +132,9 @@ class Decided:
 
 @dataclass(frozen=True)
 class Report:
-    """A guest's report of an early stop: the session's place, the rule's version and the cause. The time the guest
-    gave is not kept: the case is bound to the session's transition (`record`)."""
+    """A guest's report of an early stop: the session's place, the rule's version, the cause and the device whose
+    runner pushed it (the session runs there, `agent_hub.outbox.base.session_on_device`). The time the guest gave is not
+    kept: the case is bound to the session's transition (`record`)."""
 
     org_id: UUID
     wg_id: UUID
@@ -137,9 +142,12 @@ class Report:
     session_id: UUID
     rule: int
     cause: str
+    device_id: UUID
 
 
-_CASE_COLUMNS = "f.id, f.org_id, f.wg_id, f.task_id, f.session_id, f.rule, f.cause, f.turn_at, f.at, f.turn_seq"
+_CASE_COLUMNS = (
+    "f.id, f.org_id, f.wg_id, f.task_id, f.session_id, f.rule, f.cause, f.turn_at, f.at, f.turn_seq, f.device_id"
+)
 _UNDECIDED = (
     f"SELECT {_CASE_COLUMNS}, EXISTS (SELECT 1 FROM hub.early_stop_event d WHERE d.case_id = f.id"
     " AND d.event IN ('final', 'ordered')) FROM (SELECT * FROM hub.early_stop_event c WHERE c.event = 'found'"
@@ -244,7 +252,7 @@ def record(connection: Connection, report: Report, now: datetime) -> str | None:
             "turn_seq": end[0],
             "reason": None,
             "answers": None,
-            "device": None,
+            "device": report.device_id,
             "at": now,
         },
     )
@@ -264,9 +272,9 @@ def undecided(
         rows = connection.execute(_UNDECIDED, params).fetchall()
         for row in rows:
             after = (row[8], row[0])
-            if row[10]:
+            if row[11]:
                 continue  # decided already
-            cases.append(Case(*row[:10]))
+            cases.append(Case(*row[:11]))
             if len(cases) == limit:
                 return cases, after
         if len(rows) < SCAN_PAGE_LIMIT:
@@ -357,8 +365,8 @@ def _session_reason(connection: Connection, case: Case) -> _Session:  # noqa: PL
     state, device, depth, task_state, newest, unanswered, monitor, hosted, analysis, held = row
     if task_state == "closed":
         return _Session("task_closed", device)
-    if depth != 0 or newest != case.session_id:
-        return _Session("superseded", device)
+    if depth != 0 or newest != case.session_id or device != case.device_id:
+        return _Session("superseded", device)  # another session, or this one on another device than the reporting one
     turn = connection.execute(_NEWEST_TURN, (case.session_id,)).fetchone()
     if state not in moved.TURN_ENDED or (turn is not None and turn[0] > case.turn_seq):
         return _Session("newer_turn", device)  # a person's prompt or a wake came first

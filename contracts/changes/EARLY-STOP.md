@@ -22,11 +22,11 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
 
 ## Outbox: audit `session.stopped_early`
 - `{rule, cause, at}`: the rule's version and kind the guest named and the time of its idle record, for a main session's normal turn end; the runner only carries it.
-- The hub stores the case in `hub.early_stop_event` (append-only); an older hub refuses the item (`outbox.rejected`), and nothing else changes.
+- The hub stores the case in `hub.early_stop_event` (append-only) with the pushing device (`device_id` of the `found` row), on which the session runs; an older hub refuses the item (`outbox.rejected`), and nothing else changes.
 
 ## Hub decision: job `earlystop.decide` (only while the switch is on)
 - From the hub's own state only, in this order, each a `final` with its reason:
-  the session is its open task's newest main session (`task_closed`, `superseded` - also every subagent), rests at the reported turn end (`newer_turn`);
+  the session is its open task's newest main session and still runs on the device that reported the case (`task_closed`, `superseded` - also every subagent and a session moved to another device), rests at the reported turn end (`newer_turn`);
   no hosted orchestrator (`orchestrator`), no process analysis (`analysis`), no monitor (`monitor`), no mode whose turn rule `answer_turn_end` is false (`unanswered`: the coordinator mode while its machine drives an open pull request of the task, whose next job continues the session; after a
   hand-back with no open pull request driven, `agent_hub.coordinator.store.normal_turns`, the task gets the turn rules of a task without the mode and its early stops are decided like any other);
   not suspended, held by urgency or ended with a reason (`paused`), not stopped or interrupted by a person (`stopped`);
@@ -36,15 +36,17 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
 - Audit `session.early_stop {case_id, step, reason, answers}` for every decision (`ordered` names the cause as its reason) and for the delivery.
 
 ## Notices: kind `early_stop`
-- `GET /v1/device/notices` lists the hub's continuation for the session's device only while the switch is on and only to a runner of the version the raise file `ADR-2194.json` gives (`agent_hub.notices.early_stop.EARLY_STOP_RUNNER`) or later; `POST /v1/device/notices/{id}` with `kind` `early_stop` records its delivery once.
+- `GET /v1/device/notices` lists the hub's continuation only while the switch is on and only to the device that reported the case while the session still runs there; `POST /v1/device/notices/{id}` with `kind` `early_stop` records its delivery once.
 - `line` is the hub's own sentence after the platform's prefix (`agent_hub.earlystop.texts.LINE`): an instruction of the platform, not of a person.
 - The device hands it only while the session rests at its turn end and no instruction of a person waits (`TURN_BOUND`), and reports a lost delivery again (`REPORT_UNLISTED`), as for the kind `moved_target`.
 
 ## Runner version
 - One raise file, `runner_raises/ADR-2194.json` in `agent_runner` and the same bytes in `agent_hub`, kind `rule` (ADR-1299, amendment of 2026-12-22); `MINIMUM` stays as it is (ADR-1932).
-- The runner version is the frozen 11 plus the count of raise files, so this file gives the version of its position in develop's merge order, and `EARLY_STOP_RUNNER` is that version.
-- Only `EARLY_STOP_RUNNER` names the number, because the position moves while another raise file merges first: `tests/platform/test_runner_raises_guard.py` (`GATES`, the guard's own merge order) then fails until the constant follows, and no other text goes stale.
-- An older runner under the new hub hands no rule and is listed no continuation, so it behaves as before; a runner of this raise under an older hub finds no `early_stop_rule_version`, hands no rule and is listed nothing.
+- The kind `early_stop` is gated by no runner version: the version of an unmerged raise file moves with every raise file develop merges first, so a number written for it never converges.
+- The gate is the reporting device instead: only a runner that carries this change hands the rule to a guest and sends `session.stopped_early`, so the device that reported a case runs such a runner, and the continuation is listed only to it.
+- A session that moved to another device since (a failover, a move) is listed nothing; a case not decided yet is `final` `superseded`.
+- An older runner under the new hub hands no rule, reports no case and is listed no continuation, so it behaves as before; a runner of this raise under an older hub finds no `early_stop_rule_version`, hands no rule and is listed nothing.
+- A runner downgraded on the reporting device within the list window would get the notice and leave it out as malformed (`agent_runner.notices.delivery.notice_of`: an unknown kind, logged `notice_invalid`); nothing else changes, and the continuation is not delivered.
 
 ## Compatibility
 - Old runner, new hub: no rule reaches its guests, no case is reported, no continuation is listed to it.
