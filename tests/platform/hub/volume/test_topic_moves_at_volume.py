@@ -3,11 +3,21 @@ topic's workflow and an archive of a status answer within 100 ms at every size o
 its retry and every step of the job `workflows.moves`, with every statement behind them: the requests record the move
 and move no task (`agent_hub.workflows.moves`).
 
-**The scene and the served hub** follow `test_fields_subtasks_at_volume.py` (V39): own workflows at the live bounds (30
-statuses, 200 transitions); topic `A` with `TASKS` tasks of the first workflow spread over 5 of its non-default
-statuses, topic `B` likewise for the archive (copies grown in SQL); the whole database vacuumed and analysed; per cell a
-hub served by uvicorn on a loopback port, started as production starts it, its jobs not running; every request signed
-and sent over real HTTP, one at a time, measured by the hub's own figures (`agent_hub.http.timing`).
+**The scene.** Own workflows at the live bounds (30 statuses, 200 transitions); topic `A` with `TASKS` tasks of the
+first workflow spread over 5 of its non-default statuses, topic `B` likewise for the archive. Every tenth task of a
+topic (`SESSION_SHARE`) is a copy of one template task built through the hub (`scene.build_template`: one main session
+of 3 turns with its prompts, events, transitions, watcher, combination and audit rows), copied with every row of it by
+`scene.clone` (`scene` module docstring), which pads the audit to `AUDIT_ROWS` (production's 12 million unless the
+environment names fewer), and joins its topic and status with every trigger of `hub.task` (its row history); the other
+tasks are work items without a session, grown in SQL. So the tables the requests and the steps read beside the tasks
+(`hub.session`, `hub.event`, `hub.task_combination`, the audit) hold rows of the topics' tasks, and the planner's
+statistics count them: the whole database is vacuumed and analysed before the first cell (`quiet_whole`). Left empty as
+in the template: `hub.pr_link`, `hub.task_mode` and `hub.task_key` (the topics have no key; each is probed per task by
+its task index). The report prints the build's figures and the row counts (`moves-scene-json`).
+
+**The served hub** follows `test_fields_subtasks_at_volume.py` (V39): per cell a hub served by uvicorn on a loopback
+port, started as production starts it, its jobs not running; every request signed and sent over real HTTP, one at a
+time, measured by the hub's own figures (`agent_hub.http.timing`).
 
 **The cells:**
 
@@ -22,10 +32,13 @@ and sent over real HTTP, one at a time, measured by the hub's own figures (`agen
 - `archive`: `PUT /v1/orgs/{org}/workflows/{workflow}` archiving one held status of `B`'s workflow per request;
   `steps-archive`: every step until the move of `B` is done;
 - `retry`: `POST …/workflow/move/retry` of a move that failed after 20 steps of one more change of `A` (written
-  `failed` on the test's own connection before each request, its statuses and cursor as the steps left them).
+  `failed` on the test's own connection before each request, its statuses and cursor as the steps left them);
+- `change-beside`: `BESIDE` changes of `A` while the job runs beside them without its pause: a change waits for a
+  running step, which holds the organization's lock of the configuration.
 
 Marked `volume`: it runs alone, by hand (`-m volume`, CONTRIBUTING "Heavy test suites"); `AGENT_HUB_MOVES_TASKS`,
-`AGENT_HUB_MOVES_WARM` and `AGENT_HUB_MOVES_CHANGES` change the scene for a shorter local run.
+`AGENT_HUB_MOVES_WARM`, `AGENT_HUB_MOVES_CHANGES`, `AGENT_HUB_MOVES_BESIDE` and `AGENT_HUB_MOVES_AUDIT` change the scene
+for a shorter local run or a smaller disk.
 """
 
 from __future__ import annotations
@@ -52,6 +65,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.conftest import desk, fresh_state, published, world
 from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.volume import scene
 from tests.platform.hub.volume.test_fields_subtasks_at_volume import SESSION_REQUESTS, Cell, quiet_whole, served
 from tests.platform.hub.workflows.support import Flow, assign, capture, fields, move, status, topic
 
@@ -63,10 +77,18 @@ pytestmark = [pytest.mark.volume, pytest.mark.timeout(LIMIT_SECONDS)]
 TASKS = int(os.environ.get("AGENT_HUB_MOVES_TASKS", "100000"))
 WARM = int(os.environ.get("AGENT_HUB_MOVES_WARM", "300"))
 CHANGES = int(os.environ.get("AGENT_HUB_MOVES_CHANGES", "11"))
+BESIDE = int(os.environ.get("AGENT_HUB_MOVES_BESIDE", "20"))
+AUDIT_ROWS = int(os.environ.get("AGENT_HUB_MOVES_AUDIT", str(scene.PRODUCTION["audit"])))
+SIDE_SESSIONS = 1
+SESSION_SHARE = 10
+"""Every tenth task of a topic carries a session with its rows (`_seed`); the others are work items without one."""
+FIRST_NUMBER = 10_000_000
+SIDE_TURNS = int(os.environ.get("AGENT_HUB_MOVES_TURNS", "3"))
+SIDES = ("task_key", "task_combination", "task_watcher", "row_history", "pr_link", "task_mode")
+"""Tables beside the tasks whose row counts the report names besides `scene.counts`."""
 FIRST = 3
 HELD = 5
 CATEGORIES = ("todo", "inProgress", "completed")
-FIRST_NUMBER = 10_000_000
 BOUND = 0.1
 
 
@@ -80,7 +102,8 @@ def _flow(desk: Desk) -> Flow:
 
 
 def _grow(desk: Desk, database: HubDatabase, topic_id: str, count: int, held: list[dict[str, Any]]) -> None:
-    """`count` copies of a captured task of `topic_id`, grown in SQL, spread over the statuses `held`."""
+    """`count` copies of a captured task of `topic_id`, grown in SQL, spread over the statuses `held`: work items
+    without a session."""
     template = capture(desk)
     assert fields(desk, template, {"topic_id": topic_id}).status_code == 200
     with psycopg.connect(database.writer_url, autocommit=True) as seed:
@@ -100,6 +123,55 @@ def _grow(desk: Desk, database: HubDatabase, topic_id: str, count: int, held: li
             " s.model_consent FROM hub.task s, generate_series(1, %s) g WHERE s.id = %s",
             (first, kinds, len(held), ids, len(held), count, template),
         )
+
+
+def _seed(desk: Desk, database: HubDatabase, groups: list[tuple[str, list[dict[str, Any]]]]) -> dict[str, Any]:
+    """`TASKS` tasks for each topic of `groups`, spread over its statuses, with the rows of the tables beside them
+    (module docstring, "The scene"): every `SESSION_SHARE`-th task a copy of one template task built through the hub
+    (`scene.build_template`: its session, turns, events, transitions, watcher, combination and audit rows) by
+    `scene.clone`, which also pads the audit to `AUDIT_ROWS`, each copy joining its topic and status in one statement
+    per topic with every trigger of `hub.task` (its key, its row history); the others work items without a session
+    (`_grow`). The figures of the build and the row counts of the scene."""
+    template = scene.build_template(desk, sessions=SIDE_SESSIONS, turns=SIDE_TURNS)
+    agents = TASKS // SESSION_SHARE
+    total = agents * len(groups) + 1  # the template stays outside the topics
+    with database.admin() as admin:
+        (audit,) = admin.execute("SELECT count(*) FROM hub.audit").fetchone()  # type: ignore[misc]
+        (own,) = admin.execute(  # type: ignore[misc]
+            "SELECT count(*) FROM hub.audit WHERE task_id = %s OR session_id IN"
+            " (SELECT id FROM hub.session WHERE task_id = %s)",
+            (template.task, template.task),
+        ).fetchone()
+        pad = max(0, AUDIT_ROWS - int(audit) - int(own) * (total - 1))
+        built = scene.clone(admin, template, total, pad, desk.hub.clock(), devices=(template.device,))
+        (number,) = admin.execute("SELECT number FROM hub.task WHERE id = %s", (template.task,)).fetchone()  # type: ignore[misc]
+    first = int(number) + 100_000  # a copy `k` has the template's number + 100,000 + k (`scene.SPECIAL`)
+    started = time.monotonic()
+    with psycopg.connect(database.writer_url, autocommit=True) as seed:
+        for index, (topic_id, held) in enumerate(groups):
+            ids, kinds = [item["status_id"] for item in held], [item["category"] for item in held]
+            low, high = first + index * agents + 1, first + (index + 1) * agents
+            seed.execute(
+                "UPDATE hub.task t SET topic_id = %s, status_id = (%s::uuid[])[1 + t.number %% %s],"
+                " status = (%s::text[])[1 + t.number %% %s] WHERE t.org_id = %s AND t.number BETWEEN %s AND %s",
+                (topic_id, ids, len(held), kinds, len(held), desk.org, low, high),
+            )
+    built["topics"] = time.monotonic() - started
+    started = time.monotonic()
+    for topic_id, held in groups:
+        _grow(desk, database, topic_id, TASKS - agents - 1, held)  # and its captured template
+    built["work items"] = time.monotonic() - started
+    with database.admin() as admin:
+        found: dict[str, Any] = scene.counts(admin, template.device)
+        for table in SIDES:
+            found[table] = int(admin.execute(f"SELECT count(*) FROM hub.{table}").fetchone()[0])  # type: ignore[index]
+        found["in topics"] = int(
+            admin.execute(  # type: ignore[index]
+                "SELECT count(*) FROM hub.task WHERE topic_id = ANY(%s::uuid[])", ([topic for topic, _ in groups],)
+            ).fetchone()[0]
+        )
+    assert found["in topics"] == TASKS * len(groups), found
+    return {"built_seconds": {key: round(value) for key, value in built.items()}, "rows": found}
 
 
 class Steps:
@@ -204,17 +276,17 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
     monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
     monkeypatch.setattr(moves, "PAUSE_SECONDS", 0.0)
     began = time.perf_counter()
-    flows = [_flow(desk) for _ in range(CHANGES + 3)]
+    flows = [_flow(desk) for _ in range(CHANGES + 3 + BESIDE)]
     a = topic(desk)
     assert assign(desk, a, flows[0].id).status_code == 200
     held_a = [s for s in flows[0].statuses if not s.get("category_default")][:HELD]
-    _grow(desk, migrated_db, a, TASKS, held_a)
     w_b = _flow(desk)
     b = topic(desk)
     assert assign(desk, b, w_b.id).status_code == 200
     held_b = [s for s in w_b.statuses if not s.get("category_default")][:HELD]
-    _grow(desk, migrated_db, b, TASKS, held_b)
-    print(f"\nscene: {TASKS} tasks in A and in B, {CHANGES + 3} workflows, {time.perf_counter() - began:.0f} s")
+    seeded = _seed(desk, migrated_db, [(a, held_a), (b, held_b)])
+    print(f"\nscene: {TASKS} tasks in A and in B, {len(flows) + 1} workflows, {time.perf_counter() - began:.0f} s")
+    print("moves-scene-json: " + json.dumps(seeded), flush=True)
     quiet_whole(migrated_db)
     org, admin = desk.org, desk.scene.admin.browser.auth
     found: list[dict[str, Any]] = []
@@ -291,6 +363,15 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
         return client.post(f"/v1/orgs/{org}/topics/{a}/workflow/move/retry", json={})
 
     cell("retry", "POST", "/v1/orgs/{org}/topics/{topic}/workflow/move/retry", retry, FIRST + 50)
+
+    # changes of A while the job moves its tasks beside them: each may wait for a running step, which holds the
+    # organization's lock of the configuration (the retried move runs, and every change adds its statuses)
+    def change_beside(client: httpx.Client, index: int) -> httpx.Response:
+        return change(client, CHANGES + 2 + index)
+
+    with _job_beside(migrated_db, desk.hub.clock) as beside:
+        cell("change-beside", "PUT", "/v1/orgs/{org}/topics/{topic}/workflow", change_beside, BESIDE)
+    print(f"the job moved {sum(beside)} tasks beside the changes", flush=True)
     print("moves-report-json: " + json.dumps(found))
     for document in found:
         assert document.get("requests_over", 0) == 0, document

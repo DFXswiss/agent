@@ -187,17 +187,43 @@ def record_archive(
     )
 
 
+HOLDING_SQL = (
+    "SELECT c FROM unnest(%s::uuid[]) c WHERE EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = %s"
+    " AND t.status_id = c AND t.id > coalesce((SELECT m.cursor FROM hub.topic_move m WHERE m.topic_id = %s"
+    " AND m.state <> 'done' AND m.cursor_status = c), %s::uuid)) ORDER BY c"
+)
+
+
 def holding(connection: Connection, topic: UUID, statuses: Sequence[UUID]) -> list[UUID]:
     """The statuses of `statuses` a task of `topic` holds: one probe of the index `task_topic_status` each, whatever the
-    number of tasks."""
+    number of tasks; for the status the topic's move works on, above its cursor (`step`), so the probe skips the index
+    entries of the tasks the move took away, which stay until the table is vacuumed."""
     if not statuses:
         return []
-    found = connection.execute(
-        "SELECT c FROM unnest(%s::uuid[]) c WHERE EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = %s"
-        " AND t.status_id = c) ORDER BY c",
-        (sorted(set(statuses)), topic),
-    ).fetchall()
+    found = connection.execute(HOLDING_SQL, (sorted(set(statuses)), topic, topic, FIRST_ID)).fetchall()
     return [row[0] for row in found]
+
+
+def waiting(connection: Connection, topic: UUID) -> list[UUID]:
+    """The statuses a task of `topic` may hold that are no live status of its workflow: those of its move while it runs
+    or failed, none once it is done (module docstring, "Readers": the request writes the move in the transaction of the
+    change and the trigger `task_workflow_status` keeps every other write to a live status). So no request probes the
+    statuses of an earlier workflow, whose index entries a finished move left behind."""
+    found = connection.execute(
+        "SELECT statuses FROM hub.topic_move WHERE topic_id = %s AND state <> 'done'", (topic,)
+    ).fetchone()
+    return [] if found is None else list(found[0])
+
+
+def forget_cursor(connection: Connection, topics: Sequence[UUID], statuses: Sequence[UUID]) -> None:
+    """A status of `statuses` is live again for `topics` (a topic goes back to its workflow, an archive is taken back):
+    a cursor on it is forgotten, so no probe skips a task a person gives that status from now on."""
+    if topics and statuses:
+        connection.execute(
+            "UPDATE hub.topic_move SET cursor_status = NULL, cursor = NULL WHERE topic_id = ANY(%s::uuid[])"
+            " AND cursor_status = ANY(%s::uuid[])",
+            (list(topics), list(statuses)),
+        )
 
 
 def state(connection: Connection, topic: UUID) -> str | None:

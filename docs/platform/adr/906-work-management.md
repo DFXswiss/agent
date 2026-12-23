@@ -319,6 +319,13 @@ the contract changes `contracts/changes/WM-02.md`).
      An archive records it for every topic that uses the workflow and has a task in a status it archives; a change of a
      topic's workflow for the statuses of the old configuration its tasks hold (one probe of the index
      `task_topic_status` per status, migration `20261223082312_task_topic_status`, built concurrently).
+     A change probes only the live statuses of the old workflow and the statuses of the topic's move that runs or
+     failed, the only ones a task of the topic can hold (point 2), the move's status above its cursor; taking an archive
+     back probes only the topics whose move names the status.
+     So no probe reads the index entries a finished move left behind until the table is vacuumed: a probe of the
+     statuses of earlier workflows over 80,000 of them took 263.4 ms.
+     A status that is live for a topic again (it goes back to the workflow, an archive is taken back) forgets a cursor
+     on it.
      The job `workflows.moves` (`agent_hub.workflows.moves`) takes the due move, the organization's lock of the
      configuration, the move's row, then at most 10 tasks of its first status above the move's cursor (the highest task ID
      it moved of that status, so no step and no read walks the index entries of the tasks moved before), moves them to their final status with
@@ -351,9 +358,11 @@ the contract changes `contracts/changes/WM-02.md`).
      `cause` `status_archived` or `workflow_change`, under the admin of the change - so no rule runs on them, and a
      status a person or a rule gives a waiting task meanwhile is kept: the task holds a live status then and is no
      task of the move.
-  6. **Measured** through the served hub at 5,000 and 100,000 tasks of a topic: the change, the archive, the move's read
-     and its retry, and every step of the job, each within 100 ms with every statement (hub-call inventory
-     [M-PR2190](../hub-call-inventory/M-PR2190.md)).
+  6. **Measured** through the served hub at 5,000 and 100,000 tasks of a topic, every tenth with a session and its rows
+     and the audit padded (hub-call inventory [M-PR2190](../hub-call-inventory/M-PR2190.md)): the change, the archive,
+     the move's read and its retry, and every step of the job, each within 100 ms with every statement at 5,000 tasks.
+     At 100,000 tasks 6 of 23,603 steps and 4 statements went over 100 ms on the work VM, each spending almost all of
+     its time reading pages from its disk; that is open (priority 1) and named in M-PR2190.
 - **A whole workflow is sent back as it was read:** a status that stays archived may name its stored successor
   again; another successor is refused, because its tasks have theirs already.
 - **Bounds:** 50 live and 200 stored workflows and 20 live and 100 stored resolutions per organization, 30 live and

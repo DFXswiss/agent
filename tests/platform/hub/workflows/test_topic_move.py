@@ -207,6 +207,37 @@ def test_a_step_goes_on_above_its_cursor_and_forgets_it_with_its_status(
     assert _held(desk, tasks) == [own[0]] * 3
 
 
+def test_a_probe_starts_above_the_cursor_and_a_status_live_again_forgets_it(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The probes of a change read the statuses of the topic's move above its cursor, never the index entries of the
+    tasks the move took away (a probe over 80,000 of them took 263.4 ms, inventory M-PR2190): going back to the old
+    workflow is refused while a task above the cursor waits, and taken once none does - and then the status is live
+    for the topic again, so its cursor is forgotten and no later probe skips a task given that status."""
+    monkeypatch.setattr(moves, "BATCH", 2)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
+    old, (a1, _a2) = _flow(desk)
+    new, own = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, old.id).status_code == 200
+    tasks = _tasks(desk, subject, a1, 3)
+    assert assign(desk, subject, new.id, {a1: own[0]}).status_code == 200
+    assert moves.run(_context(desk)) == 2
+    assert desk.rows("SELECT cursor_status FROM hub.topic_move WHERE topic_id = %s", subject) == [(UUID(a1),)]
+    with desk.hub.pool.connection() as connection:
+        assert moves.holding(connection, UUID(subject), [UUID(a1)]) == [UUID(a1)]
+    response = assign(desk, subject, old.id, {own[0]: a1})
+    assert refusal(response)[:2] == (409, "conflict"), response.text
+    assert moves.run(_context(desk)) == 1
+    assert desk.rows("SELECT state, cursor FROM hub.topic_move WHERE topic_id = %s", subject) == [
+        ("running", max(UUID(task) for task in tasks))
+    ]
+    assert assign(desk, subject, old.id, {own[0]: a1}).status_code == 200
+    assert desk.rows("SELECT cursor_status, cursor FROM hub.topic_move WHERE topic_id = %s", subject) == [(None, None)]
+    _drain(desk)
+    assert _held(desk, tasks) == [a1] * 3
+
+
 def test_the_read_answers_404_for_an_unknown_topic(desk: Desk) -> None:
     response = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/topics/{new_id()}/workflow/move")
     assert refusal(response)[:2] == (404, "not_found")
