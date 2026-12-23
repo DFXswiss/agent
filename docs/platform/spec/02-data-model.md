@@ -320,26 +320,42 @@ Size limits from `04-crypto.md` E8.
   - No writer updates or locks a shared row, so writers never wait for each other's counts (#2093 Review 1: an in-place counter made them wait and deadlock).
   - Writer gets `SELECT` only; the fold deletes the rows (retention by the job), no export carries them: a restore inserts the sessions and the trigger counts them again as delta rows.
 - Table: `work_start` (WORK-START, hub migration `20261217193407_work_start_queue`, `contracts/changes/WORK-START.md`)
-  - Columns: `seq` bigint identity PK (the order of the central queue), `session_id` FK `session`, `caller` FK `device` (the device that polls the ticket), `ticket` text CHECK 16 lowercase hex digits (chosen by the runner), `cpus` int CHECK 1..64, `kind` CHECK in (`work`,`ci`), `created_at`, `closed_at` NULL.
+  - Columns: `seq` bigint identity PK (the order of the central queue), `session_id` FK `session`, `caller` FK `device` (the device that polls the ticket), `ticket` text CHECK 16 lowercase hex digits (chosen by the runner), `cpus` int CHECK 1..64, `kind` CHECK in (`work`,`ci`,`run`), `created_at`, `closed_at` NULL.
+    `run`: a `test.run` the hub places (hub migration `20261219103000_run_placement`, ADR-1776).
+  - Column `operation_id` uuid NULL (hub migration `20261219103000_run_placement`): the test operation of a ticket of kind `run`, and only of such a ticket (CHECK `work_start_run_operation`, NOT VALID for the rows before it); partial index `work_start_operation` (`operation_id`) WHERE `operation_id` IS NOT NULL.
   - Column `memory_mib` int CHECK 1..1048576: derived by the hub from the device class and the cores.
   - Columns `expires_at` (the lease, 30 s after the last poll), `retry_at` (when the ticket is judged again: the time of its first poll, then 3 s after each decision) and `target` FK `device` NULL (set while granted).
   - Column `disk_mib` NULL: the disk of the size, derived like `memory_mib`; NULL on a ticket written before migration `20261218034512_work_start_reason` until its next poll.
-  - Column `reason` NULL CHECK in (`turn`,`busy`,`disk`,`moving`,`refused`): why the ticket has no grant at its latest judgement; NULL while granted or not judged yet.
+  - Column `reason` NULL CHECK in (`turn`,`busy`,`disk`,`moving`,`refused`,`ineligible`): why the ticket has no grant at its latest judgement; NULL while granted or not judged yet.
+    A grant, also the placement of a run, and a judgement that names another reason overwrite it; `work_start_history` keeps the old value (hub migration `20261222151509_work_start_history_reason`).
+    `ineligible` (hub migration `20261219103000_run_placement`): no device of the workgroup may take the placed run now (keys, feature, version, a refusal within the hold).
   - Column `yield_pool` boolean NOT NULL DEFAULT false: the open grant orders the caller's ready agent pool VMs to give their disk (`grant_yield`), and a renewal answers the same order.
-  - Column `granted_at` timestamptz NULL (hub migration `20261219213156_work_start_granted_at`, #1855): when the ticket was granted; a ticket judged again loses it, a closed one keeps it.
+  - Column `granted_at` timestamptz NULL (hub migration `20261219213156_work_start_granted_at`, #1855): when the ticket was granted; a ticket judged again loses it (its old value kept in `row_history` since hub migration `20261222143700_work_start_history_granted_at`), a closed one keeps it.
     The hub counts the disk of every grant its device's last measurement does not hold (`agent_hub.scheduler.diskroom.reservations`, `contracts/changes/DISK-MEASURED.md`).
   - Column `room_elsewhere` boolean NULL (hub migration `20261222190010_work_start_room_elsewhere`, ML-18 of [runner-host-inventory.md](../runner-host-inventory.md)): whether another eligible device of the task had room for the start (size, room and disk) at a judgement that gave no grant; true once true, NULL before the first such judgement (`agent_hub.capacity.starts`, "Room elsewhere").
     The history trigger does not watch it: it only grows from NULL to false to true, so what it says (room elsewhere at some judgement or not yet) is never lost ([E-66](../KONZEPT.md#e-66)).
   - Partial index `work_start_granted_at` (`caller`,`granted_at`) WHERE `granted_at` IS NOT NULL: a device's grants since a time, by one probe (built concurrently, hub migration `20261219213157_work_start_granted_at_index`, ADR-1191).
   - Partial index `work_start_waiting_caller` (`caller`,`created_at`) WHERE `closed_at` NULL AND `target` NULL: the device monitoring's count (WORK-DISK).
-  - CHECK `target` NULL or (`target` = `caller` and `closed_at` NULL): a grant is always on the caller's own device and never on a closed ticket.
+  - CHECK `target` NULL or (`closed_at` NULL and (`target` = `caller` or `kind` = `run`)): a grant is never on a closed ticket, and only a ticket of kind `run` may be granted on another device than its caller (hub migration `20261219103000_run_placement`; before it a grant was always on the caller's own device).
   - UNIQUE (`session_id`,`ticket`,`caller`,`kind`).
   - Partial indexes `work_start_waiting` (`seq`) WHERE `closed_at` NULL AND `target` NULL (the waiting tickets in their order) and `work_start_granted` (`target`,`expires_at`) WHERE `closed_at` NULL AND `target` NOT NULL (the open grants of a device, which count in its occupancy and bookings).
   - Writer gets `SELECT, INSERT, UPDATE` and USAGE on the sequence `work_start_seq_seq`, no DELETE ([E-66](../KONZEPT.md#e-66)): a closed or lapsed ticket stays as a row.
   - History trigger `work_start_history` (hub migrations `20261218024906_work_start_history` and `20261222143700_work_start_history_granted_at`): a changed grant or close keeps the old `target`, `closed_at` and `granted_at` in `row_history`, selected by the session.
-  - The trigger fires only when `target`, `closed_at` or `granted_at` changes (`WHEN` condition), so a poll that only renews the lease or moves the retry time calls no trigger function; `granted_at` changes only together with `target`, so watching it fires on no further update.
+    Since hub migration `20261222151509_work_start_history_reason` it also keeps the old `reason` and `memory_mib` that a grant, a placement or a new judgement overwrites.
+  - The trigger fires only when `target`, `closed_at`, `granted_at`, `reason` or `memory_mib` changes (`WHEN` condition), so a poll that only renews the lease or moves the retry time, and a judgement that names the same reason again, call no trigger function; `granted_at` changes only together with `target`, so watching it fires on no further update.
   - Export: the rows go with the session's org (`agent_hub.backup.tables`, `SESSION_ROWS`).
   - Notes: written only by `POST /v1/device/work-start` (`agent_hub.capacity.starts.dispatch`, 03-api.md §6.1, 13-work-vm.md §2): a `poll` creates the ticket or renews its lease, a `refuse` gives a grant back, a `close` (or a session that ended, or a closed task) sets `closed_at`; a lease that lapsed without a close is taken up again by the next poll without its old grant.
+- Table: `run_placement` (rule E-92, ADR-1776, hub migration `20261219103000_run_placement`)
+  - Columns: `id` uuid PK, `work_start` bigint FK `work_start`, `operation_id` uuid, `session_id` FK `session`, `task_id` FK `task`, `source` FK `device` (the session's device), `target` FK `device` (the device the attempt runs on, also the source itself), `cpus` int CHECK 1..64, `memory_mib` int CHECK 1..1048576, `disk_mib` int CHECK 1..104857600.
+  - Column `state` CHECK in (`placed`,`accepted`,`running`,`ended`,`refused`,`lost`,`cancelled`), `reason` NULL (a code, CHECK `^[a-z][a-z0-9_]{0,63}$`), `outcome` NULL CHECK in (`passed`,`failed`,`error`,`timed_out`,`cancelled`).
+  - Column `start_nonce` NULL CHECK 32 lowercase hex digits: the target's fresh value of its one start report, so a repeated report with the same value gets the same `go` (`agent_hub.runplace.store`); no secret, it authorizes nothing by itself.
+  - Columns `created_at`, `expires_at` (the attempt's lease), `accepted_at`, `started_at`, `ended_at` NULL; CHECK (`state` live) = (`ended_at` NULL), CHECK `state` <> `running` or `started_at` NOT NULL, CHECK `start_nonce` NULL or `started_at` NOT NULL.
+  - Unique partial indexes `run_placement_live` (`work_start`) and `run_placement_operation_live` (`operation_id`) WHERE `state` IN (`placed`,`accepted`,`running`), and `run_placement_operation_started` (`operation_id`) WHERE `started_at` IS NOT NULL: one live attempt per ticket and per operation, and at most one attempt of an operation that ever started.
+  - Indexes `run_placement_target` (`target`,`expires_at`) and `run_placement_source` (`source`) WHERE the state is live, `run_placement_ticket` (`work_start`,`target`) and `run_placement_session` (`session_id`,`created_at`).
+  - Only metadata: the order, the workspace and the result pass between the two devices as ciphertext frames on their device sockets and are never stored by the hub ([E-67](../KONZEPT.md#e-67)).
+  - Writer gets `SELECT, INSERT, UPDATE`, no DELETE ([E-66](../KONZEPT.md#e-66)): an ended attempt stays as a row.
+  - History trigger `run_placement_history`: a change of `state` or `target` keeps their old values in `row_history`, selected by the session; a renewed lease calls no trigger function.
+  - Notes: written by `agent_hub.capacity.starts._admit_run` (`agent_hub.runplace.store.place`) and the routes `POST /v1/device/run-placements/report` and `/cancel` (03-api.md).
 - Table: `launcher_order` (ML-03, hub migration `20261222201830_launcher_orders`, `contracts/changes/ML-03.md`)
   - Columns: `id` uuid PK (the order's ID and its idempotency key), `device_id` FK `device` (a platform device), `kind` CHECK in (`start`,`stop`,`delete`), `spec` jsonb object of at most 4,096 bytes (the order's parameters without the boot data).
   - Columns `state` CHECK in (`queued`,`done`,`failed`,`expired`), `created_at`, `expires_at` (the latest begin, after `created_at`) and `ended_at` NULL (set exactly when the state is not `queued`).
@@ -361,6 +377,8 @@ Size limits from `04-crypto.md` E8.
     indexes (`org_id`,`category`,`since` DESC,`task_id` DESC), (`wg_id`,`category`,`since`), (`owner_id`,`category`,`wg_id`); `event` gets the partial index (`task_id`,`received_at` DESC) WHERE `kind` = `prompt`
   - Column `asked_since` NULL (ADR-076 addendum 2026-12-14, hub migration `20261214195512_open_questions`): the time of that migration for every record that existed then, null for a later one; rule 3a takes no question asked before it except the one the record shows.
   - Partial indexes of that migration: `operation_task_asked` on `operation` (`task_id`,`created_at` DESC,`id` DESC) WHERE `state` = `succeeded` AND `type` IN (`human.approval`,`human.question`), and `session_transition_typed` on `session_transition` (`session_id`,`received_at`) WHERE `state` = `working` AND `reason` = `typed_prompt`.
+  - Partial indexes of hub migration `20261222232441_attention_inputs_open` (ADR-1191, built concurrently): `pr_link_task_open` on `pr_link` (`task_id`,`created_at`) WHERE `session_id` IS NOT NULL AND `outcome` IS NULL, and `operation_task_running` on `operation` (`task_id`,`created_at` DESC,`id` DESC) WHERE `state` IN (`accepted`,`executing`).
+    The refresh asks for one row of each in that order, so neither lookup scans the table however few tasks hold most rows.
   - Notes: projection, ADR-076 (KOR-39); derived from task, session and operation metadata; written by `agent_hub.attention.store.refresh`, and by `agent_hub.attention.store.announce`, which only raises `updated_at` and resends the record after a change of the task's chosen device (contracts/changes/ATTENTION-STATE.md); exported with the org
 - Table: `session_transition` [AO]
   - Columns: (`session_id`,`seq`) PK, `state`, `reason`, `at` (device clock), `received_at`, `reported_by`
@@ -387,7 +405,8 @@ Size limits from `04-crypto.md` E8.
   - Notes: the limits the hub keeps centrally (ADR-818 §6, `agent_hub.models.limits`): a limit holds from `at` until `until`, a new version of its record or `ended_at` (set by a newer reading, or for the block of a record by an answered request after it);
     an `exhausted` mark of an own subscription also ends by a new version of it that is no login of the same account (a device's renewal, or an upload naming the account the current version's upload named), with `ended_at` set, never before the mark's `at`, and `ended_by` `version` (ADR-818 §6 amendment 2026-12-17);
     a `blocked` limit of a record carries in `identity` the version the observation named (`record_version`, ADR-818 §6 amendment 2026-12-14), else the record's version when the hub made the limit;
-    a `runner_refused` limit (ADR-818 §5) is kept under the access the refused order named - also `apikey:<owner>` for an own API key and `platform:<device>` for the platform key of a platform device - and holds for 300 s on the device that refused only;
+    a `runner_refused` limit (ADR-818 §5) is kept under the access the refused order named - also `apikey:<owner>` for an own API key and `platform:<device>` for the platform key of a platform device - and holds for 300 s on the device that refused only,
+    except the organization's record of a further program, which a refusal by a central executor that serves the session's relay bars for the sessions that relay serves (`access.org_program_step`, ADR-1882 decision 4);
     for a session whose task is pinned to a further program's family (ADR-1027) the own API key is `apikey:<family>:<owner>` and the own subscription `own:<family>:<owner>`, apart from the first program's `apikey:<owner>` and `own:<owner>` (`limits.own_api_key`, `limits.own_key`, `LIMIT_KEY`);
     read by the decision of a session's access, "My subscriptions" and the model picker alike (`agent_hub.models.quotas.further_usage`, `own_release`, `operator_files`); never deleted (the grants hold no DELETE, E-66); exported with the org
 - Table: `access_decision`
@@ -538,9 +557,9 @@ read three tables and no other: the columns of `task` (every field but two), the
 The list function
 `watchedBy` of WM-16a (ADR-906 §9) reads, beside those, the open rows of `task_watcher` with their task and the
 person's access to its workgroup (`wg_access`, `wg`, `org_member`); it adds no table, column or index either.
-The
-fields of the time of WM-16b (ADR-906 §9) read the two estimate columns of `task` and, for `time_spent`, the live rows
-of `work_log` (§2.4.8), summed once per task.
+The fields of the time of WM-16b (ADR-906 §9) read the two estimate columns of `task` and, for `time_spent`, the
+column `task.spent_seconds`, which the triggers `work_log_spent` and `work_log_spent_void` keep equal to the sum of
+the task's live work logs (§2.4.8).
 The fields `start` and `due` of WM-09 (ADR-906 §5) read the two date columns of `task` (§2.4.10) and are of the kind
 `day`, a calendar day without a time zone.
 
@@ -915,7 +934,8 @@ Nothing is deleted: the writer role has `SELECT`,
   - Notes: a log of work on a task: who, from when, how long, written by whom and when.
     Never changed and never deleted: a correction voids it (`voided_at`, `voided_by`, once), an edit adds the log that names it in `replaces_id` (at most one per log); the trigger `work_log_kept` (BEFORE UPDATE OR DELETE, `ENABLE ALWAYS`) refuses every other change, for every writer.
     No workgroup column: a log belongs to its task, whose workgroup never changes (ADR-906 §12 invariant 3).
-    The time spent on a task is the sum of its live logs (`voided_at` IS NULL), computed when it is read.
+    The time spent on a task is the sum of its live logs (`voided_at` IS NULL), kept on the task's row as
+    `task.spent_seconds` by the triggers `work_log_spent` and `work_log_spent_void` (below).
     At most 2000 live logs per task (the route, under the task's row lock)
 
 `task` gains two columns: `estimate_seconds` integer NULL CHECK `task_estimate_seconds` 0 to 999999999 (the original
@@ -930,6 +950,19 @@ The history trigger
 whichever writer overwrites it - the fields route, a work log that lowers the remaining estimate or a void that sets
 it.
 The previous hub code names neither column nor the table (ADR-906 §12 invariant 6).
+
+`task.spent_seconds` integer NOT NULL DEFAULT 0 (migration `20261222131500_task_spent_seconds`, ADR-1191) is the
+task's time spent: the sum of the `seconds` of its live logs.
+The statement triggers `work_log_spent` (AFTER INSERT ON `work_log`, transition table of the new rows) and
+`work_log_spent_void` (AFTER UPDATE, transition tables of the old and new rows), both enabled always, add the seconds
+of the live logs a statement inserts and subtract them on their void, for every writer.
+Each updates each task whose sum changes, once, in the order of the task IDs, with the sum of its rows, under the
+task's row lock the work-log routes already hold; a task whose sum stays is not touched and takes no lock.
+During a restore (`agent_hub.restoring`) they do nothing, because the task rows come with the exported value.
+The rows (`time.spent`), the query field `time_spent` and the sums `time_children` and `time_total` read the column,
+so neither a tree over `time_spent` nor a sum costs a lookup in `work_log` per task.
+At most 1209600000, so an integer holds it.
+The migration backfilled it in sixteen statements by the last hex digit of the task ID; no history trigger watches it.
 
 #### 2.4.9 The rank and the boards (WM-05, ADR-906 §3)
 
@@ -1151,12 +1184,15 @@ board).
 ### 2.7 Credentials and device requests
 
 - Table: `credential`
-  - Columns: `id` PK, `owner_id` (a user, or an organization for a company GitHub account), `owner_kind` CHECK in (`user`,`org`), `kind`, `version` int, `epoch` int, `header_text`, `ct`, `sig`, `created_at`, `updated_at`, `is_primary` bool (KOR-47)
+  - Columns: `id` PK, `owner_id` (a user, or an organization for a company GitHub account, a subscription it owns, ADR-1892, or its subscription of the second agent program, ADR-1882 as amended), `owner_kind` CHECK in (`user`,`org`), `kind`, `version` int, `epoch` int, `header_text`, `ct`, `sig`, `created_at`, `updated_at`, `is_primary` bool (KOR-47)
   - Notes: at most one primary record per owner and kind (`UNIQUE (owner_id, kind) WHERE is_primary`), every record of a kind other than `github`, `claude_subscription`, `mailbox` and `personal_rules` primary;
     several `github` records per owner (GitHub identities, ADR-078), up to 200 `claude_subscription` records per user (KOR-69, hub migration `0033_subscriptions`, ADR-090: further ones never primary;
     40 until 2026-12-04), up to 200 `mailbox` records per user (100 until 2026-12-04) (KOR-74, hub migration `0040_mailboxes`, ADR-099: the first one primary, further ones never) and up to 200 `personal_rules` records per user (hub migration `0075_personal_rules_per_workgroup`, ADR-478 §3:
     the general record primary, a record of one workgroup never), one `dfx_debug` record per user (DBG-01, hub migration `0046_dfx_debug`, ADR-110), one `kas` record per user (the KAS login of `subscriptions mailbox --from-kas`, hub migration `0061_kas_credential`), one `cloudflare_pages` record per user (the Cloudflare Pages token, CFP-01, hub migration `0090_cloudflare_pages_credential`,
-    ADR-524), one `telegram_bot` record per user (the user's Telegram bot of the hosted orchestrator, hub migration `0099_telegram_bot`, which also admits the kind in `credential_notice`; ADR-706), company records only of kind `github` and never primary; on disconnect the live row is deleted (only mutable content table);
+    ADR-524), one `telegram_bot` record per user (the user's Telegram bot of the hosted orchestrator, hub migration `0099_telegram_bot`, which also admits the kind in `credential_notice`; ADR-706);
+    the records of an organization by the check `credential_org_check`: its company `github` records and its `claude_subscription` records never primary (hub migration `20261221110000_subscription_transfer`, ADR-1892),
+    and at most one primary `openai_subscription` record, its subscription of the second agent program (hub migration `20261221215857_org_program_subscription`, ADR-1882 as amended on 2026-12-21);
+    on disconnect the live row is deleted (only mutable content table);
     its metadata stays in `row_history` (E-66, §2.10) and `ct` is never kept, except for a `personal_rules` record (the user's own text, kept sealed); nothing reads the kept row, so the record stays unusable
   - Index `credential_owner_kinds` (`owner_id`, `kind`) (rule E-87, hub migration `20261217172331_quota_push_indexes`): an owner's subscription records by kind, which the election of the polling device joins (`agent_hub.usage.polling._ELIGIBLE_OWNERS`), not every stored record.
 - Table: `github_default`
@@ -1343,13 +1379,24 @@ board).
     `class` (`release`, `superseded`, `draft`, `conflict`, `red`, `merge_ready`, `waiting`), `counted`, `merge_ready`, `release`, `read_at`, `written_by` (`delivery`, `read`, `reconcile`), `delivery_seq` NULL (set exactly for `delivery`), `claimed` (migration `20261214231556_core_pull_claimed`),
     `changed_at` NULL (migration `20261215213012_core_pull_facts`, ADR-1316 P5: the reader's time of the newest change of the row, of a check run or status of its head or of one of its A38 review comments; rows before it took their `read_at`),
     `review2_model` NULL (migration `20261221172108_core_review_model`: the policy's Review 2 model the runs were counted under; another one now makes a reconciliation read the pull request again),
+    `responsible_task` uuid NULL (migration `20261222190503_core_pull_responsible_task`, ADR-1137 section 6 amendment of 2026-12-22: the responsible task of the rule, kept by the database),
     `changed_files` NULL and `changed_files_head` NULL (both or neither, migration `20261222223012_core_pull_changed_files`, ADR-1417 addendum of 2026-12-22: GitHub's `changedFiles` of the reader's read of the pull request and the head SHA of that answer; the coordinator reads a head without change only while the count is 0 for exactly the row's `head_sha`)
-  - Keys: UNIQUE (`repo_id`, `number`), index `core_pull_open_counts` (`repo_id`, `class`) INCLUDE (`counted`, `merge_ready`, `release`) WHERE `state` = `open`, index (`head_sha`), index (`repo_id`, `number`) WHERE `state` = `open` AND NOT `claimed` (`core_pull_unclaimed`)
+  - Keys: UNIQUE (`repo_id`, `number`), index `core_pull_open_counts` (`repo_id`, `class`) INCLUDE (`counted`, `merge_ready`, `release`) WHERE `state` = `open`, index (`head_sha`), index (`repo_id`, `number`) WHERE `state` = `open` AND NOT `claimed` (`core_pull_unclaimed`),
+    index (`responsible_task`, `repo_id`) WHERE `state` = `open` (`core_pull_open_responsible`, the filter by responsible person, ADR-1516 section 6)
     Hub migration `20261217171330_core_pull_open_counts` built `core_pull_open_counts` in place of `core_pull_open_class` of the same key, so the summary's counts read the index alone.
-  - Notes: the current state of one pull request of a core repository, in the clear (ADR-1137 section 8); every overwrite is kept by `hub.keep_row()` (bump columns `read_at`, `written_by`, `delivery_seq`, `claimed`, `changed_at`).
+  - Notes: the current state of one pull request of a core repository, in the clear (ADR-1137 section 8); every overwrite is kept by `hub.keep_row()` (bump columns `read_at`, `written_by`, `delivery_seq`, `claimed`, `changed_at`, `responsible_task`).
+    `responsible_task` is the task of the rule of ADR-1137 §6 (the rows, else the title match), kept by the database in the transaction of every write of its inputs, with the locks and their order below;
+    the writes are (`hub.core_pull_claimed()`) a pull request written or its title changed, a link written, a task closed or opened again, a task created whose prefix a title names, and a repository's `coordinated` changed;
+    a link of role `created` takes its task's lock shared, as a working link does;
+    the advisory lock of an organization and a task prefix is one of 256 in all (`hub.core_pull_title_lock`: the key of `core_pull_title:<bucket>`, the bucket the hash of the organization and the prefix together modulo 256), so a transaction of many tasks or titles holds at most 256, whatever the number of organizations, and two prefixes of one bucket only wait for each other;
+    between the task and the repositories comes that lock: a task's insert takes it exclusive after the audit lock and before it looks for the pull requests of its prefix,
+    a writer of a title with a prefix shared before the repository's lock (`agent_hub.pulls.tasks.lock_claims` with the title; the trigger again), so the order is the audit lock, the task, the prefix, the repositories, the rows;
+    a backup restore (setting `agent_hub.restoring`, alone on the database) takes no prefix lock, neither for a task nor for a title, as it takes no task lock: one lock per organization and prefix in its one transaction would exhaust `max_locks_per_transaction`;
+    the sync of the list takes the repository locks of every repository whose `coordinated` it changes in the order of their keys before its first change (`agent_hub.pulls.sync.write_list`).
     `changed_at` is kept by the database for every writer (`hub.core_pull_changed()` before an insert or update of the row: the written `read_at` when a column but the bump columns changed; `hub.core_pull_changed_by()` after an insert of a `core_check` row of the head or a `core_review` row of the pull request, or an update that changes its state, result or head; none during a restore);
     the hub's own commit status `agent/hub` never moves it (hub migration `20261218195431_core_pull_changed_own_status`, ADR-1661 step 5);
     nor does a change of only `ci`, `ci_counts` and the `class` and `merge_ready` derived from them, which a check moves through its own row (hub migration `20261218204032_core_pull_changed_ci`);
+    nor does a change of only the derived `responsible_task` (hub migration `20261222190503_core_pull_responsible_task`, also during its back-fill);
     the facts of auto-merge built before it are stale (`hub.core_pull_facts`).
     `claimed` is true when a `core_pull_task` row makes the rule of ADR-1137 §6 name a task (a `created` or `title` row of a task of the hub, or a row of a working role of a task that is not closed).
     The database keeps it (`hub.core_pull_claimed()`: before the insert of the pull request, after the insert of such a row, after a task is closed or opened again);
@@ -1665,6 +1712,7 @@ board).
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `windows` jsonb NULL, `unreadable` bool (= `windows IS NULL`), `fetched_at`, `device_id`
   - Notes: the newest reading of each further Claude subscription (KOR-69, hub migration 0033, ADR-090 §4; the primary record keeps `quota_snapshot`)
   - Notes: also the newest reading of an owner's own subscription login of the second agent program (`quota.family`, 05-runner.md §10.6)
+    and of an organization's (ADR-1882 as amended on 2026-12-21: the central executor elected to measure the organization reports it with the organization as `owner_id`, [KONZEPT E-95](../KONZEPT.md#e-95))
 - Table: `subscription_need`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `cause` CHECK in (`token_expiring`,`token_expired`,`token_refused`,`renewal_failed`), `blocker` NULL CHECK in (`mailbox_missing`,`human_check`,`login_failed`,`manual`), `since`, `fetched_at` (`since <= fetched_at`), `device_id`
   - Notes: what a subscription (a further one or the primary record) needs before it can be measured again, as the measuring device reports it (`quota.need`, SUB-NEED, hub migration 0052, 05-runner.md §10.6a): `since` stays while the row exists, a newer reading without need removes it, it never expires; a new `blocker` notifies the owner (`subscription.attention`)
@@ -1689,7 +1737,7 @@ board).
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `bucket`) PK, `owner_id`, `at` (`bucket <= at`), `reading` jsonb, `state` jsonb, `fable_state` jsonb; indexes (`owner_id`, `bucket`), (`bucket`)
   - Notes: the course of the readings of every Claude subscription record, primary and further (SUB-HISTORY, hub migration 0062_subscription_history, ADR-091 §3c): per 5-minute bucket of the measurement time the newest measurement – the reading and the states as `GET /v1/me/subscriptions` gives them at its time;
     read for 90 days (job `subscriptions.prune_history`, which since E-66 keeps the older samples in `row_history`, §2.10; the newest sample of each record stays whatever its age); the hub computes the chart "net free" of `GET /v1/me/subscriptions/summary` from it (ADR-091 §3e)
-  - Notes: also the samples of an owner's own `openai_subscription` login, under that record, written after each `quota.family` (`history.record_family_reading`, 05-runner.md §10.6) with the states of a further subscription and the limit of `own:<family>:<owner>`
+  - Notes: also the samples of an owner's own `openai_subscription` login and of an organization's (ADR-1882 as amended on 2026-12-21; its owner the organization), under that record, written after each `quota.family` (`history.record_family_reading`, 05-runner.md §10.6) with the states of a further subscription and the limit of `own:<family>:<owner>`
 - Table: `operator_sample`
   - Columns: (`device_id`, `label`, `bucket`) PK, `at` (`bucket <= at`), `entry` jsonb; index (`bucket`)
   - Notes: the same per token file of a platform device: its snapshot entry with its windows at its read, from which the course of `GET /v1/me/subscriptions/summary` computes its entry of `GET /v1/orgs/{org}/quotas` then and after each later reset (an entry stored before as that computed entry is read back by `fable_floor`) (SUB-HISTORY, hub migration 0062_subscription_history);
@@ -1937,7 +1985,7 @@ without `ct`) and `device` (`device_history`; `device_history_platform` for a pl
 whose `kem_pub`, `sig_pub`, `state` and `certified_seq` are not watched because the platform log keeps them).
 `session` has two triggers as well: `session_history` on `UPDATE` and `session_history_delete` on `DELETE`.
 `task` has one trigger per group of watched columns: `task_history`, `task_history_workflow`, `task_history_tree`, `task_history_rank`, `task_history_time`, `task_history_sprint` and `task_history_dates`.
-The triggers of `task` and `work_start` fire only on `UPDATE`, as the hub deletes neither a task nor a work VM start.
+The triggers of `task`, `work_start` and `run_placement` fire only on `UPDATE`, as the hub deletes neither a task nor a work VM start nor an attempt of a placed run.
 `scope_epoch` is kept for `scope = 'cred'` only.
 
 The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) columns where there are any: `quota_snapshot`
@@ -1957,7 +2005,8 @@ The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) colum
 (– `package_ct`), `mailbox_use`, `mailbox_write`, `personal_rules_use`, `vault_send`, `github_app`, `github_default`, `github_enablement`,
 `agent_profile`, `dfx_issuer`, `dfx_key` (– `envelope`), `device` (w every column but its key, `updated_at`,
 `enrolled_at`, `load_score`, `load_measured_at`, `free_milli` and `free_binding`: those four are a copy of the newest row of `device_load` [AO]), `vm` (every column, also a `SET NULL` by a foreign key),
-`work_start` (update only, w `target`, `closed_at`, `granted_at`, only when one of them changed; `20261218024906_work_start_history`, `20261222143700_work_start_history_granted_at`),
+`work_start` (update only, w `target`, `closed_at`, `granted_at`, `reason`, `memory_mib`, only when one of them changed; `20261218024906_work_start_history`, `20261222143700_work_start_history_granted_at`, `20261222151509_work_start_history_reason`),
+`run_placement` (update only, w `state`, `target`, only when one of them changed; `20261219103000_run_placement`),
 `session` (w the placement: `device_id`,
 `vm_id`, `estimate_ms`, `placed_at`, `wait_until`, `wait_at`, `github_wait_until`, `github_wait_at`, `not_before`,
 `retry_wait_until`, `retry_wait_at` (migration `20261210235036_retry_wait`); and the newest release mark of `0103_task_move_marks`:

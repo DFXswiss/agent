@@ -47,6 +47,7 @@
     ["claimed", "boolean"],
     ["changed_at", "timestamp with time zone"],
     ["review2_model", "text"],
+    ["responsible_task", "uuid"],
     ["changed_files", "integer"],
     ["changed_files_head", "text"]
   ],
@@ -69,7 +70,8 @@
   "notes": {
     "columns": [
       "the time of the newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)",
-      "the Review 2 model of the policy the runs were counted under (migration 20261221172108_core_review_model)"
+      "the Review 2 model of the policy the runs were counted under (migration 20261221172108_core_review_model)",
+      "the responsible task of ADR-1137 section 6, kept by the database (ADR-1191 V47, migration 20261222190503_core_pull_responsible_task)"
     ],
     "plaintext_allowed": [
       "closed list no_defect/defects/invalid",
