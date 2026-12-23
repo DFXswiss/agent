@@ -250,6 +250,8 @@ No legal advice.
 - **Effect on Linux VMs on the same device.**
   The licence limit binds macOS VMs only; Linux VMs have no fixed limit ([APPLE-FORUM] of spec 16).
   On an M6 device two macOS VMs of 4 cores take 8 of 12 packages and 16 GiB of RAM, so the device keeps 4 packages for Linux VMs while they run.
+  Two macOS VMs of 8 cores do not fit on an M6 device: 16 packages exceed its 12, 32 GiB exceed its VM budget of 28 GiB ([E-84](../KONZEPT.md#e-84) point 12), and 240 GiB of disk exceed its 180 GiB for VMs (point 1).
+  So on M6 a second macOS VM is admitted only within 12 packages, the 28 GiB budget and 180 GiB of disk together, that is 4 + 4 or 4 + 8 cores.
   On an M5 device the same two VMs take 8 of 18 or 36 cores and 16 GiB of about 124 to 488 GiB of memory for VMs, and the class is handed out several times over (E-84 point 11 g), so its room for Linux VMs is not fixed by packages.
   On both, the admission counts them like any VM and adds the counter of Decision point 7.
 
@@ -349,6 +351,8 @@ No legal advice.
 - Confirms: Lima as the first choice (section 8.6), the licence way 2B(iii) for DFX's own software only and the hard counter of two macOS VMs per device (sections 8.1 and 8.4), the IPSW pinned by digest and an image rebuilt with every macOS and Xcode release (section 8.3), signing keys never in pull request VMs and signed releases on a separate way (section 9.6).
 - Updates facts: issue 4614 is closed and the headless display is in Lima's documentation for the unreleased 2.4 (section 8.3 still says open); Lima 2.3.1 is the newest release; Xcode 27.3 needs macOS 26.6 or later; Xcode ships as an `.aea`, and 27.3 is the final release supporting the `.xip` format (Q3).
 - Changes: section 8.6 recommends a pilot on one pool device; this concept places macOS VMs on any runner device, as the owner's words of 2026-12-23 and E-78 point 6 require, and section 10.2's "pool device with macOS VMs" becomes every runner device.
+- Changes: section 10.2 asks for RAM for two macOS VMs above the host reserve ("32 + 2 × 16 = 64 GiB", with the default reserve of 32 GiB of section 10.1) and about 100–110 GB of disk, which a class M6 device with 32 GB and a VM budget of 28 GiB cannot give (E-84 points 1 and 12).
+  This concept replaces those figures with the class table of [E-84](../KONZEPT.md#e-84) and the device's VM budget (28 GiB on M6, Q4); the figures of section 10.2 are updated when the kind is built (MV-08).
 - Changes: the trigger is a tag order at the hub (way B), not a GitHub runner; it needs no GitHub Actions workflow, so it holds under D-2 as changed on 2026-11-30 and its D-2 (e) (section "Context").
 - Adds: the per-order delivery of the signing secrets into the memory of one VM (Decision point 4), built only after the owner's change of E-78 point 5 and of ADR-538 section 4c, the secrets kept in the executor device's secrets socket, and the alternative of signing at the central executor as an owner decision (D-2240-2).
 
@@ -414,6 +418,7 @@ No legal advice.
 - **D-2240-8 The size of a macOS build VM.**
   - Options: (a) a size of the class table (4 or 8 cores), its disk following; (b) a new row of the catalogue for macOS VMs.
   - Recommendation: (a) if MV-01 shows a release build fits; (b) only on the owner's change of E-84.
+  - Either way the sizes replace the RAM and disk figures of spec 16 section 10.2, and on an M6 device two macOS VMs fit only as 4 + 4 or 4 + 8 cores (Q4).
 
 ## Open questions
 
@@ -518,6 +523,7 @@ Each package is one pull request; none starts before the owner's decisions it de
   - Depends on: MV-01 to MV-07.
   - Acceptance:
     - spec 16 section 8 and section 10.2 and spec 17 name the macOS VM kind; a runbook covers the image release and a failed upload;
+    - section 10.2's RAM requirement (host reserve plus two VMs of 16 GiB) and its disk figure are replaced by the figures of the class table and the device's VM budget (Q4);
     - DFXswiss/btc-wallet releases one tag through the order, and its GitHub-hosted iOS release job is removed in its own pull request.
 
 ## Sources
