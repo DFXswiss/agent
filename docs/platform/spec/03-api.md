@@ -1061,18 +1061,19 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: `{remaining_seconds?}` → `{worklog,time}`: the live log is voided (`voided_at`, `voided_by`; the row stays, E-66); the remaining estimate stays unless `remaining_seconds` names it; another person's log needs an admin of the organization (`403 forbidden`); a log of another task or none is `404 not_found`, a voided one `409 conflict` `voided`.
     Audit `task.worklog_void`
 - Endpoint: `GET /v1/tasks/{task}/todos?after` **(new, pull-request-records.md "The to-do list of a task"; feature `task_todos`)**
-  - Right: task:read
+  - Right: task:read, and a member of the task's organization (support under a workgroup release gets `404 not_found`)
   - Request → Response: → `{todos:[task_todo],next_after,open_todos}`: 50 to-dos of the task by position after `after` (the `next_after` of the page before; null at the end), one range of `task_todo_item_position`, and the count of open to-dos the task keeps;
     `task_todo` `{id,task_id,position,origin,record_id,finding_position,pull,session_id,created_by,created_at,state,state_at,done,dropped_by}` with `pull {repo,number}` and `done {repo,number,head_sha,session_id,by}` (repositories as `owner/name`);
     the texts stay sealed (`task.todo`, or the `operation.params` of a session's `task.todo_add`, `ref` = the to-do); read log `read.task.todos`; `404 not_found` for a task the caller cannot read
 - Endpoint: `POST /v1/tasks/{task}/todos` **(new, pull-request-records.md; feature `task_todos`)**
-  - Right: task:write
+  - Right: task:write, and a member of the task's organization (`404 not_found` otherwise)
   - Request → Response: `{todo_id}` → `{todo,open_todos}`: a person's to-do (origin `person`) at the end of the list; `todo_id` is the `ref` of its sealed `task.todo` the client stores; an existing ID `409 conflict` `todo_exists`, the 201st open to-do `413 quota_exceeded` `open_todos_limit`; audit `task.todo_add`
 - Endpoint: `POST /v1/tasks/{task}/todos/{todo}/done` / `POST /v1/tasks/{task}/todos/{todo}/drop` **(new, pull-request-records.md; feature `task_todos`)**
   - Right: task:write
   - Request → Response: `{repo,number,head_sha}` / `{}` → `{todo,open_todos}`: an open to-do done by a pull request at its head, or dropped naming the caller (only a person drops a to-do);
     the pull request is one of a listed and coordinated core repository of the organization (another repository `404 not_found`, also one the hub reads only for the overview, ADR-1516 section 2);
-    a to-do that is not open `409 conflict` `todo_state`, one of another task `404`; the row stays; audit `task.todo_done` / `task.todo_drop`
+    a to-do that is not open `409 conflict` `todo_state`, one of another task `404`; the row stays; audit `task.todo_done` / `task.todo_drop`;
+    done only by a pull request of the task (its `hub.core_pull` row names the task as responsible; otherwise `404 not_found` `pull`) at the head that row keeps (otherwise `409 conflict` `head`); both routes for members of the task's organization only (`404 not_found` otherwise)
 - Endpoint: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos?before` **(new, pull-request-records.md; feature `task_todos`)**
   - Right: org:member
   - Request → Response: → `{todos:[task_todo],next_before}`: the to-dos the pull request left, newest first, 50 a page (`before` the ID of the last to-do of the page before), one range of `task_todo_item_pull`; members only, also for a public repository; read log `read.org.pull_todos`;
@@ -7021,13 +7022,20 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: –
   - Window: –
   - Result: `{todos, next_after, open_todos}` (as `GET /v1/tasks/{task}/todos`) / `{todo, open_todos}`; only the session's own task; the hub answers when it accepts the registration, a repetition answers the to-do as it stands; 200 open to-dos ⇒ `limit_exceeded`; while the feature is off ⇒ `unknown_type`
+  - Repetition (`task.todo_list`, `task.todo_add`, `task.todo_done`): the hub keeps the SHA-256 of the first accepted registration's `task_todo` in its audit row `operation.accepted` (`task_todo`), never the field itself.
+    A repeated field that does not fit its type ⇒ `400 params_invalid` with the pointer `/task_todo`; a different or missing field ⇒ `409 id_conflict`; registrations accepted before the digest existed keep the check by the facts.
+    The work runs before that row, which also keeps whether this operation's work was refused (`task_todo_refused`), so a repetition answers what its own operation did, never another operation's success.
+    An unchanged `task.todo_done` whose work was done answers the to-do as it stands now; else the refusal the facts give now, or `todo_state`; one whose work was refused for facts that hold now ⇒ `params_invalid` reason `first_refused` (the to-do stays open).
+    An unchanged `task.todo_add` whose work was refused never answers a to-do of its ID: a to-do with that ID ⇒ `params_invalid` `todo_exists`, the task at its limit of open to-dos ⇒ `limit_exceeded` `open_todos_limit`, else `params_invalid` `first_refused`.
 - Type: `task.todo_done` / `task.todo_drop` (pull-request-records.md; feature `task_todos`)
   - Params: `{todo_id, repo, number, head_sha}` / `{todo_id}`
   - Formal checks (runner): `repo` and `number` as `github.get_pull_request`, `head_sha` a full SHA; class `write`; the registration carries `task_todo` with the same fields
   - Dedupe fields: –
   - Window: –
   - Result: `{todo, open_todos}`; a to-do of the session's own task done by a pull request at its head (a to-do that is not open ⇒ `params_invalid` `todo_state`);
-    the pull request is one of a listed and coordinated core repository of the organization (another repository ⇒ `not_found`);
+    the repository is a listed and coordinated core repository of the organization (another repository, also one the hub reads only for the overview ⇒ `not_found` reason `repo`);
+    the pull request is the task's own: its `hub.core_pull` row names the task as responsible (otherwise ⇒ `not_found` reason `pull`);
+    the head is the one that row keeps (otherwise ⇒ `params_invalid` reason `head`); a to-do of another task or none ⇒ `not_found`;
     `task.todo_drop` is always `denied` `rights_denied`: only a person drops a to-do (`POST /v1/tasks/{task}/todos/{todo}/drop`, `agent-platform todo drop`)
 - `task.complete` towards a hub of `limits.api` 10 carries `task_todo {}`; while the feature `task_todos` is on and the task has an open to-do the hub answers `todo {error: params_invalid, reason: open_todos, open_todos}` and the operation fails naming their count (the second condition of a finished task)
 - Type: `mac.request` / `mac.release` (ADR-325)
