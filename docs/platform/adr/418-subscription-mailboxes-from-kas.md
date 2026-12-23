@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-02; operator's request of the same day)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the `kas` record is opened, and the mailbox it sets is checked, only by the central executor; runner devices of the platform cache no credential record from P6 (§2, §6); devices of an organization keep this decision until D-538-1 (§6).
+Amended 2026-12-23 by the owner's decision on the KAS login (section "Amendment of 2026-12-23" below, with [ADR-1892](1892-subscriptions-owned-by-an-organization.md)): the `kas` record belongs to the organization; a user's record stays only until it is moved.
 
 - [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-31](../KONZEPT.md#e-31), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no
@@ -127,6 +128,54 @@ Builds on [ADR-100](100-parallel-subscription-logins.md) §1 (an own mailbox per
   An agent tool
   from before leaves a `kas` record out of `credentials list`; a web client from before shows its credentials list as
   unavailable while a `kas` record exists, until it is reloaded from the updated hub that serves it.
+
+## Amendment of 2026-12-23: the KAS login belongs to the organization
+
+The owner decided on 2026-12-23: an active admin of an organization has access to everything of that organization, the KAS login of the mail provider included, without a grant per person; the KAS login is a login of the company, not of a person, so an organization is the only owner of a `kas` record.
+This answers the open question of ADR-1892 with yes.
+Everything below is behind the switch `org_kas` (`src/agent_hub/features.json`, contracts change ORG-KAS); while it is off, sections 1 and 2 hold as written.
+No new ADR is needed: the decision changes the owner of the record of this ADR within the key and rights model of ADR-1892, as ADR-1882 amended ADR-1892 for the second program's subscription.
+
+### The record
+
+- An organization owns at most one `kas` record, its primary record of the kind (migration `20261223083109_org_kas` widens `credential_org_check`; the unique index `credential_owner_primary` keeps it to one).
+  More than one KAS account per organization is not supported.
+- It is sealed under the organization's credential key `OCK` (ADR-1892 section 2): its readers are the active admins and their agents that are not revoked (and the central executors, which never open it: the device routes serve an organization only its records of `records.ORG_PRIMARY_KINDS`, so no device reads it and no change of it is noticed to a device).
+  Its verdict, the right `org:admin` and the `404` rule are those of ADR-1892: a member that is no admin, a former admin and an admin of another organization get `404 not_found`.
+- Every active admin stores, replaces, reads and removes it: `PUT`, `GET` and `DELETE /v1/orgs/{org}/kas` (`agent_hub.credentials.orgkas`), audited `credential.put` and `credential.delete` with `owner_kind` `org`.
+  Its body is unchanged (`contracts/credentials/kas.json`).
+- The rotation of `OCK` (`subscriptions org-rotate`) seals it again with every other record of the organization, all or nothing; `GET /v1/orgs/{org}/subscriptions` lists it among `program_records` for it.
+- A user stores no new `kas` record any more: `PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned`.
+  A user's record from before is never deleted or lost silently: it stays readable and deletable for its owner and is sealed again by every rotation of the owner's `CK`, and `credentials list` names it with the command that moves it.
+- **The move** (`POST /v1/orgs/{org}/kas/move`, `agent-platform credentials move-kas`): the owner's client opens its own record with `CK` and seals the same body under `OCK` with the same ID and the next version; the hub changes the owner of the same row in one statement, so the user's record disappears exactly when the organization's is stored.
+  While the organization holds a record already nothing changes (`409 conflict`, reason `exists`).
+
+### The password and the reveal
+
+- An admin must be able to sign in to the provider's web panel, so reading includes the password.
+- It is shown only on an explicit command or click of the person's own identity: `agent-platform credentials reveal-kas` (the tool refuses an agent with its own identity, `owner_only`, and a session refuses the command) or the web's "Show password".
+- The client opens the record itself and first reports the reveal to the hub (`POST /v1/orgs/{org}/kas/reveal` with the version it opened).
+  The hub admits only the person's own identity (`403 forbidden`, reason `human_only`, for an agent with its own identity or one paired to a session) and writes the audit row `credential.reveal` without the value; the client shows the password only after that answered.
+  The password never appears in a list, a log, an audit detail, an error or a test output.
+- An admin's agent is technically a reader of `OCK` (ADR-1892 section 2) and can open the record; the rule is enforced where it can be: the hub's reveal route, the tool's refusal of an agent, the session's refusal of the command, and `subscriptions mailbox --from-kas`, which runs only as the person's own identity.
+
+### `subscriptions mailbox --from-kas`
+
+- While the switch is on it takes the organization's KAS login only (`--org`, else the caller's only team organization), for every active admin alike, and the organization's subscriptions only, each opened with `OCK`; their mailboxes are stored and checked as the organization's.
+- A further subscription of the user's own is no candidate then (`--id` of one is `kas_not_org`): the owner decided "the organization's login only", so it moves to the organization first (`subscriptions transfer`).
+  Its mailbox still counts as `in_use`.
+- Every safety rule of section 2 stays: the dry run, the exact match, `in_use`, `shared`, `records_unverifiable`, `autologin_unknown`, the flood delay, the order of the writes and the person's own identity.
+
+### Private organizations
+
+- The hub treats a private organization like any organization: its only member is its admin, so its `kas` record is that person's in effect.
+- The tool's default organization is the caller's only team organization; a private one is taken only when `--org` names it.
+
+### Order of deployment
+
+- The hub deploys first.
+- An agent tool or web client from before against the new hub: `credentials set-kas` gets `403 forbidden` (`org_owned`) and stores nothing; a user's record stays as it is; `subscriptions org-rotate` of a tool from before seals the organization's `kas` record again from `program_records` by its header, so its rotation stays complete.
+- A new tool against a hub from before: the hub names no `org_kas` in `GET /v1/config`, so the tool keeps the user's record as before and the organization's commands answer `hub_refused` (`org_kas_off`); a route the hub does not have answers `404`, which the tool reports as `org_kas_missing`.
 
 ## Alternatives considered
 

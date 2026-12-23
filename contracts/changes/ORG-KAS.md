@@ -20,6 +20,11 @@ Everything new is behind the feature `org_kas` (`config.response.json`); off, no
 ## Audit (`audit/`, `enums/audit-actions.json`)
 - New action `credential.reveal` (`audit/credential.reveal.json`: `kind` `kas`, `version`, `owner_kind` `org`) and the read action `read.org.kas`.
 
+## Agent tool (11-agent-access.md section 8.4, `agent_platform.orgkas`)
+- `credentials set-kas --login [--org]` stores the organization's record while `features.org_kas` is on (else the user's own as before); `show-kas`, `reveal-kas` (the person's own identity only, after `POST .../kas/reveal` answered), `move-kas` and `delete-kas` take `--org`, else the caller's only team organization.
+- `subscriptions mailbox --from-kas [--org]` takes the organization's login and subscriptions only; `subscriptions org-rotate` seals the `kas` record again and answers `kinds`.
+- New tool reasons: `org_kas_off`, `org_kas_missing`, `org_kas_exists`, `kas_org_missing`, `kas_org_ambiguous`, `kas_not_org`, `kas_unverifiable`, and the hub's `org_owned` and `human_only`.
+
 ## Order of deployment
 - The hub deploys first.
 - A tool or web client from before against the new hub: its `credentials set-kas` gets `403 forbidden` (`org_owned`) and stores nothing; its `subscriptions org-rotate` seals the organization's `kas` record again from `program_records`, so the rotation stays complete; it knows no route of the organization's KAS login.
