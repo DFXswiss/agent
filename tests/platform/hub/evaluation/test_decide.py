@@ -569,7 +569,7 @@ def test_a_change_of_the_freeze_runs_only_its_statements_from_before(
 
             return SimpleNamespace(fetchone=fetchone)
 
-    monkeypatch.setattr(freeze.managers, "require", nothing)
+    monkeypatch.setattr("agent_hub.merging.freeze.managers.require", nothing)
     monkeypatch.setattr(freeze, "unchanged", nothing)
     monkeypatch.setattr(freeze, "append_audit", audit)
     connection: Any = Connection()

@@ -3596,6 +3596,8 @@ Otherwise the runner provisions the direct form:
   Under that lock it also reads whether the record its provisioning was opened from (`Stamp.record`) is still the one
   this device caches (`model.access.record_present`): a record purged after its opening - whose purge may have found
   the session without that stamp - fails the session with `model_access_unavailable`, and nothing is delivered.
+  A provisioning of the owner's own record that names no record ID (the first program's own subscription and API key) is checked there on the record it opened from (`Stamp.opened`, the ID of `credentials.cache.opened_header`): exactly that record must still be cached.
+  So a resume onto it from a pool entry, an empty holder or another access kind, whose purge the listener skips, never delivers a record purged while the guest created its session, also when another record of that kind was cached after the purge at any version (Review 2 of #2349, finding 1, and of #2365).
   An order of `platform`, of a shared API key or of a token file is `order_invalid` as well.
   A start makes no check of production logs: the family `openai` is a permitted provider family like the first
   program's (`provision.LOG_PROVIDERS`, ADR-775 §3 as amended on 2026-12-23); a family outside the list would make it
@@ -5533,6 +5535,9 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   answer outside the contract is `upstream_error`; a hub that cannot be reached or answers `429`/`5xx` is
   `hub_unreachable`, retryable; any other refusal of the hub (`404` for an operation it does not know of this
   device's session, `400`, `403`) is `upstream_error` naming the hub's code, not retried.
+  The hub's own check of the task's sessions can see a session before the report that names its access arrives (the
+  reports go through the outbox, the query by its own request): that refusal is `rights_denied` with `retryable`
+  true, so the pipeline tries it again after `RETRY_DELAYS` as a new attempt.
   The release of the workgroup,
   the bounds, the record and the audit `loki.read` are the hub's (03-api.md section 6.1).
   Nothing of the result is

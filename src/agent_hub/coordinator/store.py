@@ -82,6 +82,7 @@ from agent_hub.features import (
     COORDINATOR_LIGHT_ON_PUSH,
     COORDINATOR_REVIEW1_SCOPE,
     COORDINATOR_REVIEW_CARRY,
+    RECORDS_DECIDE,
     Switches,
 )
 from agent_hub.modes import store as modes
@@ -475,6 +476,9 @@ def _facts_of(
         branch=str(pull[22]),
         base=str(pull[23]),
         hub_writes=own and org is not None and writes.writes_for(org),
+        # the record decides and the comments end (docs/platform/pull-request-records.md, "When the comments end"):
+        # the jobs ask for records, and the hub writes no label `ci` and no review comment
+        records=switches is not None and switches.enabled(RECORDS_DECIDE),
         review2_unread=unread,
         # GitHub's count of the files of the diff against the merge base, read for exactly this head (ADR-1417
         # addendum of 2026-12-22); a count of another head, or none yet, is not counted yet (`change_read` false): a

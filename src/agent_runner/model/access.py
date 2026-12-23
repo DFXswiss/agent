@@ -172,6 +172,11 @@ class Stamp:
     """The ID of the record a direct login of a further program's family was opened from (`ordered._program_own`,
     `ordered._program_org`, `model.gateways._opened_target`): two records of one owner and version - a login moved away
     and another one moved in - are two provisionings (ADR-1882 amendment). None for every other access."""
+    opened: str | None = field(default=None, compare=False)
+    """The ID of the owner's own first-program record the provisioning was opened from (`ordered._own`,
+    `cache.opened_header`), read only by `record_present`: a resume delivers it only while this very record is cached,
+    never a record of the same kind cached after its purge (Review 2 of #2365). Neither compared by the refresh nor part
+    of the holder (`holder_of`)."""
 
 
 @dataclass
@@ -316,12 +321,14 @@ async def owner_status(env: Any, owner: str, credential_kind: str) -> tuple[str,
 @dataclass(frozen=True, repr=False)
 class Opened:
     """An owner's credential as it opened on this device: the secret, the record version (`owner_status`), for an
-    `openai_subscription` the login's account (`provision.owner_account`) and the ID of the record it opened from."""
+    `openai_subscription` the login's account (`provision.owner_account`), the ID of the record it opened from for a
+    further program's family (`record`, the stamp's) and for every family (`source`, `cache.opened_header`)."""
 
     secret: str
     version: int
     account: str | None = None
     record: str | None = None
+    source: str | None = None
 
     def __repr__(self) -> str:
         return f"Opened(version={self.version!r}, secret=<redacted>)"
@@ -353,13 +360,16 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
                 secret = provision.owner_secret(credential_kind, body)
                 account = provision.owner_account(credential_kind, body)
                 record, version = str(header["id"]), int(header["version"])
+                source = record
         else:
             async with store_session(context.pool) as conn:
                 before = await cache.cached(conn, owner, credential_kind)
-            async with cache.opened(context, owner, credential_kind) as body:
+            # the ID of the very record the body was opened from (`cache.opened_header`), kept apart from the version
+            async with cache.opened_header(context, owner, credential_kind) as (header, body):
                 further = provision.further(credential_kind, body)
                 secret = provision.owner_secret(credential_kind, body)
                 account = provision.owner_account(credential_kind, body)
+                source = str(header["id"])
             async with store_session(context.pool) as conn:
                 found = await cache.cached(conn, owner, credential_kind)
             # the cached version before and after the opening: a new version stored meanwhile is no known version
@@ -380,7 +390,7 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
         if not further:
             _line(env, f"credential_unusable owner={owner} kind={credential_kind} reason=body")
         return MISSING if further else UNUSABLE
-    return Opened(secret, version, account, record)
+    return Opened(secret, version, account, record, source)
 
 
 def record_of(found: tuple[int, dict[str, Any]] | None) -> str | None:
@@ -577,13 +587,18 @@ async def record_present(env: Any, stamp: Stamp | None, program: str | None) -> 
     the organization's) is still the one this device caches for its owner and kind - read under the session's lock
     before a resume delivers it (`prompts.resume.Resumer._resume`): a purge deletes the cached record before its
     listener decides the sessions (`credentials.cache.purge`), so a record deleted between its opening and the delivery
-    is seen here, also one whose purge found the session without that stamp. A local read of the cache only: no fetch,
-    no purge. False without a stamp; True for every provisioning that names no record (the pool's entries, the relay,
-    the first program's records, which their own rules decide)."""
+    is seen here, also one whose purge found the session without that stamp. A provisioning of the owner's own direct
+    record that names no record ID (the first program's subscription and API key) is checked the same way on the ID of
+    the record it opened from (`Stamp.opened`): exactly that record of the owner and kind is still cached - its purge
+    leaves no row or, once another record of the kind was cached after it, another ID at any version, and the purge's
+    listener skips a session whose installed holder is another one (a pool entry, an empty holder, another access kind),
+    so only this check sees it (Review 2 of #2349 and of #2365); such a stamp without that ID is never delivered. A
+    local read of the cache only: no fetch, no purge. False without a stamp; True for the pool's entries and the relay,
+    which their own rules decide, and for an access kind without an owner's record (DFX access)."""
     if stamp is None:
         return False
     family = provision.family_of(program)
-    if stamp.record is None or family is None or family == provision.CLAUDE:
+    if stamp.operator is not None or stamp.grant is not None or family is None:
         return True
     try:
         kind = provision.credential_kind(family, stamp.access)
@@ -591,7 +606,8 @@ async def record_present(env: Any, stamp: Stamp | None, program: str | None) -> 
         return True  # an access kind without an owner's record of the family names none
     async with store_session(env.context.pool) as conn:
         found = await cache.cached(conn, stamp.owner_id, kind)
-    return record_of(found) == stamp.record
+    expected = stamp.record if stamp.record is not None else stamp.opened
+    return expected is not None and record_of(found) == expected
 
 
 async def stored_access(env: Any, session: records.LocalSession) -> tuple[str, str | None] | None:
