@@ -33,6 +33,10 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    `agent_runner.sessions.journal`) and states so with this `ref`, which the signature and the AAD cover. An event of
    an older runner, which still carries file contents, is refused: in the outbox that one item is `rejected` and the
    session goes on. Readers do not check the `ref` of these kinds, so the events stored before stay readable;
+6b. a `subscription.address` event is authored by somebody who may open the record its `ref` names - an active admin
+   of the organization for a record it owns, the owner or the owner's agent for a person's - and its record holds fewer
+   than `ADDRESSES_PER_REF` of them in the scope (`403 forbidden` otherwise; `agent_hub.events.addresses`: one statement
+   for every such event of the call, read under the scope heads' locks before the first event is stored);
 7. a task-bound kind (`TASK_KINDS`: `prompt`, `task.meta`, `task.fields`, `task.agent_name`, `task.worklog`) names a
    task of the
    event's workgroup: the stored task's workgroup, or for a task the caller creates in the same transaction
@@ -45,14 +49,16 @@ are created if missing and locked in sorted order (no deadlock between two calls
 repeated under that lock (a concurrent identical submission that committed meanwhile is a replay, not a unique
 violation), every new event gets `scope_seq = seq + 1` by `UPDATE ... RETURNING` (gapless per scope: a rollback undoes
 the increment), the extracted columns of 02-data-model.md section 2.3, the audit row `event.append` (metadata only;
-not for the kinds of `agent_hub.audit.eventbatch.BATCHED_KINDS`, which the audit job summarises)
-and a `pg_notify` on `agent_hub.events.notify.CHANNEL` (delivered by PostgreSQL only at commit). Last, the registered
-post-processors run in the same transaction (`agent_hub.events.hooks`). After the commit the caller passes the result
-to `agent_hub.events.notify.announce` (live frames, device hints and the internal signal `event.appended`).
+not for the kinds of `agent_hub.audit.eventbatch.BATCHED_KINDS`, which the audit job summarises; the rows of every
+event of the call appended at once after the last event, `append_audits`: one lock, one head read and one insert, in
+the order of the events, ADR-1191) and a `pg_notify` on `agent_hub.events.notify.CHANNEL` (delivered by PostgreSQL
+only at commit). Last, the registered post-processors run in the same transaction (`agent_hub.events.hooks`). After
+the commit the caller passes the result to `agent_hub.events.notify.announce` (live frames, device hints and the
+internal signal `event.appended`).
 
 Lock order: org rows, the creation lock of check 7 (only for the one task a caller creates), scope heads, the runs of
 `ci.check` events (`_lock_runs`, sorted; their binding is checked again under it), then the global audit lock
-(`append_audit`). A caller must therefore call
+(`append_audits`). A caller must therefore call
 `append_events` **before** it writes any audit row in the same transaction (e.g. the outbox: one call with every
 `event` item of a push, `origin_seqs` per event, before the audit rows of the other items), otherwise it can deadlock
 with a concurrent `POST /v1/events` that holds a scope head and waits for the audit lock.
@@ -69,14 +75,14 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audits
 from agent_hub.audit.eventbatch import BATCHED_KINDS
 from agent_hub.audit.recorder import deferred, unchanged
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, parse_time, require_keys
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import ERROR_STATUSES, HubError
-from agent_hub.events import hooks
+from agent_hub.events import addresses, hooks
 from agent_hub.events import notify as event_notify
 from agent_hub.log.events import (
     DEVICE_ASSIGNED_WG_SESSION,
@@ -411,8 +417,12 @@ def _lock_runs(connection: Connection, checked: Sequence[_Checked]) -> None:
         connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{CI_CHECK}:{ref}",))
 
 
-def _store(connection: Connection, item: _Checked, *, now: datetime, origin_seq: int | None) -> StoredEvent:
-    """Store one checked event under the next `scope_seq` of its (locked) scope head."""
+def _store(
+    connection: Connection, item: _Checked, *, now: datetime, origin_seq: int | None, audits: list[AuditRow]
+) -> StoredEvent:
+    """Store one checked event under the next `scope_seq` of its (locked) scope head; its audit row goes to `audits`,
+    which the caller appends in one `append_audits` after the call's last event (one lock, one head read and one insert
+    for every event of a call, ADR-1191)."""
     header, data = item.header, item.event
     event_id, kind = cast(str, header["id"]), cast(str, header["kind"])
     scope, scope_id, author = cast(str, header["scope"]), cast(str, header["scope_id"]), cast(str, header["author"])
@@ -455,8 +465,7 @@ def _store(connection: Connection, item: _Checked, *, now: datetime, origin_seq:
     if kind in BATCHED_KINDS:  # summarised by the audit job (ADR-063 section 4)
         deferred()
     else:
-        append_audit(
-            connection,
+        audits.append(
             AuditRow(
                 at=now,
                 actor_kind=USER if item.author_kind == AGENT else item.author_kind,
@@ -472,7 +481,7 @@ def _store(connection: Connection, item: _Checked, *, now: datetime, origin_seq:
                 target_id=event_id,
                 detail={"kind": kind, "scope": scope, "scope_seq": scope_seq, "ct_bytes": len(ct)},
                 event_id=UUID(event_id),
-            ),
+            )
         )
     stored = StoredEvent(
         id=event_id,
@@ -612,18 +621,33 @@ def append_events(
         if checked:
             _lock_heads(connection, list(checked.values()))
             _lock_runs(connection, list(checked.values()))
+        # the records of every `subscription.address` of the call with their stored events, in one statement under the
+        # scope heads' locks (check 6b)
+        records = addresses.Records(connection, [item.header for item in checked.values()])
         stored: dict[int, StoredEvent] = {}
+        audits: list[AuditRow] = []
         for index, item in checked.items():
             replayed = _recheck(connection, item)
-            if replayed is None and item.header["kind"] == CI_CHECK:
-                # again under the run's lock: a first event of the run that a concurrent call stored has committed now
-                ci_run_binding(connection, item.header)
-            stored[index] = replayed or _store(connection, item, now=now, origin_seq=origins[index])
+            if replayed is None:
+                _check_locked(connection, item, records)
+            stored[index] = replayed or _store(connection, item, now=now, origin_seq=origins[index], audits=audits)
+        # the audit rows of every stored event in one append, after the last event: the audit lock stays last
+        append_audits(connection, audits)
     except CryptoError as error:
         raise hub_error(error) from None
     final = [_resolve(item, stored) for item in results]
     hooks.run(connection, [item for item in final if not item.replayed])
     return final
+
+
+def _check_locked(connection: Connection, item: _Checked, records: addresses.Records) -> None:
+    """The checks of an event that hold only under the locks (`append_events`): a `ci.check` again under its run's
+    lock - a first event of the run that a concurrent call stored has committed now -, and check 6b of a
+    `subscription.address`, its writer and its bound counted under the scope head's lock with what this call takes
+    before (`agent_hub.events.addresses.Records`)."""
+    if item.header["kind"] == CI_CHECK:
+        ci_run_binding(connection, item.header)
+    records.check(item.header, item.log.state)
 
 
 def _resolve(item: StoredEvent | tuple[bool, int], stored: Mapping[int, StoredEvent]) -> StoredEvent:
