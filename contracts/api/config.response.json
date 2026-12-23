@@ -259,6 +259,10 @@
           "type": "boolean",
           "description": "ADR-1517 (contracts/changes/ADR-1517.md): the hub wakes the responsible task of an open pull request of a core repository whose session ended its turn or ended, unless the pull request waits for a named person; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "pull_page_link": {
+          "type": "boolean",
+          "description": "PR-2279 (docs/platform/pull-request-records.md, the link at the top of the pull request text): the address of a pull request's page is the first line of its text in every coordinated repository - the registration of github.create_pull_request and of github.update_pull_request answers the address without its number, which the device puts first; a job of the hub for a text opened or edited on GitHub follows as its own pull request; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
         "pull_supervision": {
           "type": "boolean",
           "description": "ADR-1490 (contracts/changes/PULL-SUPERVISION.md): the hub wakes a main session that ended its turn with review work of a pull request its task changed unfinished, and shows the task as blocked/pulls_unfinished when that does not help; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
@@ -329,7 +333,11 @@
         },
         "e93_agent_db_authority": {
           "type": "boolean",
-          "description": "KONZEPT E-93, ADR-1869 part 1: the job evaluation.decide keeps one stored decision per open pull request of a core repository, read only from the Agent DB; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "KONZEPT E-93, ADR-1869 part 1: the job evaluation.decide keeps one stored decision per open pull request of a core repository, read only from the Agent DB; no route of its own: only together with pull_decision_read does the answer of one pull request carry it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_decision_read": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, the Agent API: while it and e93_agent_db_authority are both on, the answer of GET /v1/orgs/{org}/pulls/{owner}/{name}/{number} carries the stored decision of the pull request (decision, ADR-1869 part 1); with either off, the answer has no decision; absent from a hub older than the feature, which a client reads as off"
         },
         "pulls_age_filter": {
           "type": "boolean",
@@ -378,6 +386,38 @@
         "pr_outcomes_compare": {
           "type": "boolean",
           "description": "ADR-1316 P8, first slice: the hub's job derives the outcome of every covered link - a link a session made for which the watch serves its reader's state, also a closed task's link an open task adopted - and keeps it beside the booked outcome with the kind of their difference and the day's count of each new kind; it books, closes and answers nothing; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "hub_pull_facts": {
+          "type": "boolean",
+          "description": "ADR-2032, pull request B: the query operation of GET /v1/device/core-pulls/{owner}/{name}/{number} answers the facts of that operation's write, so the text rule and the first read of a session's github.update_pull_request, where no decision rests on it, take the pull request from the hub instead of GitHub; off, the query is refused like any unknown one and every device reads GitHub as before; absent from a hub older than the feature, which a client reads as off"
+        },
+        "rounds_from_hub": {
+          "type": "boolean",
+          "description": "ADR-2032: the devices' outcome round takes a covered link from the hub's state - the pull of an assignment item of GET /v1/device/pr-watch whose reader's row is current names ended_at (GitHub's time of a merge, else null) and served_until (the row's time plus pulls.device_pull's FRESH_S), which a device's outcome round takes until then instead of reading the pull request at GitHub; off, the assignment's statement and item are those of before; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_records": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, records in addition: the hub stores the record of a review beside the comment and the page shows the reviews; the tables exist, nothing writes them yet and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "task_todos": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, the to-do list of a task: its table and count exist, nothing writes them yet and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "finding_classes": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, three classes of finding: the classes, the harms of a merge blocker and the changed merge condition; nothing is behind it yet; absent from a hub older than the feature, which a client reads as off"
+        },
+        "records_decide": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, the record decides: the hub takes reviews from records only and the light checks start on the record; nothing is behind it yet; absent from a hub older than the feature, which a client reads as off"
+        },
+        "work_through": {
+          "type": "boolean",
+          "description": "ADR-2194, the owner's order of 2026-12-23: sessions work their task through to the end - the device state names the question rule question_rule, so human.question, human.approval and person.request of a main session need a reason a person alone can give (sign_in, missing_access, reserved_approval, order_conflict) and AskUserQuestion is refused with the same text, and the hub continues an early stop of a main session - the route GET /v1/device/early-stop-rule, the device-state fields question_rule and early_stop_rule_version, the job earlystop.decide and the notice kind early_stop are behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "github_mirror_checks_model": {
+          "type": "boolean",
+          "description": "ADR-2032 package S4: with github_mirror on, the job ghmirror.project also projects the stored check_run, status and workflow_run deliveries into the hub's mirror, which a consumer on the hub reads as the checks of a head; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "github_mirror_facts_compare": {
           "type": "boolean",

@@ -14,12 +14,13 @@ their own in the window (neither background work nor writes count, `quota.Budget
 not take (never sent, refused) gives its counts back (`give_back`), so the next one carries them; one that went out
 without an answer that verifies may have been counted and gives nothing back (`Unconfirmed`).
 
-**The answer** (`take`): the hub's view of each budget across every daemon - limit, remaining, reset, sessions and
-the floors of its lanes - kept on the budget (`quota.Shared`) for `valid_for` seconds. The scheduler goes by it
-(`quota.Budget.current`, `quota.Budget.floors`). A hub that does not answer, refuses (`403`: an organization's own
-device; the view is the platform's) or answers something else changes nothing: once the last view has run out the
-daemon goes by GitHub's word to it alone, and no request ever waits for the hub. After a `403` the hub is not asked
-again for `events.REFUSED_S` (`Reporter.refused_until`, the back-off of the event feed's `403`).
+**The answer** (`take`): the hub's view of each budget across every daemon - limit, remaining, reset, sessions, the
+floors of its lanes and, from a hub that names it, the floor of the fair share (`fair`) - kept on the budget
+(`quota.Shared`) for `valid_for` seconds. The scheduler goes by it (`quota.Budget.current`, `quota.Budget.floors`). A
+hub that does not answer, refuses (`403`: an organization's own device; the view is the platform's) or answers
+something else changes nothing: once the last view has run out the daemon goes by GitHub's word to it alone, and no
+request ever waits for the hub. After a `403` the hub is not asked again for `events.REFUSED_S`
+(`Reporter.refused_until`, the back-off of the event feed's `403`).
 
 **The breakdown** (ADR-1914): once the hub's answer names `breakdown: true`, each budget item also carries the
 requests of that identity and resource since the last report by type of work (`quota.CALLER`: an operation type,
@@ -250,12 +251,18 @@ def _number(value: object) -> int | None:
 
 
 def _floors(value: object) -> dict[str, int] | None:
+    """The floors of the lanes (`read`, `background`, both required) and the floor of the fair share (`fair`, kept
+    only when the hub named it as a number: an older hub names none, and the scheduler then holds as before)."""
     if not isinstance(value, Mapping):
         return None
     found = {lane: _number(value.get(lane)) for lane in ("read", "background")}
-    return (
-        None if any(number is None for number in found.values()) else {k: v for k, v in found.items() if v is not None}
-    )
+    if any(number is None for number in found.values()):
+        return None
+    kept = {k: v for k, v in found.items() if v is not None}
+    fair = _number(value.get("fair"))
+    if fair is not None:
+        kept["fair"] = fair
+    return kept
 
 
 def take(taken: list[Taken], answer: Mapping[str, Any], now: float) -> list[tuple[Taken, quota.Shared]]:

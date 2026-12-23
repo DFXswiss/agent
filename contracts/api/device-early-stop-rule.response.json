@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-early-stop-rule.response.json",
+  "title": "GET /v1/device/early-stop-rule response",
+  "description": "Body of a successful response to GET /v1/device/early-stop-rule (03-api.md section 6.1, pull request #2194, contracts/changes/EARLY-STOP.md): the hub's early-stop text rule (agent_hub.earlystop.rule.RULE), which the runner hands to the guests of its main sessions; the guest applies it to the final text of each turn and to the last instruction of a person and names only the rule's version and the kind of an early stop; the route exists only while the switch work_through is on",
+  "$ref": "../guest/objects.json#/$defs/early_stop_rule"
+}

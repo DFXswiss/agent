@@ -421,8 +421,8 @@ Who may read the task reads the page; nobody else.
   `agent-platform task ci --task <task> --log` prints it, `--job <check_id|job_id>` prints one check, and a session of
   the task reads it with `get_task` and `ci` (or `ci_check`).
   The `ended` row of `ci.job` in the audit names the check (`check_id`) and its job (`job_id`).
-  To see more than the tail, run the command of the check again in a work VM of the task (`workvm_exec`) or as a
-  `test.run`, whose tail the result keeps.
+  To see more than the tail, run the command of the check again as a `test.run`, whose tail the
+  result keeps.
 - **Every check in the audit:** each check that ended has an `ended` row of `ci.job` (`result` its state, `check_id`,
   `job_id`, duration, cores), also one a person's `/agent-ci run` ordered again or the hub's retry schedule repeated;
   each accepted head an `accepted` row and each refused one a `refused` row.

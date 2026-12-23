@@ -34,8 +34,15 @@ measured on 2026-11-30 past the code input; 2.1.355 up to the code input and wit
 gets an authorize URL whose redirect is ``http://localhost:<port>/callback``; the screen shows "Opening browser to sign
 in…", "If the browser didn't open, visit:", the code page's authorize URL (scopes `codes.FULL_SCOPE`, ``login_hint``
 with ``--email``) and "Paste code here if prompted >", then "Finishing sign-in…". A refused code ends it at once with
-`REFUSED` ("Couldn't log in: That code wasn't accepted. …") and exit 1, as the real program does; no code before
-``--code-timeout`` or the end of the input shows "OAuth error: …" and stays open until then.
+`REFUSED` ("Couldn't log in: That code wasn't accepted. …") and exit 1, as the real program does - a missing code,
+a code without its state, a wrong state, or a grant the endpoint refuses (``invalid_grant``, any description);
+a technical failure (every other exception of the request or a read, an error answer whose ``error`` is not
+``invalid_grant`` (also an error body that is no object or cannot be read), an answer that cannot
+be read or parsed or is no object or holds no valid token, an ``expires_in`` that is missing, malformed or too large,
+a ``refresh_token``, ``scope`` or ``account.email_address`` that is neither text nor null) ends with `FAILED_PREFIX`
+and the double's own reason and exit 1, before the keychain is asked, never with the refusal text or a text of the
+endpoint, and nothing is stored (assumed, see `FAILED_PREFIX`); no code before ``--code-timeout`` or the end of the
+input shows "OAuth error: …" and stays open until then.
 After the code exchange it asks the keychain whether it can be used - ``security find-generic-password
 -s "Claude Code-credentials-double" -w`` through ``PATH``, a read only. A result other than 0 or 44 (found or not found)
 shows "Couldn't log in: Couldn't save your login. If your Mac's keychain is locked, unlock it and log in again." and
@@ -99,6 +106,19 @@ REFUSED = (
     "sign-in attempt. Sign in again to get a new code."
 )
 """The full login's answer to a refused code, word for word as the real program shows it before it ends."""
+FAILED_PREFIX = "Couldn't log in: "
+"""The start of the full login's answer to a technical failure of the code exchange (the token endpoint not
+reached, any other exception of the request or a read than an error answer, an error answer other than a refused
+grant, an answer that cannot be read or parsed or is no object, no valid token or expiry, a malformed stored field).
+Measured: the real program ends a refused code with `REFUSED` and exit 1, with 2.1.330 and 2.1.355 (CLI-355
+decision 7); it ends a failed keychain lookup, a failure to save the login, with ``Couldn't log in: Couldn't
+save your login …`` and exit 1, with 2.1.330 only (KOR-71).
+Assumed, measured with neither version (it needs a reachable account): a technical failure of the exchange
+ends the same way, ``Couldn't log in: `` and a reason that is not the refusal, and exit 1. The double shows its
+own reason after the prefix (`ExchangeFailed.reason`), never a text of the endpoint, so the relay does not read
+it as a refused code."""
+REFUSED_GRANT = "invalid_grant"
+"""The token endpoint's error for a code it refuses (the auth-page double answers it with 400, as OAuth does)."""
 KEYCHAIN_PROBE = ("find-generic-password", "-s", "Claude Code-credentials-double", "-w")
 KEYCHAIN_USABLE = (0, 44)
 """Lookup results that allow the write attempt: found, not found."""
@@ -107,6 +127,19 @@ NO_PROFILE_SCOPE = "user:inference user:sessions:claude_code"
 
 class LoginError(Exception):
     """Ends the run with ``OAuth error: <message>``."""
+
+
+class ExchangeFailed(LoginError):
+    """A technical failure of the code exchange, not a refused code, state or grant: the request or a read failed
+    outright (`_transport_failure`), the token endpoint answered with an error other than a refused grant, gave an
+    answer that cannot be read or parsed or is no object, or gave no valid token, no valid expiry or a malformed field
+    the full login stores. ``setup-token`` shows its message as every other ``OAuth error`` (KOR-21 decision 6): for
+    an error answer the endpoint's description when it is non-empty text, else the status; the full login shows
+    `FAILED_PREFIX` and `reason`, the double's own text, never a text of the endpoint (it could hold a relay label)."""
+
+    def __init__(self, message: str, reason: str) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 def authorize_url(
@@ -190,7 +223,8 @@ def exchange_answer(
     context: ssl.SSLContext | None,
     urlopen: Callable[..., Any],
 ) -> dict[str, Any]:
-    """The token endpoint's answer for the pasted ``CODE#STATE``; LoginError otherwise."""
+    """The token endpoint's answer for the pasted ``CODE#STATE``; LoginError for a refused code, state or grant,
+    `ExchangeFailed` for a technical failure of the exchange."""
     code, separator, state = pasted.partition("#")
     if not code or not separator:
         raise LoginError("Invalid code")
@@ -214,19 +248,86 @@ def exchange_answer(
     )
     try:
         with urlopen(request, timeout=30, context=context) as response:
-            answer = json.loads(response.read())
+            raw = response.read()
     except urllib.error.HTTPError as exc:
-        try:
-            detail = json.loads(exc.read()).get("error_description")
-        except (ValueError, AttributeError):
-            detail = None
-        raise LoginError(detail or f"Request failed with status code {exc.code}") from None
-    except (urllib.error.URLError, OSError, ValueError) as exc:
-        raise LoginError(f"token request failed ({type(exc).__name__})") from None
+        raise _error_answer(exc) from None
+    except Exception as exc:
+        # not reached, or the answer could not be read: every failure of the request and the read
+        # (`_transport_failure` lists them)
+        raise _transport_failure(exc) from None
+    try:
+        answer = json.loads(raw)
+    except Exception as exc:
+        # no JSON: also bytes that are no text, a body nested too deep (`RecursionError` up to Python 3.13, as
+        # `agent_runner.crypto.encoding.parse_json` handles it), or an injected read that returned no bytes
+        raise _transport_failure(exc) from None
     token = answer.get("access_token") if isinstance(answer, dict) else None
     if not isinstance(token, str) or not codes.TOKEN_PATTERN.fullmatch(token):
-        raise LoginError("the token response holds no valid token")
+        raise ExchangeFailed(NO_TOKEN, NO_TOKEN)
+    lifetime = answer.get("expires_in")
+    if isinstance(lifetime, bool) or not isinstance(lifetime, int) or not 0 < lifetime <= codes.TOKEN_LIFETIME:
+        raise ExchangeFailed(NO_EXPIRY, NO_EXPIRY)
+    if not _stored_fields_valid(answer):
+        raise ExchangeFailed(FIELD_INVALID, FIELD_INVALID)
     return dict(answer)
+
+
+NO_TOKEN = "the token response holds no valid token"
+"""The reason of a token answer without a valid token."""
+NO_EXPIRY = "the token response holds no valid expiry"
+"""The reason of a token answer whose ``expires_in`` is missing, not a whole number, a boolean, not positive or too
+large (above `codes.TOKEN_LIFETIME`, the longest lifetime the auth-page double gives): checked before anything is
+stored (`Flow.store` computes the expiry time from it)."""
+FIELD_INVALID = "the token response holds a malformed field"
+"""The reason of a token answer whose ``refresh_token``, ``scope`` or ``account.email_address`` is neither text nor
+null: `Flow.store` writes them, and only text or null can be written whatever its content (a list nested near the
+decoder's limit could fail to be written again)."""
+
+
+def _stored_fields_valid(answer: Mapping[str, Any]) -> bool:
+    """Whether the fields `Flow.store` reads besides the token and its expiry are absent or of the expected type."""
+    for name in ("refresh_token", "scope"):
+        if answer.get(name) is not None and not isinstance(answer[name], str):
+            return False
+    account = answer.get("account")
+    email = account.get("email_address") if isinstance(account, dict) else None
+    return email is None or isinstance(email, str)
+
+
+def _transport_failure(exc: Exception) -> ExchangeFailed:
+    """The token request failed or its answer could not be read or parsed: a technical failure whose reason names
+    only the class of the exception.
+
+    The read sites of the exchange (the request, the read and decoding of the answer here, the read and decoding of
+    an error body in `_error_answer`, whose failure gives the status) catch `Exception`, which the lint allows:
+    ``OSError`` (also a timeout, an SSL error and ``urllib.error.URLError``), ``http.client.HTTPException`` (also
+    ``IncompleteRead``), ``ValueError`` (also ``UnicodeDecodeError`` and ``JSONDecodeError``), ``RecursionError``,
+    ``OverflowError`` and every other ``ArithmeticError``, ``TypeError``, ``AttributeError``, ``LookupError`` and
+    whatever an injected `urlopen` raises. ``KeyboardInterrupt``, ``SystemExit`` and ``GeneratorExit`` are no
+    `Exception` and still end the program. ``MemoryError`` is caught on purpose: a body too large to hold is a
+    failure of the exchange like any other, the failed allocation holds nothing, and the double ends with its
+    technical-failure screen instead of a traceback."""
+    text = f"token request failed ({type(exc).__name__})"
+    return ExchangeFailed(text, text)
+
+
+def _error_answer(exc: urllib.error.HTTPError) -> LoginError:
+    """An error answer of the token endpoint: ``invalid_grant`` as ``error`` (`REFUSED_GRANT`) is a refused code,
+    whatever the description; any other error answer is technical, also a body that cannot be read or decoded or is
+    no object. The message (the token setup's ``OAuth error`` row) is the description when it is non-empty text,
+    else the status; a technical failure's reason (the full login's screen) is the status only."""
+    try:
+        error = json.loads(exc.read())
+    except Exception:
+        error = None  # no body, or one that cannot be read or decoded
+    code = error.get("error") if isinstance(error, dict) else None
+    description = error.get("error_description") if isinstance(error, dict) else None
+    detail = description if isinstance(description, str) and description else None
+    number = getattr(exc, "code", None)  # an injected error may carry any status
+    status = f"Request failed with status code {number}" if isinstance(number, int) else "Request failed"
+    if code == REFUSED_GRANT:
+        return LoginError(detail or status)  # the endpoint refused the code
+    return ExchangeFailed(detail or status, status)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -498,6 +599,11 @@ class Flow:
             self.painter.static(["Finishing sign-in…"])
             try:
                 answer = exchange_answer(self.auth_url, args.seed, pasted, self.context, self.urlopen)
+            except ExchangeFailed as exc:
+                # assumed like the measured failures of the real program (`FAILED_PREFIX`): the double's
+                # own reason, never the refusal text or a text of the endpoint
+                self.painter.static([f"{FAILED_PREFIX}{exc.reason}"])
+                return EXIT_FAILED
             except LoginError:
                 # the real program ends a refused code at once (2.1.355 and 2.1.330, measured without an account)
                 self.painter.static([REFUSED])

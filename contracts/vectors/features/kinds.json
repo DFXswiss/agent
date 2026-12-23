@@ -10,6 +10,7 @@
     "milestone.profile": "milestones",
     "milestone.item": "milestones",
     "task.worklog": "work_management",
+    "task.todo": "task_todos",
     "sprint.profile": "work_management",
     "pr.fix_instruction": "auto_fix_conflicts",
     "rule.profile": "work_management"
@@ -56,8 +57,10 @@
       "board.profile",
       "workflow.profile",
       "task.worklog",
+      "task.todo",
       "sprint.profile",
       "rule.profile",
+      "subscription.address",
       "workvm.state"
     ],
     "off": [
@@ -91,6 +94,7 @@
       "whiteboard.delete",
       "whiteboard.edit",
       "whiteboard.entry",
+      "subscription.address",
       "workvm.state"
     ]
   }

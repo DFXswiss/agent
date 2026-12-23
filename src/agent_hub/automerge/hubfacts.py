@@ -728,12 +728,22 @@ def fork_approval(
 
 
 async def build(
-    read: Any, repo: str, number: int, *, protected: Sequence[str], now: datetime, triage: bool = False
+    read: Any,
+    repo: str,
+    number: int,
+    *,
+    protected: Sequence[str],
+    now: datetime,
+    triage: bool = False,
+    fell_back: bool = False,
 ) -> Built:
     """The facts of the pull request's current head (module docstring, "Build"); `Moved` when the head moved during the
     read, `Unbuilt` when they cannot be built, `GitHubAppError` when the pull request does not read or the budget holds
     the reader (`rules.read.HOLDING`). `triage`: the pull request of a task in the working mode `coordinator` also gets
-    the fact `triage` (`_check_facts`, ADR-1467), whose `checks` the gate rules hold like `checks`."""
+    the fact `triage` (`_check_facts`, ADR-1467), whose `checks` the gate rules hold like `checks`. `fell_back`: a task
+    of the pull request fell back to the base's Review 2 model (ADR-1882 amendment of 2026-12-23,
+    `agent_hub.agents.review2_fallback.for_pulls`), so `review2` counts a Review 2 of that model as well - the facts of
+    the merge executor, auto-merge and the Ready rule alike."""
     rules = _rules()
     pull = _obj(await read.get(f"/repos/{repo}/pulls/{number}"))
     head = _obj(pull.get("head")).get("sha")
@@ -785,7 +795,8 @@ async def build(
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found)
     await _gate_holds(rules, read, repo, number, head, facts=facts)
-    guarded = await rules["guard"].guarded(read, repo, number, pull, head)
+    # only named for a fallback, so a guard of another form (a test's) is asked as before
+    guarded = await rules["guard"].guarded(read, repo, number, pull, head, **({"fell_back": True} if fell_back else {}))
     facts["draft_hold"], facts["review2"] = guarded.draft_hold, guarded.review2
     # a person's hold as the Ready rule of ADR-1905 reads it, from the same timeline (WP-29b, ADR-1939)
     facts[READY_HOLD] = dict(getattr(guarded, "ready_hold", None) or {"state": "unavailable"})
@@ -1036,6 +1047,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
     (the reader's repositories in its organization's scope, ADR-1778): any other is neither built nor kept, and takes
     no place of the pass. The links of the pull requests a build found finished are then decided by the hub at once
     (`agent_hub.automerge.hubdecide`, ADR-695 section 10 point 9). The number of builds kept."""
+    from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
 
     now = context.clock()
@@ -1051,6 +1063,8 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
             repos=org_of.keys(),
             urgent=urgent,
         )
+        # ADR-1882 amendment of 2026-12-23: the due pull requests one of whose tasks fell back, in one statement
+        fell_back = review2_fallback.for_pulls(connection, [(pull.repo_id, pull.number) for pull in found])
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
 
@@ -1066,7 +1080,13 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
         failure: str | None = None
         try:
             built = await build(
-                read, pull.full_name, pull.number, protected=PROTECTED_PATHS, now=now, triage=pull.coordinated
+                read,
+                pull.full_name,
+                pull.number,
+                protected=PROTECTED_PATHS,
+                now=now,
+                triage=pull.coordinated,
+                fell_back=(pull.repo_id, pull.number) in fell_back,
             )
             if pull.conflicted:  # ADR-1469: the files of both sides, only while the switch is on (`due`)
                 built = await basemerge.with_overlap(read, pull.full_name, built)
