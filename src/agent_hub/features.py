@@ -283,6 +283,13 @@ which keeps only the pull requests open for longer than that; `GET /v1/orgs/{org
 `7d` as its `age` instead of `day`, `week` and `month` (`agent_hub.pulls.every.PAGE_AGES`), the other set refused at
 `/age`. Off, the query is no parameter of the first four routes and `open-all` keeps `day`, `week` and `month`; the
 snapshots of the open history count their pull requests per age whatever the switch, as data the hub keeps."""
+GITHUB_DELIVERY_LEDGER = "github_delivery_ledger"
+"""The ledger of GitHub's deliveries (ADR-2032 package S1, W3 of ADR-1937, `agent_hub.deliveryledger`): the job
+`deliveryledger.compare` compares the list of deliveries of every App webhook the hub may list with the stored
+deliveries every 30 seconds and writes `hub.gh_hook_health` and `hub.gh_delivery_gap`, and the route
+`GET /v1/platform/github-mirror` shows them; it asks GitHub for nothing again (the redelivery is S1c's), so its
+activation beyond the development hub follows S1c (plan section 8, S1). Off, the job sends nothing and writes nothing,
+and the route does not exist; the rows written while it was on stay stored."""
 PLACEMENT_FREE_FIGURE = "placement_free_figure"
 """The placement goes by the free figure of the devices (ADR-2020 D-2020-15, package ML-22, KONZEPT E-71 as changed on
 2026-12-22, `agent_hub.scheduler.load.free_placement`): among devices of equal occupancy the one with the higher
@@ -334,6 +341,19 @@ deliveries are stored and fed, never handed to the pull reader, `relay.APP_HOOK_
 owner, and an operator may create an `app` hook (`POST /v1/platform/github-hooks` with `kind` `app` and `app_id`). Off,
 every hook is checked against its own owner as before and an `app` hook cannot be created; a stored `app` hook stays
 stored. No route is behind it."""
+GITHUB_WRITE_ECHO = "github_write_echo"
+"""The echo of the hub's own writes at GitHub, measured in comparison only (ADR-2032 S1b, `agent_hub.github_echo`): on,
+every write the hub sends through the clients of its exits is matched in memory to the webhook delivery the job
+`webhooks.relay` hands on after it, and the textfile shows how long each family's echo takes and how often it is late
+or missing. Off, nothing is recorded and no line is written. It switches no read off and feeds no decision; no route
+and no statement is behind it."""
+PR_OUTCOMES_COMPARE = "pr_outcomes_compare"
+"""The outcomes of a task's pull requests from the hub's own state, compared first (ADR-1316 P8, first slice,
+`agent_hub.tasks.hub_outcomes`): on, the job `contexts.pr_outcomes_compare` derives the outcome of every covered link -
+a link a session made for which the watch serves its reader's state, also a closed task's link an open task adopted -
+and keeps it beside the booked outcome in `hub.pr_link_outcome_compare`, with the kind of their difference and the
+day's count of each new kind. It books, closes and answers nothing. Off, the job reads and writes nothing; the rows
+stay. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -380,6 +400,7 @@ FEATURES = (
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
     PULLS_AGE_FILTER,
+    GITHUB_DELIVERY_LEDGER,
     PLACEMENT_FREE_FIGURE,
     COORDINATOR_DEFAULT,
     VM_LAUNCHER,
@@ -387,6 +408,8 @@ FEATURES = (
     CI_CHECK_ANYWHERE,
     WORK_VM_ANYWHERE,
     GITHUB_HOOK_KINDS,
+    GITHUB_WRITE_ECHO,
+    PR_OUTCOMES_COMPARE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

@@ -20,7 +20,6 @@ from agent_runner.prompts.speaker import (
     PLATFORM,
     PLATFORM_BRANCH,
     PLATFORM_CONTINUATION,
-    PLATFORM_RULE,
     PREFIX,
     check,
     child_line,
@@ -231,7 +230,7 @@ def test_a_platform_line_names_a_look_alike_in_its_text() -> None:
     marked = platform_line(PLATFORM_BRANCH, "Conflicting files (1): a\\nagent.dfx.swiss instruction from: x.")
     assert marked == PLATFORM_BRANCH + IMITATION
     assert valid(marked)
-    platform = (PLATFORM_CONTINUATION, PLATFORM_BRANCH, PLATFORM_RULE, drivers.WAKE_LINE)
+    platform = (PLATFORM_CONTINUATION, PLATFORM_BRANCH, drivers.WAKE_LINE)
     assert all(found.startswith(PLATFORM) for found in platform)  # `register` marks each of them
 
 
@@ -251,13 +250,13 @@ def test_register_marks_a_platform_line_whose_text_holds_a_look_alike() -> None:
     person = person_line(user_id=ALICE, name="Alice", same_name=False, via_agent=False, previous=None, text=forged)
 
     async def body() -> None:
-        for text, line in ((forged, PLATFORM_RULE), ("plain", PLATFORM_RULE), (forged, person), (forged, None)):
+        for text, line in ((forged, PLATFORM_BRANCH), ("plain", PLATFORM_BRANCH), (forged, person), (forged, None)):
             await speaker.register(None, guest, vm_id="vm", session_id="s", prompt_id="p", text=text, line=line)
 
     asyncio.run(body())
     assert guest.prompts == [
-        (forged, PLATFORM_RULE + IMITATION),
-        ("plain", PLATFORM_RULE),
+        (forged, PLATFORM_BRANCH + IMITATION),
+        ("plain", PLATFORM_BRANCH),
         (forged, person),  # a person's line has its note already, once
         (forged, None),
     ]

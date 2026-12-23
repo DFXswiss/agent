@@ -47,6 +47,13 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_requests_total` | counter | exit, identity, caller, resource, endpoint, outcome, status |
 | `agent_hub_github_request_count_failures_total` | counter | - (requests the counter above could not count) |
 | `agent_hub_github_delivery_bytes_total` | counter | `event` (bytes of the stored deliveries' bodies) |
+| `agent_hub_github_hook_unhealthy` | gauge | `hook`, `reason` (1 while a compared webhook is not healthy for it) |
+| `agent_hub_github_hook_compared_age_seconds` | gauge | `hook` (since its list of deliveries was compared) |
+| `agent_hub_github_hook_open_gaps` | gauge | `hook`, `reason` (`failed`, `signature`) |
+| `agent_hub_github_delivery_gaps_total` | counter | `hook`, `reason` (listed deliveries the hub did not hold) |
+| `agent_hub_github_delivery_gaps_closed_total` | counter | `hook`, `closed_by` (`stored`, `expired`, `import`) |
+| `agent_hub_github_delivery_lists_total` | counter | `hook`, `outcome` (`ok` or a failure code) |
+| `agent_hub_github_delivery_gaps_beyond_margin_total` | counter | `hook`, `reason` (gaps found below a walk's floor) |
 | `agent_hub_starts` | gauge | `window` (`1h`, `24h`: starts of the hub process, this one included) |
 | `agent_hub_unclean_starts` | gauge | `window` (`24h`: starts whose process before ended without its orderly stop) |
 | `agent_hub_memory_events_total` | counter | `event` (`max`, `oom`, `oom_kill` of the container's `memory.events`) |
@@ -58,6 +65,18 @@ are `agent_hub_github_delivery_bytes_total` over `agent_hub_github_deliveries_to
 deliveries per event already. The alert rule `agent-hub-github-deliveries-fill-disk` fires while the free bytes of the
 data volume would last fewer than 30 days at the stored deliveries' bytes per day of the last six hours (W4 of
 ADR-1937).
+
+The seven lines of the ledger of GitHub's deliveries (ADR-2032 package S1a, `agent_hub.deliveryledger.ledger.lines`):
+the first three from the hooks' rows (`hub.gh_hook_health`, one statement of at most 50 rows), the counters kept in the
+hub process like those of S0. The first three show the hooks the job compares now (`hooks` of `write`), and a hook of
+those or an expected one without a row (`expected`: an App the hub is configured for while the switch is on, whose
+provider is refused or unverified or whose installation's setting is incomplete; or a hook not yet compared once) as
+`not_compared`; the counters hold every value of their label for each hook compared now from zero on, so an alert sees
+the first increase; with the switch `github_delivery_ledger` off, or for the row of a source the hub is no longer
+configured for, the hook lines hold only their `HELP` and `TYPE` lines. The alert rule
+`agent-hub-github-hook-unhealthy` fires while a hook is not healthy for one reason for 5 minutes and names the reason;
+`agent-hub-github-deliveries-lost` fires when a listed delivery is older than GitHub's three days without having
+arrived (`expired`) or an import was asked for instead (`import`) within the last hour.
 
 The three lines of the hub's own starts come from the memory of the process (`agent_hub.health.restarts.STATE`, no
 statement): none before the start is recorded, and no line of `memory.events` where the file is not read. The alert
@@ -427,12 +446,23 @@ def write_atomic(directory: Path, text: str) -> Path:
     return target
 
 
-def write(connection: psycopg.Connection[Any], directory: Path, wall: float, data_dir: Path | None = None) -> Path:
-    """Measure and write the file (the job `storage.textfile`); `data_dir` is `AGENT_HUB_DATA_VOLUME_DIR`. The longest
+def write(
+    connection: psycopg.Connection[Any],
+    directory: Path,
+    wall: float,
+    data_dir: Path | None = None,
+    *,
+    hooks: frozenset[str] = frozenset(),
+    expected: frozenset[str] = frozenset(),
+) -> Path:
+    """Measure and write the file (the job `storage.textfile`); `data_dir` is `AGENT_HUB_DATA_VOLUME_DIR`, `hooks` the
+    webhooks the ledger compares now and `expected` those it should compare (`agent_hub.deliveryledger.ledger`
+    `current_hooks`, `expected_hooks`). The longest
     durations of requests and statements are those since the copy behind the file written before: the copy taken here
     starts the next interval, which the next file shows once this one was written, and a failed write keeps them for
     the next one (`agent_hub.http.timing.Timings.written`)."""
-    from agent_hub import github_calls  # noqa: PLC0415 - the counters of ADR-2032 S0, imported where they are written
+    from agent_hub import github_calls, github_echo  # noqa: PLC0415 - the counters of ADR-2032 S0 and S1b, as below
+    from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1, as above
     from agent_hub.webhooks import sizes  # noqa: PLC0415 - as above
 
     now = datetime.fromtimestamp(wall, UTC)
@@ -456,7 +486,12 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             pulls_reads=[*pull_metrics.READ_SECONDS.lines(), *pull_metrics.READ_FAILURES.lines()],
             timings=taken,
             holds=urgency_holds(connection),
-            github_counts=[*github_calls.CALLS.lines(), *sizes.SIZES.lines()],
+            github_counts=[
+                *github_calls.CALLS.lines(),
+                *sizes.SIZES.lines(),
+                *github_echo.ECHO.lines(),
+                *ledger.lines(connection, now, hooks, expected),
+            ],
             starts=restarts.prom_lines(restarts.STATE, now),
         ),
     )

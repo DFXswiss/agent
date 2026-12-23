@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import app, ops, rebase, stand_in
+from agent_runner.github import app, ops, rebase
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.subagents import guest_features
 
@@ -229,36 +229,6 @@ def test_a_mint_never_waits_for_another_repository_and_one_key_mints_once() -> N
 
     asyncio.run(main())
     assert sorted(minted) == ["*", "hello", "second"]  # `hello` once for its two uses
-
-
-# --- (5) the moved-target check reads ---------------------------------------------------------------------
-
-
-def test_the_moved_target_check_of_an_app_mints_a_token_without_contents_write() -> None:
-    """The moved-target check opens its client of a repository for the task's stand-in scoped to a reading type
-    (`ops.on_repo(operation, repo, ops.READ_PULLS)`, `moved_target._github`): the App's installation grants `contents:
-    write`, yet the token minted for the check holds only `pull_requests: read` of that one repository."""
-    found = app.app_of(app_body(installations=[{"id": 41, "account": "octo-org"}]))
-    assert found is not None
-    granted = {"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read"}
-    bodies: list[dict[str, Any]] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        if request.method == "GET":  # the installation's permissions
-            return httpx.Response(200, json={"id": 41, "permissions": granted})
-        bodies.append(json.loads(request.content))
-        return httpx.Response(201, json={"token": "ghs_read", "expires_at": "2027-01-15T09:00:00Z"})
-
-    standing = SimpleNamespace(type=stand_in.STAND_IN_TYPE, params={})
-
-    async def main() -> None:
-        async with mock_client(answer) as client:
-            scope = app.scope_of(ops.on_repo(standing, REPO, ops.READ_PULLS))
-            await app.AppTokens().grant(client, found, scope, 1_800_000_000.0)
-
-    asyncio.run(main())
-    assert bodies == [{"repositories": ["hello"], "permissions": dict(app.PULLS)}]
-    assert "contents" not in bodies[0]["permissions"]
 
 
 # --- GitHub's refusals of a mint (ADR-681 section 2) ---------------------------------------------------------

@@ -100,6 +100,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "session.skills",
     "vault.web_request",
     "session.context_fact",
+    "session.target_moved",
     "vault.ssh",
     "vault.telegram",
     "mail.write",
@@ -1369,6 +1370,15 @@ class ContextFact(Strict):
     at: Time
 
 
+class TargetMoved(Strict):
+    """`session.target_moved` (ADR-497, ADR-1316 P9b decision D-5): the final text of a main session's turn matched the
+    hub's moved-target rule in its guest; `rule` the version the guest applied, `at` the time of its idle record -
+    never the text."""
+
+    rule: Annotated[int, Field(ge=1, le=2_147_483_647)]
+    at: Time
+
+
 class TaskWiped(Strict):
     """`runner.task_wiped` (ADR-776): the device removed what a closed task left on it (`ok`) or an attempt failed
     (`failed`, retried); counts and a closed code only - never a path, a name or content."""
@@ -1436,6 +1446,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "ci.job": CiJob,
     "session.pr_missing": PrMissing,
     "session.context_fact": ContextFact,
+    "session.target_moved": TargetMoved,
     "runner.task_wiped": TaskWiped,
     "session.skills": SessionSkills,
 }
@@ -1488,6 +1499,7 @@ class AuditBody(Strict):
         "session.skills",
         "vault.web_request",
         "session.context_fact",
+        "session.target_moved",
         "vault.ssh",
         "vault.telegram",
         "mail.write",

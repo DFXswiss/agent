@@ -4,6 +4,93 @@
   "title": "guest objects",
   "description": "Shared definitions of the guest control protocol and journal (03-api.md section 7).",
   "$defs": {
+    "moved_target_pattern": {
+      "type": "string",
+      "description": "ADR-1316 D-5: the source of one Python regular expression of the moved-target rule, matched against casefolded text",
+      "minLength": 1,
+      "maxLength": 32768
+    },
+    "moved_target_rule": {
+      "type": "object",
+      "description": "ADR-1316 D-5 (contracts/changes/ADR-1316-P9b.md): the hub's moved-target text rule (agent_hub.movedtarget.rule.RULE): its version and the patterns the guest's algorithm applies (agent_guest.moved_target)",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "patterns": {
+          "type": "object",
+          "properties": {
+            "sentences": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "clauses": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "parts": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "negated": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "still": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "final": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "moved": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "hold": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "outsider": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "done": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "stop_only": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "stop_end": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "causes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/moved_target_pattern"
+              },
+              "minItems": 1,
+              "maxItems": 32
+            }
+          },
+          "required": [
+            "sentences",
+            "clauses",
+            "parts",
+            "negated",
+            "still",
+            "final",
+            "moved",
+            "hold",
+            "outsider",
+            "done",
+            "stop_only",
+            "stop_end",
+            "causes"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "patterns"
+      ],
+      "additionalProperties": false
+    },
     "claude_session_id": {
       "type": "string",
       "description": "Claude Code session ID, or the thread ID of the second agent program codex-app-server (ADR-1027) (UUID of any version)",
