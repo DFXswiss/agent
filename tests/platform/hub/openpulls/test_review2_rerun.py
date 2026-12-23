@@ -224,6 +224,25 @@ def test_a_new_review2_is_due_when_the_gate_refuses_the_heads_own_review2_for_it
     assert _due(ops, repo) is None
 
 
+def test_a_review2_of_the_base_model_is_not_due_for_a_task_that_fell_back(ops: Ops) -> None:
+    """ADR-1882 amendment of 2026-12-23: once a task of the pull request fell back to the base's model
+    (`hub.review2_fallback`), a Review 2 of that model counts, so the head is not due for a new one
+    (`store._fallback_counts`); a Review 2 of a third model still is."""
+    now = _now(ops)
+    task, _session_id = ops.session()
+    repo = _pull(ops, task, name=SERVED)
+    _review2(ops, repo, now, model=OTHER)
+    assert _due(ops, repo) == PREFERRED  # no fallback yet: the gate refuses it for its model
+    ops.desk.execute(
+        "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, 'quota', %s)",
+        str(uuid7()), task, DEVELOP.review2_program, PREFERRED, OTHER, now,
+    )  # fmt: skip
+    assert _due(ops, repo) is None
+    _review2(ops, repo, now + timedelta(seconds=1), model="claude-opus-5-5")
+    assert _due(ops, repo) == PREFERRED  # a third model counts for nothing
+
+
 def test_the_base_model_decided_or_no_preferred_model_orders_nothing_new(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:

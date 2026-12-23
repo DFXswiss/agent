@@ -634,7 +634,7 @@
     },
     "result_github_get_pull_request": {
       "type": "object",
-      "description": "patches at most 1 MiB in total; truncated when patches were left out; the result stays within 48 KiB of JSON, what a session reads in one answer: the body is cut first, to a part of at least one character that body_next_offset continues (not truncated), then the newest comments are left out and the last one is cut instead of left out, then the last files and the title (truncated); mergeable and mergeable_state as GitHub computes them (KOR-48, ADR-084 section 2): null while GitHub still computes it after the device read again after 1 s and 2 s, false = conflict with the base; absent in results of older runners",
+      "description": "patches at most 1 MiB in total; truncated when patches were left out; the result stays within 48 KiB of JSON, what a session reads in one answer: the body is cut first, to a part of at least one character that body_next_offset continues (not truncated), then the newest comments are left out and the last one is cut instead of left out, then the last files and the title (truncated); mergeable and mergeable_state as GitHub computes them (KOR-48, ADR-084 section 2): null while GitHub still computes it (read once per operation, ADR-2032; a session reads it again with a later operation), false = conflict with the base; absent in results of older runners",
       "properties": {
         "number": {
           "$ref": "#/$defs/number"
@@ -2065,6 +2065,18 @@
           "$ref": "#/$defs/result_milestone_link_task"
         },
         {
+          "$ref": "#/$defs/result_task_todo_list"
+        },
+        {
+          "$ref": "#/$defs/result_task_todo_add"
+        },
+        {
+          "$ref": "#/$defs/result_task_todo_done"
+        },
+        {
+          "$ref": "#/$defs/result_task_todo_drop"
+        },
+        {
           "$ref": "#/$defs/result_github_list_identities"
         },
         {
@@ -3033,12 +3045,20 @@
           "description": "the question to the person, 1-4000 characters (line breaks allowed); sealed in operation.params",
           "minLength": 1,
           "maxLength": 4000
+        },
+        "reason": {
+          "$ref": "#/$defs/question_reason"
         }
       },
       "required": [
         "question"
       ],
       "additionalProperties": false
+    },
+    "question_reason": {
+      "type": "string",
+      "description": "ADR-2194 (contracts/changes/QUESTION-RULE.md): why only a person can answer - sign_in (a login, captcha or second factor), missing_access (a missing right, connection or secret), reserved_approval (an approval the rules reserve for a person, such as production) or order_conflict (a contradiction to an explicit order of the person or a change of its decided core); while the hub names a question rule (question_rule of the device state, the switch work_through) a human.question, human.approval or person.request of a main session whose reason is none of the rule's is refused with question_needs_reason; without a rule it is accepted and ignored; the same form as guest/objects.json#/$defs/question_reason",
+      "pattern": "^[a-z][a-z_]{0,31}$"
     },
     "params_human_approval": {
       "type": "object",
@@ -3049,6 +3069,9 @@
           "description": "the question to the person, 1-4000 characters (line breaks allowed); sealed in operation.params",
           "minLength": 1,
           "maxLength": 4000
+        },
+        "reason": {
+          "$ref": "#/$defs/question_reason"
         }
       },
       "required": [
@@ -3158,6 +3181,333 @@
         "milestone_id"
       ],
       "additionalProperties": false
+    },
+    "task_todo": {
+      "type": "object",
+      "description": "A to-do of a task (pull-request-records.md, Shapes): its text stays sealed (task.todo or the operation.params of its task.todo_add, ref = id); pull is the pull request a review to-do came from, done the pull request and head that did it with the session or person that marked it (null unless done), dropped_by the person that dropped it",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "order",
+            "review",
+            "person",
+            "session"
+          ]
+        },
+        "record_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finding_position": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pull": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "repo": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/repo"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "number": {
+                  "$ref": "#/$defs/number"
+                }
+              },
+              "required": [
+                "repo",
+                "number"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "done",
+            "dropped"
+          ]
+        },
+        "state_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "done": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "repo": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/repo"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "number": {
+                  "$ref": "#/$defs/number"
+                },
+                "head_sha": {
+                  "$ref": "#/$defs/sha"
+                },
+                "session_id": {
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "by": {
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "repo",
+                "number",
+                "head_sha",
+                "session_id",
+                "by"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dropped_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "task_id",
+        "position",
+        "origin",
+        "record_id",
+        "finding_position",
+        "pull",
+        "session_id",
+        "created_by",
+        "created_at",
+        "state",
+        "state_at",
+        "done",
+        "dropped_by"
+      ],
+      "additionalProperties": false
+    },
+    "params_task_todo_list": {
+      "type": "object",
+      "description": "task.todo_list (pull-request-records.md, The to-do list of a task): a page of 50 to-dos of the session's own task by position, after the position after (the next_after of the page before)",
+      "properties": {
+        "after": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      },
+      "additionalProperties": false
+    },
+    "params_task_todo_add": {
+      "type": "object",
+      "description": "task.todo_add: a to-do of the session's own task (origin session); the text stays sealed in this event, the to-do's ID is the operation's ID",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "params_task_todo_done": {
+      "type": "object",
+      "description": "task.todo_done: an open to-do of the session's own task done by a pull request of a listed and coordinated core repository of the organization at its head",
+      "properties": {
+        "todo_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        }
+      },
+      "required": [
+        "todo_id",
+        "repo",
+        "number",
+        "head_sha"
+      ],
+      "additionalProperties": false
+    },
+    "params_task_todo_drop": {
+      "type": "object",
+      "description": "task.todo_drop: only a person drops a to-do, named as the one who dropped it; a session's request is denied (rights_denied) - a person drops it in the web, with agent-platform todo drop or through the hosted orchestrator",
+      "properties": {
+        "todo_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "todo_id"
+      ],
+      "additionalProperties": false
+    },
+    "result_task_todo_list": {
+      "type": "object",
+      "description": "a page of the task's to-dos by position (at most 50), the cursor of the next page (null at the end) and the task's count of open to-dos",
+      "properties": {
+        "todos": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/task_todo"
+          }
+        },
+        "next_after": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "open_todos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "todos",
+        "next_after",
+        "open_todos"
+      ],
+      "additionalProperties": false
+    },
+    "result_task_todo": {
+      "type": "object",
+      "description": "the to-do as the operation left it and the task's count of open to-dos",
+      "properties": {
+        "todo": {
+          "$ref": "#/$defs/task_todo"
+        },
+        "open_todos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "todo",
+        "open_todos"
+      ],
+      "additionalProperties": false
+    },
+    "result_task_todo_add": {
+      "description": "the result of task.todo_add (pull-request-records.md, The to-do list of a task): result_task_todo",
+      "$ref": "#/$defs/result_task_todo"
+    },
+    "result_task_todo_done": {
+      "description": "the result of task.todo_done (pull-request-records.md, The to-do list of a task): result_task_todo",
+      "$ref": "#/$defs/result_task_todo"
+    },
+    "result_task_todo_drop": {
+      "description": "the result of task.todo_drop (pull-request-records.md, The to-do list of a task): result_task_todo",
+      "$ref": "#/$defs/result_task_todo"
     },
     "result_milestone_list": {
       "type": "object",
@@ -3387,6 +3737,9 @@
             "high",
             "urgent"
           ]
+        },
+        "reason": {
+          "$ref": "#/$defs/question_reason"
         }
       },
       "required": [

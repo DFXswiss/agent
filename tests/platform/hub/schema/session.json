@@ -83,7 +83,8 @@
     "(wg_id, active_at DESC, id DESC) WHERE (ended_at IS NULL)",
     "(wg_id, ended_at) WHERE (ended_at IS NOT NULL)",
     "(release_target) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))",
-    "(id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))"
+    "(id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))",
+    "(origin_operation_id) WHERE ((origin_operation_id IS NOT NULL) AND (retry_of IS NULL))"
   ],
   "closed": [
     ["model_access", ["subscription", "api_key", "platform"]],
@@ -145,7 +146,8 @@
       "KOR-53, migration 0039 (ADR-097)",
       "0103_task_move_marks (ADR-631): the open release marks per target, read for the bookings",
       "rule E-87, migration 20261215134311_session_live: the reads of the live sessions' access orders",
-      "V57, migration 20261222182519_session_active_order: the newest open sessions of a workgroup, the ended ones"
+      "V57, migration 20261222182519_session_active_order: the newest open sessions of a workgroup, the ended ones",
+      "ADR-1191, #2307, migration 20261223174512_session_origin_first: the first child of a repeated registration"
     ],
     "closed": [
       "ADR-631, migration 0103_task_move_marks",
