@@ -26,7 +26,7 @@ from agent_hub.scheduler import diskroom
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_run_placement import operation, placed, poll
 from tests.platform.hub.capacity.test_work_start import PATH
-from tests.platform.hub.capacity.test_work_start_disk import GIB, MINI_FULL, ROOMY, child, m6, sized, ticket
+from tests.platform.hub.capacity.test_work_start_disk import GIB, MINI_FULL, ROOMY, _settled, child, m6, sized, ticket
 from tests.platform.hub.capacity.test_work_start_placed import announced
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -152,17 +152,21 @@ def test_a_work_vm_placed_anywhere_reads_the_reservations_once(scene: Moves, rea
     _once(reads)
 
 
-ONE_START = {**ROOM, disk.ROOM: 20 * GIB, disk.RECLAIM: 0, disk.MAX: 188 * GIB}
-"""Disk to promise for one work VM of one core (15 GiB on M6), not for two."""
+ONE_START = {**ROOM, disk.CONTAINER_FREE: 20 * GIB, disk.CONTAINER_GROWTH: 0, disk.RECLAIM: 0, disk.MAX: 188 * GIB}
+"""Measured disk for one work VM of one core (15 GiB on M6), not for two. The measured figures (DISK-MEASURED.md) are
+what the reservations are judged against and what lets a device hold several grants (`starts.several`, ML-15): with the
+class figures of WORK-DISK.md alone the hub reserves nothing, and the second start waited `busy` behind the device's one
+grant instead of `disk` - the failure of this test on develop 7fdb2387."""
 
 
 def test_two_starts_judged_at_once_on_a_disk_for_one_give_one_grant(scene: Moves, reads: list[list[str]]) -> None:
     """Two main sessions of the same device poll at the same moment while its disk holds one work VM: the placement
     lock serializes their judgements, the second reads the reservations after the first committed its grant, so it
-    waits with the reason `disk` - the disk counted as taken, not merely the device's one grant - as before the
-    reservations were read once per call. Each judgement made one statement of them."""
+    waits with the reason `disk` - the disk counted as taken; the device may hold several grants, so no one-grant rule
+    hides it - as before the reservations were read once per call. Each judgement made one statement of them."""
     sessions = [scene.task(state="working")[1] for _ in range(2)]
     scene.desk.offline(scene.room)
+    _settled(scene, *sessions)
     scene.desk.online(scene.short, ONE_START)
     # the device measured before the grants: each grant made now counts as reserved (`diskroom.RESERVED_SQL`)
     scene.desk.execute(

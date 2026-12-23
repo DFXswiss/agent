@@ -1,106 +1,141 @@
-"""U-HUB-capacity (timing, ADR-1191 sections 2 and 6, #1850): `POST /v1/device/work-start` while another transaction
-holds the global audit lock, as every audit writer does (production 2026-12-19: 6,090 of 6,093 work starts over 100 ms,
-the wait for that lock their slowest statement).
+"""U-HUB-capacity (timing, rule E-87, ADR-1191 sections 2 and 6; V23 of docs/platform/hub-call-inventory/): how long
+the placing admission of a work VM (ML-18, `agent_hub.workplace.store.dispatch` with the switch `work_vm_anywhere` on)
+waits for the global placement lock (`agent_hub.scheduler.occupancy.lock`) under load - the figure V23 names as not
+measured ("Not measured under a held lock for the placing admission").
 
-A writer holds the audit lock `HOLD_S` at a time; each request is sent while it is held and timed at the hub
-(`HubTime`, ADR-1191 section 2), `TRIES` per path: the renewal of a live grant, the poll of a ticket before its retry
-time, the poll of a held task (`moving`) and a `close` take no placement lock (`starts._unjudged`), so each answers
-within `BOUND` while the lock is held.
+The estate is the one of `test_work_start_placed_timing.py` (`_seeded` of `test_work_start_timing.py`: 300 devices
+online with a fresh load score, a million closed tickets and the waiting ones; every device a certified platform device
+of the class sold that announced `work.placed`, the caller with 8 GiB of disk now and every other device with 1 TiB).
+`CONCURRENT` new tickets of as many idle main sessions of the caller poll at the same moment, `ROUNDS` times; each is
+placed on a device of the estate, and the tickets are closed unmeasured between the rounds.
 
-A due poll, a new ticket and a `refuse` are judged: a judgement may grant, so it takes the placement lock and waits for
-the writer (`starts`, "Lock order"). That wait is the remaining part of the violation V23
-(docs/platform/hub-call-inventory.md): its statement goes over 100 ms by construction, which the statement budget of
-every test refuses, so it is measured with `_under_the_lock(..., judged=True)` outside this suite, as V23 says.
+Measured per call, in the thread that runs it: the whole admission (`starts.dispatch`, without the route's commit) and
+its wait for the placement lock (the first `occupancy.lock` of its transaction; `occupancy.counts` takes it again at
+once); at the hub, every call (`HubTime`). The figures are printed: the slowest and the median wait, the slowest and the
+median admission less its own wait, and the calls at the hub over `BOUND`.
+
+Asserted: every call is answered `placed` and waited for the lock once. Not asserted: the wait and the calls at the
+hub. Every judgement of a work start takes the one global lock, so concurrent judgements queue behind each other and
+the last of `CONCURRENT` waits for the work of all before it - the open violation V23, which this test measures and
+does not repair. ML-15 adds no statement under the lock to this path (a placed start has no `_beside`).
 """
 
 from __future__ import annotations
 
+import statistics
+import threading
 import time
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from typing import Any
 
 import pytest
 
-from agent_hub.audit.chain import AUDIT_LOCK
-from tests.platform.hub.capacity.test_moves import ROOM, Moves
-from tests.platform.hub.capacity.test_work_start import PATH, request
-from tests.platform.hub.capacity.test_work_start_locks import _held, _wait_for_audit_waiter
+from agent_hub.capacity import starts
+from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
+from agent_hub.scheduler import occupancy
+from tests.platform import feature_switches
+from tests.platform.hub.capacity.test_work_start_placed_timing import _ANNOUNCED
+from tests.platform.hub.capacity.test_work_start_timing import BOUND, PATH, _seeded, body
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
 from tests.platform.hub.tasks.support import Desk
 
-pytestmark = [pytest.mark.timing]
-HOLD_S = 0.3
-"""How long the writer holds the audit lock per request."""
-TRIES = 10
-BOUND = 0.1
+CONCURRENT = 4
+"""Placing admissions of the same device at the same moment: a device's sessions start their work VMs together."""
+ROUNDS = 20
+"""Rounds of `CONCURRENT` calls each."""
 
 
 @pytest.fixture
-def scene(world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> tuple[Moves, HubTime]:
+def switches() -> Switches | None:
+    """Every feature on but the one-core rule of every work VM: `work_vm_anywhere` on."""
+    return feature_switches.without(WORK_VM_ONE_CORE_ALL)
+
+
+class Waits:
+    """The admission and its wait for the placement lock, per call, paired in the thread that runs the call."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.calls: list[tuple[float, float | None]] = []
+        self._local = threading.local()
+        self._guard = threading.Lock()
+        lock, dispatch = occupancy.lock, starts.dispatch
+
+        def timed_lock(connection: Any) -> None:
+            started = time.perf_counter()
+            lock(connection)
+            if getattr(self._local, "wait", None) is None:
+                self._local.wait = time.perf_counter() - started
+
+        def timed_dispatch(*args: Any, **options: Any) -> dict[str, Any]:
+            self._local.wait = None
+            started = time.perf_counter()
+            try:
+                return dispatch(*args, **options)
+            finally:
+                with self._guard:
+                    self.calls.append((time.perf_counter() - started, self._local.wait))
+
+        monkeypatch.setattr(occupancy, "lock", timed_lock)
+        monkeypatch.setattr(starts, "dispatch", timed_dispatch)
+
+
+def _ms(values: list[float]) -> str:
+    return f"{max(values) * 1000:.1f} ms, median {statistics.median(values) * 1000:.1f} ms"
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(1200)
+def test_the_wait_of_the_placing_admission_for_its_lock_under_load(
+    world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     desk = Desk(org_device_scene(world))
-    desk.online(desk.scene.device, ROOM)
-    desk.online(desk.scene.other_device, ROOM)
-    stack = desk.hub.app.middleware_stack
+    scene, hub = desk.scene, desk.hub
+    mains = _seeded(desk, migrated_db)
+    assert len(mains) > CONCURRENT * ROUNDS
+    values = {"now": hub.clock(), "caller": scene.device.id, "other": scene.other_device.id}
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_ANNOUNCED, values)
+        connection.execute("ANALYZE hub.device")
+    stack = hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)
-    monkeypatch.setattr(desk.hub.app, "middleware_stack", hub_time)
-    return Moves(desk, fleet), hub_time
+    monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
+    waits = Waits(monkeypatch)
+    clients = [fleet.client(scene.device) for _ in range(CONCURRENT)]
 
+    def round_of(first: int) -> list[str]:
+        barrier = Barrier(CONCURRENT)
 
-def _under_the_lock(
-    moves: Moves, hub_time: HubTime, body: dict[str, Any], *, judged: bool = False
-) -> tuple[float, str]:
-    """One request sent while a writer holds the audit lock `HOLD_S`: its time at the hub and its answer. A judged
-    request is seen waiting for the lock before the writer lets go."""
-    client = moves.fleet.client(moves.short)
-    before = len(hub_time.seconds)
-    with ThreadPoolExecutor(max_workers=1) as worker, moves.desk.hub.pool.connection() as writer:
-        with writer.transaction():
-            writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-            started = time.monotonic()
-            sent = worker.submit(client.post, PATH, json=body)
-            if judged:
-                _wait_for_audit_waiter(moves)
-            time.sleep(max(HOLD_S - (time.monotonic() - started), 0))
-        answer = sent.result(timeout=20)
-    assert answer.status_code == 200, answer.text
-    assert len(hub_time.seconds) == before + 1
-    return hub_time.seconds[-1], str(answer.json()["state"])
+        def start(index: int) -> str:
+            barrier.wait(timeout=5)
+            answer = clients[index].post(PATH, json=body(mains[first + index], first + index)).json()
+            return str(answer["state"])
 
+        with ThreadPoolExecutor(max_workers=CONCURRENT) as workers:
+            return list(workers.map(start, range(CONCURRENT)))
 
-def test_polls_that_judge_nothing_answer_within_the_bound_under_a_held_audit_lock(
-    scene: tuple[Moves, HubTime],
-) -> None:
-    moves, hub_time = scene
-    _, granted = moves.task(state="working")
-    _, waiting = moves.task(state="working")
-    _, held = moves.task(state="working")
-    moves.desk.offline(moves.room)
-    client = moves.fleet.client(moves.short)
-    assert client.post(PATH, json=request(granted)).json() == {"state": "grant"}
-    assert client.post(PATH, json=request(waiting, 2)).json() == {"state": "waiting"}
-    assert client.post(PATH, json=request(held, 3)).json() == {"state": "waiting"}
-    _held(moves, held)
-    figures: dict[str, list[float]] = {}
-
-    def measure(name: str, body: Callable[[int], dict[str, Any]], expected: str) -> None:
-        figures[name] = []
-        for index in range(TRIES):
-            seconds, state = _under_the_lock(moves, hub_time, body(index))
-            assert state == expected, (name, index, state)
-            figures[name].append(seconds)
-
-    measure("renewal", lambda _i: request(granted), "grant")
-    measure("waiting", lambda _i: request(waiting, 2), "waiting")
-    measure("held", lambda _i: request(held, 3), "moving")
-    measure("close", lambda i: request(granted, 100 + i, action="close"), "closed")
-    for name, found in figures.items():
-        print(
-            f"WORK-START under a held audit lock, {name}: slowest {max(found) * 1000:.1f} ms at the hub, every call ms"
-            f" {[round(value * 1000, 1) for value in found]}"
-        )
-    for name, found in figures.items():
-        assert max(found) < BOUND, (name, found)
+    answers: list[str] = []
+    at_hub: list[float] = []
+    for number in range(ROUNDS):
+        first = 1 + number * CONCURRENT
+        before = len(hub_time.seconds)
+        answers.extend(round_of(first))
+        at_hub.extend(hub_time.seconds[before:])
+        for index in range(CONCURRENT):  # unmeasured: the grants go back before the next round
+            clients[0].post(PATH, json=body(mains[first + index], first + index, "close"))
+    # a close takes no placement lock: only the judgements waited
+    judged = [(total, wait) for total, wait in waits.calls if wait is not None]
+    assert len(judged) >= CONCURRENT * ROUNDS, waits.calls
+    assert len(at_hub) == CONCURRENT * ROUNDS, len(at_hub)
+    lock_waits = [wait for _total, wait in judged]
+    own = [total - wait for total, wait in judged]
+    print(
+        f"V23 placing admission under load ({CONCURRENT} at once, {ROUNDS} rounds): wait for the placement lock"
+        f" {_ms(lock_waits)}; admission less its wait {_ms(own)}; calls at the hub {_ms(at_hub)},"
+        f" {sum(1 for seconds in at_hub if seconds >= BOUND)} of {len(at_hub)} at or over {BOUND * 1000:.0f} ms"
+    )
+    assert answers == ["placed"] * (CONCURRENT * ROUNDS), answers

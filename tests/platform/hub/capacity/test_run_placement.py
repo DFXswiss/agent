@@ -1125,8 +1125,11 @@ def test_a_run_no_device_can_ever_hold_is_impossible(scene: Moves) -> None:
     assert (answer["state"], answer["reason"]) == ("impossible", "disk"), answer
 
 
-ONE_RUN = {**ROOM, disk.ROOM: 20 * GIB, disk.RECLAIM: 0, disk.MAX: 188 * GIB}
-"""Disk to promise for one test VM of one core (15 GiB on M6), not for two."""
+ONE_RUN = {**ROOM, disk.CONTAINER_FREE: 20 * GIB, disk.CONTAINER_GROWTH: 0, disk.RECLAIM: 0, disk.MAX: 188 * GIB}
+"""Measured disk for one test VM of one core (15 GiB on M6), not for two. The measured figures (DISK-MEASURED.md) are
+what the reservations are judged against and what lets `B` take a second start beside its open grant
+(`starts.several`, ML-15): with the class figures of WORK-DISK.md alone the hub reserves nothing, and the second run
+waited `busy` behind `B`'s one grant instead of `disk` - the failure of this test on develop 7fdb2387."""
 
 
 def test_two_runs_judged_at_once_on_a_disk_for_one_place_one(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1142,6 +1145,10 @@ def test_two_runs_judged_at_once_on_a_disk_for_one_place_one(scene: Moves, monke
 
     sessions = [scene.task(state="working")[1] for _ in range(2)]
     ops = [operation(scene, session) for session in sessions]
+    for session in sessions:  # each named its session VM long before the measurement: no session disk is reserved
+        vm = scene.desk.vm(scene.short, "running")
+        scene.desk.execute("UPDATE hub.vm SET created_at = %s WHERE id = %s", scene.now() - timedelta(hours=1), vm)
+        scene.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, session)
     scene.desk.online(scene.short, FULL)
     scene.desk.online(scene.room, ONE_RUN)
     # both devices measured before the attempts: an attempt placed now counts as reserved on its target
