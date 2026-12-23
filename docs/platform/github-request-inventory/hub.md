@@ -5,6 +5,7 @@ It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
 The IDs H-01 to H-96 are stable; H-67 to H-70 are not used.
+Package S6a (#2385) adds H-97, the batched merge state read of the pull reader, behind the switch `pull_merge_state_batched`.
 
 Three findings shape the plan:
 
@@ -214,6 +215,7 @@ One row per distinct call site: one endpoint in one function.
 | H-94 | src/agent_platform/githubapp.py | `describe` | REST | `GET /users/{slug}[bot]` | Same command | Once per command | No credential, limit per address | Bot user ID | Immediate |
 | H-95 | src/agent_platform/githubapp.py | `_installations` | REST | `GET /app/installations/{id}` or `GET /app/installations?per_page=100` | Same command | Once per named installation, else one list page | App JWT of the company App | Installations stored with the record | Immediate |
 | H-96 | src/agent_platform/prwho.py | `github_author` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Person: command `pr who`, only when no platform session made the pull | Once per command | No credential, limit per address | Author login in the answer | Immediate |
+| H-97 | src/agent_hub/pulls/reader.py | `_merge_batch` | GraphQL | `Merges`: merge state of ≤ 100 pulls of one repository (section 4) | Keys `pull` with only `base_moved` or `mergeable`, while the switch is on | One per repository and pass; ≥ 3 s apart per key | Reader guard, GraphQL points (note 1) | `store.write_merge_state`: merge columns of `hub.core_pull` | Seconds; feeds merge readiness |
 
 Notes:
 
@@ -259,6 +261,7 @@ Notes:
 | `GUARD_SECONDS` | `pulls/reader.py` | 600 s | The `guardFile` part of H-10 |
 | `MERGEABLE_DELAYS` | `pulls/reader.py` | 2, 4, 8, 16, 30 s, then 30 s | Re-read of a pull while `mergeable` is `UNKNOWN` |
 | `TAKE` | `pulls/reader.py` | 100 | Queue keys read per pass |
+| `PULLS_MAX` | `pulls/merge_state.py` | 100 | Pulls of one repository per query of H-97 |
 | `DEFAULT_MIN_INTERVAL`, `DEFAULT_BOUND` | `pulls/queue.py` | 3.0 s, 10,000 | Minimum gap between two reads of one key; queue size |
 | `CHECK_EVERY` | `pulls/handoff.py` | 30.0 s | Throttle of check-event reads per pull |
 | `JWT_SECONDS`, `TOKEN_RENEW_SECONDS`, `TOKEN_EXPIRY_MARGIN_SECONDS` | `pulls/github_app.py` | 540 s, 3000 s, 300 s | H-01 |
@@ -332,6 +335,12 @@ What each queued read fetches:
 - For `check` the read fetches the contexts again to get the workflow name of each run (`checkSuite.workflowRun.workflow.name`).
   The hand-off says it cannot write that name for suites ("a gap of ADR-1137, kept on purpose").
 - For `base_moved` and `mergeable` the read exists only for `mergeable`, retried by `MERGEABLE_DELAYS` while GitHub answers `UNKNOWN`.
+  Package S6a (#2385): while the switch `pull_merge_state_batched` is on, the keys of a pass whose reasons are only `base_moved` and `mergeable` run H-97 instead, one query per repository for up to 100 of them (`agent_hub.pulls.merge_state`).
+  H-97 asks per pull `number state mergeable headRefOid baseRefName baseRefOid changedFiles`, `baseRef.target.oid` and the parents of `potentialMergeCommit`, and `rateLimit` once.
+  An answer is written only for the stored head and base branch, and for the stored tip of a listed base branch; `MERGEABLE` counts only when the test merge commit's parents are exactly the head and that tip (ADR-1417).
+  It writes only the merge columns, the changed files, `class` and `merge_ready` (`store.write_merge_state`), never `store.write_pull`, the review rows or the checks.
+  A missing, failed or differing node, an error outside the asked nodes and an answer that cannot be read run H-11 for that key in the same pass; a rate limit ends the pass and keeps the keys with their reasons.
+  `UNKNOWN` is written as not answered yet and retried by `MERGEABLE_DELAYS`, as after H-11.
 - A `repo` or `branch` key runs H-10, a full reconciliation of the repository (`Reader._read`): every page of its open pulls.
   For an `issues` event that is only to get `issues.totalCount`.
   For a push to a listed branch that is only to get the branch's head and contexts.
@@ -376,11 +385,16 @@ B is at most 18,000 (`PER_PASS` 5 × 3,600 passes).
 | H-71 to H-82 | 0 (not wired) |
 | H-83 to H-92 | One per call of the named legacy route |
 | H-93 to H-96 | One per command |
+| H-97 | Per pass, one per repository with merge-only keys and 100 of them; 0 while `pull_merge_state_batched` is off |
 
 Notes to the formulas:
 
 15. H-10 also runs one full reconciliation per `issues` delivery and per push to a listed branch, at least 3 s apart per key.
 16. H-11 is bounded by 1,200 reads per hour per pull (the queue's interval of 3 s).
+    With H-97 on, a pass of k merge-only keys in a repository sends at most ⌈k / 100⌉ queries of H-97 instead of k of H-11, each key still at most once per 3 s.
+    `TAKE` 100 keys per pass make that at most one H-97 query per repository and pass, at most 3,600 per repository and hour at `PASS_SECONDS` 1.0.
+    In the worst case every answer falls back, and the pass sends its k queries of H-11 plus that one of H-97.
+    These are bounds by construction, not measurements.
 17. A steady rebuild of H-14 to H-56 is almost all `304`.
 18. In H-57 to H-60 each task is judged once per head.
 19. H-45 since 2026-12-22, ahead of package S6 of ADR-2032 (which later replaces this read by the mirror; the row's verdict stays `c-event` for S6, this change only removes the counted `404` until then).
@@ -560,6 +574,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-94 | `c-key` | No delivery; the bot user's ID is fixed per App | The read; not planned: a person's command | - |
 | H-95 | `b` | `installation`, `installation_target` | The read; not planned: a person's command | - |
 | H-96 | `a` | `pull_request` `opened` (the author) | The read; not planned: a person's command | - |
+| H-97 | `c-event` | `push` to the base branch (`base_moved`); GitHub's `UNKNOWN` (`mergeable`) | Merge state per head and base, ≤ 100 pulls of one repository per query | S6 |
 
 Notes to the verdicts:
 
@@ -610,6 +625,7 @@ Notes to the verdicts:
 - H-94: the bot user's ID is fixed per App and no delivery reports it, so `c-key`.
 - H-95: the installations of an App, so `b` under the rule for installations.
 - H-83 to H-96: a person's call or command; each has the verdict of its kind and is not planned, so its package is `-`.
+- H-97: the merge state part of H-11 after a base push or an `UNKNOWN`, read once per head and base, so `c-event`; package S6, part S6a (#2385).
 - Package: H-03, H-08 and H-09 are S5, H-10 and H-11 are S7.
   A row of H-12 to H-63 whose verdict is only `c-key` or `c-event` is S6, every other one S8, except H-31 (`none`), which is `-`.
   Every other row is `-`.

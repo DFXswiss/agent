@@ -67,8 +67,8 @@ from uuid import UUID
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
-from agent_hub.features import FINDING_CLASSES, RECORDS_DECIDE
-from agent_hub.pulls import core_repos, derive, frames, metrics, rules, store
+from agent_hub.features import FINDING_CLASSES, PULL_MERGE_STATE_BATCHED, RECORDS_DECIDE
+from agent_hub.pulls import core_repos, derive, frames, merge_state, metrics, rules, store
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.graphql import (
     GUARD_FILE,
@@ -377,6 +377,8 @@ class Reader:
         reasons."""
         pending = self.queue.take(TAKE)
         try:
+            if context.config.features.enabled(PULL_MERGE_STATE_BATCHED):
+                await self._read_merge_states(context, repos, pending, changed)
             while pending:
                 item = pending[0]
                 repo = repos.get(item.key.repo_id)
@@ -459,6 +461,44 @@ class Reader:
         tries = self.retries.get(key, 0)
         self.retries[key] = tries + 1
         self.queue.enqueue(key, "mergeable", delay=MERGEABLE_DELAYS[min(tries, len(MERGEABLE_DELAYS) - 1)])
+
+    async def _read_merge_states(
+        self, context: Any, repos: Mapping[UUID, store.Repo], pending: list[Item], changed: set[UUID]
+    ) -> None:
+        """The batched merge state reads of ADR-2032 S6a (`merge_state`, switch `pull_merge_state_batched`): the keys
+        of `pending` that ask only for the merge state, one query per repository and batch; every key whose answer was
+        written leaves `pending` and is done, every other one stays for the full read of this pass. A hold ends the
+        pass (`Held`), and `_read_queue` puts the keys still in `pending` back with their reasons."""
+        for repo_id, numbers in merge_state.batches(pending):
+            repo = repos.get(repo_id)
+            if repo is None:
+                continue
+            done: set[int] = set()
+            await self._guarded(context, self._merge_batch(context, repo, numbers, done), repo, changed)
+            for item in [item for item in pending if item.key.repo_id == repo_id and item.key.number in done]:
+                pending.remove(item)
+                self.queue.done(item.key)
+
+    async def _merge_batch(self, context: Any, repo: store.Repo, numbers: list[int], done: set[int]) -> bool:
+        """One batched query of the pull requests `numbers` of `repo` and the write of every answer the reader may
+        trust (`store.write_merge_state`); `done` takes the numbers written. A written answer GitHub has not computed
+        yet is read again after `MERGEABLE_DELAYS` (`_retry_mergeable`). True when an answer changed."""
+        assert self.app is not None
+        owner, name = _owner_name(repo)
+        answer = await self.app.graphql(
+            merge_state.merge_query(len(numbers)), merge_state.merge_variables(owner, name, numbers)
+        )
+        found = merge_state.answers(answer, numbers)
+        if not found:
+            return False
+        with transaction(context.pool) as connection:
+            written = store.write_merge_state(connection, repo, found, self._waiver(repo), context.clock())
+        for number in sorted(written.written):
+            key = Key.pull(repo.id, number)
+            self._retry_mergeable(key, number in written.pending)
+            self._written(context, repo, key)
+            done.add(number)
+        return written.changed
 
 
 def _review2_of_model(stored: store.Stored, records: bool) -> bool:

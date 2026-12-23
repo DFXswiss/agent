@@ -161,6 +161,10 @@ Rotating the webhook secret (a platform operator and an owner of DFXswiss togeth
 
 A webhook missed in step 2 is refused (`401 signature_invalid`, counted per reason) once the older secret ended; the reconciliation keeps the core repositories at most 60 seconds behind meanwhile, but every other use of the deliveries (ADR-798) waits for its fallback.
 
+The switch `pull_merge_state_batched` (ADR-2032 part S6a, off by default) lets the job read the merge state of the pull requests queued only for a moved base or an unanswered merge state with one GraphQL query per repository and up to 100 of them, instead of one full read each (H-97 of [hub.md](../github-request-inventory/hub.md)).
+Switching it off restores the full read per key at the next pass; it changes no table and no answer of a route.
+While it is on, the job's GraphQL requests show the query under the reader's counter like every other read, and a key whose answer the job cannot trust is read in full in the same pass.
+
 ### 2.2 The merge executor's writer (ADR-1660 section 7)
 
 The merge executor merges with the one existing GitHub App of DFX Agent (`dfx-agent`, App 6080269; the owner's decision of 2026-12-19, superseding a separate merge App of ADR-1316 D-1), through the hub's shared credential provider (`merging.policy.TokenSource`).

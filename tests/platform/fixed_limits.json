@@ -2472,6 +2472,9 @@
    "CHANGES_MAX": "answer",
    "PULLS_MAX": "answer"
   },
+  "src/agent_hub/pulls/merge_state.py": {
+   "PULLS_MAX": "answer"
+  },
   "src/agent_hub/pulls/a38_reviews.py": {
    "DEFECTS_MAX": "integer"
   },

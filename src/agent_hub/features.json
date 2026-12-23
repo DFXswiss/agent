@@ -568,6 +568,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "pull_merge_state_batched": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
     }
   }
 }

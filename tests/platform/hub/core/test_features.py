@@ -104,6 +104,7 @@ ALL = frozenset(
         "ci_start_action",
         "github_owner_map",
         "guest_hub_link",
+        "pull_merge_state_batched",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -225,7 +226,10 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "ci_start_action",
         "github_owner_map",
         "guest_hub_link",
+        "pull_merge_state_batched",
     )
+    assert features.PULL_MERGE_STATE_BATCHED == "pull_merge_state_batched"
+    assert features.PULL_MERGE_STATE_BATCHED not in features.KIND_FEATURES.values()
     assert features.GITHUB_OWNER_MAP == "github_owner_map"
     assert features.GITHUB_OWNER_MAP not in features.KIND_FEATURES.values()
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
@@ -454,7 +458,7 @@ def test_switches_of_an_environment() -> None:
             " hub_pr_orchestration, hub_pull_facts, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare,"
-            " pull_decision_read, pull_page_link, pull_records,"
+            " pull_decision_read, pull_merge_state_batched, pull_page_link, pull_records,"
             " pull_supervision,"
             " pulls_age_filter, pulls_one_page, pulls_stale_by_person, records_decide, referral, repo_overview,"
             " rounds_from_hub, run_vm_lifetime,"
@@ -665,6 +669,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "ci_start_action",
                 "github_owner_map",
                 "guest_hub_link",
+                "pull_merge_state_batched",
             }
         ),
     )

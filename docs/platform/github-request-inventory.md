@@ -870,6 +870,9 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: the synchronizer's requests per hour by kind from S0's counter, against the formula of section 6.
 - Removes: nothing by itself; the rows the parts assign to S6 are call sites whose read becomes a kept read, and they switch to the kept answers with the package of their consumer, S8 to S11.
 - Switch: `github_mirror_reads`, which stops every read of this package without stopping the projector.
+- Part S6a (#2385): the pull reader reads the merge state of the keys queued only for `base_moved` and `mergeable` with one query per repository for up to 100 such keys of a pass (H-97 of [hub.md](github-request-inventory/hub.md)), instead of the full read H-11 per key.
+  It writes through the reader's own merge state path into `hub.core_pull` and needs no table, no comparison and no migration; every answer it cannot trust falls back to H-11 in the same pass.
+  Its switch is `pull_merge_state_batched`; with the switch off the reader reads as before.
 
 ### S7: the hub's pull reader stops reading after a delivery
 

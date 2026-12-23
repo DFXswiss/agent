@@ -21,6 +21,10 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
   lock taken before the row's (`tasks.lock_claims`), so it never waits for a task's close that waits for its row;
   each review row with whether a valid Review 2 record blocks the merge (`hub.core_review.blocks_merge`,
   `blocks_merge_of`).
+- `write_merge_state`: GitHub's merge state of open pull requests from the batched read of ADR-2032 S6a
+  (`agent_hub.pulls.merge_state`), through the same `_merge_state` and `changed_files_of` as `write_pull`: only the
+  merge columns, the changed files of the same answer, `class` and `merge_ready` (derived from the merge state), the
+  read time and its change rows; never a review row, a review column, a record, a check or a task link.
 
 The CI of a head and the derived fields come from `agent_hub.pulls.derive` (shared with the webhook routing): the
 CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses, the class, `counted`,
@@ -41,13 +45,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
 from agent_hub.github_access import IN_EFFECT
-from agent_hub.pulls import a38_reviews, derive, rules, tasks
+from agent_hub.pulls import a38_reviews, derive, merge_state, rules, tasks
 from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import new_id
 
@@ -454,7 +458,27 @@ _COLUMNS = [name.strip() for name in _PULL_COLUMNS.split(",")]
 _TRACKED = ("state", "head_sha", "draft", "mergeable", "ci", "review", "class", "comments")
 
 
-def _merge_state(pull: Pull, before: dict[str, Any] | None, now: datetime) -> tuple[Any, ...]:
+class MergeAnswer(Protocol):
+    """What `_merge_state` and `changed_files_of` read of GitHub's answer: a full read's `Pull`, or one answer of the
+    batched merge state read (`merge_state.Answer`)."""
+
+    @property
+    def state(self) -> str: ...
+
+    @property
+    def mergeable(self) -> str: ...
+
+    @property
+    def head_sha(self) -> str: ...
+
+    @property
+    def base_sha(self) -> str: ...
+
+    @property
+    def changed_files(self) -> int | None: ...
+
+
+def _merge_state(pull: MergeAnswer, before: dict[str, Any] | None, now: datetime) -> tuple[Any, ...]:
     """(mergeable, head SHA, base SHA, current, pending since) after GitHub's answer (ADR-1137 section 3)."""
     if pull.mergeable in ("MERGEABLE", "CONFLICTING"):
         answer = "clean" if pull.mergeable == "MERGEABLE" else "conflict"
@@ -641,7 +665,7 @@ def newest_review2(reviewed: Sequence[tuple[Any, a38_reviews.Review]]) -> a38_re
     return max(found, key=lambda pair: (pair[0].at, pair[0].comment_id))[1]
 
 
-def changed_files_of(pull: Pull, before: dict[str, Any] | None) -> dict[str, Any]:
+def changed_files_of(pull: MergeAnswer, before: dict[str, Any] | None) -> dict[str, Any]:
     """`changed_files` and `changed_files_head` of the row after a read (ADR-1417 addendum of 2026-12-22): GitHub's
     count with the head of the same answer, only from an answer in which GitHub had computed the merge state of that
     head (`MERGEABLE` or `CONFLICTING`). GitHub computes the diff of a new head asynchronously and may answer its count
@@ -779,6 +803,149 @@ _BUMPS = frozenset({"read_at", "written_by", "delivery_seq"})
 def mergeable_unanswered(pull: Pull) -> bool:
     """GitHub still computes the merge state of an open pull request."""
     return pull.state == "open" and pull.mergeable not in ("MERGEABLE", "CONFLICTING")
+
+
+_MERGE_COLUMNS = (
+    "number",
+    "state",
+    "title",
+    "author",
+    "draft",
+    "labels",
+    "base",
+    "head",
+    "head_sha",
+    "mergeable",
+    "mergeable_head_sha",
+    "mergeable_base_sha",
+    "mergeable_current",
+    "mergeable_pending_since",
+    "ci",
+    "review1_result",
+    "review1_head_sha",
+    "review2_result",
+    "review2_head_sha",
+    "class",
+    "merge_ready",
+    "changed_files",
+    "changed_files_head",
+)
+MERGE_ROWS = (
+    f"SELECT {', '.join(_MERGE_COLUMNS)} FROM hub.core_pull WHERE repo_id = %s AND number = ANY(%s)"
+    " ORDER BY number FOR UPDATE"
+)
+"""The rows of one batch (`write_merge_state`), at most `merge_state.PULLS_MAX`, by the unique index
+`(repo_id, number)` of `hub.core_pull`, locked in the order of their numbers as the hand-off locks them."""
+BRANCH_TIPS = "SELECT name, head_sha FROM hub.core_branch WHERE repo_id = %s AND unlisted_at IS NULL"
+"""The stored heads of the repository's listed branches, by the unique index `(repo_id, name)` of `hub.core_branch`:
+the listed branches of one repository (`core_repos.json`)."""
+MERGE_WRITE = (
+    "UPDATE hub.core_pull SET mergeable = %s, mergeable_head_sha = %s, mergeable_base_sha = %s,"
+    " mergeable_current = %s, mergeable_pending_since = %s, changed_files = %s, changed_files_head = %s, class = %s,"
+    " merge_ready = %s, read_at = %s, written_by = 'read' WHERE repo_id = %s AND number = %s"
+)
+"""One pull request's merge columns, by the unique index `(repo_id, number)`."""
+MERGE_CHANGE = (
+    "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'read')"
+)
+MERGE_STATEMENTS = (MERGE_ROWS, BRANCH_TIPS, MERGE_WRITE, MERGE_CHANGE)
+"""Every statement of `write_merge_state`."""
+
+
+@dataclass(frozen=True)
+class MergeWritten:
+    """What `write_merge_state` did: the numbers it wrote, those of them GitHub has not answered yet (read again after
+    `reader.MERGEABLE_DELAYS`), and whether a value a read of section 7 answers changed."""
+
+    written: frozenset[int]
+    pending: frozenset[int]
+    changed: bool
+
+
+def write_merge_state(
+    connection: Any,
+    repo: Repo,
+    answers: dict[int, merge_state.Answer],
+    one_review_authors: Sequence[str],
+    now: datetime,
+) -> MergeWritten:
+    """GitHub's merge state of the pull requests `answers` names (module docstring, `merge_state`): under each row's
+    lock, only an answer `merge_state.usable` lets through for the stored head, base branch and listed base tip is
+    written; every other one is left to the reader's full read. `one_review_authors` is the waiver list `write_pull`
+    derives with (`reader.Reader._waiver`)."""
+    rows = connection.execute(MERGE_ROWS, (repo.id, sorted(answers))).fetchall()
+    tips = {str(name): head for name, head in connection.execute(BRANCH_TIPS, (repo.id,)).fetchall()}
+    written: set[int] = set()
+    pending: set[int] = set()
+    changed = False
+    for row in rows:
+        before = dict(zip(_MERGE_COLUMNS, row, strict=True))
+        number = int(before["number"])
+        answer, tip = answers[number], tips.get(before["base"])
+        if before["state"] != "open" or not merge_state.usable(answer, before["head_sha"], before["base"], tip):
+            continue
+        changed = _write_merge(connection, repo, before, answer, one_review_authors, now=now) or changed
+        written.add(number)
+        if answer.mergeable not in ("MERGEABLE", "CONFLICTING"):
+            pending.add(number)
+    return MergeWritten(frozenset(written), frozenset(pending), changed)
+
+
+def _write_merge(
+    connection: Any,
+    repo: Repo,
+    before: dict[str, Any],
+    answer: merge_state.Answer,
+    one_review_authors: Sequence[str],
+    *,
+    now: datetime,
+) -> bool:
+    """One pull request of `write_merge_state`: the merge state as `write_pull` computes it (`_merge_state`), the
+    changed files of the same answer (`changed_files_of`), and `class` and `merge_ready` derived again from the stored
+    facts with it; True when a value changed. The review columns are read, never written."""
+    mergeable, merge_head, merge_base, current, pending = _merge_state(answer, before, now)
+    files = changed_files_of(answer, before)
+    facts = derive.Facts(
+        state=before["state"],
+        draft=before["draft"],
+        title=before["title"],
+        labels=tuple(before["labels"] or ()),
+        base=before["base"],
+        head=before["head"],
+        head_sha=before["head_sha"],
+        mergeable=mergeable,
+        mergeable_current=current,
+        ci=before["ci"],
+        review1_result=before["review1_result"],
+        review1_head_sha=before["review1_head_sha"],
+        review2_result=before["review2_result"],
+        review2_head_sha=before["review2_head_sha"],
+    )
+    derived = derive.derive(
+        facts,
+        derive.counting_base(repo.branches, repo.default_branch),
+        one_review=rules.one_review(before["author"] or "", one_review_authors),
+    )
+    after: dict[str, Any] = {
+        "mergeable": mergeable,
+        "mergeable_head_sha": merge_head,
+        "mergeable_base_sha": merge_base,
+        "mergeable_current": current,
+        "mergeable_pending_since": pending,
+        "changed_files": files["changed_files"],
+        "changed_files_head": files["changed_files_head"],
+        "class": derived.pull_class,
+        "merge_ready": derived.merge_ready,
+    }
+    if all(before[name] == value for name, value in after.items()):
+        return False
+    connection.execute(MERGE_WRITE, (*after.values(), now, repo.id, before["number"]))
+    for kind in ("mergeable", "class"):
+        if before[kind] != after[kind]:
+            values = (kind, _value(before[kind]), _value(after[kind]))
+            connection.execute(MERGE_CHANGE, (new_id(now), repo.org_id, repo.id, before["number"], now, *values))
+    return True
 
 
 def blocks_merge_of(body: str | None, review: a38_reviews.Review, *, classes: bool = False) -> bool | None:

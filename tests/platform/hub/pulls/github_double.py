@@ -112,6 +112,10 @@ class FakePull:
     contexts: list[dict[str, Any]] = field(default_factory=list)
     comments: list[dict[str, Any]] = field(default_factory=list)
     changed_files: int = 1
+    base_tip: str | None = None
+    """The tip of the base branch the batched merge state query answers; None: the head of the listed branch."""
+    merge_parents: tuple[str, ...] | None = None
+    """The parents of the test merge commit of a `MERGEABLE` answer; None: the head and the base branch's tip."""
 
     def listed(self) -> dict[str, Any]:
         return {
@@ -133,6 +137,13 @@ class FakePull:
                 "nodes": [{"commit": {"statusCheckRollup": None if self.rollup is None else {"state": self.rollup}}}]
             },
         }
+
+
+def _operation(query: str) -> str:
+    """The operation a query is recorded as: `reconcile`, `merges` (the batched merge state read) or `pull`."""
+    if query.startswith("query Reconcile"):
+        return "reconcile"
+    return "merges" if query.startswith("query Merges") else "pull"
 
 
 def _page(items: list[Any], cursor: str | None, size: int) -> tuple[list[Any], dict[str, Any]]:
@@ -170,6 +181,10 @@ class GitHub:
     remaining: int = 4990
     reset_at: str = "2026-11-21T13:00:00Z"
     page: int = 100
+    node_errors: set[int] = field(default_factory=set)
+    """Numbers whose node of the batched merge state query answers null with an error on its path."""
+    dropped: set[int] = field(default_factory=set)
+    """Numbers whose node the batched merge state query leaves out of its answer."""
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
@@ -181,7 +196,7 @@ class GitHub:
                 return token_answer(expires_at="2026-11-30T13:00:00Z", permissions=asked["permissions"])
             return token_answer(expires_at="2026-11-30T13:00:00Z")
         body = json.loads(request.content)
-        operation = "reconcile" if body["query"].startswith("query Reconcile") else "pull"
+        operation = _operation(body["query"])
         self.queries.append((operation, body["variables"]))
         if self.answers:
             return self.answers.pop(0)
@@ -206,6 +221,8 @@ class GitHub:
                 },
             )
         repo = self.repos[full_name]
+        if operation == "merges":
+            return httpx.Response(200, json=self._merges(repo, variables, rate))
         data = self._reconcile(repo, variables) if operation == "reconcile" else self._pull(repo, variables)
         if data is None:
             return httpx.Response(
@@ -243,6 +260,49 @@ class GitHub:
             assert variables["guardPath"] == "HEAD:.github/pr-guard.json"
             data["guardFile"] = None if repo.guard is None else {"text": repo.guard}
         return data
+
+    def _merges(self, repo: FakeRepo, variables: dict[str, Any], rate: dict[str, Any]) -> dict[str, Any]:
+        """The answer of the batched merge state query (`agent_hub.pulls.merge_state.merge_query`): one node per alias,
+        null with an error for a pull request GitHub does not have or one of `node_errors`, none for `dropped`."""
+        data: dict[str, Any] = {}
+        errors: list[dict[str, Any]] = []
+        index = 0
+        while f"n{index}" in variables:
+            alias, number = f"p{index}", variables[f"n{index}"]
+            index += 1
+            pull = repo.pulls.get(number)
+            if number in self.dropped:
+                continue
+            if pull is None or number in self.node_errors:
+                data[alias] = None
+                errors.append({"type": "NOT_FOUND", "path": ["repository", alias], "message": "Could not resolve."})
+                continue
+            data[alias] = self._merge(repo, pull)
+        answer: dict[str, Any] = {"data": {"rateLimit": rate, "repository": data}}
+        if errors:
+            answer["errors"] = errors
+        return answer
+
+    @staticmethod
+    def _merge(repo: FakeRepo, pull: FakePull) -> dict[str, Any]:
+        """One `...Merge` node: GitHub answers a test merge commit only with `MERGEABLE`."""
+        branch = repo.branches.get(pull.base)
+        tip = pull.base_tip or (None if branch is None else branch.head_sha)
+        merge: dict[str, Any] | None = None
+        if pull.mergeable == "MERGEABLE" and tip is not None:
+            parents = pull.merge_parents or (pull.head_sha, tip)
+            merge = {"parents": {"nodes": [{"oid": oid} for oid in parents]}}
+        return {
+            "number": pull.number,
+            "state": pull.state,
+            "mergeable": pull.mergeable,
+            "headRefOid": pull.head_sha,
+            "baseRefName": pull.base,
+            "baseRefOid": pull.base_sha,
+            "changedFiles": 0 if pull.mergeable == "UNKNOWN" else pull.changed_files,
+            "baseRef": None if tip is None else {"target": {"oid": tip}},
+            "potentialMergeCommit": merge,
+        }
 
     @staticmethod
     def _ref(branch: FakeBranch | None) -> dict[str, Any] | None:

@@ -488,6 +488,13 @@ its own asks as far apart as the hub's `own_ask_max_s` of the same answer allows
 true to a platform device while the switch is on
 (`agent_hub.guestlink.device_state`), and a runner calls the routes only then. Off, none of the routes exists and the
 section is absent: a device calls none of them and asks every work VM itself as before; the table stays."""
+PULL_MERGE_STATE_BATCHED = "pull_merge_state_batched"
+"""The batched merge state read of the pull reader (ADR-2032 package S6a, `agent_hub.pulls.merge_state`): on, a pull
+request the dirty queue holds only for the reasons `base_moved` and `mergeable` is read with the other such pull
+requests of its repository in one GraphQL query of its merge state instead of one full `Pull` query each, and every
+answer the reader may trust is written to the merge columns of `hub.core_pull` through the reader's own merge state
+path (`agent_hub.pulls.store.write_merge_state`); every other answer leaves its key to the full read of the same pass.
+Off, every queued pull request is read in full as before. No route, no table and no event kind is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -560,6 +567,7 @@ FEATURES = (
     CI_START_ACTION,
     GITHUB_OWNER_MAP,
     GUEST_HUB_LINK,
+    PULL_MERGE_STATE_BATCHED,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
