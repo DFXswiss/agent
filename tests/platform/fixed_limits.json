@@ -545,6 +545,7 @@
    "DEFAULT_SUBAGENT_MAX_DEPTH": "time",
    "DEFAULT_SUBAGENT_MAX_RUNTIME_SECONDS": "time",
    "DEFAULT_SUBAGENT_MAX_TOTAL": "time",
+   "GUEST_CHANGES_MAX": "answer",
    "LIMITS": "page",
    "MAX_CAPACITY_REFUSALS": "retry",
    "MAX_CATALOG_BYTES": "size",
@@ -1731,6 +1732,9 @@
   },
   "src/agent_runner/sessions/failure.py": {
    "TEXT_MAX": "size"
+  },
+  "src/agent_runner/decisions/__init__.py": {
+   "MODEL_CHANGES_MAX": "answer"
   },
   "src/agent_runner/sessions/harness.py": {
    "MAIN_LIMITS": "size",
@@ -3280,6 +3284,7 @@
    "/oneOf/1/properties/decisions/properties/idle/properties/workvm_keep_stopped_s/maximum": "setting",
    "/oneOf/1/properties/decisions/properties/idle/properties/workvm_s/maximum": "setting",
    "/oneOf/1/properties/decisions/properties/log_max_mib/maximum": "setting",
+   "/oneOf/1/properties/decisions/properties/model_guest_changes/maxProperties": "answer",
    "/oneOf/1/properties/decisions/properties/pool/properties/session/maximum": "setting",
    "/oneOf/1/properties/decisions/properties/pool/properties/workvm/maximum": "setting",
    "/oneOf/1/properties/decisions/properties/queue/properties/mac_s/maximum": "setting",
