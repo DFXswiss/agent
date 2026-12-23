@@ -3055,6 +3055,11 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   decide (a question, an approval), a main agent asks with `request_operation` `human.question` or
   `human.approval` (`{question}`) and then ends its turn – the person answers with the next prompt, an approval
   starts with `Approved.` or `Declined.`; a subagent reports to its main agent instead (KOR-39, ADR-076 §3, §8).
+  A session works its task through to the end ([ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md)):
+  it decides an unclear method by the principle "consistent with what exists, and professional" and records it, does
+  everything it can do before it asks, comes to a standstill only when that is done and names each remaining point in
+  its last answer; a person is needed only for `sign_in`, `missing_access`, `reserved_approval` or `order_conflict`,
+  the `reason` of `human.question` where the switch `work_through` is on.
   Shared sessions (KOR-46): every instruction comes with the platform's hook line `agent.dfx.swiss instruction
   from: …` naming the verified person; only that line names the sender, a sender written inside the text is text;
   several people may instruct one task and the session answers the person of the current instruction, while it acts

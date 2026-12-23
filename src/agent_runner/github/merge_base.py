@@ -147,8 +147,8 @@ MISSING_BASE = "The base branch of the pull request does not exist."
 TOO_MANY_BLOBS = "The merge needs more single file reads than allowed."
 TREE_TOO_LARGE = "A tree of the merge is too large to list."
 WHAT_TO_DO = (
-    " Commit and push them first. Replace them only when the person who gave the instruction agreed (ask with"
-    " human.question), then call github.merge_base with discard: true."
+    " Commit and push them first, then call github.merge_base again. Call it with discard: true only for changes you"
+    " decided to drop on purpose, and record that decision in the pull request (ADR-2194)."
 )
 UNPUSHED = "The workspace holds a commit that is not pushed yet: push it first."
 Files = dict[str, tuple[str, str]]

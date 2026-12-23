@@ -124,7 +124,11 @@ HAND_BACK_STEPS = (
     "4. While the hub drives no other pull request of this task, it also answers an early end of your turn as for a"
     " task without the mode; while it drives one, its jobs for that one continue the task.",
 )
-HAND_BACK_END = "Never open another pull request for it; a decision only a person can make: ask with human.question."
+HAND_BACK_END = (
+    "Never open another pull request for it; decide an open point yourself, consistent with what exists and"
+    " professionally, and record it in the pull request; ask with human.question only for one of the four reasons of"
+    " the rules (sign_in, missing_access, reserved_approval, order_conflict)."
+)
 """The job `hand_back` (ADR-1417, the addendum "The hand-back"): the one job of a pull request the task takes part in
 that the hub's machine does not drive; the session's brief says the same (images/harness/RULES.md, "Working mode:
 coordinator")."""
@@ -149,7 +153,9 @@ def hand_back(order: Order, repo: str | None, number: int | None) -> str:
 
 FIX_REVIEW_STEPS = (
     "2. Fix every finding on the pull request's branch and run the targeted tests of the files you changed.",
-    "3. Commit and push to the same branch. A finding that needs a decision of a person: ask with human.question.",
+    "3. Commit and push to the same branch. A finding you are unsure how to fix: decide it consistent with what exists"
+    " and professionally and record the decision in the pull request; ask with human.question only for one of the"
+    " four reasons of the rules.",
 )
 FIX_CHECKS_STEPS = (
     "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request.",
@@ -366,14 +372,18 @@ def _red(order: Order, repo: str) -> list[str]:
         if light.manual_retry(repo):
             steps[-1] = (
                 "3. Never re-run CI automatically. For an unrelated failure, report the cause and ask a person"
-                " to retry the failed check manually with human.question."
+                " to retry the failed check manually with human.question and the reason reserved_approval (the"
+                " repository leaves the retry to a person)."
             )
         if order.comment_id is not None:
             steps.insert(1, FINDINGS_STEP.format(comment=order.comment_id))
         return [STOP_REVIEW, *steps] if order.run == 1 else steps
     if light.manual_retry(repo):
         # A retry job may already have been queued when the hub upgraded.
-        return ["1. Do not re-run this check. Report the failed run and ask for a manual retry with human.question."]
+        return [
+            "1. Do not re-run this check. Report the failed run and ask for a manual retry with human.question and the"
+            " reason reserved_approval."
+        ]
     runs = ", ".join(f'{{"repo": "{repo}", "run_id": {run}}} (attempt {attempt})' for run, attempt in order.runs)
     first = f"1. A check of this head failed: re-run its run once with github.rerun, each of: {runs}."
     if order.run is not None:  # ADR-1478: a review of the head may still run, whose findings the session pushes
@@ -501,7 +511,9 @@ def _ask(order: Order, repo: str, number: int) -> list[str]:
     )
     return [
         f"1. The coordinator stops for a person: {reason}.",
-        f"2. Ask the person with human.question, unchanged: {question}",
+        "2. First finish every other work of this task that does not depend on this pull request.",
+        "3. Then ask the person with human.question and the reason order_conflict (the working mode the person chose"
+        f" cannot finish this pull request), the question unchanged: {question}",
     ]
 
 

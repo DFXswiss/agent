@@ -61,7 +61,9 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   session whose verified author is the operation's acting user (the person of the turn) is opened into memory, and
   the quote must be a part of it with white space collapsed and case folded.
   Otherwise `rejected`
-  `mode_not_instructed` ("Only a person's instruction can switch on a mode; ask with human.question.").
+  `mode_not_instructed` ("Only a person's instruction can switch on a mode: work on without it and name in your last
+  answer, as a remaining point, that a person switches it on in the task page."; ADR-2194: the session asks no question
+  for it).
   A child
   session, a turn of several persons, an unreadable prompt and a turn of text typed into the session's window
   (`runner.session.turn_typed`, migration `20261210131326_session_turn_typed`, stamped on the operation at its receipt as
