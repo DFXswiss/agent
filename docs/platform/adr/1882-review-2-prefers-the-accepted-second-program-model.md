@@ -210,7 +210,9 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    `review2_fallback.models_of_pulls`, `for_pulls` and `for_pull`, which every gate of the amendment above reads, name the base's model for a pull request one of whose tasks cannot start the preferred model, beside the recorded fallbacks; so do the merge obligations for a link without a core pull request (`review2_fallback.models_of_tasks`).
 3. **Every reader names it.**
    - The device state names such tasks of the device's sessions with the model (`review2_task_models`: task to `{preferred: model}`, `review2_fallback.task_models`).
-   - `github.get_pull_request` of a session of such a task names the base's model as `review2_model` (`agent_runner.github.review2_decision.for_task`); an older runner reads past the field and names the base's decision, and the registration then starts the reviewer on the base's model with the reason `credential` as in the amendment above, so the runner version is not raised.
+   - `github.get_pull_request` of a session of such a task names the base's model as `review2_model` (`agent_runner.github.review2_decision.for_task`).
+     An older runner reads past the field and names the preferred model, so this amendment raises `RUNNER_VERSION` by the raise file `runner_raises/PR-2340.json` of the kind `rule`.
+     The hub's `MINIMUM` stays: the registration still starts the reviewer on the base's model with the reason `credential` as in the amendment above, and the gates count it.
    - The coordinator's `review_2` job names the base's model for such a pull request (`coordinator.store.unstartable_model`, `Order.review2`).
 4. **The base's decision is unchanged.**
    `policy.decide` and `review2_models` stay the decision of a base, and a pull request whose tasks can all start the preferred model still needs a Review 2 of it, also when a reviewer of it fails later (the amendment above decides that case at the request).
