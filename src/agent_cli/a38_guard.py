@@ -1727,10 +1727,14 @@ def fetch_file_at_ref(api: GitHubApi, repo: str, path: str, ref: str) -> bytes |
     return _decode_contents_file(data)
 
 
-FINDING_CLASSES_SOURCE = ("DFXswiss/agent", "src/agent_hub/features.json", "main", "prd")
-"""Where the run reads the switch: the hub's switch file on the branch the
-production hub of agent.dfx.swiss runs, its production environment, so the
-guard reads a review comment as the hub that orders the reviews writes it."""
+FINDING_CLASSES_FILE = Path(__file__).resolve().parents[1] / "agent_hub" / "features.json"
+"""Where the run reads the switch: the hub's switch file in the guard's own
+trusted source tree (the action ``a38-guard`` runs with ``PYTHONPATH`` on the
+``src`` of its pinned revision, never the consumer's work tree), so the guard
+reads it without a GitHub request and reads a review comment as the hub of
+that revision writes it. A tree without the file is off."""
+FINDING_CLASSES_ENVIRONMENT = "prd"
+"""The environment of the switch file the guard follows: production's."""
 _finding_classes: list[bool] = [False]
 """The switch of this run (``main``); off unless the run read it on."""
 
@@ -1750,21 +1754,17 @@ def finding_classes_in(raw: bytes | None) -> bool:
     environments = entry.get("environments") if isinstance(entry, dict) else None
     if not isinstance(environments, dict):
         return False
-    return environments.get(FINDING_CLASSES_SOURCE[3]) is True
+    return environments.get(FINDING_CLASSES_ENVIRONMENT) is True
 
 
-def finding_classes_of(api: GitHubApi) -> bool:
-    """The hub's switch finding_classes as the production hub runs it
-    (``FINDING_CLASSES_SOURCE``). A file that cannot be read is off: the guard
-    then reads every comment exactly as before, and a comment of the switch on
-    does not count until the read succeeds. A rate limit is raised."""
-    repo, path, ref, _environment = FINDING_CLASSES_SOURCE
+def finding_classes_of() -> bool:
+    """The hub's switch finding_classes of the guard's own source tree
+    (``FINDING_CLASSES_FILE``), read from disk, never from GitHub. A file that
+    is absent or cannot be read is off: the guard then reads every comment
+    exactly as before."""
     try:
-        raw = fetch_file_at_ref(api, repo, path, ref)
-    except Exception as exc:
-        _reraise_rate_limit(exc)
-        if not _is_guard_error(exc):
-            raise
+        raw = FINDING_CLASSES_FILE.read_bytes()
+    except OSError:
         return False
     return finding_classes_in(raw)
 
@@ -4868,9 +4868,10 @@ def main(argv: Sequence[str] | None = None, *, env: MutableMapping[str, str] | N
 
         try:
             # The hub's switch finding_classes (ADR-2294), read once per run of
-            # the guard on GitHub, which builds its own client; a caller that
+            # the guard on GitHub, which builds its own client, from the switch
+            # file of its own source tree (no GitHub request); a caller that
             # hands in its client keeps it off (``finding_classes_of``).
-            _finding_classes[0] = api is None and finding_classes_of(client)
+            _finding_classes[0] = api is None and finding_classes_of()
             return _run(args, environ, client)
         except RuntimeError as exc:
             if is_rate_limit_error(exc):

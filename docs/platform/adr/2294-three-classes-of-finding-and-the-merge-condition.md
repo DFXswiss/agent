@@ -36,12 +36,17 @@ It amends [ADR-1658](1658-one-merge-assessment-of-the-hub-compared-in-shadow.md)
    The device learns it from the hub as it learns `pull_page_link`: the device state names it as `limits.finding_classes` (`contracts/changes/ADR-2294.md`), and the runner keeps it from every state it fetches (`agent_runner.github.review_once.take`).
    The device's pre-check of a review comment (`github.a38.check`), its approval gate (`github.approval_gate`) and its review rule (`github.review_rule`) pass it to `check_comment`, `evaluate_review_gate` and `a38_guard.assess_pull`; an older hub names no field, which is off.
    The guard that runs on GitHub (`agent_cli.a38_guard`, the action `a38-guard`) has no hub.
-   A run that builds its own client reads the switch once from the switch file of the production hub, `src/agent_hub/features.json` on `main` of DFXswiss/agent, environment `prd` (`a38_guard.finding_classes_of`); a file that does not read is off.
-   So turning the switch on in production needs no edit of the guard or its workflows, only the consumers' pin of the action at a revision of this change; while it is off the guard reads every comment as before.
+   A run that builds its own client reads the switch once from the switch file of its own trusted source tree, `src/agent_hub/features.json` of the revision the action is pinned at, environment `prd` (`a38_guard.finding_classes_of`).
+   The action runs with `PYTHONPATH` on that tree and never on the consumer's work tree, so the read makes no GitHub request and needs no input or environment of the guard workflow.
+   A tree without the file, or a file that does not read, is off, and the guard then reads every comment as before.
+   So turning the switch on needs no edit of the guard or its workflows: the consumers' pin of the action at a revision whose switch file turns it on turns it on for the guard.
    The producers follow the switch: `coordinator.texts.review_record` writes `merge_blockers` on and `blocks_merge` off, and `CLASSES_PROMPT` names the key.
-   The stored flags (`hub.core_review.blocks_merge`, `hub.review_claim.blocks_merge`) stay booleans, derived as `merge_blockers > 0`, so no migration is needed.
+   The stored flag of a review (`hub.core_review.blocks_merge`) stays a boolean, derived as `merge_blockers > 0`, so no migration is needed.
    The registration of a review (`review_once`, `contracts/api/device-operations.request.json`, `contracts/changes/ADR-2294.md`) takes one of two closed shapes: `blocks_merge` as before, or `merge_blockers` in its place.
-   The runner sends the count exactly when the comment carries it, and the hub registers a new Review 2 only with the count while the switch is on and only with the flag while it is off (`params_invalid` otherwise).
+   The runner sends the count exactly when the comment carries it, and the hub registers a new Review 2 only with the count, equal to its `defects`, while the switch is on and only with the flag while it is off (`params_invalid` otherwise).
+   A Review 2 with the count has its `defects` as its result, so its claim keeps `hub.review_claim.blocks_merge` null; a claim of the older shape keeps true or false.
+   The hub (`operations.reviews.readable`) and the runner's message (`review_once.message`) compare only a posted review the guard reads in the switch's current state; one of the other shape is left out.
+   So when the switch turns on or off on an unchanged head, the posted review the guard no longer reads is replaced by one of the new shape with the same result, and only a second one of that shape is a repetition.
 4. Reduced review: while the switch is on, the coordinator's Review 1 job runs `agent a38 review-scope` with `--classes`.
    The reduced start text of a `merge` or `markdown` head then ends with the to-do list first, the to-dos the difference claims as done, the classes and harms and the doubt rule.
    It ends with the record of the class of each finding and the harm of each merge blocker (`agent_cli.a38_head_class.CLASSES_REDUCED`); its scope stays the difference.
@@ -62,6 +67,7 @@ It amends [ADR-1658](1658-one-merge-assessment-of-the-hub-compared-in-shadow.md)
 ## Consequences
 
 - The switch is turned on only once every guard and runner that reads or registers the review comments knows `merge_blockers`: a guard of an older revision (a runner below this change, or a guard workflow pinned in another repository at an older revision) refuses a comment that carries it.
+- The change raises the runner version by one raise of kind `rule` (`runner_raises/ADR-2294.json` of the hub and the runner); it does not raise `MINIMUM`, so the hub keeps serving older runners, which read every comment as before.
 - The guard's own steps of a run (`pr_lifecycle`, the environment approval) call `assess_pull` without the switch and so read with the run's switch.
   Two readers still read with the default off: the review gate of the approval of a fork's held runs (`agent_cli.workflow_approval`, its direct call of `evaluate_review_gate`), whose file the legacy rule keeps unchanged here, and the legacy coordinator of `agent_cli`.
   With the switch on, the first holds a fork's runs as not reviewed (fail closed); passing it the switch is a follow-up before the switch goes on.

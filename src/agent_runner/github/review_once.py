@@ -500,13 +500,32 @@ def known_model(value: object) -> str | None:
 
 
 def _blocks(facts: Mapping[str, Any]) -> bool | None:
-    """Whether facts block the merge, as the hub reads them (`agent_hub.operations.reviews.flag_of`): from
-    `merge_blockers` where they name it (its count above 0, ADR-2294), else their boolean `blocks_merge`."""
+    """The flag that is part of a Review 2's result, as the hub compares it
+    (`agent_hub.operations.reviews.result_flag`): None for facts that name `merge_blockers` (their count equals their `defects`, so `defects` alone is the result,
+    ADR-2294), else their boolean `blocks_merge`."""
     if BLOCKERS in facts:
-        found = count(facts.get(BLOCKERS))
-        return None if found is None else found > 0
+        return None
     value = facts.get("blocks_merge")
     return value if isinstance(value, bool) else None
+
+
+def _unread_count(facts: Mapping[str, Any]) -> bool:
+    """Facts that name `merge_blockers` whose count did not read: their result is unknown (the hub's
+    `_unread_count`)."""
+    return BLOCKERS in facts and count(facts.get(BLOCKERS)) is None
+
+
+def _readable(item: Mapping[str, Any], second: bool, classes: bool) -> bool:
+    """A posted review the hub compares in the switch's state (`agent_hub.operations.reviews.readable`, ADR-2294):
+    `classes` is whether the new Review 2 names `merge_blockers` (the hub takes only that shape while the switch is on).
+    One of the other shape - a boolean `blocks_merge` while on, `merge_blockers` while off, or a count unequal to its
+    `defects` - is left out. Every posted Review 1 is read: its result is its `defects` alone."""
+    if not second:
+        return True
+    if BLOCKERS in item:
+        found, defects = count(item.get(BLOCKERS)), count(item.get("defects"))
+        return classes and (found is None or defects is None or found == defects)
+    return not (classes and isinstance(item.get("blocks_merge"), bool))
 
 
 def message(facts: object, repo: object, number: object, *, models: bool = False) -> str:
@@ -519,6 +538,7 @@ def message(facts: object, repo: object, number: object, *, models: bool = False
     defects = known.get("defects")
     second = known.get("run") == "second"
     blocks = _blocks(known) if second else None
+    classes = BLOCKERS in known
     model = known_model(known.get(MODEL_FIELD)) if second and models else None
     posted = known.get("posted")
     rule = (
@@ -535,8 +555,10 @@ def message(facts: object, repo: object, number: object, *, models: bool = False
         item
         for item in (posted if isinstance(posted, list) else [])
         if isinstance(item, Mapping)
+        and _readable(item, second, classes)
         and (
             item.get("defects") is None
+            or (second and _unread_count(item))
             or (
                 item.get("defects") == defects
                 and (not second or _blocks(item) == blocks)
@@ -544,7 +566,8 @@ def message(facts: object, repo: object, number: object, *, models: bool = False
             )
         )
     ]
-    result = f"{defects} defects" + (f", blocks_merge {json.dumps(blocks)}" if second else "")
+    shown = f", merge_blockers {json.dumps(known.get(BLOCKERS))}" if classes else f", blocks_merge {json.dumps(blocks)}"
+    result = f"{defects} defects" + (shown if second else "")
     known_run = known.get("run") in KINDS
     if isinstance(head, str) and isinstance(defects, int) and known_run and isinstance(posted, list) and not same:
         # every fact read and no posted comment matched: the hub's claim (`hub.review_claim`) holds it for another

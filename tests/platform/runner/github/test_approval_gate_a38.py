@@ -217,6 +217,8 @@ class World:
 
     def _get(self, path: str, query: dict[str, list[str]]) -> Any:  # noqa: PLR0911 - one answer per route
         prefix = f"/repos/{REPO}"
+        if path == prefix:  # the repository, as a round reads its rule (`approval_gate.rule_of`)
+            return {"full_name": REPO, "default_branch": "develop"}
         if path == f"{prefix}/pulls/{NUMBER}":
             return self.pull()
         if path == f"{prefix}/git/ref/heads/develop":
@@ -436,11 +438,13 @@ def meeting_a38(*, report_base: str = RECORDED) -> World:
     return world
 
 
-def judged(world: World, policy: approval_policy.Policy = POLICY) -> tuple[str, str]:
-    """The gate's whole judgment of the pull request (`judge`, as a round runs it) and the check run it published."""
+def judged(world: World, policy: approval_policy.Policy = POLICY, *, classes: bool = False) -> tuple[str, str]:
+    """The gate's whole judgment of the pull request (`judge`, as a round runs it) and the check run it published;
+    `classes`: the hub's switch `finding_classes` (ADR-2294), named only while it is on, as a round names it."""
     world.calls.clear()  # a new daemon state and a new count of requests for every judgment
     gate = approval_gate.Gate(clock=lambda: 100.0)
-    asyncio.run(approval_gate.judge(world, gate, policy, RULE, repo=REPO, number=NUMBER))  # type: ignore[arg-type]
+    named: dict[str, Any] = {"classes": True} if classes else {}
+    asyncio.run(approval_gate.judge(world, gate, policy, RULE, repo=REPO, number=NUMBER, **named))  # type: ignore[arg-type]
     return world.verdict()
 
 

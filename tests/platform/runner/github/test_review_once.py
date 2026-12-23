@@ -277,14 +277,22 @@ def test_the_registration_keeps_merge_blockers_in_place_of_blocks_merge() -> Non
 
 
 def test_the_message_of_a_review_2_with_the_count_reads_it_as_the_hub_does() -> None:
-    """The refusal names the posted comment of the same result: a count above 0 blocks, as `blocks_merge` true does,
-    so a blocking comment that names `blocks_merge` is the same result as one with the count (`_blocks`)."""
-    known = counted(defects=2, merge_blockers=2, posted=[held(22, 2, True)])
+    """Review 2 of #2294 at 66749ee9 (D1): the refusal names a posted comment only when the hub compares it
+    (`agent_hub.operations.reviews.readable`): a Review 2 with the count is the same result as a posted one with the
+    count and the same `defects`; a posted comment of the other shape - a boolean `blocks_merge` next to a new count,
+    a count next to a new `blocks_merge` - is never named, so the review that replaces it on the same head is none."""
+    known = counted(defects=2, merge_blockers=2, posted=[held_counted(21, 2, 2)])
     text = review_once.message(known, REPO, 1105)
-    assert "#issuecomment-22" in text
-    assert "blocks_merge true" in text
-    cleared = counted(defects=2, merge_blockers=0, posted=[held(22, 2, True)])
-    assert "#issuecomment-22" not in review_once.message(cleared, REPO, 1105)
+    assert "#issuecomment-21" in text
+    assert "merge_blockers 2" in text
+    switched_on = counted(defects=2, merge_blockers=2, posted=[held(22, 2, True)])
+    assert "#issuecomment-22" not in review_once.message(switched_on, REPO, 1105)
+    switched_off = facts(run="second", defects=2, blocks_merge=True, posted=[held_counted(21, 2, 2)])
+    assert "#issuecomment-21" not in review_once.message(switched_off, REPO, 1105)
+    plain = counted(defects=2, merge_blockers=2, posted=[held(23, 2)])  # schema v1: read in both states
+    assert "#issuecomment-23" in review_once.message(plain, REPO, 1105)
+    unread = counted(defects=2, merge_blockers=2, posted=[held_counted(24, 2, None)])
+    assert "#issuecomment-24" in review_once.message(unread, REPO, 1105)
 
 
 def test_a_fact_that_cannot_be_read_stays_unknown() -> None:

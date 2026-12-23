@@ -13,6 +13,7 @@ import json
 import os
 import runpy
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
@@ -6744,11 +6745,7 @@ class A38GuardRateLimitTests(unittest.TestCase):
         self.assertEqual(payload["retry_epoch"], _RESET)
         self.assertEqual(payload["results"], [])
         self.assertIn(f"rate limited until {_utc_hm(_RESET)} UTC", stderr.getvalue())
-        # the switch finding_classes of the production hub (ADR-2294), read once per run, then the open pull requests
-        self.assertEqual(opener.open.call_count, 2)
-        switch = opener.open.call_args_list[0].args[0]
-        self.assertIn("/repos/DFXswiss/agent/contents/src/agent_hub/features.json", switch.full_url)
-        self.assertIn("ref=main", switch.full_url)
+        opener.open.assert_called_once()
 
     def test_foreign_rate_limit_class_name_is_not_recognized(self) -> None:
         foreign_base = type("RateLimitError", (RuntimeError,), {})
@@ -7559,7 +7556,8 @@ class A38ChangedFunctionFailClosedTests(unittest.TestCase):
 
 class A38FindingClassesSwitchTests(unittest.TestCase):
     """ADR-2294: the guard on GitHub reads the hub's switch finding_classes from the
-    switch file of the production hub; anything but an exact true there is off."""
+    switch file of its own source tree, without a GitHub request; anything but an
+    exact true of the production environment there is off."""
 
     @staticmethod
     def _file(prd: object) -> bytes:
@@ -7573,19 +7571,63 @@ class A38FindingClassesSwitchTests(unittest.TestCase):
         for raw in (None, b"", b"{not json", b"[]", b'{"features": []}', b'{"features": {}}'):
             self.assertFalse(a38_guard.finding_classes_in(raw))
 
-    def test_a_file_that_does_not_read_is_off_and_a_rate_limit_is_raised(self) -> None:
-        api = mock.Mock()
-        api.get_optional.return_value = (200, {"type": "file", "encoding": "base64",
-                                               "content": base64.b64encode(self._file(True)).decode()})
-        self.assertTrue(a38_guard.finding_classes_of(api))
-        path = api.get_optional.call_args.args[0]
-        self.assertEqual(path, "/repos/DFXswiss/agent/contents/src/agent_hub/features.json?ref=main")
-        for answer in ((404, None), (500, {}), (200, [])):
-            api.get_optional.return_value = answer
-            self.assertFalse(a38_guard.finding_classes_of(api))
-        api.get_optional.side_effect = RateLimitError("limited", retry_at=None)
-        with self.assertRaises(RateLimitError):
-            a38_guard.finding_classes_of(api)
+    def test_the_switch_file_is_the_one_of_the_guard_s_own_source_tree(self) -> None:
+        root = Path(a38_guard.__file__).resolve().parents[2]
+        self.assertEqual(a38_guard.FINDING_CLASSES_FILE, root / "src" / "agent_hub" / "features.json")
+        self.assertTrue(a38_guard.FINDING_CLASSES_FILE.is_file())
+
+    def _main(self, switch_file: Path) -> tuple[list[bool], mock.Mock]:
+        """``main`` as the action runs it (no client handed in, so it builds its
+        own from the token), with GitHub's transport mocked and ``_run`` replaced
+        by a probe of the run's switch."""
+        seen: list[bool] = []
+
+        def probe(*_args: object) -> int:
+            seen.append(a38_guard.classes_now(None))
+            return 0
+
+        opener = mock.Mock()
+        argv = ["reconcile", "--repo", REPO, "--all-open"]
+        with mock.patch.object(a38_guard, "FINDING_CLASSES_FILE", switch_file), mock.patch.object(
+            a38_guard, "_finding_classes", [False]
+        ), mock.patch.object(a38_guard, "_run", side_effect=probe), mock.patch.object(
+            a38_guard, "_OPENER", opener
+        ), mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(a38_guard.main(argv, env={"GH_TOKEN": "fake"}), 0)
+        return seen, opener
+
+    def test_the_run_reads_the_switch_in_both_states_without_a_github_request(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            switch_file = Path(directory) / "features.json"
+            switch_file.write_bytes(self._file(True))
+            seen, opener = self._main(switch_file)
+            self.assertEqual(seen, [True])
+            opener.open.assert_not_called()
+            for content in (self._file(False), b"{not json"):
+                switch_file.write_bytes(content)
+                seen, opener = self._main(switch_file)
+                self.assertEqual(seen, [False])
+                opener.open.assert_not_called()
+            seen, opener = self._main(Path(directory) / "absent.json")  # a tree without the file: off
+            self.assertEqual(seen, [False])
+            opener.open.assert_not_called()
+
+    def test_a_caller_that_hands_in_its_client_keeps_the_switch_off(self) -> None:
+        seen: list[bool] = []
+
+        def probe(*_args: object) -> int:
+            seen.append(a38_guard.classes_now(None))
+            return 0
+
+        with tempfile.TemporaryDirectory() as directory:
+            switch_file = Path(directory) / "features.json"
+            switch_file.write_bytes(self._file(True))
+            with mock.patch.object(a38_guard, "FINDING_CLASSES_FILE", switch_file), mock.patch.object(
+                a38_guard, "_finding_classes", [False]
+            ), mock.patch.object(a38_guard, "_run", side_effect=probe):
+                self.assertTrue(a38_guard.finding_classes_of())
+                self.assertEqual(main(["reconcile", "--repo", REPO, "--all-open"], env={}, api=FakeAPI().api()), 0)
+        self.assertEqual(seen, [False])
 
     def test_the_value_given_wins_over_the_run_s(self) -> None:
         with mock.patch.object(a38_guard, "_finding_classes", [True]):
