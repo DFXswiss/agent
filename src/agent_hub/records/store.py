@@ -27,7 +27,26 @@ Writes
   request's row is held before the record is written, a second record of the pull request waits and then reads the
   first. Lock order as every writer of `hub.task` and `hub.core_pull`: the task's
   row, then the pull request's row. The row of `hub.core_review` with the record as its source and the review columns
-  of `hub.core_pull` are written by the part that records reviews, in its own transaction around this call.
+  of `hub.core_pull` are written by `decide_review` while the switch `records_decide` is on.
+- `decide_review` (switch `records_decide`, docs/platform/pull-request-records.md, "What follows a record instead of a
+  comment"): the review record `insert_record` just stored decides, in the caller's transaction right after that call,
+  which holds the pull request's row already - only in a repository whose Ready, CI and merge the hub decides, a
+  listed coordinated one (`COORDINATED`). It writes the row of `hub.core_review` with the record as its source
+  (`INSERT_REVIEW`, one statement; a second call for the record writes nothing, `core_review_record`), the review
+  columns of `hub.core_pull` from the review rows the hub keeps (`agent_hub.pulls.records.write_reviews`), and, for a
+  Review 1 record without a merge blocker, records the dispatch of the head's light checks as an intent of the hub's
+  flow (while `hub_pr_orchestration` is on), which the job `prflow.live` sends: planned before the review row is
+  written, on the assessment of the head as the planner's own transitions take it, so nothing is dispatched while it
+  holds the pull request or its light checks are not `missing` (`agent_hub.prflow.jobs.plan_record`), and recorded
+  after (`record_planned`). It
+  neither assesses nor queues the stored decision: the job `evaluation.decide` assesses every open pull request of a
+  listed coordinated repository in every cycle, without a selection, so its next cycle recomputes the decision with
+  Review 1 and Review 2 of the review columns (`agent_hub.automerge.review_columns`). The record's row of
+  `hub.core_review` moves the pull request's `changed_at` (trigger `core_review_changed`), as a parsed review comment
+  does, which only makes the kept facts of the head stale until the reader builds them again
+  (`agent_hub.automerge.hubfacts.fresh`); until then the decision names the missing facts (fail closed). A fixed
+  number of statements, each by a key or one index range; no GitHub call and no stored decision in the caller's
+  transaction. The caller sends the frame `pulls` after its commit when the answer says `changed`.
 - `add_todo`, `finish_todo`, `drop_todo`, `reopen_todo`: a to-do of a task of an organization, both named by the
   caller and read by key (`not_found` for another), and the task's count, in one transaction, the task's row before
   the to-do's: `add_todo` four statements (the task's organization, its count, its next position, the to-do),
@@ -168,6 +187,23 @@ REOPEN: LiteralString = (
     " done_head_sha = NULL, done_session_id = NULL, done_by = NULL, dropped_by = NULL"
     " WHERE id = %(todo)s AND state IN ('done', 'dropped') RETURNING " + TODO_COLUMNS
 )
+
+INSERT_REVIEW: LiteralString = (
+    "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, model,"
+    " model_read, author, at, read_at, blocks_merge) SELECT %(id)s, p.org_id, p.repo_id, p.number, %(record)s,"
+    " %(run)s, %(head)s, %(result)s, %(defects)s, %(model)s, true, p.author, %(at)s, %(now)s, %(blocks)s"
+    " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s AND p.org_id = %(org)s"
+    " ON CONFLICT (record_id) WHERE record_id IS NOT NULL DO NOTHING RETURNING id"
+)
+"""The row of `hub.core_review` of a review record (`decide_review`; key `core_pull_repo_id_number_key`, unique index
+`core_review_record`): its result is the record's merge blockers - `defects` with their count, else `no_defect` -, the
+model of Review 2 when every lane names the same one, `blocks_merge` of Review 2 exactly when it has a merge blocker,
+and the pull request's author as the author, so every reader that counts the author's review comments counts it."""
+COORDINATED: LiteralString = (
+    "SELECT 1 FROM hub.core_repo WHERE id = %s AND org_id = %s AND unlisted_at IS NULL AND coordinated"
+)
+"""The record's repository is one whose Ready, CI and merge the hub decides: listed and coordinated, the scope of the
+flow (`agent_hub.prflow.store`) and of the stored decision (`agent_hub.evaluation.decide`); primary key."""
 
 RECORD: LiteralString = "SELECT " + RECORD_COLUMNS + " FROM hub.pull_record WHERE id = %s AND org_id = %s"
 RECORDS_OF_PULL: LiteralString = (
@@ -713,6 +749,69 @@ def reopen_todo(connection: Any, org: UUID, task: UUID, todo: UUID, *, now: date
         if row is None:
             raise _refuse("conflict", "todo_state")
     return _todo(row)
+
+
+@dataclass(frozen=True)
+class Decided:
+    """What `decide_review` did: whether it wrote the review row, whether the review columns of the pull request changed
+    (the caller sends the frame `pulls` after its commit), and what became of the dispatch of the light checks
+    (`prflow.jobs.on_record`; `off` while the switch is off, `outside` for a repository the hub does not coordinate)."""
+
+    written: bool
+    changed: bool
+    dispatch: str
+
+
+def decide_review(connection: Any, stored: Stored, *, switches: Any, now: datetime) -> Decided:
+    """The review record `stored` decides (module docstring, `decide_review`); `switches` are the hub's features. Run in
+    the transaction of `insert_record` (a savepoint when the caller holds one) after it; a record of another kind, a
+    record of a repository the hub does not coordinate (`COORDINATED`) or a call while `records_decide` is off writes
+    nothing."""
+    from agent_hub.features import RECORDS_DECIDE  # noqa: PLC0415
+    from agent_hub.prflow import jobs as flow  # noqa: PLC0415 - the flow imports the coordinator and the merge queue
+    from agent_hub.pulls import records as kept  # noqa: PLC0415
+
+    record = stored.record
+    if record.kind != "review" or record.counts is None or not switches.enabled(RECORDS_DECIDE):
+        return Decided(False, False, "off")
+    if connection.execute(COORDINATED, (record.repo, record.org)).fetchone() is None:
+        return Decided(False, False, "outside")
+    blockers = record.counts["merge_blocker"]
+    run = int(record.run or 0)
+    models = set(record.models or ())
+    clean_review1 = run == 1 and blockers == 0
+    with connection.transaction():
+        # planned on the facts of the head as they are before the record's review row makes them stale
+        planned = (
+            flow.plan_record(connection, record.repo, record.number, record.head, switches=switches, now=now)
+            if clean_review1
+            else None
+        )
+        row = connection.execute(
+            INSERT_REVIEW,
+            {
+                "id": _new_id(now),
+                "record": record.id,
+                "run": run,
+                "head": record.head,
+                "result": "defects" if blockers else "no_defect",
+                "defects": blockers,
+                "model": next(iter(models)) if run == 2 and len(models) == 1 else None,
+                "at": record.at,
+                "now": now,
+                "blocks": (blockers > 0) if run == 2 else None,
+                "repo": record.repo,
+                "number": record.number,
+                "org": record.org,
+            },
+        ).fetchone()
+        if row is None:
+            return Decided(False, False, "known")
+        changed = kept.write_reviews(connection, record.repo, record.number, now)
+        dispatch = "not_clean"
+        if planned is not None:
+            dispatch = flow.record_planned(connection, planned, switches=switches, now=now)
+    return Decided(True, changed, dispatch)
 
 
 # ----------------------------------------------------------------------------------------------------------- reads
