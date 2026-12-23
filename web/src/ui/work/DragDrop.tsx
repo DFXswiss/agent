@@ -757,8 +757,11 @@ const BOTTOM_NAV = '[data-testid="shell.bottom"]';
 const BOTTOM_GAP = 8;
 /** How long at most a refusal that appeared follows the changes of the page's size to stay in view (ms). */
 export const SETTLE_MS = 10_000;
-/** The person's own scrolling, which ends that following at once. */
-const PERSON_SCROLLS = ['wheel', 'touchmove', 'keydown'] as const;
+/**
+ * The person's own scrolling, which ends that following at once: the wheel, a touch, the keyboard, and a press of any
+ * pointer button (`pointerdown` also fires for the middle button of autoscroll and for a press on a scrollbar).
+ */
+const PERSON_SCROLLS = ['wheel', 'touchmove', 'keydown', 'pointerdown'] as const;
 
 /**
  * Brings a refusal into view where it is not: the nearest scroll that shows it whole above the bottom navigation of a
@@ -783,8 +786,8 @@ export function Refusal({ drag, testId = 'work.dnd.refused' }: { readonly drag: 
     const element = box.current;
     showAboveBottomNav(element);
     // the place may still change above it once it is shown again (the status groups render their rows after the kept
-    // refusal): every change of the page's size brings the refusal into view again - until the person scrolls or uses
-    // the keyboard (their view is theirs then), at the latest after `SETTLE_MS`
+    // refusal): every change of the page's size brings the refusal into view again - until the person scrolls, presses a
+    // pointer button or uses the keyboard (their view is theirs then), at the latest after `SETTLE_MS`
     if (element === null || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => showAboveBottomNav(element));
     // the page's content column (`CONTENT_ID` of the shell) changes its height when the place above the refusal grows or

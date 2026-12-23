@@ -14,6 +14,12 @@ interface Observed {
   on: boolean;
 }
 
+/**
+ * The person's own scrolling, in the order the refusal listens for it: the wheel, a touch, the keyboard, and a press
+ * of any pointer button (dragging a scrollbar, the middle button's autoscroll).
+ */
+const PERSON_KINDS: readonly string[] = ['wheel', 'touchmove', 'keydown', 'pointerdown'];
+
 const REFUSED: DragState = {
   phase: 'refused',
   item: 'task-a',
@@ -100,7 +106,7 @@ describe('a refusal that follows the page while it settles', () => {
     expect(scrolled).toEqual([screen.getByTestId('work.dnd.refused')]);
     expect(observers).toHaveLength(0);
     // no following, so nothing listens for the person's scrolling
-    expect(added.mock.calls.filter(([kind]) => ['wheel', 'touchmove', 'keydown'].includes(kind))).toEqual([]);
+    expect(added.mock.calls.filter(([kind]) => PERSON_KINDS.includes(kind))).toEqual([]);
     added.mockRestore();
   });
 
@@ -117,8 +123,8 @@ describe('a refusal that follows the page while it settles', () => {
     expect(observers[0]!.on).toBe(false);
   });
 
-  it('stops following when the person scrolls the wheel, uses the keyboard or touches, and when the refusal goes', () => {
-    for (const kind of ['wheel', 'keydown', 'touchmove']) {
+  it('stops following when the person scrolls the wheel, uses the keyboard, touches or presses a pointer button (a scrollbar, the middle button), and when the refusal goes', () => {
+    for (const kind of PERSON_KINDS) {
       const { unmount } = show();
       const entry = observers.at(-1)!;
       window.dispatchEvent(new Event(kind));
@@ -132,7 +138,7 @@ describe('a refusal that follows the page while it settles', () => {
   });
 
   it("removes its listeners of the person's scrolling, after SETTLE_MS and when the refusal goes", () => {
-    const kinds = ['wheel', 'touchmove', 'keydown'];
+    const kinds = [...PERSON_KINDS];
     const added = vi.spyOn(window, 'addEventListener');
     const removed = vi.spyOn(window, 'removeEventListener');
     const listened = () => added.mock.calls.filter(([kind]) => kinds.includes(kind));
