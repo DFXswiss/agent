@@ -252,13 +252,16 @@ _KEY_COLUMNS = {"state": "c.state", "status": "c.status", "urgency": "c.urgency"
 _MAIN_COLUMNS = {**_KEY_COLUMNS, "category": "c.category", "reason": "c.reason", "n": "sum(c.tasks)::bigint"}
 _MAIN_GROUP = "GROUP BY c.state, c.status, c.urgency, c.category, c.reason"
 _CLOSED_GROUP = "GROUP BY c.state, c.status, c.urgency{slots}"
-_MINE_SET = "s(v) AS (SELECT %(user)s::text UNION SELECT g.id::text FROM hub.agent g WHERE g.user_id = %(user)s::uuid)"
-"""The caller and the caller's agents (`agent_hub.tasks.read.MINE_SQL`), as values of a dimension."""
-_MINE_ROWS = (
-    "((c.dim = 'owner' OR c.dim = 'assignee') AND c.value IN (SELECT v FROM s)"
-    " OR c.dim = 'pair' AND c.value IN (SELECT a.v || '/' || b.v FROM s a CROSS JOIN s b))"
+_MINE_SET = (
+    "s(v) AS (SELECT %(user)s::text UNION SELECT g.id::text FROM hub.agent g WHERE g.user_id = %(user)s::uuid),"
+    " m(dim, v) AS (SELECT 'owner', v FROM s UNION ALL SELECT 'assignee', v FROM s"
+    " UNION ALL SELECT 'pair', a.v || '/' || b.v FROM s a CROSS JOIN s b)"
 )
-"""The rows of `mine=1`: the owner in the set, the person in the set, and the pairs with both in it."""
+"""The caller and the caller's agents (`agent_hub.tasks.read.MINE_SQL`), as values of a dimension (`s`), and the
+rows of `mine=1` they name (`m`): the owner in the set, the person in the set, and the pairs with both in it."""
+_MINE_ROWS = "(c.dim, c.value) IN (SELECT dim, v FROM m)"
+"""The rows of `mine=1`, as pairs of dimension and value: the key of the table is read per pair (an `OR` over the
+dimensions read every row of the counted workgroups, 20.9 ms at 100,000 tasks, inventory M-PR2239)."""
 _MINE_SUM = "sum(CASE WHEN c.dim = 'pair' THEN -c.tasks ELSE c.tasks END)::bigint"
 """A task whose owner and person are both in the set counts once: once as owner, once as person, minus its pair."""
 
