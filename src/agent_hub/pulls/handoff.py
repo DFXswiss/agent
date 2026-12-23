@@ -721,24 +721,25 @@ def hand_off(
     return reads
 
 
-def hand_off_safely(
-    connection: Any,
-    event: str,
-    payload: Mapping[str, Any],
-    seq: int,
-    now: datetime,
-    *,
-    effects: Effects | None = None,
-) -> list[Read]:
-    """`hand_off` in a savepoint: any error rolls back the hand-off only, is logged and counted (module docstring); the
-    frames of a rolled back hand-off never reach `effects`."""
+class Reads(list[Read]):
+    """The reads a hand-off asks for, with the live frames it queued (`frames`: the `pr_watch` frame of a linked pull
+    request whose cause of a failed read the delivery cleared); `enqueue` sends them after the commit, with the
+    reads."""
+
+    def __init__(self, reads: Sequence[Read] = (), frames: Effects | None = None) -> None:
+        super().__init__(reads)
+        self.frames = Effects() if frames is None else frames
+
+
+def hand_off_safely(connection: Any, event: str, payload: Mapping[str, Any], seq: int, now: datetime) -> list[Read]:
+    """`hand_off` in a savepoint: any error rolls back the hand-off only, is logged and counted (module docstring). The
+    reads carry the hand-off's live frames (`Reads`), which `enqueue` sends after the caller's commit; a rolled back
+    hand-off carries none."""
     try:
         with connection.transaction():
             frames = Effects()
             reads = hand_off(connection, event, payload, seq, now, effects=frames)
-        if effects is not None:
-            effects.extend(frames)
-        return reads
+        return Reads(reads, frames)
     except Exception as exc:  # whatever fails, the delivery is stored all the same
         LOG.warning(
             "pulls.handoff event=%s seq=%d failed (%s); the reconciliation reads it", event, seq, type(exc).__name__
@@ -790,11 +791,14 @@ def enqueue(
     clock: Callable[[], float] = time.monotonic,
 ) -> int:
     """Put `reads` into the dirty queue (`QUEUE` unless one is given) after the commit; the number the queue took (a
-    full queue refuses new keys, the reconciliation reads them)."""
+    full queue refuses new keys, the reconciliation reads them). Then the live frames the hand-off queued with them
+    (`Reads.frames`) are sent."""
     target = QUEUE if queue is None else queue
     limiter = THROTTLE if throttle is None else throttle
     taken = 0
     for read in reads:
         delay = limiter.delay(read.key, clock()) if read.throttled else 0.0
         taken += target.enqueue(read.key, read.reason, delay=delay)
+    if isinstance(reads, Reads):
+        reads.frames.flush()
     return taken

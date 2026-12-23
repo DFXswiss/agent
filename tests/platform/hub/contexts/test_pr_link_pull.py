@@ -33,6 +33,7 @@ from agent_hub.errors import HubError
 from agent_hub.operations import limits
 from agent_hub.pulls import handoff, linked, tasks
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, GraphQLAnswer, GraphQLIssue, RateGuard
+from agent_hub.pulls.queue import DirtyQueue
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
 from tests.platform.hub.autofix.support import without_auto_fix
@@ -1332,10 +1333,13 @@ def test_a_delivery_that_clears_a_cause_sends_the_frame(ops: Ops, core_org: Core
         "repository": {"full_name": REPO},
         "pull_request": {"number": 614, "state": "open", "merged": False, "updated_at": stamp},
     }
-    effects = Effects()
     with transaction(ops.hub.pool) as connection:
-        handoff.hand_off_safely(connection, "pull_request", payload, 1, at(ops), effects=effects)
-    assert [(frame[1], frame[2]["tag"], frame[2]["untold"]) for frame in effects.frames] == [("pr_watch", OTHER, None)]
+        reads = handoff.hand_off_safely(connection, "pull_request", payload, 1, at(ops))
+    assert isinstance(reads, handoff.Reads)
+    frames = reads.frames.frames
+    assert [(frame[1], frame[2]["tag"], frame[2]["untold"]) for frame in frames] == [("pr_watch", OTHER, None)]
+    handoff.enqueue(reads, queue=DirtyQueue())  # after the commit, with the reads: the frames go
+    assert reads.frames.frames == []
     assert named(ops) == [(544, "device", None, "failed"), (614, "device", "open", None)]
 
 
