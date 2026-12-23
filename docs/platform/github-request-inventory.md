@@ -757,6 +757,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
   `404` and `422` (GitHub cannot send it again) close it `expired`; `401`, a `403` that is no rate limit, a rate limit and `5XX` are the hook's: they spend no ask of the gap and hold the hook's asks until GitHub's `Retry-After` or reset, else 5 minutes doubling up to an hour.
   The hub asks only while GitHub names its public webhook address for the App's webhook (`GET /app/hook/config`, once an hour); otherwise the hook shows `foreign_address`.
   A failed read of the address counts as that hour's read, and nothing is asked until a later read finds the hub's address.
+  A read that a busy provider or the source's own hold kept from leaving sent no request and is no read: the next pass reads again.
   A `signature` gap is asked only once a later delivery of its hook, stored by the hub, was listed as accepted (GitHub signs the redelivery with the hook's current secret), and asked again only after another one; a gap of S1a's version has no attempt ID and is never asked.
   Every answer is recorded in `hub.gh_redelivery`; the step runs after the comparison and the closing and is guarded, so its failure never stops the comparison.
   S1b's echo sees the request at the exits and takes it as no write of a repository: the redelivery's echo is the delivery itself, measured as `agent_hub_github_redelivery_seconds` (from the listing to the stored redelivery, the measurement of this section).

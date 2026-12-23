@@ -602,9 +602,10 @@ class DfxAppProvider:
         """Admit a request of S1c only while the provider is verified and no refusal stands, decided under the
         lock of `_refuse` and `verify`, so no request is admitted after a refusal; else the refusal's code,
         `unverified` before any verification.
-        The lock is taken without waiting and released before the request leaves: while another holds it (a
-        verification or a mint, each with its own request) nothing is admitted (`provider_busy`), so the
-        pass's deadline and its reading of the address are never passed by a wait here.
+        The lock is taken without waiting and released before the request leaves: while another thread holds the
+        provider's lock - a verification or a token mint during its GitHub requests, or briefly any other use of the
+        provider, such as a kept token's lookup - nothing is admitted (`provider_busy`), so the pass's deadline and
+        its reading of the address are never passed by a wait here.
         A request admitted before a refusal is sent and runs to its end."""
         if not self._lock.acquire(blocking=False):
             raise DfxAppError("provider_busy")
