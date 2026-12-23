@@ -7,7 +7,6 @@ amended): the family `openai` is provisioned like the first program's own record
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -916,7 +915,8 @@ def test_another_own_record_of_the_same_version_reaches_the_gateway(
 def test_only_a_change_of_owner_or_record_changes_the_holder() -> None:
     """`gateways.changes_holder`: another owner, another known record, another entry of the organization's pool or a
     move between the pool and an owner's record (the first program's switch); never a new version of the same record
-    or entry, a record that is not known on one side, the relay form, or a first provisioning."""
+    or entry, a record that is not known on one side or the relay form. Without a stamp in this daemon it knows
+    nothing: the session's row decides then (`_same_holder_kept`, the next test)."""
     from agent_runner.model import gateways  # noqa: PLC0415
 
     own = access.Stamp(access="subscription", owner_id=OWNER, version=5, record="own-a")
@@ -933,6 +933,60 @@ def test_only_a_change_of_owner_or_record_changes_the_holder() -> None:
     assert gateways.changes_holder(pooled, replace(pooled, operator=("sub-y", (0, 0, 1, 0))))
     assert not gateways.changes_holder(pooled, replace(pooled, operator=("sub-x", (0, 0, 2, 0))))  # renewed
     assert not gateways.changes_holder(replace(own, grant=""), org)
+
+
+@pytest.mark.parametrize(
+    ("stamp", "row", "withdrawn"),
+    [
+        # the first program's own subscription, the row names the owner's key: the same holder, a short failure
+        (access.Stamp(access="subscription", owner_id=OWNER), ("subscription", "own:" + OWNER), False),
+        # the row names an entry of the organization's pool: another holder
+        (access.Stamp(access="subscription", owner_id=OWNER), ("operator", "operator:sub-a"), True),
+        # the pool's entry `sub-b` while the row names `sub-a`: another holder; the same entry: the same
+        (
+            access.Stamp(access="subscription", owner_id=OWNER, operator=("sub-b", (0, 0, 1, 0))),
+            ("operator", "operator:sub-a"),
+            True,
+        ),
+        (
+            access.Stamp(access="subscription", owner_id=OWNER, operator=("sub-a", (0, 0, 2, 0))),
+            ("operator", "operator:sub-a"),
+            False,
+        ),
+        # a further family's login: the row names neither its owner nor its record - unknown, withdrawn
+        (access.Stamp(access="subscription", owner_id=OWNER, version=5, record="own-a"), ("subscription", None), True),
+        (access.Stamp(access="subscription", owner_id=OWNER), None, True),  # no row of the access: unknown
+    ],
+)
+def test_without_a_stamp_the_sessions_row_decides_a_failed_delivery(
+    monkeypatch: pytest.MonkeyPatch, stamp: access.Stamp, row: tuple[str, str | None] | None, withdrawn: bool
+) -> None:
+    """Review 2 of #2311 at 6c03a8e4, L1: the stamps live in the daemon's memory only, so after a restart (which the
+    roll-out of this change makes) nothing tells the holder a renewal's failed delivery would leave. The session's row
+    decides (`gateways._same_holder_kept`, `access.stored_access`): a short failure of the same holder keeps the
+    session, and another holder - or one the row does not identify - is withdrawn at once (`UNDELIVERED`)."""
+    from agent_runner.model import gateways, limits  # noqa: PLC0415
+
+    assert (limits.own_key(OWNER), limits.operator_key("sub-a")) == ("own:" + OWNER, "operator:sub-a")
+    done: list[str] = []
+
+    async def put(_env: Any, _session: Any, _body: Any) -> bool:
+        return False
+
+    async def stored(_env: Any, _session: Any) -> tuple[str, str | None] | None:
+        return row
+
+    async def withdraw(_env: Any, found: Any, cause: str) -> None:
+        done.append(cause)
+
+    monkeypatch.setattr(gateways, "put", put)
+    monkeypatch.setattr(access, "stored_access", stored)
+    monkeypatch.setattr(gateways, "_withdraw", withdraw)
+    env = SimpleNamespace(context=SimpleNamespace(), log=lambda _text: None)
+    session = SimpleNamespace(id="s1", owner_id=OWNER, model_access="subscription")
+    asyncio.run(gateways._renew(env, session, stamp, {"auth_value": "x"}))  # type: ignore[arg-type]
+    assert done == ([gateways.UNDELIVERED] if withdrawn else [])
+    assert ("s1" in access.provisions(env.context).withdrawn) is withdrawn
 
 
 @pytest.mark.parametrize("first", ["refused", "unreachable"])
@@ -1463,32 +1517,29 @@ def test_a_deleted_record_is_withdrawn_only_from_the_sessions_of_its_family(
     assert len(done) == (1 if withdrawn else 0)
 
 
-def test_a_record_that_changed_while_it_was_opened_has_no_known_version(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The version is read before and after the body (`access._opened`): a new version stored meanwhile gives no known
-    version, so the next renewal provisions again - also for the login's account."""
+def test_a_login_of_the_family_names_the_record_and_version_its_secret_opened_from(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 1 of #2311 at 1c9925ac: the ID and version of a further family's own record are those of the header of
+    the very record the secret was opened from (`cache.opened_header`), never a second read of the cache that a fetch
+    may have moved meanwhile - the cached row is not read at all."""
     from contextlib import asynccontextmanager  # noqa: PLC0415
 
     from agent_runner.credentials import cache  # noqa: PLC0415
 
-    versions: Iterator[tuple[int, dict[str, Any]]] = iter([(1, {}), (2, {})])
-
     @asynccontextmanager
-    async def session(_db: Any) -> Any:
-        yield None
+    async def opened_header(_context: Any, _owner: str, _kind: str) -> Any:
+        login = {"token": TOKEN, "refresh_token": "r", "account_id": ACCOUNT, "kind": "oauth_login"}
+        yield {"id": ORG_RECORD, "version": 3}, login
 
-    async def row(_conn: Any, _owner: str, _kind: str) -> tuple[int, dict[str, Any]]:
-        return next(versions)
+    async def row(_conn: Any, _owner: str, _kind: str) -> Any:
+        raise AssertionError("the cached row was read again")
 
-    @asynccontextmanager
-    async def opened(_context: Any, _owner: str, _kind: str) -> Any:
-        yield {"token": TOKEN, "refresh_token": "r", "account_id": ACCOUNT, "kind": "oauth_login"}
-
-    monkeypatch.setattr(access, "store_session", session)
+    monkeypatch.setattr(cache, "opened_header", opened_header)
     monkeypatch.setattr(cache, "cached", row)
-    monkeypatch.setattr(cache, "opened", opened)
     env = SimpleNamespace(context=SimpleNamespace(pool=None), log=lambda _text: None)
     found = asyncio.run(access.owner_opened(env, OWNER, "openai_subscription"))
-    assert found == access.Opened(TOKEN, access.UNKNOWN_VERSION, ACCOUNT)
+    assert found == access.Opened(TOKEN, 3, ACCOUNT, ORG_RECORD)
 
 
 def test_the_programs_own_access_has_no_access_key() -> None:

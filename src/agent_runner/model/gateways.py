@@ -111,7 +111,7 @@ from typing import Any
 from agent_runner.credentials import cache
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.model import access, hosted, operator, ordered, orders, pauses, provision, relay, revocation
+from agent_runner.model import access, hosted, limits, operator, ordered, orders, pauses, provision, relay, revocation
 from agent_runner.model.access import Stamp, provisions
 from agent_runner.orgs.db import session as store_session
 from agent_runner.prompts.resume import child_model, desired_of
@@ -748,7 +748,8 @@ def changes_holder(known: Stamp | None, stamp: Stamp) -> bool:
     organization's pool (`Stamp.operator`, its name) or a move between the pool and an owner's record - the first
     program's switch between the own subscription and the organization's -, a move between the owner's own login and
     the organization's, or another record of the same owner (`Stamp.record`). Never a renewal of the same entry or
-    record, nor the relay form (`Stamp.grant`, which holds no secret)."""
+    record, nor the relay form (`Stamp.grant`, which holds no secret). Without a stamp (nothing provisioned in this
+    daemon, for example after its restart) nothing is known here: `_same_holder_kept` decides from the session's row."""
     if known is None or known.grant is not None or stamp.grant is not None:
         return False
     entry = None if known.operator is None else known.operator[0]
@@ -761,11 +762,36 @@ def changes_holder(known: Stamp | None, stamp: Stamp) -> bool:
     return known.record is not None and stamp.record is not None and known.record != stamp.record
 
 
+async def _same_holder_kept(env: SessionEnv, session: LocalSession, stamp: Stamp) -> bool:
+    """Without a stamp in this daemon (the stamps live in its memory only; a restart empties them): whether the
+    session's row names the holder `stamp` names (`access.stored_access`, `runner.session.model_label` and `model_key`,
+    kept across a restart). The row identifies the holder of the first program's accesses: an entry of the pool by its
+    key (`limits.operator_key`), the owner's own subscription by the owner's key (`limits.own_key`), an API key or DFX
+    access by the access kind, of the session's own owner. It does not identify a further family's login: its label is
+    the access kind and its key none, for the owner's own record and the organization's alike - unknown, so False. The
+    relay form holds no secret: True."""
+    if stamp.grant is not None:
+        return True
+    if stamp.record is not None:
+        return False  # a further family's login: the row names neither its owner nor its record
+    found = await access.stored_access(env, session)
+    if found is None:
+        return False
+    label, key = found
+    if stamp.operator is not None:
+        return key == limits.operator_key(stamp.operator[0])
+    if stamp.access == "subscription":
+        return key == limits.own_key(stamp.owner_id)
+    return label == stamp.access
+
+
 async def _renew(env: SessionEnv, session: LocalSession, stamp: Stamp, body: dict[str, Any] | None) -> None:
     """Put the provisioning `stamp` to the session's guest. A renewal of the same record whose delivery fails keeps
     what the gateway holds and the next run tries again. A change of the holder (`changes_holder`) whose delivery the
     guest refused or did not confirm is fail-closed: the session's access is withdrawn at once (`UNDELIVERED`), so the
-    former owner's or record's credential never stays live under an order that no longer names it."""
+    former owner's or record's credential never stays live under an order that no longer names it. Without a stamp in
+    this daemon (after its restart) the session's row decides (`_same_holder_kept`): a short failure of the same
+    holder keeps the session, and another or an unknown holder withdraws."""
     found = provisions(env.context)
     known = found.stamps.get(session.id)
     if known == stamp:
@@ -777,7 +803,7 @@ async def _renew(env: SessionEnv, session: LocalSession, stamp: Stamp, body: dic
         revocation.provisioned(env.context, session.id, env.clock())
         _line(env, f"credential_renewed session_id={session.id} access={stamp.access}")
         return
-    if changes_holder(known, stamp):
+    if changes_holder(known, stamp) or (known is None and not await _same_holder_kept(env, session, stamp)):
         _line(env, f"credential_undelivered session_id={session.id} access={stamp.access}")
         found.withdrawn.add(session.id)
         await _withdraw(env, session, UNDELIVERED)

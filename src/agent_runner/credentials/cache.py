@@ -235,10 +235,13 @@ FETCHES = "credential_fetches"
 
 
 def _fetch_lock(context: Any, owner: str, kind: str) -> asyncio.Lock:
-    """The one lock of the fetches and writes of an owner's record of `kind` on this device: a fetch reads the hub and
-    changes the cache under it (`fetch`), a write sends the record and caches it under it (`put`, `put_renewal`), and
-    the purge of an empty slot is decided under it (`current_slot`) - so the answer of an earlier read never lands
-    after a later read or write. Not re-entrant: nothing that holds it reads a slot or fetches."""
+    """The one lock of the reads and writes of an owner's record of `kind` at the hub by this device: `fetch` reads
+    the hub and changes the cache under it; `put` and `put_renewal` send the record and cache it under it;
+    `current_slot` reads the hub and purges on its `404` under it. So a read's answer never changes the cache after a
+    later read or write did. Not under it: `cache.replace` (its compare-and-swap on the cached ID decides), `purge`
+    called by others, and the listeners of a purge or a stored record. `put` reads its slot before it takes the lock
+    (`current_slot` takes it for its own read, the caller's `slot` may fetch). Not re-entrant: nothing that holds it
+    fetches or reads a slot."""
     found = getattr(context, FETCHES, None)
     if not isinstance(found, dict):
         found = {}
@@ -554,14 +557,18 @@ async def current_slot(context: Any, owner: str, kind: str) -> tuple[int, str]:
     """`(version, record ID)` of the hub's current record, `(0, new ID)` without one. Only the header form is checked:
     the values only feed `expected_version` (checked by the hub) and the ID of the replacing record, so a record whose
     author can no longer be verified (e.g. a removed device) does not block a new connection."""
-    try:
-        answer = await _sync(context).client.request("GET", _target(owner, kind))
-    except HubRefusal as refusal:
-        if refusal.status != 404:
-            raise
-        # the purge is decided under the record's fetch lock like a fetch's `404`, its listeners run after it
-        async with _fetch_lock(context, owner, kind):
+    # the read and the purge of a `404` under the record's fetch lock, like a fetch: a record a fetch or write cached
+    # after this read is never deleted by it; the purge's listeners run after the lock
+    answer: Mapping[str, Any] | None = None
+    purged = False
+    async with _fetch_lock(context, owner, kind):
+        try:
+            answer = await _sync(context).client.request("GET", _target(owner, kind))
+        except HubRefusal as refusal:
+            if refusal.status != 404:
+                raise
             purged = await _delete(context, owner, kind)
+    if answer is None:
         if purged:
             await _purged(context, owner, kind)
         return 0, uuid7()

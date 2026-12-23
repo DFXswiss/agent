@@ -326,17 +326,37 @@ async def owner_opened(env: Any, owner: str, credential_kind: str) -> Opened | s
     return await _opened(env, owner, credential_kind)
 
 
+def _by_record(credential_kind: str) -> bool:
+    """A record of a further program's family (`openai_subscription`, `openai_api_key`): its provisioning's stamp names
+    the record (`Stamp.record`), so its ID and version are those of the very record the secret opened from."""
+    found = provision.family_of_kind(credential_kind)
+    return found is not None and found[0] != provision.CLAUDE
+
+
 async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
     context = env.context
+    record: str | None = None
     try:
-        async with store_session(context.pool) as conn:
-            before = await cache.cached(conn, owner, credential_kind)
-        async with cache.opened(context, owner, credential_kind) as body:
-            further = provision.further(credential_kind, body)
-            secret = provision.owner_secret(credential_kind, body)
-            account = provision.owner_account(credential_kind, body)
-        async with store_session(context.pool) as conn:
-            found = await cache.cached(conn, owner, credential_kind)
+        if _by_record(credential_kind):
+            # the header of the very record the body was opened from (`cache.opened_header`, as
+            # `ordered._program_org`): a fetch that replaces the cached record meanwhile never lends its ID or version
+            async with cache.opened_header(context, owner, credential_kind) as (header, body):
+                further = provision.further(credential_kind, body)
+                secret = provision.owner_secret(credential_kind, body)
+                account = provision.owner_account(credential_kind, body)
+                record, version = str(header["id"]), int(header["version"])
+        else:
+            async with store_session(context.pool) as conn:
+                before = await cache.cached(conn, owner, credential_kind)
+            async with cache.opened(context, owner, credential_kind) as body:
+                further = provision.further(credential_kind, body)
+                secret = provision.owner_secret(credential_kind, body)
+                account = provision.owner_account(credential_kind, body)
+            async with store_session(context.pool) as conn:
+                found = await cache.cached(conn, owner, credential_kind)
+            # the cached version before and after the opening: a new version stored meanwhile is no known version
+            same = found is not None and (before is None or before[0] == found[0])
+            version = found[0] if same and found is not None else UNKNOWN_VERSION
     except cache.CredentialUnavailable as exc:
         if exc.reason == "missing":
             return MISSING
@@ -352,14 +372,7 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
         if not further:
             _line(env, f"credential_unusable owner={owner} kind={credential_kind} reason=body")
         return MISSING if further else UNUSABLE
-    # the record it opened from: the cached record before and after the opening, when both are the same one; else
-    # none, so the stamp claims no record the gateway may not hold (as `UNKNOWN_VERSION` for the version)
-    record = record_of(found)
-    if before is not None and record_of(before) != record:
-        record = None
-    if found is None or (before is not None and before[0] != found[0]):
-        return Opened(secret, UNKNOWN_VERSION, account, record)
-    return Opened(secret, found[0], account, record)
+    return Opened(secret, version, account, record)
 
 
 def record_of(found: tuple[int, dict[str, Any]] | None) -> str | None:

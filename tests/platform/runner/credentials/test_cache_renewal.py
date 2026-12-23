@@ -18,6 +18,7 @@ import pytest
 from agent_runner.credentials import cache
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.crypto.ids import uuid7
+from agent_runner.sync.http import HubRefusal
 
 from .kit import ALICE, Env, kit_env, make_record, pid
 
@@ -294,6 +295,89 @@ def test_the_answer_of_an_earlier_fetch_never_replaces_that_of_a_later_one(
         await first
         assert await second == moved_in
         assert _ids(await env.cache_rows()) == [(2, moved_in["header"]["id"])]
+
+    run(store_dsn, body)
+
+
+def test_the_purge_of_an_empty_slot_never_deletes_a_record_cached_after_its_read(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2311 at 6c03a8e4, L2: `cache.current_slot` reads the hub and purges on its `404` under the record's
+    fetch lock. Its read finds no record and is held before the purge; a new record appears at the hub and a fetch of
+    it starts - it waits for the lock, so the purge runs first and the fetch caches the new record after it. The
+    purge never deletes a record cached after its read."""
+
+    async def body(env: Env) -> None:
+        await env.add_ck()
+        client = env.sync.client
+        real, held, release = client.request, asyncio.Event(), asyncio.Event()
+
+        async def request(method: str, target: str, *args: Any, **kwargs: Any) -> Any:
+            try:
+                return await real(method, target, *args, **kwargs)
+            except HubRefusal:
+                if method == "GET" and not held.is_set():
+                    held.set()
+                    await release.wait()  # the slot's read answered `404`, its purge not yet decided
+                raise
+
+        monkeypatch.setattr(client, "request", request)
+        slot = asyncio.create_task(cache.current_slot(env.context, ALICE, KIND))
+        await held.wait()
+        appeared = make_record(login(token="access-new"), kind=KIND, version=1)
+        env.hub.records[(ALICE, KIND)] = appeared
+        fetching = asyncio.create_task(cache.fetch(env.context, ALICE, KIND))
+        await asyncio.wait({fetching}, timeout=0.2)
+        assert not fetching.done()  # it waits for the slot's lock
+        release.set()
+        version, _new_id = await slot
+        assert version == 0
+        assert await fetching == appeared
+        assert _ids(await env.cache_rows()) == [(1, appeared["header"]["id"])]
+
+    run(store_dsn, body)
+
+
+def test_a_login_opened_while_another_record_replaces_it_names_the_record_of_its_secret(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2311 at 1c9925ac, L1 and C1, with the real cache: the owner's login A of version 1 is cached and
+    opened; while it is open a fetch puts another record B of version 1 in its place (a login moved away and another
+    one moved in). What the opening answers (`access.owner_opened`, the record of a provisioning's stamp) is A's ID
+    with A's secret - never B's ID with A's secret, which would make the next renewal take B for held. The next
+    opening answers B with B's secret, and its ID differs from the one the gateway holds, so B gets provisioned."""
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from agent_runner.model import access  # noqa: PLC0415
+
+    async def body(env: Env) -> None:
+        await env.add_ck()
+        former = make_record(login(token="access-a"), kind=KIND, version=1)
+        env.hub.records[(ALICE, KIND)] = former
+        await cache.fetch(env.context, ALICE, KIND)
+        moved_in = make_record(login(token="access-b"), kind=KIND, version=1)
+        real, replaced = cache._open, []
+
+        async def opening(context: Any, owner: str, kind: str, record: object) -> dict[str, Any]:
+            opened_body = await real(context, owner, kind, record)
+            if not replaced:
+                replaced.append(True)
+                env.hub.records[(ALICE, KIND)] = moved_in
+                assert await cache.fetch(context, owner, kind) == moved_in  # B in A's place, while A is open
+            return opened_body
+
+        monkeypatch.setattr(cache, "_open", opening)
+        session_env = SimpleNamespace(context=env.context, log=lambda _text: None)
+        held = await access.owner_opened(session_env, ALICE, KIND)
+        assert isinstance(held, access.Opened)
+        assert (held.secret, held.version, held.record) == ("access-a", 1, former["header"]["id"])
+        assert _ids(await env.cache_rows()) == [(1, moved_in["header"]["id"])]
+        renewed = await access.owner_opened(session_env, ALICE, KIND)
+        assert isinstance(renewed, access.Opened)
+        assert (renewed.secret, renewed.version, renewed.record) == ("access-b", 1, moved_in["header"]["id"])
+        # the comparison of `gateways.owner_target`: the cached record is another one than the held stamp names
+        async with env.pool.connection() as conn:
+            assert access.record_of(await cache.cached(conn, ALICE, KIND)) != held.record
 
     run(store_dsn, body)
 

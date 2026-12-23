@@ -3516,15 +3516,21 @@ Otherwise the runner provisions the direct form:
   (`model.gateways.owner_target`): the gateway keeps what it holds (ADR-818 §7), and a purge of the organization's
   record withdraws it.
   The stamp of such a provisioning names the record it was opened from (`model.access.Stamp.record`, the own path
-  and the organization's alike): another record of the same owner at the same version - a login moved away and another
-  one moved in before this device renewed - is a new provisioning, never the one the gateway holds.
+  and the organization's alike, from the header of that very record, `credentials.cache.opened_header`): another
+  record of the same owner at the same version - a login moved away and another one moved in, or a new login after a
+  deletion, before this device renewed - is a new provisioning, never the one the gateway holds.
   The cache takes a verified record of another ID in the place of the cached one of the kind, also at a lower version,
   for the kinds a transfer moves (`credentials.cache.fetch`, `cache.ORG_KINDS`; a missed `404` between them), and the
-  fetches of one record run one after the other on the device, so a late answer never brings the former record back.
+  device's reads and writes of one record at the hub run one after the other under one lock (`cache._fetch_lock`), so
+  a late answer never brings the former record back and a purge never deletes a record cached after its read.
   A change of the holder (another owner, another record or another entry of the organization's pool - also the first
   program's switch between the own subscription and the pool -, `model.gateways.changes_holder`) whose credential the
   guest refuses or does not confirm withdraws the access at once (`credential_undelivered`): the former login never
   stays live; a guest that does not confirm the withdrawal either is never paused - the session fails, its guest stops.
+  Without a stamp in the daemon (after its restart) the session's row decides (`model.gateways._same_holder_kept`): a
+  short failure of the holder the row names (the first program's own subscription by its key, an entry of the pool by
+  its key) keeps the session; another holder, or one the row does not identify (a further family's login, whose row
+  names no owner or record), is withdrawn.
   An order of `platform`, of a shared API key or of a token file is `order_invalid` as well.
   A start makes no check of production logs: the family `openai` is a permitted provider family like the first
   program's (`provision.LOG_PROVIDERS`, ADR-775 §3 as amended on 2026-12-23); a family outside the list would make it
