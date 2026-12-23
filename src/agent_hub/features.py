@@ -158,6 +158,13 @@ OPEN_PULL_GUARD = "open_pull_guard"
 the responsible task of an open pull request of a core repository whose session ended its turn or ended, unless the pull
 request waits for a named person (its label `waits-for:<login>`), and the device hands the hub's notice of the kind
 `pull`. Off, the job orders nothing and no notice of the kind is listed. No route is behind it."""
+PULL_PAGE_LINK = "pull_page_link"
+"""The address of a pull request's page as the first line of its text (PR-2279, `docs/platform/pull-request-records.md`
+"The link at the top of the pull request text"): on, the registration of a `github.create_pull_request` or of a
+`github.update_pull_request` that changes the text answers the address without its number for a coordinated repository
+(`agent_hub.operations.pullpage`), which the device puts first in the text it writes; a job of the hub for a text
+opened or edited on GitHub itself follows as its own pull request. Off, the registration answers nothing of it. No route
+is behind it."""
 PULL_SUPERVISION = "pull_supervision"
 """The hub's supervision of unfinished pull request work (ADR-1490, `agent_hub.supervision`): the job
 `supervision.sweep` wakes a main session that ended its turn normally while a pull request its task changed after the
@@ -362,6 +369,12 @@ them with the pull reader's tables and counts each difference by cause, and the 
 `GET /v1/platform/github-mirror` (its field `mirror`). Nothing reads the mirror's facts yet, and no route is behind it.
 Off, both jobs read and write nothing, and neither the textfile nor the route names the mirror; the rows written while
 it was on stay, and the projector goes on from its position when it is on again."""
+GITHUB_MIRROR_CHECKS_MODEL = "github_mirror_checks_model"
+"""A head's check runs, statuses and workflow runs in the mirror (ADR-2032 package S4, `agent_hub.ghmirror.checks`):
+with `github_mirror` on, the job `ghmirror.project` also projects the stored deliveries `check_run`, `status` and
+`workflow_run` into the mirror, which a consumer on the hub reads through `agent_hub.ghmirror.ci.head_checks`; no route
+is behind it. Off, these events are skipped as before, `head_checks` answers `unknown`, and the rows written while it
+was on stay; a rebuild of the mirror (`agent-hub ghmirror rebuild`) projects the deliveries stored while it was off."""
 PR_OUTCOMES_COMPARE = "pr_outcomes_compare"
 """The outcomes of a task's pull requests from the hub's own state, compared first (ADR-1316 P8, first slice,
 `agent_hub.tasks.hub_outcomes`): on, the job `contexts.pr_outcomes_compare` derives the outcome of every covered link -
@@ -441,6 +454,7 @@ FEATURES = (
     COORDINATOR_CHECK_TRIAGE,
     COORDINATOR_LIGHT_ON_PUSH,
     OPEN_PULL_GUARD,
+    PULL_PAGE_LINK,
     PULL_SUPERVISION,
     TESTS_IN_RUN_VM,
     WORK_VM_ONE_CORE,
@@ -479,6 +493,7 @@ FEATURES = (
     FINDING_CLASSES,
     RECORDS_DECIDE,
     WORK_THROUGH,
+    GITHUB_MIRROR_CHECKS_MODEL,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
