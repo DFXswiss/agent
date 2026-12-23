@@ -351,8 +351,10 @@ No legal advice.
 - Confirms: Lima as the first choice (section 8.6), the licence way 2B(iii) for DFX's own software only and the hard counter of two macOS VMs per device (sections 8.1 and 8.4), the IPSW pinned by digest and an image rebuilt with every macOS and Xcode release (section 8.3), signing keys never in pull request VMs and signed releases on a separate way (section 9.6).
 - Updates facts: issue 4614 is closed and the headless display is in Lima's documentation for the unreleased 2.4 (section 8.3 still says open); Lima 2.3.1 is the newest release; Xcode 27.3 needs macOS 26.6 or later; Xcode ships as an `.aea`, and 27.3 is the final release supporting the `.xip` format (Q3).
 - Changes: section 8.6 recommends a pilot on one pool device; this concept places macOS VMs on any runner device, as the owner's words of 2026-12-23 and E-78 point 6 require, and section 10.2's "pool device with macOS VMs" becomes every runner device.
-- Changes: section 10.2 asks for RAM for two macOS VMs above the host reserve ("32 + 2 × 16 = 64 GiB", with the default reserve of 32 GiB of section 10.1) and about 100–110 GB of disk, which a class M6 device with 32 GB and a VM budget of 28 GiB cannot give (E-84 points 1 and 12).
-  This concept replaces those figures with the class table of [E-84](../KONZEPT.md#e-84) and the device's VM budget (28 GiB on M6, Q4); the figures of section 10.2 are updated when the kind is built (MV-08).
+- Changes: section 10.2 asks for RAM for two macOS VMs above the host reserve ("32 + 2 × 16 = 64 GiB", with the default reserve of 32 GiB of section 10.1), which a class M6 device with 32 GB and a VM budget of 28 GiB cannot give (E-84 points 1 and 12).
+  This concept replaces that RAM figure with the class table of [E-84](../KONZEPT.md#e-84) and the device's VM budget (28 GiB on M6, Q4).
+  Section 10.2's disk figure of about 100–110 GB counts IPSW, two image generations and clones with Xcode and simulators (section 8.3); this concept replaces it with the class-table disks (60 or 120 GiB per VM) and, on M6, the reserve of 48 GiB for the images, the fit being checked by Q-open 4 in MV-01.
+  The figures of section 10.2 are updated when the kind is built (MV-08).
 - Changes: the trigger is a tag order at the hub (way B), not a GitHub runner; it needs no GitHub Actions workflow, so it holds under D-2 as changed on 2026-11-30 and its D-2 (e) (section "Context").
 - Adds: the per-order delivery of the signing secrets into the memory of one VM (Decision point 4), built only after the owner's change of E-78 point 5 and of ADR-538 section 4c, the secrets kept in the executor device's secrets socket, and the alternative of signing at the central executor as an owner decision (D-2240-2).
 
@@ -418,7 +420,7 @@ No legal advice.
 - **D-2240-8 The size of a macOS build VM.**
   - Options: (a) a size of the class table (4 or 8 cores), its disk following; (b) a new row of the catalogue for macOS VMs.
   - Recommendation: (a) if MV-01 shows a release build fits; (b) only on the owner's change of E-84.
-  - Either way the sizes replace the RAM and disk figures of spec 16 section 10.2, and on an M6 device two macOS VMs fit only as 4 + 4 or 4 + 8 cores (Q4).
+  - Either way the sizes replace the RAM figure of spec 16 section 10.2, and its disk figure gives way to the class-table disks and the image reserve, whose fit Q-open 4 checks in MV-01; on an M6 device two macOS VMs fit only as 4 + 4 or 4 + 8 cores (Q4).
 
 ## Open questions
 
@@ -439,21 +441,22 @@ Each with the check that settles it.
 7. Which identifiers does the App Store Connect API return for a delivery and a build, and does one of them, or the archive's SHA-256 or binary UUIDs, tie a build to a recorded attempt of an order with certainty, as Decision point 5 needs; and how long does a build stay invisible while it is processed?
    Check: MV-05 with a test app: record an archive, upload it, read during processing and after, upload the same number again, fail a delivery on purpose, and record each answer and identifier.
 8. Transfer time and storage of the image to every device, and where it is kept within the Xcode agreement.
-   Check: MV-02 measures the transfer on the network of the devices; D-2240-3 answers the place.
+   Check: MV-02 records the image's size and its transfer time to one device on the network of the devices; D-2240-3 answers the place.
 9. Which App writes the statuses on the app repositories, and are their webhook deliveries stored (E-94)?
-   Check: the installations of the hub's Apps on the app repositories and `hub.github_delivery_raw` for one tag push.
+   Check: MV-04 reads the installations of the hub's Apps on the app repository and `hub.github_delivery_raw` for one tag push.
 10. What the release job of DFXswiss/btc-wallet does today (its tool chain, its signing, its secrets).
-    Check: read its workflow file and its last successful release run.
+    Check: MV-08 reads its workflow file and its last successful release run before the move.
 11. Does `workvm_exec` hand a vault item to a job on the target `mac`?
     Check: one job on the target `mac` with a test item, needed only if D-2240-2 chooses vault items for the interim.
+    No work package holds it, because the interim of `mac.request` builds nothing; the check runs before the interim's first use (section "Relation to mac.request").
 12. Which installation type each device has, for 2A against 2B (D-21 of spec 16).
-    Check: the operator's records of each device.
+    Check: MV-08 records it from the operator's records of each device before the first production build.
 13. How are the integrity and the origin of an Xcode `.aea` checked against Apple before the image build, beyond the SHA-256 of the downloaded file?
     Check: MV-02 extracts one `.aea` with `archiveutil extractXcodeAEA`, records which signature or key check it offers and what it reports for a changed byte, and checks the code signature of the extracted Xcode.
 14. Does `xcodes` download the `.aea` of an Xcode release after 27.3?
     Check: MV-02 downloads the first Xcode release after 27.3 with `xcodes` and records the format it receives; if it gets none, the person downloads it in a browser.
 15. Is the central executor's device enrolled with a per-device secrets entry, the age ciphertexts of the signing secrets and a secrets socket, the gap ADR-538 section 4c point 11 records for the external image rules?
-    Check: the hub host's enrollment by the steps of section 9a of [central-executor.md](../runbooks/central-executor.md), and its read-only check there listing the names of the values on the socket.
+    Check: the hub host's enrollment by the steps of section 9a of [central-executor.md](../runbooks/central-executor.md), and its read-only check there listing the names of the values on the socket, required in MV-05 (and before MV-01b with option (c)).
 
 ## Work packages for a later implementation
 
@@ -463,10 +466,11 @@ Each package is one pull request; none starts before the owner's decisions it de
   - Depends on: D-2240-1 (a) as the default; a Lima release with the headless mode.
   - No signing key, certificate, profile or API key enters the VM or the device in this stage.
   - Acceptance:
-    - a macOS guest of the pinned IPSW starts, runs and is deleted from a LaunchDaemon without a login session, also while `opendirectoryd` is stopped (ADR-2020 L10);
+    - a macOS guest of the pinned IPSW starts, runs and is deleted from a LaunchDaemon without a login session, also while `opendirectoryd` is stopped (ADR-2020 L10; Q-open 1);
+    - the boot data and the single-use enrollment code (D-2020-9) reach the macOS guest by the way that answers Q-open 2, and the guest signs in to the hub with its own key;
     - Xcode from the pinned archive (an `.aea` extracted with `archiveutil extractXcodeAEA`, or a `.xip` for Xcode 27.3 or older) is installed in the guest only, and nothing is added to the host;
     - the spike runs on one device of class M6 and one of class M5 and records the figures of Q-open 4 for each;
-    - one release tag of one DFX app builds an unsigned archive in the guest, with code signing switched off; the figures of Q-open 4 and 5 are recorded.
+    - one release tag of one DFX app builds an unsigned archive in the guest, with code signing switched off, once on 4 and once on 8 cores; the figures of Q-open 4 and the duration and peak memory of Q-open 5 are recorded.
 - **MV-01b Signing and upload stage.**
   - Depends on: MV-01 and the owner's D-2240-2, including the place of the secrets (option (c) needs the enrollment of Q-open 15).
   - Depends on: an authorized delivery of a test identity and a test API key, released by the owner for this stage and kept like the real secrets.
@@ -482,6 +486,7 @@ Each package is one pull request; none starts before the owner's decisions it de
     - it checks the integrity and origin of the Xcode archive before the extraction, by the method that answers Q-open 13, and refuses an archive that fails it;
     - Q-open 14 is answered: whether `xcodes` downloads the `.aea` is recorded, and the download way of the runbook follows from it;
     - a device fetches it by its digest as part of a start and refuses a wrong digest;
+    - the size of the image and the time of its transfer to one device are recorded (Q-open 8);
     - the image holds no Apple Account, no password, no signing private key, no API key and no other credential, checked by a scan of the image for private keys and credentials; the root and intermediate certificates that macOS and Xcode ship are public and expected.
 - **MV-03 The launcher starts macOS VMs.**
   - Depends on: ML-04, MV-01, D-2240-5.
@@ -492,6 +497,7 @@ Each package is one pull request; none starts before the owner's decisions it de
 - **MV-04 The release order at the hub.**
   - Depends on: D-2240-4, D-2240-7.
   - Acceptance:
+    - Q-open 9 is answered: the App that writes the statuses is installed on the app repository, and one tag push of it is stored in `hub.github_delivery_raw`;
     - a stored tag delivery of an allowed repository makes exactly one order; a second delivery of the same tag makes none;
     - a tag that fails a condition of section "Security" makes no order and is shown with its reason;
     - version and build number are fixed in the order before its first attempt;
@@ -506,6 +512,8 @@ Each package is one pull request; none starts before the owner's decisions it de
     - the guest keeps the private keys, the `.p12` and the keychain password on a RAM disk only, every intermediate or output path that holds them unencrypted is RAM-backed, and it signs, uploads and deletes them;
     - a test shows that neither the VM's disk nor the device's disk nor the image holds a private key, the `.p12` or the keychain password; the profile and certificates embedded in the signed product are expected there;
     - the state check before a repeated attempt and before an upload follows Decision point 5, with a test for each of its four cases, including a read that fails and a build still processing;
+    - the identifiers of the delivery and of the build that App Store Connect returns are recorded, and their match to a recorded upload attempt is shown or refuted (Q-open 7);
+    - with D-2240-2 (c): the read-only check of section 9a of central-executor.md lists the names of the signing secrets on the executor's socket (Q-open 15);
     - with D-2240-2 (b) instead: the executor signs with `rcodesign` and uploads, and no secret reaches a runner device or a VM.
 - **MV-06 Security tests.**
   - Depends on: MV-04, MV-05.
@@ -523,7 +531,9 @@ Each package is one pull request; none starts before the owner's decisions it de
   - Depends on: MV-01 to MV-07.
   - Acceptance:
     - spec 16 section 8 and section 10.2 and spec 17 name the macOS VM kind; a runbook covers the image release and a failed upload;
-    - section 10.2's RAM requirement (host reserve plus two VMs of 16 GiB) and its disk figure are replaced by the figures of the class table and the device's VM budget (Q4);
+    - section 10.2's RAM requirement (host reserve plus two VMs of 16 GiB) is replaced by the class table and the device's VM budget, and its disk figure by the class-table disks and the image reserve as measured for Q-open 4 (Q4);
+    - before the move, the tool chain, signing and secrets of the release job of DFXswiss/btc-wallet are recorded from its workflow file and its last successful release run (Q-open 10);
+    - before the first production build, the installation type of each runner device (2A or 2B) is recorded from the operator's records for the legal review of D-2240-3 (Q-open 12);
     - DFXswiss/btc-wallet releases one tag through the order, and its GitHub-hosted iOS release job is removed in its own pull request.
 
 ## Sources
