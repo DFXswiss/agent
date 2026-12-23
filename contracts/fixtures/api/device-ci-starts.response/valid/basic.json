@@ -1,0 +1,15 @@
+{
+  "starts": [
+    {
+      "id": "0193002d-0000-7000-8000-000000000001",
+      "repo": "dfxswiss/agent",
+      "number": 7,
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checks": [
+        "e2e"
+      ],
+      "created_at": "2026-12-23T18:00:00.000Z"
+    }
+  ],
+  "cut": false
+}

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pull-records.request.json",
+  "title": "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records request",
+  "description": "query parameters of GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records (03-api.md section 4.20, docs/platform/pull-request-records.md), a route only while the switch pull_records is on (contracts/changes/PULL-RECORDS-REVIEW.md), off it answers as an unknown route: before the next of the page before, the time and the ID of its last record",
+  "type": "object",
+  "properties": {
+    "before": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z,[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}

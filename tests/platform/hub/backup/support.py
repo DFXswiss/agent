@@ -995,6 +995,13 @@ class Estate:
                 (new_id(), org, wg, "a" * 40, writer.id, new_id(), "c" * 40, now, now, now),
             ),
             (
+                # a refused start of heavy checks, every column filled (migration 20261223180000_ci_start)
+                "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, reason,"
+                " created_at, ended_at, device_id) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, %s, ARRAY['e2e'], %s,"
+                " 'refused', 'unknown_check', %s, %s, %s)",
+                (new_id(), org, wg, "a" * 40, writer.id, now, now, new_id()),
+            ),
+            (
                 # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
                 "INSERT INTO hub.merge_operation (operation_id, wg_id, task_id, actor_id, repo, number, head_sha,"
                 " epoch, tag, answer, at) VALUES (%s, %s, %s, %s, 'dfxswiss/agent', 7, %s, 1, %s, %s::jsonb, %s)",
@@ -1010,10 +1017,11 @@ class Estate:
             ),
             (
                 # a case of the early-stop check, as the guest's report stored it (#2194), with the kind of the early
-                # stop, the `seq` of the turn's end and the reporting device the table's check asks of a `found` row
+                # stop, the `seq` of the turn's end and the reporting device the table's check asks of a `found` row,
+                # and the runner's number of the reported turn (#2310)
                 "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause,"
-                " turn_at, turn_seq, device_id, at) SELECT c, c, %s, %s, %s, %s, 'found', 1, 'question', %s, 1, %s, %s"
-                " FROM (SELECT %s::uuid AS c) k",
+                " turn_at, turn_seq, device_id, at, turn) SELECT c, c, %s, %s, %s, %s, 'found', 1, 'question', %s, 1,"
+                " %s, %s, 4 FROM (SELECT %s::uuid AS c) k",
                 (org, wg, new_id(), new_id(), now, new_id(), now, new_id()),
             ),
             (
@@ -1597,6 +1605,12 @@ class Estate:
                 "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
                 " updated_at) VALUES (%s, %s, %s, %s, 'done', %s)",
                 (self.transfer, self.org_subscription, writer.id, org, now),
+            ),
+            # its address sealed for the org's members (ADR-1892 section 6c)
+            (
+                "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at)"
+                " VALUES (%s, %s, 1, %s, 'written', %s, %s)",
+                (self.org_subscription, org, "A" * 496, writer.id, now),
             ),
             # a further mailbox of the writer and its release (KOR-74, ADR-099)
             (

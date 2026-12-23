@@ -284,6 +284,18 @@
               ],
               "additionalProperties": false
             },
+            "model_guest_changes": {
+              "type": "object",
+              "description": "decisions/CLI-355.md decision 9, amendment of 2026-12-23 (agent_hub.models.decisions): per model ID the guest contract change a VM's golden must hold for the first agent program to know that model, the catalog's requires_guest_change of each model that names one; the runner passes such a model to no guest without the change - a required model, a binding included (the hub binds a role model with the session's first order), fails the start visibly (agent_start_failed, details model_guest_change), and only an unbound preference is left out (logged model_guest_unsupported) - and refuses a start of the first program on subscription or api_key access without the field (decision_missing model_guest_changes); always sent by a hub of the amendment, empty when no model names a change; absent from an older hub",
+              "propertyNames": {
+                "$ref": "../common.json#/$defs/model_id"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^[A-Z0-9][A-Za-z0-9._-]{0,63}$"
+              },
+              "maxProperties": 64
+            },
             "vm_size": {
               "type": "object",
               "description": "the cores of the session-VM warm pool and of the golden image, with the RAM and disk of that size in the table of the device's class (agent_hub.vm_size); absent for a device without a class",
@@ -1425,7 +1437,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition; 10 (pull-request-records.md, switch task_todos): the hub also takes task_todo in a registration of task.complete and answers todo with the refusal while the task has open to-dos; 11 (PR-2279): the hub also takes pull_page in a registration of github.create_pull_request and github.update_pull_request and answers the address of the pull request's page without its number while its switch pull_page_link is on"
+              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition; 10 (pull-request-records.md, switch task_todos): the hub also takes task_todo in a registration of task.complete and answers todo with the refusal while the task has open to-dos; 11 (PR-2279): the hub also takes pull_page in a registration of github.create_pull_request and github.update_pull_request and answers the address of the pull request's page without its number while its switch pull_page_link is on; 12 (pull-request-records.md, switch pull_records): the hub also takes review_record in a registration of review.verdict and stores the review record or refuses it with its reason"
             },
             "subagent_max_depth": {
               "$ref": "../common.json#/$defs/count"

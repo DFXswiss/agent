@@ -100,6 +100,7 @@ def repo(
 def payload(
     action: str = "opened",
     body: str | None = "EN:\nOne.",
+    *,
     number: int = 12,
     name: str = TYPED,
     sender: str = "a-person",
@@ -220,6 +221,11 @@ def decided(pending: page_link.Pending, now: datetime) -> list[page_link.Noted]:
     for noted in found:
         pending.release(noted)
     return found
+
+
+def where(pending: page_link.Pending) -> tuple[int | None, int | None, int | None]:
+    """The sweep's `sweep_from`, `sweep_until` and `position` as their declared types, after a test set them."""
+    return pending.sweep_from, pending.sweep_until, pending.position
 
 
 # ------------------------------------------------------------------------------------------------- one read, one write
@@ -738,7 +744,7 @@ def test_a_stored_body_that_is_no_json_object_is_gone_past_and_never_noted(
     pending.sweep_from, pending.sweep_until = 1, 1
     assert page_link.sweep(pool, NOW, pending) == 0
     assert len(pending) == 0
-    assert pending.sweep_from is None  # read to its end: the row does not hold the sweep
+    assert where(pending)[0] is None  # read to its end: the row does not hold the sweep
     assert page_link._payload(raw) is None
 
 
@@ -774,6 +780,32 @@ def test_a_start_sweep_whose_window_failed_reads_the_window_again_in_the_next_pa
     assert (pending.started, pending.sweep_from, pending.sweep_until) == (False, None, None)
     assert run(pool, pending, Writer(), NOW) == {"swept": 1}
     assert (pending.started, pending.sweep_from, len(pending)) == (True, None, 1)
+
+
+class Rowless(Pool):
+    """The pool of the job whose connection answers `WINDOW` without a row (`fetchone()` None)."""
+
+    @contextlib.contextmanager
+    def connection(self) -> Iterator[Any]:
+        yield self
+
+    def transaction(self) -> Any:
+        return self._connection.transaction()
+
+    def execute(self, sql: str, params: Any = None) -> Any:
+        assert sql == page_link.WINDOW
+        return SimpleNamespace(fetchone=lambda: None)
+
+
+def test_a_window_answered_without_its_row_leaves_the_start_due(writer: Connection, pool: Pool) -> None:
+    repo(writer)
+    stored(writer, 1, payload(), NOW - timedelta(minutes=5))
+    pending = page_link.Pending()
+    pending.switch(True)
+    assert page_link.sweep(Rowless(writer), NOW, pending) == 0
+    assert (pending.started, pending.sweep_from, pending.sweep_until) == (False, None, None)
+    assert run(pool, pending, Writer(), NOW) == {"swept": 1}  # the next pass reads the window again
+    assert (pending.started, len(pending)) == (True, 1)
 
 
 @pytest.mark.parametrize("order", ["tie", "reversed"])
@@ -829,7 +861,7 @@ def test_a_note_left_out_before_the_sweeps_position_while_a_page_is_read_sends_t
     hooked = Hooked(writer, page_link.SWEEP, during)
     assert page_link.sweep(hooked, NOW, pending) == 0
     assert hooked.called
-    assert (pending.sweep_from, pending.sweep_until, pending.position) == (3, 8, None)
+    assert where(pending) == (3, 8, None)
     assert [found.number for found in decided(pending, LATER)] == [90, 91]  # room again
     assert page_link.sweep(Pool(writer), LATER, pending) == 2
     assert sorted(found.number for found in pending.due(LATER + timedelta(minutes=1))) == [71, 92]
@@ -853,10 +885,10 @@ def test_a_note_left_out_after_the_sweeps_end_while_a_page_is_read_extends_the_s
     hooked = Hooked(writer, page_link.SWEEP, during)
     assert page_link.sweep(hooked, NOW, pending) == 0
     assert hooked.called
-    assert (pending.sweep_from, pending.sweep_until, pending.position) == (1, 13, 2)
+    assert where(pending) == (1, 13, 2)
     assert [found.number for found in decided(pending, LATER)] == [81, 82]  # room again
     assert page_link.sweep(Pool(writer), LATER, pending) == 1
-    assert pending.sweep_from is None  # read to its new end
+    assert where(pending)[0] is None  # read to its new end
     assert [found.number for found in pending.due(LATER + timedelta(minutes=1))] == [83]
 
 
@@ -1044,6 +1076,7 @@ class Source:
     def __init__(
         self,
         status: int = 200,
+        *,
         error: DfxAppError | None = None,
         at: str = "request",
         state: str = "open",
