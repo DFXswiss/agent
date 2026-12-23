@@ -5516,6 +5516,10 @@
    "/$defs/facts/properties/number/maximum": "integer",
    "/$defs/pull/properties/number/maximum": "integer"
   },
+  "contracts/api/device-core-reviews.response.json": {
+   "/$defs/pull/properties/number/maximum": "integer",
+   "/$defs/review/anyOf/0/properties/defects/maximum": "integer"
+  },
   "contracts/api/workgroup-pr-links-same-post.request.json": {
    "/properties/places/maxItems": "answer"
   },

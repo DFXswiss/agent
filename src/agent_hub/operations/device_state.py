@@ -7,7 +7,9 @@ extension point `<area>/device_state.py:SECTION`).
   this hub (`AGENT_HUB_SUBAGENT_*`, 0 = no limit). The limits are the one source of the runner: its pre-check of
   `subagent.request`, the runtime end of children, `get_context.limits` and the harness context. `pull_page_link`
   (PR-2279) is the hub's switch of that name, which the device's rule of pull request texts takes
-  (`agent_runner.github.pull_page.publish`). A runner that gets no
+  (`agent_runner.github.pull_page.publish`). `records_decide` (pull request records) is the hub's switch of that name:
+  only while it is true a place of the device that waits for a review reads the review facts from the hub
+  (`agent_runner.github.review_records.publish`, `agent_hub.pulls.device_reviews`). A runner that gets no
   section (an older hub) does no local pre-check and shows the limits as unknown.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
   (`agent_hub.operations.remote.listing`): not ended or ended within the last hour (`RECENT`), with their state, the
@@ -27,7 +29,7 @@ from typing import Any
 
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import OMIT, Section, StateRequest
-from agent_hub.features import PULL_PAGE_LINK
+from agent_hub.features import PULL_PAGE_LINK, RECORDS_DECIDE
 from agent_hub.operations import releases, remote
 
 API = 12
@@ -67,6 +69,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "release_heads": list(releases.RELEASE_HEADS),
             # PR-2279: the hub's switch of the page line, which the device's text rules take (`pull_page.publish`)
             "pull_page_link": request.config.features.enabled(PULL_PAGE_LINK),
+            # pull request records: whether the device reads the reviews from the hub (`review_records.publish`)
+            "records_decide": request.config.features.enabled(RECORDS_DECIDE),
         },
         "remote_children": remote.listing(request.connection, request.device_id, request.now),
         "refused_children": remote.refused(request.connection, request.device_id) if follows else OMIT,

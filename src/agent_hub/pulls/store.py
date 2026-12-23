@@ -628,14 +628,21 @@ def fallback_model(connection: Any, repo: Repo, pull: Pull) -> str | None:
 
 def _fallback(connection: Any, repo: Repo, base: str, number: int) -> str | None:
     """`fallback_model` of the pull request `number` into `base`."""
+    return fallback_of(connection, repo.id, repo.full_name, base, number)
+
+
+def fallback_of(connection: Any, repo_id: UUID, full_name: str | None, base: str, number: int) -> str | None:
+    """`fallback_model` of the pull request `number` of the repository `repo_id` named `full_name` into `base`, for a
+    reader that holds no `Repo` (`agent_hub.pulls.device_reviews`); one statement, only when the policy names a
+    fallback for the base."""
     from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
 
     try:
-        fallback = policy.load().review2_fallback(repo.full_name, base) if repo.full_name else None
+        fallback = policy.load().review2_fallback(full_name, base) if full_name else None
     except ValueError:
         return None
-    if fallback is None or not review2_fallback.for_pull(connection, repo.id, number):
+    if fallback is None or not review2_fallback.for_pull(connection, repo_id, number):
         return None
     return fallback
 
