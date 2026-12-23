@@ -1240,8 +1240,9 @@ def test_after_a_read_of_production_logs_the_admins_organizations_record_still_s
 ) -> None:
     """Production logs bar no step of the second program's family (ADR-775 section 3, `access._logs_bar`), so a session
     of the private organization whose task has read them is ordered X's record exactly as a session of X whose task has
-    read them, and keeps it while X's provider refuses that record (`_holds_organization`); with the switch off X's
-    record serves it neither before nor after the read."""
+    read them, and keeps it while X's provider refuses that record (`_holds_organization`). With the switch off X's
+    free record does not serve a session of the private organization whose task has read them; the same session gets
+    it once the switch is on again."""
     private, record, session = _program_scene(keys)
     theirs = _pinned_session(keys)
     _read_logs(keys, session)
@@ -1249,13 +1250,18 @@ def test_after_a_read_of_production_logs_the_admins_organizations_record_still_s
     _obeying(keys)
     assert _decide(keys, theirs, T0) == Order("subscription", SHARED, record)
     assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
-    _limit(keys, record, "blocked", session)
-    _decide(keys, session, T0 + timedelta(seconds=1), trigger=access.REFUSAL, again=True)
-    assert _current(keys, session)[1:4] == ("subscription", SHARED, record)
-    settings.bind(replace(keys.hub.config, features=WITHOUT))
+    # the switch off, X's record still free: a fresh session of the private organization after a read does not get it
     other = _pinned_session(keys, org_id=private)
     _read_logs(keys, other)
-    assert not _served(_decide(keys, other, T0 + timedelta(seconds=2)), record)
+    settings.bind(replace(keys.hub.config, features=WITHOUT))
+    assert not _served(_decide(keys, other, T0 + timedelta(seconds=1)), record)
+    # the positive control: the same session gets X's free record once the switch is on again
+    settings.bind(keys.hub.config)
+    assert _decide(keys, other, T0 + timedelta(seconds=2)) == Order("subscription", SHARED, record)
+    # the hold: X's provider refuses the record, the session on it keeps its order
+    _limit(keys, record, "blocked", session)
+    _decide(keys, session, T0 + timedelta(seconds=3), trigger=access.REFUSAL, again=True)
+    assert _current(keys, session)[1:4] == ("subscription", SHARED, record)
 
 
 def test_leaving_the_admins_organizations_record_names_its_release(keys: Keys, bound: None) -> None:
