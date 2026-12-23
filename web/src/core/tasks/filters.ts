@@ -192,7 +192,8 @@ export function filterParams(key: string | null, params: URLSearchParams, withOr
     if (name === 'open' || name === 'query') continue;
     if (value != null && (withOrder || name !== 'order')) params.set(hub, value);
   }
-  const query = hubQueryOf(filter);
+  // a count has no order: the hub refuses a counter request whose query names one (`/query/order`)
+  const query = hubQueryOf(filter, withOrder);
   if (query !== null) params.set('query', query);
 }
 
@@ -208,9 +209,10 @@ function jsonOf(text: string): unknown {
 /**
  * The hub's parameter `query` of a filter: "only open tasks" (`OPEN_QUERY`), the hub part of a query, or both as one
  * tree (`AND` of the two conditions); null for neither. A query part that is no tree of a condition is left out (the
- * key is the page's own writing, `core/query/search.ts`).
+ * key is the page's own writing, `core/query/search.ts`). With `withOrder` the query's order goes along (the list); a
+ * counter takes none (WM-25).
  */
-export function hubQueryOf(filter: HubFilter): string | null {
+export function hubQueryOf(filter: HubFilter, withOrder = true): string | null {
   const parts: unknown[] = [];
   let order: unknown = undefined;
   if (filter.open != null) parts.push(JSON.parse(OPEN_QUERY).where);
@@ -222,7 +224,7 @@ export function hubQueryOf(filter: HubFilter): string | null {
     if (Array.isArray(and)) parts.push(...(and as unknown[]));
     else if (where !== undefined && where !== null) parts.push(where);
     // the order of the table by values the hub holds (WM-25): the hub orders the list by it
-    order = typeof tree === 'object' && tree !== null ? (tree as { order?: unknown }).order : undefined;
+    order = withOrder && typeof tree === 'object' && tree !== null ? (tree as { order?: unknown }).order : undefined;
   }
   const ordered = Array.isArray(order) && order.length > 0;
   if (parts.length === 0 && !ordered) return null;

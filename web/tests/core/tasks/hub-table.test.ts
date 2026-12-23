@@ -6,6 +6,8 @@ import { filterKey, hubQueryOf, parseFilter, queryOrderOf, withQuery } from '../
 import { comesAfterInOrder, type Item, type ResolvedOrder, sortRows } from '../../../src/core/query/plan';
 import { listPage, taskList, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { overview } from '../../../src/core/tasks/overview';
+import { listTarget } from '../../../src/core/tasks/list';
+import { countsTarget } from '../../../src/core/tasks/counts';
 import { taskRow, taskWorld } from './world';
 import {
   type ColumnFilter,
@@ -114,6 +116,25 @@ describe('the order of a list key', () => {
     expect(queryOrderOf(null)).toEqual([]);
     expect(queryOrderOf(withQuery(null, 'not json'))).toEqual([]);
     expect(queryOrderOf(withQuery(null, JSON.stringify({ where: null })))).toEqual([]);
+  });
+});
+
+describe('the requests of a list key with an order', () => {
+  it('names no list order beside the query order, and gives a counter the query without its order', () => {
+    const order = [{ field: 'created', dir: 'asc' }];
+    const key = withQuery(filterKey({ status: 'todo', order: 'urgency' }), JSON.stringify({ order }));
+    const list = new URL(`https://hub${listTarget('wg', key, null)}`).searchParams;
+    // the hub refuses `order` beside a query that orders (`request_invalid` at `/order`)
+    expect(list.has('order')).toBe(false);
+    expect(JSON.parse(list.get('query')!)).toEqual({ order });
+    expect(list.get('status')).toBe('todo');
+    // without a query order the list's order stays, the latest activity by default
+    expect(new URL(`https://hub${listTarget('wg', null, null)}`).searchParams.get('order')).toBe('activity');
+    // a count has no order (`request_invalid` at `/query/order`): only the conditions go to the counters
+    const ranged = withQuery(null, JSON.stringify({ where: { field: 'number', op: '>=', value: 2 }, order }));
+    const counts = new URL(`https://hub${countsTarget(['org'], ranged, [], [], null)}`).searchParams;
+    expect(JSON.parse(counts.get('query')!)).toEqual({ where: { field: 'number', op: '>=', value: 2 } });
+    expect(new URL(`https://hub${countsTarget(['org'], key, [], [], null)}`).searchParams.has('query')).toBe(false);
   });
 });
 
