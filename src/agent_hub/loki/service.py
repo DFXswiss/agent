@@ -7,18 +7,22 @@ hub with the operation, the session, the attempt and the parameters. **Admission
    (an unknown and a foreign operation look alike);
 2. the operation is `accepted` or `executing`, its session has not ended and its task is not closed;
 3. the workgroup is released for production logs (`hub.logs_release`, `release`);
-4. **Anthropic only**: every session of the task that has not ended (`stopped`, `failed`) runs on an Anthropic model
-   access (`subscription`, `api_key`; the hub's `session.model_access`) of the first agent program; a session without
-   a known access, one that is `resuming`, one whose claim of a start outside that access no report has answered yet
-   (`CLAIM_OPEN`, `claims`) and one of a task pinned to another program (`OTHER_PROGRAM`) counts as outside. When the
-   only sessions against the query are ones whose access the hub does not know yet - no access reported, or
-   `resuming`, whose new access is reported only once it runs again - the refusal is retryable (`NOT_KNOWN`): the
-   session's reports reach the hub through the device's outbox, the query by its own request, so a query sent right
-   after a start can arrive before the report that names the access, and the runner's next attempt checks this step
-   again, passing it only when the reported access is a permitted one. The retryable refusal comes only after steps 5
-   to 8 passed, since no report can change them. `GATE` reads step 3 with the old check; only after it found a
+4. **The permitted provider families only** (ADR-775 section 3 as amended on 2026-12-23,
+   `agent_hub.agents.combinations.LOG_PROVIDERS`): every session of the task that has not ended (`stopped`, `failed`)
+   runs on an own model access (`subscription`, `api_key`; the hub's `session.model_access`) of the first program's
+   family `claude` or the second program's family `openai` - the first and the second agent program's
+   provider families are treated alike; a
+   session without a known access, one on DFX access (`platform`), one that is `resuming`, one whose claim of a start
+   outside that access no report has answered yet (`CLAIM_OPEN`, `claims`) and one whose task or own combination names
+   another family (`OTHER_PROVIDER`: `openrouter`, `google`, any unknown one) counts as outside. When the only
+   sessions against the query are ones whose access the hub does not know yet - no access reported, or `resuming`,
+   whose new access is reported only once it runs again - the refusal is retryable (`NOT_KNOWN`): the session's
+   reports reach the hub through the device's outbox, the query by its own request, so a query sent right after a
+   start can arrive before the report that names the access, and the runner's next attempt checks this step again,
+   passing it only when the reported access is a permitted one. The retryable refusal comes only after steps 5 to 8
+   passed, since no report can change them. `GATE` reads step 3 with the check `OUTSIDE`; only after it found a
    session outside does `NOT_KNOWN_FACTS` tell them apart (`REALLY_OUTSIDE`), reading steps 7 and 8 with it: a
-   session really outside keeps the refusal final (`NOT_ANTHROPIC`), also next to one whose access is not known;
+   session really outside keeps the refusal final (`NOT_PERMITTED`), also next to one whose access is not known;
 5. the hub holds a login at the log store (`config.LokiLogin`);
 6. the parameters pass the rules of `params`;
 7. this attempt of the operation has not run yet;
@@ -46,6 +50,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents.combinations import LOG_KINDS, LOG_PROVIDERS
 from agent_hub.audit.agents import session_actor
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.errors import HubError
@@ -56,7 +61,9 @@ Connection = psycopg.Connection[Any]
 TYPE = "loki.query"
 OPEN_STATES = ("accepted", "executing")
 ENDED = ("stopped", "failed")
-ANTHROPIC = ("api_key", "subscription")
+PERMITTED_ACCESS = tuple(sorted(LOG_KINDS))
+"""The access kinds of a session that may read production logs (`combinations.LOG_KINDS`: an own access of its
+family, never DFX access); the family is `OTHER_PROVIDER`'s."""
 RESUMING = "resuming"
 MAX_OPEN = 4
 """Queries of the whole hub at the log store at once (the store's own query limits, ADR-775 section 5)."""
@@ -73,9 +80,10 @@ NOT_RELEASED = (
     "Production logs are not released to this workgroup. An admin of the organization switches them on in the"
     " workgroup's settings (Production logs) or with agent-platform wg logs --wg <workgroup id> --on."
 )
-NOT_ANTHROPIC = (
-    "Production logs may only be read while every running session of this task runs on an Anthropic model"
-    " (personal-data exception of the log store)."
+NOT_PERMITTED = (
+    "Production logs may only be read while every running session of this task runs on an own model access of the"
+    " first or the second agent program, not on DFX access or another provider (personal-data exception of the log"
+    " store)."
 )
 NOT_KNOWN = (
     "The model access of a session of this task is not reported yet; the platform tries again. Nothing was read."
@@ -152,24 +160,29 @@ CLAIM_OPEN = "s.outside_claim_position IS NOT NULL"
 """A session's claim of a start or resume outside the permitted access (`claims`) that no report of the session has
 answered yet: no transition that changed its state, other than `resuming`, the device wrote after the claim was applied
 (`claims.answered`)."""
-OTHER_PROGRAM = (
-    "(EXISTS (SELECT 1 FROM hub.task_combination c WHERE c.task_id = s.task_id AND c.agent_program <> 'claude-code')"
-    " OR EXISTS (SELECT 1 FROM hub.session_combination sc WHERE sc.session_id = s.id))"
+OTHER_PROVIDER = (
+    "(EXISTS (SELECT 1 FROM hub.task_combination c WHERE c.task_id = s.task_id"
+    " AND c.provider_family <> ALL(%(families)s))"
+    " OR EXISTS (SELECT 1 FROM hub.session_combination sc WHERE sc.session_id = s.id"
+    " AND sc.provider_family <> ALL(%(families)s)))"
 )
-"""The session's task is pinned to another agent program than the first (`hub.task_combination`, ADR-1027): its access
-kinds `api_key` and `subscription` have the first program's names but are not Anthropic's (owner decision of
-2026-12-14), so such a session counts as outside. A task without a row runs the first program."""
+"""The session's task is pinned to a provider family outside `LOG_PROVIDERS` (`hub.task_combination`, ADR-1027), or the
+session's own combination (`hub.session_combination`, a review child of ADR-1882) names one: its access kinds
+`api_key` and `subscription` have the same names on every family, so the family decides (fail closed: a family the
+list does not name is outside). A task without a row runs the first program, whose family is `claude`. Both lookups are
+by primary key (`task_id`, `session_id`), as before (ADR-1191)."""
 _OUTSIDE_ROW = (
     "SELECT 1 FROM hub.session s WHERE s.task_id = %(task)s AND s.state <> ALL(%(ended)s)"
-    f" AND (s.state = %(resuming)s OR s.model_access IS NULL OR s.model_access <> ALL(%(anthropic)s) OR {CLAIM_OPEN}"
-    f" OR {OTHER_PROGRAM})"
+    " AND (s.state = %(resuming)s OR s.model_access IS NULL OR s.model_access <> ALL(%(kinds)s)"
+    f" OR {CLAIM_OPEN} OR {OTHER_PROVIDER})"
 )
+OUTSIDE = f"{_OUTSIDE_ROW} LIMIT 1"
 REALLY_OUTSIDE = (
-    f"{_OUTSIDE_ROW} AND ((s.state <> %(resuming)s AND s.model_access IS NOT NULL) OR {CLAIM_OPEN} OR {OTHER_PROGRAM})"
-    " LIMIT 1"
+    f"{_OUTSIDE_ROW} AND ((s.state <> %(resuming)s AND s.model_access IS NOT NULL) OR {CLAIM_OPEN}"
+    f" OR {OTHER_PROVIDER}) LIMIT 1"
 )
 """Whether a session of the task is outside in a way a later report cannot lift - a known access outside, an open claim
-or another program; it stops at its first row."""
+or another provider family; it stops at its first row."""
 COUNTS = (
     "SELECT count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s) AS open_all,"
     " count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s AND owner_id = %(owner)s) AS open_owner,"
@@ -179,9 +192,9 @@ COUNTS = (
 )
 RAN = "SELECT 1 FROM hub.log_query WHERE operation_id = %(operation)s AND attempt = %(attempt)s"
 _RELEASED = "SELECT 1 FROM hub.logs_release WHERE wg_id = %(wg)s AND enabled"
-GATE = f"SELECT EXISTS ({_RELEASED}), EXISTS ({_OUTSIDE_ROW} LIMIT 1)"
+GATE = f"SELECT EXISTS ({_RELEASED}), EXISTS ({OUTSIDE})"
 """Steps 3 and 4 of the module docstring in one statement: the workgroup is released, and a session of the task that
-has not ended is outside (`_OUTSIDE_ROW`, the scan of `outside_anthropic`, stopping at its first row)."""
+has not ended is outside (`OUTSIDE`, the scan of `outside_permitted`, stopping at its first row)."""
 NOT_KNOWN_FACTS = (
     f"SELECT EXISTS ({REALLY_OUTSIDE}), EXISTS ({RAN}), c.open_all, c.open_owner, c.owner_minute, c.task_minute"
     f" FROM ({COUNTS}) c"
@@ -214,12 +227,21 @@ def _operation(connection: Connection, device: UUID, request: Request) -> Operat
     return Operation(org, wg, task, session, owner, triggered_by, state, bool(running))
 
 
-def outside_anthropic(connection: Connection, task_id: UUID) -> bool:
-    """A session of the task that has not ended runs outside Anthropic, on no known access, is resuming or holds an
-    open claim of a start outside (`CLAIM_OPEN`): the shared `_OUTSIDE_ROW` of the admission's `GATE`; it stops at its
-    first row."""
-    values = {"task": task_id, "ended": list(ENDED), "resuming": RESUMING, "anthropic": list(ANTHROPIC)}
-    return connection.execute(f"{_OUTSIDE_ROW} LIMIT 1", values).fetchone() is not None
+def outside_permitted(connection: Connection, task_id: UUID) -> bool:
+    """A session of the task that has not ended runs outside the permitted provider families (`OTHER_PROVIDER`, DFX
+    access), on no known access, is resuming or holds an open claim of a start outside (`CLAIM_OPEN`): `OUTSIDE`, the
+    scan the admission's `GATE` reads as well; it stops at its first row."""
+    found = connection.execute(
+        OUTSIDE,
+        {
+            "task": task_id,
+            "ended": list(ENDED),
+            "resuming": RESUMING,
+            "kinds": list(PERMITTED_ACCESS),
+            "families": sorted(LOG_PROVIDERS),
+        },
+    ).fetchone()
+    return found is not None
 
 
 Counts = tuple[int, int, int, int]
@@ -233,7 +255,8 @@ def _values(operation: Operation, request: Request, now: datetime) -> dict[str, 
         "owner": operation.owner_id,
         "ended": list(ENDED),
         "resuming": RESUMING,
-        "anthropic": list(ANTHROPIC),
+        "kinds": list(PERMITTED_ACCESS),
+        "families": sorted(LOG_PROVIDERS),
         "operation": request.operation_id,
         "attempt": request.attempt,
         "stale": now - STALE,
@@ -283,7 +306,7 @@ def _checked(
     if outside:
         really, ran, *found = cast(tuple[Any, ...], connection.execute(NOT_KNOWN_FACTS, values).fetchone())
         if really:
-            raise Refused("rights_denied", NOT_ANTHROPIC)
+            raise Refused("rights_denied", NOT_PERMITTED)
         not_known = cast(Counts, tuple(int(value) for value in found))
     if not configured:
         raise Refused("upstream_error", UNCONFIGURED)

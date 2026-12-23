@@ -26,7 +26,7 @@ def failed(code: str, message: str, retryable: bool = False) -> dict[str, Any]:
 
 
 def ready(logs: Logs) -> tuple[str, str, str]:
-    """A released workgroup, a task with a session on an Anthropic access and an accepted query: its IDs."""
+    """A released workgroup, a task with a session on a permitted access and an accepted query: its IDs."""
     logs.released()
     task, session = logs.session()
     return task, session, logs.accepted(session)
@@ -133,12 +133,13 @@ def test_unknown_and_foreign_operations_are_not_found(logs: Logs) -> None:
     ("change", "message", "retryable"),
     [
         ("unreleased", service.NOT_RELEASED, False),
-        ("platform", service.NOT_ANTHROPIC, False),
+        ("platform", service.NOT_PERMITTED, False),
         # an access the hub does not know yet: refused as well, but the runner's next attempt asks again
         ("unknown_access", service.NOT_KNOWN, True),
         ("resuming", service.NOT_KNOWN, True),
-        ("subagent_outside", service.NOT_ANTHROPIC, False),
-        ("second_program", service.NOT_ANTHROPIC, False),
+        ("subagent_outside", service.NOT_PERMITTED, False),
+        ("third_program", service.NOT_PERMITTED, False),
+        ("dfx_pin", service.NOT_PERMITTED, False),
         ("finished", service.NOT_OPEN, False),
         ("session_ended", service.ENDED_TEXT, False),
         ("task_closed", service.ENDED_TEXT, False),
@@ -163,12 +164,20 @@ def test_the_hub_refuses_what_it_may_not_run(logs: Logs, change: str, message: s
             new_id(),
             session,
         )
-    elif change == "second_program":
-        # the task is pinned to the second program: its `api_key`/`subscription` are not Anthropic's (2026-12-14)
+    elif change in ("third_program", "dfx_pin"):
+        # a family outside the permitted provider families (ADR-775 section 3 as amended on 2026-12-23): the relayed
+        # third program, or DFX access over OpenRouter - its `api_key`/`subscription` names decide nothing
+        program, family, kind = (
+            ("antigravity-cli", "google", "subscription") if change == "third_program" else
+            ("claude-code", "openrouter", "platform")
+        )  # fmt: skip
         desk.execute(
             "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
-            " VALUES (%s, 'codex-app-server', 'openai', 'subscription', now())",
+            " VALUES (%s, %s, %s, %s, now())",
             task,
+            program,
+            family,
+            kind,
         )
     elif change == "finished":
         logs.ops.finish(operation)
@@ -210,7 +219,7 @@ def test_a_query_before_the_start_report_is_retried_and_its_next_attempt_runs(lo
     assert (ended[0], ended[4]["outcome"]) == ("ok", "ok")
 
 
-@pytest.mark.parametrize("outside", ["platform", "second_program", "claim"])
+@pytest.mark.parametrize("outside", ["platform", "third_program", "claim"])
 def test_a_session_really_outside_stays_final_next_to_one_whose_access_is_unknown(
     logs: Logs, store: LogStore, outside: str
 ) -> None:
@@ -226,17 +235,17 @@ def test_a_session_really_outside_stays_final_next_to_one_whose_access_is_unknow
     )
     if outside == "platform":
         logs.desk.execute("UPDATE hub.session SET model_access = 'platform' WHERE id = %s", session)
-    elif outside == "second_program":
+    elif outside == "third_program":
         logs.desk.execute(
             "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
-            " VALUES (%s, 'codex-app-server', 'openai', 'subscription', now())",
+            " VALUES (%s, 'antigravity-cli', 'google', 'subscription', now())",
             task,
         )
     else:
         logs.desk.execute(
             "UPDATE hub.session SET outside_claimed_at = now(), outside_claim_position = 1 WHERE id = %s", session
         )
-    assert logs.answer(operation, session) == failed("rights_denied", service.NOT_ANTHROPIC)
+    assert logs.answer(operation, session) == failed("rights_denied", service.NOT_PERMITTED)
     assert store.requests == []
     assert logs.queries() == []
     assert [row[0] for row in logs.audits()] == ["denied"]
@@ -281,7 +290,7 @@ def test_a_task_pinned_to_the_first_program_still_reads(logs: Logs, store: LogSt
     assert len(store.requests) == 1
 
 
-def test_an_ended_subagent_outside_anthropic_does_not_count(logs: Logs, store: LogStore) -> None:
+def test_an_ended_subagent_outside_the_permitted_families_does_not_count(logs: Logs, store: LogStore) -> None:
     _task, session, operation = ready(logs)
     logs.desk.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
@@ -324,7 +333,7 @@ def test_a_session_that_leaves_the_permitted_access_while_the_query_runs_withhol
         return await real(*args)
 
     monkeypatch.setattr(client, "fetch", meanwhile)
-    assert logs.answer(operation, session) == failed("rights_denied", service.NOT_ANTHROPIC)
+    assert logs.answer(operation, session) == failed("rights_denied", service.NOT_PERMITTED)
     assert len(store.requests) == 1
     # recorded as the store answered it: the task keeps `logs_read`, so the child is held from its next desired state
     assert logs.queries() == [(operation, 1, QUERY, 50, "backward", "ok", 3, True)]
@@ -599,12 +608,14 @@ def test_a_query_that_ran_is_in_the_audit_chain_also_when_the_hub_stops(
 
 
 @pytest.mark.parametrize("access", ["api_key", "subscription"])
-def test_a_working_session_of_a_task_pinned_to_the_second_program_is_outside(
+def test_a_working_session_of_a_task_pinned_to_the_second_program_reads(
     logs: Logs, store: LogStore, access: str
 ) -> None:
-    """The owner decision of 2026-12-14: a task pinned to the second program runs its own `api_key` or `subscription`
-    record - the first program's names, not an Anthropic access (`OTHER_PROGRAM`). Its working main session on either
-    kind is outside the rule: the query is refused `rights_denied`, the store is never asked and no record is kept."""
+    """ADR-775 section 3 as amended on 2026-12-23 (the first and the second agent program's provider families are
+    treated alike): a task pinned to the second program
+    runs its own `api_key` or `subscription` record of
+    the family `openai`, a permitted provider family (`combinations.LOG_PROVIDERS`). Its working main session on either
+    kind reads production logs exactly as a first-program session: admitted, the store asked, the query recorded."""
     logs.released()
     task, session = logs.session(access)
     operation = logs.accepted(session)
@@ -614,18 +625,33 @@ def test_a_working_session_of_a_task_pinned_to_the_second_program_is_outside(
         task,
         access,
     )
-    assert logs.answer(operation, session) == failed("rights_denied", service.NOT_ANTHROPIC)
+    assert logs.answer(operation, session)["outcome"] == "ok"
+    assert len(store.requests) == 1
+    assert len(logs.queries()) == 1
+
+
+def test_a_session_on_dfx_access_of_a_second_program_task_is_still_outside(logs: Logs, store: LogStore) -> None:
+    """The family alone admits nothing: a session of a second-program task whose reported access is DFX access
+    (`platform`) is outside, fail closed."""
+    logs.released()
+    task, session = logs.session("platform")
+    operation = logs.accepted(session)
+    logs.desk.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " VALUES (%s, 'codex-app-server', 'openai', 'subscription', now())",
+        task,
+    )
+    assert logs.answer(operation, session) == failed("rights_denied", service.NOT_PERMITTED)
     assert store.requests == []
-    assert logs.queries() == []
 
 
 def test_an_admission_checks_outside_sessions_under_the_audit_lock(
     logs: Logs, store: LogStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1882 with ADR-775 section 3: a registration decides a review child of another provider under the global
-    audit lock, and the admission of a log query holds that lock already when it checks for sessions outside Anthropic.
-    So the two serialize and never both pass: an admission after such a registration sees the child's own combination
-    and refuses, and a registration after an admission sees the task's log query (`review_child.decide`)."""
+    audit lock, and the admission of a log query holds that lock already when it checks for sessions outside the
+    permitted provider families, so the two serialize. A session whose own
+    combination names the second program's family is inside: the admission passes."""
     from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
 
     held: list[bool] = []
@@ -647,7 +673,6 @@ def test_an_admission_checks_outside_sessions_under_the_audit_lock(
         " created_at) VALUES (%s, 'codex-app-server', 'openai', 'subscription', 'gpt-6.3-astra', now())",
         session,
     )
-    assert logs.answer(operation, session) == failed("rights_denied", service.NOT_ANTHROPIC)
+    assert logs.answer(operation, session)["outcome"] == "ok"
     assert held == [True]
-    assert store.requests == []
-    assert logs.queries() == []
+    assert len(store.requests) == 1

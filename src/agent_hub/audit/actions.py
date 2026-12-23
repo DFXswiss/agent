@@ -246,6 +246,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.task_handling",
         "session.model_switched",
         "session.moved_target",
+        "session.early_stop",
         "session.continued",
         "session.skills",
         "session.interrupted",
@@ -414,6 +415,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.launcher_orders",  # ADR-2020 section 4, ML-03
         "read.device.notices",  # ADR-1316 P4
         "read.device.moved_target_rule",  # ADR-1316 P9b
+        "read.device.early_stop_rule",  # #2194
         "read.org.pulls_auto_fix",  # ADR-1088 section 13
         "read.device.core_repos",
         "read.device.core_pull",  # ADR-1417 amendment of 2026-12-21
@@ -464,6 +466,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.session_starts",
         "read.org.people.agents",
         "read.org.tasks.counts",
+        "read.org.tasks.counts.status",
         "read.org.audit",
         "read.org.audit.verify",
         "read.org.billing",
@@ -566,6 +569,7 @@ AUDIT_ACTIONS = frozenset(
         "session.pr_missing",
         "session.context_fact",
         "session.target_moved",
+        "session.stopped_early",
         "session.context_refused",
         "session.pr_linked",
         "session.pr_resealed",

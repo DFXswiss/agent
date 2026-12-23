@@ -2459,6 +2459,23 @@
       "owner": "ADR-1316"
     },
     {
+      "method": "GET",
+      "path": "/v1/device/early-stop-rule",
+      "name": "device-early-stop-rule",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-early-stop-rule.request.json",
+      "response": "api/device-early-stop-rule.response.json",
+      "read_resource": "device.early_stop_rule",
+      "streaming": false,
+      "owner": "ADR-2194"
+    },
+    {
       "method": "POST",
       "path": "/v1/device/platform-join",
       "name": "device-platform-join-post",
@@ -4524,6 +4541,25 @@
       "read_resource": "org.tasks.counts",
       "streaming": false,
       "owner": "KOR-77"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/tasks/counts/status",
+      "name": "orgs-tasks-counts-status",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/orgs-tasks-counts-status.request.json",
+      "response": "api/orgs-tasks-counts-status.response.json",
+      "read_resource": "org.tasks.counts.status",
+      "streaming": false,
+      "owner": "KEPT-COUNTS"
     },
     {
       "method": "GET",
