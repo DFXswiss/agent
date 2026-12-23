@@ -105,6 +105,9 @@ Builds on [ADR-100](100-parallel-subscription-logins.md) §1 (an own mailbox per
 - It never changes forwarding, quota, responder, aliases, the active switch or any other setting of a mail account.
 - It never prints, logs or sends anywhere else the KAS password, the session token or a new mailbox password; the new
   password exists in memory between the provider's answer and the sealed record only.
+- As amended on 2026-12-23: it never replaces the password of a mail account of the organization's KAS login while
+  another run holds that login: two admins' runs never take one subscription over one after the other (the
+  reservation of the amendment's `--from-kas` section), so the stored mailbox password is always the provider's.
 
 ### 4. Tests
 
@@ -146,7 +149,7 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
   It shares the readers of `OCK`, the right `org:admin` and the `404` rule of ADR-1892: a member that is no admin, a former admin and an admin of another organization get `404 not_found`.
   The hub keeps no stored verdict for it (`agent_hub.subscriptions.verdict` judges the two subscription kinds only): a verdict places sessions on subscriptions, and no session uses the `kas` record; its author is verified by the clients, the tool and the web, with the rule of a former reader below.
 - Every active admin stores, replaces, reads and removes it: `PUT`, `GET` and `DELETE /v1/orgs/{org}/kas` (`agent_hub.credentials.orgkas`), audited `credential.put` and `credential.delete` with `owner_kind` `org`.
-  Its body is unchanged (`contracts/credentials/kas.json`).
+  Its body is the one of section 1 (`contracts/credentials/kas.json`) with one optional field, `takeover`, the reservation of a running `--from-kas` (below); it is no secret and never shown with the password.
 - The rotation of `OCK` (`subscriptions org-rotate`) seals it again with every other record of the organization, all or nothing; `GET /v1/orgs/{org}/subscriptions` lists it among `program_records` for it.
 - A user stores no new `kas` record any more: `PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned`.
   A user's record from before is never deleted or lost silently: it stays readable and deletable for its owner and is sealed again by every rotation of the owner's `CK`, and `credentials list` names it with the command that moves it.
@@ -225,6 +228,18 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
   A record that changed owner, got a mailbox or names another address in between is `failed` `store_failed` with `password_replaced` true and `error_reason` `owner_changed`, `mailbox_present` or `address_changed`, and nothing is written into it.
   A second read the hub refuses or does not answer is `failed` `reread_failed` for that subscription alone, with the error's code and `password_replaced` false - nothing was sent for it - and the next subscription goes on, as section 2 requires of every failure; the answer lists every subscription.
   These checks belong to the organization's path only: while `org_kas` is off the takeover of the user's own subscriptions is the one of before, without the second read, without a pinned owner and without a comparison of the address (a login that replaces the address of an own subscription meanwhile is not seen there, as before).
+- Against a second admin's run at the same time: both runs could pass the second read before either stores, and the later one would replace the provider's password after the first one stored it, so the stored password would be wrong.
+  So a run reserves the organization's KAS login for itself before the first second read and holds it through the provider's write, the store and the check (`agent_platform.kas_mailbox.Reservation`).
+  The reservation is the optional field `takeover` `{by, run, until}` of the organization's `kas` record, written with the record's versioned `PUT` (`expected_version`): of two runs exactly one stores it, the other reads it again.
+  A live reservation of another run refuses the command before anything is sent to the provider: `hub_refused` with reason `kas_takeover_running` and `until`, nothing changed.
+  It lasts twenty minutes, longer than one subscription can take (the provider's flood delay of at most a minute, the store and a check of at most 600 s); a run renews it before a subscription once less than fifteen minutes are left, and one whose `until` passed (a run that crashed) is taken over by the next run.
+  A run that finds its reservation lost (the record removed, or taken over after it ran out) takes no further subscription over: `failed` `takeover_lost`, `password_replaced` false, nothing sent for it.
+  It is released at the end of the run, also after a failure; a release that fails ends at `until`.
+  No database transaction stays open across the provider's call: each write is one request of the hub's existing route, so no new route and no new timing.
+  The dry run takes none, a session cannot write the record anyway (the hub's `human_only`), and while `org_kas` is off (the user's own login) there is none, as before.
+  `credentials set-kas` and the web's store keep a reservation whose `until` lies ahead when they replace the login, and drop one that passed; `credentials show-kas` names a running one (`takeover` `{by, until}`).
+- Every refusal of a command of one organization names that organization (`org_id`), and its `next` names `--org <org_id>` in every command of that organization (`show-kas`, `set-kas`, `move-kas`, `delete-kas`, `reveal-kas`, `--from-kas`, `org-rotate`).
+  So a follow-up never resolves to another organization of the caller; the own login's `next` (`own_kas`, `must_move`) names the organization it moves to, or `--org <org_id>` to fill in when the tool cannot tell which.
 - The key the remaining admins need: the admin who makes an epoch of `OCK` (`org-rotate`, or the first epoch of an organization, which the admin's first `set-kas`, `move-kas` or transfer makes) signs every wrap of it, and a wrap counts only while its signer is an admin (KM-35, vector `cred_org_removed_admin_is_no_wrapper`).
   If that admin leaves or is demoted, every wrap of the current epoch is refused, and no admin opens the KAS login any more and the rotation cannot start.
   The remaining admins get `org_key_missing` whether they hold no epoch at all or still an older one.
@@ -245,6 +260,7 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 - The hub deploys first.
 - An agent tool or web client from before against the new hub: `credentials set-kas` gets `403 forbidden` (`org_owned`) and stores nothing; a user's record stays as it is.
   `subscriptions org-rotate` of a tool from before seals the organization's `kas` record again from `program_records` by its header, but it knows only the rule of the current readers: it rotates only while the record's author is still a reader, and once that admin has left, its all-or-nothing rotation is blocked by the record.
+  A tool from before also knows no `takeover` field: while a run holds the reservation, its read of the login is `params_invalid`.
 - **Condition of switching `org_kas` on**: every admin's agent tool (and the web client) has the version that knows the rule of a former admin above; the switch is turned on only after the tools are updated.
   A person switches `org_kas` on for an environment in `src/agent_hub/features.json` only once every admin's tool and the web client carry this change.
 - A new tool against a hub from before: the hub names no `org_kas` in `GET /v1/config`, so the tool keeps the user's record as before and the organization's commands answer `hub_refused` (`org_kas_off`); a route the hub does not have answers `404`, which the tool reports as `org_kas_missing`.

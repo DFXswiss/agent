@@ -4484,21 +4484,25 @@ German addresses the person as "du" and says "Session".
   - The targets are the organizations the user is an active admin of (`kasMoveTargets`).
     The only team organization is preselected and no choice is shown.
     Among several team organizations the choice "Organization" - one radio per organization in the shared searchable `Picker` (`ui/lists/Picker.tsx`, at most `PICKER_LIMIT` rows, a search field beyond that, "Search organizations") - starts with none chosen, and "Move to the organization" waits for the choice.
+    The names of every target are read (the profiles of all of them, as the task dashboard names all organizations, `useDirectories`), not only of the rows shown, so the search reaches each target.
     A private organization is listed, marked as the user's private one, only as an explicit choice and never preselected.
   - A refusal: `move-exists` for `409 conflict` `exists` ("This organization already has a KAS login, so nothing was moved.", the user's own record stays), `move-conflict` for `version_conflict` (nothing was moved; reload and try again), else "Moving failed: {reason}".
     After a move the list and the organization's cards are read again.
 
 **The organization's KAS login ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) and [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md) as amended on 2026-12-23).**
-Below the credentials list there is a card "KAS login of the organization – {organization}" for the organizations the user is an active admin of (`OrgKas.tsx`, core `core/credentials/orgkas.ts`).
-They are a bounded overview (calm rules C2 and C3): the cards of the first `OVERVIEW_LIMIT` (ten) organizations, each read when it is shown; the further ones only behind the closed disclosure "{count} more organizations – choose one", in the shared searchable `Picker`, and a card - with its read - only for the one chosen there.
+Below the credentials list, "KAS login of your organizations" lists the organizations the user is an active admin of (`OrgKas.tsx`, core `core/credentials/orgkas.ts`).
+It is the shared overview of a calm landing page (`Overview` with `OverviewList`, calm rules C2 to C4): a compact row per organization for the first `OVERVIEW_LIMIT` (ten), each with its name and "Open" ("Close" while open).
+"Open" shows its card "KAS login of the organization – {organization}" below the row; a card reads its record only while it is open, and the card of a user's only organization is open from the start.
+With more organizations "Show all {n}" leads to the full list `/subscriptions/access/kas` (`OrgKasAllPage`, the shared `FullListPage` with the windowed list `settings.kas`, the way back "Model access").
+It has the same rows in a window with "Load more" on request and "Search organizations" over the names: every organization is reachable by paging and by its name, since the names of every organization are read, not only of the rows shown.
 It shows only while the hub has `org_kas` and `org_subscriptions` on (`kasAdminOrgs`); nobody else sees anything of it.
-The shown cards join the section's refresh (`useFreshReload`: the interval of the subscription list, the return to the page and every reconnect of the live channel) and read their record again.
+The open cards join the section's refresh (`useFreshReload`: the interval of the subscription list, the return to the page and every reconnect of the live channel) and read their record again; the full list refreshes its open cards alike.
 The organization is named from its verified log, a private organization marked as the user's private one.
 The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS login?"
 - Status (`GET /v1/orgs/{org}/kas`, opened with the organization's key by `openOrgKas` with the rule of a former author, `orgKasAuthorKey` of `orgkeys.ts`), never the password:
   - "Loading the KAS login…";
   - "No KAS login is stored.";
-  - "Login {login}, version {version}, changed {time}" with the kit's time label (ADR-796 C7);
+  - "Login {login}, version {version}, changed {time}" with the kit's time label (ADR-796 C7) and the version in the locale's format (C10: "12,345", German "12.345");
   - a record that does not open: "The stored KAS login cannot be opened here ({reason})." with "Replace or delete it.";
   - a record under an epoch above every one this admin holds (`ORG_KEY_MISSING`): "The KAS login could not be loaded:" with the text `credentials.orgkas.key-missing` (below), not "Replace or delete it.";
   - a failed read: "The KAS login could not be loaded: {reason}".
@@ -4506,11 +4510,13 @@ The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS log
 - "Store KAS login" and "Replace KAS login" open a form of "Login" and "Password", the password never prefilled.
   A malformed entry is `credentials.orgkas.invalid` (the login's characters and length, the password's length).
   It sends `PUT /v1/orgs/{org}/kas`: sealed under the organization's newest epoch, author the user, the stored record ID kept, one retry after a concurrent write.
+  A reservation of a running takeover of the agent tool in the stored record (`takeover`, ADR-418 as amended) is kept while its `until` lies ahead and dropped once it passed; it is never shown.
   A failure is "Storing failed: {reason}", a success "The KAS login is stored for the organization."
 - An organization without a credential key yet gets its first key epoch from the admin's store or move (`ensureOrgKey`, as the agent tool's `ensure_key`).
 - "Show password": the reveal is bound to the record the card shows (its ID and version): when the stored record is another one or another version it is refused before any report, and the card reads the record again; when a refresh reads another record or version, a password shown or on its way is hidden, so the login, version and password on the card always belong to one record.
+  The revealed password carries the ID and version it was asked for, and a password of another record or version is left out of the very render that shows the replacement (and its "Copy password" with it), not only by the effect that ends the reveal afterwards.
   The browser first reports the reveal (`POST /v1/orgs/{org}/kas/reveal` with the ID and version of the record it opened; the hub writes `credential.reveal` without the value).
-  Only after that answered does it show the password, on this page alone: "Password (hidden again after {seconds} seconds and when you leave the page):", the password (wrapping, ADR-796 C12) and "Copy password".
+  Only after that answered does it show the password, on this page alone: "Password (hidden again after {seconds} seconds and when you leave the page):", the password (wrapping, ADR-796 C12, with every space, tab and line break kept: `whitespace-pre-wrap`, as the vault's `VaultReveal`) and "Copy password".
   It is hidden again after 30 s, when the page is hidden, when the user leaves the page, and before "Replace KAS login" or "Delete"; an answer that arrives after that shows nothing.
   A refused or failed reveal says "The password could not be shown: {reason}" and reads the card again.
 - "Delete" asks with "Cancel" and "Delete" (`credentials.orgkas.delete.body`: it is deleted for every admin, and the agent tool can no longer take mailboxes over with it), titled "Delete the organization's KAS login?"

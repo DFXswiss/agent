@@ -199,15 +199,15 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `credentials rotate`
   - State: done
 - Action: org-kas-store
-  - Screen: settings/credentials, the organization's KAS login (ADR-418 as amended on 2026-12-23, switch `org_kas`)
+  - Screen: settings/credentials, the organization's KAS login (ADR-418 as amended on 2026-12-23, switch `org_kas`) - in the card an organization's row opens, on the landing page `/subscriptions/access` and its full list `/subscriptions/access/kas` (screens/subscriptions)
   - Command: `credentials set-kas --login --org`
   - State: done
 - Action: org-kas-show
-  - Screen: settings/credentials, the organization's KAS login: login, version, last change
+  - Screen: settings/credentials, the organization's KAS login: login, version, last change - in the card an organization's row opens, on the landing page `/subscriptions/access` and its full list `/subscriptions/access/kas` (screens/subscriptions)
   - Command: `credentials show-kas --org`
   - State: done
 - Action: org-kas-reveal
-  - Screen: settings/credentials, "Show password" of the organization's KAS login (the person's own identity, audited; "Hide password" hides it again, `useReveal`)
+  - Screen: settings/credentials, "Show password" of the organization's KAS login (the person's own identity, audited; "Hide password" hides it again, `useReveal`) - in the card an organization's row opens, on the landing page `/subscriptions/access` and its full list `/subscriptions/access/kas` (screens/subscriptions)
   - Command: `credentials reveal-kas --org`
   - State: done
 - Action: org-kas-move
@@ -215,7 +215,7 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `credentials move-kas --org`
   - State: done
 - Action: org-kas-delete
-  - Screen: settings/credentials, removing the organization's KAS login
+  - Screen: settings/credentials, removing the organization's KAS login - in the card an organization's row opens, on the landing page `/subscriptions/access` and its full list `/subscriptions/access/kas` (screens/subscriptions)
   - Command: `credentials delete-kas --org`
   - State: done
 - Action: model-credential-list
