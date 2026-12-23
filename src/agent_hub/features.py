@@ -410,8 +410,11 @@ condition of a finished task - an open to-do holds `task.complete` and the hub's
 finishes as before; nothing reads or writes the to-dos."""
 FINDING_CLASSES = "finding_classes"
 """The three classes of a finding and the harms of a merge blocker (docs/platform/pull-request-records.md, "Three
-classes of finding"): the prompts, `REVIEW.md`, the hub's writing of to-dos from a record and the changed merge
-condition. Nothing is behind the switch yet; off, the merge condition and the reviews are as before."""
+classes of finding"; ADR-2294): the review prompts of the coordinator's jobs and the record the hub posts
+(`agent_hub.coordinator.texts.CLASSES_PROMPT`), the to-dos of a review record for the task responsible for the pull
+request (`agent_hub.records.review.store_review`), and the merge condition of the executor's assessment and of the
+stored decision (rule `merge_blockers`: the pull request's count of open merge blockers is zero); `REVIEW.md` states
+both states. Off, the merge condition, the prompts and the records are as before."""
 RECORDS_DECIDE = "records_decide"
 """The record decides (docs/platform/pull-request-records.md, "Order of the work"). One line for the hub, as every
 switch; it acts per repository, only on a repository whose Ready, CI and merge the hub decides: a listed coordinated

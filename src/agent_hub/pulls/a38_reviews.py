@@ -5,7 +5,9 @@ needs. The hub may not import `agent_cli` (00-overview.md section 5, `tests/plat
 the hub keeps its own copy, as the usage parsers of `agent_cli.usage` were copied for the platform. So the copy cannot
 drift, `tests/platform/hub/pulls/test_a38_review_parity.py` runs every comment of the shared fixture set
 `tests/platform/fixtures/a38_review_comments/` through this module and through `agent_cli.a38_review` and requires
-equal answers; `src/agent_cli/a38_review.py` is a protected path and nothing in it changes.
+equal answers; `src/agent_cli/a38_review.py` is a protected path and changes only together with this copy (the
+count `merge_blockers` of a v2 block in place of `blocks_merge` while the switch `finding_classes` is on, ADR-2294,
+came to all three copies at once: `classes`, false by default, is today's contract).
 
 `read_comment(body)` answers for one comment whether it is an A38 review comment and, if so, its run (1 or 2), the
 head it names and its result: `no_defect`, `defects` with their count, or `invalid` for a record the guard would not
@@ -71,6 +73,9 @@ _PASS_KEYS_V2 = _PASS_KEYS | {"provider", "model", "model_number", "prompt"}
 _NA_KEYS = frozenset({"id", "result", "evidence"})
 _OBJECT_KEYS = frozenset({"schema", "head", "passes", "defects", "lanes"})
 _OBJECT_KEYS_V2 = _OBJECT_KEYS | {"set_aside", "blocks_merge"}
+_OBJECT_KEYS_V2_CLASSES = _OBJECT_KEYS | {"set_aside", "merge_blockers"}
+"""The keys of a schema v2 block while the switch `finding_classes` is on (ADR-2294): the count `merge_blockers` in
+place of `blocks_merge` (docs/a38.md, "Review completion")."""
 _SCHEMA_V2 = "a38-review/v2"
 COMPLIANCE_PROMPT = (
     "Read CONTRIBUTING.md and REVIEW.md at the base revision. "
@@ -222,12 +227,17 @@ def _prefix_matches(lines: list[str], expected: tuple[str, ...]) -> bool:
 
 
 def _second_sentences(  # noqa: PLR0911 - kept as the guard's code, for the parity test
-    payload: Mapping[str, Any],
+    payload: Mapping[str, Any], *, classes: bool = False
 ) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
     """The one sentence each language must show for this second-run payload."""
     defects = payload.get("defects")
     if not _is_int(defects):
         return None
+    if classes and payload.get("schema") == _SCHEMA_V2:
+        count = payload.get("merge_blockers")
+        if "blocks_merge" in payload or not _is_int(count) or count < 0 or count != defects:
+            return None
+        return _BLOCKING if count >= 1 else _NO_DEFECTS
     if payload.get("schema") != _SCHEMA_V2:
         if defects == 0 and "blocks_merge" not in payload:
             return _NO_DEFECTS
@@ -396,8 +406,9 @@ def _first_run_visible(lines: list[str], model: str | None, passes: int) -> bool
     return min(en_at, title_at, ready_at, summary_at, de_at, de_title_at, de_sentence_at, de_summary) >= 0
 
 
-def validate_visible(body: str, passes: int) -> list[str]:
-    """The visible text (the guard's `validate_visible`); `passes` is an integer >= 1."""
+def validate_visible(body: str, passes: int, *, classes: bool = False) -> list[str]:
+    """The visible text (the guard's `validate_visible`); `passes` is an integer >= 1, `classes` the switch
+    `finding_classes` (ADR-2294)."""
     lines = _visible_lines(body)
     required, model = _title_model(body)
     second = _lane_ids_of(body) == set(RUNS[1])
@@ -408,7 +419,7 @@ def validate_visible(body: str, passes: int) -> list[str]:
         _add(reasons, "review visible text missing")
         return reasons
     if second:
-        pair = _second_sentences(parse_review_block(body))
+        pair = _second_sentences(parse_review_block(body), classes=classes)
         if pair is None:
             _add(reasons, "review visible text missing")
             return reasons
@@ -528,8 +539,11 @@ def _payload_is_second_run(payload: Mapping[str, Any]) -> bool:
     return ids == set(RUNS[1])
 
 
-def _defect_reasons(payload: Mapping[str, Any]) -> list[str]:
-    """First run: zero defects. Second run: blocks_merge decides the count."""
+def _defect_reasons(payload: Mapping[str, Any], *, classes: bool = False) -> list[str]:
+    """First run: zero defects. Second run: blocks_merge decides the count; with the switch `finding_classes` on
+    (`classes`) a v2 block's `merge_blockers` takes its place (`_blocker_reasons`, ADR-2294)."""
+    if classes and payload.get("schema") == _SCHEMA_V2:
+        return _blocker_reasons(payload)
     reasons: list[str] = []
     defects = payload.get("defects")
     second = _payload_is_second_run(payload)
@@ -552,12 +566,37 @@ def _defect_reasons(payload: Mapping[str, Any]) -> list[str]:
     return reasons
 
 
-def validate_declaration(payload: Mapping[str, Any], *, head: str) -> list[str]:
+def _blocker_reasons(payload: Mapping[str, Any]) -> list[str]:
+    """A v2 block with the switch `finding_classes` on (ADR-2294): `merge_blockers`, an integer >= 0, takes the place of
+    `blocks_merge`; a second run names it and its `defects` equal it, a first run names none and counts no defect."""
+    reasons: list[str] = []
+    defects = payload.get("defects")
+    second = _payload_is_second_run(payload)
+    has_count = "merge_blockers" in payload
+    count = payload.get("merge_blockers")
+    if "blocks_merge" in payload:
+        _add(reasons, "review blocks_merge is replaced by merge_blockers")
+    if has_count and (not _is_int(count) or count < 0):
+        _add(reasons, "review merge_blockers must be an integer >= 0")
+    if second:
+        if not has_count:
+            _add(reasons, "review merge_blockers missing")
+        elif _is_int(count) and count >= 0 and (not _is_int(defects) or defects != count):
+            _add(reasons, "review merge_blockers do not match the defects")
+    else:
+        if not _is_int(defects) or defects != 0:
+            _add(reasons, "review defects must be 0")
+        if has_count:
+            _add(reasons, "review merge_blockers is only for the second run")
+    return reasons
+
+
+def validate_declaration(payload: Mapping[str, Any], *, head: str, classes: bool = False) -> list[str]:
     """The declaration (the guard's `validate_declaration` with `rules_bound` true, `markdown_only` false and the
-    declared head as the head; module docstring)."""
+    declared head as the head; module docstring); `classes` the switch `finding_classes` (ADR-2294)."""
     reasons: list[str] = []
     complete = payload.get("schema") == _SCHEMA_V2
-    allowed = _OBJECT_KEYS_V2 if complete else _OBJECT_KEYS
+    allowed = (_OBJECT_KEYS_V2_CLASSES if classes else _OBJECT_KEYS_V2) if complete else _OBJECT_KEYS
     if set(payload) - allowed:
         _add(reasons, "review declaration has unknown keys")
     if payload.get("schema") not in {"a38-review/v1", _SCHEMA_V2}:
@@ -572,7 +611,7 @@ def validate_declaration(payload: Mapping[str, Any], *, head: str) -> list[str]:
     passes = payload.get("passes")
     if not _is_int(passes) or passes < 1:
         _add(reasons, "review passes must be an integer >= 1")
-    reasons.extend(_defect_reasons(payload))
+    reasons.extend(_defect_reasons(payload, classes=classes))
     lanes = payload.get("lanes")
     if not isinstance(lanes, list):
         _add(reasons, "review lanes missing")
@@ -1074,20 +1113,20 @@ def _lane_ids_of(body: str) -> set[str]:
     return {lane["id"] for lane in lanes if isinstance(lane, Mapping) and isinstance(lane.get("id"), str)}
 
 
-def declaration_reasons(body: str) -> list[str]:
+def declaration_reasons(body: str, *, classes: bool = False) -> list[str]:
     """Every reason the guard finds in the comment alone (its `_declaration_reasons` with the module's fixed values);
-    empty for a record the guard counts."""
+    empty for a record the guard counts. `classes` is the switch `finding_classes` of the hub (ADR-2294)."""
     reasons: list[str] = []
     try:
         payload = parse_review_block(body)
     except ReviewError as exc:
         _add(reasons, str(exc))
         return reasons
-    declaration = validate_declaration(payload, head=_declared_sha(payload) or "")
+    declaration = validate_declaration(payload, head=_declared_sha(payload) or "", classes=classes)
     reasons.extend(declaration)
     passes = payload.get("passes")
     if _is_int(passes) and passes >= 1:
-        reasons.extend(validate_visible(body, passes))
+        reasons.extend(validate_visible(body, passes, classes=classes))
     else:
         _add(reasons, "review visible text missing")
     if not declaration:
@@ -1099,15 +1138,17 @@ DEFECTS_MAX = 2**31 - 1
 """The largest `defects` the hub stores (`hub.core_review.defects` is a PostgreSQL integer)."""
 
 
-def read_comment(body: str | None) -> Review | None:
-    """The review a comment holds (module docstring); None for a comment that is no A38 review comment."""
+def read_comment(body: str | None, *, classes: bool = False) -> Review | None:
+    """The review a comment holds (module docstring); None for a comment that is no A38 review comment. `classes` is
+    the switch `finding_classes` of the hub: on, a v2 block counts `merge_blockers` in place of `blocks_merge`
+    (ADR-2294)."""
     if body is None or not looks_like_review(body):
         return None
     run = 2 if _lane_ids_of(body) == set(RUNS[1]) else 1
     try:
         payload = parse_review_block(body)
         head = _declared_sha(payload)
-        if mixes_report_and_review(body) or declaration_reasons(body):
+        if mixes_report_and_review(body) or declaration_reasons(body, classes=classes):
             return Review(run, head, "invalid", None)
         defects = int(payload["defects"])
     except Exception:
@@ -1126,23 +1167,23 @@ ANSWERS_KEPT = 65_536
 """How many answers of `read_comment_once` the process keeps, by the SHA-256 of the comment's body (some 200 bytes
 each): more than the review comments of all pull requests the reader reads, so no flood of them on one pull request
 evicts its own answers in a read."""
-_ANSWERS: OrderedDict[bytes, Review] = OrderedDict()
+_ANSWERS: OrderedDict[tuple[bytes, bool], Review] = OrderedDict()
 _ANSWERS_LOCK = threading.Lock()
 
 
-def read_comment_once(body: str | None) -> Review | None:
-    """`read_comment`, parsed once per body: the reader reads every comment of a pull request at each read, so an
-    unchanged review comment is answered from the answers of the last `ANSWERS_KEPT` bodies (`read_comment` depends
-    on the body alone, and a `Review` is frozen)."""
+def read_comment_once(body: str | None, *, classes: bool = False) -> Review | None:
+    """`read_comment`, parsed once per body and state of the switch `finding_classes` (`classes`): the reader reads
+    every comment of a pull request at each read, so an unchanged review comment is answered from the answers of the
+    last `ANSWERS_KEPT` bodies (`read_comment` depends on the body and the switch alone, and a `Review` is frozen)."""
     if body is None or not looks_like_review(body):
         return None
-    digest = hashlib.sha256(body.encode("utf-8", "surrogatepass")).digest()
+    digest = (hashlib.sha256(body.encode("utf-8", "surrogatepass")).digest(), classes)
     with _ANSWERS_LOCK:
         kept = _ANSWERS.get(digest)
         if kept is not None:
             _ANSWERS.move_to_end(digest)
             return kept
-    answer = read_comment(body)
+    answer = read_comment(body, classes=classes)
     assert answer is not None  # the body names the marker
     with _ANSWERS_LOCK:
         _ANSWERS[digest] = answer

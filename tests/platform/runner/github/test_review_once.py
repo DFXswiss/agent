@@ -214,6 +214,87 @@ def test_a_review_2_names_its_blocks_merge_and_a_review_1_none() -> None:
     assert review_once.flag({"blocks_merge": 1}, "second") is None
 
 
+def v2_counted(defects: int, merge_blockers: object, head: str = HEAD) -> str:
+    """A Review 2 comment of schema v2 whose block carries `merge_blockers` in place of `blocks_merge` (the switch
+    `finding_classes`, ADR-2294)."""
+    body = review_body(head, defects, second=True)
+    return body.replace('"a38-review/v1"', '"a38-review/v2"').replace(
+        f'"defects":{defects}', f'"defects":{defects},"merge_blockers":{json.dumps(merge_blockers)}'
+    )
+
+
+def counted(**changes: Any) -> dict[str, Any]:
+    """The facts of a Review 2 whose block carries `merge_blockers`: the count in place of `blocks_merge`."""
+    found = {"review": True, "run": "second", "head": HEAD, "defects": 0, "merge_blockers": 0, "model": None}
+    return {**found, "posted": [], **changes}
+
+
+def held_counted(comment_id: int, defects: int | None = 0, merge_blockers: int | None = 0) -> dict[str, Any]:
+    """A posted Review 2 whose block carries `merge_blockers`."""
+    return {"comment_id": comment_id, "defects": defects, "merge_blockers": merge_blockers, "model": None}
+
+
+def test_a_review_2_with_the_count_names_merge_blockers_in_place_of_blocks_merge() -> None:
+    """Review 2 of #2294 (D1): a Review 2 block that carries `merge_blockers` is registered with the count in place of
+    `blocks_merge`, the review and each posted review alike; a block without it registers exactly as before, so the
+    hub's switch decides which shape it takes (`agent_hub.operations.reviews.shaped`)."""
+    blocking = comment(v2_counted(2, 2), 21)
+    flagged = comment(v2_second(2, True), 22)  # an older comment of the same head: still blocks_merge
+    odd = comment(v2_counted(2, "two"), 23)  # no integer: the count is unknown
+    found = read(Client(comments=[blocking, flagged, odd]), v2_counted(0, 0))
+    assert found == counted(posted=[held_counted(21, 2, 2), held(22, 2, True), held_counted(23, 2, None)])
+    assert "blocks_merge" not in found
+    assert read(Client(comments=[]), v2_counted(1, 1))["merge_blockers"] == 1
+    unread = read(Client(pull_fails=True), v2_counted(1, 1))
+    assert unread == counted(head=None, defects=1, merge_blockers=1, posted=None)
+    first = review_body().replace('"defects":0', '"defects":0,"merge_blockers":0')  # Review 1 names no count
+    assert read(Client(comments=[]), first) == facts()
+    assert (review_once.counted({"merge_blockers": 0}, "second"), review_once.counted({}, "second")) == (True, False)
+    assert review_once.counted({"merge_blockers": 0}, "first") is False
+    assert [review_once.blockers({"merge_blockers": v}, "second") for v in (0, 3, -1, True, None)] == [
+        0,
+        3,
+        None,
+        None,
+        None,
+    ]
+
+
+def test_the_registration_keeps_merge_blockers_in_place_of_blocks_merge() -> None:
+    """`registration` carries `merge_blockers` where the facts name it, towards every hub, and `blocks_merge`
+    otherwise, exactly as before (ADR-2294)."""
+    found = counted(defects=1, merge_blockers=1, posted=[held_counted(21, 2, 2), held(22, 2, True)])
+    sent = review_once.registration(found, models=True)
+    assert sent == found
+    assert list(sent) == ["review", "run", "head", "defects", "merge_blockers", "posted", "model"]
+    assert sent["posted"] == [held_counted(21, 2, 2), held(22, 2, True)]
+    older = review_once.registration(found)
+    assert "model" not in older
+    assert older["merge_blockers"] == 1
+    assert older["posted"] == [without_models(held_counted(21, 2, 2)), without_models(held(22, 2, True))]
+    plain = review_once.registration(facts(run="second", defects=1, blocks_merge=True), models=True)
+    assert list(plain) == ["review", "run", "head", "defects", "blocks_merge", "posted", "model"]
+
+
+def test_the_message_of_a_review_2_with_the_count_reads_it_as_the_hub_does() -> None:
+    """Review 2 of #2294 at 66749ee9 (D1): the refusal names a posted comment only when the hub compares it
+    (`agent_hub.operations.reviews.readable`): a Review 2 with the count is the same result as a posted one with the
+    count and the same `defects`; a posted comment of the other shape - a boolean `blocks_merge` next to a new count,
+    a count next to a new `blocks_merge` - is never named, so the review that replaces it on the same head is none."""
+    known = counted(defects=2, merge_blockers=2, posted=[held_counted(21, 2, 2)])
+    text = review_once.message(known, REPO, 1105)
+    assert "#issuecomment-21" in text
+    assert "merge_blockers 2" in text
+    switched_on = counted(defects=2, merge_blockers=2, posted=[held(22, 2, True)])
+    assert "#issuecomment-22" not in review_once.message(switched_on, REPO, 1105)
+    switched_off = facts(run="second", defects=2, blocks_merge=True, posted=[held_counted(21, 2, 2)])
+    assert "#issuecomment-21" not in review_once.message(switched_off, REPO, 1105)
+    plain = counted(defects=2, merge_blockers=2, posted=[held(23, 2)])  # schema v1: read in both states
+    assert "#issuecomment-23" in review_once.message(plain, REPO, 1105)
+    unread = counted(defects=2, merge_blockers=2, posted=[held_counted(24, 2, None)])
+    assert "#issuecomment-24" in review_once.message(unread, REPO, 1105)
+
+
 def test_a_fact_that_cannot_be_read_stays_unknown() -> None:
     """The runner refuses nothing (KONZEPT E-76): what does not read is `None`, and the hub refuses on it."""
     body = review_body()

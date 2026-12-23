@@ -187,11 +187,19 @@ async def _timeline(read: GitHubRead, repo: str, number: int) -> list[Any] | Non
 
 
 async def guarded(
-    read: GitHubRead, repo: str, number: int, pull: Mapping[str, Any], head: str, *, fell_back: bool = False
+    read: GitHubRead,
+    repo: str,
+    number: int,
+    pull: Mapping[str, Any],
+    head: str,
+    *,
+    fell_back: bool = False,
+    classes: bool = False,
 ) -> Guarded:
     """The facts `draft_hold`, `review1` and `review2` of `head` (module docstring); `fell_back`: a task of the pull
     request fell back to the base's Review 2 model (ADR-1882 amendment of 2026-12-23,
-    `agent_hub.agents.review2_fallback.for_pulls`), so a Review 2 of that model counts as well."""
+    `agent_hub.agents.review2_fallback.for_pulls`), so a Review 2 of that model counts as well; `classes`: the switch
+    `finding_classes` is on, so a v2 block counts `merge_blockers` in place of `blocks_merge` (ADR-2294)."""
     try:
         snap = snapshot_of(repo, pull)
     except ValueError:
@@ -214,6 +222,8 @@ async def guarded(
                 guard_user_id=NO_GUARD,
                 model=_model(repo, str(_base_ref(pull))),
                 fallback=_fallback(repo, str(_base_ref(pull))) if fell_back else None,
+                # only named while the switch is on, so a selection of another form (a test's) is asked as before
+                **({"classes": True} if classes else {}),
             )
     except guard_reviews.RateLimited as limited:
         raise cast(GitHubAppError, limited.__cause__) from None  # `_getter` raises it from the held read
