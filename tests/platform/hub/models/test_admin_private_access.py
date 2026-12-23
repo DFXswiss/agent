@@ -2364,6 +2364,27 @@ def test_the_read_and_its_count_are_one_statement(keys: Keys, bound: None) -> No
         assert shared.CANDIDATES in statement
 
 
+def test_the_read_counts_once_however_many_records_it_reads(keys: Keys, bound: None) -> None:
+    """At 180 candidates `shared.RELEASED_BOUNDED` reads 180 releases and counts once: every aggregate of its plan runs
+    in one loop and no node runs more loops than there are candidates, so the count is never made again for each
+    record read (`shared.COUNTED`)."""
+    private, _release, _session_id = _scene(keys)
+    _fillers(keys, LIMIT - 1)
+    with keys.hub.pool.connection() as connection:
+        names = {**shared._bounded_names(private, [private, keys.org]), "orgs": sorted([private, keys.org])}
+        [row] = shared.pinned(
+            connection, "EXPLAIN (ANALYZE, FORMAT JSON) " + shared.RELEASED_BOUNDED, {**names, "pooled": False}
+        )
+        found = next(iter(row.values())) if isinstance(row, dict) else row[0]
+        plan = json.loads(found) if isinstance(found, str) else found
+        assert len(shared.released_in(connection, [private, keys.org], None, private=private)) == LIMIT
+    nodes = _plan_nodes(plan[0]["Plan"], [])
+    aggregates = [int(node["Actual Loops"]) for node in nodes if node["Node Type"] == "Aggregate"]
+    assert aggregates
+    assert set(aggregates) == {1}
+    assert [node["Node Type"] for node in nodes if int(node["Actual Loops"]) > LIMIT + 1] == []
+
+
 # --- the transition log follows one organization-level observation (ADR-1907 section 7a) ---
 
 

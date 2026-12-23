@@ -444,10 +444,15 @@ its membership checked, and counts nothing, so stale releases are read without a
 through the partial index `subscription_use_pool`, which holds only the uses in the pool, until `over` of them are
 further records - no other use is read, however many there are; the records of the second program by
 `credential_owner_primary`, at most one per served organization."""
-COUNTED = "SELECT k.counted, {columns} FROM (" + CANDIDATES + ") k(org, counted) LEFT JOIN LATERAL ({rows}) r ON true"
+COUNTED = (
+    "WITH k(org, counted) AS MATERIALIZED (" + CANDIDATES + ") SELECT k.counted, {columns} FROM k"
+    " LEFT JOIN LATERAL ({rows}) r ON true"
+)
 """A read of served records together with the aggregate count of its one private organization (`CANDIDATES` over the
 organizations it asks), in one statement and so from one snapshot: the count in every row, and one row with the count
-alone when no record is found (`RELEASED_BOUNDED`, `ADMIN_RECORDS`)."""
+alone when no record is found (`RELEASED_BOUNDED`, `ADMIN_RECORDS`). The count is a `MATERIALIZED` common table
+expression, so it runs once: as a subquery the planner may place it inside the join and count again for every record
+read."""
 RELEASED_BOUNDED = (
     COUNTED.format(
         columns="r.id, r.owner_id, r.pool, r.named",
