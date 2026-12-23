@@ -859,7 +859,12 @@ def _renewal_env(monkeypatch: pytest.MonkeyPatch, given: orders.Order | None) ->
     async def keep_held(_env: Any, _session_id: str, holder: str) -> None:
         env.held = holder  # the session's row of a confirmed delivery (`access.keep_held`; no store here)
 
+    async def held(_env: Any, _session_id: str) -> str | None:
+        found_holder: str | None = getattr(env, "held", None)
+        return found_holder
+
     monkeypatch.setattr(access, "keep_held", keep_held)
+    monkeypatch.setattr(access, "held", held)
     monkeypatch.setattr(gateways, "_ended_misbound", misbound)
     monkeypatch.setattr(gateways, "read_order", lambda _env, _session: (desired(), given))
     monkeypatch.setattr(gateways, "taken", taken)
@@ -920,7 +925,9 @@ def test_only_a_change_of_owner_or_record_changes_the_holder() -> None:
     """`gateways.changes_holder`: another owner, another known record, another entry of the organization's pool or a
     move between the pool and an owner's record (the first program's switch); never a new version of the same record
     or entry, a record that is not known on one side or the relay form. Without a stamp in this daemon it knows
-    nothing: the session's row decides then (`_same_holder_kept`, the next test)."""
+    nothing: the holder of the session's last delivery decides then (`gateways._same_holder_kept`, `held_holder`),
+    tested over the real path by the restart tests of `test_orders.py`
+    (`test_after_a_restart_a_refused_delivery_of_another_holder_withdraws_the_access` and the ones after it)."""
     from agent_runner.model import gateways  # noqa: PLC0415
 
     own = access.Stamp(access="subscription", owner_id=OWNER, version=5, record="own-a")
@@ -950,9 +957,10 @@ def test_only_a_change_of_owner_or_record_changes_the_holder() -> None:
     ],
 )
 def test_the_holder_a_session_keeps_names_no_secret(stamp: access.Stamp, holder: str) -> None:
-    """`access.holder_of`, the holder `runner.session.held_holder` keeps after a confirmed delivery: an entry of the
-    pool by its name, the relay form, else the owner and a further family's record - never a secret or a version, so
-    a renewal of the same record or entry names the same holder."""
+    """`access.holder_of`, the holder `runner.session.held_holder` keeps for a delivery (`gateways._deliver`; the
+    restart tests of `test_orders.py` run it over the real path): an entry of the pool by its name, the relay form,
+    else the owner and a further family's record - never a secret or a version, so a renewal of the same record or
+    entry names the same holder."""
     assert access.holder_of(stamp) == holder
     assert access.holder_of(replace(stamp, version=9)) == holder
     assert access.HELD_NONE == ""
@@ -1060,6 +1068,19 @@ def _purge_world(
         done.append((session.id, cause))
         context.withdrawn_access[session.id] = session.model_access
 
+    # the holder of a session's last confirmed delivery (`access.keep_held`, `access.held`): this world has no store,
+    # so the session's row is a dict of the context
+    context.held = {}
+
+    async def keep_held(_env: Any, session_id: str, holder: str) -> None:
+        context.held[session_id] = holder
+
+    async def held(_env: Any, session_id: str) -> str | None:
+        found_holder: str | None = context.held.get(session_id)
+        return found_holder
+
+    monkeypatch.setattr(access, "keep_held", keep_held)
+    monkeypatch.setattr(access, "held", held)
     monkeypatch.setattr(gateways, "running_service", lambda _context: SimpleNamespace(env=env, tasks={}))
     monkeypatch.setattr(gateways, "live_sessions", live)
     monkeypatch.setattr(session_records, "get", row)

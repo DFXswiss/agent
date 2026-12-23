@@ -186,6 +186,9 @@ class Provisions:
     refused: set[str] = field(default_factory=set)
     """Sessions whose gateway refused a model of another provider family (`model.usage`, ADR-791 section 5): the
     renewal ends them with `model_not_allowed` (`model.gateways.misbound`)."""
+    put_refused: set[str] = field(default_factory=set)
+    """Sessions whose guest explicitly refused the last credential put to it (`model.gateways.put`, `GuestRefused`):
+    it provably did not take it - unlike a put without an answer (unreachable, a timeout), which it may have taken."""
     later: set[asyncio.Task[None]] = field(default_factory=set)
     """The purges of other sessions a purge listener left to tasks of their own (`model.gateways.on_purge` inside a
     renewal never takes another session's lock), kept until each has taken its session's lock and decided."""

@@ -1143,6 +1143,35 @@ def test_a_guest_that_lost_its_credential_withdraws_nothing_on_failed_deliveries
     case(store_dsn, tmp_path, body)
 
 
+def test_a_delivery_whose_answer_was_lost_counts_as_taken(store_dsn: str, tmp_path: Path) -> None:
+    """Review of #2311 at 6f9725c4: after `credential_missing` the guest holds nothing (`HELD_NONE`), and the
+    reprovisioning's delivery of entry `a` arrives but its answer is lost (`GuestUnreachable`). The holder was kept
+    before the attempt (`gateways._deliver`), so the guest is taken to hold `a`: after a restart, a refused delivery of
+    entry `b` is another holder and the access is withdrawn - the credential of `a` is never left live."""
+    from agent_runner.guestlink.errors import GuestUnreachable  # noqa: PLC0415
+
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        sid = await started(found, 1, on_file("a"))
+        lost = [GuestUnreachable("put_credential")]
+
+        def answer_lost(_sid: str) -> None:
+            if lost:
+                raise lost.pop()  # the guest took the credential, its answer never came
+
+        found.guest.on_credential = answer_lost
+        await gateways.reprovision(env, sid)
+        assert await held_holder(found, sid) == "entry:a"
+        restart(found)
+        refused_once(found)
+        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        await renew(found, sid)
+        assert f"credential_undelivered session_id={sid} access=subscription" in found.log()
+        assert sid in access.provisions(found.context).withdrawn
+
+    case(store_dsn, tmp_path, body)
+
+
 def test_an_unknown_holder_is_withdrawn_on_a_failed_delivery_after_a_restart(store_dsn: str, tmp_path: Path) -> None:
     """A session provisioned before the holder was kept (`held_holder` NULL, the one-time limit of the roll-out): after
     a restart a failed delivery cannot tell the holder it would leave, so the access is withdrawn."""
