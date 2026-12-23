@@ -1660,8 +1660,7 @@ def test_an_involvement_report_holds_no_names_lock_while_its_link_insert_waits(o
     operation = done(ops, session, "github.create_pull_request")
     person = psycopg.connect(dsn_of(ops))
     person.execute(
-        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at)"
-        " VALUES (%s, 1, %s, %s, %s, now())",
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at) VALUES (%s, 1, %s, %s, %s, now())",
         (ops.scene.wg, tag, task, ops.scene.writer.id),
     )
     holder = int(person.execute("SELECT pg_backend_pid()").fetchone()[0])  # type: ignore[index]
