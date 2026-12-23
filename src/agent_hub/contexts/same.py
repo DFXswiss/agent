@@ -29,21 +29,33 @@ Nothing here reads a repository or a number: the hub learns only that tags of on
 Each read is one probe of the partial index `pr_link_same` per open link (ADR-1191, 100 ms): almost every link has no
 other link marked with it, so the probe finds nothing.
 
+Invariant, at every commit, for the links of a workgroup the hub was told name one pull request (linked by marks):
+
+- exactly one of them is counted: the one marked with no other link, and every other one is marked with it;
+- the counted link is the oldest of them by `created_at`, then epoch and tag (`_age`), with the times as committed;
+- no mark points to a link that does not exist or to a link that is marked itself.
+
+Links of one pull request the hub was never told about (a registration without `aliases`, a person's link) stay
+unmarked, each counted, until a device names them or `agent-platform pr same` does.
+`tests/platform/hub/contexts/test_pr_link_same.py` checks the invariant after every sequence of up to three writes.
+
 Lock order of the writers of a pull request's links (stated here alone):
 
 1. The workgroup's lock of this module (`serialize`, a transaction-level advisory lock keyed by the workgroup). Every
-   writer that marks, re-roots or removes a link takes it before it reads the links of the pull request: a device's
-   link or involvement row with `aliases` (`marked`, `record`; `agent_hub.contexts.store.link_pr`,
-   `agent_hub.contexts.involvement.register`), `POST .../pr-links/same` (`record`) and a person's unlink (`hold`,
-   `agent_hub.contexts.store.unlink`). So the set a writer reads cannot change before it commits: a link marked or
-   re-rooted by another writer is committed before the read, never between the read and the delete or the mark.
+   writer that marks, re-roots or removes a link, or changes the time of a link that may be counted, takes it before
+   it reads the links of the pull request: a device's link (`marked` with `aliases`, else `group`;
+   `agent_hub.contexts.store.link_pr`, whose replacement of a person's link gives it a new time, then `settle`), an
+   involvement row with `aliases` (`marked`, `record`; `agent_hub.contexts.involvement.register`), `POST
+   .../pr-links/same` (`record`) and a person's unlink (`hold`, `agent_hub.contexts.store.unlink`). So the set a
+   writer reads cannot change before it commits: a link marked or re-rooted by another writer is committed before the
+   read, never between the read and the delete or the mark.
 2. The link rows, `FOR UPDATE` in one statement, in `wg_id, epoch, tag COLLATE "C"` order (`_MEMBERS`, `_HOLD`);
    `POST /v1/device/pr-outcomes` locks its page in the same order (`agent_hub.tasks.completion`).
 3. The audit lock (`agent_hub.audit.chain`), after the rows (`agent_hub.contexts.watch._reread`).
 
-A writer that changes no mark takes no workgroup lock: a link without `aliases` (`link_pr`, `new_link`), a person's new
-link and the outcome report add an unmarked link or a fact of a link, and never remove a link or change a mark, so
-they cannot leave a mark that points at a missing link or at a marked one.
+A writer that changes no mark takes no workgroup lock: an involvement row without `aliases` (`new_link`), a person's
+new link and the outcome report add an unmarked link or a fact of a link, and never remove a link, change a mark or
+change the time of a stored link, so they cannot break the invariant.
 """
 
 from __future__ import annotations
@@ -194,6 +206,53 @@ def marked(connection: Connection, wg_id: UUID, places: Sequence[tuple[int, str]
         )
         changes.append(Change(epoch=key[0], tag=key[1], task_id=row[2], same=target))
     return Recorded(changes, root, held)
+
+
+def group(connection: Connection, wg_id: UUID, key: tuple[int, str]) -> Recorded:
+    """The links of the pull request of the link `key` - the link, the link it is marked with and the links marked with
+    either - locked as `marked` locks them (workgroup lock, then one ordered statement), without a change: for a device
+    that registers a tag without `aliases` (`agent_hub.contexts.store.link_pr`), whose replacement of a person's link
+    gives that link a new time, so `settle` chooses the oldest link afterwards among the links held here."""
+    serialize(connection, wg_id)
+    rows = _locked(connection, wg_id, [key])
+    held = frozenset((int(row[0]), str(row[1])) for row in rows)
+    if not rows:
+        return Recorded([], None, held)
+    oldest = min(rows, key=_age)
+    return Recorded([], (int(oldest[0]), str(oldest[1])), held)
+
+
+_HELD = (
+    "SELECT epoch, tag, task_id, created_at, same_epoch, same_tag FROM hub.pr_link WHERE wg_id = %(wg)s"
+    " AND (epoch, tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]))"
+)
+"""The links of `keys` as they are now, read without a lock: the transaction holds them already (`settle`)."""
+
+
+def settle(connection: Connection, wg_id: UUID, keys: frozenset[tuple[int, str]]) -> list[Change]:
+    """After a change of a link's time inside the transaction (a device's replacement of a person's link,
+    `agent_hub.contexts.store.link_pr`), the oldest of `keys` - the links `marked` or `group` locked and the request's
+    own link - becomes the counted link and the others are marked with it, so the invariant (module docstring) holds at
+    the commit; no other link is locked. The links changed, nothing when the marks name the oldest already."""
+    found = connection.execute(
+        _HELD, {"wg": wg_id, "epochs": [key[0] for key in keys], "tags": [key[1] for key in keys]}
+    ).fetchall()
+    if len(found) < 2 or all(row[5] is None for row in found):
+        return []
+    oldest = min(found, key=_age)
+    root = (int(oldest[0]), str(oldest[1]))
+    changes: list[Change] = []
+    for row in found:
+        key = (int(row[0]), str(row[1]))
+        target = None if key == root else root
+        if (None if row[5] is None else (int(row[4]), str(row[5]))) == target:
+            continue
+        connection.execute(
+            "UPDATE hub.pr_link SET same_epoch = %s, same_tag = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
+            (None if target is None else target[0], None if target is None else target[1], wg_id, *key),
+        )
+        changes.append(Change(epoch=key[0], tag=key[1], task_id=row[2], same=target))
+    return changes
 
 
 def join(connection: Connection, wg_id: UUID, key: tuple[int, str], found: Recorded) -> list[Change]:

@@ -21,6 +21,7 @@ import pytest
 
 from agent_hub.contexts import same, store
 from agent_hub.crypto import context
+from agent_hub.errors import HubError
 from agent_hub.operations import limits
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
@@ -567,6 +568,143 @@ def test_two_unlinks_of_one_pull_request_leave_its_last_link_counted(ops: Ops) -
 
     contended(ops, unlink(1), unlink(2))
     assert stored(ops) == [(3, tag(3), None, None)]
+
+
+def test_a_device_replacing_the_oldest_person_link_keeps_the_oldest_link_counted(ops: Ops) -> None:
+    """Review 2 at fc14e8b7: a person's link is the oldest of the pull request and a device's newer link under the
+    other epoch is marked with it. When a device registers the person's tag (with `aliases`), the replaced link takes
+    the time of now, so the device's older link becomes the counted one: the pull request keeps the age of its first
+    link that is still stored, instead of showing as just opened."""
+    scene = ops.scene
+    rotate(ops, 2)
+    task, _session = ops.session()
+    person = {"epoch": 2, "tag": tag(2), "sealed": body(task, scene.writer.id, scene.wg, 2), "task_id": task}
+    assert error(scene.writer.browser.post(f"/v1/workgroups/{scene.wg}/pr-links", json=person))[0] == 201
+    made(ops, 2, 3 * DAY)
+    _second, device = ops.session()
+    assert link(ops, device, 1, aliases=aliases(2)) == (200, {"replayed": False})
+    made(ops, 1, 2 * DAY)
+    assert stored(ops) == [(1, tag(1), 2, tag(2)), (2, tag(2), None, None)]
+    assert link(ops, device, 2, aliases=aliases(1)) == (200, {"replayed": False})
+    assert stored(ops) == [(1, tag(1), None, None), (2, tag(2), 1, tag(1))]
+    page = first_page(ops)
+    assert [(row["epoch"], row["stale"]) for row in page["items"]] == [(1, True)]
+    assert (page["counts"]["open"], page["counts"]["stale"]) == (1, 1)
+
+
+class _EveryWorkgroup:
+    """A device view that reads every workgroup (`store.own_session` asks only that)."""
+
+    def reads_wg(self, wg_id: Any) -> bool:
+        return True
+
+
+STEPS = ("device 1", "device 1 aliases", "device 2", "device 2 aliases", "person 2", "unlink 2", "pr same")
+"""The writes of one pull request's links under two epochs: a device registers its tag without or with the other
+epoch's tag (again, or replacing a person's link of that tag), a person links it under the current epoch, the person's
+link is removed, and a member names both tags."""
+
+
+def _links(connection: Any, wg: UUID) -> dict[tuple[int, str], tuple[Any, ...]]:
+    rows = connection.execute(
+        "SELECT epoch, tag, created_at, same_epoch, same_tag FROM hub.pr_link WHERE wg_id = %s", (wg,)
+    ).fetchall()
+    return {(int(row[0]), str(row[1])): row for row in rows}
+
+
+def _told_after(step: str, before: dict[Any, Any], after: dict[Any, Any], told: bool) -> bool:
+    """Whether the hub was told that the stored links name one pull request: by a request naming both tags, until a
+    link is added that no request named so."""
+    if step == "pr same" or step.endswith("aliases"):
+        return True
+    return told and set(after) <= set(before)
+
+
+def _check_invariant(connection: Any, wg: UUID, told: bool, path: list[str]) -> None:
+    """The invariant of `same` over the stored links of the pull request (module docstring of `same`)."""
+    found = _links(connection, wg)
+    roots: dict[tuple[int, str], list[tuple[Any, ...]]] = {}
+    for key, row in found.items():
+        target = None if row[4] is None else (int(row[3]), str(row[4]))
+        assert target is None or target in found, (path, "a mark points to a missing link", key)
+        assert target is None or found[target][4] is None, (path, "a mark points to a marked link", key)
+        roots.setdefault(target or key, []).append(row)
+    for root, members in roots.items():
+        oldest = min(members, key=lambda row: (row[2], int(row[0]), str(row[1]).encode()))
+        assert (int(oldest[0]), str(oldest[1])) == root, (path, "the counted link is not the oldest", root)
+    counted = connection.execute(
+        f"SELECT count(*) FROM hub.pr_link l WHERE l.wg_id = %s AND l.outcome IS NULL{same.counted('l')}", (wg,)
+    ).fetchone()
+    assert counted == (len(roots),), (path, counted, roots)
+    if told:
+        assert len(roots) <= 1, (path, "the links the hub was told about are counted twice", roots)
+
+
+def test_the_invariant_holds_after_every_sequence_of_up_to_three_writes(ops: Ops) -> None:
+    """The invariant of `same` (its module docstring) after every step of every sequence of up to three of `STEPS`
+    (399 steps), each at its own later time: no mark points to a missing or a marked link, the counted link of each
+    group of marked links is its oldest, and the links the hub was told name one pull request are one counted link.
+    Every sequence runs on one connection and is rolled back to its prefix (savepoints), so the test stays short."""
+    scene = ops.scene
+    rotate(ops, 2)
+    task, session = ops.session()
+    wg, writer, device = UUID(scene.wg), UUID(scene.writer.id), UUID(ops.device.id)
+    start = ops.hub.clock()
+
+    def write(connection: Any, step: str, now: Any) -> None:
+        words = step.split()
+        kind, epoch = words[0], 0 if step == "pr same" else int(words[1])
+        other = 3 - epoch
+        if kind == "device":
+            store.link_pr(
+                connection,
+                cast(Any, _EveryWorkgroup()),
+                device,
+                session_id=session,
+                epoch=epoch,
+                tag=tag(epoch),
+                sealed=body(task, session, scene.wg, epoch),
+                now=now,
+                aliases=[(other, tag(other))] if step.endswith("aliases") else [],
+            )
+        elif kind == "person":
+            store.link_by_user(
+                connection,
+                writer,
+                wg,
+                epoch=epoch,
+                tag=tag(epoch),
+                sealed=body(task, scene.writer.id, scene.wg, epoch),
+                task_id=task,
+                now=now,
+            )
+        elif kind == "unlink":
+            store.unlink(connection, writer, wg, epoch=epoch, tag=tag(epoch), now=now)
+        else:
+            actor = same.Actor("user", writer, store.org_of(connection, wg))
+            same.mark(connection, wg, actor, [(1, tag(1)), (2, tag(2))], now=now)
+
+    def walk(connection: Any, depth: int, told: bool, path: list[str]) -> int:
+        steps = 0
+        for step in STEPS:
+            with connection.transaction(force_rollback=True):
+                before = _links(connection, wg)
+                try:
+                    with connection.transaction():
+                        write(connection, step, start + timedelta(minutes=depth + 1))
+                except HubError:
+                    pass  # a refused write (an unlink of no person's link) changes nothing
+                now_told = _told_after(step, before, _links(connection, wg), told)
+                _check_invariant(connection, wg, now_told, [*path, step])
+                steps += 1
+                if depth < 2:
+                    steps += walk(connection, depth + 1, now_told, [*path, step])
+        return steps
+
+    began = time.monotonic()
+    with ops.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        assert walk(connection, 0, False, []) == 7 + 7**2 + 7**3
+    assert time.monotonic() - began < 10
 
 
 def test_the_untold_figure_counts_the_counted_link_only(ops: Ops) -> None:

@@ -734,12 +734,20 @@ def link_pr(
     # the rows of the pull request's links are locked before the audit lock of the link's own audit (the lock order of
     # the link writers, `watch._reread`); after it only this request's link is marked (`same.join`: the row the insert,
     # or `_link_pr`'s lock before its audit, holds), and the `pr.same` rows are appended last
-    found = same.marked(connection, session.wg_id, places) if aliases else None
+    # without `aliases` the link's own group is locked too (`same.group`): replacing a person's link gives it the time
+    # of now, so the oldest of the held links is chosen again afterwards (`same.settle`, the invariant of `same`)
+    found = (
+        same.marked(connection, session.wg_id, places)
+        if aliases
+        else same.group(connection, session.wg_id, (epoch, tag))
+    )
     replayed = _link_pr(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects)
-    if found is not None:
-        joined = same.join(connection, session.wg_id, (epoch, tag), found)
+    joined = same.join(connection, session.wg_id, (epoch, tag), found)
+    settled = same.settle(connection, session.wg_id, found.held | {(epoch, tag)})
+    changes = [*found.changes, *joined, *settled]
+    if changes:
         actor = same.Actor("device", device, session.org_id, session_id=session.session_id, device_id=device)
-        same.audit(connection, session.wg_id, actor, [*found.changes, *joined], now=now)
+        same.audit(connection, session.wg_id, actor, changes, now=now)
     return replayed
 
 
