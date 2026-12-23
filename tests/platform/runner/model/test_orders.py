@@ -44,6 +44,7 @@ from .kit import (
     own_records,
     program_fields,
     store_record,
+    subscription_body,
 )
 from .test_operator import pool_dir, put, token
 
@@ -562,7 +563,7 @@ def test_a_failed_check_provisions_nothing_and_reports_the_refusal(
         async def unusable(*_args: object) -> str:
             return access.UNUSABLE
 
-        monkeypatch.setattr(access, "owner_status", unusable)
+        monkeypatch.setattr(access, "owner_opened", unusable)
         assert await refusal(order()) == orders.UNREADABLE
         monkeypatch.undo()
         no_waiting(monkeypatch)
@@ -1644,20 +1645,34 @@ def test_a_resume_of_the_second_program_delivers_only_while_the_record_it_opened
     case(store_dsn, tmp_path, body)
 
 
-@pytest.mark.parametrize("purged", [True, False])
+OTHER_SECRET = "test-other-record-SECRETMARKER-0123456789abcdef"
+"""The secret of another record of the owner's kind, cached after the purge of the record a resume opened."""
+
+
+async def replaced(found: FKit, kind: str, version: int) -> None:
+    """Another record of the owner's `kind` - a new record ID at `version` - sealed at the hub and cached by this device
+    after the purge of the record a resume opened (`cache._store`, the row a fetch or a new connection writes)."""
+    body = api_key_body(OTHER_SECRET) if kind == "anthropic_api_key" else subscription_body(OTHER_SECRET)
+    store_record(found.env, kind, body, version=version)
+    async with found.env.pool.connection() as conn:
+        await cache._store(conn, ALICE, kind, version, found.env.hub.records[(ALICE, kind)])
+
+
+@pytest.mark.parametrize("after", ["kept", "purged", "replaced_same_version", "replaced_newer_version"])
 @pytest.mark.parametrize("former", ["pool", "empty", "kind"])
 def test_a_resume_onto_the_owners_own_first_program_access_delivers_only_while_its_record_is_cached(
-    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, former: str, purged: bool
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, former: str, after: str
 ) -> None:
-    """Review 2 of #2349 at 24396739, finding 1, over the real store, the real credential cache and the real resume: a
-    main session is resumed onto its owner's own first-program access while its gateway holds another one - a pool
-    entry (`pool`), nothing after a withdrawal the guest took (`empty`, `HELD_NONE`), or the own subscription before an
-    order of the own API key (`kind`). The purge's listener would skip such a session (its installed holder is not the
-    purged record), and the first program's stamp names no record ID. While the guest creates the session, the record
-    the resume opened is purged with the cache's own purge (`credentials.cache.purge`): under the session's lock the
-    resume finds the owner's record of that kind no longer cached (`access.record_present`), delivers nothing, fails
-    the session `model_access_unavailable`, stops the new guest session and leaves no stamp or proposal. While the
-    record is still cached it delivers it and installs its stamp."""
+    """Review 2 of #2349 at 24396739, finding 1, and Review 2 of #2365 at ab6e5abf, finding 1, over the real store, the
+    real credential cache and the real resume: a main session is resumed onto its owner's own first-program access
+    while its gateway holds another one - a pool entry (`pool`), nothing after a withdrawal the guest took (`empty`,
+    `HELD_NONE`), or the own subscription before an order of the own API key (`kind`). The purge's listener would skip
+    such a session (its installed holder is not the purged record). While the guest creates the session, the record A
+    the resume opened is purged with the cache's own purge (`credentials.cache.purge`), and for `replaced_*` another
+    record B of the same owner and kind is cached afterwards, at A's version or a newer one: under the session's lock
+    the resume finds A no longer cached (`access.record_present` on `Stamp.opened`), delivers nothing, fails the
+    session `model_access_unavailable`, stops the new guest session and leaves no stamp or proposal. While A is still
+    cached it delivers it and installs its stamp."""
 
     async def body(found: FKit) -> None:
         env = found.kit.session_env
@@ -1681,8 +1696,13 @@ def test_a_resume_onto_the_owners_own_first_program_access_delivers_only_while_i
 
         async def created_while_purged(request: Any) -> Any:
             answer = await create(request)
-            if purged:
+            async with found.env.pool.connection() as conn:
+                opened = await cache.cached(conn, ALICE, kind)
+            assert opened is not None  # record A, which the resume opened
+            if after != "kept":
                 assert await cache.purge(found.context, ALICE, kind)
+            if after.startswith("replaced"):
+                await replaced(found, kind, opened[0] + 1 if after == "replaced_newer_version" else opened[0])
             return answer
 
         monkeypatch.setattr(found.guest, "create_session", created_while_purged)
@@ -1690,9 +1710,9 @@ def test_a_resume_onto_the_owners_own_first_program_access_delivers_only_while_i
         names = [name for name, _value in found.guest.calls]
         assert "create_session" in names
         assert sid not in kept.proposed
-        if purged:
+        if after != "kept":
             assert outcome == "ended"
-            assert "put_credential" not in names
+            assert "put_credential" not in names  # neither A nor B
             assert (await found.stored(sid)).state == "failed"
             assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(sid)
             stops = [i for i, call in enumerate(found.guest.calls) if call == ("control", (sid, "stop"))]
