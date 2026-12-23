@@ -381,7 +381,7 @@
         },
         "hub_pull_facts": {
           "type": "boolean",
-          "description": "ADR-2032, pull request B: the query operation of GET /v1/device/core-pulls/{owner}/{name}/{number} answers the facts of that operation's write, so the checks around a session's github.update_pull_request and github.comment read the pull request from the hub instead of GitHub; off, the query is refused like any unknown one and every device reads GitHub as before; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-2032, pull request B: the query operation of GET /v1/device/core-pulls/{owner}/{name}/{number} answers the facts of that operation's write, so the text rule and the first read of a session's github.update_pull_request, where no decision rests on it, take the pull request from the hub instead of GitHub; off, the query is refused like any unknown one and every device reads GitHub as before; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

@@ -23,16 +23,19 @@ hub's display word for GitHub's (`dirty` for a conflict, `draft`, `unstable` whi
 else `clean`; display only, as the contract says), `checks.state` the CI of the head, `url` the pull request's address
 on GitHub, `review2_model` as always, and `hub_read_at` = `as_of`, so the session sees how old the state is.
 
-**The facts of a write** (`facts`, ADR-2032 pull request B): the checks around `github.update_pull_request` and
-`github.comment` read the pull request (`GET /repos/{r}/pulls/{n}`) for its draft state, labels, head, base, node ID
-and count of changed files. They first ask the same route with `operation=<the asking operation>`, which the hub
-answers only while its switch `hub_pull_facts` is on; the hub keeps the same freshness rules as for the brief read
-without the merge state. The device takes a kept answer in the shape of GitHub's answer (`_rest`: `state` `closed`
-for a merged one with `merged` true, `labels` as `{name}`, `user` `{login}`, `base` `{ref, repo: {default_branch}}`)
-when it holds every field the caller needs (`need`); for everything else - `kept` false, a release pull request
-(GitHub decides `pull_text.release_of`), a field the hub keeps none of, a refusal (an older hub or the switch off:
-`400`), a hub out of reach or an answer outside the contract - it returns None and the caller reads GitHub exactly as
-before, so nothing is less exact than without the hub; nothing fails because of this read.
+**The facts of a write** (`facts`, ADR-2032 pull request B): the text rule of `github.update_pull_request`'s pre-check
+(`text_gate`) and its executor's first read where no decision rests on it (`pull_update.hub_may_answer`) read the pull
+request (`GET /repos/{r}/pulls/{n}`) for its base, labels, head and count of changed files. The facts are as old as
+the hub's last read and GitHub guards none of these writes with an expected state, so a decision GitHub does not
+guard - the draft state, the label `ci` before a Review 1 - keeps its read of GitHub. They first ask the same route
+with `operation=<the asking operation>`, which the hub answers only while its switch `hub_pull_facts` is on; the hub
+keeps the same freshness rules as for the brief read without the merge state. The device takes a kept answer in the
+shape of GitHub's answer (`_rest`: `state` `closed` for a merged one with `merged` true, `labels` as `{name}`, `user`
+`{login}`, `base` `{ref, repo: {default_branch}}`) when it holds every field the caller needs (`need`); for
+everything else - `kept` false, a release pull request (GitHub decides `pull_text.release_of`), a field the hub keeps
+none of, a refusal (an older hub or the switch off: `400`), a hub out of reach or an answer outside the contract - it
+returns None and the caller reads GitHub exactly as before, so nothing is less exact than without the hub; nothing
+fails because of this read.
 """
 
 from __future__ import annotations

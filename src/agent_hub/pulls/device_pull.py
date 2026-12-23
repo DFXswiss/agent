@@ -41,7 +41,8 @@ as_of}}` with `state` `open`, `merged` or `closed`, `mergeable` `clean`, `confli
 
 **The facts of a write** (ADR-2032, pull request B; only while the switch `hub_pull_facts` is on, else the query is
 refused `400` like any unknown one and the device reads GitHub): with `operation=<id>` the device asks for what the
-checks around `github.update_pull_request` and `github.comment` read of the pull request, and the answer is `{kept:
+checks of `github.update_pull_request` read of the pull request where no decision GitHub does not guard rests on it
+(`agent_runner.github.pull_update.hub_may_answer`), and the answer is `{kept:
 true, facts: {number, title, state, draft, labels, author, node_id, head: {ref, sha}, base, changed_files, release,
 default_branch, as_of}}`. The same rules hold as above except the merge state, which these checks do not read; the
 writes looked for are `FACT_WRITES` (a comment may add the label `ci`), without the asking operation itself, whose own

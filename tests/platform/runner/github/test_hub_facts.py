@@ -1,25 +1,29 @@
-"""U-RUN-github (ADR-2032 pull request B): the checks around `github.update_pull_request` and `github.comment` take the
-pull request's facts from the hub (`agent_runner.github.hubpull.facts`) and send no read of it to GitHub while the hub
-keeps them fresh; with stale or unkept facts, a field the hub keeps none of, a release pull request, an older hub or the
-switch `hub_pull_facts` off (`400`) and a hub out of reach they read GitHub exactly as before. Against the GitHub
-double and a real PostgreSQL, and with recording clients where only the decision matters."""
+"""U-RUN-github (ADR-2032 pull request B): the text rule of `github.update_pull_request` and its executor's first read,
+where no decision rests on it, take the pull request's facts from the hub (`agent_runner.github.hubpull.facts`) and
+send no read of it to GitHub while the hub keeps them fresh; with stale or unkept facts, a field the hub keeps none of,
+a release pull request, an older hub or the switch `hub_pull_facts` off (`400`) and a hub out of reach they read GitHub
+exactly as before, and the decisions GitHub guards with no expected state (the draft state, the company App's label
+difference, the label `ci` before a Review 1, a retried attempt) always read GitHub. Against the GitHub double and a
+real PostgreSQL, and with recording clients where only the decision matters."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from agent_runner.github import comments, hubpull, text_gate
+from agent_runner.github import comments, hubpull, pull_update, text_gate
+from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 from ..credentials.kit import Env
 from .conftest import REPO, GitHub
 from .test_executors import execute, precheck_request, with_env
-from .test_hubpull import SESSION, Hub, context_for
-from .test_pull_update import MAY_LABEL
+from .test_hubpull import SESSION, Hub
+from .test_pull_update import MAY_LABEL, pull_of
 from .test_review_once import HEAD, checked, review_body
 
 PULL = f"/repos/{REPO}/pulls/1"
@@ -144,16 +148,79 @@ def test_the_text_gate_reads_the_pull_request_from_the_hub(
 def test_an_update_with_fresh_facts_reads_the_pull_request_nowhere_at_github(
     store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R-062 twice: the facts stand in for step 1, and the writes' own answers for step 5."""
-    use(monkeypatch, {"kept": True, "facts": FACTS})
+    """R-062 twice: the facts stand in for step 1 of a first attempt without `draft` whose labels are one
+    replacement, and the writes' own answers for step 5."""
+    hub = use(monkeypatch, {"kept": True, "facts": FACTS})
 
     async def body(env: Env) -> None:
         params = {"repo": REPO, "number": 1, "title": "Fix the login", "labels": ["bug", "ui"]}
         result = await execute(env, "github.update_pull_request", params, data=MAY_LABEL)
         assert (result["title"], result["labels"], result["state"]) == ("Fix the login", ["bug", "ui"], "open")
         assert github.journal() == [f"PATCH {PULL}", f"PATCH /repos/{REPO}/issues/1"]
+        assert len(hub.calls) == 1
+        assert "&operation=" in hub.calls[0]
 
     with_env(store_dsn, github, body)
+
+
+def test_a_label_replacement_takes_title_state_and_draft_from_github_s_answer(
+    store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D2: the result of a labels-only replacement is GitHub's issue answer, never the hub's older title, state or
+    draft state (the facts say another title and a draft; GitHub's pull request is neither)."""
+    use(monkeypatch, {"kept": True, "facts": FACTS})
+
+    async def body(env: Env) -> None:
+        params = {"repo": REPO, "number": 1, "labels": ["bug"]}
+        result = await execute(env, "github.update_pull_request", params, data=MAY_LABEL)
+        stored = pull_of(github)
+        assert (result["title"], result["draft"], result["labels"]) == (stored["title"], False, ["bug"])
+        assert result["title"] != FACTS["title"]
+        assert github.journal() == [f"PATCH /repos/{REPO}/issues/1"]
+
+    with_env(store_dsn, github, body)
+
+
+@pytest.mark.parametrize(
+    ("params", "data", "attempt"),
+    [
+        ({"repo": REPO, "number": 1, "draft": True}, MAY_LABEL, 1),  # the mutation decides on the draft state
+        ({"repo": REPO, "number": 1, "draft": False}, MAY_LABEL, 1),  # the Ready refusal decides on it
+        ({"repo": REPO, "number": 1, "labels": ["bug"]}, {}, 1),  # the company App's difference decides on labels
+        ({"repo": REPO, "number": 1, "title": "Fix the login"}, {}, 2),  # a retry sees an earlier attempt's writes
+    ],
+)
+def test_where_a_decision_rests_on_step_1_github_answers_and_the_hub_is_not_asked(
+    store_dsn: str,
+    github: GitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    params: dict[str, Any],
+    data: dict[str, Any],
+    attempt: int,
+) -> None:
+    """D1, D4: with fresh facts an update with `draft` true or false, a label update through the company App's
+    difference and a second attempt still read the pull request at GitHub first and send no query of the facts."""
+    hub = use(monkeypatch, {"kept": True, "facts": FACTS})
+
+    async def body(env: Env) -> None:
+        # a refusal after the read is allowed here (the Ready rule without the hub's acceptance, no App on the device)
+        with contextlib.suppress(OperationFailed):
+            await execute(env, "github.update_pull_request", params, data=data, attempt=attempt)
+        assert github.journal()[0] == f"GET {PULL}"
+        assert hub.calls == []
+
+    with_env(store_dsn, github, body)
+
+
+def test_step_5_reads_github_when_the_issue_answer_lacks_a_part() -> None:
+    """`_labelled`: the issue answer stands in for step 5 only with its title, state, draft state and labels."""
+    after = {"number": 1, "html_url": f"https://github.com/{REPO}/pull/1", "title": "old", "draft": True}
+    issue = {"title": "new", "state": "open", "draft": False, "labels": [{"name": "bug"}]}
+    assert pull_update._labelled(after, issue) == {**after, **issue}
+    assert pull_update._labelled(None, issue) is None  # step 1 came from GitHub: step 5 does too
+    for part in issue:
+        assert pull_update._labelled(after, {name: value for name, value in issue.items() if name != part}) is None
+    assert pull_update._labelled(after, [{"name": "bug"}]) is None  # a list of labels names no title or state
 
 
 @pytest.mark.parametrize("answer", [{"kept": False, "reason": "written"}, HubRefusal(400, "request_invalid")])
@@ -171,40 +238,13 @@ def test_an_update_without_fresh_facts_reads_github_as_before(
     with_env(store_dsn, github, body)
 
 
-def test_a_draft_change_without_the_node_id_reads_github(
-    store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`draft` true needs the node ID for the mutation: facts without it send step 1 and step 5 to GitHub."""
-    use(monkeypatch, {"kept": True, "facts": {**FACTS, "draft": False, "node_id": None}})
-
-    async def body(env: Env) -> None:
-        drafted = await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "draft": True})
-        assert drafted["draft"] is True
-        assert github.journal() == [f"GET {PULL}", "POST /graphql", f"GET {PULL}"]
-
-    with_env(store_dsn, github, body)
-
-
 # --- github.comment: the label `ci` before a defect-free Review 1 -----------------------------------------------
 
 
-def test_the_label_decision_of_a_review_1_takes_the_hub_s_facts(
-    store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """R-050: draft, state, labels and head of the decision come from the hub; without its facts GitHub answers."""
-
-    async def body(env: Env) -> None:
-        ctx = context_for(env, {})
-        client = Client({"draft": True, "state": "open", "labels": [{"name": "ci"}], "head": {"sha": HEAD}})
-
-        async def wanted() -> bool:
-            return await comments.label_wanted(client, REPO, 1, checked(), review_body(), ctx=ctx)  # type: ignore[arg-type]
-
-        use(monkeypatch, {"kept": True, "facts": FACTS})
-        assert (await wanted(), client.calls) == (True, [])
-        use(monkeypatch, {"kept": True, "facts": {**FACTS, "labels": ["CI"]}})
-        assert (await wanted(), client.calls) == (False, [])
-        use(monkeypatch, {"kept": False, "reason": "stale"})  # GitHub answers: ci is there
-        assert (await wanted(), client.calls) == (False, [f"GET {PULL}"])
-
-    with_env(store_dsn, github, body)
+def test_the_label_decision_of_a_review_1_reads_github_even_with_fresh_facts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D3 (R-050, ADR-983, ADR-1145): GitHub guards no expected state on the label `ci`, so its decision reads the pull
+    request at GitHub at this instant; the hub is not asked, however fresh its facts."""
+    hub = use(monkeypatch, {"kept": True, "facts": FACTS})
+    client = Client({"draft": True, "state": "open", "labels": [{"name": "ci"}], "head": {"sha": HEAD}})
+    wanted = asyncio.run(comments.label_wanted(client, REPO, 1, checked(), review_body()))  # type: ignore[arg-type]
+    assert (wanted, client.calls, hub.calls) == (False, [f"GET {PULL}"], [])  # GitHub's answer: ci is there
