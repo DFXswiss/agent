@@ -73,6 +73,8 @@ OTHER_BRACES = {
     "20261222201947_github_mirror": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
     # the empty list of statuses of a topic's move (V-PR2190-b, #2190)
     "20261223082311_topic_move": "NOT NULL DEFAULT '{}'",
+    # the closed form of the class of a failed step of the kept task counts and the counters' route in a comment (#2196)
+    "20261223094944_task_counts_kept": "'^[A-Za-z][A-Za-z0-9_]{0,63}$'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

@@ -108,6 +108,30 @@ def test_a_merge_without_review_2_opens_an_obligation_and_instructs_the_task(che
     assert [row[1] for row in steps(checkpoints)] == ["facts", "instructed", "facts", "met"]
 
 
+def test_the_answer_names_the_fallback_model_of_a_task_that_fell_back(checkpoints: Checkpoints) -> None:
+    """ADR-1882 amendment of 2026-12-23: where the hub asks the device to read the facts of a merged link
+    (`read_reviews`) of a task whose Review 2 fell back to the base's model, the answer names that model
+    (`review2_fallback`), so the device's facts count a Review 2 of it; a task without a fallback gets no such
+    field."""
+    task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    idle(checkpoints, task, session)
+    status, body = report(checkpoints, merged(session, review2="missing"))
+    assert status == 200
+    assert body["items"][0]["read_reviews"] is True
+    assert "review2_fallback" not in body["items"][0]
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
+        " VALUES (%s, %s, 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2', 'credential', now())",
+        new_id(),
+        task,
+    )
+    status, body = report(checkpoints, merged(session, review2="missing"))
+    assert status == 200
+    assert body["items"][0]["read_reviews"] is True
+    assert body["items"][0]["review2_fallback"] == "claude-fable-5-2"
+
+
 def test_one_report_of_several_tasks_opens_each_tasks_obligation(checkpoints: Checkpoints) -> None:
     """One request names links of two tasks and an unknown session: each task is judged on its own items."""
     first, first_session = checkpoints.outbox.session()
@@ -632,6 +656,40 @@ def test_the_hub_opens_an_obligation_of_a_core_pull_request_merged_without_revie
     assert body["items"][0]["task"] == {"task_id": task, "state": "completed"}
     assert obligation(body)["state"] == "met"
     assert sweep(checkpoints) == 0
+
+
+def test_the_fallback_of_another_task_of_the_core_pull_request_reaches_the_reporting_link(
+    checkpoints: Checkpoints,
+) -> None:
+    """ADR-1882 amendment of 2026-12-23, two tasks: the core pull request is linked to the reporting task and to a
+    second task, and only the second one fell back. The answer to the reporting link names the fallback model all the
+    same (`completion._fallbacks`, `review2_fallback.models_of_pulls`), as the merge facts count it for the pull
+    request, so the reporting task gets no obligation for a Review 2 of the base's model."""
+    task, session = checkpoints.outbox.session()
+    other, _other_session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    assert link(checkpoints, session)[0] == 200
+    idle(checkpoints, task, session)
+    core_pull(checkpoints, repo, 7, review2=NONE)
+    core_task(checkpoints, repo, 7, task)
+    core_task(checkpoints, repo, 7, other)
+    pull = {"repo": REPO, "number": 7}
+    status, body = report(checkpoints, merged(session, "ok", "missing", pull=pull))
+    assert status == 200
+    assert body["items"][0]["read_reviews"] is True
+    assert "review2_fallback" not in body["items"][0]
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
+        " VALUES (%s, %s, 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2', 'quota', now())",
+        new_id(),
+        other,
+    )
+    status, body = report(checkpoints, merged(session, "ok", "missing", pull=pull))
+    assert status == 200
+    assert body["items"][0]["review2_fallback"] == "claude-fable-5-2"
+    # the device's facts, read with that model, count the Review 2: the obligation is met
+    status, body = report(checkpoints, merged(session, "ok", "clean", pull=pull))
+    assert obligation(body)["state"] == "met"
 
 
 def test_an_outside_merge_without_review_2_opens_an_obligation_whatever_one_review_authors_says(

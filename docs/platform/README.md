@@ -25,6 +25,8 @@ must not contradict it, and every new rule of the client is entered there first.
   - Content: Key model: principals, keys, scopes, who receives what when, revocation and rotation, where plaintext lies, rules with their test vectors, concordance with the concept and the gaps of the cryptography packages
 - Document: [spec-deviations.md](spec-deviations.md)
   - Content: As-built register: where the implementation refines or deviates from the specification, with the deciding package
+- Document: [pull-request-records.md](pull-request-records.md)
+  - Content: Concept, not built: review records and every generated pull request comment live in the Agent database and on the pull request page, a task has a to-do list, and a review tells merge blockers from task to-dos
 - Document: [github-events.md](github-events.md)
   - Content: The GitHub events the hub receives through its webhook: every event and action, what it says, who uses it today, and the periodic reads that still ask GitHub
 - Document: [adr/](adr/README.md)

@@ -31,6 +31,8 @@ import {
 import { selectMeta, STATUSES, taskAssignee, taskStatus, taskTopic, taskUrgency, URGENCIES } from './tickets';
 import { HANDLING_COLUMN, taskHandling } from './handling';
 import { selectWorkState, STATE_COLUMN } from './workStates';
+import { isDay } from '../work/days';
+import { hubQueryOf, OPEN } from './filters';
 
 export const BUILTIN_COLUMNS = [
   'number',
@@ -174,8 +176,12 @@ export interface RangeCheck {
  * bound not above the upper one. A bound that is not of that form (`1.5`, `0` of the number, a partly typed day) or a
  * reversed range is a problem the input marks: the filter then narrows nothing – never an emptied or silently widened
  * result – and a view with it is refused (`range_invalid`).
+ * A range the hub evaluates in `mode` (`toHub`) takes only the hub's days: a day outside the years 1900 to 2999 (`isDay`,
+ * `agent_hub.tasks.days.DAY_MIN`, `DAY_MAX`) is a problem as well, so no clause the hub would refuse is sent; a range
+ * the browser applies - every range while the switch is off - takes every calendar day, as before (invariant 11).
  */
-export function checkRange(filter: RangeFilter): RangeCheck {
+export function checkRange(filter: RangeFilter, mode: HubRangeMode = 'off'): RangeCheck {
+  const hub = toHub(filter, mode);
   const [low, high] = [stripped(filter.min), stripped(filter.max)];
   const numbers =
     filter.column === 'number' ||
@@ -186,7 +192,7 @@ export function checkRange(filter: RangeFilter): RangeCheck {
     side === '' ||
     (numbers
       ? INTEGER_RE.test(side) && Number.isSafeInteger(Number(side)) && (filter.column !== 'number' || Number(side) >= 1)
-      : isDate(side));
+      : isDate(side) && (!hub || isDay(side)));
   const reversed = low !== '' && high !== '' && (numbers ? Number(low) > Number(high) : low > high);
   const problem: RangeProblem | null = !fits(low) ? 'min' : !fits(high) ? 'max' : reversed ? 'order' : null;
   return { bounds: problem !== null || (low === '' && high === '') ? null : [low, high, numbers], problem };
@@ -306,6 +312,142 @@ export function sortRows<T>(rows: readonly T[], key: (row: T) => SortKey, direct
 /** The hub order of a sort (only descending orders exist at the hub), null when the browser sorts. */
 export const hubOrder = (sort: TableSort | null): string | null =>
   sort !== null && sort.direction === 'desc' ? (HUB_ORDERS[sort.column] ?? null) : null;
+
+// --- the hub's ranges (ADR-906 section 6, invariant 7; work package WM-25a) ---
+//
+// While the hub has work management on, a range over a value the hub holds - the number, the creation, the last
+// activity - is the hub's: a condition of the hub part of a query, a day range evaluated by the hub for the reader's
+// zone that every list request names (`core/work/zone.ts`), and counted by the counters as well. A day range goes to
+// the hub only while that zone is the browser's own (`ownZone`): with a zone the hub does not take (`CET`: UTC is named
+// instead) or refused, the hub's day would not be the day of the browser's clock the table shows, so the day ranges
+// then stay the browser's, as with the switch off, and only the number goes (`HubRangeMode`). Over a sealed value - a
+// date or integer custom field - a range stays the browser's (D-906-11). While the switch is off every range filters
+// the loaded rows as before. The sorts stay as they are: the hub's order of a query part does not answer within 100 ms
+// on a workgroup of 100,000 tasks (hub-call-inventory `V16`), so the table sends none until the hub's repair.
+
+/** The column → the hub field a range over it compares (`checkRange` decides the form of its bounds). */
+export const HUB_RANGE_FIELDS: Readonly<Record<string, string>> = {
+  number: 'number',
+  created: 'created',
+  activity: 'updated',
+};
+
+/** Whether a filter is a range over a value the hub holds (`HUB_RANGE_FIELDS`). */
+export const hubRange = (filter: ColumnFilter): filter is RangeFilter =>
+  filter.kind === 'range' && Object.hasOwn(HUB_RANGE_FIELDS, filter.column);
+
+/** Which ranges the hub evaluates: none (`off`, the switch is off), the number alone (`numbers`, the read does not name
+ *  the browser's own zone) or every range over a value it holds (`all`). */
+export type HubRangeMode = 'off' | 'numbers' | 'all';
+
+/** The mode of a page: the switch, and whether its reads name the browser's own zone (`ownZone`). */
+export const hubRangeMode = (on: boolean, ownZone: boolean): HubRangeMode =>
+  !on ? 'off' : ownZone ? 'all' : 'numbers';
+
+/** Whether the hub evaluates `filter` in `mode` (a day range only in `all`). */
+export const toHub = (filter: ColumnFilter, mode: HubRangeMode): filter is RangeFilter =>
+  hubRange(filter) && (mode === 'all' || (mode === 'numbers' && filter.column === 'number'));
+
+/**
+ * The conditions of the ranges the hub evaluates in `mode` among `filters` (`toHub`), as clauses of the hub part of a
+ * query: the number as integers, creation and last activity as the reader's days (`>=` from the first instant of the
+ * lower day, `<=` up to the last of the upper one). A range with a problem narrows nothing (`checkRange` with the hub's
+ * days) and gives no clause.
+ */
+export function hubRangeClauses(
+  filters: readonly ColumnFilter[],
+  mode: HubRangeMode = 'all',
+): Record<string, unknown>[] {
+  const clauses: Record<string, unknown>[] = [];
+  for (const filter of filters) {
+    if (!toHub(filter, mode)) continue;
+    const { bounds } = checkRange(filter, mode);
+    if (bounds === null) continue;
+    const [low, high, numbers] = bounds;
+    const field = HUB_RANGE_FIELDS[filter.column]!;
+    const value = (side: string) => (numbers ? Number(side) : side);
+    if (low !== '') clauses.push({ field, op: '>=', value: value(low) });
+    if (high !== '') clauses.push({ field, op: '<=', value: value(high) });
+  }
+  return clauses;
+}
+
+/**
+ * The hub part of a query (the JSON text of its tree) of the query field's hub part `query` (or null) joined with the
+ * table's ranges (module comment): the conditions under one `AND`, the query's own order kept; `query` itself when no
+ * range applies or the ranges do not fit (`hubRangesFit`; `open`: the list key also has "only open tasks").
+ */
+export function withTableQuery(
+  query: string | null,
+  filters: readonly ColumnFilter[],
+  mode: HubRangeMode = 'all',
+  open = false,
+): string | null {
+  return joined(query, filters, mode, open) ?? query;
+}
+
+/** The bounds of a tree of the hub's parameter `query` (`agent_hub.tasks.query.MAX_TEXT`, `MAX_DEPTH`, `MAX_LEAVES`). */
+const TREE_TEXT_MAX = 8192;
+const TREE_DEPTH_MAX = 8;
+const TREE_LEAVES_MAX = 50;
+
+/** How deep a node of a tree is and how many clauses it holds (a clause is one level, as the hub counts them). */
+function measure(node: unknown): { depth: number; leaves: number } {
+  const record = node as Record<string, unknown>;
+  const children = Array.isArray(record.and) ? record.and : Array.isArray(record.or) ? record.or : null;
+  const below = children ?? ('not' in record ? [record.not] : null);
+  if (below === null) return { depth: 1, leaves: 1 };
+  const found = below.map(measure);
+  return {
+    depth: 1 + Math.max(0, ...found.map((item) => item.depth)),
+    leaves: found.reduce((sum, item) => sum + item.leaves, 0),
+  };
+}
+
+/**
+ * The joined text (`withTableQuery`), null when no range is sent or the tree the hub gets breaks one of its bounds:
+ * measured as the list and the counters send it - the hub's parameter `query` of the list key (`hubQueryOf`), with the
+ * clause of "only open tasks" (`open`) beside the joined parts.
+ */
+function joined(
+  query: string | null,
+  filters: readonly ColumnFilter[],
+  mode: HubRangeMode,
+  open: boolean,
+): string | null {
+  const ranges = hubRangeClauses(filters, mode);
+  if (ranges.length === 0) return null;
+  const tree = query === null ? {} : (JSON.parse(query) as { where?: Record<string, unknown>; order?: unknown });
+  const given = tree.where === undefined ? [] : Array.isArray(tree.where.and) ? tree.where.and : [tree.where];
+  const parts = [...(given as unknown[]), ...ranges];
+  const text = JSON.stringify({ ...tree, where: parts.length === 1 ? parts[0] : { and: parts } });
+  const sent = hubQueryOf({ query: text, ...(open && { open: OPEN }) })!;
+  const { depth, leaves } = measure((JSON.parse(sent) as { where: unknown }).where);
+  return sent.length > TREE_TEXT_MAX || depth > TREE_DEPTH_MAX || leaves > TREE_LEAVES_MAX ? null : text;
+}
+
+/**
+ * Whether the hub's ranges among `filters` join the query field's hub part `query` within the hub's bounds of a tree
+ * (characters, depth, clauses) as the list and the counters send it, with "only open tasks" when `open` - or there is
+ * no range to send. When they do not, the table sends the query alone and the ranges stay the browser's over the loaded
+ * rows, as while the switch is off: the hub never gets a tree it refuses.
+ */
+export function hubRangesFit(
+  query: string | null,
+  filters: readonly ColumnFilter[],
+  mode: HubRangeMode = 'all',
+  open = false,
+): boolean {
+  return hubRangeClauses(filters, mode).length === 0 || joined(query, filters, mode, open) !== null;
+}
+
+/**
+ * Whether the browser leaves `filter` out of its filters over the loaded rows: a range the hub evaluates in `mode`
+ * (`toHub`) that the list key sends (`sent`, `hubRangesFit`), or one with a problem of the hub's days, which is marked
+ * and narrows nothing. While the switch is off, and for a range kept in the browser, nothing is left out.
+ */
+export const leftToHub = (filter: ColumnFilter, mode: HubRangeMode, sent: boolean): boolean =>
+  toHub(filter, mode) && (sent || checkRange(filter, mode).problem !== null);
 
 // --- settings ---
 
