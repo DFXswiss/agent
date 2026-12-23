@@ -34,8 +34,8 @@ leaves out every value it does not have (`newest_delivery_at`).
 An open gap closes `stored` when its delivery arrives: through the hub's own redelivery while the switch
 `github_delivery_redelivery` is on (S1c, `agent_hub.deliveryledger.redelivery`), or a person's redelivery from
 GitHub's list (GitHub sends a failed delivery once and does not retry it); else `expired` after GitHub's three days.
-A hook that lists more than one page a pass while the App's budget has no reading shows `budget_unknown` and falls behind
-(`not_compared`).
+A hook that lists more than one page a pass while the App's budget has no reading shows `budget_unknown`
+and falls behind (`not_compared`).
 """
 
 from __future__ import annotations

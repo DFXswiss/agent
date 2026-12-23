@@ -11,7 +11,8 @@ every hook. Since S1c every `failed` gap is due for its redelivery, every `signa
 (its worst case: all 250 000 still to arm), 17 280 more `signature` gaps were asked after the newest accepted delivery
 and wait for the next one (`PARKED`, newer than the others, so an arm passes over them first - the case `armed_through`
 keeps to once per accepted delivery), the `unstored` gaps are due only in an hour, and 500 000 redeliveries are recorded
-(`hub.gh_redelivery`); every statement of `askstore` is measured beside the others. The route's test adds the mirror's volume of ADR-2032 S3a (`tests/platform/hub/ghmirror/test_timing.py`:
+(`hub.gh_redelivery`); every statement of `askstore` is measured beside the others.
+The route's test adds the mirror's volume of ADR-2032 S3a (`tests/platform/hub/ghmirror/test_timing.py`:
 a year of counts, 300 000 reasons of which 30 000 open, 1 000 000 differing results of the comparison and their running
 totals), since the route reads the mirror's figures while the switch `github_mirror` is on - from the running totals,
 never by counting those rows -, and asserts the plan of each of its statements.
