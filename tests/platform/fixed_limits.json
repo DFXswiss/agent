@@ -2689,7 +2689,8 @@
    "LIVE_MAX": "open",
    "OFFERS_MAX": "page",
    "RUNS_MAX": "page",
-   "STORED_MAX": "open"
+   "STORED_MAX": "open",
+   "VERSION_MAX": "integer"
   },
   "src/agent_hub/coordinator/writes.py": {
    "LIMIT": "page"
