@@ -18,7 +18,7 @@ from psycopg_pool import PoolTimeout
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Repo
 from agent_hub.backup import rebuild as backup_rebuild
-from agent_hub.ghmirror import cli, compare, projector, rebuild
+from agent_hub.ghmirror import cli, compare, facts, projector, rebuild, store
 from agent_hub.registry import CLI, PROJECTION_REBUILDERS, callables, merge_mappings
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, hub_environ
 from tests.platform.hub.ghmirror.support import (
@@ -49,7 +49,11 @@ KEPT = (
 def digests(writer: Connection) -> dict[str, str]:
     """The digest of each table the projector rebuilds (the digest of `agent-hub rebuild-projections --check`)."""
     with writer.transaction():
-        return {table: backup_rebuild.digest(writer, table) for table in rebuild.TABLES}
+        return {table: backup_rebuild.digest(writer, table) for table in MIRROR_TABLES}
+
+
+MIRROR_TABLES = ("gh_repo", "gh_pull", "gh_label", "gh_comment", "gh_a38_review")
+"""The mirror's tables of the class `projection` (`agent_hub.storage.history`), named here, not taken from the code."""
 
 
 def history(writer: Connection) -> None:
@@ -117,11 +121,29 @@ def test_a_rebuild_ends_in_the_rows_the_projector_wrote_and_writes_no_second_eve
     assert (digests(writer), one(writer, KEPT)) == (before, kept)
 
 
+def test_a_replayed_fact_writes_its_rows_only(writer: Connection) -> None:
+    one_way = gh.pull_request(double(), pull(labels=["a"]), "labeled", 3000)
+    other = gh.pull_request(double(), pull(labels=["b"]), "labeled", 3000)
+    future = gh.pull_request(double(), pull(), "edited", int(NOW.timestamp()) + 3600)
+    with writer.transaction():
+        for payload in (one_way, other, future):
+            found = facts.read("pull_request", payload)
+            assert store.apply(writer, found, store.Delivery(1, NOW), NOW, record=False).ties == []
+    assert one(writer, "SELECT count(*) FROM hub.gh_pull") == (1,)
+    for table in ("gh_pull_event", "gh_sync_reason", "gh_count"):
+        assert one(writer, f"SELECT count(*) FROM hub.{table}") == (0,), table
+
+
 def test_a_rebuild_repairs_a_damaged_mirror(writer: Connection, owner: Connection) -> None:
     history(writer)
     before = digests(writer)
     owner.execute("UPDATE hub.gh_pull SET draft = NOT draft")
     owner.execute("DELETE FROM hub.gh_label")
+    owner.execute(
+        "INSERT INTO hub.gh_label (id, repository_id, name, fact_digest, seq, written_at, source)"
+        " VALUES (77, 7, 'stale', %s, 1, now(), 'delivery')",
+        (b"\x00" * 32,),
+    )
     owner.execute(
         "INSERT INTO hub.gh_comment (id, repository_id, number, target, created_at, text_digest, fact_digest, seq,"
         " as_of, written_at, source) VALUES (99, 7, 1, 'issue', now(), %s, %s, 1, now(), now(), 'delivery')",
