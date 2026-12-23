@@ -6380,9 +6380,9 @@ sessions fails with `503 unavailable`, `detail.reason` `device_short` and `Retry
 `rejected` operation, the params event rolls back), the runner keeps the row and sends it again, and the bound of a
 cut (§4.6.5) never counts it.
 `subagent.request` accepted with `child_elsewhere: true`: the hub placed the child on
-another device with room, or - while the hub switch `child_anywhere` is on - the child waits without a device until
-the hub places it on one (rule E-92; §4.6.2; `05-runner.md` §13); the requesting runner keeps a record of it instead
-of starting it (implementation step 4).
+another device with room (§4.6.2; `05-runner.md` §13), the requesting runner keeps a record of it instead of starting
+it (implementation step 4).
+While the hub switch `child_anywhere` is on, `child_elsewhere: true` also answers a child that waits without a device until the hub places it on one (rule E-92, `05-runner.md` §13).
 While the feature `placed_test_runs` is on, a `test.run`'s VM is placed by the hub (WORK-START with the kind `run`, ADR-1776): on the least loaded eligible device, the session's own device by the same path; the hub takes no copy of its workspace (`13-work-vm.md` §12.2a).
 For the test run this ends the deviation of E-78 (the owner's sharpening of 2026-12-22) that ML-19 of `runner-host-inventory.md` names, once the switch is on; it ships off in `dev`, `stg` and `prd`, and while it is off the test run stays on the session's device and the deviation stays open.
 

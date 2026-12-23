@@ -321,3 +321,23 @@ def test_the_failure_reason_and_detail_are_kept_with_the_session(rig: Rig) -> No
         )
 
     run(rig, body)
+
+
+def test_the_reason_of_a_waiting_child_is_passed_on_as_the_hub_named_it() -> None:
+    """The device keeps no list of the hub's reasons (`retries.listed_reason`): a known text code and an unknown one
+    are passed on unchanged without a log line, and the cause sentence follows only the code; a reason that is no text
+    is logged as a missing decision and passed on as none."""
+    lines: list[str] = []
+    assert retries.listed_reason({"reason": "capacity_exhausted"}, "child", lines.append) == "capacity_exhausted"
+    assert retries.cause_of("capacity_exhausted", None, waiting=True) == retries.CAUSE_WAITING.format(
+        what="room", code="capacity_exhausted"
+    )
+    assert retries.listed_reason({"reason": "never_heard_of"}, "child", lines.append) == "never_heard_of"
+    assert retries.cause_of("never_heard_of", None, waiting=True) == retries.CAUSE_WAITING_DEVICE.format(
+        code="never_heard_of"
+    )
+    assert lines == []
+    assert retries.listed_reason({}, "child", lines.append) is None
+    assert lines == []
+    assert retries.listed_reason({"reason": 42}, "child", lines.append) is None
+    assert lines == ["decision_missing field=reason child_session_id=child cause=not_text"]

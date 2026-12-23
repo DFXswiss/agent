@@ -63,7 +63,8 @@ off, `device_for` decides as before it (`_beside_parent`) and never answers `Wai
   exceptions.
 
 The sweep places a first child that waits without a device only while the switch is on
-(`agent_hub.scheduler.reschedule`); off, no such child is created.
+(`agent_hub.scheduler.reschedule`); off, no such child is created, and one left from a time the switch was on is
+ended, never placed (`agent_hub.sessions.child_retry.leftovers`).
 
 **A child with its own program** (a review subagent of the second program, ADR-1882 decision 4, and its amendment
 "the reviewer never starts on its parent's device" of 2026-12-21): never the parent's device - not in the order, not
@@ -271,8 +272,8 @@ def _by_order(
     now: datetime,
     online_seconds: int,
     *,
-    setting: bool = False,
-    runtime: str | None = None,
+    setting: bool,
+    runtime: str | None,
 ) -> UUID | Waits | None:
     """`device_for` while the switch `child_anywhere` is on (module docstring, rule E-92)."""
     outdated = outdated_parent(connection, task, parent_device)
@@ -374,7 +375,7 @@ def order(candidates: list[Candidate], now: datetime) -> list[Candidate]:
 
 
 def usable(
-    connection: Connection, ordered: list[Candidate], parent_device: UUID, *, moving: bool = True
+    connection: Connection, ordered: list[Candidate], parent_device: UUID, *, moving: bool
 ) -> list[Candidate]:
     """The ordered candidates that may take the child, in their order: the parent's device, and another device only
     when both runners take a remote child (`capacity.move`, ADR-1284 decision 6: `moving` is the parent's). Protocol
@@ -394,8 +395,8 @@ def _beside_parent(
     now: datetime,
     online_seconds: int,
     *,
-    setting: bool = False,
-    runtime: str | None = None,
+    setting: bool,
+    runtime: str | None,
 ) -> UUID | None:
     """`device_for` while the switch `child_anywhere` is off (module docstring, "The switch"): the decision before
     ML-17, unchanged - the parent's device keeps the child while it has room, is not strained and is as little

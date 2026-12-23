@@ -15,9 +15,10 @@ Measured (each of `TRIES` calls on its own, the slowest held to the bound):
   the child's registration and held to the bound as well;
 - then with every device full (`_full_phase`, rule E-92: no device is named, the child waits): `device_for`, the
   registration of a waiting child, the sweep's read and filter of a waiting child (`child_retry.waiting`, then
-  `child_retry.waiting_candidates`), the parent's `remote_children` (`remote.listing`, whose statement then reads the
-  reason of a waiting child), the parent's `GET /v1/device/state` and `PUT /v1/tasks/{task}/placement`, which re-runs
-  the scheduler for the workgroup inside the request while `TRIES` children wait - every one held to the bound.
+  `child_retry.waiting_candidates`), the statement the sweep adds while the switch is off (`child_retry.leftovers`,
+  over the IDs of every waiting session), the parent's `remote_children` (`remote.listing`, whose statement then reads
+  the reason of a waiting child), the parent's `GET /v1/device/state` and `PUT /v1/tasks/{task}/placement`, which
+  re-runs the scheduler for the workgroup inside the request while `TRIES` children wait - every one held to the bound.
 
 The test runs with the switch `child_anywhere` as the test feature file binds it (on). It also runs on the base of the
 pull request (`develop`), where `placement.order` and `child_retry.waiting` do not exist and it takes their former
@@ -139,8 +140,9 @@ def _full_phase(
 ) -> None:
     """The paths of a child that finds no device with room (module docstring), in this order: the placement, the
     registration, the sweep's read and filter of a waiting child (`child_retry.waiting`, then
-    `child_retry.waiting_candidates`), the parent's `remote_children` (`remote.listing`, whose statement reads the
-    reason of a waiting child), its `GET /v1/device/state` (V1) and `PUT /v1/tasks/{task}/placement`."""
+    `child_retry.waiting_candidates`), `child_retry.leftovers`, the parent's `remote_children` (`remote.listing`,
+    whose statement reads the reason of a waiting child), its `GET /v1/device/state` (V1) and
+    `PUT /v1/tasks/{task}/placement`."""
     hub = ops.hub
     with owner.transaction():
         owner.execute(_FULL, {"wg": ops.desk.wg})
@@ -172,6 +174,16 @@ def _full_phase(
             return None if child is None else child_retry.waiting_candidates(connection, child, found, now)
 
         figures["child_retry.waiting + candidates (waiting child)"] = _slowest(candidates)
+        if hasattr(child_retry, "leftovers"):
+            # the one statement the sweep adds while the switch is off, over the IDs of every waiting session it read
+            rows = connection.execute(
+                "SELECT id FROM hub.session WHERE device_id IS NULL AND state = 'requested' AND wg_id = %s",
+                (ops.desk.wg,),
+            ).fetchall()
+            ids = [UUID(str(row[0])) for row in rows]
+            figures[f"child_retry.leftovers ({len(ids)} sessions waiting)"] = _slowest(
+                lambda: child_retry.leftovers(connection, ids)
+            )
         figures["remote.listing (parent's device)"] = _slowest(
             lambda: remote.listing(connection, UUID(ops.device.id), now)
         )

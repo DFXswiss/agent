@@ -24,6 +24,7 @@ from agent_hub.operations.register import CHILD_VERSION_REFUSAL
 from agent_hub.scheduler import jobs, load
 from agent_hub.scheduler import reschedule as scheduler_reschedule
 from agent_hub.scheduler.core import Candidate, Capacity
+from agent_hub.sessions import child_retry
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.operations.support import Ops
@@ -1389,22 +1390,64 @@ def _first_child_waiting(ops: Ops) -> tuple[str, str, str]:
     return task, operation, child
 
 
-def test_with_the_switch_off_the_sweep_handles_a_first_child_without_a_device_as_before(
+def _read_children(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The sessions `child_retry.waiting` is called for from now on, in their order."""
+    read: list[str] = []
+    real = child_retry.waiting
+
+    def spied(connection: Any, session_id: Any) -> child_retry.Waiting | None:
+        read.append(str(session_id))
+        return real(connection, session_id)
+
+    monkeypatch.setattr(child_retry, "waiting", spied)
+    return read
+
+
+def test_with_the_switch_off_the_sweep_still_ends_a_first_child_whose_request_ended(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Off, the sweep reads no waiting first child (`child_retry.waiting` is not called): a child without a device
-    that is no attempt is judged like a main session, as before the switch, and never ended as orphaned, also when
-    its request ended."""
-    _task, operation, child = _first_child_waiting(ops)
+    """The orphan stop does not hang on the switch: a first child created waiting while `child_anywhere` was on whose
+    `subagent.request` ended is ended `stopped` by the sweep after the switch went off, so it no longer keeps its
+    parent's task busy; the sweep reads it through `child_retry.leftovers`, the one statement it adds while off."""
+    task, operation, child = _first_child_waiting(ops)
     ops.desk.execute("UPDATE hub.operation SET state = 'failed', finished_at = now() WHERE id = %s", operation)
     monkeypatch.setitem(load._bound, "child_anywhere", False)
-
-    def unread(*_args: Any) -> None:
-        raise AssertionError("child_retry.waiting runs only while the switch is on")
-
-    monkeypatch.setattr(scheduler_reschedule.child_retry, "waiting", unread)
+    read = _read_children(monkeypatch)
     jobs.sweep(ops.hub.app.state.hub)
-    assert ops.desk.rows("SELECT state, ended_at FROM hub.session WHERE id = %s", child) == [("requested", None)]
+    assert read == [child]
+    assert ops.desk.rows("SELECT state, state_reason, device_id FROM hub.session WHERE id = %s", child) == [
+        ("stopped", None, None)
+    ]
+    with ops.hub.pool.connection() as connection:
+        assert remote.busy(connection, task) is None
+
+
+@pytest.mark.parametrize("parent_room", [True, False], ids=["parent_has_room", "no_room"])
+def test_with_the_switch_off_a_first_child_left_waiting_is_ended_with_its_reason_never_placed(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, parent_room: bool
+) -> None:
+    """A first child created waiting while `child_anywhere` was on, its request still open, after the switch went
+    off: never placed by the rules of a main session and never beside its parent - its parent's runner follows it as
+    a child on another device and refuses a child it did not request itself (`subagent_not_requested`), so a start
+    there would only fail. Whether the parent's device has room (`parent_has_room`, with room on the other device as
+    well) or no device has (`no_room`), the sweep ends it `stopped` with `child_retry.SWITCHED_OFF`, so its parent's
+    request fails and its task is free."""
+    task, _operation, child = _first_child_waiting(ops)
+    if parent_room:
+        ops.desk.execute("DELETE FROM hub.device_vm_queue")
+        _capacity(ops, ops.device, children=5)
+        _capacity(ops, ops.scene.other_device, children=3)
+    monkeypatch.setitem(load._bound, "child_anywhere", False)
+    read = _read_children(monkeypatch)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert read == [child]
+    assert ops.desk.rows("SELECT state, state_reason, device_id FROM hub.session WHERE id = %s", child) == [
+        ("stopped", child_retry.SWITCHED_OFF, None)
+    ]
+    with ops.hub.pool.connection() as connection:
+        assert remote.busy(connection, task) is None
+    listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
+    assert listed[child]["state"] == "stopped"
 
 
 def test_with_the_switch_off_the_remote_listing_sends_no_new_reason(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -157,8 +157,9 @@ waits since its registration (`agent_hub.operations.placement.Waits`, rule E-92)
 
 def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict[str, Any]]:
     """`remote_children` of the device (module docstring), oldest first. Only while the hub switch `child_anywhere` is
-    on does the statement read the reason of a first child that waits since its registration (`WAITS_SQL`); off, no
-    such child exists and the statement is the one of before the switch."""
+    on does the statement read the reason of a first child that waits since its registration (`WAITS_SQL`); off, the
+    statement is the one of before the switch, and such a child left from a time the switch was on is listed without
+    `reason` until the sweep ends it (`agent_hub.scheduler.reschedule`)."""
     anywhere = load.child_anywhere()
     rows = connection.execute(
         "SELECT c.id, c.parent_session_id, c.state, ARRAY(SELECT r.operation_id::text FROM hub.child_prompt r"
@@ -230,7 +231,7 @@ def refused(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:
 
 
 def _retry_fields(
-    first: Any, operation: Any, state: str, reason: str | None, *, waiting: bool, waits: str | None = None
+    first: Any, operation: Any, state: str, reason: str | None, *, waiting: bool, waits: str | None
 ) -> dict[str, Any]:
     """The fields of SUBAGENT-RETRY for a device that announced `subagent.retry` (`listing`): the chain and the request
     of the hub's next attempt of a refused child (`agent_hub.sessions.child_retry`), and why a child failed or waits

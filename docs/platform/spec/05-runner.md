@@ -5817,16 +5817,15 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   That is the choice within its
   parent's device; the device itself is the hub's (ADR-631 §7, always since ADR-1284): the parent's
   device while it has room for the child and is not strained, else the least strained device with room, else the parent's device as
-  before; while the hub switch `child_anywhere` is on (`src/agent_hub/features.json`) instead the
-  first usable device with room in the one order of every candidate, the parent's device judged like any other (rule
-  E-92, ADR-1774 gap V5), and with none, no device: the child is accepted as a child on another device that waits (`child_elsewhere`, listed
-  `requested`, with its `reason` to a runner of `subagent.retry`) until the hub places it on a device with room -
-  never its parent's, which starts only children it requested itself - or ends it `stopped` once its request ended;
-  where it could never start (the parent's runner has not announced `capacity.move`, or no other active device of the
-  workgroup did) the request is denied with `workvm_unavailable`, and a review subagent of its own program (ADR-1882)
-  that no device of its program takes now gets its fallback model instead of waiting; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
+  before; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
   the scheduler's candidates and so has no room; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
   addendum 5) always stays with its parent.
+  While the hub switch `child_anywhere` is on (`src/agent_hub/features.json`), the hub instead places the child on the first usable device with room in the one order of every candidate, the parent's device judged like any other (rule E-92, ADR-1774 gap V5).
+  With none, no device is named: the child is accepted as a child on another device that waits (`child_elsewhere`, listed `requested`, with its `reason` to a runner of `subagent.retry`) until the hub places it on a device with room, never its parent's, which starts only children it requested itself.
+  The hub ends such a child `stopped` once its request ended, whether the switch is on or off.
+  When the switch is turned off while such a child waits with its request still open, the hub ends it `stopped` with the reason `child_anywhere_off`: its parent's runner follows it as a child on another device and starts no child it did not request itself, and with the switch off nothing else places it.
+  Where it could never start (the parent's runner has not announced `capacity.move`, or no other active device of the workgroup did), the request is denied with `workvm_unavailable`.
+  A review subagent of its own program (ADR-1882) that no device of its program takes now gets its fallback model instead of waiting.
   The preference for the parent's device and the fallback to it while `child_anywhere` is off, and a child that stays with its parent, are today's state, open deviations of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
   A child placed on another device is reached through the hub (a child on another
   device, below).

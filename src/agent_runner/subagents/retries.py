@@ -31,7 +31,7 @@ its `operation_id` and the `reason` it waits. This area follows the chain:
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -134,9 +134,23 @@ def reason_of(code: str, detail: str | None) -> dict[str, str]:
     return {"code": code} if not detail else {"code": code, "detail": detail}
 
 
+def listed_reason(entry: Mapping[str, Any], child_id: str, log: Callable[[str], None]) -> str | None:
+    """The `reason` of a child's entry in `remote_children` exactly as the hub named it: a text is passed on unchanged,
+    whatever code it is (this device keeps no list of the hub's reasons); a reason that is present but no text is a
+    missing decision, logged (`decision_missing field=reason cause=not_text`) and passed on as none; None without
+    one."""
+    reason = entry.get("reason")
+    if reason is None or isinstance(reason, str):
+        return reason
+    log(f"decision_missing field=reason child_session_id={child_id} cause=not_text")
+    return None
+
+
 def cause_of(code: str, detail: str | None, *, waiting: bool, single: bool = False, undecided: bool = False) -> str:
     """`cause` of an answer: one English sentence, two for a refused child no other device can take (`single`); for a
-    refused child the hub has not decided about yet (`undecided`) one that promises no retry."""
+    refused child the hub has not decided about yet (`undecided`) one that promises no retry. For a child that waits
+    the sentence is chosen only from the code the hub sent: `capacity_exhausted` (`REASON`) the one of a device without
+    room, any other code the one that names it (`CAUSE_WAITING_DEVICE`)."""
     what = WHAT.get(detail or "", "room")
     if undecided:
         return CAUSE_UNDECIDED.format(what=what, code=code if not detail else f"{code}, {detail}")

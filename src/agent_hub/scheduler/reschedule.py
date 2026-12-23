@@ -18,9 +18,12 @@ device, room for a child, the subagent setting, and for a review child of its ow
 runtime); without one it waits on and its task is left as it is. So does a first child that waits since its
 registration (rule E-92, `agent_hub.operations.placement.Waits`, only while the switch `child_anywhere` is on; its
 device needs `capacity.move` instead of `subagent.retry`) - and once its `subagent.request` ended, no device will start
-it, so the hub ends it `stopped` (`child_retry.Waiting.orphaned`), which also releases its parent's task. Each
-session is handled in its own short transaction under the lock order of the tasks area (task row, then session row); a
-session that got a device or ended meanwhile is skipped. The effects go out after each commit.
+it, so the hub ends it `stopped` (`child_retry.Waiting.orphaned`), which also releases its parent's task, whether the
+switch is on or off. While the switch is off such a child is one left from a time it was on (`child_retry.leftovers`,
+the one statement the sweep adds while it is off): it is never placed, and one whose request lives ends `stopped`
+with the reason `child_retry.SWITCHED_OFF`. Each session is handled in its own short transaction under the lock order
+of the tasks area (task row, then session row); a session that got a device or ended meanwhile is skipped. The
+effects go out after each commit.
 """
 
 from __future__ import annotations
@@ -39,7 +42,7 @@ from agent_hub.sessions.derive import STOPPED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import place
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
-from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
+from agent_hub.sessions.transitions import SessionRow, allowed, hub_transition, lock_session, record
 
 _WAITING_FROM = (
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.device_id IS NULL AND s.state = 'requested'"
@@ -87,6 +90,11 @@ def reschedule(context: Any, wg_ids: Iterable[UUID], *, children: bool = True) -
             + " AND s.wg_id = ANY(%s::uuid[]) ORDER BY s.created_at, s.id",
             (context.clock(), groups),
         ).fetchall()
+        anywhere = load.child_anywhere()
+        # off: the first children left without a device from a time the switch was on, one statement by primary keys
+        # over the IDs just read (`child_retry.LEFTOVER_SQL`); it finds none unless the switch was on
+        ids = [UUID(str(row[0])) for row in waiting]
+        left: set[UUID] = set() if anywhere else child_retry.leftovers(connection, ids)
     for session_id, task_id, wg in waiting:
         effects = Effects()
         with transaction(context.pool) as connection:
@@ -95,15 +103,32 @@ def reschedule(context: Any, wg_ids: Iterable[UUID], *, children: bool = True) -
             session = cast(SessionRow, lock_session(connection, session_id))
             if task.state == "closed" or session.device_id is not None or session.state != "requested":
                 continue
-            # while the switch `child_anywhere` is on (ML-17): a waiting child (an attempt, or a first child that waits
-            # since its registration), read once; off, nothing is read here and `_one` judges the session with the
-            # statements of before the switch (`child_retry.candidates`), so a first child without a device is handled
-            # like a main session
-            child = child_retry.waiting(connection, session_id) if load.child_anywhere() else None
+            # a waiting child (an attempt, or a first child that waits since its registration), read once: for every
+            # waiting session while the switch `child_anywhere` is on (ML-17), and while it is off only for a leftover
+            # (above); for every other session off, nothing is read here and `_one` judges it with the statements of
+            # before the switch (`child_retry.candidates`)
+            child = child_retry.waiting(connection, session_id) if anywhere or session_id in left else None
             if child is not None and child.orphaned:
-                # a first child whose `subagent.request` ended meanwhile: no device will ever start it, so the hub
-                # ends it, as a waiting child of an ended parent (rule E-92, `child_retry.Waiting.orphaned`)
+                # a first child whose `subagent.request` ended meanwhile, the switch on or off: no device will ever
+                # start it, so the hub ends it, as a waiting child of an ended parent (rule E-92, `Waiting.orphaned`)
                 hub_transition(connection, task, session, STOPPED, now, actor=HUB, effects=effects)
+            elif child is not None and not anywhere:
+                # a leftover whose request lives, the switch off: never placed by the rules of a main session; its
+                # parent's runner follows it as a child elsewhere and starts no child it did not request itself, so it
+                # cannot start beside its parent either - it ends with its reason (`child_retry.SWITCHED_OFF`), which
+                # fails the parent's `subagent.request`
+                if allowed(session, STOPPED):
+                    record(
+                        connection,
+                        task,
+                        session,
+                        STOPPED,
+                        child_retry.SWITCHED_OFF,
+                        at=now,
+                        received_at=now,
+                        actor=HUB,
+                        effects=effects,
+                    )
             else:
                 placed += _one(
                     connection, task, (session_id, wg, child), now=now, online_seconds=online_seconds, effects=effects

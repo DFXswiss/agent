@@ -57,9 +57,11 @@ eligible device had room, and no full or ineligible device is named instead) is 
 child), not `subagent.retry`. It is placed only while its `subagent.request` lives (`accepted` or `executing`): the
 parent's device waits for it in that operation (`agent_runner.subagents.remote.Remote.start`); once the operation ended
 nothing starts it, and the sweep ends it `stopped` (`orphaned`). It too never goes to its parent's device (above).
-Such a child exists only while the hub switch `child_anywhere` is on (`src/agent_hub/features.json`), and only then
-does the sweep read a waiting child through `waiting` and `waiting_candidates`; while it is off, the sweep takes a
-waiting attempt through `candidates` and `parent_device` with the statements of before the switch.
+Such a child is created only while the hub switch `child_anywhere` is on (`src/agent_hub/features.json`), and only then
+does the sweep read every waiting child through `waiting` and `waiting_candidates`; while it is off, the sweep takes a
+waiting attempt through `candidates` and `parent_device` with the statements of before the switch. A first child left
+waiting from a time the switch was on (`leftovers`, one more statement per sweep while it is off) is then never placed:
+the sweep ends it `stopped`, as `orphaned` once its request ended, else with the reason `SWITCHED_OFF`.
 """
 
 from __future__ import annotations
@@ -216,7 +218,7 @@ def fitting(
     ]
 
 
-def following(connection: Connection, candidates: list[Candidate], feature: str = SUBAGENT_RETRY) -> list[Candidate]:
+def following(connection: Connection, candidates: list[Candidate], feature: str) -> list[Candidate]:
     """The candidates that announced `feature`, in their order: `subagent.retry` for an attempt (an older runner would
     refuse the field `retry_of` of the attempt in its device state and the parent's instructions that name the first
     child), `capacity.move` for a first child that waits since its registration (it takes a remote child, ADR-1284
@@ -377,7 +379,30 @@ WAITING_SQL = (
 )
 """A child's parent's device, whether it is an attempt, whether it took the subagent setting, whether its
 `subagent.request` still lives and its own program (a review child of ADR-1882) - one statement by primary keys
-(`waiting`), run only while the hub switch `child_anywhere` is on."""
+(`waiting`), run for every waiting session while the hub switch `child_anywhere` is on, and while it is off only for
+a first child left from a time it was on (`LEFTOVER_SQL`)."""
+
+LEFTOVER_SQL = (
+    "SELECT id FROM hub.session WHERE id = ANY(%s::uuid[]) AND parent_session_id IS NOT NULL AND retry_of IS NULL"
+)
+"""Of the waiting sessions the sweep read (`agent_hub.scheduler.reschedule`), the first children without a device
+(`leftovers`): only the hub switch `child_anywhere` creates such a child (`agent_hub.operations.placement.Waits`), so
+while it is off each one is left from a time it was on. One statement by primary keys over the IDs the sweep already
+holds, run only while the switch is off and only when a session waits; it finds nothing unless the switch was on."""
+
+SWITCHED_OFF = "child_anywhere_off"
+"""The reason a first child left without a device ends with once the switch `child_anywhere` is off and its request
+still lives (`agent_hub.scheduler.reschedule`): its parent's runner follows it as a child on another device and starts
+no child it did not request itself (`subagent_not_requested`, ADR-1774 gap V5 (a)), so it cannot start beside its
+parent, and with the switch off nothing places a child after its registration but an attempt."""
+
+
+def leftovers(connection: Connection, session_ids: list[UUID]) -> set[UUID]:
+    """The first children without a device among `session_ids` (`LEFTOVER_SQL`); none for no ID, without a statement."""
+    if not session_ids:
+        return set()
+    rows = connection.execute(LEFTOVER_SQL, (session_ids,)).fetchall()
+    return {UUID(str(row[0])) for row in rows}
 
 
 @dataclass(frozen=True)
@@ -390,7 +415,7 @@ class Waiting:
     setting: bool
     live: bool
     """Its `subagent.request` is still `accepted` or `executing`."""
-    runtime: str | None = None
+    runtime: str | None
     """The device feature of its own program (a review child of the second program, ADR-1882): it goes only to a
     device that announced it, as at its creation (`Plan.runtime`); None for a child of its task's program."""
 
@@ -399,14 +424,15 @@ class Waiting:
         """A first child whose `subagent.request` ended: its parent's device no longer waits for it and nothing would
         start it, so the sweep ends it (`agent_hub.scheduler.reschedule`) instead of leaving it `requested` - which
         would keep its parent's task busy (`agent_hub.operations.remote.busy`) and list it to the parent's device for a
-        request that is gone. An attempt's request was completed by its parent's device on purpose (module
-        docstring), so this never ends an attempt."""
+        request that is gone - whether the hub switch `child_anywhere` is on or off. An attempt's request was completed
+        by its parent's device on purpose (module docstring), so this never ends an attempt."""
         return not self.attempt and not self.live
 
 
 def waiting(connection: Connection, session_id: UUID | str) -> Waiting | None:
     """The waiting child `session_id` (`Waiting`, one statement, `WAITING_SQL`); None for a session that is no child.
-    Called only while the hub switch `child_anywhere` is on (`agent_hub.scheduler.reschedule`, `parent_device`)."""
+    Called while the hub switch `child_anywhere` is on (`agent_hub.scheduler.reschedule`, `parent_device`), and while
+    it is off only for a leftover (`leftovers`)."""
     row = connection.execute(WAITING_SQL, (session_id,)).fetchone()
     if row is None:
         return None
