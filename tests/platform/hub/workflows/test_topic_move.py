@@ -20,6 +20,7 @@ or an archive, its state on the Agent API, its failures and its retry (`agent_hu
 from __future__ import annotations
 
 import threading
+import time
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -302,6 +303,35 @@ def test_a_step_commits_with_the_default_durability(desk: Desk) -> None:
         assert moves.step(connection, found, desk.hub.clock(), []) == 1
         assert connection.execute("SHOW synchronous_commit").fetchone() == default
     assert default == ("on",)
+
+
+def test_a_step_does_not_wait_long_for_a_task_another_transaction_holds(desk: Desk) -> None:
+    """A step holds the organization's lock of the configuration, which every configuration write of the organization
+    waits for; it waits for a task's row lock at most `ROW_LOCK_WAIT` and then gives the move back for later without
+    counting a failure, so a long transaction on one task never holds the organization's configuration."""
+    subject, tasks, _new, own = _changed(desk, count=2)
+    first = min(tasks, key=UUID)
+    done: list[float] = []
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (first,))
+
+        def job() -> None:
+            started = time.monotonic()
+            moves.run(_context(desk))
+            done.append(time.monotonic() - started)
+
+        worker = threading.Thread(target=job)
+        worker.start()
+        worker.join(timeout=5.0)
+        finished = not worker.is_alive()
+    worker.join(timeout=30.0)
+    assert finished, "the step waited for the task's lock"
+    assert done[0] < 1.0
+    assert _row(desk, subject)[:2] == ("running", 0)
+    assert _held(desk, tasks) != [own[0]] * 2
+    desk.hub.clock.advance(5)
+    _drain(desk)
+    assert _held(desk, tasks) == [own[0]] * 2
 
 
 def test_the_read_answers_404_for_an_unknown_topic(desk: Desk) -> None:
