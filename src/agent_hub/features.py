@@ -361,6 +361,34 @@ a link a session made for which the watch serves its reader's state, also a clos
 and keeps it beside the booked outcome in `hub.pr_link_outcome_compare`, with the kind of their difference and the
 day's count of each new kind. It books, closes and answers nothing. Off, the job reads and writes nothing; the rows
 stay. No route is behind it."""
+HUB_PULL_FACTS = "hub_pull_facts"
+"""The checks around a session's writes read the pull request's facts from the hub instead of GitHub (ADR-2032, pull
+request B, `agent_hub.pulls.device_pull`): the query `operation` of `GET /v1/device/core-pulls/{owner}/{name}/{number}`,
+which answers the facts of that operation's write. Off, the query is no parameter of the route and every device reads
+GitHub as before. No route of its own and nothing recorded behind it."""
+ROUNDS_FROM_HUB = "rounds_from_hub"
+"""The devices' outcome round takes a covered link from the hub's state (ADR-2032, `agent_hub.contexts.watch`): on, the
+`pull` of an assignment item of `GET /v1/device/pr-watch` whose reader's row is current names `ended_at` (GitHub's time
+of a merge, else null) and `served_until` (the row's time plus `pulls.device_pull.FRESH_S`), which a device's outcome
+round takes until then instead of reading the pull request at GitHub. Off, the assignment's statement and item are
+those of before and every device reads as before."""
+PULL_RECORDS = "pull_records"
+"""Records of a pull request in the Agent database (docs/platform/pull-request-records.md, "Records in addition"): the
+extended `review.verdict` stores a review record beside the comment and the page shows the reviews. The tables
+`hub.pull_record` and `hub.pull_finding` and the storage of `agent_hub.records.store` exist; nothing calls it yet, no
+route and no operation is behind the switch, and off nothing reads or writes them."""
+TASK_TODOS = "task_todos"
+"""The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): the table
+`hub.task_todo_item`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`; nothing
+calls it yet, no route and no operation is behind the switch, and off nothing reads or writes them."""
+FINDING_CLASSES = "finding_classes"
+"""The three classes of a finding and the harms of a merge blocker (docs/platform/pull-request-records.md, "Three
+classes of finding"): the prompts, `REVIEW.md`, the hub's writing of to-dos from a record and the changed merge
+condition. Nothing is behind the switch yet; off, the merge condition and the reviews are as before."""
+RECORDS_DECIDE = "records_decide"
+"""The record decides (docs/platform/pull-request-records.md, "Order of the work"): the hub takes reviews from records
+only and the light checks start on the record. Nothing is behind the switch yet; off, the hub reads reviews from
+comments as before."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -418,6 +446,12 @@ FEATURES = (
     GITHUB_WRITE_ECHO,
     GITHUB_MIRROR,
     PR_OUTCOMES_COMPARE,
+    HUB_PULL_FACTS,
+    ROUNDS_FROM_HUB,
+    PULL_RECORDS,
+    TASK_TODOS,
+    FINDING_CLASSES,
+    RECORDS_DECIDE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

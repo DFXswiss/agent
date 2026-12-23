@@ -201,9 +201,9 @@ MANDATORY = [
     "of its output reaches only you; the complete output goes with the run's VM).",
     "bring them into your workspace with `workvm_sync` direction `from_vm` first.",
     "you run in the work VM without asking.",
-    # ADR-1594: every test of a private repository runs in a test VM of `test.run`, never in the development VM, and
+    # ADR-1594, ADR-552: every test of a repository runs in a test VM of `test.run`, never in the development VM, and
     # the development VM keeps its one core
-    "Every test of a private repository runs there, a single targeted test as well",
+    "Every test of a public or a private repository runs there, a single targeted test as well",
     "may be refused with `params_invalid` naming `test.run`",
     "The run tests your workspace as it is, uncommitted edits included.",
     "Its test VM has exactly 1 core like every work VM",
@@ -362,16 +362,14 @@ MANDATORY = [
     "never a target branch that has stopped moving.",
     "When your change is finished, run its tests, reviews and reports now.",
     "is counted, shown to the people of the workgroup and answered with this rule.",
-    # ADR-552: tests of a public repository run on GitHub Actions, never in a work VM
-    "## Tests of a public repository run on GitHub Actions",
-    "The tests and checks of a pull request in a public repository run on GitHub's own runners (GitHub Actions), never"
-    " in a work VM of the platform",
-    "A private repository keeps its tests in the work VMs",
-    "For a public repository request no `test.run` and run no `agent a38 run`.",
-    "(`test.run` with `repo_not_allowed`, the A38 run in `workvm_exec` with `params_invalid`)",
+    # ADR-552: the checks of a public repository's pull request run on GitHub Actions; the session's own tests of it run
+    # in a test VM like every other test (addendum of 2026-12-23)
+    "## The checks of a public repository's pull request run on GitHub Actions",
+    "The checks of a pull request in a public repository run on GitHub's own runners (GitHub Actions) and stay"
+    " required.",
+    "The tests, lint and formatting checks you run yourself go through `test.run`, as for a private repository.",
+    "A public repository needs no local CI report",
     "Push the finished head and wait for the checks of the pull request: `github.get_checks` with the head SHA",
-    "Never run them in a work VM instead.",
-    "This is for private repositories only",
     "Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure).",
     "Never ask a person for logs.",
     "In DFXswiss/agent never retry CI automatically (the ten-minute budget in CONTRIBUTING.md).",
@@ -452,6 +450,11 @@ FORBIDDEN = [
     # ADR-1594: no test of a private repository in the development VM, and no example that sizes a development VM
     # larger than the default (sessions copy the examples)
     "services, debugging a single test - you run in the work VM",
+    # ADR-552, addendum of 2026-12-23: no text forbids the test VM for a public repository, and none sends lint or
+    # formatting into the work VM
+    "request no `test.run`",
+    "private repositories only",
+    "lint and formatting while you work",
     "Every script you write that runs in a work VM or a test run",
     '"cpus": 4, "command": "bash scripts/ci.sh"',
     # ADR-2054: no example sizes a test VM of test.run above the one core every work VM may have

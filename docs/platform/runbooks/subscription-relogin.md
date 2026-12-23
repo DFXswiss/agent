@@ -26,22 +26,57 @@ requests, and it measures and renews the subscriptions.
 The commands of the agent tool stay the same; only the place
 that answers them moves.
 
-## 1. Automatic login: only with its own mailbox and the stall fixed
+## 0. In the web: an organization's subscription, by an admin (the way for everyone)
+
+An active admin of the organization does this on "My subscriptions", in the box "Waiting for your login or check as an admin
+of the organization – <organization>", one row at a time.
+While the device's browser gets through, it needs no mailbox access and no password of the person.
+
+1. **Own mailbox first.**
+   A row that says "no mailbox stored for an automatic login" (`mailbox_missing`) needs the subscription's own mailbox:
+   **Own mailbox**, then the IMAP server, port (993), user name, password and the address of that mailbox, then
+   **Check**.
+   Only someone who holds that mailbox's password can enter it, once; the record keeps it under the organization's key
+   and no admin needs it afterwards.
+   Without an own mailbox the login runs as the plain relay of section 2, and someone must read that mailbox by hand.
+2. **Log in now.**
+   The device opens the provider's page in its own browser.
+   When the provider shows a check for humans, its picture appears in the row: click the box **once**.
+   The device then sends the address itself, reads the sign-in mail from the own mailbox and finishes; the row shows
+   the progress and then "logged in".
+3. **When the provider still refuses the device's browser** (the same check after the click, or no picture within a
+   minute): **Sign in myself in my own browser**.
+   The row shows the authorization link; continue as in steps 1-7 of section 2 (sign out of claude.ai first, the
+   address of the subscription, the sign-in mail from the subscription's own mailbox, Authorize, the code into the
+   row).
+   This needs someone who can read that mailbox: the device does not hand its sign-in mail to a person (the owner's
+   decision of 2026-12-23, E-62; that moves with the login to the central executor, ADR-538).
+4. **Verify.**
+   The row leaves the box with the device's next measurement (normally within a minute); the tile
+   `GET /v1/health/subscriptions` counts it as measured.
+
+A login started with the agent tool cannot be answered in the web: its pictures and answers are sealed to the tool's
+own key.
+"Log in now" in the web starts a new login of the same subscription instead; it replaces the tool's one only when
+the same person started both on the same device (a login of another admin runs beside it).
+
+Needs (2026-12-22): the hub and the web of the pull request "Fix the human-check loop of the automatic subscription
+login", and on the device that holds the organization's key a runner of that release with a work image built from it
+(the root maintenance builds it after the update, `workvm image list` shows it `current`), with the mailbox automation
+on (`LOGIN_AUTOMATION`, the default of a platform device); a device with it off starts the plain relay of section 2.
+
+## 1. Automatic login from the agent tool
 
 ```sh
 agent-platform subscriptions login --id <subscription_id> --automatic
 ```
 
 The device signs in through the mailbox and needs no browser.
-Use it only when both hold:
-
-- the subscription has **its own mailbox**: `subscriptions list` shows its address under `mailbox`, and
-  `subscriptions mailbox --id <subscription_id> --check` lets a platform device sign in to it;
-- the known stall after the check for humans is fixed: until the pull request "Automatic subscription login no longer
-  stalls after the check for humans" is merged and rolled out to the platform devices, an automatic login that met a
-  check for humans (`check_needed`) does not go on after the person solved it.
-
-Otherwise take the manual path (section 2).
+Use it only when the subscription has **its own mailbox**: `subscriptions list` shows its address under `mailbox`, and
+`subscriptions mailbox --id <subscription_id> --check` lets a platform device sign in to it.
+A check for humans on the way is answered with `subscriptions check --request <request_id> --click X,Y` by a person
+(an agent's click is refused); one click on the box is enough.
+Otherwise take section 0 or the manual path (section 2).
 
 ## 2. Manual login (works today)
 

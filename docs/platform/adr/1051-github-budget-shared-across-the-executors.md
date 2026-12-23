@@ -148,6 +148,7 @@ view, as before this decision.
 - The rates are measured over a whole window (`view.RATE_S`): a burst of held operations at a reset is real demand and
   must not become the rate of the hour.
 - The fair share of ADR-798 stays: the limit without the write reserve, split between the sessions of every executor.
+  Amended on 2026-12-23 (addendum below): it holds only below the hub's floor `fair`, under which the reads' own demand until the reset is no longer covered.
 
 **When the shared budget is nonetheless at 0.**
 The write is still sent once (above).
@@ -394,6 +395,19 @@ The daemon's own floors hold only while no view of the hub does - at its start b
 Decision: such a hold lasts at most `quota.OWN_FLOOR_RECHECK_S` (60 s, as long as a view of the hub holds), never past the reset; a held request sends nothing to GitHub, and the pipeline's margin keeps it from a busy loop.
 The fair share's pace wait is not capped by a view's end (Review 2's defect 2 was about the merged head of #1906; `Budget.hold` on develop computes it apart from `recheck`, pinned by `test_the_fair_share_counts_the_sessions_of_every_daemon`).
 Tests: `tests/platform/runner/github/test_adr1051_budget.py` (`test_without_a_view_of_the_hub_a_floor_is_checked_again_within_a_view_s_life`, red on the state before with 840 s; the own-floor expectations of the other tests follow).
+
+### Addendum of 2026-12-23: the fair share holds only while the reads' demand is not covered
+
+Measured on 2026-12-23 for the DFX App installation's `core` budget (limit 7 850), in the hour from 11:00 UTC: the most used GitHub named was 4 495 (57 %), yet 365 reads were held, the longest for 565 s; the lanes counted about 1 400 to 2 700 writes, 2 300 reads and 2 100 background requests an hour, with 29 sessions.
+The hub's read floor (5 to 15 % of the limit plus the writes' demand until the reset) cannot reach the 43 % left, so these were holds of the fair share: below `quota.FAIR_FROM` (50 %), while `quota.Budget.behind` (less of the budget left than of the window), a session over `7 850 × 85 % / 29` (about 230 reads) waited.
+`behind` judges the use of every lane on a straight line, but a window's use is front-loaded (the operations held to a reset go on at once) and partly limits itself (background work stops at its floor, at least 40 % of the limit, and is paced), so the budget is `behind` while the reads and writes are covered to the reset.
+The module's promise "nobody waits while the budget lasts to the reset" was not kept.
+Decision: the hub names a third floor in `floors` and `following`, `fair` (`view.floors`): the read floor plus the reads' demand until the reset at their measured rate times `view.FAIR_DEMAND_FACTOR` (1.25).
+The factor stands for the reads the scheduler held, which the rate counts only once they go: 365 next to about 2 300 sent is about 16 %, which leaves about 9 % of the rate, about 210 an hour, for a burst (corrected on 2026-12-23 after the second review of #2246, which found that a quarter does not cover a second burst of 365).
+The daemon holds a session by the fair share only while the remaining is also below that floor (`quota.Budget.hold`), and such a hold ends, besides on pace, once the view that named the floor runs out, since the floor falls with the time left (`quota.Budget.recheck`, as for the other floors of the hub); the fair share's pace wait without that floor stays as the addendum before says.
+Without the floor - a hub before this addendum, no view, an organization's own device - the fair share holds as before; a daemon before this addendum reads `read` and `background` only and ignores `fair`.
+No lane, rate, read floor, background floor or pace changes, and a write never waits: the write reserve is the read floor, which `fair` never goes below.
+Tests: `tests/platform/hub/test_github_budgets_view.py` (the floor and its figures), `tests/platform/runner/github/test_adr1051_budget.py` (no hold above `fair` although behind and over the share, red on the state before; below it and without it as before; writes and background unchanged), `tests/platform/runner/github/test_adr1051_report.py` (the floor kept, an older hub's answer).
 
 ## Rejected alternatives
 
