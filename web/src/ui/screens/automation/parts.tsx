@@ -189,8 +189,8 @@ export function NewRuleDialog({
   const reason = useReason();
   const [id] = useState(() => uuid7(app.tasks.now()));
   const [chosen, setChosen] = useState(0);
-  const first = templates[0];
-  const [name, setName] = useState(first === undefined ? '' : templateWords(t, words, first).name);
+  // the page opens the dialog only with at least one ready rule
+  const [name, setName] = useState(() => templateWords(t, words, templates[0]!).name);
   const [named, setNamed] = useState(false);
   const [description, setDescription] = useState('');
   const [enabled, setEnabled] = useState(true);
@@ -309,11 +309,10 @@ export function NewRuleDialog({
             data-testid="automation.new.failed"
             data-code={failure.code}
           >
-            {failure.code === NAME_LOCKED
-              ? t('automation.dialog.name-locked')
-              : t(failure.stored ? 'automation.new.name-failed' : 'automation.new.failed', {
-                  reason: reason(failure.code),
-                })}
+            {/* a new rule's name is its first event: no newest event of it can be locked here */}
+            {t(failure.stored ? 'automation.new.name-failed' : 'automation.new.failed', {
+              reason: reason(failure.code),
+            })}
           </p>
         )}
         <DialogActions>

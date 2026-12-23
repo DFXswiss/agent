@@ -1,0 +1,1301 @@
+// U-WEB-automation-screens (ADR-906 sections 8 and 10; WM-15a): the automation pages - the registration of their
+// routes, navigation entry and topic view; the organization's page and a topic's view with their figures, first ten
+// rules and full lists (the archived rules page by page); a ready rule saved with its sealed name (a refused and a
+// half-done save, a name or description out of the contract); the page of a rule with its facts in words, its name
+// and description changed, switched off and on on the state read right before the write, archived; its runs per
+// workgroup with their full list; a member's page without actions, a failed read, an unknown rule and a reader
+// without the organization's scope.
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { createMemoryRouter, MemoryRouter, Outlet, RouterProvider } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AppSession } from '../../../src/core/account/session';
+import { createI18n, type Locale } from '../../../src/core/i18n';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { setActiveOrg } from '../../../src/core/store/slices/session';
+import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
+import { type Paged, RULE_KIND } from '../../../src/core/work/automation';
+import { WORK_MANAGEMENT } from '../../../src/core/work/features';
+import { RESOLUTION_KIND, TYPE_KIND, WORKFLOW_KIND } from '../../../src/core/work/names';
+import { TOPIC_KIND } from '../../../src/core/tasks/tickets';
+import { I18nProvider } from '../../../src/ui/i18n';
+import { useLaterPages, useReadableWorkgroups, useRuns } from '../../../src/ui/screens/automation/hooks';
+import { nav } from '../../../src/ui/screens/automation/nav';
+import { templateWords } from '../../../src/ui/screens/automation/parts';
+import { routes } from '../../../src/ui/screens/automation/routes';
+import { RuleRunsScreen, RuleScreen } from '../../../src/ui/screens/automation/RuleScreen';
+import {
+  AutomationAllScreen,
+  AutomationScreen,
+  TopicAutomationAllScreen,
+  TopicAutomationScreen,
+} from '../../../src/ui/screens/automation/RulesScreen';
+import { topicViews } from '../../../src/ui/screens/automation/topic-views';
+import type { RuleWords } from '../../../src/ui/screens/automation/words';
+import type { TopicViewContext } from '../../../src/ui/screens/topics/context';
+import { AppEnvProvider } from '../../../src/ui/shell/context';
+import { putSealed, sealed, setSwitch } from '../../core/work/fixtures';
+import { taskRow, taskWorld, type TaskWorld } from '../../core/tasks/world';
+import { appStandIn } from '../app-stand-in';
+
+// a reader of two workgroups: the choice of the runs' workgroup is shown (`readableWorkgroups` of the log otherwise)
+const readable = vi.hoisted(() => ({ extra: null as string | null, none: false }));
+vi.mock('../../../src/core/tasks/overview', async (original) => {
+  const module = await original<typeof import('../../../src/core/tasks/overview')>();
+  return {
+    ...module,
+    readableWorkgroups: (...args: Parameters<typeof module.readableWorkgroups>) => {
+      const found = readable.none ? [] : module.readableWorkgroups(...args);
+      return readable.extra === null ? found : [...found, readable.extra];
+    },
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  readable.extra = null;
+  readable.none = false;
+});
+
+/** A person the organization's verified log does not know: no right on its scope (invariant 16). */
+const stranger = (t: World) =>
+  t.store.update('me', (me) => ({ ...me, userId: '0190f000-0000-7000-8000-00000000beef' }));
+
+type World = TaskWorld & { readonly app: AppSession };
+
+const TOPIC = '0190f000-0000-7000-8000-0000000c0001';
+const OTHER_TOPIC = '0190f000-0000-7000-8000-0000000c0002';
+const RULE = '0190f000-0000-7000-8000-0000000e0001';
+const STATUS = '0190f000-0000-7000-8000-0000000f0001';
+const RESOLUTION = '0190f000-0000-7000-8000-0000000f0002';
+const FLOW = '0190f000-0000-7000-8000-0000000f0003';
+const UNKNOWN = '0190f000-0000-7000-8000-0000000f0009';
+const OWN = '0190f000-0000-7000-8000-0000000f0004';
+const TASK = '0190f000-0000-7000-8000-000000000001';
+const OTHER_WG = '0190f000-0000-7000-8000-0000000d0002';
+const AT = '2026-12-23T08:00:00.000Z';
+const id = (index: number) => `0190f000-0000-7000-8000-0000000a${String(index).padStart(4, '0')}`;
+const runId = (index: number) => `0190f000-0000-7000-8000-0000000b${String(index).padStart(4, '0')}`;
+
+async function world(options: { member?: boolean } = {}): Promise<World> {
+  const t = await taskWorld({ member: options.member === true });
+  setSwitch(t.store, true);
+  setActiveOrg(t.store, t.org);
+  t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+  t.client.on('POST /v1/events', () => ({ results: [{ scope_id: t.org, scope_seq: 9000 }] }));
+  return { ...t, app: appStandIn({ store: t.store, tasks: t.context }) };
+}
+
+const rule = (t: World, ref: string, extra: Record<string, unknown> = {}) => ({
+  rule_id: ref,
+  org_id: t.org,
+  topic_id: null,
+  trigger: { kind: 'children_done' },
+  condition: {},
+  actions: [{ kind: 'status', status: 'completed' }],
+  state: 'enabled',
+  version: 1,
+  saved_by: t.me.id,
+  saved_at: AT,
+  created_by: t.me.id,
+  created_at: AT,
+  archived_by: null,
+  archived_at: null,
+  ...extra,
+});
+const run = (index: number, extra: Record<string, unknown> = {}) => ({
+  run_id: runId(index),
+  rule_id: RULE,
+  rule_version: 1,
+  task_id: TASK,
+  trigger: 'children_done',
+  outcome: 'done',
+  depth: 0,
+  at: AT,
+  ...extra,
+});
+const TEMPLATES = [
+  {
+    template: 'children_done_parent_done',
+    rule: {
+      topic_id: null,
+      trigger: { kind: 'children_done' },
+      condition: {},
+      actions: [{ kind: 'status', status: 'completed' }],
+      enabled: true,
+    },
+  },
+  {
+    template: 'in_progress_without_agent_offer',
+    rule: {
+      topic_id: null,
+      trigger: { kind: 'status_changed' },
+      condition: { where: { field: 'status', op: '=', value: 'inProgress' } },
+      actions: [{ kind: 'offer' }],
+      enabled: true,
+    },
+  },
+];
+
+/** The hub of the rules: the live and the archived ones (pages of `page` rules), one rule, the catalog, the runs. */
+function hub(
+  t: World,
+  options: {
+    live?: unknown[];
+    archived?: unknown[];
+    page?: number;
+    one?: unknown;
+    runs?: unknown[];
+    runsPage?: number;
+  } = {},
+) {
+  const state = { live: options.live ?? [], archived: options.archived ?? [], one: options.one ?? rule(t, RULE) };
+  const page = options.page ?? 200;
+  t.client.on(`GET /v1/orgs/${t.org}/rules`, (_body, target) => {
+    const query = new URL(target, 'https://hub').searchParams;
+    const list = query.get('archived') === 'true' ? state.archived : state.live;
+    const before = query.get('before');
+    const from = before === null ? 0 : list.findIndex((item) => (item as { rule_id: string }).rule_id === before) + 1;
+    const items = list.slice(from, from + page);
+    const next = from + page < list.length ? (items.at(-1) as { rule_id: string }).rule_id : null;
+    return { rules: items, next_before: next };
+  });
+  t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => ({ rule: state.one }));
+  t.client.on(`GET /v1/orgs/${t.org}/rule-catalog`, () => ({
+    catalog: {
+      triggers: [],
+      trigger_fields: [],
+      actions: [],
+      set_fields: [],
+      notify_to: [],
+      actor: [],
+      actions_max: 10,
+      templates: TEMPLATES,
+    },
+  }));
+  const runs = options.runs ?? [];
+  const runsPage = options.runsPage ?? 10;
+  t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`, (_body, target) => {
+    const query = new URL(target, 'https://hub').searchParams;
+    const limit = Math.min(Number(query.get('limit')), runsPage);
+    const before = query.get('before');
+    const from = before === null ? 0 : runs.findIndex((item) => (item as { run_id: string }).run_id === before) + 1;
+    const items = runs.slice(from, from + limit);
+    return {
+      runs: items,
+      next_before: from + limit < runs.length ? (items.at(-1) as { run_id: string }).run_id : null,
+    };
+  });
+  return state;
+}
+
+function names(t: World, entries: readonly (readonly [string, string, unknown])[], from = 100): void {
+  putSealed(
+    t.store,
+    t.org,
+    entries.map(([kind, ref, body], index) => sealed(t.org, from + index, kind, ref, body as Record<string, unknown>)),
+  );
+}
+
+function locked(t: World, ref: string, seq = 90): void {
+  const entry = sealed(t.org, seq, RULE_KIND, ref, null, 'locked');
+  (entry.event as { header: Record<string, unknown> }).header.ref = ref;
+  putSealed(t.store, t.org, [entry]);
+}
+
+const CONTEXT = (org: string): TopicViewContext => ({ org, topic: TOPIC, name: 'Payments', prefix: null });
+
+function mount(t: World, path: string, locale: Locale = 'en') {
+  const router = createMemoryRouter(
+    [
+      { path: '/o/:org/settings/automation', element: <AutomationScreen /> },
+      { path: '/o/:org/settings/automation/all', element: <AutomationAllScreen /> },
+      { path: '/o/:org/settings/automation/rules/:rule', element: <RuleScreen /> },
+      { path: '/o/:org/settings/automation/rules/:rule/runs', element: <RuleRunsScreen /> },
+      {
+        path: '/o/:org/topics/:topic',
+        element: <Outlet context={CONTEXT(t.org)} />,
+        children: [
+          { path: 'automation', element: <TopicAutomationScreen /> },
+          { path: 'automation/all', element: <TopicAutomationAllScreen /> },
+        ],
+      },
+      { path: '*', element: <p data-testid="elsewhere" /> },
+    ],
+    { initialEntries: [path] },
+  );
+  render(
+    <I18nProvider value={createI18n(locale)}>
+      <AppEnvProvider value={{ app: t.app, credentials: {} as never, origin: 'https://agent.test' }}>
+        <RouterProvider router={router} />
+      </AppEnvProvider>
+    </I18nProvider>,
+  );
+  return router;
+}
+
+const org = (t: World) => `/o/${t.org}/settings/automation`;
+const rulePage = (t: World) => `${org(t)}/rules/${RULE}`;
+const ready = async (testId: string) =>
+  waitFor(() => expect(screen.getByTestId(testId)).toHaveAttribute('data-read', 'true'));
+
+describe('the registration of the automation pages', () => {
+  it('registers its routes, its entry of the category Organization and its topic view', () => {
+    expect(routes.map((route) => [route.path, route.handle])).toEqual([
+      ['/o/:org/settings/automation', { feature: WORK_MANAGEMENT }],
+      ['/o/:org/settings/automation/all', { feature: WORK_MANAGEMENT }],
+      ['/o/:org/settings/automation/rules/:rule', { feature: WORK_MANAGEMENT }],
+      ['/o/:org/settings/automation/rules/:rule/runs', { feature: WORK_MANAGEMENT }],
+      ['/o/:org/topics/:topic/automation/all', { feature: WORK_MANAGEMENT }],
+    ]);
+    expect(routes[4]!.children).toHaveLength(1);
+    expect(nav.map((entry) => [entry.id, entry.to, entry.category, entry.order])).toEqual([
+      ['automation', '/o/:org/settings/automation', 'org', 63.73],
+    ]);
+    expect(topicViews.map((view) => [view.id, view.path, view.order, view.labelKey])).toEqual([
+      ['automation', 'automation', 80, 'worknav.view.automation'],
+    ]);
+  });
+});
+
+describe('the organization page of the rules', () => {
+  it('shows a member the figures and the first ten rules, enabled first, without actions', async () => {
+    const t = await world({ member: true });
+    const live = Array.from({ length: 12 }, (_, index) =>
+      rule(t, id(index), index % 3 === 0 ? { state: 'disabled' } : index === 1 ? { topic_id: TOPIC } : {}),
+    );
+    hub(t, { live });
+    names(t, [
+      [RULE_KIND, id(1), { name: 'Done when merged' }],
+      [TOPIC_KIND, TOPIC, { name: 'Payments' }],
+    ]);
+    mount(t, org(t));
+    await ready('automation.org');
+    expect(screen.getByTestId('automation.org.head')).toHaveTextContent('Automation');
+    expect(screen.getByTestId('automation.org.overview.figure.enabled')).toHaveTextContent('8');
+    expect(screen.getByTestId('automation.org.overview.figure.disabled')).toHaveTextContent('4');
+    const items = screen.getAllByTestId('automation.org.list.item');
+    expect(items).toHaveLength(10);
+    // the enabled rules first: id(1) is the first enabled one
+    expect(within(items[0]!).getByTestId('automation.rule.link')).toHaveTextContent('Done when merged');
+    expect(within(items[0]!).getByTestId('automation.rule.facts')).toHaveTextContent(
+      'The topic Payments · Switched on',
+    );
+    expect(within(items[1]!).getByTestId('automation.rule.link')).toHaveTextContent('Rule without a name');
+    expect(within(items[1]!).getByTestId('automation.rule.facts')).toHaveTextContent('The whole organization');
+    expect(screen.getByTestId('automation.org.overview.show-all')).toHaveTextContent('Show all 12');
+    expect(screen.queryByTestId('automation.org.overview.remainder')).toBeNull();
+    expect(screen.queryByTestId('automation.new.open')).toBeNull();
+    expect(screen.getByTestId('automation.org.readonly')).toBeInTheDocument();
+    expect(t.client.of(`GET /v1/orgs/${t.org}/rules`)[0]!.target).not.toContain('archived');
+    expect(
+      t.client.of(`GET /v1/scopes/${t.org}/events`).some((call) => call.target.includes('kinds=rule.profile')),
+    ).toBe(true);
+  });
+
+  it('says an empty list to a member and to an admin, links the archived ones, and says the bound of live rules', async () => {
+    const t = await world({ member: true });
+    hub(t);
+    mount(t, org(t));
+    await ready('automation.org');
+    expect(screen.getByTestId('automation.org.empty')).toHaveTextContent('There is no rule yet.');
+    expect(screen.getByTestId('automation.org.overview.remainder')).toHaveTextContent('the archived ones too');
+    cleanup();
+    const u = await world();
+    hub(u, { live: Array.from({ length: 200 }, (_, index) => rule(u, id(index))) });
+    mount(u, org(u), 'de');
+    await ready('automation.org');
+    expect(screen.getByTestId('automation.org.full')).toHaveTextContent('200 Regeln');
+    expect(screen.queryByTestId('automation.new.open')).toBeNull();
+    cleanup();
+    const v = await world();
+    hub(v);
+    mount(v, org(v));
+    await ready('automation.org');
+    expect(screen.getByTestId('automation.org.empty')).toHaveTextContent('"New rule"');
+  });
+
+  it('says a failed read with its reason, reads again, and keeps the list when a re-read fails', async () => {
+    const t = await world();
+    let fail = true;
+    hub(t, { live: [rule(t, id(1))] });
+    const list = t.client.on.bind(t.client);
+    list(`GET /v1/orgs/${t.org}/rules`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { rules: [rule(t, id(1))], next_before: null };
+    });
+    mount(t, org(t));
+    expect(await screen.findByTestId('automation.org.read.failed')).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(within(screen.getByTestId('automation.org.read.failed')).getByRole('button'));
+    await ready('automation.org');
+    expect(screen.getAllByTestId('automation.org.list.item')).toHaveLength(1);
+  });
+
+  it('tells a reader without the organization scope that its configuration is not open', async () => {
+    const t = await world();
+    hub(t);
+    stranger(t);
+    mount(t, org(t));
+    expect(await screen.findByTestId('automation.org.not-open')).toBeInTheDocument();
+  });
+});
+
+describe('a new rule', () => {
+  it('saves a ready rule with its name, its description and the switch, and reads the page again', async () => {
+    const t = await world();
+    hub(t);
+    mount(t, org(t));
+    await ready('automation.org');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    const dialog = await screen.findByTestId('automation.new');
+    expect(within(dialog).getAllByTestId('automation.new.choice')).toHaveLength(2);
+    const name = within(dialog).getByTestId('automation.dialog.name') as HTMLInputElement;
+    expect(name.value).toBe('Sub-tasks done, parent done');
+    // the name follows the choice until the person types one
+    fireEvent.click(within(within(dialog).getAllByTestId('automation.new.choice')[1]!).getByRole('radio'));
+    expect(name.value).toBe('In progress without an agent: offer an agent');
+    fireEvent.change(name, { target: { value: '  Offer an agent  ' } });
+    fireEvent.click(within(within(dialog).getAllByTestId('automation.new.choice')[0]!).getByRole('radio'));
+    expect(name.value).toBe('  Offer an agent  ');
+    fireEvent.click(within(within(dialog).getAllByTestId('automation.new.choice')[1]!).getByRole('radio'));
+    fireEvent.change(within(dialog).getByTestId('automation.dialog.description'), { target: { value: 'Why.' } });
+    fireEvent.click(within(dialog).getByTestId('automation.new.enabled'));
+    t.client.on(`PUT /v1/orgs/${t.org}/rules/${'x'}`, () => null);
+    const reads = t.client.of(`GET /v1/orgs/${t.org}/rules`).length;
+    let put: { target: string; body: unknown } | null = null;
+    t.client.on('PUT', () => null);
+    const original = t.client.request.bind(t.client);
+    vi.spyOn(t.client, 'request').mockImplementation(async (method, target, init) => {
+      if (method === 'PUT' && target.startsWith(`/v1/orgs/${t.org}/rules/`)) {
+        put = { target, body: init?.body };
+        const ref = target.split('/').at(-1)!;
+        return { rule: rule(t, ref, { state: 'disabled', trigger: { kind: 'status_changed' } }) };
+      }
+      return original(method, target, init);
+    });
+    fireEvent.submit(within(dialog).getByTestId('automation.new.form'));
+    await waitFor(() => expect(screen.queryByTestId('automation.new')).toBeNull());
+    expect(put!.body).toEqual({
+      topic_id: null,
+      trigger: { kind: 'status_changed' },
+      condition: { where: { field: 'status', op: '=', value: 'inProgress' } },
+      actions: [{ kind: 'offer' }],
+      enabled: false,
+    });
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    expect(screen.getByTestId('automation.org.notice')).toHaveTextContent('The rule "Offer an agent" is saved.');
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/rules`).length).toBe(reads + 1));
+  });
+
+  it('refuses a name or a description out of the contract before anything is sent', async () => {
+    const t = await world();
+    hub(t);
+    mount(t, org(t), 'de');
+    await ready('automation.org');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    const dialog = await screen.findByTestId('automation.new');
+    fireEvent.change(within(dialog).getByTestId('automation.dialog.name'), { target: { value: 'x'.repeat(101) } });
+    fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+    expect(within(dialog).getByTestId('automation.dialog.invalid')).toHaveTextContent('1 bis 100 Zeichen');
+    expect(within(dialog).getByTestId('automation.dialog.name')).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(within(dialog).getByTestId('automation.dialog.name'), { target: { value: 'Gut' } });
+    fireEvent.change(within(dialog).getByTestId('automation.dialog.description'), {
+      target: { value: 'x'.repeat(2001) },
+    });
+    fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+    expect(within(dialog).getByTestId('automation.dialog.invalid')).toHaveTextContent('höchstens 2000 Zeichen');
+    expect(t.client.calls.some((call) => call.method === 'PUT')).toBe(false);
+    fireEvent.click(within(dialog).getByTestId('automation.new.cancel'));
+    expect(screen.queryByTestId('automation.new')).toBeNull();
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    fireEvent.keyDown(await screen.findByTestId('automation.new'), { key: 'Escape' });
+    expect(screen.queryByTestId('automation.new')).toBeNull();
+  });
+
+  it('says a refused rule, keeps a stored rule whose name failed, and reads the page again when closed', async () => {
+    const t = await world();
+    hub(t);
+    let refuse = true;
+    const original = t.client.request.bind(t.client);
+    vi.spyOn(t.client, 'request').mockImplementation(async (method, target, init) => {
+      if (method === 'PUT' && target.startsWith(`/v1/orgs/${t.org}/rules/`)) {
+        if (refuse) throw new HubError('quota_exceeded', 413);
+        return { rule: rule(t, target.split('/').at(-1)!) };
+      }
+      if (method === 'POST' && target === '/v1/events') throw new HubError('forbidden', 403);
+      return original(method, target, init);
+    });
+    mount(t, org(t));
+    await ready('automation.org');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    const dialog = await screen.findByTestId('automation.new');
+    fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+    expect(await within(dialog).findByTestId('automation.new.failed')).toHaveTextContent('could not be saved');
+    refuse = false;
+    fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+    expect(await within(dialog).findByTestId('automation.new.stored')).toBeInTheDocument();
+    expect(await within(dialog).findByTestId('automation.new.failed')).toHaveTextContent('its name could not be saved');
+    const puts = vi.mocked(t.client.request).mock.calls.filter(([method]) => method === 'PUT');
+    // the second save stored the rule; a third one would only send the name again
+    fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+    await waitFor(() => expect(within(dialog).queryByTestId('automation.new.saving')).toBeNull());
+    expect(vi.mocked(t.client.request).mock.calls.filter(([method]) => method === 'PUT')).toHaveLength(puts.length);
+    const reads = t.client.of(`GET /v1/orgs/${t.org}/rules`).length;
+    fireEvent.click(within(dialog).getByTestId('automation.new.cancel'));
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/rules`).length).toBe(reads + 1));
+  });
+
+  it('says a catalog that could not be read, asks once while the read is on its way, and drops a late answer', async () => {
+    const t = await world();
+    hub(t);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let fail = true;
+    t.client.on(`GET /v1/orgs/${t.org}/rule-catalog`, async () => {
+      await gate;
+      if (fail) throw new HubError('unavailable', 503);
+      return { catalog: { templates: TEMPLATES } };
+    });
+    mount(t, org(t));
+    await ready('automation.org');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    expect(screen.getByTestId('automation.new.open')).toHaveTextContent('Loading the ready rules');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    await act(async () => release());
+    expect(await screen.findByTestId('automation.org.notice')).toHaveTextContent('could not be read');
+    expect(t.client.of(`GET /v1/orgs/${t.org}/rule-catalog`)).toHaveLength(1);
+    fail = false;
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    expect(await screen.findByTestId('automation.new')).toBeInTheDocument();
+  });
+
+  it('drops the answer of the catalog when the page went away', async () => {
+    const t = await world();
+    hub(t);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/rule-catalog`, async () => {
+      await gate;
+      throw new HubError('unavailable', 503);
+    });
+    const router = mount(t, org(t));
+    await ready('automation.org');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    await act(async () => router.navigate('/elsewhere'));
+    await act(async () => release());
+    expect(screen.getByTestId('elsewhere')).toBeInTheDocument();
+    cleanup();
+    const u = await world();
+    hub(u);
+    let let_go = () => {};
+    const later = new Promise<void>((resolve) => {
+      let_go = resolve;
+    });
+    u.client.on(`GET /v1/orgs/${u.org}/rule-catalog`, async () => {
+      await later;
+      return { catalog: { templates: TEMPLATES } };
+    });
+    const second = mount(u, org(u));
+    await ready('automation.org');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    await act(async () => second.navigate('/elsewhere'));
+    await act(async () => let_go());
+    expect(screen.queryByTestId('automation.new')).toBeNull();
+  });
+
+  it('says a catalog without a ready rule instead of an empty dialog', async () => {
+    const t = await world();
+    hub(t);
+    t.client.on(`GET /v1/orgs/${t.org}/rule-catalog`, () => ({ catalog: { templates: [] } }));
+    mount(t, org(t));
+    await ready('automation.org');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    expect(await screen.findByTestId('automation.org.notice')).toHaveTextContent('no ready rule');
+    expect(screen.queryByTestId('automation.new')).toBeNull();
+  });
+
+  it('sends a new rule once while it is on its way', async () => {
+    const t = await world();
+    hub(t);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    t.client.on('POST /v1/events', async () => {
+      await gate;
+      return { results: [{ scope_id: t.org, scope_seq: 9001 }] };
+    });
+    const original = t.client.request.bind(t.client);
+    vi.spyOn(t.client, 'request').mockImplementation(async (method, target, init) =>
+      method === 'PUT' ? { rule: rule(t, target.split('/').at(-1)!) } : original(method, target, init),
+    );
+    mount(t, org(t));
+    await ready('automation.org');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    const dialog = await screen.findByTestId('automation.new');
+    fireEvent.submit(within(dialog).getByTestId('automation.new.form'));
+    expect(await within(dialog).findByTestId('automation.new.saving')).toBeInTheDocument();
+    fireEvent.submit(within(dialog).getByTestId('automation.new.form'));
+    await act(async () => release());
+    await waitFor(() => expect(screen.queryByTestId('automation.new')).toBeNull());
+    expect(vi.mocked(t.client.request).mock.calls.filter(([method]) => method === 'PUT')).toHaveLength(1);
+  });
+
+  it('names a ready rule the page does not know by its sentences', () => {
+    const words = {
+      trigger: () => 'When a task is created.',
+      action: () => 'Tell the watchers.',
+    } as unknown as RuleWords;
+    const t = (key: string) => key;
+    expect(
+      templateWords(t, words, {
+        template: 'later_rule',
+        rule: {
+          topic_id: null,
+          trigger: { kind: 'task_created' },
+          condition: {},
+          actions: [{ kind: 'notify', to: 'watchers' }],
+          enabled: true,
+        },
+      }),
+    ).toEqual({ name: 'automation.template.other', what: 'When a task is created. Tell the watchers.' });
+  });
+});
+
+describe('the full lists of the rules', () => {
+  it('lists every rule with the archived ones page by page, and says a failed next page', async () => {
+    const t = await world();
+    const archived = Array.from({ length: 5 }, (_, index) =>
+      rule(t, id(100 + index), { state: 'archived', archived_at: AT }),
+    );
+    hub(t, { live: [rule(t, id(1))], archived, page: 2 });
+    mount(t, `${org(t)}/all`);
+    await waitFor(() =>
+      expect(screen.getByTestId('automation.org.all.page.read')).toHaveAttribute('data-read', 'true'),
+    );
+    expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(3);
+    fireEvent.click(await screen.findByRole('button', { name: /load more/i }));
+    await waitFor(() => expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(5));
+    const list = t.client.of(`GET /v1/orgs/${t.org}/rules`);
+    expect(list.at(-1)!.target).toContain(`before=${id(101)}`);
+    t.client.on(`GET /v1/orgs/${t.org}/rules`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    expect(await screen.findByTestId('automation.org.all.more-failed')).toHaveTextContent('could not be read');
+    expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(5);
+  });
+
+  it('says an empty full list, a failed read and a reader without the scope', async () => {
+    const t = await world();
+    hub(t);
+    mount(t, `${org(t)}/all`);
+    expect(await screen.findByTestId('automation.org.all.empty')).toBeInTheDocument();
+    cleanup();
+    const u = await world();
+    u.client.on(`GET /v1/orgs/${u.org}/rules`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(u, `${org(u)}/all`);
+    expect(await screen.findByTestId('automation.org.all.read.failed')).toBeInTheDocument();
+    cleanup();
+    const v = await world();
+    hub(v);
+    stranger(v);
+    mount(v, `${org(v)}/all`);
+    expect(await screen.findByTestId('automation.org.all.not-open')).toBeInTheDocument();
+  });
+});
+
+describe('the automation of a topic', () => {
+  it('shows the rules of the topic and of the organization, and saves a new rule for the topic', async () => {
+    const t = await world();
+    hub(t, { live: [rule(t, id(1), { topic_id: TOPIC }), rule(t, id(2))] });
+    names(t, [[TOPIC_KIND, TOPIC, { name: 'Payments' }]]);
+    mount(t, `/o/${t.org}/topics/${TOPIC}/automation`);
+    await ready('automation.topic');
+    expect(screen.getByTestId('automation.topic.head')).toHaveTextContent('Automation of Payments');
+    expect(t.client.of(`GET /v1/orgs/${t.org}/rules`)[0]!.target).toContain(`topic=${TOPIC}`);
+    expect(screen.getAllByTestId('automation.topic.list.item')).toHaveLength(2);
+    const original = t.client.request.bind(t.client);
+    let body: unknown = null;
+    vi.spyOn(t.client, 'request').mockImplementation(async (method, target, init) => {
+      if (method === 'PUT') {
+        body = init?.body;
+        return { rule: rule(t, target.split('/').at(-1)!, { topic_id: TOPIC }) };
+      }
+      return original(method, target, init);
+    });
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    const dialog = await screen.findByTestId('automation.new');
+    expect(dialog).toHaveTextContent('New rule for this topic');
+    fireEvent.submit(within(dialog).getByTestId('automation.new.form'));
+    await waitFor(() => expect(screen.queryByTestId('automation.new')).toBeNull());
+    expect(body).toMatchObject({ topic_id: TOPIC, enabled: true });
+  });
+
+  it('lists the topic full list with its way back', async () => {
+    const t = await world();
+    hub(t, { live: [rule(t, id(1), { topic_id: OTHER_TOPIC })] });
+    mount(t, `/o/${t.org}/topics/${TOPIC}/automation/all`, 'de');
+    await waitFor(() => expect(screen.getAllByTestId('automation.topic.all.item')).toHaveLength(1));
+    // a topic whose name is not known here is said in words
+    expect(screen.getByTestId('automation.rule.facts')).toHaveTextContent(
+      'Ein Thema, dessen Name hier nicht bekannt ist',
+    );
+    expect(screen.getByText('Zurück zur Automatisierung des Themas')).toBeInTheDocument();
+    expect(t.client.of(`GET /v1/orgs/${t.org}/rules`).some((call) => call.target.includes(`topic=${TOPIC}`))).toBe(
+      true,
+    );
+  });
+});
+
+describe('the page of a rule', () => {
+  it('says a rule with every kind of action and condition in words', async () => {
+    const t = await world({ member: true });
+    hub(t, {
+      one: rule(t, RULE, {
+        topic_id: TOPIC,
+        trigger: { kind: 'field_changed', field: 'urgency' },
+        condition: {
+          actor: 'person',
+          where: {
+            and: [
+              { field: 'topic', op: '=', value: TOPIC },
+              { field: 'workflow_status', op: '=', value: STATUS },
+            ],
+          },
+        },
+        actions: [
+          { kind: 'status', status: 'inProgress' },
+          { kind: 'status', status_id: STATUS },
+          { kind: 'status', status_id: UNKNOWN },
+          { kind: 'assign', to: 'actor' },
+          { kind: 'assign', to: 'nobody' },
+          { kind: 'field', field: 'urgency', value: 'high' },
+          { kind: 'field', field: 'resolution_id', value: RESOLUTION },
+          { kind: 'field', field: 'estimate_seconds', value: 9000 },
+          { kind: 'field', field: 'due_date', value: null },
+          { kind: 'offer' },
+        ],
+        version: 3,
+      }),
+    });
+    names(t, [
+      [RULE_KIND, RULE, { name: 'Busy work', description: 'Line one\nline two' }],
+      [TOPIC_KIND, TOPIC, { name: 'Payments' }],
+      [WORKFLOW_KIND, FLOW, { name: 'Flow', statuses: { [STATUS]: 'Review' }, transitions: {} }],
+      [RESOLUTION_KIND, RESOLUTION, { name: 'Fixed' }],
+    ]);
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    expect(screen.getByTestId('automation.rule.head')).toHaveTextContent('Busy work');
+    expect(screen.getByTestId('automation.rule.description')).toHaveTextContent('Line one');
+    expect(screen.getByTestId('automation.rule.scope')).toHaveTextContent('The topic Payments');
+    expect(screen.getByTestId('automation.rule.trigger')).toHaveTextContent(
+      'When the field "Priority" of a task changes.',
+    );
+    expect(screen.getByTestId('automation.rule.condition')).toHaveTextContent(
+      'Only when a person caused the change.Only when the task matches the query: topic = Payments AND workflow_status = Review',
+    );
+    const actions = within(screen.getByTestId('automation.rule.actions')).getAllByRole('listitem');
+    expect(actions.map((item) => item.textContent)).toEqual([
+      'Move the task to "In progress".',
+      'Move the task to "Review".',
+      'Move the task to a status whose name is not known here.',
+      'Assign the task to the person who caused the change.',
+      'Take the task from its assignee.',
+      'Set the field "Priority" to "High".',
+      'Set the field "Resolution" to "Fixed".',
+      'Set the field "Original estimate" to "2 h 30 min".',
+      'Clear the field "Due date".',
+      'Offer to start an agent on the task. The platform starts nothing by itself.',
+    ]);
+    expect(screen.getByTestId('automation.rule.saved')).toHaveTextContent('version 3');
+    expect(screen.queryByTestId('automation.rule.tools')).toBeNull();
+  });
+
+  it('says the other actions, conditions and triggers in German, with names not known here in words', async () => {
+    const t = await world({ member: true });
+    hub(t, {
+      one: rule(t, RULE, {
+        topic_id: UNKNOWN,
+        trigger: { kind: 'field_changed', field: 'later_field' },
+        condition: {
+          actor: t.me.id,
+          where: {
+            and: [
+              { field: 'assignee', op: 'in', values: [UNKNOWN, t.me.id] },
+              { field: 'own_type', op: 'in', values: [OWN, UNKNOWN] },
+              { field: 'resolution', op: '=', value: UNKNOWN },
+              { field: 'sprint', op: '=', value: UNKNOWN },
+            ],
+          },
+        },
+        actions: [
+          { kind: 'assign', to: t.me.id },
+          { kind: 'field', field: 'topic_id', value: UNKNOWN },
+          { kind: 'field', field: 'topic_id', value: TOPIC },
+          { kind: 'field', field: 'resolution_id', value: UNKNOWN },
+          { kind: 'field', field: 'sprint_id', value: UNKNOWN },
+          { kind: 'field', field: 'points', value: 5 },
+          { kind: 'field', field: 'start_date', value: '2026-12-24' },
+          { kind: 'watch', who: 'actor' },
+          { kind: 'notify', to: 'watchers' },
+          { kind: 'notify', to: t.me.id },
+        ],
+      }),
+    });
+    names(t, [
+      [TOPIC_KIND, TOPIC, { name: 'Payments' }],
+      [TYPE_KIND, OWN, { name: 'Spike' }],
+    ]);
+    const profile = sealed(t.org, 50, 'member.profile', t.me.id, { display_name: 'Bob' });
+    putSealed(t.store, t.org, [{ ...profile, header: { ...profile.header!, author: t.me.id } }]);
+    mount(t, rulePage(t), 'de');
+    await ready('automation.rule.page');
+    expect(screen.getByTestId('automation.rule.no-name')).toHaveTextContent('noch keinen Namen');
+    expect(screen.getByTestId('automation.rule.scope')).toHaveTextContent(
+      'Ein Thema, dessen Name hier nicht bekannt ist',
+    );
+    expect(screen.getByTestId('automation.rule.trigger')).toHaveTextContent('"later_field"');
+    expect(screen.getByTestId('automation.rule.condition')).toHaveTextContent('die Änderung verursacht hat');
+    expect(screen.getByTestId('automation.rule.condition')).toHaveTextContent(
+      'assignee IN ((hier nicht bekannt), Bob) AND own_type IN (Spike, (hier nicht bekannt)) AND resolution = (hier nicht bekannt) AND sprint = (hier nicht bekannt)',
+    );
+    const actions = within(screen.getByTestId('automation.rule.actions')).getAllByRole('listitem');
+    expect(actions.map((item) => item.textContent)).toEqual([
+      'Den Task dieser Person zuweisen: Bob.',
+      'Das Feld "Thema" auf "ein Thema, dessen Name hier nicht bekannt ist" setzen.',
+      'Das Feld "Thema" auf "Payments" setzen.',
+      'Das Feld "Lösung" auf "eine Lösung, deren Name hier nicht bekannt ist" setzen.',
+      'Das Feld "Sprint" auf "ein gewählter Sprint" setzen.',
+      'Das Feld "Story Points" auf "5" setzen.',
+      'Das Feld "Startdatum" auf "2026-12-24" setzen.',
+      'Die Person, die die Änderung verursacht hat, als Beobachter hinzufügen.',
+      'Die Beobachter benachrichtigen.',
+      'Diese Person benachrichtigen: Bob.',
+    ]);
+  });
+
+  it('says a rule without a condition, one whose actor is nobody, and a locked name', async () => {
+    const t = await world({ member: true });
+    hub(t);
+    locked(t, RULE);
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    expect(screen.getByTestId('automation.rule.condition')).toHaveTextContent('Always.');
+    expect(screen.getByTestId('automation.rule.head')).toHaveTextContent('Name not readable here');
+    expect(screen.getByTestId('automation.rule.no-name')).toHaveTextContent('cannot be read in this browser');
+    cleanup();
+    const u = await world({ member: true });
+    hub(u, {
+      one: rule(u, RULE, {
+        condition: { actor: 'nobody' },
+        actions: [
+          { kind: 'watch', who: u.me.id },
+          { kind: 'assign', to: u.me.id },
+        ],
+      }),
+    });
+    mount(u, rulePage(u));
+    await ready('automation.rule.page');
+    expect(screen.getByTestId('automation.rule.condition')).toHaveTextContent('no person caused the change');
+    const actions = within(screen.getByTestId('automation.rule.actions')).getAllByRole('listitem');
+    expect(actions[0]).toHaveTextContent(/^Add this person as a watcher: .+\.$/);
+    expect(actions[1]).toHaveTextContent(/^Assign the task to this person: .+\.$/);
+  });
+
+  it('says an unknown rule, a failed read with its stale state, and a reader without the scope', async () => {
+    const t = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => {
+      throw new HubError('not_found', 404);
+    });
+    mount(t, rulePage(t));
+    expect(await screen.findByTestId('automation.rule.unknown')).toBeInTheDocument();
+    expect(screen.getByTestId('automation.rule.head')).toHaveTextContent('Rule');
+    cleanup();
+    const u = await world();
+    u.client.on(`GET /v1/orgs/${u.org}/rules/${RULE}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(u, rulePage(u));
+    expect(await screen.findByTestId('automation.rule.read.failed')).toBeInTheDocument();
+    cleanup();
+    const v = await world();
+    hub(v);
+    stranger(v);
+    mount(v, rulePage(v));
+    expect(await screen.findByTestId('automation.rule.not-open')).toBeInTheDocument();
+  });
+
+  it('changes the name and description of a rule, refuses one out of contract, and says a refused and a locked write', async () => {
+    const t = await world();
+    hub(t);
+    names(t, [[RULE_KIND, RULE, { name: 'Old', description: 'Old text' }]]);
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    fireEvent.click(screen.getByTestId('automation.rule.rename'));
+    let dialog = await screen.findByTestId('automation.profile');
+    expect((within(dialog).getByTestId('automation.dialog.description') as HTMLTextAreaElement).value).toBe('Old text');
+    fireEvent.change(within(dialog).getByTestId('automation.dialog.name'), { target: { value: '' } });
+    fireEvent.click(within(dialog).getByTestId('automation.profile.save'));
+    expect(within(dialog).getByTestId('automation.dialog.invalid')).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByTestId('automation.dialog.name'), { target: { value: 'New' } });
+    fireEvent.change(within(dialog).getByTestId('automation.dialog.description'), {
+      target: { value: 'x'.repeat(2001) },
+    });
+    fireEvent.click(within(dialog).getByTestId('automation.profile.save'));
+    expect(within(dialog).getByTestId('automation.dialog.invalid')).toHaveTextContent('2000');
+    fireEvent.change(within(dialog).getByTestId('automation.dialog.description'), { target: { value: '' } });
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('forbidden', 403);
+    });
+    fireEvent.submit(within(dialog).getByTestId('automation.profile.form'));
+    expect(await within(dialog).findByTestId('automation.profile.failed')).toHaveTextContent('could not be saved');
+    t.client.on('POST /v1/events', () => ({ results: [{ scope_id: t.org, scope_seq: 9001 }] }));
+    fireEvent.submit(within(dialog).getByTestId('automation.profile.form'));
+    await waitFor(() => expect(screen.queryByTestId('automation.profile')).toBeNull());
+    expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('"New" are saved');
+    // a newest name this browser cannot open cannot be replaced here
+    locked(t, RULE, 9500);
+    fireEvent.click(screen.getByTestId('automation.rule.rename'));
+    dialog = await screen.findByTestId('automation.profile');
+    fireEvent.change(within(dialog).getByTestId('automation.dialog.name'), { target: { value: 'Other' } });
+    fireEvent.submit(within(dialog).getByTestId('automation.profile.form'));
+    expect(await within(dialog).findByTestId('automation.profile.failed')).toHaveAttribute('data-code', 'locked');
+    fireEvent.click(within(dialog).getByTestId('automation.profile.cancel'));
+    expect(screen.queryByTestId('automation.profile')).toBeNull();
+  });
+
+  it('changes a name that has no description, once while it is on its way', async () => {
+    const t = await world();
+    hub(t);
+    names(t, [[RULE_KIND, RULE, { name: 'Only a name' }]]);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    t.client.on('POST /v1/events', async () => {
+      await gate;
+      return { results: [{ scope_id: t.org, scope_seq: 9001 }] };
+    });
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    expect(screen.queryByTestId('automation.rule.description')).toBeNull();
+    fireEvent.click(screen.getByTestId('automation.rule.rename'));
+    const dialog = await screen.findByTestId('automation.profile');
+    expect((within(dialog).getByTestId('automation.dialog.description') as HTMLTextAreaElement).value).toBe('');
+    fireEvent.submit(within(dialog).getByTestId('automation.profile.form'));
+    expect(await within(dialog).findByTestId('automation.profile.saving')).toBeInTheDocument();
+    fireEvent.submit(within(dialog).getByTestId('automation.profile.form'));
+    await act(async () => release());
+    await waitFor(() => expect(screen.queryByTestId('automation.profile')).toBeNull());
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
+  it('shows the rule when the names of its actions cannot be read', async () => {
+    const t = await world({ member: true });
+    hub(t, { one: rule(t, RULE, { actions: [{ kind: 'status', status_id: STATUS }] }) });
+    t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) => {
+      if (target.includes('workflow.profile') || target.includes('resolution.profile')) {
+        throw new HubError('unavailable', 503);
+      }
+      return { events: [], next_before: null };
+    });
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    expect(screen.getByTestId('automation.rule.actions')).toHaveTextContent('a status whose name is not known here');
+  });
+
+  it('switches a rule off and on on the state read right before the write, and says what it found', async () => {
+    const t = await world();
+    const state = hub(t);
+    t.client.on(`PUT /v1/orgs/${t.org}/rules/${RULE}`, (body) => {
+      state.one = rule(t, RULE, { state: (body as { enabled: boolean }).enabled ? 'enabled' : 'disabled' });
+      return { rule: state.one };
+    });
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    fireEvent.click(screen.getByTestId('automation.rule.switch'));
+    // held until the re-read answered
+    fireEvent.click(screen.getByTestId('automation.rule.switch'));
+    await waitFor(() => expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('is switched off'));
+    await ready('automation.rule.page');
+    expect(screen.getByTestId('automation.rule.state')).toHaveAttribute('data-state', 'disabled');
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/rules/${RULE}`)).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('automation.rule.switch'));
+    await waitFor(() => expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('is switched on'));
+    await ready('automation.rule.page');
+    // another admin switched it meanwhile: nothing is written, the page says so
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => ({ rule: rule(t, RULE, { state: 'disabled' }) }));
+    fireEvent.click(screen.getByTestId('automation.rule.switch'));
+    await waitFor(() => expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('already switched off'));
+    await ready('automation.rule.page');
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => ({ rule: rule(t, RULE, { state: 'enabled' }) }));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('automation.rule.switch'));
+    });
+    await ready('automation.rule.page');
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => ({ rule: rule(t, RULE, { state: 'disabled' }) }));
+    // the page shows "switch off" for an enabled rule; the hub holds it off now: "already switched off" in the other way
+    fireEvent.click(screen.getByTestId('automation.rule.switch'));
+    await waitFor(() =>
+      expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent(/already switched (on|off)/),
+    );
+    await ready('automation.rule.page');
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => ({ rule: rule(t, RULE, { state: 'disabled' }) }));
+    await ready('automation.rule.page');
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => ({ rule: rule(t, RULE, { state: 'enabled' }) }));
+    fireEvent.click(screen.getByTestId('automation.rule.switch'));
+    await waitFor(() => expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent(/already switched on/));
+  });
+
+  it('says a switch of a rule archived meanwhile and a refused switch', async () => {
+    const t = await world();
+    hub(t);
+    mount(t, rulePage(t), 'de');
+    await ready('automation.rule.page');
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => ({
+      rule: rule(t, RULE, { state: 'archived', archived_at: AT }),
+    }));
+    fireEvent.click(screen.getByTestId('automation.rule.switch'));
+    await waitFor(() =>
+      expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('inzwischen archiviert'),
+    );
+    await ready('automation.rule.page');
+    expect(screen.getByTestId('automation.rule.archived')).toBeInTheDocument();
+    expect(screen.queryByTestId('automation.rule.tools')).toBeNull();
+    cleanup();
+    const u = await world();
+    hub(u);
+    u.client.on(`PUT /v1/orgs/${u.org}/rules/${RULE}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    mount(u, rulePage(u));
+    await ready('automation.rule.page');
+    fireEvent.click(screen.getByTestId('automation.rule.switch'));
+    await waitFor(() =>
+      expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('could not be switched'),
+    );
+  });
+
+  it('archives a rule after its confirmation, and says a refused archive', async () => {
+    const t = await world();
+    const state = hub(t);
+    t.client.on(`POST /v1/orgs/${t.org}/rules/${RULE}/archive`, () => {
+      state.one = rule(t, RULE, { state: 'archived', archived_at: AT });
+      return { rule: state.one };
+    });
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    fireEvent.click(screen.getByTestId('automation.rule.archive'));
+    let dialog = await screen.findByTestId('automation.archive');
+    fireEvent.click(within(dialog).getByTestId('automation.archive.cancel'));
+    expect(screen.queryByTestId('automation.archive')).toBeNull();
+    fireEvent.click(screen.getByTestId('automation.rule.archive'));
+    dialog = await screen.findByTestId('automation.archive');
+    fireEvent.click(within(dialog).getByTestId('automation.archive.confirm'));
+    await waitFor(() => expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('is archived'));
+    await ready('automation.rule.page');
+    expect(screen.getByTestId('automation.rule.state')).toHaveAttribute('data-state', 'archived');
+    cleanup();
+    const u = await world();
+    hub(u);
+    u.client.on(`POST /v1/orgs/${u.org}/rules/${RULE}/archive`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    mount(u, rulePage(u));
+    await ready('automation.rule.page');
+    // held while the page reads: a click on a held action does nothing
+    fireEvent.click(screen.getByTestId('automation.rule.archive'));
+    fireEvent.click(within(await screen.findByTestId('automation.archive')).getByTestId('automation.archive.confirm'));
+    await waitFor(() =>
+      expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('could not be archived'),
+    );
+  });
+
+  it('holds the switch and the archive while the page reads again', async () => {
+    const t = await world();
+    hub(t);
+    let release = () => {};
+    let gate = Promise.resolve();
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, async () => {
+      await gate;
+      return { rule: rule(t, RULE) };
+    });
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fireEvent.click(screen.getByTestId('automation.rule.rename'));
+    const dialog = await screen.findByTestId('automation.profile');
+    fireEvent.change(within(dialog).getByTestId('automation.dialog.name'), { target: { value: 'Named' } });
+    fireEvent.submit(within(dialog).getByTestId('automation.profile.form'));
+    await waitFor(() => expect(screen.queryByTestId('automation.profile')).toBeNull());
+    expect(screen.getByTestId('automation.rule.switch')).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(screen.getByTestId('automation.rule.switch'));
+    fireEvent.click(screen.getByTestId('automation.rule.archive'));
+    expect(screen.queryByTestId('automation.archive')).toBeNull();
+    await act(async () => release());
+    await ready('automation.rule.page');
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/rules/${RULE}`)).toHaveLength(0);
+  });
+});
+
+describe('the runs of a rule', () => {
+  it('shows the first ten runs of the reader workgroup with their task, outcome and depth, and links the rest', async () => {
+    const t = await world({ member: true });
+    const runs = Array.from({ length: 12 }, (_, index) =>
+      run(index, index === 1 ? { outcome: 'loop', depth: 2 } : index === 2 ? { task_id: UNKNOWN } : {}),
+    );
+    hub(t, { runs });
+    putTasks(t.store, [taskRow(t, { task_id: TASK, number: 7 }) as unknown as TaskRow]);
+    const title = sealed(t.wg, 1, 'task.meta', 'unused', { title: 'Ship the invoice' });
+    putSealed(t.store, t.wg, [{ ...title, header: { ...title.header!, task: TASK, author: t.me.id } }]);
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    const items = await screen.findAllByTestId('automation.runs.list.item');
+    expect(items).toHaveLength(10);
+    expect(within(items[1]!).getByTestId('automation.run.outcome')).toHaveTextContent(
+      'the rule already ran in this chain',
+    );
+    expect(within(items[1]!).getByTestId('automation.run.depth')).toHaveTextContent('Step 2');
+    expect(within(items[0]!).getByTestId('automation.run.task')).toHaveTextContent('Ship the invoice');
+    expect(within(items[2]!).getByTestId('automation.run.task')).toHaveTextContent('Task');
+    expect(within(items[2]!).getByTestId('automation.run.task')).toHaveAttribute('href', `/o/${t.org}/t/${UNKNOWN}`);
+    expect(t.client.of(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`)[0]!.target).toContain(`workgroup=${t.wg}&limit=10`);
+    expect(screen.getByTestId('automation.runs.overview.remainder')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/settings/automation/rules/${RULE}/runs?workgroup=${t.wg}`,
+    );
+    expect(screen.queryByTestId('automation.runs.workgroup')).toBeNull();
+  });
+
+  it('says no runs, a failed read that reads again, and a reader of no workgroup', async () => {
+    const t = await world({ member: true });
+    hub(t);
+    mount(t, rulePage(t));
+    expect(await screen.findByTestId('automation.runs.empty')).toBeInTheDocument();
+    cleanup();
+    const u = await world({ member: true });
+    hub(u, { runs: [run(1)] });
+    let fail = true;
+    const runsRoute = `GET /v1/orgs/${u.org}/rules/${RULE}/runs`;
+    u.client.on(runsRoute, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { runs: [run(1)], next_before: null };
+    });
+    mount(u, rulePage(u));
+    expect(await screen.findByTestId('automation.runs.failed')).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByTestId('automation.runs.retry'));
+    expect(await screen.findAllByTestId('automation.runs.list.item')).toHaveLength(1);
+  });
+
+  it('lets a reader of two workgroups choose whose runs are shown', async () => {
+    readable.extra = OTHER_WG;
+    const t = await world({ member: true });
+    hub(t, { runs: [run(1)] });
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    const choice = (await screen.findByTestId('automation.runs.workgroup')) as HTMLSelectElement;
+    expect(within(choice).getAllByRole('option')).toHaveLength(2);
+    fireEvent.change(choice, { target: { value: OTHER_WG } });
+    await waitFor(() =>
+      expect(t.client.of(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`).at(-1)!.target).toContain(`workgroup=${OTHER_WG}`),
+    );
+  });
+
+  it('lists every run of a workgroup page by page, and says a failed next page', async () => {
+    readable.extra = OTHER_WG;
+    const t = await world({ member: true });
+    names(t, [[RULE_KIND, RULE, { name: 'Busy work' }]]);
+    hub(t, { runs: Array.from({ length: 5 }, (_, index) => run(index)), runsPage: 2 });
+    mount(t, `${rulePage(t)}/runs?workgroup=${OTHER_WG}`);
+    await waitFor(() => expect(screen.getByTestId('automation.runs.page.read')).toHaveAttribute('data-read', 'true'));
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Runs of Busy work');
+    expect(screen.getAllByTestId('automation.runs.item')).toHaveLength(2);
+    expect((screen.getByTestId('automation.runs.page.workgroup') as HTMLSelectElement).value).toBe(OTHER_WG);
+    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    await waitFor(() => expect(screen.getAllByTestId('automation.runs.item')).toHaveLength(4));
+    expect(t.client.of(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`).at(-1)!.target).toContain(`before=${runId(1)}`);
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    expect(await screen.findByTestId('automation.runs.more-failed')).toBeInTheDocument();
+  });
+
+  it('drops a next page of runs that answers after the workgroup changed', async () => {
+    readable.extra = OTHER_WG;
+    const t = await world({ member: true });
+    const runs = Array.from({ length: 4 }, (_, index) => run(index));
+    hub(t, { runs, runsPage: 2 });
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`, async (_body, target) => {
+      if (target.includes('before=')) await gate;
+      return {
+        runs: runs.slice(target.includes('before=') ? 2 : 0).slice(0, 2),
+        next_before: target.includes('before=') ? null : runId(1),
+      };
+    });
+    mount(t, `${rulePage(t)}/runs`);
+    await waitFor(() => expect(screen.getAllByTestId('automation.runs.item')).toHaveLength(2));
+    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    fireEvent.click(screen.getByRole('button', { name: /load more|loading/i }));
+    fireEvent.change(screen.getByTestId('automation.runs.page.workgroup'), { target: { value: OTHER_WG } });
+    await act(async () => release());
+    await waitFor(() => expect(screen.getAllByTestId('automation.runs.item')).toHaveLength(2));
+    expect(
+      t.client.of(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`).filter((call) => call.target.includes('before=')).length,
+    ).toBe(1);
+  });
+
+  it('says an empty full list of runs, a failed read and the state of the reader', async () => {
+    const t = await world({ member: true });
+    hub(t);
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, `${rulePage(t)}/runs`);
+    expect(await screen.findByTestId('automation.runs.empty')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Runs of the rule');
+    cleanup();
+    const u = await world({ member: true });
+    hub(u);
+    let fail = true;
+    u.client.on(`GET /v1/orgs/${u.org}/rules/${RULE}/runs`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { runs: [], next_before: null };
+    });
+    mount(u, `${rulePage(u)}/runs`);
+    expect(await screen.findByTestId('automation.runs.failed')).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByTestId('automation.runs.retry'));
+    expect(await screen.findByTestId('automation.runs.empty')).toBeInTheDocument();
+    cleanup();
+    const v = await world({ member: true });
+    hub(v);
+    stranger(v);
+    mount(v, `${rulePage(v)}/runs`);
+    expect(await screen.findByTestId('automation.runs.not-open')).toBeInTheDocument();
+    cleanup();
+    readable.none = true;
+    const w = await world({ member: true });
+    hub(w);
+    mount(w, `${rulePage(w)}/runs`);
+    expect(await screen.findByTestId('automation.runs.no-workgroup')).toBeInTheDocument();
+    cleanup();
+    mount(w, rulePage(w));
+    expect(await screen.findByTestId('automation.runs.no-workgroup')).toBeInTheDocument();
+  });
+});
+
+describe('the guards of the reads of later pages', () => {
+  function wrapper(t: World) {
+    return ({ children }: { children: ReactNode }) => (
+      <I18nProvider value={createI18n('en')}>
+        <AppEnvProvider value={{ app: t.app, credentials: {} as never, origin: 'https://agent.test' }}>
+          <MemoryRouter>{children}</MemoryRouter>
+        </AppEnvProvider>
+      </I18nProvider>
+    );
+  }
+
+  it('reads later pages one at a time and drops an answer for an older first page', async () => {
+    const t = await world();
+    const gates: (() => void)[] = [];
+    const answers: unknown[] = [];
+    const read = vi.fn(
+      (before: string) =>
+        new Promise<Paged<string>>((resolve, reject) => {
+          gates.push(() => {
+            const answer = answers.shift();
+            if (answer instanceof Error) reject(answer);
+            else resolve(answer as Paged<string>);
+          });
+          void before;
+        }),
+    );
+    const a: Paged<string> = { items: ['a'], next: 'a1' };
+    const b: Paged<string> = { items: ['b'], next: 'b1' };
+    const hook = renderHook(({ first }) => useLaterPages(first, read), {
+      initialProps: { first: a as Paged<string> | null },
+      wrapper: wrapper(t),
+    });
+    act(() => hook.result.current.loadMore());
+    expect(hook.result.current.loading).toBe(true);
+    act(() => hook.result.current.loadMore());
+    expect(read).toHaveBeenCalledTimes(1);
+    // the list is read again: the pages start afresh, and a page asked for the new list is on its way
+    hook.rerender({ first: b });
+    expect(hook.result.current.loading).toBe(false);
+    act(() => hook.result.current.loadMore());
+    answers.push({ items: ['a-late'], next: null }, { items: ['b2'], next: null });
+    await act(async () => gates.shift()!());
+    expect(hook.result.current.items).toEqual([]);
+    await act(async () => gates.shift()!());
+    expect(hook.result.current.items).toEqual(['b2']);
+    expect(hook.result.current.hasMore).toBe(false);
+    // a failure after a newer read of the list is dropped too
+    const c: Paged<string> = { items: [], next: 'c1' };
+    hook.rerender({ first: c });
+    act(() => hook.result.current.loadMore());
+    const d: Paged<string> = { items: [], next: 'd1' };
+    hook.rerender({ first: d });
+    act(() => hook.result.current.loadMore());
+    answers.push(new HubError('unavailable', 503), new HubError('forbidden', 403));
+    await act(async () => gates.shift()!());
+    expect(hook.result.current.failed).toBeNull();
+    await act(async () => gates.shift()!());
+    expect(hook.result.current.failed).toBe('forbidden');
+    // without a first page there is nothing to read
+    hook.rerender({ first: null });
+    act(() => hook.result.current.loadMore());
+    expect(read).toHaveBeenCalledTimes(4);
+  });
+
+  it('reads the workgroups of an organization without a verified log as none', async () => {
+    const t = await world();
+    const hook = renderHook(() => useReadableWorkgroups('0190f000-0000-7000-8000-00000000dead'), {
+      wrapper: wrapper(t),
+    });
+    expect(hook.result.current).toEqual([]);
+  });
+
+  it('reads no runs without a workgroup and drops an answer after it went', async () => {
+    const t = await world();
+    const hook = renderHook(({ wg }) => useRuns(t.org, RULE, wg, 10), {
+      initialProps: { wg: null as string | null },
+      wrapper: wrapper(t),
+    });
+    act(() => hook.result.current.loadMore());
+    expect(hook.result.current.read.status).toBe('loading');
+    expect(t.client.of(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`)).toHaveLength(0);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let fail = false;
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`, async () => {
+      await gate;
+      if (fail) throw new HubError('unavailable', 503);
+      return { runs: [run(1)], next_before: null };
+    });
+    hook.rerender({ wg: t.wg });
+    hook.rerender({ wg: OTHER_WG });
+    fail = true;
+    await act(async () => release());
+    await waitFor(() => expect(hook.result.current.read.status).toBe('error'));
+  });
+});

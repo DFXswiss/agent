@@ -306,7 +306,7 @@ const seg = encodeURIComponent;
 
 /** Which rules a list reads: of one topic and of the whole organization (`topic`), the archived ones only. */
 export interface RulesQuery {
-  readonly topic?: string;
+  readonly topic?: string | undefined;
   readonly archived?: boolean;
   readonly before?: string;
 }

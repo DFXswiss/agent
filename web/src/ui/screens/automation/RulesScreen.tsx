@@ -72,7 +72,8 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
       (found) => {
         if (asked.current !== mine) return;
         setOpening(false);
-        setTemplates(found);
+        if (found.length === 0) say('failed', t('automation.new.no-templates'));
+        else setTemplates(found);
       },
       (error: unknown) => {
         if (asked.current !== mine) return;
@@ -228,69 +229,66 @@ function AllRules({
 }) {
   const { t } = useI18n();
   const reason = useReason();
-  const { page, items, more, notice, dialog } = useRuleList(org, topic, true);
+  // a full list only reads: a rule is added on the landing page and changed on its own page
+  const { page, items, more } = useRuleList(org, topic, true);
   const sorts = useMemo<readonly SortDef<RuleItem>[]>(
     // the enabled rules first, then the switched-off and the archived ones, each newest first as the hub sends them
     () => [{ id: 'order', label: t('automation.sort.order'), compare: () => 0 }],
     [t],
   );
   return (
-    <>
-      <FullListPage<RuleItem>
-        title={t('automation.all.title')}
-        back={back}
-        searchLabel={t('automation.all.search')}
-        searchPlaceholder={t('automation.all.search')}
-        listId="work.rules"
-        items={items}
-        getKey={ruleKey}
-        Row={RuleRow}
-        text={(item) => `${item.label} ${item.scope}`}
-        sorts={sorts}
-        ready={page.read.value !== null}
-        hasMore={more.hasMore}
-        loading={more.loading}
-        onLoadMore={more.loadMore}
-        testId={`${testId}.page`}
-        intro={
-          <>
-            <span hidden data-testid={`${testId}.page.read`} data-read={page.read.status === 'ready'} />
-            {page.read.value !== null && (
-              <StaleFailure
-                read={readView(page)}
-                failed="automation.rules.stale"
-                loading="automation.rules.loading"
-                testId={`${testId}.stale`}
-              />
-            )}
-            {more.failed !== null && (
-              <p className="text-sm text-theme-danger-text" role="alert" data-testid={`${testId}.more-failed`}>
-                {t('automation.all.more-failed', { reason: reason(more.failed) })}
-              </p>
-            )}
-            <NoticeLine notice={notice} testId={`${testId}.notice`} settled={page.read.status !== 'loading'} />
-          </>
-        }
-        rowAttributes={(item) => ({ 'data-testid': `${testId}.item`, 'data-rule': item.rule.id })}
-        empty={
-          page.scope === 'none' ? (
-            <NotOpen testId={`${testId}.not-open`} />
-          ) : page.read.value === null ? (
-            <ReadState
+    <FullListPage<RuleItem>
+      title={t('automation.all.title')}
+      back={back}
+      searchLabel={t('automation.all.search')}
+      searchPlaceholder={t('automation.all.search')}
+      listId="work.rules"
+      items={items}
+      getKey={ruleKey}
+      Row={RuleRow}
+      text={(item) => `${item.label} ${item.scope}`}
+      sorts={sorts}
+      ready={page.read.value !== null}
+      hasMore={more.hasMore}
+      loading={more.loading}
+      onLoadMore={more.loadMore}
+      testId={`${testId}.page`}
+      intro={
+        <>
+          <span hidden data-testid={`${testId}.page.read`} data-read={page.read.status === 'ready'} />
+          {page.read.value !== null && (
+            <StaleFailure
               read={readView(page)}
-              failed="automation.rules.failed"
+              failed="automation.rules.stale"
               loading="automation.rules.loading"
-              testId={`${testId}.read`}
+              testId={`${testId}.stale`}
             />
-          ) : (
-            <p className="text-sm text-theme-text-body" data-testid={`${testId}.empty`}>
-              {t('automation.rules.empty')}
+          )}
+          {more.failed !== null && (
+            <p className="text-sm text-theme-danger-text" role="alert" data-testid={`${testId}.more-failed`}>
+              {t('automation.all.more-failed', { reason: reason(more.failed) })}
             </p>
-          )
-        }
-      />
-      {dialog}
-    </>
+          )}
+        </>
+      }
+      rowAttributes={(item) => ({ 'data-testid': `${testId}.item`, 'data-rule': item.rule.id })}
+      empty={
+        page.scope === 'none' ? (
+          <NotOpen testId={`${testId}.not-open`} />
+        ) : page.read.value === null ? (
+          <ReadState
+            read={readView(page)}
+            failed="automation.rules.failed"
+            loading="automation.rules.loading"
+            testId={`${testId}.read`}
+          />
+        ) : (
+          <p className="text-sm text-theme-text-body" data-testid={`${testId}.empty`}>
+            {t('automation.rules.empty')}
+          </p>
+        )
+      }
+    />
   );
 }
 

@@ -68,14 +68,6 @@ function useChosenWorkgroup(org: string): {
   return { wg, wgs, choose };
 }
 
-/** The name of a workgroup as the start page's composer names it. */
-function useWorkgroupName(org: string, readable: boolean) {
-  const { t } = useI18n();
-  const { state } = useOrgView(org);
-  const words = useRuleWords(org, readable);
-  return (wg: string) => (state === null ? wg : workgroupLabel(t, words.directory, state, wg));
-}
-
 /** The choice of the workgroup whose runs are shown (only with more than one). */
 function WorkgroupChoice({
   org,
@@ -93,8 +85,11 @@ function WorkgroupChoice({
   readonly testId: string;
 }) {
   const { t } = useI18n();
-  const name = useWorkgroupName(org, readable);
+  const { state } = useOrgView(org);
+  const words = useRuleWords(org, readable);
   if (wgs.length < 2) return null;
+  // a reader of workgroups has the organization's verified log: its state names them as the start page's composer does
+  const name = (wg: string) => workgroupLabel(t, words.directory, state!, wg);
   return (
     <label className="flex min-w-0 flex-col gap-1 text-sm text-theme-text md:max-w-sm">
       {t('automation.runs.workgroup')}

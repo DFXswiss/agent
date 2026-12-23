@@ -39,7 +39,7 @@ export interface RulesRead {
  *  `archived` adds the first page of the archived ones. */
 export function useRulesRead(org: string, topic: string | undefined, archived: boolean): ConfigPage<RulesRead> {
   return useConfigPage(org, RULE_KIND, async (app: AppSession): Promise<RulesRead> => {
-    const query = topic === undefined ? {} : { topic };
+    const query = { topic };
     const [live, old] = await Promise.all([
       readRulesPage(app.tasks, org, query),
       archived ? readRulesPage(app.tasks, org, { ...query, archived: true }) : Promise.resolve(null),
@@ -58,42 +58,47 @@ export function useRuleProfiles(org: string, rules: readonly Rule[]): ReadonlyMa
 
 /** Pages read after a first one: the items, the next position, and the state of the read that is on its way. */
 interface More<T> {
-  /** The first page these follow (the page's read); another first page starts them afresh. */
-  readonly from: unknown;
+  /** The first page these follow; another first page (a new read of the list) starts them afresh. */
+  readonly from: Paged<T>;
   readonly items: readonly T[];
   readonly next: string | null;
   /** `null` while no read is on its way and the last one did not fail; `loading`; or the failure's code. */
   readonly read: null | 'loading' | { readonly code: string };
 }
 
-/** The archived rules after the first page of a full list (`first`): "Load more" reads the next page. */
-export function useMoreRules(org: string, topic: string | undefined, first: Paged<Rule> | null) {
-  const { app } = useAppEnv();
-  const [state, setState] = useState<More<Rule> | null>(null);
+/**
+ * The pages after `first`, read one at a time on request (`loadMore`, a call while one is on its way sends nothing).
+ * The pages belong to the first page they follow: an answer for an older first page never lands on a newer one.
+ */
+export function useLaterPages<T>(first: Paged<T> | null, read: (before: string) => Promise<Paged<T>>) {
+  const [state, setState] = useState<More<T> | null>(null);
   const mine = state !== null && state.from === first ? state : null;
   const next = mine !== null ? mine.next : (first?.next ?? null);
-  const loadMore = useCallback(() => {
+  const loadMore = () => {
     if (first === null || next === null || mine?.read === 'loading') return;
     const items = mine?.items ?? [];
     setState({ from: first, items, next, read: 'loading' });
-    const query = { ...(topic !== undefined && { topic }), archived: true, before: next };
-    readRulesPage(app.tasks, org, query).then(
-      // an answer for an older read of the list is dropped
-      (page) =>
-        setState((now) =>
-          now?.from === first ? { from: first, items: [...items, ...page.items], next: page.next, read: null } : now,
-        ),
-      (error: unknown) =>
-        setState((now) => (now?.from === first ? { ...now, read: { code: requestErrorCode(error) } } : now)),
+    // the state is set above and only ever replaced by another one, so it is never null here
+    const settle = (change: (now: More<T>) => More<T>) => setState((now) => (now!.from === first ? change(now!) : now));
+    read(next).then(
+      (page) => settle(() => ({ from: first, items: [...items, ...page.items], next: page.next, read: null })),
+      (error: unknown) => settle((now) => ({ ...now, read: { code: requestErrorCode(error) } })),
     );
-  }, [app, org, topic, first, next, mine]);
+  };
   return {
-    rules: mine?.items ?? [],
+    items: mine?.items ?? [],
     hasMore: next !== null,
     loading: mine?.read === 'loading',
     failed: mine !== null && mine.read !== null && mine.read !== 'loading' ? mine.read.code : null,
     loadMore,
   };
+}
+
+/** The archived rules after the first page of a full list (`first`): "Load more" reads the next page. */
+export function useMoreRules(org: string, topic: string | undefined, first: Paged<Rule> | null) {
+  const { app } = useAppEnv();
+  const more = useLaterPages(first, (before) => readRulesPage(app.tasks, org, { topic, archived: true, before }));
+  return { ...more, rules: more.items };
 }
 
 /** The workgroups of `org` the reader reads as a member, in the organization's order (the runs are read per one). */
@@ -130,30 +135,15 @@ export function useRuns(org: string, rule: string, wg: string | null, limit: num
   }, [app, org, rule, wg, limit, key]);
   const read: RunsRead = first?.key === key ? first.read : { status: 'loading' };
   const page = read.status === 'ready' ? read.page : null;
-  const [state, setState] = useState<More<Run> | null>(null);
-  const mine = state !== null && state.from === page ? state : null;
-  const next = mine !== null ? mine.next : (page?.next ?? null);
-  const loadMore = useCallback(() => {
-    if (wg === null || page === null || next === null || mine?.read === 'loading') return;
-    const items = mine?.items ?? [];
-    setState({ from: page, items, next, read: 'loading' });
-    readRuns(app.tasks, org, rule, wg, limit, next).then(
-      (more) =>
-        setState((now) =>
-          now?.from === page ? { from: page, items: [...items, ...more.items], next: more.next, read: null } : now,
-        ),
-      (error: unknown) =>
-        setState((now) => (now?.from === page ? { ...now, read: { code: requestErrorCode(error) } } : now)),
-    );
-  }, [app, org, rule, wg, limit, page, next, mine]);
-  const runs = useMemo(() => [...(page?.items ?? []), ...(mine?.items ?? [])], [page, mine]);
+  const more = useLaterPages(page, (before) => readRuns(app.tasks, org, rule, wg!, limit, before));
+  const runs = useMemo(() => [...(page?.items ?? []), ...more.items], [page, more.items]);
   return {
     read,
     runs,
-    hasMore: next !== null,
-    loading: mine?.read === 'loading',
-    moreFailed: mine !== null && mine.read !== null && mine.read !== 'loading' ? mine.read.code : null,
-    loadMore,
+    hasMore: more.hasMore,
+    loading: more.loading,
+    moreFailed: more.failed,
+    loadMore: more.loadMore,
     reload: useCallback(() => setRound((value) => value + 1), []),
   };
 }

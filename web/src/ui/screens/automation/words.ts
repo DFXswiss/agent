@@ -110,12 +110,10 @@ export function useRuleWords(org: string, readable: boolean): RuleWords {
       if (field === 'own_type') return names.types.get(value) ?? null;
       return null;
     };
-    const who = (value: string) => (value === 'actor' ? t('automation.who.actor') : person(value));
-    const fieldValue = (field: string, value: string | number | null): string => {
+    const fieldValue = (field: string, value: string | number): string => {
       if (typeof value === 'number') {
         return field === 'estimate_seconds' || field === 'remaining_seconds' ? durationWords(t, value) : String(value);
       }
-      if (value === null) return '';
       if (field === 'urgency') return t(`automation.urgency.${value}`);
       if (field === 'topic_id') return topicName(value) ?? t('automation.value.topic');
       if (field === 'resolution_id') return resolutionName(value) ?? t('automation.value.resolution');
@@ -130,7 +128,7 @@ export function useRuleWords(org: string, readable: boolean): RuleWords {
       },
       trigger: (trigger) =>
         trigger.kind === 'field_changed'
-          ? t('automation.trigger.field_changed', { field: fieldWord(t, trigger.field ?? '') })
+          ? t('automation.trigger.field_changed', { field: fieldWord(t, trigger.field!) })
           : t(`automation.trigger.${trigger.kind}`),
       condition: (condition) => {
         const lines: string[] = [];
@@ -155,7 +153,9 @@ export function useRuleWords(org: string, readable: boolean): RuleWords {
               : t('automation.action.status', { status: statusName(action.status_id)! });
           case 'assign':
             if (action.to === 'nobody') return t('automation.action.unassign');
-            return t('automation.action.assign', { person: who(action.to) });
+            // the person of the trigger has a sentence of its own: a name slot would break the sentence's grammar
+            if (action.to === 'actor') return t('automation.action.assign-actor');
+            return t('automation.action.assign', { person: person(action.to) });
           case 'field':
             return action.value === null
               ? t('automation.action.clear', { field: fieldWord(t, action.field) })
@@ -164,7 +164,9 @@ export function useRuleWords(org: string, readable: boolean): RuleWords {
                   value: fieldValue(action.field, action.value),
                 });
           case 'watch':
-            return t('automation.action.watch', { person: who(action.who) });
+            return action.who === 'actor'
+              ? t('automation.action.watch-actor')
+              : t('automation.action.watch', { person: person(action.who) });
           case 'notify':
             return ['assignee', 'reporter', 'watchers', 'actor'].includes(action.to)
               ? t(`automation.action.notify.${action.to}`)
