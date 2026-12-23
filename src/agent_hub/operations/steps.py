@@ -87,8 +87,10 @@ def audit_step(
     duplicate_of: UUID | None = None,
     local_check: str | None = None,
     on_behalf_of: UUID | None = None,
+    task_todo: str | None = None,
 ) -> None:
-    """The audit row `operation.<state>` (module docstring)."""
+    """The audit row `operation.<state>` (module docstring); `task_todo`, the digest of an accepted to-do
+    registration's clear field (`agent_hub.records.operations.fingerprint`), only where it is given."""
     append_audit(
         connection,
         AuditRow(
@@ -110,6 +112,7 @@ def audit_step(
                 "duplicate_of": None if duplicate_of is None else str(duplicate_of),
                 "local_check": local_check,
                 **identity_detail(operation.github_identity, operation.triggered_by),
+                **({} if task_todo is None else {"task_todo": task_todo}),
             },
             on_behalf_of=on_behalf_of,
         ),

@@ -63,7 +63,9 @@ def test_the_clear_field_of_each_type_and_the_hubs_answer(
     run(rig, body)
 
 
-@pytest.mark.parametrize("reason", ["todo_state", "repo", "pull", "head", "open_todos_limit", "unknown_reason"])
+@pytest.mark.parametrize(
+    "reason", ["todo_state", "repo", "pull", "head", "first_refused", "open_todos_limit", "unknown_reason"]
+)
 def test_a_refused_work_fails_with_its_error_and_sentence(rig: Rig, reason: str) -> None:
     async def body(env: Any) -> None:
         kit_ = await setup(env, executors=EXECUTORS)

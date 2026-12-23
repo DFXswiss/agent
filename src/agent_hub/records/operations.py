@@ -28,9 +28,10 @@ one audit row of the task with the session as actor (`task.todo_add`, `task.todo
 
 A repeated registration (`replayed`) writes nothing: `task.todo_list` reads again, `task.todo_add` answers the to-do of
 the operation as it stands now, `task.todo_done` the to-do it names as it stands now when the first registration did it
-(`not_found` when there is none, else the refusal of the hub's facts or `id_conflict`), `task.complete` the count as of
-now. A repetition reads nothing while the switch `task_todos` is off, and one whose field does not fit its type is
-refused `params_invalid` (`replay_refusal`; `agent_hub.operations.register`).
+(`not_found` when there is none, else the refusal of the hub's facts, or `first_refused` when they hold now),
+`task.complete` the count as of now. A repetition reads nothing while the switch `task_todos` is off, one whose field
+does not fit its type is refused `params_invalid` (`replay_refusal`; `agent_hub.operations.register`), and one whose
+field differs from the first registration's (`fingerprint`, kept in the detail of its audit row) is `409 id_conflict`.
 
 A done to-do names a pull request of the task at the head the hub keeps for it (`todos.done_pull`): another pull
 request is `not_found` (reason `pull`), another head `params_invalid` (reason `head`).
@@ -38,6 +39,8 @@ request is `not_found` (reason `pull`), another head `params_invalid` (reason `h
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Any
@@ -58,6 +61,8 @@ TYPES = frozenset({LIST, ADD, DONE, DROP})
 WORK = frozenset({LIST, ADD, DONE})
 """The types whose work the hub does in the registration; `task.todo_drop` is denied before (module docstring)."""
 PARAMS_INVALID = "params_invalid"
+FIRST_REFUSED = "first_refused"
+"""The reason of a repeated `task.todo_done` whose first work was refused for facts that changed since (`replayed`)."""
 REPO_RE = r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
 SHA_RE = r"^([0-9a-f]{40}|[0-9a-f]{64})$"
 
@@ -185,6 +190,17 @@ def perform(
         return _error(error)
 
 
+def fingerprint(kind: str, field: TaskTodo | None) -> str | None:
+    """The digest of the clear field of a to-do registration that does work (`WORK`), kept in the detail of its audit
+    row `operation.accepted` (`task_todo`, `contracts/audit/operation.accepted.json`), so a repetition is checked
+    against what the first registration carried: SHA-256 of its fields without null, keys sorted, compact JSON. None
+    for every other type and without a field."""
+    if kind not in WORK or field is None:
+        return None
+    text = json.dumps(field.model_dump(mode="json", exclude_none=True), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def replay_refusal(kind: str, field: TaskTodo) -> HubError | None:
     """The refusal of a repetition whose clear field does not fit its type (`refusal`), as a protocol error of the
     registration (`400 params_invalid` naming `/task_todo`), so no repetition reaches the work with a field the first
@@ -206,15 +222,27 @@ def _bound(connection: Connection, todo: store.Todo, field: TaskTodo, session: U
 
 
 def replayed(
-    connection: Connection, kind: str, task: TaskRow, field: TaskTodo, *, operation: UUID, session: UUID
+    connection: Connection,
+    kind: str,
+    task: TaskRow,
+    field: TaskTodo,
+    *,
+    operation: UUID,
+    session: UUID,
+    same: bool = False,
 ) -> dict[str, Any] | None:
     """The answer of a repeated registration of an accepted type (module docstring), writing nothing; the caller
-    checked the switch and the field's form (`replay_refusal`). The repetition is bound to the first registration's
-    target: `task.todo_add` to the to-do of the operation, `task.todo_done` to the to-do the session marked done with
-    the named pull request and head. A `task.todo_done` whose to-do was not done so answers the refusal the hub's facts
-    give now (`not_found`, `pull`, `head`, `todo_state`), and `409 id_conflict` when they give none - an open to-do the
-    field could be done by: the first registration named another target (or the to-do was opened again since, which
-    the hub cannot tell apart)."""
+    checked the switch, the field's form (`replay_refusal`) and, with `same`, that the field is the one the first
+    registration carried (its `fingerprint` in the audit row; another one is `409 id_conflict` before this). The
+    repetition is bound to the first registration's target: `task.todo_add` to the to-do of the operation,
+    `task.todo_done` to the to-do the session marked done with the named pull request and head, as it stands now. A
+    `task.todo_done` whose to-do was not done so answers the refusal the hub's facts give now (`not_found`, `pull`,
+    `head`, `todo_state`). When they give none - the to-do is open and the facts hold now -, the first registration's
+    work was refused for facts that changed since (it read a push, linked the pull request, listed the repository):
+    with `same` that is `params_invalid` with the reason `first_refused` (the work stays undone; a new operation does
+    it), never a conflict for an unchanged request. Without `same` (a row written before the fingerprint) it is `409
+    id_conflict`, because the first target cannot be told; so is a to-do opened again since, which the hub cannot tell
+    apart."""
     if kind == LIST:
         return listed(connection, task, field.after or 0)
     if kind == COMPLETE:
@@ -231,6 +259,8 @@ def replayed(
         return _error(error)
     if todo.state != "open":
         return {"error": PARAMS_INVALID, "reason": "todo_state"}
+    if same:
+        return {"error": PARAMS_INVALID, "reason": FIRST_REFUSED}
     raise HubError("id_conflict")
 
 

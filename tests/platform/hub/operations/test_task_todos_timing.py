@@ -8,7 +8,12 @@ The calls: `GET /v1/tasks/{task}/todos` (first page and a later page), `GET
 /v1/tasks/{task}/todos`, `.../{todo}/done` and `.../{todo}/drop` (with the member check and, for done, the pull request
 and head of the hub's facts, `todos.done_pull`), and `POST /v1/device/operations` with `task.todo_list`,
 `task.todo_add`, `task.todo_done`, the refusal of `task.complete` while the task has open to-dos, and the repetitions of
-a `task.todo_done` and a `task.todo_list` (`operations.replayed`).
+a `task.todo_done` and a `task.todo_list` (`operations.replayed`). And the hub's booking the open to-dos hold
+(`agent_hub.tasks.completion`): `POST /v1/device/pr-outcomes` with a merged pull request of the measured task, whose
+open to-dos keep it open (`complete_all` -> `_TODOS_OPEN`, `waiting` `todos_open`), and `POST /v1/device/outbox` with
+the end of a turn of a session that reported the task done (`refresh_task` -> `agent_done` -> `_TODOS_OPEN`), each
+round; then the candidates of the job `contexts.pulls_done` (`pulls_ended`, `_ENDED_TODOS`), timed in the test's own
+call, since the job is no request.
 
 The volume, seeded as marked fixture setup (`tests/platform/hub/statement_budget.py`): `TASKS` further tasks of the
 scene's workgroup with `PER_TASK` to-dos each (20 open, 20 done, 10 dropped: a million rows in
@@ -30,14 +35,20 @@ from __future__ import annotations
 import time
 from collections import defaultdict
 from collections.abc import Callable
+from functools import partial
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
 
+from agent_hub.crypto import context
+from agent_hub.crypto.encoding import format_time
 from agent_hub.http import timing
+from agent_hub.tasks import completion
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.support import WK
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_task_todos import HEAD, NUMBER, REPO, _ours, _repo
 from tests.platform.hub.orgs.support import new_id
@@ -68,7 +79,10 @@ ADD = "POST /v1/tasks/{task}/todos"
 DONE = "POST /v1/tasks/{task}/todos/{todo}/done"
 DROP = "POST /v1/tasks/{task}/todos/{todo}/drop"
 REGISTER = "POST /v1/device/operations"
-OWNERS = frozenset({TASK_LIST, PULL_LIST, ADD, DONE, DROP, REGISTER})
+OUTCOMES = "POST /v1/device/pr-outcomes"
+OUTBOX = "POST /v1/device/outbox"
+ENDED = "job contexts.pulls_done (pulls_ended)"
+OWNERS = frozenset({TASK_LIST, PULL_LIST, ADD, DONE, DROP, REGISTER, OUTCOMES, OUTBOX})
 """The owners of the statements held to the bound: the routes of the measured requests."""
 
 _TASKS = (
@@ -172,11 +186,16 @@ class Clock:
         self.ms: dict[str, list[float]] = defaultdict(list)
 
     def __call__(self, name: str, call: Callable[[], httpx.Response]) -> dict[str, Any]:
-        started = time.perf_counter()
-        response = call()
-        self.ms[name].append((time.perf_counter() - started) * 1000)
+        response = self.time(name, call)
         assert response.status_code == 200, f"{name}: {response.text}"
         return dict(response.json())
+
+    def time(self, name: str, call: Callable[[], Any]) -> Any:
+        """The answer of `call`, its time kept under `name`."""
+        started = time.perf_counter()
+        found = call()
+        self.ms[name].append((time.perf_counter() - started) * 1000)
+        return found
 
 
 def _registration(ops: Ops, session: str, op_type: str, field: dict[str, Any]) -> dict[str, Any]:
@@ -210,7 +229,8 @@ def test_the_todo_list_answers_within_100_ms_at_volume(
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     clock = Clock()
-    for _ in range(RUNS):
+    device = ops.fleet.client(ops.device)
+    for run in range(RUNS):
         assert clock(TASK_LIST, lambda: writer.get(todos))["open_todos"] == OWN_OPEN
         assert clock(f"{TASK_LIST}?after", lambda: writer.get(todos, params={"after": LATER}))["todos"]
         assert clock(PULL_LIST, lambda: writer.get(pull))["todos"]
@@ -235,6 +255,30 @@ def test_the_todo_list_answers_within_100_ms_at_volume(
         again = clock(f"{REGISTER} task.todo_done repeated", lambda: ops.register(doing))  # noqa: B023
         assert (again["replayed"], again["todo"]["todo"]["id"]) == (True, todo), again
         assert clock(f"{REGISTER} task.todo_list repeated", lambda: ops.register(listing))["replayed"]  # noqa: B023
+        # the hub's booking, held by the open to-dos: a merged pull request of the task (`complete_all`) ...
+        tag = context.pr_link_tag(context.pr_link_key(WK), REPO, 100 + run)
+        linked = device.post("/v1/device/pr-links", json={"session_id": session, "epoch": 1, "tag": tag})
+        assert linked.status_code == 200, linked.text
+        ops.hub.clock.advance(1)
+        item = {"session_id": session, "epoch": 1, "tag": tag, "outcome": "merged", "at": format_time(ops.hub.clock())}
+        reported = clock(OUTCOMES, lambda: device.post("/v1/device/pr-outcomes", json={"items": [item]}))  # noqa: B023
+        assert reported["items"][0]["task"] == {"task_id": task, "state": "open", "waiting": "todos_open"}, reported
+        # ... and the end of a turn that reported the task done (`refresh_task` -> `completion.agent_done`)
+        complete, _answer = ops.decide(session, "task.complete")
+        ops.finish(complete)
+        seq = ops.outbox.position() + 1
+        turn_end = ops.outbox.transition(seq, session, "idle")
+        ended = clock.time(OUTBOX, partial(ops.outbox.statuses, turn_end))
+        assert all(status == "ok" for _seq, status, _error in ended), ended
+        assert ops.desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("idle",)]
+        seq = ops.outbox.position() + 1
+        assert ops.outbox.statuses(ops.outbox.transition(seq, session, "working"))[0][1] == "ok"
+    # the candidates of the job `contexts.pulls_done` (`completion._ENDED_TODOS`), one pass each, on the same volume
+    assert completion.todos_held()
+    for _ in range(RUNS):
+        with ops.hub.pool.connection() as connection:
+            ended_tasks = clock.time(ENDED, partial(completion.pulls_ended, connection))
+        assert UUID(task) not in ended_tasks
 
     statements = [kept for kept in figures.snapshot().statements if kept.owner in OWNERS]
     assert {kept.owner for kept in statements} == OWNERS

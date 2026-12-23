@@ -486,6 +486,36 @@ def test_a_repetition_of_a_done_todo_is_bound_to_the_todo_it_did(ops: Ops) -> No
     assert _actions(ops, task) == ["task.todo_add", "task.todo_add", "task.todo_done"]
 
 
+def test_an_unchanged_repetition_after_the_facts_changed_is_no_conflict(ops: Ops) -> None:
+    """`operations.fingerprint`: the first registration keeps the digest of its field in its audit row. Its work was
+    refused (`head`); the hub then reads the push (`core_pull.head_sha` moves to the named head) and the device sends
+    the identical body again: `replayed: true` with `first_refused`, never `409` for an unchanged request, and nothing
+    is written. Another field after that is `409 id_conflict`, and so is the same operation without its field."""
+    task, session = ops.session()
+    repo = _ours(ops, _repo(ops), task)
+    todo = _added(ops, session)
+    fields = {"todo_id": todo["id"], "repo": REPO, "number": NUMBER, "head_sha": OTHER_HEAD}
+    body, first = _register(ops, session, "task.todo_done", task_todo=fields)
+    assert first["todo"] == {"error": "params_invalid", "reason": "head"}
+    (kept,) = ops.desk.rows(
+        "SELECT detail->>'task_todo' FROM hub.audit WHERE target_kind = 'operation' AND target_id = %s"
+        " AND action = 'operation.accepted'",
+        body["operation_id"],
+    )[0]
+    assert kept == todo_ops.fingerprint("task.todo_done", todo_ops.TaskTodo(**fields))
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", OTHER_HEAD, repo)
+    again = ops.register(body)
+    assert again.status_code == 200, again.text
+    assert again.json()["replayed"] is True
+    assert again.json()["todo"] == {"error": "params_invalid", "reason": "first_refused"}
+    assert _open(ops, task) == 1
+    assert _actions(ops, task) == ["task.todo_add"]
+    for changed in ({**fields, "head_sha": HEAD}, None):
+        body["task_todo"] = changed
+        other = ops.register(body)
+        assert (other.status_code, other.json()["error"]) == (409, "id_conflict"), changed
+
+
 def test_a_repetition_whose_field_does_not_fit_is_a_protocol_error(ops: Ops) -> None:
     """`operations.replay_refusal`: a repetition with a clear field its type cannot have - an empty one for
     `task.todo_done` among them - is `400 params_invalid` naming `/task_todo`, never a server error, and reads

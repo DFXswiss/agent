@@ -39,5 +39,7 @@ They use existing codes (`400 request_invalid`, `403 forbidden`, `404 not_found`
 
 - The four task routes are for members of the task's organization in addition to their right (`task:read`, `task:write`): a reader without membership, support under a workgroup release among them, gets `404 not_found` like a task it cannot see.
 - `POST /v1/tasks/{task}/todos/{todo}/done` and `task.todo_done` take only a pull request of the task at the head the hub keeps for it: another pull request is `404 not_found` with `detail.reason` `pull` (the operation error `not_found`, reason `pull`), another head `409 conflict` with `detail.reason` `head` (the operation error `params_invalid`, reason `head`).
-- A repeated registration whose clear field `task_todo` does not fit its type is `400 params_invalid` with the pointer `/task_todo`; one of a `task.todo_done` that names another open to-do than the first registration did is `409 id_conflict`.
-- Existing codes only; no new route, field, kind or type.
+- A repeated registration whose clear field `task_todo` does not fit its type is `400 params_invalid` with the pointer `/task_todo`; one whose field differs from the first registration's, or that leaves it out, is `409 id_conflict`.
+- `audit/operation.accepted.json` gains the optional `task_todo`: the SHA-256 of the clear field of an accepted `task.todo_list`, `task.todo_add` or `task.todo_done`, never the field itself; fixtures `valid/task-todo.json` and `invalid/task-todo-not-a-digest.json`.
+- A repeated `task.todo_done` with the same field whose first work was refused for facts that hold now answers `todo` `{error: params_invalid, reason: first_refused}`: the to-do stays open.
+- Existing codes only; no new route, request field, kind or type.

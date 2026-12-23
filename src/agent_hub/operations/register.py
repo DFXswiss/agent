@@ -593,8 +593,8 @@ def _replay(
     )
     audited = _one(
         connection,
-        "SELECT detail->>'local_check' FROM hub.audit WHERE task_id = %s AND target_kind = 'operation'"
-        " AND target_id = %s ORDER BY seq LIMIT 1",
+        "SELECT detail->>'local_check', detail->>'task_todo' FROM hub.audit WHERE task_id = %s"
+        " AND target_kind = 'operation' AND target_id = %s ORDER BY seq LIMIT 1",
         (request.task_id, request.operation_id),
     )
     dedupe_given = (None, None) if request.dedupe is None else (request.dedupe.epoch, request.dedupe.tag)
@@ -629,6 +629,17 @@ def _replay(
     local_error_matches = request.local_check == "passed" or tuple(decision) == ("rejected", request.error_code)
     if stored != given or not local_error_matches:
         raise HubError("id_conflict")
+    # an accepted to-do registration kept the digest of its clear field (`todo_ops.fingerprint`): another field, or
+    # none, is other content; a row without it (written before) is checked by the to-do's facts (`todo_ops.replayed`).
+    # A field of a form its type cannot have stays the protocol error it is (`replay_refusal`), checked first.
+    kept_todo = audited[1]
+    if kept_todo is not None:
+        if request.task_todo is not None and switches.enabled(TASK_TODOS):
+            malformed = todo_ops.replay_refusal(request.type, request.task_todo)
+            if malformed is not None:
+                raise malformed
+        if kept_todo != todo_ops.fingerprint(request.type, request.task_todo):
+            raise HubError("id_conflict")
     # only an accepted operation has a child: a refusal reads none (ADR-1191, DFXswiss/intern#787)
     child = children.child_of(connection, operation) if decision[0] == "accepted" else None
     announced_now = features_of(connection, row[11])  # one statement for every feature flag of the answer
@@ -709,7 +720,7 @@ def _replay(
         )
     if decision[0] == "accepted" and request.task_todo is not None:
         # a to-do is never written twice: the repetition answers it as it stands (`agent_hub.records.operations`)
-        replayed_todo = _replayed_todo(connection, request, session.task_id, switches)
+        replayed_todo = _replayed_todo(connection, request, session.task_id, switches, same=kept_todo is not None)
         if replayed_todo is not None:
             body["todo"] = replayed_todo
     # ADR-820 (WP-00): a repetition names the registered fields of the later work packages as the first answer did
@@ -924,11 +935,12 @@ def _milestone_work(
 
 
 def _replayed_todo(
-    connection: Connection, request: RegistrationRequest, task_id: UUID, switches: Switches
+    connection: Connection, request: RegistrationRequest, task_id: UUID, switches: Switches, *, same: bool
 ) -> dict[str, Any] | None:
     """The `todo` answer of a repeated accepted registration, writing nothing (`agent_hub.records.operations`). Like the
     type gate (H3), it reads nothing while the switch `task_todos` is off: the types are unknown then, and so is the
-    field of `task.complete`. A field that does not fit the type is refused before any read (`replay_refusal`)."""
+    field of `task.complete`. A field that does not fit the type is refused before any read (`replay_refusal`); `same`:
+    `_replay` found the field equal to the one the first registration kept (`todo_ops.fingerprint`)."""
     field = cast(todo_ops.TaskTodo, request.task_todo)
     kind = request.type
     if not switches.enabled(TASK_TODOS) or (kind not in todo_ops.WORK and kind != todo_ops.COMPLETE):
@@ -938,7 +950,13 @@ def _replayed_todo(
         raise refused
     task = cast(TaskRow, lock_task(connection, task_id))
     return todo_ops.replayed(
-        connection, kind, task, field, operation=UUID(request.operation_id), session=UUID(request.session_id)
+        connection,
+        kind,
+        task,
+        field,
+        operation=UUID(request.operation_id),
+        session=UUID(request.session_id),
+        same=same,
     )
 
 
@@ -1649,6 +1667,8 @@ def register(
         duplicate_of=duplicate_of,
         local_check=request.local_check,
         on_behalf_of=person,
+        # the digest of an accepted to-do registration's clear field, which a repetition must carry unchanged
+        task_todo=todo_ops.fingerprint(request.type, request.task_todo) if state == "accepted" else None,
     )
     outcome = Outcome({})
     child = (
