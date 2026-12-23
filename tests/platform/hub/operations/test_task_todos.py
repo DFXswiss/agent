@@ -191,7 +191,8 @@ def test_a_refused_work_writes_nothing_and_names_its_reason(ops: Ops) -> None:
 
 def test_a_session_marks_no_todo_done_by_a_repository_read_only_for_the_overview(ops: Ops) -> None:
     task, session = ops.session()
-    _overview_only(ops, _repo(ops))
+    # the task's own pull request at its head: the coordination alone refuses
+    _overview_only(ops, _ours(ops, _repo(ops), task))
     todo = _added(ops, session)
     assert _done(ops, session, todo["id"]) == {"error": "not_found", "reason": "repo"}
     assert _open(ops, task) == 1
@@ -283,7 +284,8 @@ def test_a_person_adds_marks_done_and_drops(ops: Ops) -> None:
 
 def test_a_person_marks_no_todo_done_by_a_repository_read_only_for_the_overview(ops: Ops) -> None:
     task, _session = ops.session()
-    _overview_only(ops, _repo(ops))
+    # the task's own pull request at its head: the coordination alone refuses
+    _overview_only(ops, _ours(ops, _repo(ops), task))
     writer = ops.scene.writer
     todo = writer.browser.post(f"/v1/tasks/{task}/todos", json={"todo_id": new_id()}).json()["todo"]
     done = writer.browser.post(
