@@ -8,8 +8,8 @@ last change or retry was made and when the move ended, how many steps failed in 
 those still to move (counted up to `PENDING_MAX`, `pending_more` beyond); `outcome` says what that means now.
 `--wait SECONDS` (0 to `WAIT_MAX`) asks again every `POLL_SECONDS` while the move runs, until it ended or the seconds
 passed (`timed_out`: it still runs then). A topic that never had a move answers `move` null, and so does every topic
-for an account that does not read every workgroup of the organization (invariant 2 of ADR-906: a move exists only when
-a change left a task to move).
+for an account that is no admin of the organization (invariant 2 of ADR-906: a move exists only when a change left a
+task to move; an admin alone changes a workflow or retries a move, and reads every workgroup).
 
 `topic move-retry` (`POST …/workflow/move/retry`) takes a move that ended `failed` up again for the job, under the
 person of the account (an admin of the organization); it answers as `topic move` does, with `retried` true, and takes

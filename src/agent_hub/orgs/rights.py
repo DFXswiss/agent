@@ -24,7 +24,7 @@ first access of a person under a release is recorded and notified once (`note_ac
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any
 from uuid import UUID
 
 import psycopg
@@ -156,34 +156,6 @@ def readable_wgs(connection: Connection, user_id: UUID | str, wg_ids: list[UUID]
         if own or can(connection, user_id, WG_READ, wg_id=wg):
             found[UUID(str(wg))] = UUID(str(org))
     return found
-
-
-_UNREAD = (
-    "SELECT EXISTS (SELECT 1 FROM hub.wg w WHERE w.org_id = %(org)s"
-    " AND NOT EXISTS (SELECT 1 FROM hub.wg_access a JOIN hub.org_member m ON m.org_id = w.org_id"
-    " AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
-    " WHERE a.wg_id = w.id AND a.user_id = %(user)s AND a.revoked_seq IS NULL)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.support_release r JOIN hub.support_person p ON p.user_id = %(user)s"
-    " AND p.active WHERE r.wg_id = w.id)),"
-    " EXISTS (SELECT 1 FROM hub.support_person p WHERE p.user_id = %(user)s AND p.active)"
-)
-"""Whether a workgroup of the organization is one the user reads neither by own access (`wg_access`) nor through a
-support release (`support.release_access`) - the first such workgroup ends the probe -, and whether the user is an
-active support person."""
-
-
-def reads_every_wg(connection: Connection, user_id: UUID | str, org_id: UUID | str) -> bool:
-    """Whether the user holds `wg:read` on every workgroup of the organization, exactly as `can(WG_READ)` per workgroup
-    answers it (`readable_wgs`), in one statement whatever the number of workgroups: the own access, else the support
-    release of ADR-096. The probe stops at the first workgroup the user does not read. Only when the answer is true and
-    the user is a support person, the workgroups read through a release are recorded in one more statement, each first
-    access noticed once (`support.note_released`) - a false answer reads nothing through a release."""
-    unread, person = cast(tuple[bool, bool], connection.execute(_UNREAD, {"org": org_id, "user": user_id}).fetchone())
-    if unread:
-        return False
-    if person:
-        support.note_released(connection, org_id, user_id)
-    return True
 
 
 def _known(connection: Connection, org_id: UUID | str | None, wg_id: UUID | str | None) -> bool:

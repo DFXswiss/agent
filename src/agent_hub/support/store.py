@@ -129,27 +129,6 @@ def note_access(connection: Connection, wg: UUID | str, user: UUID | str) -> Non
     notify.first_access(connection, UUID(str(row[1])), UUID(str(wg)), UUID(str(user)), cast(datetime, row[0]))
 
 
-def note_released(connection: Connection, org: UUID | str, user: UUID | str) -> None:
-    """`note_access` for every workgroup of the org released to support that the person reads only through its
-    release (no own access), in one statement whatever the number of workgroups: a first access gets its
-    `support_access` row and its notification once, later ones change nothing (the caller found the person active)."""
-    rows = connection.execute(
-        "INSERT INTO hub.support_access (wg_id, user_id, granted_seq, first_at)"
-        " SELECT r.wg_id, %(user)s, r.granted_seq, now() FROM hub.support_release r WHERE r.org_id = %(org)s"
-        " AND NOT EXISTS (SELECT 1 FROM hub.wg_access a JOIN hub.org_member m ON m.org_id = r.org_id"
-        " AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
-        " WHERE a.wg_id = r.wg_id AND a.user_id = %(user)s AND a.revoked_seq IS NULL)"
-        " ON CONFLICT DO NOTHING RETURNING wg_id, first_at",
-        {"org": org, "user": user},
-    ).fetchall()
-    if not rows:
-        return
-    from agent_hub.support import notify  # noqa: PLC0415 - rights -> notify -> rules would import in a cycle
-
-    for wg, first_at in sorted(rows, key=lambda row: str(row[0])):
-        notify.first_access(connection, UUID(str(org)), UUID(str(wg)), UUID(str(user)), cast(datetime, first_at))
-
-
 def released(connection: Connection, org: UUID | str) -> list[tuple[str, str]]:
     """`(wg, access)` of the org's active releases, sorted."""
     rows = connection.execute(

@@ -886,19 +886,17 @@ def run(context: Any) -> int:
 # --- the read ---
 
 
-def reads_every_workgroup(connection: Connection, user: UUID, org: UUID) -> bool:
-    """Whether `user` reads every workgroup of `org` (`rights.reads_every_wg`: the own access, else the support release,
-    one statement that stops at the first workgroup the user does not read): only then the move tells of no task the
-    user cannot read (`answer`, `visible_state`). Never bounded by the organization's tasks, and no statement per
-    workgroup."""
-    return rights.reads_every_wg(connection, user, org)
+def reads_moves(connection: Connection, user: UUID, org: UUID) -> bool:
+    """Whether `user` reads the moves of `org`: only an admin of the organization (`org:admin`, one statement), who
+    alone changes a workflow or retries a move and reads every workgroup of the organization (ADR-058), so the move
+    tells the admin of no task the admin cannot read (`answer`, `visible_state`)."""
+    return rights.can(connection, user, rights.ORG_ADMIN, org_id=org)
 
 
 def visible_state(connection: Connection, user: UUID, org: UUID, topic: UUID) -> str | None:
-    """The state of the topic's move (`state`) for `user`: None for a caller who does not read every workgroup of the
-    organization (`reads_every_workgroup`), whether the topic had a move or not - invariant 2 (ADR-906 section 12;
-    `answer`)."""
-    if not reads_every_workgroup(connection, user, org):
+    """The state of the topic's move (`state`) for `user`: None for a caller who is no admin of the organization
+    (`reads_moves`), whether the topic had a move or not - invariant 2 (ADR-906 section 12; `answer`)."""
+    if not reads_moves(connection, user, org):
         return None
     return state(connection, org, topic)
 
@@ -911,12 +909,11 @@ def answer(connection: Connection, org: UUID, topic: UUID) -> dict[str, Any] | N
     topic is the `ref` of an organization's event, which another organization may name too: its move and its tasks are
     another organization's.
 
-    Only for a caller who reads every workgroup of the organization (`reads_every_workgroup`, `read`): a move exists
-    only when a change left a task to move, so its existence, its state and its times tell of the topic's tasks in every
-    workgroup as much as its figures do - invariant 2 (ADR-906 section 12): nothing tells of a task a person cannot
-    read. Every other member reads null, as for a topic that never had a move. Judging by the tasks of the workgroups a
-    caller reads would walk the index entries of every other workgroup's tasks of the topic, which grows with the
-    topic."""
+    Only for an admin of the organization (`reads_moves`, `read`): a move exists only when a change left a task to
+    move, so its existence, its state and its times tell of the topic's tasks in every workgroup as much as its figures
+    do - invariant 2 (ADR-906 section 12): nothing tells of a task a person cannot read. An admin reads every workgroup
+    (ADR-058) and is the only one who changes a workflow or retries a move; every other member reads null, as for a
+    topic that never had a move."""
     found = connection.execute(
         "SELECT m.state, m.requested_at, m.finished_at, m.attempts, m.reason, m.moved,"
         " (SELECT count(*) FROM ("
@@ -948,11 +945,11 @@ def answer(connection: Connection, org: UUID, topic: UUID) -> dict[str, Any] | N
 
 def read(connection: Connection, user: UUID, org: UUID, topic: UUID) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/topics/{topic}/workflow/move` for a member of the organization (`404 not_found` for an
-    unknown topic); the move only for a reader of every workgroup, null for every other member (`answer`)."""
+    unknown topic); the move only for an admin of the organization, null for every other member (`answer`)."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
-    if not reads_every_workgroup(connection, user, org):
+    if not reads_moves(connection, user, org):
         return {"topic_id": str(topic), "move": None}
     return {"topic_id": str(topic), "move": answer(connection, org, topic)}
 
