@@ -5,12 +5,14 @@ A member with write rights asks the hub to start the heavy checks of a pull requ
 answers at once. The CI area relays the controller's two calls to the hub over the device's hub client
 (`agent_runner.ci.area.Area`, ops `starts` and `start_end`):
 
-- `HubStarts.open`: `GET /v1/device/ci-starts`, the open starts of the device's organizations, oldest first. While the
+- `HubStarts.open`: `GET /v1/device/ci-starts`, the open starts of the workgroups the device is assigned to whose head
+  is still the head of the open pull request, oldest first, at most `STARTS_MAX` (one line of the socket). While the
   hub answers `404 not_found` (the switch is off) the read rests for `OFF_S` and answers none, so a hub without the
   switch is asked once per `OFF_S`, not on every poll.
-- `HubStarts.end`: `POST /v1/device/ci-starts/{start}` with `taken` or `refused` and the reason; the hub ends an open
-  start once (a conditional update), answers the same end again with the same state, and refuses every other
-  (`409 conflict`: `LinkRefused("ended")`; `404`: `LinkRefused("not_found")`).
+- `HubStarts.end`: `POST /v1/device/ci-starts/{start}` with `taken`, or `refused` `unknown_check`; the hub ends an open
+  start once (a conditional update), answers the same end again by the same device with the same state, and refuses
+  every other (`409 conflict`: the start ended otherwise, expired, its head was pushed over or its pull request closed,
+  `LinkRefused("ended")`; `404`: `LinkRefused("not_found")`).
 
 Any other refusal or a transport failure is `LinkRefused("hub_unavailable")`: the controller asks again on its next
 poll. Log lines carry IDs and codes only, never the repository.
@@ -33,7 +35,22 @@ OFF_S = 300.0
 START_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 """A start's ID, a UUIDv7 (the area refuses another one before it asks the hub)."""
 OUTCOMES = frozenset({"taken", "refused"})
-REASONS = frozenset({"unknown_check", "not_the_head", "not_open"})
+REASONS = frozenset({"unknown_check"})
+"""The one reason the controller refuses a start with; the head and the open pull request the hub judges itself."""
+STARTS_MAX = 20
+"""The most starts one answer of `starts` relays (the hub's `agent_hub.cistart.store.DEVICE_SHOWN`). The answer is one
+line of the runner's socket, at most `agent_runner.ci.link.LINE_MAX` (65536) bytes: each start relayed is at most
+36 (the ID) + `REPO_MAX` 140 + 10 (the number) + 64 (a SHA-256 head) + `NAMES_MAX` 20 * (`NAME_MAX` 40 + 3 for the
+quotes and the comma) = 1110 bytes of values plus about 90 bytes of keys and punctuation, so 20 starts are at most
+24000 bytes and the envelope (`{"starts":[...],"id":...,"ok":true}`) adds less than 100 - well within the line. A
+start that does not fit these bounds is dropped (`_start`), and starts beyond `STARTS_MAX` wait for a later read."""
+REPO_MAX = 140
+"""`owner/name`: an owner of at most 39 and a name of at most 100 characters (the hub's `ci_start.repo` `CHECK`)."""
+NAMES_MAX = 20
+NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
+"""A check name as the comment command reads it (`agent_runner.ci.github.COMMAND`), at most `NAME_MAX` long."""
+NAME_MAX = 40
+SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 class Hub(Protocol):
@@ -41,22 +58,34 @@ class Hub(Protocol):
 
 
 def _start(item: object) -> dict[str, Any] | None:
-    """One start of the hub's answer as the controller reads it, None when it does not fit."""
+    """One start of the hub's answer as the controller reads it, None when it does not fit (`STARTS_MAX`)."""
     if not isinstance(item, Mapping):
         return None
     ident, repo, number, sha, checks = (item.get(name) for name in ("id", "repo", "number", "head_sha", "checks"))
-    if not isinstance(ident, str) or not isinstance(repo, str) or not isinstance(sha, str):
+    fits = (
+        isinstance(ident, str)
+        and START_ID.fullmatch(ident) is not None
+        and isinstance(repo, str)
+        and 3 <= len(repo) <= REPO_MAX
+        and repo.count("/") == 1
+        and repo.isascii()
+        and isinstance(sha, str)
+        and SHA.fullmatch(sha) is not None
+        and isinstance(number, int)
+        and not isinstance(number, bool)
+        and 1 <= number <= 2_147_483_647
+        and isinstance(checks, list)
+        and len(checks) <= NAMES_MAX
+        and all(isinstance(name, str) and NAME.fullmatch(name) is not None for name in checks)
+    )
+    if not fits:
         return None
-    if not isinstance(number, int) or isinstance(number, bool) or number < 1:
-        return None
-    if not isinstance(checks, list) or not all(isinstance(name, str) for name in checks):
-        return None
-    return {"id": ident, "repo": repo.lower(), "number": number, "head_sha": sha, "checks": list(checks)}
+    return {"id": ident, "repo": str(repo).lower(), "number": number, "head_sha": sha, "checks": list(checks or [])}
 
 
 @dataclass
 class HubStarts:
-    """The hub's starts of the device's organizations (module docstring)."""
+    """The hub's starts of the device's workgroups (module docstring)."""
 
     hub: Hub
     log: Callable[[str], None]
@@ -82,7 +111,7 @@ class HubStarts:
         found = answer.get("starts")
         if not isinstance(found, list):
             return []
-        return [start for start in (_start(item) for item in found) if start is not None]
+        return [start for start in (_start(item) for item in found) if start is not None][:STARTS_MAX]
 
     async def end(self, start_id: str, outcome: str, reason: str | None) -> str:
         """End one start at the hub (module docstring); its state after the end."""

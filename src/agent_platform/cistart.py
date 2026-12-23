@@ -10,16 +10,17 @@ calls GitHub and decides nothing (KONZEPT E-58).
   `ci_start_action_off`, before any other request, and the comment `/agent-ci run <head sha> [<check> ...]` is the only
   way.
 - **The start.** `pr ci-start <owner>/<name>#<n> --head <sha> [--check <name> ...]` asks the hub to start the named
-  heavy checks of exactly that head (without `--check`: every heavy check of the base's `.agent/ci.json`), as the
-  comment does (`POST /v1/workgroups/{wg}/ci-starts`). The hub stores it `open`; the CI controller takes it on its next
-  poll. `pr ci-starts <owner>/<name>#<n>` shows the newest starts with their state (`open`, `taken`, `refused`,
-  `expired`) and the reason of a refused one.
+  checks of exactly that head, light or heavy (without `--check`: every heavy check of the base's `.agent/ci.json`), as
+  the comment does (`POST /v1/workgroups/{wg}/ci-starts`). The hub stores it `open`; the CI controller takes it on its
+  next poll. `pr ci-starts <owner>/<name>#<n> [--before <start>]` shows one page of the starts, newest first, with their
+  state (`open`, `taken`, `refused`, and as the hub reads them `not_the_head`, `not_open`, `expired`) and the reason of
+  a refused one; `next` names the `--before` of the next page while older ones follow.
 - **The workgroup.** `--wg`, else the workgroup of the task the hub links to the pull request (as `pr merge` finds it);
   a pull request the hub does not keep is `hub_refused` `ci_start_not_kept`, one without a task `ci_start_no_task`.
 - **Refusals.** The hub's refusal comes as it is, with its `reason`: `forbidden` (no write rights),
   `mode_needs_instruction` (an agent acting as a session), `not_found` (the pull request is linked to no task of the
   workgroup) and `conflict` with `not_open`, `not_the_head`, `review1_missing` or `duplicate`; a start the controller
-  refused shows its reason in `pr ci-starts` (`unknown_check`, `not_the_head`, `not_open`).
+  refused shows its reason in `pr ci-starts` (`unknown_check`).
 """
 
 from __future__ import annotations
@@ -89,22 +90,26 @@ def ci_start(account: Account, ref: str, *, head: str, checks: list[str], wg: st
     return {"pull": shown, "wg_id": place, "start": start, "lines": lines}
 
 
-def ci_starts(account: Account, ref: str, *, wg: str | None) -> dict[str, Any]:
-    """`pr ci-starts` (module docstring): the newest starts of the pull request."""
+def ci_starts(account: Account, ref: str, *, wg: str | None, before: str | None = None) -> dict[str, Any]:
+    """`pr ci-starts` (module docstring): one page of the starts of the pull request, newest first."""
     if not enabled(account):
         raise PlatformError("hub_refused", reason=SWITCHED_OFF)
     repo, number = pulls.parse_ref(ref)
+    older = None if before is None else str(uuid_argument(before))
     place = _workgroup(account, repo, number, wg)
-    query = urlencode({"repo": repo.lower(), "number": number})
+    query = urlencode({"repo": repo.lower(), "number": number, **({} if older is None else {"before": older})})
     found = account.call("GET", f"/v1/workgroups/{segment(place)}/ci-starts?{query}")
-    starts = found.get("starts") if isinstance(found.get("starts"), list) else []
+    starts = [item for item in found.get("starts") or [] if isinstance(item, dict)]
     lines = [
         f"{item.get('state')}: {str(item.get('head_sha'))[:12]} checks={','.join(item.get('checks') or []) or 'heavy'}"
         + (f" reason={item['reason']}" if item.get("reason") else "")
         for item in starts
-        if isinstance(item, dict)
     ]
-    return {"pull": f"{repo}#{number}", "wg_id": place, "starts": starts, "cut": found.get("cut"), "lines": lines}
+    cut = found.get("cut") is True
+    following = str(starts[-1].get("id")) if cut and starts else None
+    if following is not None:
+        lines.append(f"  > older starts: pr ci-starts {repo}#{number} --before {following}")
+    return {"pull": f"{repo}#{number}", "wg_id": place, "starts": starts, "cut": cut, "next": following, "lines": lines}
 
 
 def _start(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -112,7 +117,7 @@ def _start(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 
 def _starts(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return ci_starts(account, args.pull, wg=args.wg)
+    return ci_starts(account, args.pull, wg=args.wg, before=args.before)
 
 
 def register(tree: Tree) -> None:
@@ -121,8 +126,9 @@ def register(tree: Tree) -> None:
         group,
         "ci-start",
         _start,
-        "start the heavy checks of exactly this head (all, or each --check) as the comment /agent-ci run does; the hub"
-        " checks write rights, the head, the open pull request and its Review 1 (only while ci_start_action is on)",
+        "start the checks of exactly this head (every heavy one, or each --check) as the comment /agent-ci run does;"
+        " the hub checks write rights, the head, the open pull request and its Review 1 (only while ci_start_action is"
+        " on)",
         writes=True,
         example="agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <name>",
         words=WORDS,
@@ -130,15 +136,19 @@ def register(tree: Tree) -> None:
     )
     start.add_argument("pull", help=pulls.PULL_HELP)
     start.add_argument("--head", required=True, help="the head SHA the checks run on (the current head)")
-    start.add_argument("--check", action="append", help="a heavy check of .agent/ci.json (repeatable; none: all)")
+    start.add_argument(
+        "--check", action="append", help="a check of .agent/ci.json, light or heavy (repeatable; none: every heavy one)"
+    )
     start.add_argument("--wg", help="the workgroup (default: the workgroup of the pull request's task)")
     listed = tree.command(
         group,
         "ci-starts",
         _starts,
-        "the newest starts of heavy checks of a pull request with their state and the reason of a refused one",
+        "one page of the starts of checks of a pull request, newest first, with their state and the reason of a"
+        " refused one",
         example="agent-platform pr ci-starts <owner>/<name>#<n>",
         words=WORDS,
     )
     listed.add_argument("pull", help=pulls.PULL_HELP)
     listed.add_argument("--wg", help="the workgroup (default: the workgroup of the pull request's task)")
+    listed.add_argument("--before", help="the start the page ends before (the next of the page before)")

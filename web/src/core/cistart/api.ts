@@ -4,7 +4,8 @@
 //
 // - `startChecks`: `POST /v1/workgroups/{wg}/ci-starts {repo, number, head_sha, checks}` for the head the hub keeps,
 //   never another one; the hub checks write rights, the head, the open pull request and its Review 1 again.
-// - `listStarts`: `GET /v1/workgroups/{wg}/ci-starts?repo=&number=`, the newest starts of the pull request.
+// - `listStarts`: `GET /v1/workgroups/{wg}/ci-starts?repo=&number=&before=`, one page of the starts of the pull
+//   request, newest first; `before` the last start of the page before (`cut`: older ones follow).
 // - `startErrorReason`: the reason of a refusal (`409 conflict` with `detail.reason`), else null.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -12,10 +13,12 @@ import type { TasksContext } from '../tasks/pull';
 
 type Client = Pick<TasksContext, 'client'>;
 
-export const START_STATES = ['open', 'taken', 'refused', 'expired'] as const;
+/** The states of a start: stored (`open`, `taken`, `refused`) and, for an open one, as the hub reads it from the
+ *  pull request it keeps (`not_the_head`, `not_open`) or its age (`expired`). */
+export const START_STATES = ['open', 'taken', 'refused', 'not_the_head', 'not_open', 'expired'] as const;
 export type StartState = (typeof START_STATES)[number];
-/** The reasons of a refused start: the hub's at once, the controller's on the stored start; each has words in de and
- *  en (`ci.start.reason.<code>`). */
+/** The reasons of a refused start: the hub's at once, the controller's `unknown_check` on the stored start; each has
+ *  words in de and en (`ci.start.reason.<code>`). */
 export const START_REASONS = [
   'not_open',
   'not_the_head',
@@ -71,7 +74,7 @@ function startOf(value: unknown): CiStart | null {
   };
 }
 
-/** Start the heavy checks `checks` (none: every heavy check) of exactly `headSha` (module comment). */
+/** Start the checks `checks`, light or heavy (none: every heavy check), of exactly `headSha` (module comment). */
 export async function startChecks(
   context: Client,
   wg: string,
@@ -92,14 +95,17 @@ export async function startChecks(
   return found;
 }
 
-/** The newest starts of the pull request in the workgroup, newest first; `cut` when older ones were left out. */
+/** One page of the starts of the pull request in the workgroup, newest first, older than `before` when given; `cut`
+ *  when older ones follow (the next page is before the last start). */
 export async function listStarts(
   context: Client,
   wg: string,
   repo: string,
   number: number,
+  before: string | null = null,
 ): Promise<{ readonly starts: readonly CiStart[]; readonly cut: boolean }> {
   const query = new URLSearchParams({ repo: repo.toLowerCase(), number: String(number) });
+  if (before !== null) query.set('before', before);
   const answer = await context.client.request('GET', `${starts(wg)}?${query.toString()}`);
   if (!isRecord(answer) || !Array.isArray(answer.starts) || typeof answer.cut !== 'boolean') return invalid();
   const found = answer.starts.map(startOf);

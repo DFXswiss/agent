@@ -1008,12 +1008,12 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `merge cancel --wg`
   - State: done
 - Action: ci-start
-  - Screen: screens/github-pull (the section "Heavy checks": a member with write rights starts the heavy checks of the head the hub keeps, all or named ones, as the comment `/agent-ci run` does; only while the switch `ci_start_action` is on, docs/platform/pull-request-records.md "The comments end")
+  - Screen: screens/github-pull (the section "Heavy checks": a member with write rights starts the checks of the head the hub keeps, every heavy one or named ones, light or heavy, as the comment `/agent-ci run` does; only while the switch `ci_start_action` is on, docs/platform/pull-request-records.md "The comments end")
   - Command: `pr ci-start --head --check --wg`
   - State: done
 - Action: ci-start-view
-  - Screen: screens/github-pull (the newest starts of the pull request with their state and the reason of a refused one)
-  - Command: `pr ci-starts --wg`
+  - Screen: screens/github-pull (the newest starts of the pull request with their state and the reason of a refused one, and `Show all` to the full list of its starts, paged)
+  - Command: `pr ci-starts --wg --before`
   - State: done
 - Action: merge-grants
   - Screen: screens/wg-settings (the section "Merge grants": who may ask merges of which repository into which base; set and revoked as the hub allows, ADR-1660 section 1)

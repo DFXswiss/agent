@@ -356,6 +356,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/github/:owner/:repo/pull/:number/all`
   - Screen: its full list: every link of that pull request with search and the orders newest and oldest first (§5.6b, ADR-796)
   - Right: user (every link: wg:read; actions: wg:write)
+- Route: `/github/:owner/:repo/pull/:number/ci-starts/:wg`
+  - Screen: the full list of the starts of checks of that pull request in one workgroup, newest first, 20 a page from the hub with "Load more", with search and the orders newest and oldest first (§5.6b, ADR-796; docs/platform/pull-request-records.md, "The comments end"); only while the hub has `ci_start_action` on, else it says that the action is off
+  - Right: user (the starts: wg:read)
 - Route: `/settings`
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
   - Right: user
@@ -3579,6 +3582,9 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".
 - Its search matches the names a row shows - the organization, the workgroup and the task's title as the browser holds them - and the task's number; the text stands in the fragment `#q=`.
 - Then, per organization that names the pull request, the responsible task and person and every other task that took part (`ResponsibleAnswer`, §5.6).
+- While the hub has `ci_start_action` on (docs/platform/pull-request-records.md, "The comments end"), per workgroup that links the pull request the section "Heavy checks" (`ui/cistart/CiStartSection.tsx`): for a person with write access the form that starts every heavy check or the named checks, light or heavy, of the head the hub keeps, then the newest five starts of the workgroup with their state and the reason of a refused one, and "Show all starts" to the sub-page `/github/:owner/:repo/pull/:number/ci-starts/:wg` once the hub holds more.
+- That sub-page lists every start of the pull request in the workgroup in the shared sub-page shell (list `ci.starts`), 20 a page from the hub with "Load more" (`before`), newest or oldest first, searched by state, head and check names; while the switch is off it says that the action is off and reads nothing.
+- Test IDs of the section and its sub-page: `ci.start.section` (`data-wg`), `ci.start.form`, `ci.start.names`, `ci.start.ask`, `ci.start.refusal`, `ci.start.overview` (`.remainder`), `ci.start.list` (`.item`), `ci.start.row`, `ci.start.state` (`data-state`), `ci.starts.all` (`.back`, `.title`, `.rows`), `ci.starts.all.empty`, `ci.starts.off`.
 - A pull request no task of a readable workgroup touched and one the user cannot read show the same sentence, so the page never tells whether an inaccessible workgroup knows it.
 - Readable workgroups without any key of the browser yet are counted in one line ("still being unlocked") and not searched.
 - Each of these lines says a count of one in the singular.

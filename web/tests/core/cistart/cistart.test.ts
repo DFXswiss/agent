@@ -103,4 +103,18 @@ describe('the list', () => {
     client.on(`GET /v1/workgroups/${WG}/ci-starts`, () => ({ starts: [start({ state: 'other' })], cut: false }));
     await expect(listStarts(context(client), WG, 'dfxswiss/agent', 42)).rejects.toThrow('unavailable');
   });
+
+  it('reads the states the hub derives of an open start and asks for the page before a start', async () => {
+    const client = new FakeClient();
+    client.on(`GET /v1/workgroups/${WG}/ci-starts`, () => ({
+      starts: [start({ state: 'not_the_head' }), start({ state: 'not_open' }), start({ state: 'expired' })],
+      cut: true,
+    }));
+    const found = await listStarts(context(client), WG, 'dfxswiss/agent', 42, ID);
+    expect(found.starts.map((item) => item.state)).toEqual(['not_the_head', 'not_open', 'expired']);
+    expect(found.cut).toBe(true);
+    const query = `repo=dfxswiss%2Fagent&number=42&before=${ID}`;
+    expect(client.calls[0]!.target).toBe(`/v1/workgroups/${WG}/ci-starts?${query}`);
+    expect(onlyHub(client)).toBe(true);
+  });
 });

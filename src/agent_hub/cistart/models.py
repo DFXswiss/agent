@@ -17,8 +17,9 @@ CHECKS_MAX = 20
 
 
 class StartRequest(BaseModel):
-    """Body of `POST /v1/workgroups/{wg}/ci-starts`: the heavy checks `checks` of exactly `head_sha` of pull request
-    `number` of `repo`; no names (absent or empty) start every heavy check of the base's definition."""
+    """Body of `POST /v1/workgroups/{wg}/ci-starts`: the checks `checks` of exactly `head_sha` of pull request `number`
+    of `repo`, light or heavy, as the comment command names them; no names (absent or empty) start every heavy check
+    of the base's definition."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     repo: Repo
@@ -29,11 +30,12 @@ class StartRequest(BaseModel):
 
 class EndRequest(BaseModel):
     """Body of `POST /v1/device/ci-starts/{start}`: the controller took the start (`taken`, `reason` null) or refused
-    it with the reason only it can judge (`refused`)."""
+    it with the one reason only it can judge (`refused`, `unknown_check`); the head and the open pull request the hub
+    judges itself (`store.state_of`)."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     outcome: Literal["taken", "refused"]
-    reason: Literal["unknown_check", "not_the_head", "not_open"] | None
+    reason: Literal["unknown_check"] | None
 
     @model_validator(mode="after")
     def _reason_with_refused(self) -> EndRequest:

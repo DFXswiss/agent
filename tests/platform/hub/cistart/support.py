@@ -32,20 +32,48 @@ def ask(checkpoints: Checkpoints, actor: Any, number: int, **extra: Any) -> tupl
     return error(client.post(starts_path(checkpoints), json=body))
 
 
-def listed(checkpoints: Checkpoints, actor: Any, number: int) -> tuple[int, Any]:
-    """`GET .../ci-starts?repo=&number=` by `actor`."""
+def listed(checkpoints: Checkpoints, actor: Any, number: int, before: str | None = None) -> tuple[int, Any]:
+    """`GET .../ci-starts?repo=&number=[&before=]` by `actor`."""
     checkpoints.outbox.hub.clock.advance(1)
     client = getattr(actor, "browser", actor)
-    return error(client.get(starts_path(checkpoints), params={"repo": REPO, "number": str(number)}))
+    params = {"repo": REPO, "number": str(number), **({} if before is None else {"before": before})}
+    return error(client.get(starts_path(checkpoints), params=params))
 
 
-def device_open(checkpoints: Checkpoints) -> tuple[int, Any]:
-    """`GET /v1/device/ci-starts` by the scene's device."""
+def device_open(checkpoints: Checkpoints, device: Any = None) -> tuple[int, Any]:
+    """`GET /v1/device/ci-starts` by the scene's device (or `device`)."""
     checkpoints.outbox.hub.clock.advance(1)
-    return error(checkpoints.client().get(DEVICE))
+    return error(checkpoints.client(device).get(DEVICE))
 
 
-def device_end(checkpoints: Checkpoints, start: str, outcome: str, reason: str | None = None) -> tuple[int, Any]:
-    """`POST /v1/device/ci-starts/{start}` by the scene's device."""
+def device_end(
+    checkpoints: Checkpoints, start: str, outcome: str, reason: str | None = None, device: Any = None
+) -> tuple[int, Any]:
+    """`POST /v1/device/ci-starts/{start}` by the scene's device (or `device`)."""
     checkpoints.outbox.hub.clock.advance(1)
-    return error(checkpoints.client().post(f"{DEVICE}/{start}", json={"outcome": outcome, "reason": reason}))
+    return error(checkpoints.client(device).post(f"{DEVICE}/{start}", json={"outcome": outcome, "reason": reason}))
+
+
+def other_workgroup(checkpoints: Checkpoints, start: str) -> None:
+    """Move the start into the organization's default workgroup, which the scene's devices are not assigned to (as
+    `contexts/test_checkpoints.py` moves a checkpoint): a start of another workgroup of the same organization."""
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.ci_start SET wg_id = %s WHERE id = %s", checkpoints.scene.draft.default_wg, start)
+
+
+def copies(checkpoints: Checkpoints, start: str, count: int) -> list[str]:
+    """`count` ended copies of the start, each a second older than the one before, as the controller would have taken
+    them; their IDs, newest first."""
+    desk = checkpoints.outbox.desk
+    made: list[str] = []
+    for index in range(1, count + 1):
+        row = desk.rows(
+            "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, created_at,"
+            " ended_at, device_id) SELECT gen_random_uuid(), org_id, wg_id, repo, number, head_sha, checks, actor_id,"
+            " 'taken', created_at - make_interval(secs => %s), created_at, actor_id FROM hub.ci_start WHERE id = %s"
+            " RETURNING id",
+            index,
+            start,
+        )
+        made.append(str(row[0][0]))
+    return made

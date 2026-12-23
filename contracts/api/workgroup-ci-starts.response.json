@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-ci-starts.response.json",
   "title": "GET /v1/workgroups/{wg}/ci-starts response",
-  "description": "Body of a successful response to GET /v1/workgroups/{wg}/ci-starts: the newest 20 starts of heavy checks of the pull request in the workgroup, newest first; cut is true when older ones were left out. state expired is an open start no CI controller ended within an hour; reason names why the controller refused one.",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/ci-starts: a page of at most 20 starts of checks of the pull request in the workgroup, newest first (older than the start before names); cut is true when older ones were left out, the next page ends before the last start. An open start reads not_open when its pull request closed, not_the_head when its head was pushed over and expired when no CI controller ended it within an hour (derived on reading, the row stays open); reason names why the controller refused one.",
   "type": "object",
   "properties": {
     "starts": {
@@ -32,7 +32,7 @@
               "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
             },
             "maxItems": 20,
-            "description": "the named heavy checks, sorted; empty: every heavy check of the base's definition"
+            "description": "the named checks, light or heavy, sorted; empty: every heavy check of the base's definition"
           },
           "actor_id": {
             "$ref": "../common.json#/$defs/uuid"
@@ -43,6 +43,8 @@
               "open",
               "taken",
               "refused",
+              "not_the_head",
+              "not_open",
               "expired"
             ]
           },
@@ -51,9 +53,7 @@
               {
                 "type": "string",
                 "enum": [
-                  "unknown_check",
-                  "not_the_head",
-                  "not_open"
+                  "unknown_check"
                 ]
               },
               {

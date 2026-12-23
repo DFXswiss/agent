@@ -99,9 +99,9 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/pulls/auto-fix": "capped:50",
     # ADR-1088 section 13: the open orders of the device's sessions, the query's LIMIT 100 (`autofix.delivery`)
     "/v1/device/fix-orders": "capped:100",
-    # the open starts of heavy checks of the device's organizations, `cistart.store.DEVICE_SHOWN` (100)
-    "/v1/device/ci-starts": "capped:100",
-    # the newest `cistart.store.SHOWN` (20) starts of heavy checks of one pull request
+    # the open starts of checks of the device's workgroups, `cistart.store.DEVICE_SHOWN` (20, one socket line)
+    "/v1/device/ci-starts": "capped:20",
+    # a page of `cistart.store.SHOWN` (20) starts of checks of one pull request, paged with `before`
     "/v1/workgroups/{wg}/ci-starts": "capped:20",
     # ADR-2020 section 4 (ML-03): the device's queued orders, at most `agent_hub.launcher.orders.QUEUE_MAX` (32)
     "/v1/device/launcher/orders": "capped:32",

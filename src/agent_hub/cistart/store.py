@@ -1,8 +1,8 @@
 """The starts of heavy checks (docs/platform/pull-request-records.md, "The comments end"; migration
 `20261223180000_ci_start`).
 
-A member with write rights in the workgroup asks the hub to start the heavy checks `checks` of exactly `head_sha` of
-pull request `number` of `repo` (no names: every heavy check of the base's definition), as the comment
+A member with write rights in the workgroup asks the hub to start the checks `checks` of exactly `head_sha` of pull
+request `number` of `repo` (no names: every heavy check of the base's definition), as the comment
 `/agent-ci run <head sha> [<check> ...]` of a person with write access starts them (ADR-889). The rules of the comment
 hold: write rights, the current head of the open pull request, never before the head's Review 1, and a newer commit
 cancels (the controller ends the checks of a head that is pushed over, `_end_head`). The hub judges what its own
@@ -19,15 +19,17 @@ records show (ADR-1137, no GitHub read) and answers at once:
 Each of these refusals after the rights check is audited `pr.ci_start` with result `denied` and the reason
 (`Refused`, appended by the route in a transaction of its own, `audit_refusal`); a stored start is audited `requested`.
 
-The CI controller of a device of the organization reads the open starts (`open_starts`, oldest first, at most
-`DEVICE_SHOWN`) and ends each once (`end`): `taken` - then it starts the checks exactly as for a comment (the same
-`pending` of `agent_runner.ci.controller`) - or `refused` with the reason only it can judge: `unknown_check` (a name
-the base's `.agent/ci.json` does not define as a heavy check), `not_the_head` (the head moved before the controller
-saw it), `not_open` (the pull request closed). The end is one conditional update of an open row, so a start is taken
-at most once, also across the controller's restarts and between two controllers; the same end again by the same device
-answers the same state (a lost answer), any other `409 conflict` `ended`. A start no controller ended within
-`OPEN_FOR_S` is `expired`: the device list no longer names it, its end is `409 conflict` `expired`, and a new start of
-the head may be asked; the row stays as it is (the hub deletes nothing and needs no job for it).
+The CI controller of a device reads the open starts of the workgroups the device is assigned to (`device:wg`,
+`DeviceView.assigned`) whose head is still the head of the open pull request in `hub.core_pull` (`open_starts`,
+oldest first, at most `DEVICE_SHOWN`), and ends each once (`end`, scoped to the same workgroups): `taken` - then it
+starts the checks exactly as for a comment (the same `pending` of `agent_runner.ci.controller`) - or `refused`
+`unknown_check`, the one reason only it can judge (a name the definition it follows the head with does not hold). The
+end is one conditional update of an open row of a current head, so a start is taken at most once, also across the
+controller's restarts and between two controllers; the same end again by the same device answers the same state (a
+lost answer), any other is `409 conflict` `ended`. What the hub's records decide is derived when a start is read,
+never written (`view`, no job): an open start whose pull request is no longer open reads `not_open`, one whose head
+was pushed over `not_the_head`, one no controller ended within `OPEN_FOR_S` `expired`; the device list no longer names
+it, its end is `409 conflict` with that reason, and a new start of the head may be asked. The hub deletes no row.
 """
 
 from __future__ import annotations
@@ -55,14 +57,34 @@ READ_AUDIT = "read.workgroup.ci_starts"
 OPEN_FOR_S = 3600
 """How long a start stays open for the controllers; older open ones are `expired` (module docstring)."""
 SHOWN = 20
-"""The newest starts of a pull request a person's read answers."""
-DEVICE_SHOWN = 100
-"""The oldest open starts the device's read answers; `cut` says when more are open."""
+"""The starts of a pull request one page of a person's read answers, newest first; `cut` says when older ones follow
+(`before`)."""
+DEVICE_SHOWN = 20
+"""The oldest open starts the device's read answers; `cut` says when more are open. The answer travels to the
+controller on one line of the runner's socket (`agent_runner.ci.link.LINE_MAX`, 65536 bytes), so it must always fit:
+one start is at most about 1200 bytes as JSON (the ID 36, the repository 140, the number 10, the head 64, 20 names of
+at most 40 characters with their quotes and commas 860, the time 24, the keys and punctuation about 80), so 20 starts
+are at most about 24 KiB - well below the line with its envelope, while 100 would not fit
+(`agent_runner.ci.starts.STARTS_MAX` bounds the relay the same way)."""
 HUB_REASONS = ("not_open", "not_the_head", "review1_missing", "duplicate")
 """The reasons the hub judges from its own records (`409 conflict`)."""
-CONTROLLER_REASONS = ("unknown_check", "not_the_head", "not_open")
-"""The reasons only the controller judges (`EndRequest.reason`, the table's `CHECK`)."""
+CONTROLLER_REASONS = ("unknown_check",)
+"""The reason only the controller judges (`EndRequest.reason`, the table's `CHECK`)."""
+DERIVED = ("not_open", "not_the_head", "expired")
+"""The states of an open start that the hub derives when it reads it (`view`), never writes."""
 COLUMNS = "id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, reason, created_at, ended_at, device_id"
+S_COLUMNS = ", ".join(f"s.{name}" for name in COLUMNS.split(", "))
+FACTS = (
+    " LEFT JOIN hub.core_repo r ON r.org_id = s.org_id AND r.full_name = s.repo AND r.unlisted_at IS NULL"
+    " LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = s.number"
+)
+"""The hub reader's state and head of the start's pull request (ADR-1137), by the unique indexes
+`core_repo_listed_name` and `core_pull (repo_id, number)`; none for a repository no longer listed."""
+CURRENT = (
+    " JOIN hub.core_repo r ON r.org_id = s.org_id AND r.full_name = s.repo AND r.unlisted_at IS NULL"
+    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = s.number AND p.state = 'open' AND p.head_sha = s.head_sha"
+)
+"""Only a start whose head is the head of the open pull request (the device's read)."""
 PULL = (
     "SELECT p.state, p.head_sha, p.review1_result, p.review1_head_sha, EXISTS (SELECT 1 FROM hub.core_pull_task ct"
     " JOIN hub.task t ON t.id = ct.task_id WHERE ct.repo_id = r.id AND ct.number = p.number AND t.wg_id = %(wg)s)"
@@ -80,20 +102,34 @@ INSERT = (
     "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, created_at)"
     f" VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'open', %s) RETURNING {COLUMNS}"
 )
+ANCHOR = "SELECT created_at, id FROM hub.ci_start WHERE id = %s AND wg_id = %s AND repo = %s AND number = %s"
+"""The place of the page's `before` start in the pull request's starts (the primary key)."""
 OF_PULL = (
-    f"SELECT {COLUMNS} FROM hub.ci_start WHERE wg_id = %s AND repo = %s AND number = %s"
-    " ORDER BY created_at DESC, id DESC LIMIT %s"
+    f"SELECT {S_COLUMNS}, p.state, p.head_sha FROM hub.ci_start s{FACTS}"
+    " WHERE s.wg_id = %s AND s.repo = %s AND s.number = %s ORDER BY s.created_at DESC, s.id DESC LIMIT %s"
 )
-OPEN_OF_ORGS = (
-    f"SELECT {COLUMNS} FROM hub.ci_start WHERE org_id = ANY(%s::uuid[]) AND state = 'open' AND created_at > %s"
-    " ORDER BY created_at, id LIMIT %s"
+OF_PULL_BEFORE = (
+    f"SELECT {S_COLUMNS}, p.state, p.head_sha FROM hub.ci_start s{FACTS}"
+    " WHERE s.wg_id = %s AND s.repo = %s AND s.number = %s AND (s.created_at, s.id) < (%s, %s)"
+    " ORDER BY s.created_at DESC, s.id DESC LIMIT %s"
+)
+OPEN_OF_WGS = (
+    f"SELECT {S_COLUMNS} FROM hub.ci_start s{CURRENT}"
+    " WHERE s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s ORDER BY s.created_at, s.id LIMIT %s"
 )
 END = (
-    "UPDATE hub.ci_start SET state = %s, reason = %s, ended_at = %s, device_id = %s"
-    " WHERE id = %s AND org_id = ANY(%s::uuid[]) AND state = 'open' AND created_at > %s"
-    f" RETURNING {COLUMNS}"
+    "UPDATE hub.ci_start s SET state = %s, reason = %s, ended_at = %s, device_id = %s"
+    " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
+    " WHERE s.id = %s AND s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s"
+    " AND r.org_id = s.org_id AND r.full_name = s.repo AND r.unlisted_at IS NULL"
+    " AND p.number = s.number AND p.state = 'open' AND p.head_sha = s.head_sha"
+    f" RETURNING {S_COLUMNS}"
 )
-ONE = f"SELECT {COLUMNS} FROM hub.ci_start WHERE id = %s AND org_id = ANY(%s::uuid[])"
+"""The one end of an open start of a current head in one of the device's workgroups (module docstring)."""
+ONE = (
+    f"SELECT {S_COLUMNS}, p.state, p.head_sha FROM hub.ci_start s{FACTS}"
+    " WHERE s.id = %s AND s.wg_id = ANY(%s::uuid[])"
+)
 
 
 @dataclass(frozen=True)
@@ -128,12 +164,26 @@ def pull(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int)
     return Pull(str(row[0]), str(row[1]), row[2], row[3], bool(row[4]))
 
 
+def state_of(row: tuple[Any, ...], now: datetime) -> str:
+    """The state of a start as the hub reads it (module docstring): a stored end as it is; an open start whose pull
+    request (the last two columns, `FACTS`) is not open `not_open`, whose head is not the pull request's head
+    `not_the_head`, older than `OPEN_FOR_S` `expired`, else `open`."""
+    state, created, pull_state, pull_head = row[8], row[10], row[13], row[14]
+    if state != "open":
+        return str(state)
+    if pull_state != "open":
+        return "not_open"
+    if pull_head != row[5]:
+        return "not_the_head"
+    if created <= now - timedelta(seconds=OPEN_FOR_S):
+        return "expired"
+    return "open"
+
+
 def view(row: tuple[Any, ...], now: datetime) -> dict[str, Any]:
-    """The answer form of one start (`api/workgroup-ci-starts.response.json`); an open start older than `OPEN_FOR_S`
-    reads `expired`."""
-    ident, _org, _wg, repo, number, head, checks, actor, state, reason, created, ended, device = row
-    if state == "open" and created <= now - timedelta(seconds=OPEN_FOR_S):
-        state = "expired"
+    """The answer form of one start with its pull request's facts (`api/workgroup-ci-starts.response.json`,
+    `state_of`)."""
+    ident, _org, _wg, repo, number, head, checks, actor, _state, reason, created, ended, device = row[:13]
     return {
         "id": str(ident),
         "repo": repo,
@@ -141,7 +191,7 @@ def view(row: tuple[Any, ...], now: datetime) -> dict[str, Any]:
         "head_sha": head,
         "checks": list(checks),
         "actor_id": str(actor),
-        "state": state,
+        "state": state_of(row, now),
         "reason": reason,
         "created_at": format_time(created),
         "ended_at": None if ended is None else format_time(ended),
@@ -264,32 +314,50 @@ def create(
             checks=len(names),
         ),
     )
-    return view(row, now)
+    return view((*row, found.state, found.head_sha), now)
 
 
 def list_starts(
-    connection: Connection, user: UUID, wg: UUID, *, repo: str, number: int, now: datetime
+    connection: Connection,
+    user: UUID,
+    wg: UUID,
+    *,
+    repo: str,
+    number: int,
+    now: datetime,
+    before: UUID | None = None,
 ) -> dict[str, Any]:
-    """`GET /v1/workgroups/{wg}/ci-starts?repo=&number=` (`wg:read`): the newest `SHOWN` starts of the pull request
-    in the workgroup, newest first; `cut` when older ones were left out."""
+    """`GET /v1/workgroups/{wg}/ci-starts?repo=&number=[&before=]` (`wg:read`): one page of the starts of the pull
+    request in the workgroup, newest first, at most `SHOWN`, older than the start `before` when it is named; `cut`
+    when older ones follow (the next page is `before` the last start of this one). A `before` that names no start of
+    this pull request in the workgroup is `400 request_invalid` at `/before`."""
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
-    rows = connection.execute(OF_PULL, (wg, repo.lower(), number, SHOWN + 1)).fetchall()
+    name = repo.lower()
+    if before is None:
+        rows = connection.execute(OF_PULL, (wg, name, number, SHOWN + 1)).fetchall()
+    else:
+        anchor = connection.execute(ANCHOR, (before, wg, name, number)).fetchone()
+        if anchor is None:
+            raise HubError("request_invalid", detail={"pointers": ["/before"]})
+        rows = connection.execute(OF_PULL_BEFORE, (wg, name, number, anchor[0], anchor[1], SHOWN + 1)).fetchall()
     return {"starts": [view(row, now) for row in rows[:SHOWN]], "cut": len(rows) > SHOWN}
 
 
-def _orgs(found: DeviceView) -> list[str]:
-    """The organizations whose open starts the device's controller reads: those it serves a workgroup of."""
-    return [item.org_id for item in found.orgs if item.wgs]
+def _wgs(found: DeviceView) -> list[str]:
+    """The workgroups whose open starts the device's controller reads and ends: those it is assigned to
+    (`device:wg`)."""
+    return [wg for _org, wg in found.assigned()]
 
 
 def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dict[str, Any]:
-    """`GET /v1/device/ci-starts` (module docstring): the oldest `DEVICE_SHOWN` open starts of the device's
-    organizations, `{starts: [{id, repo, number, head_sha, checks, created_at}], cut}`."""
-    orgs = _orgs(found)
-    if not orgs:
+    """`GET /v1/device/ci-starts` (module docstring): the oldest `DEVICE_SHOWN` open starts of the device's workgroups
+    whose head is the head of the open pull request, `{starts: [{id, repo, number, head_sha, checks, created_at}],
+    cut}`."""
+    wgs = _wgs(found)
+    if not wgs:
         return {"starts": [], "cut": False}
     since = now - timedelta(seconds=OPEN_FOR_S)
-    rows = connection.execute(OPEN_OF_ORGS, (orgs, since, DEVICE_SHOWN + 1)).fetchall()
+    rows = connection.execute(OPEN_OF_WGS, (wgs, since, DEVICE_SHOWN + 1)).fetchall()
     starts = [
         {
             "id": str(row[0]),
@@ -307,11 +375,12 @@ def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dic
 def end(
     connection: Connection, found: DeviceView, device: UUID, start: UUID, body: EndRequest, *, now: datetime
 ) -> dict[str, Any]:
-    """`POST /v1/device/ci-starts/{start}` (module docstring): `{state}` after the end."""
-    orgs = _orgs(found)
+    """`POST /v1/device/ci-starts/{start}` (module docstring): `{state}` after the end. A start of a workgroup the
+    device is not assigned to is `404 not_found`, as one that does not exist."""
+    wgs = _wgs(found)
     since = now - timedelta(seconds=OPEN_FOR_S)
     state = "taken" if body.outcome == "taken" else "refused"
-    row = connection.execute(END, (state, body.reason, now, device, start, orgs, since)).fetchone()
+    row = connection.execute(END, (state, body.reason, now, device, start, wgs, since)).fetchone()
     if row is not None:
         append_audit(
             connection,
@@ -329,12 +398,13 @@ def end(
             ),
         )
         return {"state": state}
-    known = connection.execute(ONE, (start, orgs)).fetchone()
+    known = connection.execute(ONE, (start, wgs)).fetchone()
     if known is None:
         raise HubError("not_found")
-    if known[8] == "open":
-        raise HubError("conflict", detail={"reason": "expired"})
+    current = state_of(known, now)
+    if current in DERIVED:
+        raise HubError("conflict", detail={"reason": current})
     if (known[8], known[9], known[12]) == (state, body.reason, device):
-        unchanged()  # the same end again (a lost answer): nothing changes, nothing is audited
+        unchanged()  # the same end again by the same device (a lost answer): nothing changes, nothing is audited
         return {"state": state}
     raise HubError("conflict", detail={"reason": "ended"})

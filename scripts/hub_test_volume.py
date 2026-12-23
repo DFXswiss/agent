@@ -159,6 +159,7 @@ COUNTS: dict[str, int] = {
     "value_usage_sessions": 40,
     "value_usage_foreign": 8,
     "core_pulls": 120,
+    "ci_starts": 120,
     "pull_overview": 50,
     "children": 500,
     "deploy_signatures": 20,
@@ -630,6 +631,8 @@ class Seeder:
         lap("ai value usage")
         self.core_pulls(org, tasks[0], counts["core_pulls"])
         lap("core pulls")
+        self.ci_starts(org, founder, counts["ci_starts"])
+        lap("ci starts")
         self.pull_overview(org, founder, counts["pull_overview"])
         lap("pull overview")
         topic = self.work_management(founder, org, tasks, [founder.id, *(member.id for member in members)], counts)
@@ -1789,6 +1792,33 @@ class Seeder:
                 "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at,"
                 " carrier_sha, checked_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 stages,
+            )
+
+    def ci_starts(self, org: Org, founder: Actor, count: int) -> None:
+        """`count` starts of checks of the first pull request of `core_pulls` in the volume workgroup
+        (docs/platform/pull-request-records.md, "The comments end"), more than one page of the hub's 20, newest last:
+        taken by a device, every tenth refused `unknown_check`, the newest one open - rows without content, inserted
+        directly like the core pull requests themselves."""
+        start = now() - timedelta(days=1)
+        device = str(uuid7())
+        rows: list[tuple[Any, ...]] = []
+        for index in range(count):
+            at = start + timedelta(minutes=index)
+            state = "open" if index == count - 1 else "refused" if index % 10 == 9 else "taken"
+            ended = None if state == "open" else at
+            rows.append(
+                (
+                    str(uuid7()), org.id, org.wg, 1, "a" * 40, ["nope"] if state == "refused" else ["e2e"][: index % 2],
+                    founder.id, state, "unknown_check" if state == "refused" else None, at, ended,
+                    None if ended is None else device,
+                )
+            )  # fmt: skip
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, reason,"
+                " created_at, ended_at, device_id) VALUES (%s, %s, %s, 'dfxswiss/agent', %s, %s, %s, %s, %s, %s, %s,"
+                " %s, %s)",
+                rows,
             )
 
     def pull_overview(self, org: Org, founder: Actor, count: int) -> None:

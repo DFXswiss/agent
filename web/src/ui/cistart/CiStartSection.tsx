@@ -3,13 +3,15 @@
 // workgroup, only while the hub has the switch `ci_start_action` on.
 //
 // - The head as the hub's own reader keeps it (`core/merges/api.ts` `loadTarget`); nothing is read from GitHub.
-// - A person with write access to the workgroup starts the heavy checks of exactly that head: every heavy check of the
-//   base's `.agent/ci.json`, or the names typed (space separated), as the comment `/agent-ci run <head sha> [<check>
-//   ...]` does. The hub checks the rights, the head, the open pull request and the head's Review 1 again and answers at
-//   once; a refusal is said in words with its code on request. Without write access the section says why and offers
-//   no control.
-// - The newest starts of the pull request: their state in words and the reason of a refused one (the controller's
-//   `unknown_check`, `not_the_head` or `not_open`), read again on "Read again".
+// - A person with write access to the workgroup starts checks of exactly that head: every heavy check of the base's
+//   `.agent/ci.json`, or the names typed (space separated), light or heavy, as the comment `/agent-ci run <head sha>
+//   [<check> ...]` does. The hub checks the rights, the head, the open pull request and the head's Review 1 again and
+//   answers at once; a refusal is said in words with its code on request. Without write access the section says why
+//   and offers no control.
+// - The newest `SHOWN_HERE` starts of the pull request in the workgroup (a calm overview, ADR-796): their state in
+//   words - as the hub reads an open one also `not_the_head`, `not_open` or `expired` - and the reason of a refused one
+//   (the controller's `unknown_check`), read again on "Read again"; "Show all starts" leads to the sub-page of every
+//   start (`CiStartsAll.tsx`) once the hub holds more.
 import { useCallback, useEffect, useId, useState } from 'react';
 import {
   type CiStart,
@@ -20,10 +22,13 @@ import {
   startErrorReason,
 } from '../../core/cistart/api';
 import { loadTarget, type MergeTarget } from '../../core/merges/api';
+import { deepLinkPath } from '../../core/pulls/deeplink';
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_LABEL } from '../calm/Card';
+import { Overview, OverviewList } from '../calm/Overview';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useI18n } from '../i18n';
+import type { RowProps } from '../lists/WindowedList';
 import { BUTTON as KIT_BUTTON, FIELD, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
@@ -32,6 +37,12 @@ import '../../core/i18n/lazy/ci';
 const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
 const PRIMARY = `${KIT_PRIMARY} self-start`;
 const SHORT = 12;
+/** The starts the section shows; the sub-page shows every one. */
+export const SHOWN_HERE = 5;
+
+/** The sub-page of every start of the pull request in the workgroup. */
+export const startsPath = (repo: string, number: number, wg: string): string =>
+  `${deepLinkPath({ repo, number })}/ci-starts/${encodeURIComponent(wg)}`;
 
 type Load<T> =
   | { readonly kind: 'loading' }
@@ -57,24 +68,28 @@ function Reason({ code, testId }: { readonly code: string; readonly testId: stri
   );
 }
 
-function StartRow({ start }: { readonly start: CiStart }) {
+/** One start: its state in words, its head, its checks, its time and the reason of a refused one (the row of the
+ *  section's overview and of the sub-page). */
+export function StartItem({ item }: RowProps<CiStart>) {
   const { t } = useI18n();
   return (
-    <li className="flex min-w-0 flex-col gap-1 border-t border-gray-200 pt-2 text-sm" data-testid="ci.start.row">
+    <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid="ci.start.row" data-start={item.id}>
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-        <span data-testid="ci.start.state" data-state={start.state}>
-          {t(`ci.start.state.${start.state}`)}
+        <span data-testid="ci.start.state" data-state={item.state}>
+          {t(`ci.start.state.${item.state}`)}
         </span>
-        <code className="font-mono text-xs">{start.headSha.slice(0, SHORT)}</code>
+        <code className="font-mono text-xs">{item.headSha.slice(0, SHORT)}</code>
         <span className="text-gray-600">
-          {start.checks.length === 0 ? t('ci.start.every') : start.checks.join(', ')}
+          {item.checks.length === 0 ? t('ci.start.every') : item.checks.join(', ')}
         </span>
-        <TimeLabel at={Date.parse(start.createdAt)} testId="ci.start.at" />
+        <TimeLabel at={Date.parse(item.createdAt)} testId="ci.start.at" />
       </span>
-      {start.reason !== null && <Reason code={start.reason} testId="ci.start.row.reason" />}
-    </li>
+      {item.reason !== null && <Reason code={item.reason} testId="ci.start.row.reason" />}
+    </div>
   );
 }
+
+const startKey = (start: CiStart): string => start.id;
 
 /** The section for one workgroup that links the pull request (module comment). */
 export function CiStartSection({
@@ -95,7 +110,9 @@ export function CiStartSection({
   const directory = useDirectory(org, log !== null);
   const writer = log !== null && userId !== null && log.canWriteWg(userId, wg);
   const [target, setTarget] = useState<Load<MergeTarget>>({ kind: 'loading' });
-  const [starts, setStarts] = useState<Load<readonly CiStart[]>>({ kind: 'loading' });
+  const [starts, setStarts] = useState<Load<{ readonly starts: readonly CiStart[]; readonly cut: boolean }>>({
+    kind: 'loading',
+  });
   const [names, setNames] = useState('');
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<{ readonly reason: string | null; readonly code: string } | null>(null);
@@ -106,7 +123,7 @@ export function CiStartSection({
       (caught: unknown) => setTarget({ kind: 'failed', code: requestErrorCode(caught) }),
     );
     void listStarts(app.tasks, wg, repo, number).then(
-      (value) => setStarts({ kind: 'ready', value: value.starts }),
+      (value) => setStarts({ kind: 'ready', value }),
       (caught: unknown) => setStarts({ kind: 'failed', code: requestErrorCode(caught) }),
     );
   }, [app, org, wg, repo, number]);
@@ -122,7 +139,10 @@ export function CiStartSection({
     try {
       const made = await startChecks(app.tasks, wg, repo, number, head, checks);
       setNames('');
-      setStarts((shown) => ({ kind: 'ready', value: [made, ...(shown.kind === 'ready' ? shown.value : [])] }));
+      setStarts((shown) => {
+        const before = shown.kind === 'ready' ? shown.value : { starts: [], cut: false };
+        return { kind: 'ready', value: { starts: [made, ...before.starts], cut: before.cut } };
+      });
     } catch (caught) {
       setRefusal({ reason: startErrorReason(caught), code: requestErrorCode(caught) });
       read(); // a moved head or a start of another person: the page shows the hub's state again
@@ -196,16 +216,26 @@ export function CiStartSection({
         </p>
       )}
       {starts.kind === 'ready' &&
-        (starts.value.length === 0 ? (
+        (starts.value.starts.length === 0 ? (
           <p className="m-0 text-sm text-gray-600" data-testid="ci.start.none">
             {t('ci.start.none')}
           </p>
         ) : (
-          <ul className="m-0 flex list-none flex-col gap-2 p-0" data-testid="ci.start.list">
-            {starts.value.map((item) => (
-              <StartRow key={item.id} start={item} />
-            ))}
-          </ul>
+          <Overview
+            testId="ci.start.overview"
+            {...((starts.value.cut || starts.value.starts.length > SHOWN_HERE) && {
+              remainder: { label: t('ci.start.all'), to: startsPath(repo, number, wg) },
+            })}
+          >
+            <OverviewList
+              items={starts.value.starts}
+              getKey={startKey}
+              Row={StartItem}
+              label={t('ci.start.title')}
+              limit={SHOWN_HERE}
+              testId="ci.start.list"
+            />
+          </Overview>
         ))}
       <button type="button" className={BUTTON} onClick={read} data-testid="ci.start.read">
         {t('ci.start.read')}

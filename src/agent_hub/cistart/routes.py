@@ -3,9 +3,10 @@
 
 - `POST /v1/workgroups/{wg}/ci-starts` (`wg:write`, never a session): a person's start, stored `open` and answered at
   once; a refusal of the hub's own facts is audited in a transaction of its own (`store.Refused`).
-- `GET /v1/workgroups/{wg}/ci-starts?repo=<owner>/<name>&number=<n>` (`wg:read`): the newest starts of a pull request.
-- `GET /v1/device/ci-starts` and `POST /v1/device/ci-starts/{start}` (`device:wg`): the open starts of the device's
-  organizations and the one end of each by its CI controller (`agent_runner.ci.starts`).
+- `GET /v1/workgroups/{wg}/ci-starts?repo=<owner>/<name>&number=<n>[&before=<start>]` (`wg:read`): one page of the
+  starts of a pull request, newest first.
+- `GET /v1/device/ci-starts` and `POST /v1/device/ci-starts/{start}` (`device:wg`): the open starts of the workgroups
+  the device is assigned to and the one end of each by its CI controller (`agent_runner.ci.starts`).
 
 While the feature is off no route exists (`404`, `agent_hub.http.routing`). No route waits for GitHub or a runner:
 each reads and writes the hub's own tables only, in one short transaction.
@@ -49,9 +50,20 @@ def _pull(repo: str | None, number: str | None) -> tuple[str, int]:
     return repo, int(number)
 
 
-def _starts(context: HubContext, user: UUID, wg: UUID, pull: tuple[str, int]) -> dict[str, Any]:
+def _before(before: str | None) -> UUID | None:
+    """The query's `before`, a start's ID; `400 request_invalid` at `/before` otherwise."""
+    if before is None:
+        return None
+    try:
+        return path_id(before)
+    except HubError:
+        raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
+
+
+def _starts(context: HubContext, user: UUID, wg: UUID, pull: tuple[str, int], before: UUID | None) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return store.list_starts(connection, user, wg, repo=pull[0], number=pull[1], now=context.clock())
+        now = context.clock()
+        return store.list_starts(connection, user, wg, repo=pull[0], number=pull[1], now=now, before=before)
 
 
 @router.get(STARTS, auth="browser", right="wg:read", read_resource="workgroup.ci_starts", feature=CI_START_ACTION)
@@ -62,9 +74,11 @@ async def get_ci_starts(
     *,
     repo: Annotated[str | None, Query()] = None,
     number: Annotated[str | None, Query()] = None,
+    before: Annotated[str | None, Query()] = None,
 ) -> dict[str, Any]:
-    wanted = _pull(repo, number)
-    return await asyncio.to_thread(_starts, context, cast(UUID, principal.principal_id), path_id(wg), wanted)
+    wanted, after = _pull(repo, number), _before(before)
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_starts, context, user, path_id(wg), wanted, after)
 
 
 def _create(context: HubContext, principal: Principal, wg: UUID, body: StartRequest) -> dict[str, Any]:

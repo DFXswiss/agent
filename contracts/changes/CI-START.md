@@ -7,7 +7,8 @@ The comment command is unchanged in either state.
 An older client never names a new route or field.
 An older hub has none of them: the runner reads `404` as switched off and asks again after five minutes; an older runner answers the controller's new operations `unknown_op`, and the controller then reads no starts.
 New refusals reach only a request that names a new route.
-They use existing codes (`400 request_invalid`, `403 forbidden`, `403 mode_needs_instruction`, `404 not_found`, `409 conflict` with the `detail.reason` values `not_open`, `not_the_head` and `duplicate` of the comment command and the merge requests, `review1_missing` of the review rule, and for the device's end `ended` and `expired`).
+They use existing codes (`400 request_invalid`, `403 forbidden`, `403 mode_needs_instruction`, `404 not_found`, `409 conflict` with the `detail.reason` values `not_open`, `not_the_head` and `duplicate` of the comment command and the merge requests, `review1_missing` of the review rule, and for the device's end `ended`, `expired`, `not_open` and `not_the_head`).
+A start names checks, light or heavy, as the comment command does (ADR-889 section 2 point 5); the controller refuses one only with `unknown_check`, and the hub decides from the pull request it keeps whether the start's head is still the open pull request's head (the derived states `not_open`, `not_the_head` and `expired`, read without rewriting the row).
 
 ## Endpoints (`api/INDEX.json`, owner `CI-START`)
 
@@ -18,11 +19,12 @@ They use existing codes (`400 request_invalid`, `403 forbidden`, `403 mode_needs
 | `GET /v1/device/ci-starts` | `device-ci-starts` | device:wg |
 | `POST /v1/device/ci-starts/{start}` | `device-ci-start-post` | device:wg |
 
-- `api/workgroup-ci-starts.request.json` / `.response.json`: query `repo`, `number` → `{starts, cut}`, at most 20 `ci_start`, newest first.
+- `api/workgroup-ci-starts.request.json` / `.response.json`: query `repo`, `number`, `before` → `{starts, cut}`, a page of at most 20 `ci_start`, newest first, the next page before the last start.
 - `api/workgroup-ci-starts-post.request.json` / `.response.json`: `{repo, number, head_sha, checks}` (0 to 20 names) → `ci_start`.
-- `api/device-ci-starts.request.json` / `.response.json`: → `{starts, cut}`, at most 100 open starts, oldest first.
+- `api/device-ci-starts.request.json` / `.response.json`: → `{starts, cut}`, at most 20 open starts of the device's workgroups whose head is current, oldest first (one line of the runner's socket).
 - `api/device-ci-start-post.request.json` / `.response.json`: `{outcome, reason}` → `{state}`.
 - `api/config.response.json`: `features.ci_start_action`.
+- `enums/ui-views.json`: the pattern `/github/:owner/:repo/pull/:number/ci-starts/:wg` of the view type `other`, the full list of the starts of one pull request in one workgroup (the hub serves the page as a route of `SPA_ROUTES`).
 - Fixtures: `valid` and `invalid` of every new request and response.
 
 ## Audit

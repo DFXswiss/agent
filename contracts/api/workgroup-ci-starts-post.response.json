@@ -27,7 +27,7 @@
         "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
       },
       "maxItems": 20,
-      "description": "the named heavy checks, sorted; empty: every heavy check of the base's definition"
+      "description": "the named checks, light or heavy, sorted; empty: every heavy check of the base's definition"
     },
     "actor_id": {
       "$ref": "../common.json#/$defs/uuid"
@@ -38,6 +38,8 @@
         "open",
         "taken",
         "refused",
+        "not_the_head",
+        "not_open",
         "expired"
       ]
     },
@@ -46,9 +48,7 @@
         {
           "type": "string",
           "enum": [
-            "unknown_check",
-            "not_the_head",
-            "not_open"
+            "unknown_check"
           ]
         },
         {

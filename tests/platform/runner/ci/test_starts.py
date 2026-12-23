@@ -1,16 +1,24 @@
-"""`agent_runner.ci.starts.HubStarts`: the runner relays the hub's starts of heavy checks to the CI controller; while
-the hub's switch is off (`404`) it rests `OFF_S` and answers none, a refused end is `ended` or `not_found`, and every
-other failure `hub_unavailable`."""
+"""`agent_runner.ci.starts.HubStarts`: the runner relays the hub's starts of checks to the CI controller; while the
+hub's switch is off (`404`) it rests `OFF_S` and answers none, a refused end is `ended` or `not_found`, and every other
+failure `hub_unavailable`. A start that does not fit is left out, and at most `STARTS_MAX` are relayed, so the largest
+answer fits one line of the runner's socket - shown through the CI area's real dispatch (`Area.handle`) and the real
+socket framing (`link.serve`, `RunnerLink`)."""
 
 from __future__ import annotations
 
 import asyncio
+import json
+import shutil
+import tempfile
+from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from agent_runner.ci.link import LinkRefused
-from agent_runner.ci.starts import OFF_S, HubStarts
+from agent_runner.ci.area import Area
+from agent_runner.ci.link import LINE_MAX, LinkRefused, RunnerLink, serve
+from agent_runner.ci.starts import NAMES_MAX, OFF_S, REPO_MAX, STARTS_MAX, HubStarts
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 START = "01930000-0000-7000-8000-000000000001"
@@ -47,6 +55,132 @@ def test_the_open_starts_are_read_and_checked() -> None:
     found = asyncio.run(_starts(hub, clock).open())
     assert found == [{"id": START, "repo": "dfxswiss/agent", "number": 7, "head_sha": "a" * 40, "checks": ["e2e"]}]
     assert hub.calls == [("GET", "/v1/device/ci-starts", None)]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"id": "not-a-uuid7"},
+        {"repo": "no-slash"},
+        {"repo": "a" * 39 + "/" + "b" * 101},
+        {"repo": "ünicode/name"},
+        {"head_sha": "A" * 40},
+        {"number": True},
+        {"number": 0},
+        {"number": 2_147_483_648},
+        {"checks": "e2e"},
+        {"checks": ["e2e"] * (NAMES_MAX + 1)},
+        {"checks": ["E2E"]},
+        {"checks": ["x" * 41]},
+        {"checks": [7]},
+    ],
+)
+def test_a_start_that_does_not_fit_is_left_out(change: dict[str, Any]) -> None:
+    hub, clock = FakeHub(), [0.0]
+    hub.answers = [{"starts": [{**ITEM, **change}], "cut": False}]
+    assert asyncio.run(_starts(hub, clock).open()) == []
+
+
+def test_an_answer_without_a_list_relays_none() -> None:
+    hub, clock = FakeHub(), [0.0]
+    hub.answers = [{"cut": False}]
+    assert asyncio.run(_starts(hub, clock).open()) == []
+
+
+@pytest.fixture
+def short_dir() -> Iterator[Path]:
+    """A directory with a short path (a Unix socket path is limited to about 100 bytes)."""
+    path = Path(tempfile.mkdtemp(prefix="ci-", dir="/tmp"))
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def _largest(index: int) -> dict[str, Any]:
+    """A start of the largest size the hub stores: the longest repository, a SHA-256 head, 20 names of 40 characters."""
+    return {
+        "id": f"01930000-0000-7000-8000-{index:012x}",
+        "repo": "o" * 39 + "/" + "n" * (REPO_MAX - 40),
+        "number": 2_147_483_647,
+        "head_sha": "f" * 64,
+        "checks": [f"{name:x<40}"[:40] for name in (f"c{n:02d}" for n in range(NAMES_MAX))],
+        "created_at": "2026-12-23T18:00:00.000Z",
+    }
+
+
+def _area(hub: FakeHub) -> Area:
+    starts = HubStarts(hub, lambda _text: None, clock=lambda: 0.0)
+    return Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
+
+
+def test_the_largest_batch_fits_one_line_of_the_socket(short_dir: Path) -> None:
+    """More starts than `STARTS_MAX`, each of the largest size, through the area's dispatch and the real socket: the
+    controller gets `STARTS_MAX` of them intact, on a line well below `LINE_MAX`."""
+    hub = FakeHub()
+    hub.answers = [{"starts": [_largest(index) for index in range(STARTS_MAX + 5)], "cut": True}]
+    area = _area(hub)
+    failures: list[str] = []
+
+    async def main() -> dict[str, Any]:
+        path = short_dir / "ci.sock"
+        server = await serve(path, area.handle, gid=None, failed=lambda op, error: failures.append(op))
+        try:
+            return await RunnerLink(path, timeout=5.0).call("starts")
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    answer = asyncio.run(main())
+    assert failures == []
+    assert [start["id"] for start in answer["starts"]] == [_largest(index)["id"] for index in range(STARTS_MAX)]
+    assert answer["starts"][0]["checks"] == _largest(0)["checks"]
+    line = json.dumps(answer, separators=(",", ":")).encode() + b"\n"
+    assert len(line) < LINE_MAX // 2  # the arithmetic of `STARTS_MAX`: about 24 KiB
+
+
+def test_the_area_relays_an_end_and_refuses_one_that_does_not_fit(short_dir: Path) -> None:
+    hub = FakeHub()
+    hub.answers = [{"state": "taken"}, {"state": "refused"}]
+    area = _area(hub)
+    refused: list[str] = []
+
+    async def main() -> list[dict[str, Any]]:
+        path = short_dir / "ci.sock"
+        server = await serve(path, area.handle, gid=None, failed=lambda op, error: None)
+        link = RunnerLink(path, timeout=5.0)
+        try:
+            for body in (
+                {"start_id": "bad", "outcome": "taken", "reason": None},
+                {"start_id": START, "outcome": "kept", "reason": None},
+                {"start_id": START, "outcome": "taken", "reason": "unknown_check"},
+                {"start_id": START, "outcome": "refused", "reason": None},
+                {"start_id": START, "outcome": "refused", "reason": "not_the_head"},
+            ):
+                with pytest.raises(LinkRefused) as caught:
+                    await link.call("start_end", **body)
+                refused.append(caught.value.code)
+            return [
+                await link.call("start_end", start_id=START, outcome="taken", reason=None),
+                await link.call("start_end", start_id=START, outcome="refused", reason="unknown_check"),
+            ]
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    answers = asyncio.run(main())
+    assert refused == ["request_invalid"] * 5
+    assert [answer["state"] for answer in answers] == ["taken", "refused"]
+    assert [call[2] for call in hub.calls] == [
+        {"outcome": "taken", "reason": None},
+        {"outcome": "refused", "reason": "unknown_check"},
+    ]
+
+
+def test_an_area_without_the_hub_starts_answers_unknown_op() -> None:
+    area = Area(workvms=None, enqueue_audit=None, log=[].append)  # type: ignore[arg-type]
+    for op, body in (("starts", {}), ("start_end", {"start_id": START, "outcome": "taken", "reason": None})):
+        with pytest.raises(LinkRefused) as refused:
+            asyncio.run(area.handle(op, body))
+        assert refused.value.code == "unknown_op"
 
 
 def test_while_the_switch_is_off_the_read_rests() -> None:

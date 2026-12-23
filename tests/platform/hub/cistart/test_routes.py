@@ -1,7 +1,8 @@
 """U-HUB-cistart (docs/platform/pull-request-records.md, "The comments end"): a member with write rights starts the
-heavy checks of the current head of an open pull request through the Agent API, never before the head's Review 1; the
-hub stores the start and answers at once, every refusal is audited with the comment command's codes, and the CI
-controller of a device of the organization takes each start exactly once. Switched off, no route exists.
+checks of the current head of an open pull request through the Agent API, never before the head's Review 1; the hub
+stores the start and answers at once, every refusal is audited with the comment command's codes, and the CI
+controller of a device assigned to the workgroup takes each start exactly once. A head pushed over or a pull request
+closed reads `not_the_head` or `not_open`, derived from the hub's own records. Switched off, no route exists.
 
 Red on the old state: no route and no record; the comment `/agent-ci run` was the only way."""
 
@@ -12,9 +13,11 @@ from datetime import timedelta
 from agent_hub.cistart import store
 from tests.platform.hub.cistart.support import (
     ask,
+    copies,
     device_end,
     device_open,
     listed,
+    other_workgroup,
     reviewed,
     starts_path,
 )
@@ -170,6 +173,111 @@ def test_an_open_start_no_controller_took_expires(checkpoints: Checkpoints) -> N
 
 def test_an_unknown_start_is_not_found(checkpoints: Checkpoints) -> None:
     assert device_end(checkpoints, new_id(), "taken") == (404, {"error": "not_found"})
+
+
+def test_a_start_whose_head_was_pushed_over_reads_not_the_head(checkpoints: Checkpoints) -> None:
+    """The hub decides the head from its own records: the device no longer reads the start, its end is refused with
+    `not_the_head`, the person reads that state, and the row is not rewritten; back at its head it is open again."""
+    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
+    reviewed(checkpoints, 52)
+    status, made = ask(checkpoints, writer, 52)
+    assert status == 200, made
+    set_pull(checkpoints, 52, head_sha="e" * 40)
+    assert device_open(checkpoints) == (200, {"starts": [], "cut": False})
+    assert device_end(checkpoints, made["id"], "taken") == _refusal("not_the_head")
+    assert listed(checkpoints, writer, 52)[1]["starts"][0]["state"] == "not_the_head"
+    assert desk.rows("SELECT state, reason, ended_at FROM hub.ci_start WHERE id = %s", made["id"]) == [
+        ("open", None, None)
+    ]
+    assert [row[3]["event"] for row in audit_rows(desk, store.AUDIT)] == ["requested"]
+    set_pull(checkpoints, 52, head_sha=HEAD)  # a head pushed back is the head again
+    assert [item["id"] for item in device_open(checkpoints)[1]["starts"]] == [made["id"]]
+
+
+def test_a_start_whose_pull_request_closed_reads_not_open(checkpoints: Checkpoints) -> None:
+    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
+    reviewed(checkpoints, 53)
+    status, made = ask(checkpoints, writer, 53)
+    assert status == 200, made
+    set_pull(checkpoints, 53, state="closed")
+    assert device_open(checkpoints) == (200, {"starts": [], "cut": False})
+    assert device_end(checkpoints, made["id"], "refused", "unknown_check") == _refusal("not_open")
+    assert listed(checkpoints, writer, 53)[1]["starts"][0]["state"] == "not_open"
+    assert desk.rows("SELECT state FROM hub.ci_start WHERE id = %s", made["id"]) == [("open",)]
+
+
+def test_the_controller_refuses_no_reason_the_hub_judges(checkpoints: Checkpoints) -> None:
+    """The head and the open pull request are the hub's to judge: the device's end names `unknown_check` only."""
+    reviewed(checkpoints, 54)
+    status, made = ask(checkpoints, checkpoints.scene.writer, 54)
+    assert status == 200, made
+    for reason in ("not_the_head", "not_open", "expired"):
+        assert device_end(checkpoints, made["id"], "refused", reason)[0] == 400
+
+
+def test_a_device_neither_reads_nor_ends_a_start_of_another_workgroup(checkpoints: Checkpoints) -> None:
+    """`device:wg`: a start of another workgroup of the organization is not listed to the device, and its end is
+    `404 not_found`, as one that does not exist; the start stays open for a device of its own workgroup."""
+    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
+    reviewed(checkpoints, 55)
+    status, made = ask(checkpoints, writer, 55)
+    assert status == 200, made
+    other_workgroup(checkpoints, made["id"])
+    for device in (None, checkpoints.scene.other_device):
+        assert device_open(checkpoints, device) == (200, {"starts": [], "cut": False})
+        assert device_end(checkpoints, made["id"], "taken", device=device) == (404, {"error": "not_found"})
+    assert desk.rows("SELECT state, device_id FROM hub.ci_start WHERE id = %s", made["id"]) == [("open", None)]
+    assert [row[3]["event"] for row in audit_rows(desk, store.AUDIT)] == ["requested"]
+
+
+def test_of_two_devices_of_the_workgroup_only_the_first_end_counts(checkpoints: Checkpoints) -> None:
+    """Two controllers read the same start; the first end is confirmed, the same end again by the same device is
+    confirmed again (a lost answer), and the other device's end is `ended`."""
+    other = checkpoints.scene.other_device
+    reviewed(checkpoints, 56)
+    status, made = ask(checkpoints, checkpoints.scene.writer, 56)
+    assert status == 200, made
+    for device in (None, other):
+        assert [item["id"] for item in device_open(checkpoints, device)[1]["starts"]] == [made["id"]]
+    assert device_end(checkpoints, made["id"], "taken", device=other) == (200, {"state": "taken"})
+    assert device_end(checkpoints, made["id"], "taken") == _refusal("ended")
+    assert device_end(checkpoints, made["id"], "taken", device=other) == (200, {"state": "taken"})
+    rows = audit_rows(checkpoints.outbox.desk, store.AUDIT)
+    assert [row[3]["event"] for row in rows] == ["requested", "taken"]
+
+
+def test_the_device_reads_at_most_its_page_of_open_starts(checkpoints: Checkpoints) -> None:
+    """At most `DEVICE_SHOWN` open starts, oldest first, with `cut` when more are open."""
+    writer = checkpoints.scene.writer
+    made = []
+    for number in range(60, 60 + store.DEVICE_SHOWN + 1):
+        reviewed(checkpoints, number)
+        status, body = ask(checkpoints, writer, number)
+        assert status == 200, body
+        made.append(body["id"])
+    status, page = device_open(checkpoints)
+    assert status == 200, page
+    assert ([item["id"] for item in page["starts"]], page["cut"]) == (made[: store.DEVICE_SHOWN], True)
+
+
+def test_the_starts_of_a_pull_request_are_paged_newest_first(checkpoints: Checkpoints) -> None:
+    """One page holds `SHOWN` starts, newest first, with `cut` while older ones follow; the next page is `before` the
+    last start of a page; a `before` that names no start of this pull request in the workgroup is refused."""
+    writer = checkpoints.scene.writer
+    reviewed(checkpoints, 57)
+    status, made = ask(checkpoints, writer, 57)
+    assert status == 200, made
+    older = copies(checkpoints, made["id"], store.SHOWN)
+    status, first = listed(checkpoints, writer, 57)
+    assert status == 200, first
+    assert ([item["id"] for item in first["starts"]], first["cut"]) == ([made["id"], *older[:-1]], True)
+    status, second = listed(checkpoints, writer, 57, before=first["starts"][-1]["id"])
+    assert status == 200, second
+    assert ([item["id"] for item in second["starts"]], second["cut"]) == ([older[-1]], False)
+    reviewed(checkpoints, 58)
+    assert listed(checkpoints, writer, 58, before=made["id"])[0] == 400  # a start of another pull request
+    status, body = listed(checkpoints, writer, 57, before="not-an-id")
+    assert (status, body["detail"]["pointers"]) == (400, ["/before"])
 
 
 def test_the_query_of_the_list_is_checked(checkpoints: Checkpoints) -> None:

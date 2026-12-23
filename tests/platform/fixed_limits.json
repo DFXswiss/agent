@@ -2716,6 +2716,12 @@
   },
   "src/agent_hub/cistart/models.py": {
    "CHECKS_MAX": "answer"
+  },
+  "src/agent_runner/ci/starts.py": {
+   "NAMES_MAX": "answer",
+   "NAME_MAX": "size",
+   "REPO_MAX": "size",
+   "STARTS_MAX": "answer"
   }
  },
  "slices": {
