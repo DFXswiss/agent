@@ -3972,7 +3972,7 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:35`, `:296`, `:312`, `:327`, `:343`), `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:459`, `:557`)
 - Added: `nav` (`web/src/ui/screens/automation/nav.ts:9`), `routes` (`web/src/ui/screens/automation/routes.tsx:17`), `topicViews` (`web/src/ui/screens/automation/topic-views.ts:7`), the texts of the area automation, from `title` on (`web/src/core/i18n/lazy/automation.en.json:2`, `web/src/core/i18n/lazy/automation.de.json:2`)
 - Added: `page.automation` (`web/src/core/i18n/catalog/shell.en.json:59`) and `view.automation` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`)
-- Added: the list IDs `work.rules`, `work.rule-runs` (`web/src/core/lists/ids.ts:65`)
+- Added: the list IDs `work.rules`, `work.rule-runs` (`web/src/core/lists/ids.ts:65`, `:66`)
 
 ## 14. Open decisions of the owner
 
