@@ -1,33 +1,37 @@
 """U-HUB-images (timing, ADR-2020 D-2020-8, ML-05, rule E-87, ADR-1191): the four routes of the images of the VMs
 answer each call within 100 ms in the hub's process, on a real PostgreSQL, at a production volume, and so does each
-of their statements, each transaction of a pass of the job `images.loop` and the scheduler's occupancy count with and
-without its branch of the live image builds (the figures go into the entry M-PR2231 of docs/platform/hub-call-inventory
-before Ready; they come from the CI timing job).
+of their statements, each transaction of a pass of the job `images.loop`, the occupancy's statement of the live image
+builds and the occupancy count with and without it (the figures go into the entry M-PR2231 of
+docs/platform/hub-call-inventory before Ready; they come from the CI timing job).
 
-Volume, the rows a long use leaves, since the hub never deletes one (E-66):
+Volume, the rows a long use leaves, since the hub never deletes one (E-66), every ID of version 7 as the contracts
+take it (`V7`):
 
 - the estate of `tests/platform/hub/scheduler/test_runner_version_timing.py` (`_estate`): 300 online devices assigned to
   one workgroup, 100,000 tasks, 500,000 ended and 20,000 resting sessions; here every device of that workgroup is a
   platform device of the class sold that announced `vm.image_build` (`store.DEVICE_FEATURE`), so the placement ranks
   the scheduler's real candidates;
-- a certified central executor, online, that announced `central.images` (`store.EXECUTOR_FEATURE`) and reported its
-  archive channel, so `place_pass` really places;
+- the bench's certified central executor, online, that announced `central.images` (`store.EXECUTOR_FEATURE`) and
+  reported its archive channel: every call, report and pass acts with it, so `place_pass` really places;
 - `ENDED` ended builds (published and failed by turns), `PUBLISHED` images of each kind of which all but the two newest
-  are retired, a launcher report of 16 retired images on every platform device, and `OPEN` open builds of the
-  estate's task waiting and eight placed on the measured device with that executor.
+  are retired, a launcher report of the 16 newest retired images on every platform device, `PLACED` builds placed on
+  the measured device with the executor and `WAITING` waiting builds of the estate's task.
 
-Before every pass the heartbeats of every device are renewed at the hub's clock (`_renew`), so no device ages out of
-the online window during the passes.
+Before every pass the heartbeats of every device are renewed at the hub's clock (`renew`), and the launcher reports
+name the 16 newest retired images again (`HOLDERS`), so no device ages out of the online window and every pass has
+retired images to delete; the builds a pass placed end after it, outside the clock, so the executor stays below its
+bound of `store.DEVICE_BUILDS`.
 
 Calls, each measured around the hub app's whole ASGI stack (`Timer`, ADR-1191 section 2), `CALLS` after `WARM`:
 `GET /v1/device/images` of the device and of the executor, `POST /v1/device/image-builds/{id}/report` (a first
 `started`, a repeated one, an unknown build, a first `built`, and the executor's `stored`, which publishes an image and
 retires the one beyond the two newest), `POST /v1/platform/image-builds` (a new order, a repeated one) and
 `GET /v1/platform/images`. Statements, each on a new connection, its first and further executions. The job: `PASSES`
-passes of `store.run_pass` (each with one image to retire and the launcher's deletes) and of `store.place_pass` (each
-with `store.PLACE_LIMIT` waiting builds of the estate's workgroup, older than every other waiting build), each timed
-around its transaction and each asserted to have retired one image and placed `store.PLACE_LIMIT` builds. The
-occupancy: `occupancy.COUNTS` over every device, before (without the branch of the live image builds) and after.
+passes of `store.run_pass` (each with one image to retire and `store.DELETES_PER_PASS` launcher deletes) and of
+`store.place_pass` (each with `store.PLACE_LIMIT` waiting builds of the estate's workgroup, tried before every other),
+each timed around its transaction and each asserted to have retired one image, queued its delete batch and placed
+`store.PLACE_LIMIT` builds. The occupancy: `occupancy.IMAGE_BUILDS` over every device, and `occupancy.counts` over
+every device with the switch `central_images` bound off and on.
 """
 
 from __future__ import annotations
@@ -42,42 +46,49 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.centralbuilds import store as centralbuilds
 from agent_hub.crypto.ids import uuid7
+from agent_hub.features import LOCAL, Switches
 from agent_hub.http import limits
 from agent_hub.images import store
 from agent_hub.scheduler import occupancy
 from tests.platform.hub.autofix.test_autofix_timing import Timer
-from tests.platform.hub.central.test_central import certificate, features, post
-from tests.platform.hub.central.test_renewals import online
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.credentials.support import Desk as CentralDesk
-from tests.platform.hub.images.support import BUILDS, CHANNEL, IMAGES, LISTING, PLATFORM, SIZE, Bench, report_path
+from tests.platform.hub.images.support import BUILDS, IMAGES, LISTING, PLATFORM, SIZE, Bench, body, report_path
 from tests.platform.hub.launcher.timing import lines, over, statement_figures, statement_lines
-from tests.platform.hub.orgs.support import Actor, World
+from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED as ESTATE_SEEDED
-from tests.platform.hub.scheduler.test_runner_version_timing import _estate
+from tests.platform.hub.scheduler.test_runner_version_timing import V7, _estate
 from tests.platform.hub.tasks.support import Desk as TaskDesk
 
-ENDED, PUBLISHED, OPEN = 200_000, 20_000, 56
+ENDED, PUBLISHED, PLACED, WAITING = 200_000, 20_000, 6, 50
 CALLS, WARM, PASSES, COUNTED = 200, 20, 30, 20
 UNKNOWN = "01930028-0000-7000-8000-0000000000ff"
 """A build no row names."""
-SEEDED = (*ESTATE_SEEDED, "hub.vm_image_build", "hub.vm_image", "hub.launcher_report", "hub.central_channel")
-BRANCH = (
-    " UNION ALL SELECT i.device_id FROM hub.vm_image_build i WHERE i.device_id = ANY(%(devices)s::uuid[])"
-    " AND i.state IN ('placed', 'started', 'built')"
+SEEDED = (
+    *ESTATE_SEEDED,
+    "hub.vm_image_build",
+    "hub.vm_image",
+    "hub.launcher_report",
+    "hub.launcher_order",
+    "hub.central_channel",
 )
-"""The branch of `occupancy.COUNTS` that counts the live image builds; the statement without it is the base's."""
 WORKGROUP = "SELECT device_id FROM hub.wg_device WHERE wg_id = %s"
 RENEW = (
-    "UPDATE hub.device_presence SET last_heartbeat_at = %s, connected_at = least(connected_at, %s),"
+    "UPDATE hub.device_presence SET last_heartbeat_at = %(now)s, connected_at = least(connected_at, %(now)s),"
     " disconnected_at = NULL"
 )
-SEED = """
+NEWEST_RETIRED = (
+    "(SELECT jsonb_agg(jsonb_build_object('sha256', sha256, 'size_bytes', size_bytes)) FROM (SELECT sha256, size_bytes"
+    " FROM hub.vm_image WHERE retired_at IS NOT NULL ORDER BY retired_at DESC, sha256 DESC LIMIT 16) i)"
+)
+HOLDERS = f"UPDATE hub.launcher_report SET images = {NEWEST_RETIRED}"
+"""The launcher of every platform device holds the 16 newest retired images (refreshed before every pass)."""
+SEED = f"""
 INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, reason,
   device_id, executor_id, placements, sha256, size_bytes, created_at, placed_at, ended_at)
-SELECT gen_random_uuid(), (ARRAY['golden', 'work'])[1 + n %% 2], substr(md5(n::text) || md5((n + 1)::text), 1, 40),
+SELECT {V7}, (ARRAY['golden', 'work'])[1 + n %% 2], substr(md5(n::text) || md5((n + 1)::text), 1, 40),
   %(task)s, 4, 3600, 17179869184, CASE WHEN n %% 4 < 2 THEN 'published' ELSE 'failed' END,
   CASE WHEN n %% 4 < 2 THEN NULL ELSE 'exit' END, %(device)s, %(executor)s, 1,
   CASE WHEN n %% 4 < 2 THEN encode(sha256(n::text::bytea), 'hex') END,
@@ -96,22 +107,19 @@ UPDATE hub.vm_image SET retired_at = NULL WHERE sha256 IN (SELECT sha256 FROM (S
   WHERE i.r <= 2);
 INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, device_id,
   executor_id, placements, created_at, placed_at)
-SELECT gen_random_uuid(), (ARRAY['golden', 'work'])[1 + n %% 2], substr(md5('open' || n) || md5('o' || n), 1, 40),
-  CASE WHEN n <= 8 THEN %(task)s::uuid ELSE %(estate_task)s::uuid END, 4, 3600, 17179869184,
-  CASE WHEN n <= 8 THEN 'placed' ELSE 'waiting' END,
-  CASE WHEN n <= 8 THEN %(device)s::uuid END, CASE WHEN n <= 8 THEN %(executor)s::uuid END,
-  CASE WHEN n <= 8 THEN 1 ELSE 0 END, %(now)s - interval '1 hour' + n * interval '1 second',
-  CASE WHEN n <= 8 THEN %(now)s END
-FROM generate_series(1, %(open)s) n;
+SELECT {V7}, (ARRAY['golden', 'work'])[1 + n %% 2], substr(md5('open' || n) || md5('o' || n), 1, 40),
+  CASE WHEN n <= %(placed)s THEN %(task)s::uuid ELSE %(estate_task)s::uuid END, 4, 3600, 17179869184,
+  CASE WHEN n <= %(placed)s THEN 'placed' ELSE 'waiting' END,
+  CASE WHEN n <= %(placed)s THEN %(device)s::uuid END, CASE WHEN n <= %(placed)s THEN %(executor)s::uuid END,
+  CASE WHEN n <= %(placed)s THEN 1 ELSE 0 END, %(now)s - interval '1 hour' + n * interval '1 second',
+  CASE WHEN n <= %(placed)s THEN %(now)s END
+FROM generate_series(1, %(placed)s + %(waiting)s) n;
 INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)
 VALUES (%(device)s, 'test', %(now)s, %(now)s)
 ON CONFLICT (device_id) DO UPDATE SET last_heartbeat_at = EXCLUDED.last_heartbeat_at, disconnected_at = NULL;
 INSERT INTO hub.launcher_report (device_id, received_at, measured_at, version, uptime_s, instances, images, capacity,
   health, running)
-SELECT d.id, %(now)s, %(now)s, '1.0.0', 3600, '[]'::jsonb,
-  (SELECT jsonb_agg(jsonb_build_object('sha256', sha256, 'size_bytes', size_bytes)) FROM (SELECT sha256, size_bytes
-    FROM hub.vm_image WHERE retired_at IS NOT NULL ORDER BY retired_at DESC LIMIT 16) i),
-  '{}'::jsonb, '{}'::jsonb, '[]'::jsonb
+SELECT d.id, %(now)s, %(now)s, '1.0.0', 3600, '[]'::jsonb, {NEWEST_RETIRED}, '{{}}'::jsonb, '{{}}'::jsonb, '[]'::jsonb
 FROM hub.device d WHERE d.kind = 'platform'
   AND NOT EXISTS (SELECT 1 FROM hub.launcher_report r WHERE r.device_id = d.id)
 """
@@ -125,6 +133,11 @@ NEW_IMAGE = """
 INSERT INTO hub.vm_image (sha256, kind, size_bytes, build_id, source_commit, executor_id, ordered_at, published_at)
 VALUES (%(sha256)s, 'golden', 4294967296, %(id)s, %(commit)s, %(executor)s, %(now)s, %(now)s)
 """
+END_PLACED = (
+    "UPDATE hub.vm_image_build SET state = 'failed', reason = 'exit', ended_at = %(now)s"
+    " WHERE state IN ('placed', 'started', 'built') AND NOT (id = ANY(%(kept)s::uuid[]))"
+)
+"""The live builds the calls and the passes made end outside the clock: the executor keeps only the seeded ones."""
 
 
 def _hex(prefix: str, number: int, width: int) -> str:
@@ -134,11 +147,12 @@ def _hex(prefix: str, number: int, width: int) -> str:
 class Scene:
     """The seeded hub with the timer in place (module docstring)."""
 
-    def __init__(self, bench: Bench, executor: Actor, estate_task: str) -> None:
-        self.bench, self.executor, self.estate_task = bench, executor, estate_task
+    def __init__(self, bench: Bench, estate_task: str) -> None:
+        self.bench, self.estate_task = bench, estate_task
         self.timer = Timer(bench.hub.app.middleware_stack)
         bench.hub.app.middleware_stack = self.timer
         self.counter = 0
+        self.seeded = [str(row[0]) for row in bench.rows("SELECT id FROM hub.vm_image_build WHERE state = 'placed'")]
 
     def next(self) -> int:
         self.counter += 1
@@ -181,8 +195,7 @@ class Scene:
 
     def renew(self) -> None:
         """Fresh heartbeats of every device at the hub's clock (module docstring)."""
-        now = self.bench.hub.clock()
-        self.insert(RENEW.replace("%s", "%(now)s"), now=now)
+        self.insert(RENEW, now=self.bench.hub.clock())
 
     def measure(self, call: Callable[[], Any], reset: Callable[[], Any] = lambda: None) -> list[float]:
         for _ in range(WARM):
@@ -203,14 +216,6 @@ class Scene:
         assert response.status_code == 200, response.text
         return response.json()
 
-    def placed(self) -> str:
-        found = self.bench.rows(
-            "SELECT id::text FROM hub.vm_image_build WHERE device_id = %s AND state = 'placed' ORDER BY created_at, id"
-            " LIMIT 1",
-            self.bench.device.id,
-        )
-        return str(found[0][0])
-
     def calls(self) -> dict[str, list[float]]:
         """Every call of the module docstring, by its name."""
         for kind in limits.PER_MINUTE:  # the routes are measured, not the rate limits of one client
@@ -219,8 +224,10 @@ class Scene:
         device, executor = bench.device.id, bench.executor.id
         measured: dict[str, list[float]] = {}
         measured["GET /v1/device/images, the build device"] = self.measure(lambda: ok(bench.client.get(IMAGES)))
-        measured["GET /v1/device/images, the executor"] = self.measure(lambda: ok(bench.executor_client.get(IMAGES)))
-        build = self.placed()
+        kept = self.measure(lambda: ok(bench.executor_client.get(IMAGES)))
+        assert len(ok(bench.executor_client.get(IMAGES))["stores"]) == PLACED  # the serving executor reads its part
+        measured["GET /v1/device/images, the executor"] = kept
+        build = self.seeded[0]
 
         def back() -> None:
             with bench.hub.pool.connection() as connection:
@@ -229,18 +236,17 @@ class Scene:
                 )
 
         def started() -> None:
-            assert ok(bench.client.post(report_path(build), json={"event": "started"})) == {"state": "started"}
+            assert ok(bench.client.post(report_path(build), json=body("started"))) == {"state": "started"}
 
         measured["POST /v1/device/image-builds/{id}/report, the first started"] = self.measure(started, back)
 
         def repeated() -> None:
-            assert ok(bench.client.post(report_path(build), json={"event": "started"})) == {"state": "started"}
+            assert ok(bench.client.post(report_path(build), json=body("started"))) == {"state": "started"}
 
         measured["POST /v1/device/image-builds/{id}/report, a repeated started"] = self.measure(repeated)
 
         def unknown() -> None:
-            answer = bench.client.post(report_path(UNKNOWN), json={"event": "started"})
-            assert answer.status_code == 404
+            assert bench.client.post(report_path(UNKNOWN), json=body("started")).status_code == 404
 
         measured["POST /v1/device/image-builds/{id}/report, an unknown build (404)"] = self.measure(unknown)
         state: dict[str, str] = {}
@@ -250,8 +256,8 @@ class Scene:
             state["sha256"] = _hex("c", self.counter, 64)
 
         def built() -> None:
-            body = {"event": "built", "sha256": state["sha256"], "size_bytes": SIZE}
-            assert ok(bench.client.post(report_path(state["build"]), json=body)) == {"state": "built"}
+            report = body("built", sha256=state["sha256"], size_bytes=SIZE)
+            assert ok(bench.client.post(report_path(state["build"]), json=report)) == {"state": "built"}
 
         measured["POST /v1/device/image-builds/{id}/report, the first built"] = self.measure(built, fresh_started)
 
@@ -261,56 +267,51 @@ class Scene:
             state["sha256"] = sha256
 
         def stored() -> None:
-            body = {"event": "stored", "sha256": state["sha256"], "size_bytes": SIZE}
-            answer = ok(bench.executor_client.post(report_path(state["build"]), json=body))
+            report = body("stored", sha256=state["sha256"], size_bytes=SIZE)
+            answer = ok(bench.executor_client.post(report_path(state["build"]), json=report))
             assert answer == {"state": "published"}
 
         measured["POST /v1/device/image-builds/{id}/report, stored: a publication and a retirement"] = self.measure(
             stored, fresh_built
         )
 
-        def body() -> dict[str, Any]:
+        def order_body() -> dict[str, Any]:
             return {"kind": "work", "source_commit": _hex("e", self.counter, 40), "task_id": str(bench.task)}
 
         def order() -> None:
-            assert ok(bench.hub.root.post(BUILDS, json=body()))["result"] == "ordered"
+            assert ok(bench.hub.root.post(BUILDS, json=order_body()))["result"] == "ordered"
 
         measured["POST /v1/platform/image-builds, a new order"] = self.measure(order, self.next)
 
         def again() -> None:
-            assert ok(bench.hub.root.post(BUILDS, json=body()))["result"] == "exists"
+            assert ok(bench.hub.root.post(BUILDS, json=order_body()))["result"] == "exists"
 
         measured["POST /v1/platform/image-builds, a repeated order"] = self.measure(again)
         measured["GET /v1/platform/images"] = self.measure(lambda: ok(bench.hub.root.get(LISTING)))
+        self.insert(END_PLACED, now=bench.hub.clock(), kept=self.seeded)
         return measured
 
     def passes(self) -> dict[str, list[float]]:
         """`PASSES` passes of each transaction of the job, each timed around its transaction, with what is prepared
-        before it outside the clock: fresh heartbeats, one new published image for `run_pass` to retire, and
-        `PLACE_LIMIT` waiting builds of the estate's workgroup, older than every other waiting build, for `place_pass`
-        to place; each pass is asserted to have retired one image and placed `PLACE_LIMIT` builds."""
-        hub, config = self.bench.hub, self.bench.hub.config
+        before it outside the clock: fresh heartbeats, the launcher reports of the newest retired images, one new
+        published image for `run_pass` to retire, and `PLACE_LIMIT` waiting builds of the estate's workgroup, older
+        than every other untried one, for `place_pass` to place; each pass is asserted to have retired one image,
+        queued `DELETES_PER_PASS` launcher deletes and placed `PLACE_LIMIT` builds, which end after it outside the
+        clock."""
+        hub, config, executor = self.bench.hub, self.bench.hub.config, self.bench.executor.id
+        estate = self.estate_task
         found: dict[str, list[float]] = {"job images.loop, run_pass": [], "job images.loop, place_pass": []}
         for index in range(PASSES):
             hub.clock.advance(1)
             self.renew()
-            sha256 = _hex("f", self.next(), 64)
-            build = self.build(
-                store.PUBLISHED, task=str(self.bench.task), device=None, executor=self.executor.id, sha256=sha256
-            )
-            self.insert(
-                NEW_IMAGE,
-                sha256=sha256,
-                id=build,
-                commit=_hex("f", self.counter, 40),
-                executor=self.executor.id,
-                now=hub.clock(),
-            )
+            sha256, task = _hex("f", self.next(), 64), str(self.bench.task)
+            build = self.build(store.PUBLISHED, task=task, device=None, executor=executor, sha256=sha256)
+            commit = _hex("f", self.counter, 40)
+            self.insert(NEW_IMAGE, sha256=sha256, id=build, commit=commit, executor=executor, now=hub.clock())
+            self.insert(HOLDERS)
             oldest = hub.clock() - timedelta(days=3) + timedelta(seconds=index)
             for _ in range(store.PLACE_LIMIT):
-                self.build(
-                    store.WAITING, task=self.estate_task, device=None, executor=None, sha256=None, created=oldest
-                )
+                self.build(store.WAITING, task=estate, device=None, executor=None, sha256=None, created=oldest)
             started = time.perf_counter()
             with hub.pool.connection() as connection, connection.transaction():
                 done = store.run_pass(
@@ -322,7 +323,7 @@ class Scene:
                 )
             found["job images.loop, run_pass"].append(time.perf_counter() - started)
             assert done is not None, index
-            assert done.retired == 1, index
+            assert (done.retired, done.deletes, done.lost) == (1, store.DELETES_PER_PASS, 0), index
             started = time.perf_counter()
             with hub.pool.connection() as connection, connection.transaction():
                 count = store.place_pass(
@@ -333,88 +334,91 @@ class Scene:
                 )
             found["job images.loop, place_pass"].append(time.perf_counter() - started)
             assert count == store.PLACE_LIMIT, index
+            self.insert(END_PLACED, now=hub.clock(), kept=self.seeded)
         return found
 
     def counted(self) -> dict[str, list[float]]:
-        """`occupancy.COUNTS` over every device under the placement lock, before (without `BRANCH`) and after, each
-        single one in a transaction of its own (ADR-1191: a changed statement shows its figures before and after)."""
+        """`occupancy.IMAGE_BUILDS` and `occupancy.counts` over every device under the placement lock, the latter
+        with the switch `central_images` bound off (develop's one statement) and on, each single one in a
+        transaction of its own (ADR-1191: a changed call shows its figures before and after)."""
         hub = self.bench.hub
         with hub.pool.connection() as connection:
             devices = [str(row[0]) for row in connection.execute("SELECT id FROM hub.device").fetchall()]
             live = connection.execute(
                 "SELECT count(*) FROM hub.vm_image_build WHERE state IN ('placed', 'started', 'built')"
             ).fetchone()
-        assert occupancy.COUNTS.count(BRANCH) == 1
-        found: dict[str, list[float]] = {}
+        assert live is not None
+        assert int(live[0]) == PLACED
+        found: dict[str, list[float]] = {"occupancy.IMAGE_BUILDS": []}
         totals: dict[str, int] = {}
-        for name, statement in (
-            ("occupancy counted, before", occupancy.COUNTS.replace(BRANCH, "")),
-            ("occupancy counted, after", occupancy.COUNTS),
+        for _ in range(COUNTED):
+            started = time.perf_counter()
+            with hub.pool.connection() as connection, connection.transaction():
+                occupancy.lock(connection)
+                rows = connection.execute(occupancy.IMAGE_BUILDS, {"devices": devices}).fetchall()
+            found["occupancy.IMAGE_BUILDS"].append(time.perf_counter() - started)
+            assert sum(int(row[1]) for row in rows) == PLACED
+        for name, switches in (
+            ("occupancy.counts, central_images off", Switches(LOCAL)),
+            ("occupancy.counts, central_images on", hub.config.features),
         ):
+            occupancy.bind(switches)
             found[name] = []
             for _ in range(COUNTED):
                 started = time.perf_counter()
                 with hub.pool.connection() as connection, connection.transaction():
-                    occupancy.lock(connection)
-                    rows = connection.execute(statement, {"devices": devices, "incoming": True}).fetchall()
+                    counted = occupancy.counts(connection, devices)
                 found[name].append(time.perf_counter() - started)
-                totals[name] = sum(int(row[1]) for row in rows)
-        assert live is not None
-        assert totals["occupancy counted, after"] - totals["occupancy counted, before"] == int(live[0])
+                totals[name] = sum(counted.values())
+        occupancy.bind(hub.config.features)
+        assert totals["occupancy.counts, central_images on"] - totals["occupancy.counts, central_images off"] == PLACED
         return found
 
     def statements(self) -> dict[str, list[float]]:
-        """Every statement of `agent_hub.images.store` with its real parameters (`statement_figures`)."""
+        """Every statement of `agent_hub.images.store` with its real parameters (`statement_figures`), and the class
+        read of the sized placement (`agent_hub.centralbuilds.store.CLASSES`)."""
         pool, bench = self.bench.hub.pool, self.bench
 
         def connect() -> psycopg.Connection[Any]:
             return psycopg.connect(pool.conninfo, **(pool.kwargs or {}))
 
-        build = self.placed()
-        retired = [str(row[0]) for row in bench.rows(store._RETIRED, store.RETIRED_LISTED)]
+        build = self.seeded[0]
         current = [str(row[0]) for row in bench.rows(store._CURRENT, "golden", store.KEPT)]
         device, executor = uuid.UUID(bench.device.id), uuid.UUID(bench.executor.id)
+        devices = [str(row[0]) for row in bench.rows("SELECT id FROM hub.device")]
+        tasks = sorted({self.estate_task, str(bench.task)})
         now = bench.hub.clock()
         statements: dict[str, tuple[str, Any]] = {
-            "waiting builds": (store._WAITING, (store.PLACE_LIMIT,)),
+            "waiting builds tried longest ago": (store._WAITING, (store.PLACE_LIMIT,)),
             "live builds checked longest ago": (store._LIVE, (store.LIVE_LIMIT,)),
             "checked": (store._CHECKED, (now, build)),
             "claim": (store._CLAIM, (build, "placed", 1)),
             "one build locked": (store._ONE_LOCKED, (build,)),
-            "order lock": (store._ORDER_LOCK, (store.ORDER_LOCK, "golden")),
+            "kind lock": (store._KIND_LOCK, (store.PUBLISH_LOCK, "golden")),
             "same kind and commit": (store._SAME, ("golden", "0" * 40)),
             "supersede": (store._SUPERSEDE, (now, "work", build)),
+            "tasks of builds": (store._TASKS, (tasks,)),
+            "live builds of every device": (store._DEVICE_LOAD, None),
+            "live builds of the serving executors": (store._EXECUTOR_LOAD, ([executor],)),
+            "classes of the candidates": (centralbuilds.CLASSES, (devices,)),
             "publish": (store._PUBLISH, ("e" * 64, "golden", SIZE, build, "0" * 40, executor, now, now)),
             "retire": (store._RETIRE, (now, current[-1:])),
             "builds on a device": (store._ON_DEVICE, (device, store.DEVICE_BUILDS)),
             "builds of an executor": (store._ON_EXECUTOR, (executor, store.DEVICE_BUILDS)),
             "newest builds": (store._NEWEST_BUILDS, (store.LIST_LIMIT,)),
             "current images of a kind": (store._CURRENT, ("golden", store.KEPT)),
-            "retired images": (store._RETIRED, (store.RETIRED_LISTED,)),
-            "newest images": (store._NEWEST_IMAGES, (store.LIST_LIMIT,)),
+            "images of a device's read": (store._VIEW_IMAGES, None),
+            "newest images with their state": (store._NEWEST_IMAGES, (store.LIST_LIMIT,)),
             "images to retire": (store._TO_RETIRE, ("golden", store.KEPT, store.RETIRE_LIMIT)),
-            "launchers holding retired images": (store._HOLDERS, (retired, store.DELETES_PER_PASS)),
+            "launchers holding retired images": (
+                store._HOLDERS,
+                ("00000000-0000-0000-0000-000000000000", store.DELETES_PER_PASS),
+            ),
         }
         return {name: statement_figures(connect, sql, values) for name, (sql, values) in statements.items()}
 
 
-def _executor(world: World) -> Actor:
-    """A certified central executor, online, that announced `central.images` and reported its archive channel."""
-    desk = CentralDesk.build(world)
-    executor: Actor = desk.fleet.platform_device()[0]
-    post(desk, certificate(desk, executor))
-    features(desk, executor, store.EXECUTOR_FEATURE)
-    online(desk, executor)
-    world.rows(
-        "INSERT INTO hub.central_channel (executor_id, url, reported_at) VALUES (%s, %s, %s) RETURNING executor_id",
-        executor.id,
-        CHANNEL,
-        world.hub.clock(),
-    )
-    return executor
-
-
-def _seed(owner: psycopg.Connection[Any], bench: Bench, executor: Actor, desk: TaskDesk) -> tuple[str, float]:
+def _seed(owner: psycopg.Connection[Any], bench: Bench, desk: TaskDesk) -> tuple[str, float]:
     """The volume of the module docstring; the estate's task and the seconds the seed took."""
     started = time.perf_counter()
     estate_task, _session = _estate(desk, owner)
@@ -428,10 +432,11 @@ def _seed(owner: psycopg.Connection[Any], bench: Bench, executor: Actor, desk: T
             "task": bench.task,
             "estate_task": estate_task,
             "device": bench.device.id,
-            "executor": executor.id,
+            "executor": bench.executor.id,
             "ended": ENDED,
             "published": PUBLISHED,
-            "open": OPEN,
+            "placed": PLACED,
+            "waiting": WAITING,
         }
         for statement in SEED.split(";\n"):
             if statement.strip():
@@ -450,11 +455,10 @@ def test_every_route_statement_and_pass_of_the_images_stays_below_100_ms(
 ) -> None:
     for kind in limits.PER_MINUTE:  # restored after the test; `Scene.calls` raises them for the measured clients
         monkeypatch.setitem(limits.PER_MINUTE, kind, limits.PER_MINUTE[kind])
-    executor = _executor(world)
-    estate_task, seconds = _seed(owner, bench, executor, TaskDesk.build(world))
+    estate_task, seconds = _seed(owner, bench, TaskDesk.build(world))
     print(f"seeded in {seconds:.1f} s")
     quiet(migrated_db, *SEEDED)
-    scene = Scene(bench, executor, estate_task)
+    scene = Scene(bench, estate_task)
     scene.renew()
     calls = scene.calls()
     statements = scene.statements()

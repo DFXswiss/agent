@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-images.response.json",
   "title": "GET /v1/device/images response",
-  "description": "ML-05 (ADR-2020 D-2020-8): the images a device may fetch by address and SHA-256 - the current and previous image of each kind - and the newest retired ones it deletes (images, at most 20), the builds placed on the calling device (builds, at most 8) and the builds whose image the calling central executor keeps (stores, at most 8). The device fetches from address with a request it signs and checks the SHA-256 before it uses the image; no image passes through the hub.",
+  "description": "ML-05 (ADR-2020 D-2020-8): the images a device may fetch by address and SHA-256 - the current and previous image of each kind - and the newest retired ones it deletes (images, at most 20), the builds placed on the calling device (builds, at most 8) and the builds whose image the calling central executor keeps (stores, at most 8); the hub places no more than 8 live builds on one device or with one executor, so these lists name every assignment. The device fetches from address with a request it signs and checks the SHA-256 before it uses the image; no image passes through the hub.",
   "type": "object",
   "properties": {
     "images": {
@@ -94,7 +94,7 @@
     },
     "build": {
       "type": "object",
-      "description": "a build placed on the calling device: it builds the image of source_commit of this repository in a fresh build VM of cpus cores within timeout_seconds and max_bytes, billed to task_id, and uploads it to executor_id at its archive channel channel (null while the executor reported none)",
+      "description": "a build placed on the calling device: it builds the image of source_commit of this repository in a fresh build VM of cpus cores within timeout_seconds and max_bytes, billed to task_id, and uploads it to executor_id at its archive channel channel (null while the executor serves no images or reported none); every report names placements, the build's attempt",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -179,7 +179,7 @@
     },
     "store": {
       "type": "object",
-      "description": "a build whose image the calling central executor keeps: it takes the upload of device_id over its archive channel, checks it against sha256 and size_bytes (null until the device reported the build built) and max_bytes, and reports stored or refused",
+      "description": "a build whose image the calling central executor keeps, listed only while that executor serves images (a valid central certificate, central.images announced, online, a channel reported): it takes the upload of device_id over its archive channel, checks it against sha256 and size_bytes (null until the device reported the build built) and max_bytes, and reports stored or refused naming placements, the build's attempt",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -228,6 +228,11 @@
               "type": "null"
             }
           ]
+        },
+        "placements": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
         }
       },
       "required": [
@@ -237,7 +242,8 @@
         "max_bytes",
         "state",
         "sha256",
-        "size_bytes"
+        "size_bytes",
+        "placements"
       ],
       "additionalProperties": false
     }

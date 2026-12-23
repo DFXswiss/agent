@@ -1,0 +1,38 @@
+{
+  "schema": "launcher-report/v1",
+  "version": "1.0.0",
+  "uptime_s": 3600,
+  "measured_at": "2026-12-22T20:00:00.000Z",
+  "instances": [],
+  "images": [
+    {
+      "sha256": "abababababababababababababababababababababababababababababababab",
+      "size_bytes": 4294967296,
+      "address": "https://archive.example.com/archive/v1/images/abababababababababababababababababababababababababababababababab"
+    }
+  ],
+  "capacity": {
+    "cpu_cores": 10,
+    "memory_mib": 32768,
+    "cpu_use_pct": 42,
+    "memory_use_pct": 61,
+    "load_milli": 3250,
+    "disk_container_size_mib": 950000,
+    "disk_container_free_mib": 400000,
+    "disk_container_growth_mib": 120000,
+    "vm_disks": []
+  },
+  "health": {
+    "rss_mib": 12,
+    "threads": 9,
+    "open_files": 14,
+    "processes": 3,
+    "spawns_running": 0,
+    "spawns_last_minute": 4,
+    "spawn_refusals": 0,
+    "deadlines": 0,
+    "watchdog_snapshots": 0
+  },
+  "running": [],
+  "evidence": null
+}

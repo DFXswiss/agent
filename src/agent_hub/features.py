@@ -368,8 +368,12 @@ build of an image of a commit (`POST /v1/platform/image-builds`), the job `image
 eligible runner device and names the central executor that keeps the image, the device and the executor read their
 part (`GET /v1/device/images`) and report it (`POST /v1/device/image-builds/{id}/report`), and a stored image becomes
 the current one of its kind, fetched by its address and SHA-256; the job retires all but the two newest of a kind and
-queues the launcher's delete of a retired image a device still holds. Off, none of the four routes exists and the job
-reads and writes nothing; every device builds its images as before, and the rows stay stored."""
+queues the launcher's delete of a retired image a device still holds, and the scheduler's occupancy counts every live
+build on its device (`agent_hub.scheduler.occupancy.IMAGE_BUILDS`). Off, none of the four routes exists, the job reads
+and writes nothing and the occupancy runs no statement of it; every device builds its images as before, and the rows
+stay stored. Switched on again, the job's loss check reaches every live build in turn and ends or places again what
+went stale. Before it goes on outside `dev`, the calls that count the occupancy are measured with it on and recorded in
+docs/platform/hub-call-inventory, in a pull request of its own (contracts/changes/ML-05.md)."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

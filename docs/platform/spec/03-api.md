@@ -4178,7 +4178,7 @@ judges only the newest of each device, the one with the highest `seq`.
     While another order of the kind runs at the same moment the order is `409 conflict`: the orders of a kind are serialized without a wait, and the operator orders again.
 - Method and path: `GET /v1/platform/images` **(ML-05)**
   - Auth, right: root; only while `central_images` is on
-  - Answer: `{builds, images}`: the 50 newest builds and images, newest first, each image with its state `current`, `previous` or `retired` (read resource `platform.images`)
+  - Answer: `{builds, images}`: the 50 newest builds and images, newest first, each image with its state `current`, `previous` or `retired` from one read (read resource `platform.images`)
 - Method and path: `GET /v1/device/central-secrets`
   - Auth, right: device:session
   - Answer: `{secrets}`: the items of the newest versions sealed to the asking device, only for a valid central executor that announced `central.secrets` (read resource `device.central_secrets`)
@@ -5212,17 +5212,19 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `GET /v1/device/images` **(ML-05)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `central_images` is on, else no route (`404`)
   - Request → Response: no query → `{images, builds, stores}` ([ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-8, `contracts/changes/ML-05.md`).
-    `images` are the current and previous image of each kind with their `address` and SHA-256 and the 16 newest retired ones without address, which a device deletes; `builds` the builds placed on the calling device (at most 8), each with its commit, cores, limits, task and the executor's archive channel; `stores` the builds whose image the calling central executor keeps (at most 8).
+    `images` are the current and previous image of each kind with their `address` and SHA-256 and the 16 newest retired ones without address, which a device deletes, all from one read; `builds` the builds placed on the calling device (at most 8), each with its commit, cores, limits, task, attempt (`placements`) and the executor's archive channel (null while that executor serves no images); `stores` the builds whose image the calling central executor keeps (at most 8, each with its attempt), only while that executor serves images.
+    The placement gives no device and no executor more than 8 live builds, so both lists name every assignment; a build whose task is gone is in neither (the job ends it `failed` with `no_task`).
     A device fetches an image from its `address` with a request it signs and checks the SHA-256 before it uses it; no image passes through the hub (read resource `device.images`).
-    An image has an `address` only while its executor serves images (a valid central certificate, online, `central.images` announced, a channel reported), else null; the images of a kind rank by the order of their builds, not by when they were published.
+    An image has an `address` only while its executor serves images (a valid central certificate, online, `central.images` announced, a channel reported), else null; the images of a kind rank by the order of their builds, not by when they were published, and a kind has at most two images that are not retired.
     The route serves today's runner during the transition; the launcher of ADR-2020 does not read it.
-  - The launcher (ADR-2020 section 3 point 1): a start order of `GET /v1/device/launcher/orders` names its image by `sha256`, `size_bytes` and `address` (`contracts/launcher/objects.json` `$defs/image`), which the hub takes from its image registry when it queues the start (`agent_hub.images.store.start_image`, used by the order producer of ML-09) and which the order's signature covers.
+  - The launcher (ADR-2020 section 3 point 1): a start order of `GET /v1/device/launcher/orders` names its image by `sha256`, `size_bytes` and `address` (`contracts/launcher/objects.json` `$defs/start_image`; the launcher reads `params.image.address`), which the hub takes from its image registry when it queues the start (`agent_hub.images.store.start_image`, used by the order producer of ML-09) and which the order's signature covers; the images of a launcher's report (`$defs/image`) name no address.
     No start order is queued while the image has no address, and no route `/v1/device/launcher/images/{sha256}` exists: the hub never serves the bytes of an image.
     The launcher fetches the image from the address with a request signed with its device key and checks the SHA-256 and the size before use; the central executor that accepts such signed ranged requests is part 2 of ML-05.
 - Endpoint: `POST /v1/device/image-builds/{id}/report` **(ML-05)**
   - Right: device, `device`: the build's device (`started`, `built`, `failed`) or its executor (`stored`, `refused`), else `404 not_found`; only while `central_images` is on
-  - Request → Response: body `{event, reason?, sha256?, size_bytes?}` → `{state}`.
-    A report that does not fit the build's state changes nothing and answers the state; a device's `failed` with `refused` sends the build back to wait without that device, at most four placements; the executor's `stored` of exactly the reported image publishes it (`hub.vm_image`).
+  - Request → Response: body of one closed variant per event, `{event, placements}` with `{sha256, size_bytes}` for `built` and `stored` and `{reason}` for `failed` and `refused` (a field of another event, a missing field or a null is `400 request_invalid`) → `{state}`.
+    A report that does not fit the build's state, names another attempt than the build's `placements` or comes from an executor that no longer serves images changes nothing and answers the state; a device's `failed` with `refused` sends the build back to wait without that device, at most four placements; the executor's `stored` of exactly the reported image publishes it (`hub.vm_image`).
+    A publication takes the kind's lock without a wait: while another transaction holds it, `stored` is answered `503 unavailable` with `Retry-After` and changes nothing, and the executor sends it again.
     A stored image whose SHA-256 another build published already ends the build `failed` with `duplicate_image`; the image stays the earlier build's.
     No audit row of its own (the generic `request.write`); the build's history keeps every change of its state.
 - Endpoint: `POST /v1/device/github-budgets` **(ADR-1051)**

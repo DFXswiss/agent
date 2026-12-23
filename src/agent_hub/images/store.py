@@ -21,12 +21,21 @@ image's SHA-256 and size) -> `published` (the executor reported that it keeps ex
 build's VM before it existed): the build waits again, with that device left out of its next placement. A build whose
 device or executor is lost, or that is overdue, waits again (`lost`, `executor_lost`); its fourth placement that ends so
 ends it `failed`. The executor's `refused` (the archive does not match what the device reported, or is too large) ends
-it `failed`.
+it `failed`. A build whose task the hub no longer holds (the tables name no task by a foreign key) ends `failed` with
+`no_task`: the job ends it, and no read names it.
+
+**Attempts**: every placement counts one more in `placements`, the build's attempt; the device's and the executor's
+part of a build name it (`device_view`), every report names it again, and a report of another attempt - a delayed
+report of a placement that was lost and placed anew under the same ID - changes nothing and answers the state.
 
 **Ranking**: the images of a kind rank by the order of their builds (`ordered_at`, the build's `created_at`, then the
-build's ID), never by when they were published: the newest order's image is current whatever finished first. A
-publication retires at once every image of its kind beyond the `KEPT` newest, so an older build that publishes after a
-newer one goes straight to previous or retired.
+build's ID), never by when they were published: the newest order's image is current whatever finished first. The
+publications and retirements of a kind are serialized by the kind's transaction lock (`PUBLISH_LOCK`), taken only when
+free: a publication inserts its image and retires every image of its kind beyond the `KEPT` newest in one transaction
+under it, so at every commit a kind has at most `KEPT` images that are not retired, and an older build that publishes
+after a newer one goes straight to previous or retired. A `stored` report that finds the kind's lock held changes
+nothing and is answered `503 unavailable` with `Retry-After` (`agent_hub.errors.busy`): the executor sends it again
+(part 2 of ML-05 carries that out). A retirement is never dated before the image's publication.
 
 **The job** (`images.loop`, `agent_hub.images.jobs`), one pass at a time (`LOCK`, taken only when free), in two
 transactions; each reads its builds without a lock, by their own bounded selection, decides in memory and claims at its
@@ -34,18 +43,23 @@ end only the builds it changes, each only while it is free and still the row it 
 LOCKED` with the state and placements read; a build a report holds or changed meanwhile is left to the next pass):
 
 1. `run_pass`: the `LIVE_LIMIT` live builds checked longest ago (`checked_at`, so every live build is reached in turn):
-   a lost or overdue one goes back to waiting (or ends), every other is marked checked; before those claims the
-   retirement - every published image of a kind but the `KEPT` newest - and, while the switch `vm_launcher` is on, the
-   launcher's order to delete a retired image a device's launcher still reports (`agent_hub.launcher.orders.enqueue`,
-   which never waits for the audit lock).
-2. `place_pass`, last: the `PLACE_LIMIT` oldest waiting builds - the executor is the first executor of `serving`, the
-   device the first of `agent_hub.centralbuilds.store.ranked_device` for the task's workgroup, the cores and
-   `DEVICE_FEATURE` - in a transaction of its own that does nothing else. It takes the placement's lock
-   (`agent_hub.scheduler.occupancy.LOCK`, the audit lock) only when free, right before it ranks its first build, and
-   holds it through the ranking, the claim and the write of each of its at most `PLACE_LIMIT` builds to its commit,
-   as the central builds rank under that lock; `PLACE_LIMIT` keeps that span short. A pass that finds the lock held
-   places nothing; the next pass places. Every live build counts as a work unit on its device in the scheduler's
-   occupancy (`agent_hub.scheduler.occupancy.COUNTS`, ADR-1452).
+   a lost or overdue one goes back to waiting (or ends), one whose task is gone ends, every other is marked checked;
+   before those claims the retirement of each kind whose lock is free - every published image of the kind but the
+   `KEPT` newest - and, while the switch `vm_launcher` is on, the launcher's order to delete a retired image a device's
+   launcher still reports (`_deletes`, `agent_hub.launcher.orders.enqueue`, which never waits for the audit lock).
+2. `place_pass`, last: the `PLACE_LIMIT` waiting builds tried longest ago (`checked_at`, so a build that cannot be
+   placed now never holds back the others), in a transaction of its own that does nothing else. It takes the
+   placement's lock (`agent_hub.scheduler.occupancy.LOCK`, the audit lock) only when free, before it reads what the
+   live builds hold, and holds it through the ranking, the claim and the write of each of its at most `PLACE_LIMIT`
+   builds to its commit, as the central builds rank under that lock; `PLACE_LIMIT` keeps that span short. Under the
+   lock it reads the live builds of every device and executor (`_DEVICE_LOAD`, `_EXECUTOR_LOAD`), so its admission is
+   atomic: a build is placed only on a device that holds fewer than `DEVICE_BUILDS` live builds and has room for the
+   build's size in its own class (the class offers the size, its RAM by the class table beside the live builds' RAM,
+   and a free slot: `agent_hub.centralbuilds.store.ranked_device` with `sized`), and only with an executor among
+   `serving` that keeps fewer than `DEVICE_BUILDS`, the one with the fewest first; otherwise it waits and is marked
+   tried. So no device or executor is ever given more builds than its read (`device_view`) names. A pass that finds
+   the lock held places nothing; the next pass places. While the switch is on, every live build counts as a work unit
+   on its device in the scheduler's occupancy (`agent_hub.scheduler.occupancy.IMAGE_BUILDS`, ADR-1452).
 
 So a report's lock of its build (`_ONE_LOCKED`) and an order's `_SUPERSEDE` wait for a pass only from the pass's claim
 of that very build to its commit - in `place_pass` that span includes the ranking of the pass's later builds, at most
@@ -56,15 +70,23 @@ same bytes built twice) ends `failed` with the reason `duplicate_image`; the ima
 own place among the newest of its kind, and the operator orders another commit when a new image is wanted.
 
 **Reports** (`report`, `POST /v1/device/image-builds/{id}/report`): only from the build's device (`started`, `built`,
-`failed`) or its executor (`stored`, `refused`); a report that does not fit the build's state changes nothing and
+`failed`) or its executor (`stored`, `refused`) while that executor serves images now (`serves`: an executor that
+ended - decertified, offline, below the minimum version, its feature or channel gone - publishes nothing), each of the
+build's current attempt; a report that does not fit the build's state, its attempt or its executor changes nothing and
 answers the state.
 
 **Reads**: `device_view` (`GET /v1/device/images`) - the images a device may fetch with their address, the retired ones
-it deletes, the builds placed on it and the builds whose image it keeps; `listing` (`GET /v1/platform/images`) - the
-newest builds and images for the operator. Each is a handful of index probes with a fixed bound. An image has an
-address, and `start_image` names it, only while its executor is one of `serving`: the image of an executor that ended
-(no valid certificate, offline, the feature or its channel gone) is served nowhere and named in no start order; moving
-an image to another executor is part 2 of ML-05.
+it deletes, the builds placed on it (each with its executor's channel while that executor serves images) and, while
+the calling device serves images itself, the builds whose image it keeps; `listing` (`GET /v1/platform/images`) - the
+newest builds and images for the operator. Each is a handful of index probes with a fixed bound; the images and their
+states come from one statement. An image has an address, and `start_image` names it, only while its executor is one of
+`serving`: the image of an executor that ended is served nowhere and named in no start order; moving an image to
+another executor is part 2 of ML-05.
+
+**Switched off** (`central_images`): no route exists, the job runs nothing, and the occupancy counts no image build;
+the rows stay as they are. Switched on again, the job's loss check reaches every live build in turn and sends back or
+ends what went stale meanwhile (`lost`, `executor_lost`, `no_task`, overdue), and the placement goes on with the
+waiting ones.
 
 The image itself never enters the hub's database: the executor keeps it and serves it on its archive channel
 (`ADDRESS`, ADR-538 section 4b point 3); the hub keeps its digest, size, commit, executor and states.
@@ -73,7 +95,7 @@ The image itself never enters the hub's database: the executor keeps it and serv
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -85,7 +107,7 @@ from agent_hub import vm_size
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.errors import HubError
+from agent_hub.errors import HubError, busy
 
 Connection = psycopg.Connection[Any]
 
@@ -93,12 +115,16 @@ KINDS = ("golden", "work")
 WAITING, PLACED, STARTED, BUILT = "waiting", "placed", "started", "built"
 PUBLISHED, FAILED, SUPERSEDED = "published", "failed", "superseded"
 LIVE = (PLACED, STARTED, BUILT)
+DEVICE_EVENTS = ("started", "built", "failed")
+EXECUTOR_EVENTS = ("stored", "refused")
 DEVICE_REASONS = ("exit", "timeout", "oversized", "refused")
 """The closed reasons of a device's `failed`: the build's own exit, its time limit, its size limit, or the device
 refused the build's VM before it existed (ADR-1774 section 1.4)."""
 EXECUTOR_REASONS = ("image_mismatch", "image_incomplete", "oversized")
 """The closed reasons of an executor's `refused` (the archive channel's refusals of an upload, ADR-538 section 4b)."""
 NEWER_ORDER, LOST, EXECUTOR_LOST, REFUSED = "newer_order", "lost", "executor_lost", "refused"
+NO_TASK = "no_task"
+"""The reason a build ends `failed` whose task the hub no longer holds (module docstring, **States**)."""
 DUPLICATE_IMAGE = "duplicate_image"
 """The reason a build ends `failed` whose stored image another build published already (module docstring)."""
 DEVICE_FEATURE = "vm.image_build"
@@ -124,28 +150,33 @@ RETIRE_LIMIT = 64
 LIST_LIMIT = 50
 """Builds and images of the operator's list (`listing`), newest first."""
 RETIRED_LISTED = 16
-"""Retired images a device is told to delete (`device_view`) and the job looks for in the launcher's reports, newest
-first: a device that missed older ones deletes them by the launcher's report of what it holds."""
+"""Retired images a device is told to delete (`device_view`), newest first: a device that holds older ones gets the
+launcher's delete of each by the launcher's report of what it holds (`_deletes`)."""
 DEVICE_BUILDS = 8
-"""Builds placed on one device, or kept by one executor, that `device_view` names at most."""
+"""Live builds one device carries out, and one executor keeps, at most: the placement admits no more (module docstring,
+**The job**), and `device_view` names exactly that many, so every assignment a device or an executor holds is in its
+read."""
 LOCK = 2020_0005
 """The transaction lock of the job's passes: one pass at a time, taken only when free."""
 ORDER_LOCK = 2020_0006
 """With the kind's hash, the transaction lock of the orders of one kind (module docstring, **Order**)."""
+PUBLISH_LOCK = 2020_0007
+"""With the kind's hash, the transaction lock of the publications and retirements of one kind (module docstring,
+**Ranking**), taken only when free."""
 ADDRESS = "{channel}/archive/v1/images/{sha256}"
 """Where a device fetches an image: the archive channel of the executor that keeps it (ADR-538 section 4b point 3),
 with a request the device signs; the device checks the SHA-256 before it uses the image (D-2020-8)."""
 ADDRESS_MAX = 2048
-"""The one bound of an address (and of a channel) in every contract: `$defs/image/address` of
+"""The one bound of an address (and of a channel) in every contract: `$defs/start_image/address` of
 `contracts/launcher/objects.json` and the addresses and channels of `GET /v1/device/images` and
 `GET /v1/platform/images` (`^https://[!-~]{1,2040}$`). A channel the executor reported may be as long, so an address
 built from it can exceed the bound: it then counts as none (`bounded`)."""
 URL_RE = re.compile(rf"https://[!-~]{{1,{ADDRESS_MAX - len('https://')}}}")
 PLACE_LIMIT = 2
-"""Waiting builds one placement pass ranks at most, oldest first; the rest wait for the next pass. The placement holds
-the audit lock from the ranking of its first build to its commit and reads the scheduler's candidates of the build's
-workgroup for each build (`ranked_device`, about 15 ms at 300 devices), so two keep that transaction well below
-100 ms; builds are ordered a few per release, so two per pass of 30 s place every one at once."""
+"""Waiting builds one placement pass ranks at most, those tried longest ago first; the rest wait for the next pass. The
+placement holds the audit lock from its reads of the live builds to its commit and reads the scheduler's candidates of
+the build's workgroup for each build (`ranked_device`, about 15 ms at 300 devices), so two keep that transaction well
+below 100 ms; builds are ordered a few per release, so two per pass of 30 s place every one soon."""
 
 COLUMNS = (
     "id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, reason, device_id, executor_id,"
@@ -153,7 +184,8 @@ COLUMNS = (
 )
 _ONE = f"SELECT {COLUMNS} FROM hub.vm_image_build WHERE id = %s"
 _ONE_LOCKED = _ONE + " FOR UPDATE"
-_ORDER_LOCK = "SELECT pg_try_advisory_xact_lock(%s::int4, hashtext(%s))"
+_KIND_LOCK = "SELECT pg_try_advisory_xact_lock(%s::int4, hashtext(%s))"
+"""The transaction lock of a kind's orders (`ORDER_LOCK`) or publications (`PUBLISH_LOCK`), only when free."""
 _SAME = (
     f"SELECT {COLUMNS} FROM hub.vm_image_build WHERE kind = %s AND source_commit = %s"
     " AND state NOT IN ('failed', 'superseded')"
@@ -166,8 +198,12 @@ _SUPERSEDE = (
     "UPDATE hub.vm_image_build SET state = 'superseded', reason = 'newer_order', ended_at = %s"
     " WHERE kind = %s AND state = 'waiting' AND id <> %s RETURNING id"
 )
-_WAITING = f"SELECT {COLUMNS} FROM hub.vm_image_build WHERE state = 'waiting' ORDER BY created_at, id LIMIT %s"
-"""The oldest waiting builds of a placement, read without a lock (the index `vm_image_build_waiting`)."""
+_WAITING = (
+    f"SELECT {COLUMNS} FROM hub.vm_image_build WHERE state = 'waiting'"
+    " ORDER BY checked_at NULLS FIRST, created_at, id LIMIT %s"
+)
+"""The waiting builds tried longest ago (never tried first, then the oldest), read without a lock (the index
+`vm_image_build_waiting`)."""
 _LIVE = (
     f"SELECT {COLUMNS} FROM hub.vm_image_build WHERE state IN ('placed', 'started', 'built')"
     " ORDER BY checked_at NULLS FIRST, id LIMIT %s"
@@ -179,6 +215,17 @@ _CLAIM = "SELECT 1 FROM hub.vm_image_build WHERE id = %s AND state = %s AND plac
 the pass read (state and placements; every change of a build changes one of them or ends it)."""
 _TASK = "SELECT id, org_id, wg_id FROM hub.task WHERE id = %s"
 _TASKS = "SELECT id, org_id, wg_id FROM hub.task WHERE id = ANY(%s::uuid[])"
+_DEVICE_LOAD = (
+    "SELECT device_id::text, cpus, count(*) FROM hub.vm_image_build WHERE state IN ('placed', 'started', 'built')"
+    " GROUP BY device_id, cpus"
+)
+"""The live builds of every device by size, read under the placement's lock (the index `vm_image_build_device`; at
+most `DEVICE_BUILDS` per device, so at most that many rows per device)."""
+_EXECUTOR_LOAD = (
+    "SELECT executor_id, count(*) FROM hub.vm_image_build WHERE executor_id = ANY(%s::uuid[])"
+    " AND state IN ('placed', 'started', 'built') GROUP BY executor_id"
+)
+"""The live builds the serving executors keep, read under the placement's lock (the index `vm_image_build_executor`)."""
 _UPDATE = (
     "UPDATE hub.vm_image_build SET state = %(state)s, reason = %(reason)s, device_id = %(device)s,"
     " executor_id = %(executor)s, placements = %(placements)s, sha256 = %(sha256)s, size_bytes = %(size)s,"
@@ -203,28 +250,57 @@ _CURRENT = (
     " ORDER BY ordered_at DESC, build_id DESC LIMIT %s"
 )
 """The newest images of a kind by the order of their builds (module docstring, **Ranking**; `vm_image_current`)."""
-_RETIRED = (
-    f"SELECT {IMAGE_COLUMNS} FROM hub.vm_image WHERE retired_at IS NOT NULL ORDER BY retired_at DESC, sha256 DESC"
+_VIEW_IMAGES = (
+    f"SELECT {IMAGE_COLUMNS}, part, n FROM ("
+    + " UNION ALL ".join(
+        f"(SELECT {IMAGE_COLUMNS}, {part} AS part, row_number() OVER (ORDER BY ordered_at DESC, build_id DESC) AS n"
+        f" FROM (SELECT {IMAGE_COLUMNS} FROM hub.vm_image WHERE kind = '{kind}' AND retired_at IS NULL"
+        f" ORDER BY ordered_at DESC, build_id DESC LIMIT {KEPT}) k)"
+        for part, kind in enumerate(KINDS)
+    )
+    + f" UNION ALL (SELECT {IMAGE_COLUMNS}, {len(KINDS)} AS part,"
+    " row_number() OVER (ORDER BY retired_at DESC, sha256 DESC) AS n FROM (SELECT"
+    f" {IMAGE_COLUMNS} FROM hub.vm_image WHERE retired_at IS NOT NULL ORDER BY retired_at DESC, sha256 DESC"
+    f" LIMIT {RETIRED_LISTED}) r)) v ORDER BY part, n"
+)
+"""The images of `device_view` in one statement, so one snapshot names their states: per kind the `KEPT` newest that
+are not retired (`vm_image_current`; `n` 1 the current, 2 the previous), then the `RETIRED_LISTED` newest retired ones
+(`vm_image_retired`)."""
+_NEWEST_IMAGES = (
+    f"SELECT {IMAGE_COLUMNS}, CASE WHEN i.retired_at IS NOT NULL THEN 'retired' WHEN NOT EXISTS (SELECT 1 FROM"
+    " hub.vm_image n WHERE n.kind = i.kind AND n.retired_at IS NULL AND (n.ordered_at, n.build_id) > (i.ordered_at,"
+    " i.build_id)) THEN 'current' ELSE 'previous' END FROM hub.vm_image i ORDER BY i.published_at DESC, i.sha256 DESC"
     " LIMIT %s"
 )
-_NEWEST_IMAGES = f"SELECT {IMAGE_COLUMNS} FROM hub.vm_image ORDER BY published_at DESC, sha256 DESC LIMIT %s"
+"""The operator's newest images with their state in one statement (`vm_image_newest`, and `vm_image_current` for the
+state): one snapshot names every state, and a kind has at most `KEPT` images that are not retired (**Ranking**)."""
 _TO_RETIRE = (
     "SELECT sha256 FROM hub.vm_image WHERE kind = %s AND retired_at IS NULL"
     " ORDER BY ordered_at DESC, build_id DESC OFFSET %s LIMIT %s"
 )
-_RETIRE = "UPDATE hub.vm_image SET retired_at = %s WHERE sha256 = ANY(%s::text[]) AND retired_at IS NULL"
+_RETIRE = (
+    "UPDATE hub.vm_image SET retired_at = greatest(%s, published_at) WHERE sha256 = ANY(%s::text[])"
+    " AND retired_at IS NULL"
+)
+"""Retire images, never dated before their publication (the check of the migration)."""
 _HOLDERS = (
     "SELECT r.device_id, i.sha256 FROM hub.launcher_report r"
     " CROSS JOIN LATERAL (SELECT value ->> 'sha256' AS sha256 FROM jsonb_array_elements(r.images)) i"
-    " WHERE i.sha256 = ANY(%s::text[]) AND NOT EXISTS (SELECT 1 FROM hub.launcher_order o WHERE o.device_id ="
-    " r.device_id AND o.state = 'queued' AND o.kind = 'delete' AND o.spec ->> 'image_sha256' = i.sha256)"
-    " ORDER BY r.device_id, i.sha256 LIMIT %s"
+    " JOIN hub.vm_image v ON v.sha256 = i.sha256 AND v.retired_at IS NOT NULL"
+    " WHERE NOT EXISTS (SELECT 1 FROM hub.launcher_order o WHERE o.device_id = r.device_id AND o.state = 'queued'"
+    " AND o.kind = 'delete' AND o.spec ->> 'image_sha256' = i.sha256)"
+    " ORDER BY r.device_id <= %s::uuid, r.device_id, i.sha256 LIMIT %s"
 )
-"""The devices whose launcher's newest report names one of the retired images and that hold no queued delete of it
-(one row per device in `hub.launcher_report`, at most 16 images each, ML-03; the queued orders of a device through
-the index `launcher_order_queued`, at most 32)."""
+"""The images a device's launcher reports that the registry holds as retired and that have no queued delete there,
+the devices after the cursor first (`_deletes`): one row per device in `hub.launcher_report`, at most 16 images each
+(ML-03), each image one probe of the registry's key, the queued orders of a device through the index
+`launcher_order_queued`, at most 32."""
 DELETES_PER_PASS = 8
-"""Launcher deletes one pass queues at most, so a pass stays short; the rest follow in the next passes."""
+"""Launcher deletes one pass tries at most, so a pass stays short; the rest follow in the next passes."""
+_ROTATION: dict[str, str] = {"after": "00000000-0000-0000-0000-000000000000"}
+"""The device the last pass's look for retired images ended at (`_deletes`): the next pass begins after it, so a device
+whose queue is busy, full or no platform device's never holds back the others. Kept in the process; a new process
+begins at the start, which only changes the order."""
 
 
 @dataclass(frozen=True)
@@ -344,11 +420,15 @@ class Serving:
             return None
         return address(self.channels.get(image.executor_id), image.sha256)
 
+    def channel(self, executor: UUID) -> str | None:
+        """The executor's channel while it serves images and the channel fits the bound, else None."""
+        return bounded(self.channels.get(executor)) if executor in self.executors else None
+
 
 def serving(connection: Connection, root_key: bytes, now: datetime, online_seconds: int) -> list[UUID]:
     """The executors that keep images now, by ID: a valid central certificate, the feature `EXECUTOR_FEATURE`
     announced, online (`agent_hub.central.store.online`, the minimum runner version included) and an archive channel
-    reported - the executor of a placement is the first of them."""
+    reported."""
     from agent_hub.central import store as central  # noqa: PLC0415 - the central area imports the scheduler
 
     valid = central._announced(connection, central.executors(connection, root_key), EXECUTOR_FEATURE)
@@ -357,10 +437,28 @@ def serving(connection: Connection, root_key: bytes, now: datetime, online_secon
     return [executor for executor in found if _channel(connection, executor, cache) is not None]
 
 
+def serves(connection: Connection, executor: UUID, root_key: bytes, now: datetime, online_seconds: int) -> bool:
+    """Whether `executor` is one of `serving` now, by its own probes: its newest central certificate is valid, it
+    announced `EXECUTOR_FEATURE`, it is online (the minimum runner version included) and it reported a channel."""
+    from agent_hub.central import store as central  # noqa: PLC0415 - the central area imports the scheduler
+
+    return (
+        central.is_executor(connection, executor, root_key)
+        and bool(central._announced(connection, [executor], EXECUTOR_FEATURE))
+        and bool(central.online(connection, [executor], now=now, online_seconds=online_seconds))
+        and _channel(connection, executor, {}) is not None
+    )
+
+
 def _serving(connection: Connection, root_key: bytes, now: datetime, online_seconds: int) -> Serving:
     found = serving(connection, root_key, now, online_seconds)
     cache: dict[UUID, str | None] = {}
     return Serving(frozenset(found), {executor: _channel(connection, executor, cache) for executor in found})
+
+
+def _kind_lock(connection: Connection, key: int, kind: str) -> bool:
+    """The kind's transaction lock `key` (`ORDER_LOCK`, `PUBLISH_LOCK`) when it is free; False while it is held."""
+    return bool(cast(tuple[Any, ...], connection.execute(_KIND_LOCK, (key, kind)).fetchone())[0])
 
 
 # -- the order ------------------------------------------------------------------------------------------------------
@@ -390,7 +488,7 @@ def order(
         raise HubError("request_invalid")
     if connection.execute(_TASK, (task_id,)).fetchone() is None:
         raise HubError("not_found")
-    if not cast(tuple[Any, ...], connection.execute(_ORDER_LOCK, (ORDER_LOCK, kind)).fetchone())[0]:
+    if not _kind_lock(connection, ORDER_LOCK, kind):
         raise HubError("conflict")
     # under the kind's lock no other order inserts or supersedes a build of the kind, and a report only ends builds:
     # the read and the insert below see one state
@@ -447,9 +545,10 @@ def _again(connection: Connection, build: Build, reason: str, now: datetime) -> 
 
 
 def _publish(connection: Connection, build: Build, now: datetime) -> Build:
-    """The executor keeps exactly the reported image: its row of `hub.vm_image`, ranked by its build's order, and the
-    build `published`; then every image of the kind beyond the `KEPT` newest is retired (module docstring,
-    **Ranking**). An image another build published already ends the build `failed` with `DUPLICATE_IMAGE`."""
+    """The executor keeps exactly the reported image: under the kind's lock (`PUBLISH_LOCK`, the caller took it) its
+    row of `hub.vm_image`, ranked by its build's order, and the build `published`; then every image of the kind beyond
+    the `KEPT` newest is retired (module docstring, **Ranking**). An image another build published already ends the
+    build `failed` with `DUPLICATE_IMAGE`."""
     assert build.sha256 is not None
     assert build.size_bytes is not None
     assert build.executor_id is not None
@@ -466,27 +565,41 @@ def _publish(connection: Connection, build: Build, now: datetime) -> Build:
     if connection.execute(_PUBLISH, values).fetchone() is None:
         return _write(connection, build, state=FAILED, reason=DUPLICATE_IMAGE, ended_at=now)
     published = _write(connection, build, state=PUBLISHED, reason=None, ended_at=now)
-    _retire_kind(connection, build.kind, now)
+    _retire(connection, build.kind, now)
     return published
+
+
+@dataclass(frozen=True)
+class Report:
+    """One report of a build's device or executor (the body of `POST /v1/device/image-builds/{id}/report`): its event,
+    the attempt it reports on (`placements`) and the fields of the event."""
+
+    event: str
+    placements: int
+    reason: str | None = None
+    sha256: str | None = None
+    size_bytes: int | None = None
 
 
 def report(
     connection: Connection,
     device: UUID,
     build_id: UUID,
+    found: Report,
     *,
-    event: str,
-    reason: str | None,
-    sha256: str | None,
-    size_bytes: int | None,
+    root_key: bytes,
     now: datetime,
+    online_seconds: int,
+    clock: Callable[[], datetime],
 ) -> dict[str, Any]:
     """`POST /v1/device/image-builds/{id}/report` (module docstring, **Reports**): `{state}`; `not_found` for a build
-    that is neither placed on `device` nor kept by it."""
-    found = connection.execute(_ONE_LOCKED, (build_id,)).fetchone()
-    if found is None:
+    that is neither placed on `device` nor kept by it; `503 unavailable` with `Retry-After` (`agent_hub.errors.busy`)
+    for a `stored` report while the kind's publications are held by another transaction (nothing changed). `clock`
+    dates a publication after the kind's lock is taken; `now` every other change."""
+    row = connection.execute(_ONE_LOCKED, (build_id,)).fetchone()
+    if row is None:
         raise HubError("not_found")
-    build = _build(found)
+    build = _build(row)
     own = build.state in LIVE and build.device_id == device
     keeps = build.state in LIVE and build.executor_id == device
     if not own and not keeps:
@@ -494,90 +607,49 @@ def report(
             unchanged()  # a late or repeated report of a build that moved on: its state, nothing changes
             return {"state": build.state}
         raise HubError("not_found")
-    changed = _on_report(
-        connection,
-        build,
-        own=own,
-        keeps=keeps,
-        event=event,
-        reason=reason,
-        sha256=sha256,
-        size_bytes=size_bytes,
-        now=now,
-    )
+    changed = None
+    if found.placements == build.placements:  # a report of another attempt changes nothing (**Attempts**)
+        if own and found.event in DEVICE_EVENTS:
+            changed = _on_device(connection, build, found, now)
+        elif keeps and found.event in EXECUTOR_EVENTS and serves(connection, device, root_key, now, online_seconds):
+            changed = _on_executor(connection, build, found, now, clock)
     if changed is None:
         unchanged()
         return {"state": build.state}
     return {"state": changed.state}
 
 
-def _on_report(
-    connection: Connection,
-    build: Build,
-    *,
-    own: bool,
-    keeps: bool,
-    event: str,
-    reason: str | None,
-    sha256: str | None,
-    size_bytes: int | None,
-    now: datetime,
-) -> Build | None:
-    """The build's next row for a report, or None when the report does not fit its state."""
-    found = None
-    if own:
-        found = _on_device(connection, build, event=event, reason=reason, sha256=sha256, size_bytes=size_bytes, now=now)
-    if found is None and keeps:
-        found = _on_executor(
-            connection, build, event=event, reason=reason, sha256=sha256, size_bytes=size_bytes, now=now
-        )
-    return found
-
-
-def _on_device(
-    connection: Connection,
-    build: Build,
-    *,
-    event: str,
-    reason: str | None,
-    sha256: str | None,
-    size_bytes: int | None,
-    now: datetime,
-) -> Build | None:
+def _on_device(connection: Connection, build: Build, found: Report, now: datetime) -> Build | None:
     """The build's next row for a report of its device (`started`, `built`, `failed`), or None."""
-    if event == "started" and build.state == PLACED:
+    if found.event == "started" and build.state == PLACED:
         return _write(connection, build, state=STARTED, reason=None)
-    if event == "built" and build.state in (PLACED, STARTED) and sha256 is not None and size_bytes:
-        if size_bytes > build.max_bytes:
+    if found.event == "built" and build.state in (PLACED, STARTED):
+        assert found.sha256 is not None
+        assert found.size_bytes is not None
+        if found.size_bytes > build.max_bytes:
             return _write(connection, build, state=FAILED, reason="oversized", ended_at=now)
-        return _write(connection, build, state=BUILT, reason=None, sha256=sha256, size=size_bytes)
-    if event == "failed" and reason in DEVICE_REASONS:
-        if reason == REFUSED and build.state == PLACED:
+        return _write(connection, build, state=BUILT, reason=None, sha256=found.sha256, size=found.size_bytes)
+    if found.event == "failed":
+        if found.reason == REFUSED and build.state == PLACED:
             return _again(connection, build, REFUSED, now)
-        return _write(connection, build, state=FAILED, reason=reason, ended_at=now)
+        return _write(connection, build, state=FAILED, reason=found.reason, ended_at=now)
     return None
 
 
 def _on_executor(
-    connection: Connection,
-    build: Build,
-    *,
-    event: str,
-    reason: str | None,
-    sha256: str | None,
-    size_bytes: int | None,
-    now: datetime,
+    connection: Connection, build: Build, found: Report, now: datetime, clock: Callable[[], datetime]
 ) -> Build | None:
-    """The build's next row for a report of its executor (`stored`, `refused`), or None."""
+    """The build's next row for a report of its executor that serves images (`stored`, `refused`), or None; a
+    publication only under the kind's lock (`PUBLISH_LOCK`), dated after it was taken (`busy` while it is held)."""
     if build.state != BUILT:
         return None
-    if event == "stored":
-        if (sha256, size_bytes) != (build.sha256, build.size_bytes):
-            return _write(connection, build, state=FAILED, reason="image_mismatch", ended_at=now)
-        return _publish(connection, build, now)
-    if event == "refused" and reason in EXECUTOR_REASONS:
-        return _write(connection, build, state=FAILED, reason=reason, ended_at=now)
-    return None
+    if found.event == "refused":
+        return _write(connection, build, state=FAILED, reason=found.reason, ended_at=now)
+    if (found.sha256, found.size_bytes) != (build.sha256, build.size_bytes):
+        return _write(connection, build, state=FAILED, reason="image_mismatch", ended_at=now)
+    if not _kind_lock(connection, PUBLISH_LOCK, build.kind):
+        raise busy()
+    return _publish(connection, build, clock())
 
 
 # -- the job --------------------------------------------------------------------------------------------------------
@@ -605,9 +677,9 @@ def lock(connection: Connection) -> bool:
 
 
 def _overdue(build: Build, now: datetime) -> bool:
-    """The build had its time limit, the grace and - once built - the time of its upload, and is still live."""
-    if build.placed_at is None:
-        return False
+    """The build had its time limit, the grace and - once built - the time of its upload, and is still live (a live
+    build always has its `placed_at`, the check of the migration)."""
+    assert build.placed_at is not None
     limit = build.timeout_seconds + GRACE_S + (UPLOAD_S if build.state == BUILT else 0)
     return now - build.placed_at > timedelta(seconds=limit)
 
@@ -616,6 +688,14 @@ def _claim(connection: Connection, build: Build) -> bool:
     """The pass's claim of a build it changes (`_CLAIM`, module docstring, **The job**): True while the build is free
     and still the row the pass read; it never waits."""
     return connection.execute(_CLAIM, (build.id, build.state, build.placements)).fetchone() is not None
+
+
+def _tasks(connection: Connection, builds: list[Build]) -> dict[UUID, tuple[UUID, UUID]]:
+    """The organization and workgroup of the builds' tasks the hub holds, by task."""
+    if not builds:
+        return {}
+    rows = connection.execute(_TASKS, (sorted({str(build.task_id) for build in builds}),)).fetchall()
+    return {cast(UUID, row[0]): (cast(UUID, row[1]), cast(UUID, row[2])) for row in rows}
 
 
 def run_pass(
@@ -636,38 +716,75 @@ def run_pass(
     done = Pass()
     live = [_build(row) for row in connection.execute(_LIVE, (LIVE_LIMIT,)).fetchall()]
     executors = set(serving(connection, root_key, now, online_seconds)) if live else set()
+    tasks = _tasks(connection, live)
     present = presence.online_devices(
         connection, [build.device_id for build in live if build.device_id], now, online_seconds
     )
     judged: list[tuple[Build, str | None]] = []
     for build in live:
-        if build.device_id not in present or _overdue(build, now):
+        if build.task_id not in tasks:
+            judged.append((build, NO_TASK))
+        elif build.device_id not in present or _overdue(build, now):
             judged.append((build, LOST))
         elif build.executor_id not in executors:
             judged.append((build, EXECUTOR_LOST))
         else:
             judged.append((build, None))
-    done.retired = sum(_retire_kind(connection, kind, now) for kind in KINDS)
+    done.retired = sum(_retire(connection, kind, now) for kind in KINDS if _kind_lock(connection, PUBLISH_LOCK, kind))
     if launcher:
-        retired = [str(row[0]) for row in connection.execute(_RETIRED, (RETIRED_LISTED,)).fetchall()]
-        done.deletes = _deletes(connection, retired, now)
+        done.deletes = _deletes(connection, now)
     for build, reason in judged:  # the claims and writes last (module docstring, **The job**)
         if not _claim(connection, build):
             continue  # a report holds the build or changed it: the next pass judges it again
         connection.execute(_CHECKED, (now, build.id))
-        if reason is not None:
+        if reason == NO_TASK:
+            _write(connection, build, state=FAILED, reason=NO_TASK, ended_at=now)
+            done.lost += 1
+        elif reason is not None:
             _again(connection, build, reason, now)
             done.lost += 1
     return done
 
 
+@dataclass
+class _Load:
+    """What the live builds hold, read under the placement's lock (`place_pass`): the cores of each live build by
+    device, and the live builds each serving executor keeps; the pass adds every build it places."""
+
+    devices: dict[str, list[int]]
+    executors: dict[UUID, int]
+
+    @classmethod
+    def read(cls, connection: Connection, executors: list[UUID]) -> _Load:
+        devices: dict[str, list[int]] = {}
+        for device, cpus, count in connection.execute(_DEVICE_LOAD).fetchall():
+            devices.setdefault(str(device), []).extend([int(cpus)] * int(count))
+        kept = {cast(UUID, row[0]): int(row[1]) for row in connection.execute(_EXECUTOR_LOAD, (executors,)).fetchall()}
+        return cls(devices, {executor: kept.get(executor, 0) for executor in executors})
+
+    def full(self) -> frozenset[str]:
+        """The devices that carry out `DEVICE_BUILDS` live builds: no candidates."""
+        return frozenset(device for device, cores in self.devices.items() if len(cores) >= DEVICE_BUILDS)
+
+    def executor(self) -> UUID | None:
+        """The serving executor with the fewest live builds below `DEVICE_BUILDS` (then by ID), None while all are
+        full (module docstring, **The job**)."""
+        free = [(count, str(executor), executor) for executor, count in self.executors.items() if count < DEVICE_BUILDS]
+        return min(free)[2] if free else None
+
+    def take(self, device: str, executor: UUID, cpus: int) -> None:
+        self.devices.setdefault(device, []).append(cpus)
+        self.executors[executor] += 1
+
+
 def place_pass(connection: Connection, *, root_key: bytes, now: datetime, online_seconds: int) -> int | None:
     """The placement of a pass (module docstring, **The job**, point 2), last and in a transaction of its own: the
-    oldest `PLACE_LIMIT` waiting builds to a device with room and an executor; the number placed, None while another
-    pass runs. The placement's lock (`agent_hub.scheduler.occupancy.LOCK`, the audit lock) is taken only when free,
-    right before the ranking of the first build, and held through the ranking, claim and write of each of the at most
-    `PLACE_LIMIT` builds to the commit; the pass never waits for it. The builds this pass places take their room on
-    their device (`placed`); the scheduler's occupancy counts every live build (`occupancy.COUNTS`)."""
+    `PLACE_LIMIT` waiting builds tried longest ago to a device with room and an executor, each below `DEVICE_BUILDS`;
+    the number placed, None while another pass runs. The placement's lock (`agent_hub.scheduler.occupancy.LOCK`, the
+    audit lock) is taken only when free, before the reads of the live builds, and held through the ranking, claim and
+    write of each of the at most `PLACE_LIMIT` builds to the commit; the pass never waits for it. A build that is not
+    placed is marked tried, so the next pass tries others first; a build whose task is gone ends `failed`
+    (`NO_TASK`)."""
     from agent_hub.centralbuilds.store import ranked_device  # noqa: PLC0415 - the build loop imports the scheduler
     from agent_hub.scheduler import occupancy  # noqa: PLC0415 - the scheduler imports the central area
 
@@ -679,28 +796,32 @@ def place_pass(connection: Connection, *, root_key: bytes, now: datetime, online
     executors = serving(connection, root_key, now, online_seconds)
     if not executors or not _try_lock(connection, occupancy.LOCK):
         return 0
-    tasks = {
-        cast(UUID, row[0]): cast(UUID, row[2])
-        for row in connection.execute(_TASKS, (sorted({str(build.task_id) for build in waiting}),)).fetchall()
-    }
-    taken: dict[str, tuple[int, int]] = {}
+    tasks = _tasks(connection, waiting)
+    load = _Load.read(connection, executors)
     placed = 0
     for build in waiting:
-        refused = frozenset({str(build.device_id)}) if build.reason == REFUSED and build.device_id else frozenset()
-        wg = tasks.get(build.task_id)
-        if wg is None:
-            continue  # the build's task is not known: it waits, shown by its state
-        device = ranked_device(
-            connection,
-            wg,
-            build.cpus,
-            DEVICE_FEATURE,
-            now=now,
-            online_seconds=online_seconds,
-            placed=taken,
-            refused=refused,
-        )
-        if device is None or not _claim(connection, build):
+        owner = tasks.get(build.task_id)
+        executor = load.executor()
+        device = None
+        if owner is not None and executor is not None:
+            refused = frozenset({str(build.device_id)}) if build.reason == REFUSED and build.device_id else frozenset()
+            device = ranked_device(
+                connection,
+                owner[1],
+                build.cpus,
+                DEVICE_FEATURE,
+                now=now,
+                online_seconds=online_seconds,
+                refused=refused | load.full(),
+                sized=load.devices,
+            )
+        if not _claim(connection, build):
+            continue  # a report or an order holds it: the next pass tries it
+        if owner is None:
+            _write(connection, build, state=FAILED, reason=NO_TASK, ended_at=now)
+            continue
+        if device is None or executor is None:
+            connection.execute(_CHECKED, (now, build.id))  # tried: the next pass tries the others first
             continue
         _write(
             connection,
@@ -708,40 +829,42 @@ def place_pass(connection: Connection, *, root_key: bytes, now: datetime, online
             state=PLACED,
             reason=None,
             device=UUID(device),
-            executor=executors[0],
+            executor=executor,
             placements=build.placements + 1,
             placed_at=now,
         )
-        count, cores = taken.get(device, (0, 0))
-        taken[device] = (count + 1, cores + build.cpus)
+        load.take(device, executor, build.cpus)
         placed += 1
     return placed
 
 
-def _retire_kind(connection: Connection, kind: str, now: datetime) -> int:
+def _retire(connection: Connection, kind: str, now: datetime) -> int:
     """Retire every published image of `kind` but the `KEPT` newest by the order of their builds (module docstring,
-    **Ranking**), at most `RETIRE_LIMIT` at once; the number retired."""
+    **Ranking**), at most `RETIRE_LIMIT` at once, under the kind's lock (`PUBLISH_LOCK`, the caller took it); the
+    number retired."""
     rows = connection.execute(_TO_RETIRE, (kind, KEPT, RETIRE_LIMIT)).fetchall()
     if rows:
         connection.execute(_RETIRE, (now, [str(row[0]) for row in rows]))
     return len(rows)
 
 
-def _deletes(connection: Connection, retired: list[str], now: datetime) -> int:
-    """Queue the launcher's delete of every retired image a device's launcher still reports (module docstring); the
-    number queued. A device whose queue is busy or full now, or that is no platform device, gets no order now; the next
-    pass tries again."""
+def _deletes(connection: Connection, now: datetime) -> int:
+    """Queue the launcher's delete of every retired image a device's launcher still reports (module docstring), at most
+    `DELETES_PER_PASS` tried per pass, beginning after the device the last pass ended at (`_ROTATION`); the number
+    queued. A device whose queue is busy or full now, or that is no platform device, gets no order now and is tried
+    again when the rotation comes round."""
     from agent_hub.launcher import orders  # noqa: PLC0415 - optional: only while the switch vm_launcher is on
 
-    if not retired:
-        return 0
     queued = 0
-    for device, sha256 in connection.execute(_HOLDERS, (retired, DELETES_PER_PASS)).fetchall():
+    rows = connection.execute(_HOLDERS, (_ROTATION["after"], DELETES_PER_PASS)).fetchall()
+    for device, sha256 in rows:
         try:
             orders.enqueue(connection, device, "delete", {"image_sha256": sha256}, now=now, order_id=UUID(uuid7()))
         except (orders.QueueBusy, orders.QueueFull, orders.NotPlatform):
             continue
         queued += 1
+    if rows:
+        _ROTATION["after"] = str(rows[-1][0])
     return queued
 
 
@@ -750,15 +873,14 @@ def _deletes(connection: Connection, retired: list[str], now: datetime) -> int:
 
 def _images(connection: Connection, now_serving: Serving) -> list[dict[str, Any]]:
     """The current and previous image of each kind with their address while their executor serves, then the newest
-    retired ones without."""
+    retired ones without, from one statement (`_VIEW_IMAGES`)."""
     found: list[dict[str, Any]] = []
-    for kind in KINDS:
-        for index, row in enumerate(connection.execute(_CURRENT, (kind, KEPT)).fetchall()):
-            image = _image(row)
-            found.append(image_json(image, "current" if index == 0 else "previous", now_serving.address(image)))
-    found.extend(
-        image_json(_image(row), "retired", None) for row in connection.execute(_RETIRED, (RETIRED_LISTED,)).fetchall()
-    )
+    for row in connection.execute(_VIEW_IMAGES).fetchall():
+        image, part, rank = _image(row[:9]), int(row[9]), int(row[10])
+        if part == len(KINDS):
+            found.append(image_json(image, "retired", None))
+        else:
+            found.append(image_json(image, "current" if rank == 1 else "previous", now_serving.address(image)))
     return found
 
 
@@ -766,11 +888,11 @@ def start_image(
     connection: Connection, kind: str, *, root_key: bytes, now: datetime, online_seconds: int
 ) -> dict[str, Any] | None:
     """The image a launcher's start order of a VM of `kind` names (ADR-2020 section 3 point 1): the current image of
-    the kind as `{sha256, size_bytes, address}` (`contracts/launcher/objects.json#/$defs/image`, signed with the order),
-    or None while the kind has no current image, its executor serves no images (`serving`) or its address exceeds the
-    bound - then no start order is queued. The producer of the start orders (ML-09) takes the image from here; the
-    launcher fetches it from the address with a request signed with its device key and checks the SHA-256 and the size
-    before it uses it."""
+    the kind as `{sha256, size_bytes, address}` (`contracts/launcher/objects.json#/$defs/start_image`, signed with the
+    order), or None while the kind has no current image, its executor serves no images (`serving`) or its address
+    exceeds the bound - then no start order is queued. The producer of the start orders (ML-09) takes the image from
+    here; the launcher fetches it from the address with a request signed with its device key and checks the SHA-256
+    and the size before it uses it."""
     if kind not in KINDS:
         raise ValueError(f"unknown image kind {kind!r}")
     row = connection.execute(_CURRENT, (kind, 1)).fetchone()
@@ -783,39 +905,40 @@ def start_image(
     return {"sha256": image.sha256, "size_bytes": image.size_bytes, "address": found}
 
 
-def _owners(connection: Connection, builds: list[Build]) -> dict[UUID, tuple[UUID, UUID]]:
-    if not builds:
-        return {}
-    rows = connection.execute(_TASKS, (sorted({str(build.task_id) for build in builds}),)).fetchall()
-    return {cast(UUID, row[0]): (cast(UUID, row[1]), cast(UUID, row[2])) for row in rows}
-
-
 def device_view(
     connection: Connection, device: UUID, *, root_key: bytes, now: datetime, online_seconds: int
 ) -> dict[str, Any]:
-    """`GET /v1/device/images` (module docstring, **Reads**)."""
+    """`GET /v1/device/images` (module docstring, **Reads**): a build whose task is gone is left out (the job ends it);
+    a build's channel only while its executor serves images; the builds the device keeps only while it serves images
+    itself."""
+    now_serving = _serving(connection, root_key, now, online_seconds)
     placed = [_build(row) for row in connection.execute(_ON_DEVICE, (device, DEVICE_BUILDS)).fetchall()]
-    kept = [_build(row) for row in connection.execute(_ON_EXECUTOR, (device, DEVICE_BUILDS)).fetchall()]
-    owners = _owners(connection, placed)
-    cache: dict[UUID, str | None] = {}
+    kept = (
+        [_build(row) for row in connection.execute(_ON_EXECUTOR, (device, DEVICE_BUILDS)).fetchall()]
+        if device in now_serving.executors
+        else []
+    )
+    owners = _tasks(connection, placed)
     builds = []
     for build in placed:
         assert build.executor_id is not None
-        org, wg = owners[build.task_id]
+        owner = owners.get(build.task_id)
+        if owner is None:
+            continue  # its task is gone: no VM is billed to nobody, and the job ends the build (`NO_TASK`)
         builds.append(
             {
                 "id": str(build.id),
                 "kind": build.kind,
                 "source_commit": build.source_commit,
                 "task_id": str(build.task_id),
-                "org_id": str(org),
-                "wg_id": str(wg),
+                "org_id": str(owner[0]),
+                "wg_id": str(owner[1]),
                 "cpus": build.cpus,
                 "timeout_seconds": build.timeout_seconds,
                 "max_bytes": build.max_bytes,
                 "state": build.state,
                 "executor_id": str(build.executor_id),
-                "channel": bounded(_channel(connection, build.executor_id, cache)),
+                "channel": now_serving.channel(build.executor_id),
                 "placements": build.placements,
             }
         )
@@ -828,30 +951,23 @@ def device_view(
             "state": build.state,
             "sha256": build.sha256,
             "size_bytes": build.size_bytes,
+            "placements": build.placements,
         }
         for build in kept
     ]
-    images = _images(connection, _serving(connection, root_key, now, online_seconds))
-    return {"images": images, "builds": builds, "stores": stores}
+    return {"images": _images(connection, now_serving), "builds": builds, "stores": stores}
 
 
 def listing(connection: Connection, *, root_key: bytes, now: datetime, online_seconds: int) -> dict[str, Any]:
-    """`GET /v1/platform/images` (module docstring, **Reads**): the newest builds and images, each newest first; an
-    image's address only while it is not retired and its executor serves images."""
-    images = [_image(row) for row in connection.execute(_NEWEST_IMAGES, (LIST_LIMIT,)).fetchall()]
-    current = {kind: [str(row[0]) for row in connection.execute(_CURRENT, (kind, KEPT)).fetchall()] for kind in KINDS}
+    """`GET /v1/platform/images` (module docstring, **Reads**): the newest builds and images, each newest first, the
+    images with their state from one statement (`_NEWEST_IMAGES`); an image's address only while it is not retired and
+    its executor serves images."""
     now_serving = _serving(connection, root_key, now, online_seconds)
-
-    def state(image: Image) -> str:
-        if image.retired_at is not None:
-            return "retired"
-        named = current.get(image.kind, [])
-        return "current" if named[:1] == [image.sha256] else "previous"
-
+    images = []
+    for row in connection.execute(_NEWEST_IMAGES, (LIST_LIMIT,)).fetchall():
+        image, state = _image(row[:9]), str(row[9])
+        images.append(image_json(image, state, None if state == "retired" else now_serving.address(image)))
     return {
         "builds": [build_json(_build(row)) for row in connection.execute(_NEWEST_BUILDS, (LIST_LIMIT,)).fetchall()],
-        "images": [
-            image_json(image, state(image), None if image.retired_at is not None else now_serving.address(image))
-            for image in images
-        ],
+        "images": images,
     }

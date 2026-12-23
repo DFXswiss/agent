@@ -2,17 +2,21 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-image-builds-report.request.json",
   "title": "POST /v1/device/image-builds/{id}/report request",
-  "description": "ML-05: the report of a build by its device (started; built with the image's sha256 and size_bytes; failed with reason exit, timeout, oversized or refused - the device refused the build's VM before it existed) or by its executor (stored with the sha256 and size_bytes of the image it keeps; refused with reason image_mismatch, image_incomplete or oversized)",
+  "description": "ML-05: the report of a build by its device (started; built with the image's sha256 and size_bytes; failed with reason exit, timeout, oversized or refused - the device refused the build's VM before it existed) or by its executor (stored with the sha256 and size_bytes of the image it keeps; refused with reason image_mismatch, image_incomplete or oversized), one closed variant per event; placements names the attempt the report is about (the placements of the build as GET /v1/device/images names them): a report of another attempt changes nothing and answers the state. A stored report may be answered 503 unavailable with Retry-After while the kind's publications are held: nothing changed, and the executor sends it again",
   "anyOf": [
     {
       "type": "object",
       "properties": {
         "event": {
           "const": "started"
+        },
+        "placements": {
+          "$ref": "#/$defs/placements"
         }
       },
       "required": [
-        "event"
+        "event",
+        "placements"
       ],
       "additionalProperties": false
     },
@@ -25,6 +29,9 @@
             "stored"
           ]
         },
+        "placements": {
+          "$ref": "#/$defs/placements"
+        },
         "sha256": {
           "$ref": "../common.json#/$defs/sha256_hex"
         },
@@ -36,6 +43,7 @@
       },
       "required": [
         "event",
+        "placements",
         "sha256",
         "size_bytes"
       ],
@@ -46,6 +54,9 @@
       "properties": {
         "event": {
           "const": "failed"
+        },
+        "placements": {
+          "$ref": "#/$defs/placements"
         },
         "reason": {
           "enum": [
@@ -58,6 +69,7 @@
       },
       "required": [
         "event",
+        "placements",
         "reason"
       ],
       "additionalProperties": false
@@ -67,6 +79,9 @@
       "properties": {
         "event": {
           "const": "refused"
+        },
+        "placements": {
+          "$ref": "#/$defs/placements"
         },
         "reason": {
           "enum": [
@@ -78,9 +93,17 @@
       },
       "required": [
         "event",
+        "placements",
         "reason"
       ],
       "additionalProperties": false
     }
-  ]
+  ],
+  "$defs": {
+    "placements": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4
+    }
+  }
 }

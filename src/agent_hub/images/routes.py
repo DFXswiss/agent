@@ -18,8 +18,10 @@ channel (ADR-538 section 4b point 3), never through the hub, and the hub keeps n
 
 **Timing (ADR-1191).** Each request is one short transaction in a worker thread: a handful of index probes with fixed
 bounds (`store.DEVICE_BUILDS`, `store.KEPT`, `store.RETIRED_LISTED`, `store.LIST_LIMIT`), and a report locks only its
-own build's row. Neither `POST` route waits for the global audit lock: their write log's first row of a key is appended
-at once while the lock is free, else stored to wait for its place (`agent_hub.audit.readwait.IMAGE_ROUTES`).
+own build's row; a `stored` report takes its kind's publication lock only when it is free and is answered
+`503 unavailable` with `Retry-After` while another transaction holds it (`store.PUBLISH_LOCK`). Neither `POST` route
+waits for the global audit lock: their write log's first row of a key is appended at once while the lock is free, else
+stored to wait for its place (`agent_hub.audit.readwait.IMAGE_ROUTES`).
 
 **Audit.** A build's order and every change of its state are kept in `hub.vm_image_build` and its history
 (`hub.row_history`, the trigger `vm_image_build_history` of migration `20261223114500_vm_images`), a published image in
@@ -35,7 +37,7 @@ from collections.abc import Callable
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
 
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -59,13 +61,40 @@ class Closed(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+EVENT_FIELDS: dict[str, frozenset[str]] = {
+    "started": frozenset(),
+    "built": frozenset({"sha256", "size_bytes"}),
+    "stored": frozenset({"sha256", "size_bytes"}),
+    "failed": frozenset({"reason"}),
+    "refused": frozenset({"reason"}),
+}
+"""The fields of each event beside `event` and `placements` (`api/device-image-builds-report.request.json`, one closed
+variant per event): exactly these, none null."""
+EVENT_REASONS: dict[str, tuple[str, ...]] = {"failed": store.DEVICE_REASONS, "refused": store.EXECUTOR_REASONS}
+
+
 class ReportRequest(Closed):
-    """Body of `POST /v1/device/image-builds/{id}/report` (`api/device-image-builds-report.request.json`)."""
+    """Body of `POST /v1/device/image-builds/{id}/report` (`api/device-image-builds-report.request.json`): the closed
+    variant of its event (`EVENT_FIELDS`) - a field of another event, a missing field and an explicit null are
+    refused - with the attempt it reports on (`placements`, `store.Report`)."""
 
     event: Literal["started", "built", "failed", "stored", "refused"]
+    placements: Annotated[StrictInt, Field(ge=1, le=store.MAX_PLACEMENTS)]
     reason: Literal["exit", "timeout", "oversized", "refused", "image_mismatch", "image_incomplete"] | None = None
     sha256: Annotated[StrictStr, Field(pattern=SHA256_PATTERN)] | None = None
     size_bytes: Annotated[StrictInt, Field(ge=1, le=store.MAX_BYTES_BOUNDS[1])] | None = None
+
+    @model_validator(mode="after")
+    def _closed_variant(self) -> ReportRequest:
+        named = self.model_fields_set - {"event", "placements"}
+        if named != EVENT_FIELDS[self.event] or any(getattr(self, name) is None for name in named):
+            raise ValueError("a report carries exactly the fields of its event, none null")
+        if self.event in EVENT_REASONS and self.reason not in EVENT_REASONS[self.event]:
+            raise ValueError("the reason is one of its event's reasons")
+        return self
+
+    def found(self) -> store.Report:
+        return store.Report(self.event, self.placements, self.reason, self.sha256, self.size_bytes)
 
 
 class OrderRequest(Closed):
@@ -112,18 +141,18 @@ async def get_device_images(context: Context, principal: ActiveDevice) -> dict[s
 @router.post("/v1/device/image-builds/{id}/report", auth="device", right="device", feature=CENTRAL_IMAGES)
 async def post_report(context: Context, principal: ActiveDevice, id: str, body: ReportRequest) -> dict[str, Any]:
     """The report of a build's device or executor (`store.report`)."""
-    build, device, now = path_id(id), device_id(principal), context.clock()
+    build, device, now, config = path_id(id), device_id(principal), context.clock(), context.config
     return await _run(
         context,
         lambda connection: store.report(
             connection,
             device,
             build,
-            event=body.event,
-            reason=body.reason,
-            sha256=body.sha256,
-            size_bytes=body.size_bytes,
+            body.found(),
+            root_key=config.platform_root_key,
             now=now,
+            online_seconds=config.device_online_seconds,
+            clock=context.clock,
         ),
         device=device,
     )

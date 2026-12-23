@@ -24,7 +24,26 @@
     },
     "image": {
       "type": "object",
-      "description": "an image by its digest and size (D-2020-8) and, in a start order, the address it is fetched from (ADR-2020 section 3 point 1, ML-05, contracts/changes/ML-05.md): the hub fills address from its image registry when it queues a start and queues none while the image has no address, and the order's signature covers it; the launcher fetches the image from the address with a request signed with its device key, never from the hub (no route /v1/device/launcher/images/{sha256} exists), and checks the SHA-256 and the size before use",
+      "description": "an image by its digest and size (D-2020-8), as a launcher's report names the images it holds; a start order names its image with the address it is fetched from ($defs/start_image, ML-05), never from the hub",
+      "properties": {
+        "sha256": {
+          "$ref": "../common.json#/$defs/sha256_hex"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1099511627776
+        }
+      },
+      "required": [
+        "sha256",
+        "size_bytes"
+      ],
+      "additionalProperties": false
+    },
+    "start_image": {
+      "type": "object",
+      "description": "the image of a start order (ADR-2020 section 3 point 1, ML-05, contracts/changes/ML-05.md): its digest and size and the address it is fetched from; the hub fills address from its image registry when it queues a start and queues none while the image has no address, and the order's signature covers it; the launcher fetches the image from the address with a request signed with its device key, never from the hub (no route /v1/device/launcher/images/{sha256} exists), and checks the SHA-256 and the size before use. Only a start order names an address: the images of a report are $defs/image",
       "properties": {
         "sha256": {
           "$ref": "../common.json#/$defs/sha256_hex"
@@ -54,7 +73,7 @@
           "$ref": "../common.json#/$defs/vm_id"
         },
         "image": {
-          "$ref": "#/$defs/image"
+          "$ref": "#/$defs/start_image"
         },
         "cpus": {
           "$ref": "../common.json#/$defs/vm_cpus"

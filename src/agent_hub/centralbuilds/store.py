@@ -88,7 +88,7 @@ it is costs no statement.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -176,6 +176,8 @@ TASK_OWNERS = (
 """The organization, workgroup and newest main session of the fixed tasks of a device's orders (`with_owners`; the
 primary key of `hub.task`, the sessions of each task)."""
 ANNOUNCED = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'platform' AND %s = ANY(features)"
+CLASSES = "SELECT id, vm_class FROM hub.device WHERE id = ANY(%s::uuid[])"
+"""The stored class of the candidates of a sized placement (`ranked_device` with `sized`, the images of ML-05)."""
 REFUSAL_ROWS = 64
 """The newest rows of a rule `refusing` reads, so the statement reads a fixed number of rows however long the rule's
 history grows. A rule writes at most a few rows per pass of the loop (one placement and its refusal, a step or a retry),
@@ -469,23 +471,40 @@ def ranked_device(
     online_seconds: int,
     placed: Mapping[str, tuple[int, int]] | None = None,
     refused: frozenset[str] = frozenset(),
+    sized: Mapping[str, Sequence[int]] | None = None,
 ) -> str | None:
     """The first of the platform runner devices the scheduler offers the workgroup `wg_id` that announced `feature` and
     has room for a VM of `cores` (module docstring, point 4: the order of ADR-1452), or None while none has room; the
     placement of a central build (`device_for`) and of the build of a VM image (ADR-2020 D-2020-8, ML-05,
-    `agent_hub.images.store`). `placed` and `refused` as in `device_for`."""
+    `agent_hub.images.store`). `placed` and `refused` as in `device_for`. `sized` (the images' placement): the cores of
+    every live build each device holds; then a device takes the VM only when its class (`hub.device.vm_class`) offers
+    a VM of `cores`, and its room is judged by the class table (`vm_size.memory_mib`, the RAM of each held build and of
+    the new one) and one free slot per held build, instead of `placed` and 2 GiB per core."""
+    from agent_hub import vm_size  # noqa: PLC0415 - only the sized room reads the class table
     from agent_hub.scheduler import core, load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
 
     taken = placed or {}
+    classes: dict[str, str | None] = {}
 
     def room(candidate: Any) -> bool:
+        if sized is not None:
+            return sized_room(candidate, classes.get(candidate.device_id), cores, sized.get(candidate.device_id, ()))
         builds, used = taken.get(candidate.device_id, (0, 0))
         free = candidate.capacity.vm_memory_budget_mib - candidate.capacity.vm_memory_used_mib - used * MIB_PER_CORE
         return bool(candidate.capacity.vm_slots_free - builds >= 1 and free >= cores * MIB_PER_CORE)
 
+    def sized_room(candidate: Any, vm_class: str | None, cpus: int, held: Sequence[int]) -> bool:
+        if vm_class is None or vm_class not in vm_size.CLASSES or vm_size.CLASSES[vm_class].size(cpus) is None:
+            return False  # the class offers no VM of this size: the build never runs there
+        budget = candidate.capacity.vm_memory_budget_mib
+        used = sum(vm_size.memory_mib(held_cpus, vm_class, budget) for held_cpus in held)
+        free = budget - candidate.capacity.vm_memory_used_mib - used
+        need = vm_size.memory_mib(cpus, vm_class, budget)
+        return bool(candidate.capacity.vm_slots_free - len(held) >= 1 and free >= need)
+
     # ADR-1452: the occupancy of now, after the placement lock (the pass holds its own lock `LOCK` first, then this one,
     # in the order every pass takes them, right before its claims, `_audit_lock`; the placements run last, `_place`)
-    found = [
+    listed = [
         candidate
         for candidate in load.refreshed(connection, load.candidates(connection, wg_id, now, online_seconds))
         if candidate.online
@@ -493,8 +512,11 @@ def ranked_device(
         and not candidate.unpaid
         and not candidate.refused
         and candidate.device_id not in refused
-        and room(candidate)
     ]
+    if sized is not None and listed:
+        rows = connection.execute(CLASSES, ([candidate.device_id for candidate in listed],)).fetchall()
+        classes.update({str(row[0]): None if row[1] is None else str(row[1]) for row in rows})
+    found = [candidate for candidate in listed if room(candidate)]
     announced = {
         str(device)
         for (device,) in connection.execute(

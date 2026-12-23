@@ -60,6 +60,19 @@ def test_the_parameters_of_every_valid_order_pass_unchanged() -> None:
         assert orders.checked_params(order["kind"], order["params"]) == order["params"]
 
 
+def test_a_report_keeps_its_images_as_develop_stored_them_and_only_a_start_order_names_an_address() -> None:
+    """ML-05: the address belongs to the start order's image (`models.StartImage`, `$defs/start_image`); a report's
+    image (`models.Image`, `$defs/image`) names none, and its stored form (`reports.py`, `model_dump(mode="json")`) is
+    the report's images byte for byte, with no `address` key."""
+    report = load_json(FIXTURES / "device-launcher-report.request" / "valid" / "basic.json")
+    assert models.ReportRequest.model_validate(report).model_dump(mode="json")["images"] == report["images"]
+    assert set(models.Image.model_fields) == {"sha256", "size_bytes"}
+    assert set(models.StartImage.model_fields) == {"sha256", "size_bytes", "address"}
+    assert models.StartParams.model_fields["image"].annotation is models.StartImage
+    assert "address" not in SCHEMA["image"]["properties"]
+    assert SCHEMA["start_params"]["properties"]["image"] == {"$ref": "#/$defs/start_image"}
+
+
 PARAMETER_CASES = (
     "unknown-kind",
     "start-without-boot",
@@ -69,6 +82,7 @@ PARAMETER_CASES = (
     "image-by-name",
     "stop-with-image",
     "vm-by-name",
+    "plain-address",
 )
 """The invalid order fixtures whose kind or parameters are out of the contract; the others are about the envelope the
 hub writes itself (`unsigned`, `other-version`) or the length of the list (`too-many`)."""

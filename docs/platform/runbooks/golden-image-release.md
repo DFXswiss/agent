@@ -61,12 +61,17 @@ Release order of part 1, the hub alone:
 
 1. Deploy the hub; the migration `20261223114500_vm_images` adds two empty tables.
    Check: `agent-hub platform images --key-file <root key> --hub <hub>` answers `no image and no build` once the switch is on, and `404` while it is off.
-   Way back: the previous hub; it never names the two tables.
-2. Switch `central_images` on in one environment (one line of `features.json`).
+   Way back: the previous hub; it never names the two tables, and its occupancy counts no image build.
+2. Condition before the switch goes on outside `dev`: the calls that count the occupancy (the open violations V1, V7, V17, V39 and V66 and the entries M71 and M-PR2142 of `docs/platform/hub-call-inventory`) are measured with the switch on in their own timing scenes and recorded in the inventory, in a pull request of its own.
+   With the switch on, `agent_hub.scheduler.occupancy.counts` runs one statement more (`IMAGE_BUILDS`); with it off, none.
+3. Switch `central_images` on in one environment (one line of `features.json`).
    Check: the hub's log names no `images.loop` line while nothing is ordered.
-   Way back: the same line off; the rows stay.
-3. Order a build only after part 2 is released: `agent-hub platform image-build --key-file <root key> --hub <hub> --kind golden --commit <sha> --task <fixed task>`.
+   Way back: the same line off.
+   While it is off the routes are absent, the job runs nothing and nothing is counted or placed; the rows stay.
+   Switched on again, the job's loss check reaches every live build in turn and ends or places again what went stale meanwhile.
+4. Order a build only after part 2 is released: `agent-hub platform image-build --key-file <root key> --hub <hub> --kind golden --commit <sha> --task <fixed task>`.
    Until a device announces `vm.image_build` and an executor `central.images`, the build waits `waiting`, which `images` shows.
+   An executor of part 2 sends a `stored` report again after `503 unavailable` with `Retry-After` (the kind's publications were held).
 
 ## The first golden with a boot key (ADR-538 step P3, part 1)
 

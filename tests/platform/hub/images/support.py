@@ -1,13 +1,17 @@
 """The scenes of the images suite (ADR-2020 D-2020-8, ML-05).
 
-- `Bench`: two platform devices with signed clients (one builds, one keeps the images as the executor) and the fixed
-  task of the builds, for the reports, the order and the reads. Where a test is about a report, a publication or a
-  read and not about the placement, `Bench.place` sets the placed row as the placement writes it; the placement itself
-  is tested with `Placing`.
+- `Bench`: a platform device with its signed client that builds, a certified central executor that serves images
+  (online, `central.images` announced, its archive channel reported) with its signed client, and the fixed task of the
+  builds, for the reports, the order and the reads. Where a test is about a report, a publication or a read and not
+  about the placement, `Bench.place` sets the placed row as the placement writes it; the placement itself is tested
+  with `Placing`.
 - `Placing`: the scheduler's real scene - the two devices of a workgroup (`tests/platform/hub/tasks/support.py`), online
   with room, made platform devices of the class sold that announced `vm.image_build` - and a certified central
   executor, online, that announced `central.images` and reported its archive channel, so `store.place_pass`,
   `store.run_pass` and the job run as in production; doubles only at the outer boundary (the clock).
+
+Every report names the build's attempt (`placements`); `Bench.report` and `Placing.report` read it from the row unless a
+test names another one.
 """
 
 from __future__ import annotations
@@ -47,10 +51,26 @@ TASK = (
     "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
     " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)"
 )
+CHANNEL_ROW = (
+    "INSERT INTO hub.central_channel (executor_id, url, reported_at) VALUES (%s, %s, %s) RETURNING executor_id"
+)
 
 
 def report_path(build_id: object) -> str:
     return f"/v1/device/image-builds/{build_id}/report"
+
+
+def body(event: str, placements: int = 1, **fields: Any) -> dict[str, Any]:
+    """A report's body: its event, the attempt it is about and the fields of the event."""
+    return {"event": event, "placements": placements, **fields}
+
+
+def built(placements: int = 1, sha256: str = SHA, size: int = SIZE) -> dict[str, Any]:
+    return body("built", placements, sha256=sha256, size_bytes=size)
+
+
+def stored(placements: int = 1, sha256: str = SHA, size: int = SIZE) -> dict[str, Any]:
+    return body("stored", placements, sha256=sha256, size_bytes=size)
 
 
 def order(hub: HubHarness, task: uuid.UUID, kind: str = "golden", commit: str = COMMIT, **sizes: Any) -> dict[str, Any]:
@@ -68,9 +88,20 @@ def order(hub: HubHarness, task: uuid.UUID, kind: str = "golden", commit: str = 
         )
 
 
+def serving_executor(world: World) -> tuple[CentralDesk, Actor]:
+    """A certified central executor, online, that announced `central.images` and reported its archive channel."""
+    central = CentralDesk.build(world)
+    executor: Actor = central.fleet.platform_device()[0]
+    post(central, certificate(central, executor))
+    features(central, executor, store.EXECUTOR_FEATURE)
+    online(central, executor)
+    world.rows(CHANNEL_ROW, executor.id, CHANNEL, world.hub.clock())
+    return central, executor
+
+
 @dataclass
 class Bench:
-    """Two platform devices of one hub, their signed clients and the fixed task of the builds."""
+    """A build device and a serving executor of one hub, their signed clients and the fixed task of the builds."""
 
     hub: HubHarness
     world: World
@@ -79,20 +110,26 @@ class Bench:
     client: SignedClient
     executor_client: SignedClient
     task: uuid.UUID
+    central: CentralDesk
 
     @classmethod
     def build(cls, world: World, fleet: Fleet) -> Bench:
-        device, executor = world.device("platform"), world.device("platform")
+        device = world.device("platform")
+        central, executor = serving_executor(world)
         task = uuid.UUID(uuid7())
         now = world.hub.clock()
         org = uuid7()
         with world.hub.pool.connection() as connection, connection.transaction():
             connection.execute(TASK, (task, org, org, org, now, now, now))
-        return cls(world.hub, world, device, executor, fleet.client(device), fleet.client(executor), task)
+        return cls(world.hub, world, device, executor, fleet.client(device), fleet.client(executor), task, central)
 
     @property
     def now(self) -> datetime:
         return self.hub.clock()
+
+    def renew(self) -> None:
+        """A fresh heartbeat of the executor at the hub's clock: it serves images whatever the clock did."""
+        online(self.central, self.executor)
 
     def order(self, kind: str = "golden", commit: str = COMMIT, **sizes: Any) -> dict[str, Any]:
         return order(self.hub, self.task, kind, commit, **sizes)
@@ -107,13 +144,26 @@ class Bench:
                 ((device or self.device).id, self.executor.id, self.now, build_id),
             )
 
+    def attempt(self, build_id: object) -> int:
+        """The build's attempt as its row names it (`placements`)."""
+        return int(self.state(build_id)[3])
+
+    def report(
+        self, build_id: object, event: str, *, executor: bool = False, placements: int | None = None, **fields: Any
+    ) -> Any:
+        """The report of the build's device (or, with `executor`, of the serving executor) of the build's attempt (or of
+        `placements`); the response."""
+        if executor:
+            self.renew()
+        attempt = self.attempt(build_id) if placements is None else placements
+        client = self.executor_client if executor else self.client
+        return client.post(report_path(build_id), json=body(event, attempt, **fields))
+
     def built(self, build_id: str, sha256: str = SHA) -> dict[str, Any]:
-        body = {"event": "built", "sha256": sha256, "size_bytes": SIZE}
-        return dict(self.client.post(report_path(build_id), json=body).json())
+        return dict(self.report(build_id, "built", sha256=sha256, size_bytes=SIZE).json())
 
     def stored(self, build_id: str, sha256: str = SHA) -> dict[str, Any]:
-        body = {"event": "stored", "sha256": sha256, "size_bytes": SIZE}
-        return dict(self.executor_client.post(report_path(build_id), json=body).json())
+        return dict(self.report(build_id, "stored", executor=True, sha256=sha256, size_bytes=SIZE).json())
 
     def publish(self, kind: str = "golden", commit: str = COMMIT, sha256: str = SHA) -> str:
         """Order, place, build and store one image through the routes; the build's ID."""
@@ -156,17 +206,7 @@ class Placing:
         with hub.pool.connection() as connection, connection.transaction():
             connection.execute(PLATFORM, (store.DEVICE_FEATURE, store.DEVICE_FEATURE, [d.id for d in devices]))
             connection.execute(TASK, (task, desk.org, desk.wg, desk.org, now, now, now))
-        central = CentralDesk.build(world)
-        executor: Actor = central.fleet.platform_device()[0]
-        post(central, certificate(central, executor))
-        features(central, executor, store.EXECUTOR_FEATURE)
-        online(central, executor)
-        world.rows(
-            "INSERT INTO hub.central_channel (executor_id, url, reported_at) VALUES (%s, %s, %s) RETURNING executor_id",
-            executor.id,
-            CHANNEL,
-            now,
-        )
+        central, executor = serving_executor(world)
         return cls(hub, world, desk, central, executor, devices, task)
 
     def renew(self) -> None:
@@ -220,13 +260,22 @@ class Placing:
             str(build_id),
         )[0]
 
+    def device_of(self, build_id: object) -> Actor:
+        """The build device the placement chose for the build."""
+        return next(actor for actor in self.devices if actor.id == self.row(build_id)[2])
+
+    def report(self, actor: Actor, build_id: object, event: str, **fields: Any) -> Any:
+        """The report of `actor` of the build's attempt as its row names it; the response."""
+        attempt = int(self.row(build_id)[4])
+        return self.client(actor).post(report_path(build_id), json=body(event, attempt, **fields))
+
     def publish(self, commit: str = COMMIT, sha256: str = SHA) -> str:
         """Order, place through the job's placement, build and store one image through the routes; the build's ID."""
         build_id = str(self.order(commit=commit)["build"]["id"])
         assert self.place() == 1
-        device = next(actor for actor in self.devices if actor.id == self.row(build_id)[2])
-        body = {"event": "built", "sha256": sha256, "size_bytes": SIZE}
-        assert self.client(device).post(report_path(build_id), json=body).json() == {"state": "built"}
-        body = {"event": "stored", "sha256": sha256, "size_bytes": SIZE}
-        assert self.client(self.executor).post(report_path(build_id), json=body).json() == {"state": "published"}
+        device = self.device_of(build_id)
+        assert self.report(device, build_id, "built", sha256=sha256, size_bytes=SIZE).json() == {"state": "built"}
+        self.renew()
+        answer = self.report(self.executor, build_id, "stored", sha256=sha256, size_bytes=SIZE).json()
+        assert answer == {"state": "published"}
         return build_id

@@ -2,22 +2,29 @@
 `agent_hub.images.store`, `tests/platform/hub/images/support.py` `Placing`): two eligible build devices of a
 workgroup and a certified, online central executor that serves images; doubles only at the outer boundary (the clock).
 
-- `place_pass` ranks, claims and writes a build; it leaves out a device that refused the build, leaves a build of an
-  unknown task waiting, places nothing without a ranked device, leaves a build a report holds to the next pass, and
-  ends at once while another pass holds the pass lock (None) or the placement lock is held (0).
+- `place_pass` ranks, claims and writes a build; it leaves out a device that refused the build, ends a build whose task
+  is gone, places nothing without a ranked device, leaves a build a report holds to the next pass, and ends at once
+  while another pass holds the pass lock (None) or the placement lock is held (0).
+- Its admission: what the live builds hold counts in every pass, also without a new heartbeat; a device whose class
+  offers no VM of the build's size, or whose RAM by the class table is short, takes none; no device and no executor
+  gets more than `store.DEVICE_BUILDS` live builds, and the executors are taken by their fewest live builds.
+- Its fairness: a build behind two that cannot be placed is placed in the next pass.
 - `run_pass` sends back a build whose executor ended (`executor_lost`) or that is overdue - a built one only after the
-  time of its upload too -, leaves a build a report holds to the next pass, and queues the launcher's delete of a
-  retired image a launcher still reports, except on a device whose queue is busy or full or that is no platform device.
-- The job logs a pass whose placement found the pass lock held.
+  time of its upload too -, ends a live build whose task is gone, leaves a build a report holds to the next pass, and
+  queues the launcher's delete of a retired image a launcher still reports - also one older than the newest retired
+  ones -, except on a device whose queue is busy or full or that is no platform device, whose turn comes round again.
+- The job logs a pass whose placement found the pass lock held by another transaction.
 - A start order names the current image with its address only while its executor serves images; a decertified
   executor's image has no address in the reads either, and an address beyond the contracts' bound counts as none.
-- A live build counts as a work unit on its device in the scheduler's occupancy (ADR-1452), through the partial index
-  whose predicate names exactly the live states.
+- A build whose task is gone is in no device's read.
+- While the switch is on, a live build counts as a work unit on its device in the scheduler's occupancy (ADR-1452),
+  by its own statement over the partial index whose predicate names exactly the live states; off, nothing of it runs.
 """
 
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -26,35 +33,72 @@ import pytest
 
 import agent_hub.db
 from agent_hub.crypto.ids import uuid7
+from agent_hub.features import LOCAL, Switches
 from agent_hub.images import store
 from agent_hub.scheduler import occupancy
-from tests.platform.hub.central.test_central import features
+from tests.platform.hub.central.test_central import certificate, features, post
+from tests.platform.hub.central.test_renewals import online
 from tests.platform.hub.images.support import (
     CHANNEL,
+    CHANNEL_ROW,
     COMMIT,
     IMAGES,
     LISTING,
     OTHER_COMMIT,
     SHA,
     SIZE,
+    TASK,
     Placing,
-    report_path,
 )
+from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.tasks.support import CAPACITY
 
 MIGRATION = Path(agent_hub.db.__file__).parent / "migrations" / "20261223114500_vm_images.sql"
-CHANNEL_ROW = (
-    "INSERT INTO hub.central_channel (executor_id, url, reported_at) VALUES (%s, %s, %s) RETURNING executor_id"
-)
 LAUNCHER_REPORT = (
     "INSERT INTO hub.launcher_report (device_id, received_at, measured_at, version, uptime_s, instances, images,"
     " capacity, health, running) VALUES (%s, %s, %s, '1.0.0', 60, '[]'::jsonb, %s::jsonb, '{}'::jsonb, '{}'::jsonb,"
     " '[]'::jsonb) RETURNING device_id"
 )
+BUILD_ROW = (
+    "INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state,"
+    " device_id, executor_id, placements, created_at, placed_at) VALUES (%s, 'golden', %s, %s, %s, 3600, 17179869184,"
+    " %s, %s, %s, %s, %s, %s) RETURNING id"
+)
+ZERO = "00000000-0000-0000-0000-000000000000"
 
 
 def _placed(placing: Placing, commit: str = COMMIT) -> str:
     build_id = str(placing.order(commit=commit)["build"]["id"])
     assert placing.place() == 1
+    return build_id
+
+
+def _row(
+    placing: Placing,
+    state: str,
+    *,
+    task: object = None,
+    cpus: int = 4,
+    device: str | None = None,
+    executor: str | None = None,
+    created: Any = None,
+) -> str:
+    """A build row of `state` as the store writes it (a live one placed on `device` with `executor`); its ID."""
+    build_id, now = uuid7(), placing.hub.clock()
+    live = state in store.LIVE
+    placing.world.rows(
+        BUILD_ROW,
+        build_id,
+        (uuid.uuid4().hex + uuid.uuid4().hex)[:40],
+        str(task or placing.task),
+        cpus,
+        state,
+        device,
+        executor,
+        1 if live else 0,
+        created or now,
+        now if live else None,
+    )
     return build_id
 
 
@@ -83,16 +127,38 @@ def _retired(placing: Placing) -> str:
     return shas[0]
 
 
-def _report(placing: Placing, device: str, sha256: str) -> None:
-    images = f'[{{"sha256": "{sha256}", "size_bytes": {SIZE}}}]'
+def _report(placing: Placing, device: str, *sha256: str) -> None:
+    images = ", ".join(f'{{"sha256": "{digest}", "size_bytes": {SIZE}}}' for digest in sha256)
     now = placing.hub.clock()
-    placing.world.rows(LAUNCHER_REPORT, device, now, now, images)
+    placing.world.rows(LAUNCHER_REPORT, device, now, now, f"[{images}]")
 
 
 def _deletes(placing: Placing, device: str) -> list[tuple[Any, ...]]:
     return placing.world.rows(
         "SELECT spec ->> 'image_sha256' FROM hub.launcher_order WHERE device_id = %s AND kind = 'delete'", device
     )
+
+
+def _other_executor(placing: Placing) -> Actor:
+    """A second certified central executor that serves images."""
+    executor: Actor = placing.central.fleet.platform_device()[0]
+    post(placing.central, certificate(placing.central, executor))
+    features(placing.central, executor, store.EXECUTOR_FEATURE)
+    online(placing.central, executor)
+    placing.world.rows(CHANNEL_ROW, executor.id, CHANNEL, placing.hub.clock())
+    return executor
+
+
+def _other_task(placing: Placing) -> uuid.UUID:
+    """A task of a workgroup that has no device: its builds cannot be placed."""
+    task, org, now = uuid.UUID(uuid7()), uuid7(), placing.hub.clock()
+    placing.world.rows(TASK + " RETURNING id", task, org, org, org, now, now, now)
+    return task
+
+
+def _checked(placing: Placing, build_id: str) -> bool:
+    found = placing.world.rows("SELECT checked_at IS NOT NULL FROM hub.vm_image_build WHERE id = %s", build_id)
+    return bool(found[0][0])
 
 
 # --- place_pass ----------------------------------------------------------------------------------------------------
@@ -120,19 +186,10 @@ def test_the_placement_leaves_out_a_device_that_refused_the_build(placing: Placi
     assert placing.row(build_id)[4] == 2
 
 
-def test_a_build_of_an_unknown_task_waits(placing: Placing) -> None:
-    build_id = uuid7()
-    now = placing.hub.clock()
-    placing.world.rows(
-        "INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state,"
-        " placements, created_at) VALUES (%s, 'golden', %s, %s, 4, 3600, 17179869184, 'waiting', 0, %s) RETURNING id",
-        build_id,
-        COMMIT,
-        uuid7(),
-        now,
-    )
+def test_a_waiting_build_whose_task_is_gone_ends(placing: Placing) -> None:
+    build_id = _row(placing, store.WAITING, task=uuid7())
     assert placing.place() == 0
-    assert placing.row(build_id)[0] == "waiting"
+    assert placing.row(build_id)[:2] == ("failed", store.NO_TASK)
 
 
 def test_without_a_ranked_device_nothing_is_placed(placing: Placing) -> None:
@@ -141,6 +198,14 @@ def test_without_a_ranked_device_nothing_is_placed(placing: Placing) -> None:
         store.DEVICE_FEATURE,
         [actor.id for actor in placing.devices],
     )
+    build_id = placing.order()["build"]["id"]
+    assert placing.place() == 0
+    assert placing.row(build_id)[0] == "waiting"
+    assert _checked(placing, build_id)
+
+
+def test_without_a_serving_executor_nothing_is_placed(placing: Placing) -> None:
+    features(placing.central, placing.executor)  # it announces no images: no executor serves
     build_id = placing.order()["build"]["id"]
     assert placing.place() == 0
     assert placing.row(build_id)[0] == "waiting"
@@ -163,6 +228,108 @@ def test_a_held_lock_ends_a_pass_at_once(placing: Placing) -> None:
     with _held(placing, "SELECT pg_advisory_xact_lock(%s)", occupancy.LOCK):
         assert placing.place() == 0
     assert placing.place() == 1
+
+
+# --- the admission -------------------------------------------------------------------------------------------------
+
+
+def test_what_the_live_builds_hold_counts_in_the_next_pass_without_a_new_heartbeat(placing: Placing) -> None:
+    """Each device has one free slot: the first pass places one build on each, and the next pass - no heartbeat between
+    them, so the reported capacity still names the slot free - places none, as the live builds hold both slots."""
+    for device in placing.devices:
+        placing.desk.online(device, {**CAPACITY, "vm_slots_free": 1})
+    builds = [_row(placing, store.WAITING, created=placing.hub.clock() - timedelta(seconds=3 - n)) for n in range(3)]
+    assert placing.place() == 2
+    assert {placing.row(build)[2] for build in builds[:2]} == {actor.id for actor in placing.devices}
+    assert placing.place() == 0
+    assert placing.row(builds[2])[0] == "waiting"
+    assert _checked(placing, builds[2])
+
+
+def test_a_device_whose_class_offers_no_such_vm_or_whose_ram_is_short_takes_none(placing: Placing) -> None:
+    """The size of the build counts against the class table of each device (`vm_size`): the class sold offers no VM of
+    16 cores, and a device whose free RAM is below the size's RAM takes no build of it, whatever its free slots."""
+    large = _row(placing, store.WAITING, cpus=16)
+    assert placing.place() == 0
+    assert placing.row(large)[0] == "waiting"
+    placing.world.rows(
+        "UPDATE hub.vm_image_build SET state = 'superseded', reason = 'newer_order', ended_at = %s WHERE id = %s"
+        " RETURNING id",
+        placing.hub.clock(),
+        large,
+    )
+    for device in placing.devices:  # 8 GiB free: room for a VM of 4 cores, none of 8 cores (16 GiB)
+        placing.desk.online(device, {**CAPACITY, "vm_memory_used_mib": CAPACITY["vm_memory_budget_mib"] - 8192})
+    eight = _row(placing, store.WAITING, cpus=8)
+    assert placing.place() == 0
+    assert placing.row(eight)[0] == "waiting"
+    four = _row(placing, store.WAITING, cpus=4)
+    assert placing.place() == 1
+    assert placing.row(four)[0] == "placed"
+
+
+def test_no_device_gets_more_than_its_visible_builds(placing: Placing) -> None:
+    """A device that carries out `DEVICE_BUILDS` live builds takes no further one, though its slots and RAM would: the
+    build's only other device refused it, so it waits."""
+    first, second = placing.devices
+    roomy = {**CAPACITY, "vm_slots_total": 32, "vm_slots_free": 32, "vm_memory_used_mib": 0}
+    for device in placing.devices:
+        placing.desk.online(device, roomy)
+    other = str(uuid.UUID(uuid7()))  # an executor that ended: its builds still hold the device
+    for _ in range(store.DEVICE_BUILDS - 1):
+        _row(placing, store.PLACED, cpus=1, device=first.id, executor=other)
+    build_id = _row(placing, store.WAITING, cpus=1)
+    placing.world.rows(
+        "UPDATE hub.vm_image_build SET reason = 'refused', device_id = %s, placements = 1 WHERE id = %s RETURNING id",
+        second.id,
+        build_id,
+    )
+    assert placing.place() == 1  # one below the bound: the device takes it
+    assert placing.row(build_id)[2] == first.id
+    later = _row(placing, store.WAITING, cpus=1)
+    placing.world.rows(
+        "UPDATE hub.vm_image_build SET reason = 'refused', device_id = %s, placements = 1 WHERE id = %s RETURNING id",
+        second.id,
+        later,
+    )
+    assert placing.place() == 0  # at the bound: no more
+    assert placing.row(later)[0] == "waiting"
+    assert len(placing.client(first).get(IMAGES).json()["builds"]) == store.DEVICE_BUILDS
+
+
+def test_no_executor_keeps_more_than_its_visible_builds_and_the_one_with_the_fewest_is_taken(placing: Placing) -> None:
+    roomy = {**CAPACITY, "vm_slots_total": 32, "vm_slots_free": 32, "vm_memory_used_mib": 0}
+    for device in placing.devices:
+        placing.desk.online(device, roomy)
+    gone = str(uuid.UUID(uuid7()))  # a device elsewhere: its builds count only for their executor
+    for _ in range(store.DEVICE_BUILDS):
+        _row(placing, store.PLACED, cpus=1, device=gone, executor=placing.executor.id)
+    build_id = _row(placing, store.WAITING, cpus=1)
+    assert placing.place() == 0  # the only serving executor keeps its visible builds already
+    assert placing.row(build_id)[0] == "waiting"
+    other = _other_executor(placing)
+    assert placing.place() == 1
+    assert placing.row(build_id)[3] == other.id
+    assert len(placing.client(other).get(IMAGES).json()["stores"]) == 1
+    assert len(placing.client(placing.executor).get(IMAGES).json()["stores"]) == store.DEVICE_BUILDS
+
+
+def test_builds_spread_over_the_serving_executors(placing: Placing) -> None:
+    other = _other_executor(placing)
+    builds = [_row(placing, store.WAITING, created=placing.hub.clock() - timedelta(seconds=2 - n)) for n in range(2)]
+    assert placing.place() == 2
+    assert {placing.row(build)[3] for build in builds} == {placing.executor.id, other.id}
+
+
+def test_a_build_behind_two_that_cannot_be_placed_is_placed_in_the_next_pass(placing: Placing) -> None:
+    blocked = _other_task(placing)
+    older = placing.hub.clock() - timedelta(hours=1)
+    stuck = [_row(placing, store.WAITING, task=blocked, created=older + timedelta(seconds=n)) for n in range(2)]
+    build_id = _row(placing, store.WAITING)
+    assert placing.place() == 0  # the two oldest are tried, and marked so
+    assert all(_checked(placing, build) for build in stuck)
+    assert placing.place() == 1
+    assert placing.row(build_id)[0] == "placed"
 
 
 # --- run_pass ------------------------------------------------------------------------------------------------------
@@ -193,9 +360,8 @@ def test_an_overdue_build_waits_again_and_a_built_one_only_after_its_upload(plac
         first,
     )
     second = _placed(placing, OTHER_COMMIT)
-    device = next(actor for actor in placing.devices if actor.id == placing.row(second)[2])
-    body = {"event": "built", "sha256": SHA, "size_bytes": SIZE}
-    assert placing.client(device).post(report_path(second), json=body).json() == {"state": "built"}
+    device = placing.device_of(second)
+    assert placing.report(device, second, "built", sha256=SHA, size_bytes=SIZE).json() == {"state": "built"}
     placing.hub.clock.advance(overdue + 1)
     placing.renew()
     done = placing.run()
@@ -208,6 +374,18 @@ def test_an_overdue_build_waits_again_and_a_built_one_only_after_its_upload(plac
     assert done is not None
     assert done.lost == 1
     assert placing.row(second)[:2] == ("waiting", store.LOST)
+
+
+def test_a_live_build_whose_task_is_gone_ends_and_is_in_no_read(placing: Placing) -> None:
+    device = placing.devices[0]
+    orphan = _row(placing, store.PLACED, task=uuid7(), device=device.id, executor=placing.executor.id)
+    valid = _row(placing, store.PLACED, device=device.id, executor=placing.executor.id)
+    seen = placing.client(device).get(IMAGES).json()
+    assert [build["id"] for build in seen["builds"]] == [valid]
+    done = placing.run()
+    assert done is not None
+    assert placing.row(orphan)[:2] == ("failed", store.NO_TASK)
+    assert placing.row(valid)[0] == "placed"
 
 
 def test_a_live_build_a_report_holds_is_left_to_the_next_pass(placing: Placing) -> None:
@@ -223,6 +401,23 @@ def test_a_live_build_a_report_holds_is_left_to_the_next_pass(placing: Placing) 
     assert done.lost == 1
 
 
+def test_the_retirement_leaves_a_kind_whose_publications_another_transaction_holds(placing: Placing) -> None:
+    """`run_pass` retires a kind only while its lock (`store.PUBLISH_LOCK`) is free, never waiting for it."""
+    _retired(placing)
+    # three images of the kind not retired, as a publication between two of its statements would see them
+    again = "UPDATE hub.vm_image SET retired_at = NULL WHERE retired_at IS NOT NULL RETURNING sha256"
+    assert len(placing.world.rows(again)) == 1
+    lock = "SELECT pg_advisory_xact_lock(%s::int4, hashtext(%s))"
+    with _held(placing, lock, store.PUBLISH_LOCK, "golden"):
+        done = placing.run()
+    assert done is not None
+    assert done.retired == 0
+    done = placing.run()
+    assert done is not None
+    assert done.retired == 1
+    assert placing.world.rows("SELECT count(*) FROM hub.vm_image WHERE retired_at IS NULL") == [(store.KEPT,)]
+
+
 def test_the_launcher_of_a_device_that_holds_a_retired_image_gets_its_delete(placing: Placing) -> None:
     sha256 = _retired(placing)
     device = placing.devices[0].id
@@ -235,6 +430,26 @@ def test_the_launcher_of_a_device_that_holds_a_retired_image_gets_its_delete(pla
     assert done is not None
     assert done.deletes == 0  # the queued delete is left out
     assert placing.run(launcher=False) is not None
+
+
+def test_an_image_retired_long_ago_gets_its_delete_too(placing: Placing) -> None:
+    """The registry is asked for every image a launcher reports, not only the newest retired ones a device reads."""
+    oldest = _retired(placing)
+    for index in range(store.RETIRED_LISTED + 2):  # more retired images, all newer than the oldest
+        placing.hub.clock.advance(1)
+        placing.publish(commit=f"{index + 10:040x}", sha256=f"{index + 10:064x}")
+    retired = placing.world.rows(
+        "SELECT sha256 FROM hub.vm_image WHERE retired_at IS NOT NULL"
+        " ORDER BY retired_at DESC, sha256 DESC LIMIT %s",
+        store.RETIRED_LISTED,
+    )
+    assert (oldest,) not in retired
+    device = placing.devices[0].id
+    _report(placing, device, oldest)
+    done = placing.run()
+    assert done is not None
+    assert done.deletes == 1
+    assert _deletes(placing, device) == [(oldest,)]
 
 
 def test_a_busy_or_full_queue_or_no_platform_device_gets_no_delete_now(placing: Placing) -> None:
@@ -265,19 +480,41 @@ def test_a_busy_or_full_queue_or_no_platform_device_gets_no_delete_now(placing: 
     assert _deletes(placing, busy) == [(sha256,)]
 
 
+def test_devices_that_cannot_take_a_delete_never_hold_back_a_later_one(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`DELETES_PER_PASS` devices that are no platform devices come first: the next pass goes on after them."""
+    monkeypatch.setitem(store._ROTATION, "after", ZERO)
+    sha256 = _retired(placing)
+    blocking = sorted(placing.world.device("org").id for _ in range(store.DELETES_PER_PASS))
+    later = placing.world.device("platform")
+    for device in blocking:
+        _report(placing, device, sha256)
+    _report(placing, later.id, sha256)
+    assert later.id > blocking[-1]  # IDs of version 7 sort by their creation: the later device comes after the others
+    done = placing.run()
+    assert done is not None
+    assert done.deletes == 0
+    done = placing.run()
+    assert done is not None
+    assert done.deletes == 1
+    assert _deletes(placing, later.id) == [(sha256,)]
+
+
 def test_the_job_logs_a_pass_whose_placement_finds_the_pass_lock_held(
     placing: Placing, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """Another transaction takes the pass lock between the job's two transactions (the real lock, held in another
+    connection while the placement runs)."""
     build_id = _placed(placing)
     features(placing.central, placing.executor)
-    real, taken = store.lock, []
+    real = store.place_pass
 
-    def once(connection: Any) -> bool:
-        """The pass lock as another pass takes it between the job's two transactions."""
-        taken.append(connection)
-        return real(connection) if len(taken) == 1 else False
+    def contended(connection: Any, **values: Any) -> int | None:
+        with _held(placing, "SELECT pg_advisory_xact_lock(%s)", store.LOCK):
+            return real(connection, **values)
 
-    monkeypatch.setattr(store, "lock", once)
+    monkeypatch.setattr(store, "place_pass", contended)
     with caplog.at_level(logging.INFO, logger="agent_hub.images"):
         done = placing.job()
     assert done is not None
@@ -308,7 +545,7 @@ def test_an_image_has_an_address_only_while_its_executor_serves_images(placing: 
 def test_an_address_beyond_the_bound_counts_as_none(placing: Placing) -> None:
     build_id = placing.publish()
     other = _placed(placing, OTHER_COMMIT)  # golden again: the published one stays current until this one publishes
-    device = next(actor for actor in placing.devices if actor.id == placing.row(other)[2])
+    device = placing.device_of(other)
     prefix = "https://archive.example/"
     fits = prefix + "a" * (store.ADDRESS_MAX - len(prefix) - len("/archive/v1/images/") - 64)
     long = prefix + "a" * (store.ADDRESS_MAX - len(prefix))
@@ -325,15 +562,20 @@ def test_an_address_beyond_the_bound_counts_as_none(placing: Placing) -> None:
     seen = placing.client(device).get(IMAGES).json()
     assert [image["address"] for image in seen["images"]] == [None]
     assert [build["channel"] for build in seen["builds"]] == [long]
+    placing.hub.clock.advance(1)
+    placing.renew()
+    placing.world.rows(CHANNEL_ROW, placing.executor.id, long + "a", placing.hub.clock())
+    assert [build["channel"] for build in placing.client(device).get(IMAGES).json()["builds"]] == [None]
     assert placing.world.rows("SELECT build_id::text FROM hub.vm_image") == [(build_id,)]
-    assert store.bounded(long + "a") is None
     assert store.bounded("http://archive.example/x") is None
 
 
 # --- the occupancy -------------------------------------------------------------------------------------------------
 
 
-def test_a_live_build_counts_as_a_work_unit_on_its_device(placing: Placing) -> None:
+def test_a_live_build_counts_as_a_work_unit_on_its_device_while_the_switch_is_on(placing: Placing) -> None:
+    """A session placement counts the device's live image builds (`occupancy.counts`, ADR-1452) while the hub serves
+    the images (the test hub binds the switch on); a hub with the switch off counts none and runs no statement of it."""
     ids = [actor.id for actor in placing.devices]
 
     def counts() -> dict[str, int]:
@@ -344,19 +586,24 @@ def test_a_live_build_counts_as_a_work_unit_on_its_device(placing: Placing) -> N
     build_id = _placed(placing)
     device = placing.row(build_id)[2]
     assert counts() == {**before, device: before[device] + 1}
-    actor = next(actor for actor in placing.devices if actor.id == device)
-    assert placing.client(actor).post(report_path(build_id), json={"event": "failed", "reason": "exit"}).json() == {
-        "state": "failed"
-    }
+    occupancy.bind(Switches(LOCAL))
+    try:
+        assert counts() == before
+    finally:
+        occupancy.bind(placing.hub.config.features)
+    actor = placing.device_of(build_id)
+    assert placing.report(actor, build_id, "failed", reason="exit").json() == {"state": "failed"}
     assert counts() == before
 
 
 def test_the_occupancy_reads_the_live_builds_by_the_index_of_exactly_their_states() -> None:
-    """The states of the branch of `occupancy.COUNTS` and the predicate of `vm_image_build_device` are the same (a
-    drift would drop the index silently, rule E-87), and they are the live states of the builds."""
+    """The states of `occupancy.IMAGE_BUILDS` and the predicate of `vm_image_build_device` are the same (a drift would
+    drop the index silently, rule E-87), and they are the live states of the builds; `occupancy.COUNTS` names no image
+    build."""
     assert occupancy.IMAGE_BUILD_STATES == store.LIVE
     text = MIGRATION.read_text(encoding="utf-8")
     predicate = text.split("CREATE INDEX vm_image_build_device", 1)[1].split(";", 1)[0]
     named = predicate.split("IN (", 1)[1].rsplit(")", 1)[0]
     assert [part.strip().strip("'") for part in named.split(",")] == list(store.LIVE)
-    assert f"IN ({', '.join(repr(state) for state in store.LIVE)})" in occupancy.COUNTS
+    assert f"IN ({', '.join(repr(state) for state in store.LIVE)})" in occupancy.IMAGE_BUILDS
+    assert "vm_image_build" not in occupancy.COUNTS

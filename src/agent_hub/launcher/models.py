@@ -8,9 +8,9 @@ the hub queues and a body it stores never leave the contract (`tests/platform/hu
 models against the schema's fixtures).
 
 - An order names only the hub's identifiers: the VM by the hub's ID (`vm-<8 hex>`), the image by its SHA-256 and size
-  (the launcher fetches it from the hub by its digest, ML-05), a size of the class table (cores, memory, disk, E-84)
-  and the one network of the installation (`platform`, O-2020-2 decides its mechanism, L8). The boot data of a start
-  pass through unread (D-2020-9).
+  and the address the launcher fetches it from (`StartImage`, ML-05), a size of the class table (cores, memory, disk,
+  E-84) and the one network of the installation (`platform`, O-2020-2 decides its mechanism, L8). The boot data of a
+  start pass through unread (D-2020-9).
 - A result is `done`, or `failed` with one fault of `FAULTS` and the bounded tail of `limactl`'s error.
 - A report carries what section 3 point 4 names and the launcher measures by system calls only: the instances with the
   state Lima writes, the images it holds, the capacity with the disk terms of D-2020-15, its health with the counters of
@@ -107,8 +107,17 @@ STRICT = ConfigDict(extra="forbid", strict=True, frozen=True)
 
 
 class Image(BaseModel):
-    """An image by its digest and size (D-2020-8) and, in a start order, the address the launcher fetches it from
-    (ADR-2020 section 3 point 1, ML-05: `agent_hub.images.store.start_image`; the order's signature covers it)."""
+    """An image by its digest and size (D-2020-8)."""
+
+    model_config = STRICT
+    sha256: Sha256
+    size_bytes: Annotated[int, Field(ge=1, le=1_099_511_627_776)]
+
+
+class StartImage(BaseModel):
+    """The image of a start order (`contracts/launcher/objects.json#/$defs/start_image`): its digest and size and the
+    address the launcher fetches it from (ADR-2020 section 3 point 1, ML-05: `agent_hub.images.store.start_image`; the
+    order's signature covers it). Only a start order names an address; a report's image is `Image`."""
 
     model_config = STRICT
     sha256: Sha256
@@ -121,7 +130,7 @@ class StartParams(BaseModel):
 
     model_config = STRICT
     vm_id: VmId
-    image: Image
+    image: StartImage
     cpus: Cpus
     memory_mib: Annotated[int, Field(ge=1024, le=1_048_576)]
     disk_gib: Annotated[int, Field(ge=1, le=4096)]

@@ -1,4 +1,5 @@
 {
   "event": "refused",
+  "placements": 1,
   "reason": "image_mismatch"
 }

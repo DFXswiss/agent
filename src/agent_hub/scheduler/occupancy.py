@@ -24,8 +24,10 @@ transaction (`counts`):
 - every work VM the hub placed on the device whose VM it holds while its lease lives (`hub.work_placement` `accepted`
   or `running`, ML-18, `agent_hub.workplace.store`), as a placed test run: until the target accepts it its ticket's
   open grant counts it there, which the ticket gives back with `accepted` (`workplace.store.ACCEPTED`).
-- every build of an image of the VMs the hub placed on the device that has not ended (`hub.vm_image_build`, `placed`,
-  `started` or `built`, ADR-2020 D-2020-8, ML-05, `agent_hub.images.store`).
+- only while the switch `central_images` is on (`bind`): every build of an image of the VMs the hub placed on the
+  device that has not ended (`hub.vm_image_build`, `placed`, `started` or `built`, ADR-2020 D-2020-8, ML-05,
+  `agent_hub.images.store`), read by a statement of its own (`IMAGE_BUILDS`) and added to the counts in Python; off,
+  `counts` runs `COUNTS` alone, so no call of the hub runs one statement more.
 
 Work VMs and the CI VMs a session starts itself on the session's device (ADR-059 decision 11) are part of their
 session's unit and count through it. The exceptions are the starts the hub places on another device with room: a CI
@@ -68,6 +70,7 @@ from typing import Any
 import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.features import CENTRAL_IMAGES, Switches
 
 Connection = psycopg.Connection[Any]
 
@@ -94,9 +97,6 @@ HANDED_STATES = ("booked", "running")
 """The states of a handed run that has not ended (`hub.ci_handover`)."""
 PLACED_STATES = ("placed", "running")
 """The states of a placed CI check that has not ended (`hub.ci_placement`, ML-20)."""
-IMAGE_BUILD_STATES = ("placed", "started", "built")
-"""The states of a build of an image of the VMs that runs on its device (`hub.vm_image_build`, ML-05,
-`agent_hub.images.store.LIVE`)."""
 
 
 def _literals(states: Sequence[str]) -> str:
@@ -125,19 +125,33 @@ COUNTS = (
     f" AND h.state IN ({_literals(HANDED_STATES)})"
     " UNION ALL SELECT p.target_id FROM hub.ci_placement p WHERE p.target_id = ANY(%(devices)s::uuid[])"
     f" AND p.state IN ({_literals(PLACED_STATES)})"
-    " UNION ALL SELECT i.device_id FROM hub.vm_image_build i WHERE i.device_id = ANY(%(devices)s::uuid[])"
-    f" AND i.state IN ({_literals(IMAGE_BUILD_STATES)})"
     ") u(device_id) GROUP BY u.device_id"
 )
 """The work units of the devices that have any (module docstring), in one read of each table for all devices: the
 sessions through `session_device_occupying`, the builds through `central_build_device` (both partial indexes of
 migration `20261216220500_central_build_device`, only the rows that count) with the primary key for a newer row of a
 build, the handed runs through `ci_handover_target`, the placed CI checks through `ci_placement_target`, the placed
-work VMs through `work_placement_target` (the live placements of a target), the live image builds through
-`vm_image_build_device` (a partial index of exactly those rows whose key is the device, so its branch is an index-only
-read; migration `20261223114500_vm_images`). The volume
+work VMs through `work_placement_target` (the live placements of a target). The volume
 test measured the earlier form of one subquery per device and table at 9.4 ms in a placement of 42 devices
 (`docs/platform/hub-call-inventory.md`, V7)."""
+IMAGE_BUILD_STATES = ("placed", "started", "built")
+"""The states of a build of an image of the VMs that runs on its device (`hub.vm_image_build`, ML-05,
+`agent_hub.images.store.LIVE`)."""
+IMAGE_BUILDS = (
+    "SELECT i.device_id::text, count(*) FROM hub.vm_image_build i WHERE i.device_id = ANY(%(devices)s::uuid[])"
+    f" AND i.state IN ({_literals(IMAGE_BUILD_STATES)}) GROUP BY i.device_id"
+)
+"""The live image builds of the devices that have any (module docstring), only while the switch `central_images` is
+on: an index-only read of the partial index `vm_image_build_device` (migration `20261223114500_vm_images`), whose key
+is the device and whose predicate names exactly these states."""
+_bound: dict[str, bool] = {"central_images": False}
+
+
+def bind(switches: Switches) -> None:
+    """Keep whether this hub process serves the images of the VMs (the switch `central_images`, ML-05): only then does
+    `counts` count their live builds (`IMAGE_BUILDS`). The app binds its switches when it is built
+    (`agent_hub.app.create_app`); code that runs without an app counts as a hub with the switch off."""
+    _bound["central_images"] = switches.enabled(CENTRAL_IMAGES)
 
 
 def lock(connection: Connection) -> None:
@@ -150,13 +164,16 @@ def counts(
     connection: Connection, device_ids: Sequence[str], *, locked: bool = True, incoming: bool = True
 ) -> dict[str, int]:
     """The work units of each device (module docstring), after the placement lock unless `locked` is false (a read
-    that places nothing)."""
+    that places nothing); the live image builds only while the switch `central_images` is on (`bind`)."""
     if not device_ids:
         return {}
     if locked:
         lock(connection)
     params = {"devices": list(device_ids), "incoming": incoming}
     found = {str(row[0]): int(row[1]) for row in connection.execute(COUNTS, params).fetchall()}
+    if _bound["central_images"]:
+        for row in connection.execute(IMAGE_BUILDS, {"devices": params["devices"]}).fetchall():
+            found[str(row[0])] = found.get(str(row[0]), 0) + int(row[1])
     return {str(device): found.get(str(device), 0) for device in device_ids}
 
 

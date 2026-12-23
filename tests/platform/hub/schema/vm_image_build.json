@@ -20,7 +20,7 @@
     ["checked_at", "timestamp with time zone"]
   ],
   "indexes": [
-    "(created_at, id) WHERE (state = 'waiting'::text)",
+    "(checked_at NULLS FIRST, created_at, id) WHERE (state = 'waiting'::text)",
     "(checked_at NULLS FIRST, id) WHERE (state = ANY (ARRAY['placed'::text, 'started'::text, 'built'::text]))",
     "(device_id) WHERE (state = ANY (ARRAY['placed'::text, 'started'::text, 'built'::text]))",
     "(executor_id) WHERE (state = ANY (ARRAY['placed'::text, 'started'::text, 'built'::text]))",
@@ -38,9 +38,10 @@
       "ML-05, migration 20261223114500_vm_images)"
     ],
     "indexes": [
-      "ML-05, migration 20261223114500_vm_images: the oldest waiting builds, the live ones checked longest ago, a",
-      "device's and an executor's live ones (also the occupancy's count), one live build per kind and commit, and the",
-      "operator's newest list, each one probe with a fixed bound"
+      "ML-05, migration 20261223114500_vm_images: the waiting builds tried longest ago, the live ones checked longest",
+      "ago, a device's and an executor's live ones (also the placement's admission and, while central_images is on,",
+      "the occupancy's count), one live build per kind and commit, and the operator's newest list, each with a fixed",
+      "bound"
     ],
     "writer": [
       "an ended build stays (E-66, migration 20261223114500_vm_images)"

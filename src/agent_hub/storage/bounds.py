@@ -956,17 +956,19 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per build of an image of the VMs an operator ordered (ADR-2020 D-2020-8, ML-05,"
             " 20261223114500_vm_images), a few per release; ended once (published, failed or superseded) and never"
-            " deleted (E-66); readers load the oldest waiting builds (index vm_image_build_waiting), the live builds"
-            " checked longest ago (vm_image_build_live), a device's or an executor's live ones (vm_image_build_device,"
-            " which occupancy.COUNTS reads as well, and vm_image_build_executor) and the newest for the operator"
-            " (vm_image_build_newest), each with a fixed bound",
+            " deleted (E-66); at most 8 live per device and per executor (the placement's admission); readers load"
+            " the waiting builds tried longest ago (index vm_image_build_waiting), the live builds checked longest ago"
+            " (vm_image_build_live), a device's or an executor's live ones (vm_image_build_device, which the placement"
+            " and, while central_images is on, occupancy.IMAGE_BUILDS read as well, and vm_image_build_executor) and"
+            " the newest for the operator (vm_image_build_newest), each with a fixed bound",
         ),
         "vm_image": (
             "record",
             "one per published image of the VMs by its SHA-256 (ML-05, 20261223114500_vm_images), the image itself"
-            " kept by a central executor, never here; retired once and never deleted (E-66); readers load the newest"
-            " of a kind, the newest retired ones and the newest of all (indexes vm_image_current, vm_image_retired,"
-            " vm_image_newest)",
+            " kept by a central executor, never here; retired once and never deleted (E-66), at most two of a kind not"
+            " retired; readers load the newest of a kind, the newest retired ones, the newest of all and one image"
+            " by its key for a launcher's report (indexes vm_image_current, vm_image_retired, vm_image_newest, the"
+            " primary key)",
         ),
         "launcher_order": (
             "record",

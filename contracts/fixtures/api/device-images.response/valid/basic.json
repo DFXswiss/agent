@@ -44,7 +44,8 @@
       "max_bytes": 17179869184,
       "state": "built",
       "sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
-      "size_bytes": 4294967296
+      "size_bytes": 4294967296,
+      "placements": 1
     }
   ]
 }
