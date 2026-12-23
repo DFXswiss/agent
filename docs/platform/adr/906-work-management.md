@@ -1974,10 +1974,11 @@ turns for the web client: ADR-455 §6 and the filters of §5, 06-web.md §5.1a; 
   repairs the order; this is the open part of WM-25 with the group counts (§5a), the new fields' columns, groups,
   history entries and import columns, and the agent tool's list.
 - **No hub call is added or changed**; the ranges were measured through the served hub (hub-call-inventory `V16`):
-  eleven kinds of range at 100,000 tasks in a workgroup, without and with the index `task_wg_activity` of #2186, and
-  the list answers within 100 ms in every cell both ways.
-  The counters with a range, as without one, pass 100 ms in single requests at 100,000 tasks (V67): their grouped read
-  of every task is open as a hub change of its own.
+  eleven kinds of range at 100,000 tasks in a workgroup on develop's indexes, and the list answers within 100 ms in
+  every cell, the slowest request 41.3 ms; the counters with the same ranges at most 88.4 ms.
+  The counters of the plain overview already pass 100 ms in single requests at 100,000 tasks (117.3 ms, V67), and this
+  package sends the counters with a range's conditions on each change of a range, more requests of a kind at the
+  bound; their repair, counts the hub keeps as tasks change, is a hub change of its own.
 - **Design acceptance.** [design-acceptance/WM-25a](../design-acceptance/WM-25a/README.md).
 
 ### 7. Reports and dashboards

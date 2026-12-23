@@ -2034,8 +2034,8 @@ table (`TableView`) or the board as further modes of the same view:
   are hub orders; every other order sorts the loaded rows, with "Load all to sort" (the bounded search of ADR-086);
   while grouped the same button reads "Load all to count the groups", also in a hub order.
   The hub's order of a query part over the number, urgency, creation or last activity, which ADR-906 invariant 7 makes
-  the table's (WM-25), is not sent yet: it answers a workgroup of 100,000 tasks in about 190 ms
-  (hub-call-inventory `V16`), so the table keeps these sorts until the hub's repair.
+  the table's (WM-25), is not sent yet: no index serves it, so each page reads and sorts every task of the workgroup
+  (hub-call-inventory `V16`), and the table keeps these sorts until the hub's repair.
   Texts sort as the agent tool
   sorts them: numbers before texts, texts in the one rule of case by code point (`compareKeys`).
 - Filter per column in the header: status, urgency, person and topic are the hub filters; organisation and repository
