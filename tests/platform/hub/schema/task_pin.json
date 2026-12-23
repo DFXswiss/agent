@@ -17,7 +17,7 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "the tasks a person pinned to the top of \"Who started whom\" (ADR-715, migration 0096_task_pins): IDs and the",
+      "the tasks a person pinned in \"Who started whom\" (ADR-715, migration 0096_task_pins): IDs and the",
       "times; an unpin ends the row, the hub does not delete it (E-66)"
     ],
     "unique": [

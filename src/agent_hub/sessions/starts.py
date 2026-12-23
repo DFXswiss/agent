@@ -1,5 +1,5 @@
 """Who started whom (ADR-715; 03-api.md section 4.6): the start tree of the sessions of an organization in one read,
-and the tasks a person pinned to its top.
+and the pins of a person (a pinned task is listed first).
 
 - `starts` (`GET /v1/orgs/{org}/session-starts`, `org:member`): the tasks of the workgroups the caller reads (the rule
   of the situation view, `agent_hub.attention.read.readable_workgroups`) that have a session - the open ones, those
@@ -7,13 +7,13 @@ and the tasks a person pinned to its top.
   caller pinned - pinned first (the newest pin first), then the newest activity first (`last_activity_at DESC, id
   DESC`, the list rule of CONTRIBUTING.md), at most `TASKS_MAX`; `more` counts the tasks the limit left out. With
   `task` only that task, whatever its state and age (the agent tool's view of one task; `404 not_found` for a task
-  the caller cannot read, an unknown one and one of another organization alike). Every task comes with its row
-  (`task_row`, with the task's `attention` record as in the rows of a task list - `with_attention`, one read for the
-  answer, null without a record; only listed tasks, so only of workgroups the caller reads), the caller's pin
-  (`pinned_at`, null without one), its `creator` and its `group` on the page (`GROUP_OF_STATE` of the record's
-  `work_state`, null without one); `creators` counts per creator (`creator_key`, the key of the clients' card) its
-  listed tasks - distinct task IDs, never main sessions - and per group its tasks (`groups` null while a task of the
-  creator has no group), null in a cut read (`more` or `sessions_cut`); `sessions` lists the sessions of
+  the caller cannot read, an unknown one, one of another organization and one without a session alike). Every task
+  comes with its row (`task_row`, with the task's `attention` record as in the rows of a task list - `with_attention`,
+  one read for the answer, null without a record; only listed tasks, so only of workgroups the caller reads), the
+  caller's pin (`pinned_at`, null without one), its `creator` and its `group` on the page (`GROUP_OF_STATE` of the
+  record's `work_state`, null without one); `creators` counts per creator (`creator_key`, the key of the clients'
+  card) its listed tasks - distinct task IDs, never main sessions - and per group its tasks (`groups` null while a
+  task of the creator has no group), null in a cut read (`more` or `sessions_cut`); `sessions` lists the sessions of
   the listed tasks oldest first (`created_at, id`) with what the tree needs and nothing else: ID, task, parent, model
   and start time (`start_session`), at most `SESSIONS_MAX`, taken task by task in the order of the list, so a cut
   (`sessions_cut`) leaves out the sessions of the last tasks, never of the pinned or most active ones.

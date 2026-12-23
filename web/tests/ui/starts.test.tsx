@@ -9,7 +9,7 @@
 // with its link to the organization's.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -427,7 +427,7 @@ describe('who started whom', () => {
       return within(row()).getByTestId('starts.pin');
     };
     expect(row().dataset.pinned).toBe('false');
-    expect(pin().textContent).toBe('Pin first in its group');
+    expect(pin().textContent).toBe('Pin');
     fireEvent.click(within(row()).getByTestId('starts.pin'));
     await waitFor(() => expect(row().dataset.pinned).toBe('true'));
     expect(hub.pins.has(T3)).toBe(true);
@@ -602,6 +602,9 @@ describe('who started whom', () => {
     ]);
     const top = screen.getAllByTestId('starts.session')[0]!;
     expect(top.textContent).toContain('Orchestrator');
+    // a creator's session heads its card: it is no subagent, and its ID only on hover
+    expect(top.textContent).not.toContain('Subagent');
+    expect(within(top).getByText('Orchestrator').getAttribute('title')).toBe(sid(30));
     expect(within(top).queryByTestId('starts.link')).toBeNull();
     expect(within(top).queryByTestId('starts.pin')).toBeNull();
   });
@@ -629,30 +632,34 @@ describe('who started whom', () => {
     hub.sessions = [node(1, T1, null), node(20, T2, null)];
     fireEvent.click(screen.getByTestId('starts.reload'));
     await waitFor(() =>
-      expect(screen.getByTestId('starts.origin').textContent).toContain('Session that asked a person'),
+      expect(screen.getAllByTestId('starts.origin')[0]!.textContent).toContain('Session that asked a person'),
     );
   });
 
-  it('shows an orchestrator of a cycle of creators once, as the node at the top', async () => {
+  it('shows each orchestrator of a cycle of creators once, each heading a card of its own tasks', async () => {
     const { t, hub } = await setup();
     hub.tasks = [
       { task: taskRow(t, { task_id: T1 }), creator: { kind: 'agent', id: AGENT, session: node(20, T2, null, FABLE) } },
       { task: taskRow(t, { task_id: T2 }), creator: { kind: 'agent', id: t.me.id, session: node(1, T1, null) } },
+      { task: taskRow(t, { task_id: T3 }), creator: { kind: 'agent', id: t.me.id, session: node(1, T1, null) } },
     ];
-    hub.sessions = [node(1, T1, null), node(20, T2, null, FABLE)];
+    hub.sessions = [node(1, T1, null), node(20, T2, null, FABLE), node(30, T3, null)];
     mount(t);
-    await waitFor(() => expect(opened()).toHaveLength(3));
-    const top = screen.getByTestId('starts.origin');
-    expect(top.dataset.origin).toBe('session');
-    expect(top.textContent).toContain('Orchestrator');
-    expect(within(top).getByTestId('starts.model').textContent).toBe('Fable 5.2');
-    expect(top.className).toContain(FAMILY.fable.edge);
-    expect(within(top).getByTestId('starts.started').dataset.count).toBe('1');
+    await waitFor(() => expect(opened()).toHaveLength(5));
+    const tops = screen.getAllByTestId('starts.origin');
+    expect(tops.map((top) => top.dataset.origin)).toEqual(['session', 'session']);
+    expect(tops[0]!.textContent).toContain('Orchestrator');
+    expect(within(tops[0]!).getByTestId('starts.model').textContent).toBe('Fable 5.2');
+    expect(tops[0]!.className).toContain(FAMILY.fable.edge);
+    // every session once, each task directly in its creator's card: as many rows as the hub counts for the card
     expect(opened().map(keyOf)).toEqual([
       [`session:${sid(20)}`, 0],
       [sid(1), 1],
-      [sid(20), 2],
+      [`session:${sid(1)}`, 0],
+      [sid(20), 1],
+      [sid(30), 1],
     ]);
+    expect(tops.map((top) => within(top).getByTestId('starts.started').dataset.count)).toEqual(['1', '2']);
   });
 
   it('says how many tasks or subagents a row started only when the read is complete (rule E-58)', async () => {
@@ -723,8 +730,13 @@ describe('who started whom', () => {
     fireEvent.click(screen.getByTestId('starts.reload'));
     await waitFor(() => expect(screen.getByTestId('starts.error').dataset.code).toBe('unavailable'));
     expect(opened()).toHaveLength(9);
-    // the hub denies the read (not found, forbidden): the neutral page, no tree, no state, no figure kept
-    for (const denied of [new HubError('not_found', 404), new HubError('forbidden', 403)]) {
+    // the hub denies the read (not found, forbidden) or no longer takes the key (the session ended, the passkey was
+    // removed, the person disabled): the neutral page, no tree, no state, no figure kept
+    for (const denied of [
+      new HubError('not_found', 404),
+      new HubError('forbidden', 403),
+      new HubError('key_revoked', 401),
+    ]) {
       cleanup();
       const fresh = await setup();
       mount(fresh.t);
@@ -738,32 +750,45 @@ describe('who started whom', () => {
     }
   });
 
-  it('asks once more after a first read that failed when a session arrives, and no more', async () => {
-    const { t, hub } = await setup();
-    hub.failNext = new HubError('unavailable', 503);
-    mount(t);
-    await waitFor(() => expect(screen.getByTestId('starts.error').dataset.code).toBe('unavailable'));
-    expect(starts(t.client, t)).toHaveLength(1);
-    // a session frame of the organization after the failed read; then the window passes
-    t.clock.now += RELOAD_MS;
-    act(() =>
-      putSession(
+  it('shows nothing of the first organization after a switch on the same route, also when the read fails', async () => {
+    const { t } = await setup();
+    const OTHER = '0190f000-0000-7000-8000-0000000000aa';
+    let fail: (reason: unknown) => void = () => undefined;
+    t.client.on(`GET /v1/orgs/${OTHER}/session-starts`, () => new Promise((_resolve, reject) => (fail = reject)));
+    render(
+      wrap(
         t.store,
-        sessionRow(t, { session_id: sid(77), task_id: T1, created_at: at(77) }) as unknown as SessionRow,
-        [],
-        t.clock.now,
+        t.context,
+        <MemoryRouter initialEntries={[`/o/${t.org}/starts`]}>
+          <Routes>
+            <Route
+              path="/o/:org/starts"
+              element={
+                <>
+                  <StartsScreen />
+                  <Go org={OTHER} />
+                </>
+              }
+            />
+          </Routes>
+        </MemoryRouter>,
       ),
     );
-    await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
     await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
-    // that read held the session: nothing asks again over further windows
-    for (let window = 0; window < 3; window += 1) {
-      t.clock.now += RELOAD_MS;
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 60));
-      });
-    }
-    expect(starts(t.client, t)).toHaveLength(2);
+    fireEvent.click(screen.getByTestId('go'));
+    // the second organization's read runs (its answer is delayed): nothing of the first one is shown
+    expect(screen.getByTestId('starts.loading')).toBeTruthy();
+    expect(screen.queryAllByTestId('starts.node')).toEqual([]);
+    expect(screen.queryByTestId('starts.header')).toBeNull();
+    // and it fails: still nothing of the first organization, no row linking into it
+    await act(async () => {
+      fail(new HubError('unavailable', 503));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByTestId('starts.error').dataset.code).toBe('unavailable');
+    expect(screen.queryAllByTestId('starts.node')).toEqual([]);
+    expect(screen.queryByTestId('starts.header')).toBeNull();
+    expect(document.querySelector(`a[href*="${t.org}"]`)).toBeNull();
   });
 
   it('shows the loading state until the answer arrives', async () => {
@@ -783,20 +808,39 @@ describe('who started whom', () => {
     });
   });
 
-  it('writes nothing for a read that fails after the page has gone', async () => {
+  it('keeps the newer tree when an older read fails after it', async () => {
     const { t } = await setup();
+    const route = `GET /v1/orgs/${t.org}/session-starts`;
+    const served = t.client.routes.get(route)!;
     let fail: (reason: unknown) => void = () => undefined;
-    t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => new Promise((_resolve, reject) => (fail = reject)));
-    const view = mount(t);
+    let first = true;
+    // the first read hangs; every later one is answered by the hub of the test
+    t.client.on(route, (body, target) => {
+      if (!first) return served(body, target);
+      first = false;
+      return new Promise((_resolve, reject) => (fail = reject));
+    });
+    mount(t);
     expect(screen.getByTestId('starts.loading')).toBeTruthy();
-    view.unmount();
-    fail(new HubError('not_found', 404));
+    // a second read while the first one runs, on the mounted page: it answers first
+    fireEvent.click(screen.getByTestId('starts.reload'));
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+    // the older read fails afterwards with a 404: it writes nothing, the newer tree stays
     await act(async () => {
-      await Promise.resolve();
+      fail(new HubError('not_found', 404));
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(screen.queryByTestId('starts.hidden')).toBeNull();
+    expect(screen.queryByTestId('starts.error')).toBeNull();
+    expect(nodes().length).toBeGreaterThan(0);
   });
 });
+
+/** Goes to the page of another organization on the same route (the organization switcher). */
+function Go({ org }: { readonly org: string }) {
+  const navigate = useNavigate();
+  return <button type="button" data-testid="go" onClick={() => navigate(`/o/${org}/starts`)} />;
+}
 
 describe('the groups of a creator', () => {
   const T4 = '0190f000-0000-7000-8000-000000000104';
@@ -938,15 +982,127 @@ describe('the groups of a creator', () => {
     expect(listed().slice(-3)).toEqual([`agent:${AGENT}`, '[running]', sid(6)]);
   });
 
-  it('reads no more over several windows for a record the store held: older hub, explicit null, unknown state', async () => {
-    for (const variant of ['older hub', 'explicit null', 'unknown state', 'newer frame'] as const) {
+  it('reads by the one rule over several windows, counting the reads', async () => {
+    const UNAVAILABLE = new HubError('unavailable', 503);
+    /** A session of T1 reaches the store through the live channel (`model` for the main session sid(1)). */
+    const frame = (t: TaskWorld, n: number, model: string | null = null) =>
+      act(() =>
+        putSession(
+          t.store,
+          sessionRow(t, {
+            session_id: sid(n),
+            task_id: T1,
+            parent_session_id: n === 1 ? null : sid(1),
+            model_id: model,
+            created_at: at(n),
+          }) as unknown as SessionRow,
+          [],
+          t.clock.now,
+        ),
+      );
+    const answers = (hub: Hub, model: string) => {
+      hub.sessions = hub.sessions.map((item) => (item.session_id === sid(1) ? { ...item, model_id: model } : item));
+    };
+    const left = (t: TaskWorld) => act(() => putAttentionRows(t.store, t.org, [record(T1, 'waiting', at(5))]));
+    /** A record of T1 newer than every answer reaches the store through the live channel. */
+    const newer = (t: TaskWorld, hub: Hub) =>
+      act(() => putAttentionRows(t.store, t.org, [record(T1, 'working', at(hub.clock + 9))]));
+    interface Scenario {
+      /** Before the page opens. */
+      readonly before?: (t: TaskWorld, hub: Hub) => void;
+      /** After the first read ended. */
+      readonly after?: (t: TaskWorld, hub: Hub) => void;
+      /** What happens before each window (at least four windows). */
+      readonly windows?: readonly ((t: TaskWorld, hub: Hub) => void)[];
+      readonly reads: number;
+    }
+    const none = () => undefined;
+    const SCENARIOS: Readonly<Record<string, Scenario>> = {
+      // the frame asks once, its failure gets one retry, the second failure in a row consumes it
+      'one frame, then lasting 503': {
+        after: (t, hub) => {
+          hub.failure = UNAVAILABLE;
+          frame(t, 77);
+        },
+        reads: 3,
+      },
+      'the first read fails, and its retry': {
+        before: (_t, hub) => {
+          hub.failure = UNAVAILABLE;
+        },
+        reads: 2,
+      },
+      // the store keeps the old model, the hub answers the new one: no change since the snapshot
+      'a model missed while offline': {
+        before: (t, hub) => {
+          frame(t, 1, OPUS);
+          answers(hub, FABLE);
+        },
+        reads: 1,
+      },
+      // the store's model changes while the first read runs, which answers the old one: one more read shows it
+      'a model changed while a read runs': {
+        before: (t, hub) => {
+          frame(t, 1, OPUS);
+          hub.during = (read) => {
+            if (read === 1) frame(t, 1, FABLE);
+          };
+        },
+        after: (_t, hub) => answers(hub, FABLE),
+        reads: 2,
+      },
+      // the hub writes done/idle and done/closed with the same seq in the same millisecond
+      'the same updated_at and seq with another state': {
+        after: (t, hub) => {
+          act(() => putAttentionRows(t.store, t.org, [record(T1, 'noagent', at(hub.clock))]));
+          hub.states.set(T1, 'noagent');
+        },
+        reads: 2,
+      },
+      'a really new change after a consumed retry': {
+        after: (t, hub) => {
+          hub.failure = UNAVAILABLE;
+          frame(t, 77);
+        },
+        windows: [none, none, none, (t) => frame(t, 78), none, none],
+        reads: 5,
+      },
+      // another page left a record of T1 before the page opened; a later frame asks nothing of an older hub
+      'older hub': {
+        before: (t, hub) => {
+          left(t);
+          hub.legacy = true;
+        },
+        after: (t, hub) => newer(t, hub),
+        reads: 1,
+      },
+      'explicit null': {
+        before: (t, hub) => {
+          left(t);
+          hub.states.set(T1, null);
+        },
+        reads: 1,
+      },
+      'explicit null, then a frame': {
+        before: (t, hub) => {
+          left(t);
+          hub.states.set(T1, null);
+        },
+        after: (t, hub) => newer(t, hub),
+        reads: 2,
+      },
+      'unknown state': {
+        before: (t, hub) => {
+          left(t);
+          hub.states.set(T1, 'later');
+        },
+        reads: 1,
+      },
+    };
+    for (const [name, scenario] of Object.entries(SCENARIOS)) {
       cleanup();
       const { t, hub } = await grouped();
-      // another page left a record of T1 in the store before the page was opened
-      putAttentionRows(t.store, t.org, [record(T1, 'waiting', at(5))]);
-      if (variant === 'older hub') hub.legacy = true;
-      if (variant === 'explicit null') hub.states.set(T1, null);
-      if (variant === 'unknown state') hub.states.set(T1, 'later');
+      scenario.before?.(t, hub);
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const step = async (ms: number) => {
         await act(async () => {
@@ -955,19 +1111,14 @@ describe('the groups of a creator', () => {
       };
       mount(t);
       await step(10);
-      expect(nodes().length).toBeGreaterThan(1);
-      expect(starts(t.client, t)).toHaveLength(1);
-      if (variant === 'newer frame') {
-        // a really newer record of a listed task reaches the store (the live channel): exactly one further read
-        act(() => putAttentionRows(t.store, t.org, [record(T1, 'working', at(hub.clock + 10))]));
-        hub.states.set(T1, 'working');
-        hub.clock += 10;
-      }
-      for (let window = 0; window < 4; window += 1) {
+      expect(starts(t.client, t), name).toHaveLength(1);
+      scenario.after?.(t, hub);
+      for (const before of scenario.windows ?? [none, none, none, none]) {
+        before(t, hub);
         t.clock.now += RELOAD_MS;
         await step(RELOAD_MS);
       }
-      expect(starts(t.client, t), variant).toHaveLength(variant === 'newer frame' ? 2 : 1);
+      expect(starts(t.client, t), name).toHaveLength(scenario.reads);
       vi.useRealTimers();
     }
   });
@@ -1206,7 +1357,6 @@ describe('the memo of the rows', () => {
     counts,
     org: 'o',
     main: { id: 't', title: 'Title', state: 'waiting' },
-    linked: true,
     label: 'Name',
     pinned: false,
     busy: false,
@@ -1257,7 +1407,6 @@ describe('the memo of the rows', () => {
       { main: { ...item.main, title: 'Other' } },
       { main: { ...item.main, state: 'working' } },
       { main: { ...item.main, state: null } },
-      { linked: false },
       { label: 'Other' },
       { pinned: true },
       { busy: true },

@@ -4,9 +4,9 @@ Status: Proposed (2026-12-07)
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no
-- Summary: A page "Who started whom" (`/o/:org/starts`, category Tasks, linked from every task's tab "Sessions", which is the tree of that one task) shows a tree from the creator of each task over the task's main session down to every subagent, each with short ID, model, start time and how many it started, and a header with the time of the data and the sessions per model.
-  The hub delivers the whole tree in one read (`GET /v1/orgs/{org}/session-starts`, structure only, only what the caller may read); the live channel's session frames keep it current.
-  A person may pin a task: the hub lists it first, so it stands first below its creator (since the addendum of 2026-12-23 first in its group) and its creator first; the pin is stored on the hub (`hub.task_pin`, `PUT`/`DELETE /v1/tasks/{task}/pin`).
+- Summary: A page "Who started whom" (`/o/:org/starts`, category Tasks, linked from every task's tab "Sessions", which is the tree of that one task) shows a tree from the creator of each task over the task's main session down to every subagent, each with its model, start time and how many it started, and a header with the time of the data and the sessions per model.
+  The hub delivers the whole tree in one read (`GET /v1/orgs/{org}/session-starts`, structure only, only what the caller may read); the page shows that read as it is and reads it again when the live channel brings something the read does not show.
+  A person may pin a task: the hub lists it first, so it stands first among its creator's tasks (since the addendum of 2026-12-23 first in its group, or in the card's one list while the card is ungrouped) and its creator first; the pin is stored on the hub (`hub.task_pin`, `PUT`/`DELETE /v1/tasks/{task}/pin`).
   The agent tool has `session starts`, `task pin` and `task unpin`.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -48,16 +48,26 @@ None of them shows the start relation across tasks, nor who created a task.
 3. **The tree in the client.**
    An orchestrator session that is itself a node of the tree takes the tasks it created
    below it; otherwise the creator is a node at the top.
+   In a cycle of creators (tasks that created each other) each orchestrator whose own task no top node reaches heads a
+   node at the top with its own tasks directly below it, so every session is a node once.
    The top nodes follow the best placed task each holds, so a
    pinned task comes first also below an orchestrator.
    A task's main session is labelled with the task's title.
-   Every session shows its short ID, its model (colour and name), its start time and how many it started.
+   Every session shows its model in words, its start time and, in a read the hub did not cut, how many it started; its
+   ID is shown on hover only (the agent tool prints the short ID).
 4. **Live.**
-   The page keeps the read and adds the sessions of the `session` frames of the listed tasks (the `tasks`
-   slice), also a changed model of a session it has; a session of a task the read did not list that arrives after
-   the read was sent (what the browser held then, not a time, decides) reads the tree again at most once
-   per window of the monitoring overview after the last read (`RELOAD_MS`, 15 seconds, the same schedule the overview
-   uses for entities it does not list yet), also after a failed read – one request, never one per session.
+   The page shows the read as it is and merges no frame into it (owner rule 2026-12-10).
+   It reads the tree again by one rule, for the first read and every later one: each attempt takes a snapshot of what
+   the browser holds as it is sent (the sessions with their models, the version of each attention record including its
+   state); the page reads again for what the browser holds now that was not in the snapshot in that form and that the
+   shown tree does not show (a session, also of a task created since, a changed model, a record of a listed task), and
+   once after a failed attempt (a second failure in a row ends the retries until a new change, a new connection round
+   or "Reload").
+   It reads at most once per window of the monitoring overview after the last attempt (`RELOAD_MS`, 15 seconds, the
+   same schedule the overview uses for entities it does not list yet) – one request, never one per frame – and on
+   every new connection round of the live channel (missed frames are not replayed).
+   The page starts anew for another organization; a read the hub denies (`not_found`, `forbidden`) or refuses for a
+   revoked key (`key_revoked`) drops the tree, any other failure keeps the last one.
 5. **Pin.**
    `PUT`/`DELETE /v1/tasks/{task}/pin` (`task:read`) store the person's pin in `hub.task_pin` (hub migration
    `0096_task_pins`; audit `task.pin`/`task.unpin`), so the order is the same in every browser and in the agent tool
@@ -84,7 +94,7 @@ A change of the view approved in the design prototype on 2026-12-23, with additi
 Below a creator at the top its tasks stand in up to four groups, "Waiting", "Running", "No agent" and "Finished", each a row of the same windowed list (06-web.md §5.3a).
 Every task row of `GET /v1/orgs/{org}/session-starts` carries its attention record as the rows of a task list do (the same serializer, one read for the answer, only listed tasks), and every task its `group`, which the hub derives from the record's `work_state`.
 The answer's `creators` are the figures of each creator's card, counted by the hub: its distinct tasks, never its main sessions (a continuation adds a main session to the same task), and its tasks per group; a cut read carries none (rule E-58).
-The page groups, rings and counts from this answer alone (owner rule 2026-12-10: the browser counts nothing) and never from a record another page left in the browser's store; a newer attention record of a listed task and a new connection round of the live channel read the tree again.
+The page groups, rings and counts from this answer alone (owner rule 2026-12-10: the browser counts nothing) and never from a record another page left in the browser's store; an attention record of a listed task the read does not show and a new connection round of the live channel read the tree again (decision 4).
 While a task of a creator has no group, that creator's tasks stay ungrouped; an older hub sends no group and no figures, and the page then shows none.
 Open at first are the person's own card and, in a card, "Waiting" and "Running"; what the person opens or closes holds over a new read.
 An open card's head names how many tasks the creator started and its groups carry their counts; a closed card's head also names how many wait and run.

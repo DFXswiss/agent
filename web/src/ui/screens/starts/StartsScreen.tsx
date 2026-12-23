@@ -8,11 +8,13 @@
 // with its disclosure, the title, the model as a word, the time and the count in mono, the pin in the row's menu.
 //
 // Data: one read of the hub (`core/sessions/starts.ts`, `loadStarts`), shown as it is with the hub's figures of the
-// head and of each creator's card (owner rule 2026-12-10: nothing is counted here); live: a session the read does not
-// show, a changed model or a newer attention record of a listed task (`changedSince`) reads the tree again at most once
-// per `RELOAD_MS` of the monitoring overview (one request, never one per session), and every new connection round
-// reads it again (`useLiveReload`: missed frames are not replayed). A pin is stored on the hub for the person (E-50)
-// and the tree is read again. The rows go through `WindowedList` (`starts.tree`), memoized on their content.
+// head and of each creator's card (owner rule 2026-12-10: nothing is counted here); live: what the store holds that was
+// not in the snapshot of the last attempt and that the tree does not show - a session, a model, an attention record of
+// a listed task - and one retry after a failed attempt (`readAgain`, one rule) read the tree again at most once per
+// `RELOAD_MS` of the monitoring overview (one request, never one per frame), and every new connection round reads it
+// again (`useLiveReload`: missed frames are not replayed). A pin is stored on the hub for the person (E-50) and the
+// tree is read again. The page is keyed by the organization; a denied read or a revoked key drops the tree. The rows go
+// through `WindowedList` (`starts.tree`), memoized on their content.
 //
 // Below a creator the tasks stand in up to four groups ("Waiting", "Running", "No agent", "Finished"; `startLines`),
 // each a row of the same flat list with the shared toggle of a list row (`DisclosureTrigger`): the hub names each
@@ -30,17 +32,16 @@ import { parseTime } from '../../../core/encoding/time';
 import { indentLevel, INDENT_LEVELS } from '../../../core/sessions/tree';
 import { RELOAD_MS } from '../../../core/store/slices/monitoring';
 import {
+  type Attempt,
   type CardCounts,
-  changedSince,
   loadStarts,
   type ModelFamily,
   modelFamily,
   modelLabel,
   type Origin,
+  readAgain,
   type SessionRole,
-  type Sent,
   sentFrom,
-  sessionSince,
   SESSIONS_MAX,
   setPin,
   ungroupedCards,
@@ -130,8 +131,6 @@ interface NodeItem {
   /** A task's main session: the task's ID, its title (or the title's fallback) and its state as the read names it
    *  (the ring and word of the row; null: none); null on every other node. */
   readonly main: { readonly id: string; readonly title: string; readonly state: WorkState | null } | null;
-  /** Whether a session node links to its session page (its task is one of the read's). */
-  readonly linked: boolean;
   /** The text of a top node that is no session (`originLabel`; empty on every other node). */
   readonly label: string;
   readonly pinned: boolean;
@@ -174,7 +173,6 @@ const sameNode = (a: NodeItem, b: NodeItem): boolean =>
   sameCounts(a.counts, b.counts) &&
   a.org === b.org &&
   mainKey(a.main) === mainKey(b.main) &&
-  a.linked === b.linked &&
   a.label === b.label &&
   a.pinned === b.pinned &&
   a.busy === b.busy &&
@@ -298,7 +296,7 @@ function GroupRow({ item }: { readonly item: GroupItem }) {
 /** The quiet facts at the right of a row: the model, the start time and what it started (on a phone the lines below
  *  the title line). */
 function Meta(props: {
-  readonly session: StartSession | null;
+  readonly session: StartSession;
   readonly started: number;
   /** The task's state as ring and word (a task's main session); absent on every other row. */
   readonly state?: ReactNode;
@@ -316,9 +314,11 @@ function Meta(props: {
       data-testid="starts.facts"
     >
       <span className="min-w-0 max-w-40 md:w-28 md:text-right">
-        {session !== null && <ModelBadge model={session.model_id} />}
+        <ModelBadge model={session.model_id} />
       </span>
-      <span className="md:w-[17ch] md:text-right">{session !== null && <StartTime at={session.created_at} />}</span>
+      <span className="md:w-[17ch] md:text-right">
+        <StartTime at={session.created_at} />
+      </span>
       <span className="md:w-[13ch] md:text-right">
         <Started count={started} />
       </span>
@@ -430,27 +430,25 @@ function Node({ item }: { readonly item: NodeItem }) {
         )}
         {node.role !== null && (
           <>
-            <b className="font-semibold">{t(ROLE[node.role])}</b>
+            <b className="font-semibold" title={session.session_id}>
+              {t(ROLE[node.role])}
+            </b>
             {/* a creator's session at the top heads its card like any creator */}
             <HeadCounts counts={item.counts} open={item.open} />
           </>
         )}
-        {/* a subagent's row: "Subagent", its session page (the ID only on hover: the design shows no ID) */}
-        {main === null &&
-          (item.linked ? (
-            <Link
-              className="font-semibold text-gray-900 hover:underline"
-              to={sessionPath}
-              title={session.session_id}
-              data-testid="starts.link"
-            >
-              {t('starts.subagent')}
-            </Link>
-          ) : (
-            <span className="font-semibold text-gray-900" title={session.session_id}>
-              {t('starts.subagent')}
-            </span>
-          ))}
+        {/* a subagent's row: "Subagent", its session page (the ID only on hover: the design shows no ID); every session
+            of the read is of a listed task, so every subagent links */}
+        {main === null && node.role === null && (
+          <Link
+            className="font-semibold text-gray-900 hover:underline"
+            to={sessionPath}
+            title={session.session_id}
+            data-testid="starts.link"
+          >
+            {t('starts.subagent')}
+          </Link>
+        )}
       </span>
       <Meta
         session={session}
@@ -516,35 +514,40 @@ const attributes = (item: Item) =>
         'data-pinned': item.pinned,
       };
 
+/** The failures that drop the tree with its states and figures: the hub denies the read (the organization is not the
+ *  person's any more, `HIDDEN_CODES`) or no longer takes the person's key (`key_revoked`: the session ended, the passkey
+ *  was removed or the person disabled). */
+const DROPPED: readonly string[] = [...HIDDEN_CODES, 'key_revoked'];
+
 /**
- * Reads the tree once per org, and again on `reload()`; a newer read replaces an older one. `loadedAt` is when the last
- * read that ended (with an answer or a failure) was sent (client clock), null before; `sent` what the store held when
- * it was sent (`sentFrom`), kept also for a read that failed. A read the hub denies (`HIDDEN_CODES`: the organization
- * is not the person's any more) drops the tree with its states and figures; any other failure keeps the last tree.
+ * Reads the tree of `org` once, and again on `reload()` or `retry()` (the one automatic retry of a failed attempt); a
+ * newer read replaces an older one, and an older read that ends later writes nothing (`live`). `attempt` is the last
+ * attempt that ended (`readAgain`), null before, `sentAt` when it was sent (client clock). A failure in `DROPPED` drops
+ * the tree; any other failure keeps the last tree.
  */
 function useStarts(org: string) {
   const { app } = useAppEnv();
   const [state, setState] = useState<{
     readonly status: Status;
     readonly starts: Starts | null;
-    readonly loadedAt: number | null;
-    readonly sent: Sent | null;
-  }>({ status: { kind: 'loading' }, starts: null, loadedAt: null, sent: null });
-  const [round, setRound] = useState(0);
+    readonly attempt: (Attempt & { readonly sentAt: number }) | null;
+  }>({ status: { kind: 'loading' }, starts: null, attempt: null });
+  const [round, setRound] = useState({ count: 0, retry: false });
   useEffect(() => {
     let live = true;
     const sentAt = app.tasks.now();
     const sent = sentFrom(app.store.getState());
-    loadStarts(app.tasks, org, sent).then(
-      (starts) => live && setState({ status: { kind: 'ready' }, starts, loadedAt: sentAt, sent }),
+    const retry = round.retry;
+    loadStarts(app.tasks, org).then(
+      (starts) =>
+        live && setState({ status: { kind: 'ready' }, starts, attempt: { sent, failed: false, retry, sentAt } }),
       (failure: unknown) => {
         if (!live) return;
         const code = sendErrorCode(failure);
         setState((previous) => ({
           status: { kind: 'error', code },
-          starts: HIDDEN_CODES.includes(code) ? null : previous.starts,
-          loadedAt: sentAt,
-          sent,
+          starts: DROPPED.includes(code) ? null : previous.starts,
+          attempt: { sent, failed: true, retry, sentAt },
         }));
       },
     );
@@ -552,48 +555,52 @@ function useStarts(org: string) {
       live = false;
     };
   }, [app, org, round]);
-  const reload = useCallback(() => setRound((value) => value + 1), []);
-  return { ...state, reload };
+  const reload = useCallback(() => setRound((last) => ({ count: last.count + 1, retry: false })), []);
+  const retry = useCallback(() => setRound((last) => ({ count: last.count + 1, retry: true })), []);
+  return { ...state, reload, retry };
 }
 
 /**
- * Reads the tree again for a session of a task the read did not list, at most once per `RELOAD_MS` after the last read
- * was sent - the window and the schedule of the monitoring overview for entities it does not list yet
- * (`core/store/slices/monitoring.ts`, `useLive` of `ui/screens/monitoring/view.tsx`); an organization with more tasks
- * than the read lists starts sessions in unlisted tasks all the time. Each read takes in the sessions the store held
- * when it was sent, so a session that is still unlisted afterwards does not ask again; every read that ended (also a
- * failed one) sets the timer again, so a session that arrived while a read ran, or a failed read, asks again.
+ * Reads the tree again once `RELOAD_MS` have passed since the last attempt was sent (`at`; null: nothing to read) - the
+ * window and the schedule of the monitoring overview for entities it does not list yet (`core/store/slices/monitoring.ts`,
+ * `useLive` of `ui/screens/monitoring/view.tsx`): one request per window at most, never one per frame.
  */
-function useReadAgain(stale: boolean, loadedAt: number | null, reload: () => void, now: () => number) {
+function useReadAgain(at: number | null, read: () => void, now: () => number) {
   useEffect(() => {
-    if (!stale || loadedAt === null) return;
-    const timer = setTimeout(reload, Math.max(0, loadedAt + RELOAD_MS - now()));
+    if (at === null) return;
+    const timer = setTimeout(read, Math.max(0, at + RELOAD_MS - now()));
     return () => clearTimeout(timer);
-  }, [stale, loadedAt, reload, now]);
+  }, [at, read, now]);
 }
 
+/** The page of one organization: a page of another organization on the same route starts fresh, so nothing of the
+ *  first organization's tree is shown while the second one's read runs or after it failed (as `TopicShell`,
+ *  `TimelineScreen` and `MessagesScreen` start anew). */
 export function StartsScreen() {
   const { org } = useParams() as { readonly org: string };
+  return <OrgStarts key={org} org={org} />;
+}
+
+function OrgStarts({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const { t, locale, error } = useI18n();
   const { state } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
-  const { status, starts, loadedAt, sent, reload } = useStarts(org);
+  const { status, starts, attempt, reload, retry } = useStarts(org);
   const [pinning, setPinning] = useState<{ readonly task: string | null; readonly code: string | null }>({
     task: null,
     code: null,
   });
   const sessions = useStore((store) => store.tasks.sessions, app.store);
   const records = useStore((store) => store.attention.rows, app.store);
-  // a session the read does not show (started since, also in a task created since), a changed model or a newer
-  // attention record of a listed task (an `attention` frame): read again – the page shows the hub's read, never a
-  // session or record of the live channel merged into it (owner rule 2026-12-10); without a tree (the first read
-  // failed) a session the store did not hold when that read was sent asks once more
-  const stale =
-    starts !== null
-      ? changedSince(starts, org, sessions, records)
-      : sent !== null && status.kind === 'error' && sessionSince(sent, org, sessions);
-  useReadAgain(stale, loadedAt, reload, app.tasks.now);
+  const recordOrgs = useStore((store) => store.attention.orgs, app.store);
+  const dropped = status.kind === 'error' && DROPPED.includes(status.code);
+  // the one rule (`readAgain`): one retry after a failed attempt, else a change since the last attempt's snapshot the
+  // tree does not show - the page shows the hub's read, never a session or record of the live channel merged into it
+  // (owner rule 2026-12-10); a dropped tree waits for "Reload" or a new connection round
+  const again =
+    attempt !== null && !dropped && readAgain(attempt, org, { sessions, records, orgs: recordOrgs }, starts);
+  useReadAgain(again ? attempt.sentAt : null, attempt?.failed && !attempt.retry ? retry : reload, app.tasks.now);
   // frames missed while the live channel was down are not replayed: read again on every new connection round
   useLiveReload(app.store, reload);
   const rows = useMemo(() => (starts === null ? [] : starts.tasks.map((item) => item.task)), [starts]);
@@ -632,7 +639,6 @@ export function StartsScreen() {
   );
   const items = useMemo(() => {
     if (starts === null) return [];
-    const listed = new Set(starts.tasks.map((item) => item.task.task_id));
     const ends = (index: number) => {
       const next = lines[index + 1];
       return next === undefined || (next.kind === 'node' && next.row.depth === 0);
@@ -667,7 +673,6 @@ export function StartsScreen() {
                       : t('starts.task.untitled', { number: String(number) }),
                 state: main.state,
               },
-        linked: node.kind === 'session' && listed.has(node.session.task_id),
         label: origin === null ? '' : originLabel(t, origin, directory),
         pinned: main !== null && main.pinned_at !== null,
         busy: main !== null && pinning.task === main.task.task_id,
@@ -680,9 +685,8 @@ export function StartsScreen() {
       };
     });
   }, [starts, lines, cut, onToggle, info, org, t, directory, pinning.task, onPin, labelOf]);
-  // the hub denied the read (the organization is not the person's any more): the neutral page, no tree kept
-  if (status.kind === 'error' && HIDDEN_CODES.includes(status.code))
-    return <LoadError code={status.code} testId="starts.hidden" retry={reload} />;
+  // the hub denied the read or no longer takes the key: the neutral page, no tree kept
+  if (dropped) return <LoadError code={status.code} testId="starts.hidden" retry={reload} />;
   return (
     <main className={PAGE_FRAME} data-testid="starts.screen">
       {/* the design's head: the heading and "Reload", below the heading the quiet line of the data's time and the

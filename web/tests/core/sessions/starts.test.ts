@@ -1,15 +1,16 @@
 // U-WEB-core-starts (ADR-715): who started whom without React - the read with the hub's totals, each task's state,
-// group and record and the hub's figures of each creator's card, its checks, the pin, when the live channel asks for a
-// new read (a session, a model, a newer attention record), the tree over several levels with its creators (a person, an
+// group and record and the hub's figures of each creator's card, its checks, the pin, the one rule of when the page
+// reads again (kind of change × state of the last attempt) and its snapshot, the tree over several levels with its creators (a person, an
 // agent, an orchestrator session inside and outside the tree, none, a cycle), the groups of a creator's tasks as the hub
 // names them with what is open at first, and the short ID and model of a node. The page shows the hub's read as it is
 // (owner rule 2026-12-10): no live session or record is merged, nothing is counted here.
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
+  type Attempt,
   type CardCounts,
   cardOpenAtFirst,
-  changedSince,
+  changeSince,
   fromEntry,
   groupKey,
   groupsOpenAtFirst,
@@ -18,6 +19,8 @@ import {
   loadStarts,
   modelFamily,
   modelLabel,
+  readAgain,
+  type Sent,
   setPin,
   shortId,
   START_GROUPS,
@@ -29,7 +32,6 @@ import {
   type Starts,
   type StartTask,
   sentFrom,
-  sessionSince,
   startTree,
   ungroupedCards,
   versionKey,
@@ -114,9 +116,6 @@ function starts(overrides: Omit<Partial<Starts>, 'tasks'> & { readonly tasks?: r
     sessionsCut: false,
     totals: { sessions: 5, models: [] },
     creators: null,
-    // the session of T2 was in the store when the read was sent
-    seen: new Set([id(11)]),
-    held: new Map(),
     ...rest,
   };
 }
@@ -225,9 +224,39 @@ describe('the tree', () => {
         sessions: [one, two],
       }),
     );
-    // neither orchestrator is reached from a top node: the first becomes one, and the second hangs below it once
-    expect(tree.map((node) => node.kind)).toEqual(['origin']);
-    expect(keys(tree)).toEqual([`session:${id(2)}`, id(1), id(2)]);
+    // neither orchestrator is reached from a top node: each heads a card of its own task, every session once
+    expect(tree.map((node) => node.kind)).toEqual(['origin', 'origin']);
+    expect(flat(tree)).toEqual([
+      [`session:${id(2)}`, 0],
+      [id(1), 1],
+      [`session:${id(1)}`, 0],
+      [id(2), 1],
+    ]);
+  });
+
+  it("puts each task of a cycle directly into its creator's card, also a third task of the second creator", () => {
+    const one = session(1, T1, null);
+    const two = session(2, T2, null);
+    const three = session(3, T3, null);
+    const read = starts({
+      tasks: [
+        { task: row(T1), pinned_at: null, creator: { kind: 'agent', id: AGENT, session: two } },
+        { task: row(T2), pinned_at: null, creator: { kind: 'agent', id: AGENT, session: one } },
+        { task: row(T3), pinned_at: null, creator: { kind: 'agent', id: AGENT, session: one } },
+      ],
+      sessions: [one, two, three],
+    });
+    const tree = startTree(read);
+    const ids = keys(tree).filter((key) => !key.startsWith('session:'));
+    expect(ids.sort()).toEqual([id(1), id(2), id(3)]);
+    // both tasks of the second creator stand in its card, as many as the hub counts for it, none below another card
+    expect(flat(tree)).toEqual([
+      [`session:${id(2)}`, 0],
+      [id(1), 1],
+      [`session:${id(1)}`, 0],
+      [id(2), 1],
+      [id(3), 1],
+    ]);
   });
 
   it('groups the tasks of one creator, keeps a task without sessions and orders sessions of one millisecond by ID', () => {
@@ -579,90 +608,169 @@ describe('the live channel', () => {
       estimatedAt: null,
     }) as never;
 
-  it('asks for a new read for a session the read does not show or a changed model, never merges one', () => {
-    const read = starts();
-    const known = {
-      known: entry({ session_id: id(1), task_id: T1, model_id: FABLE }),
-      // T2's session was in the store when the read was sent: not listed on purpose (closed long ago, or beyond the
-      // limit), whatever its time says
-      other: entry({ session_id: id(11), task_id: T2, created_at: at(140) }),
-      // a listed session whose model the live channel does not name
-      nameless: entry({ session_id: id(2), task_id: T1, model_id: null }),
-    };
-    expect(changedSince(read, ORG, known, {})).toBe(false);
-    // a new session of a listed task
-    const child = entry({ session_id: id(9), task_id: T1, parent_session_id: id(1), created_at: at(130) });
-    expect(changedSince(read, ORG, { ...known, child }, {})).toBe(true);
-    // a listed session whose model changed since the read
-    const switched = entry({ session_id: id(2), task_id: T1, model_id: FABLE });
-    expect(changedSince(read, ORG, { ...known, nameless: switched }, {})).toBe(true);
-    // a session of a task the read did not list that reached the store after the read was sent, also when it started
-    // before `generated_at` (committed just after the read's snapshot)
-    const fresh = entry({ session_id: id(14), task_id: T2, created_at: at(99) });
-    expect(changedSince(read, ORG, { ...known, fresh }, {})).toBe(true);
-    expect(changedSince(read, WG, { ...known, fresh }, {})).toBe(false); // another organization
+  // the shown tree: T1 with its record (working, seq 2 at second 50), T2 with an explicit null, T3 with a record whose
+  // state this client does not know; the sessions of T1 (Fable) and T2 (Opus)
+  const SHOWN = record(T1, 'working', 50, 2);
+  const tree = starts({
+    tasks: [
+      {
+        task: row(T1),
+        pinned_at: null,
+        creator: null,
+        state: 'working',
+        record: versionKey(SHOWN),
+        group: 'running',
+      },
+      { task: row(T2), pinned_at: null, creator: null },
+      { task: row(T3), pinned_at: null, creator: null, record: versionKey(record(T3, 'later', 45)) },
+    ],
+    sessions: [session(1, T1, null, FABLE), session(2, T2, null, OPUS)],
+  });
+  // an older hub: no field `attention`
+  const older = starts({
+    tasks: [{ task: row(T1), pinned_at: null, creator: null, recorded: false }],
+    sessions: [session(1, T1, null, FABLE)],
+  });
+  const one = entry({ session_id: id(1), task_id: T1, model_id: FABLE });
+  const snapshot = (sessions: Record<string, string | null> = {}, records: readonly AttentionRow[] = []): Sent => ({
+    sessions: new Map(Object.entries(sessions)),
+    records: new Map(records.map((item) => [item.task_id, versionKey(item)])),
+  });
+  const store = (sessions: readonly SessionEntry[], records: readonly AttentionRow[] = [], org = ORG) => ({
+    sessions: Object.fromEntries(sessions.map((item) => [item.row.session_id, item])),
+    records: Object.fromEntries(records.map((item) => [item.task_id, item])),
+    orgs: Object.fromEntries(records.map((item) => [item.task_id, org])),
+  });
+  type Case = readonly [string, Sent, ReturnType<typeof store>, Starts | null, boolean];
+  /** kind of change → whether it is a change the tree does not show (`changeSince`) */
+  const CASES: readonly Case[] = [
+    ['nothing came after the snapshot', snapshot({ [id(1)]: FABLE }), store([one]), tree, false],
+    [
+      'a session after the snapshot that the tree does not show',
+      snapshot(),
+      store([entry({ session_id: id(9), task_id: T1, parent_session_id: id(1) })]),
+      tree,
+      true,
+    ],
+    [
+      'a session of a task created since',
+      snapshot(),
+      store([entry({ session_id: id(14), task_id: '0190f000-0000-7000-8000-000000000109', created_at: at(99) })]),
+      tree,
+      true,
+    ],
+    ['a session after the snapshot that the tree shows', snapshot(), store([one]), tree, false],
+    [
+      'a model changed since the snapshot, the tree shows the old one',
+      snapshot({ [id(1)]: FABLE }),
+      store([entry({ session_id: id(1), task_id: T1, model_id: OPUS })]),
+      tree,
+      true,
+    ],
+    [
+      'a model changed while the read ran, the tree shows the new one',
+      snapshot({ [id(1)]: OPUS }),
+      store([one]),
+      tree,
+      false,
+    ],
+    [
+      'a model the hub answered while the browser was offline',
+      snapshot({ [id(1)]: OPUS }),
+      store([entry({ session_id: id(1), task_id: T1, model_id: OPUS })]),
+      tree,
+      false,
+    ],
+    [
+      'a listed session whose model the store does not name',
+      snapshot(),
+      store([entry({ session_id: id(2), task_id: T2, model_id: null })]),
+      tree,
+      false,
+    ],
+    [
+      'a session of another organization',
+      snapshot(),
+      store([entry({ session_id: id(9), task_id: T1, org_id: WG })]),
+      tree,
+      false,
+    ],
+    ['a newer record of a listed task', snapshot({}, []), store([], [record(T1, 'done', 60)]), tree, true],
+    ['the same updated_at and seq with another state', snapshot(), store([], [record(T1, 'done', 50, 2)]), tree, true],
+    ['a record after the snapshot that the tree shows', snapshot(), store([], [SHOWN]), tree, false],
+    [
+      'explicit null: a record another page left before the snapshot',
+      snapshot({}, [record(T2, 'waiting', 10)]),
+      store([], [record(T2, 'waiting', 10)]),
+      tree,
+      false,
+    ],
+    [
+      'explicit null: a record after the snapshot',
+      snapshot({}, [record(T2, 'waiting', 10)]),
+      store([], [record(T2, 'waiting', 11)]),
+      tree,
+      true,
+    ],
+    [
+      'unknown state: a record the store held before the snapshot',
+      snapshot({}, [record(T3, 'working', 40)]),
+      store([], [record(T3, 'working', 40)]),
+      tree,
+      false,
+    ],
+    ['older hub: a record after the snapshot', snapshot(), store([], [record(T1, 'done', 99)]), older, false],
+    [
+      'a record of a task the tree does not list',
+      snapshot(),
+      store([], [record('0190f000-0000-7000-8000-000000000109', 'done', 99)]),
+      tree,
+      false,
+    ],
+    ['no tree: a session after the snapshot', snapshot(), store([one]), null, true],
+    ['no tree: a record of the organization after the snapshot', snapshot(), store([], [SHOWN]), null, true],
+    ['no tree: a record of another organization', snapshot(), store([], [SHOWN], WG), null, false],
+    [
+      'no tree: everything in the snapshot in that form',
+      snapshot({ [id(1)]: FABLE }, [SHOWN]),
+      store([one], [SHOWN]),
+      null,
+      false,
+    ],
+  ];
+  /** state of the last attempt → whether the page reads again, given whether there is a change */
+  const ATTEMPTS: readonly (readonly [string, Omit<Attempt, 'sent'>, (change: boolean) => boolean])[] = [
+    ['after a read that succeeded', { failed: false, retry: false }, (change) => change],
+    ['after a failed attempt', { failed: true, retry: false }, () => true],
+    ['after the failed retry', { failed: true, retry: true }, (change) => change],
+    ['after a retry that succeeded', { failed: false, retry: true }, (change) => change],
+  ];
+
+  it('reads again by one rule: kind of change × state of the last attempt', () => {
+    for (const [name, sent, held, shown, change] of CASES) {
+      expect(changeSince(sent, ORG, held, shown), name).toBe(change);
+      for (const [state, attempt, expected] of ATTEMPTS)
+        expect(readAgain({ sent, ...attempt }, ORG, held, shown), `${name}, ${state}`).toBe(expected(change));
+    }
     // the tree is the read's alone: a live session never joins it
-    expect(keys(startTree(read))).not.toContain(id(9));
+    expect(keys(startTree(tree))).not.toContain(id(9));
     expect(fromEntry(entry({ session_id: id(12), parent_session_id: 5 }))).toMatchObject({ parent_session_id: null });
   });
 
-  it('asks for a new read for an attention record of a listed task newer than the read, never takes it over', () => {
-    const read = starts({
-      tasks: [
-        {
-          task: row(T1),
-          pinned_at: null,
-          creator: null,
-          state: 'working',
-          record: { updatedAt: at(50), seq: 2 },
-          group: 'running',
-        },
-        { task: row(T2), pinned_at: null, creator: null },
-      ],
-      sessions: [session(1, T1, null), session(2, T2, null)],
-    });
-    // older or the same as the read's, and a record of a task the read does not list: nothing to read
-    expect(changedSince(read, ORG, {}, { [T1]: record(T1, 'done', 40, 9) })).toBe(false);
-    expect(changedSince(read, ORG, {}, { [T1]: record(T1, 'done', 50, 2) })).toBe(false);
-    expect(changedSince(read, ORG, {}, { [T3]: record(T3, 'done', 90) })).toBe(false);
-    // newer by time or, at the same time, by its sequence
-    expect(changedSince(read, ORG, {}, { [T1]: record(T1, 'done', 60) })).toBe(true);
-    expect(changedSince(read, ORG, {}, { [T1]: record(T1, 'done', 50, 3) })).toBe(true);
-    // a task the read named no record for: any record is newer
-    expect(changedSince(read, ORG, {}, { [T2]: record(T2, 'waiting', 1) })).toBe(true);
-    // the read keeps its own state and group meanwhile
-    expect(read.tasks[0]).toMatchObject({ state: 'working', group: 'running' });
-  });
-
-  it('never asks again for a record the store held in that version when the read was sent', () => {
-    const left = record(T1, 'done', 40);
-    const read = (task: TaskIn) =>
-      starts({ tasks: [task], sessions: [session(1, T1, null)], held: new Map([[T1, versionKey(left)]]) });
-    const base = { task: row(T1), pinned_at: null, creator: null };
-    // an explicit null: the record another page left in the store asks nothing; a later frame does, once
-    expect(changedSince(read(base), ORG, {}, { [T1]: left })).toBe(false);
-    expect(changedSince(read(base), ORG, {}, { [T1]: record(T1, 'done', 41) })).toBe(true);
-    // a state this client does not know: its version is the read's, the older stored one asks nothing
-    const unknown = { ...base, record: { updatedAt: at(45), seq: 1 } };
-    expect(changedSince(read(unknown), ORG, {}, { [T1]: left })).toBe(false);
-    expect(changedSince(read(unknown), ORG, {}, { [T1]: record(T1, 'done', 46) })).toBe(true);
-    // an older hub (no field `attention`): no record ever asks for a new read
-    const older = { ...base, recorded: false };
-    expect(changedSince(read(older), ORG, {}, { [T1]: left })).toBe(false);
-    expect(changedSince(read(older), ORG, {}, { [T1]: record(T1, 'done', 99) })).toBe(false);
-  });
-
-  it('takes what the store held as a read is sent, and tells a session that came after it', async () => {
+  it('takes the snapshot of the store as an attempt is sent: every session with its model, every record with its state', async () => {
     const t = await taskWorld();
-    putSession(t.store, sessionRow(t, { session_id: id(7), task_id: T1 }) as SessionRow, [], t.clock.now);
-    putAttentionRows(t.store, t.org, [record(T1, 'done', 10)]);
+    putSession(t.store, sessionRow(t, { session_id: id(7), task_id: T1, model_id: FABLE }) as SessionRow, [], 0);
+    putSession(t.store, sessionRow(t, { session_id: id(8), task_id: T1, model_id: null }) as SessionRow, [], 0);
+    putAttentionRows(t.store, t.org, [record(T1, 'done', 10, 3)]);
     const sent = sentFrom(t.store.getState());
-    expect([...sent.sessions]).toEqual([id(7)]);
-    expect([...sent.records]).toEqual([[T1, versionKey(record(T1, 'done', 10))]]);
-    expect(sessionSince(sent, t.org, t.store.getState().tasks.sessions)).toBe(false);
-    putSession(t.store, sessionRow(t, { session_id: id(8), task_id: T1 }) as SessionRow, [], t.clock.now);
-    expect(sessionSince(sent, t.org, t.store.getState().tasks.sessions)).toBe(true);
-    expect(sessionSince(sent, ORG, t.store.getState().tasks.sessions)).toBe(false); // another organization
+    expect([...sent.sessions].sort()).toEqual([
+      [id(7), FABLE],
+      [id(8), null],
+    ]);
+    expect([...sent.records]).toEqual([[T1, `${at(10)} 3 done`]]);
+    // the state is part of the version: two states at the same time and sequence are two versions
+    expect(versionKey(record(T1, 'noagent', 10, 3))).not.toBe(versionKey(record(T1, 'done', 10, 3)));
+    expect(versionKey({ updated_at: at(10), seq: 3 })).toBe(`${at(10)} 3 `);
   });
 });
 
@@ -689,12 +797,7 @@ describe('the read', () => {
         ],
       },
     };
-    // a session in the store before the read is sent, and one that arrives while it runs
-    putSession(t.store, sessionRow(t, { session_id: id(7), task_id: T1 }) as SessionRow, [], t.clock.now);
-    t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => {
-      putSession(t.store, sessionRow(t, { session_id: id(8), task_id: T1 }) as SessionRow, [], t.clock.now);
-      return body;
-    });
+    t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => body);
     const read = await loadStarts(t.context, t.org);
     expect(t.client.calls.map((call) => call.target)).toEqual([`/v1/orgs/${t.org}/session-starts`]);
     expect(read).toEqual({
@@ -706,8 +809,6 @@ describe('the read', () => {
       sessionsCut: true,
       totals: body.totals,
       creators: null,
-      seen: new Set([id(7)]),
-      held: new Map(),
     });
     expect(t.store.getState().tasks.tasks[T1]).toBeDefined();
     expect(t.store.getState().tasks.tasks[T2]).toBeUndefined();
@@ -761,18 +862,12 @@ describe('the read', () => {
     t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => body);
     const read = await loadStarts(t.context, t.org);
     expect(read.tasks.map((item) => [item.task.task_id, item.state, item.record, item.recorded, item.group])).toEqual([
-      [T1, 'working', { updatedAt: at(80), seq: 4 }, true, 'running'],
+      [T1, 'working', `${at(80)} 4 working`, true, 'running'],
       [T2, null, null, true, null],
-      // a state this client does not know: no state, but the record's version is kept
-      [T3, null, { updatedAt: at(80), seq: 1 }, true, null],
+      // a state this client does not know: no state, but the record's version (with that state) is kept
+      [T3, null, `${at(80)} 1 later`, true, null],
       [id(105), null, null, true, null],
-      [id(106), null, { updatedAt: at(70), seq: 1 }, true, null],
-    ]);
-    // the versions the store held when the read was sent
-    expect([...read.held]).toEqual([
-      [T1, versionKey(record(T1, 'done', 10))],
-      [T2, versionKey(record(T2, 'merge', 10))],
-      [T3, versionKey(record(T3, 'working', 95))],
+      [id(106), null, `${at(70)} 1 `, true, null],
     ]);
     // the shared store is as it was: the read's records stay with the read
     expect(t.store.getState().attention).toBe(before);

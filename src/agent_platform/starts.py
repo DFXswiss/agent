@@ -14,13 +14,14 @@
   a task's main session also names `task_id`, `number`, `title` (the verified title, read once per workgroup with
   `sessions.metas`) and `pinned`. A session the hub names as creator (the asking session of a task captured with
   `person.request`, `role` `asking`, or an orchestrator, `role` `orchestrator`) is the session node itself: the tasks
-  it created hang below it; one whose own task no top node reaches (a cycle of creators) names its tasks at the top in
-  a node `creator` `orchestrator` or `asking` (`id` and `short_id` of the session), so it is never counted twice, as
-  the web client shows it. The order is the hub's (pinned tasks first, then the newest activity); the creators in the
-  order of their best placed task, the children of a node oldest first.
+  it created hang below it; each one whose own task no top node reaches (a cycle of creators) names its tasks at the
+  top in a node `creator` `orchestrator` or `asking` (`id` and `short_id` of the session), its tasks directly below it,
+  so no session is shown or counted twice, as the web client shows it. The order is the hub's (pinned tasks first,
+  then the newest activity); the creators in the order of their best placed task, the children of a node oldest
+  first.
 - `task pin --task TASK` / `task unpin --task TASK`: the pin of the user, stored on the hub (`PUT` / `DELETE
   /v1/tasks/{task}/pin`): the task comes first among its creator's tasks and its creator first, in every browser and
-  here (the web client: first in the task's group).
+  here (the web client: first in the task's group, or in its creator's one list while that card is ungrouped).
 
 Rows the hub sends that do not fit the API shape are left out and counted (`unverified`).
 A node of a task's main session, the answer of `--task` and the answers of pin and unpin carry the task's link `url`
@@ -59,8 +60,11 @@ def short_id(session: str) -> str:
 
 
 def _session(value: object) -> dict[str, Any] | None:
-    """A `start_session` as the API form has it, else None."""
+    """A `start_session` as the API form has it, else None; every key the contract requires is present (a missing
+    `parent_session_id` or `model_id` is no explicit null)."""
     if not isinstance(value, dict) or not is_uuid7(str(value.get("session_id"))):
+        return None
+    if "parent_session_id" not in value or "model_id" not in value:
         return None
     parent, model, started = value.get("parent_session_id"), value.get("model_id"), value.get("created_at")
     if not is_uuid7(str(value.get("task_id"))) or not (parent is None or is_uuid7(str(parent))):
@@ -71,10 +75,13 @@ def _session(value: object) -> dict[str, Any] | None:
 
 
 def _creator(value: object) -> tuple[str, dict[str, Any] | None] | None:
-    """`(origin key, orchestrator session or None)` of a creator; None for a creator outside the API form."""
+    """`(origin key, orchestrator session or None)` of a creator; None for a creator outside the API form, also one
+    without its key `session` (required; a missing key is no explicit null)."""
     if value is None:
         return "unknown", None
     if not isinstance(value, dict) or value.get("kind") not in ("user", "agent") or not is_uuid7(str(value.get("id"))):
+        return None
+    if "session" not in value:
         return None
     if value.get("session") is None:
         return f"{value['kind']}:{value['id']}", None
@@ -125,12 +132,17 @@ Listed = tuple[dict[str, Any], bool, str, Any, "dict[str, Any] | None"]
 
 
 def _tasks(org: str, task: str | None, listed: list[Any]) -> list[Listed]:
-    """The well-formed tasks of the org (and of `task`)."""
+    """The well-formed tasks of the org (and of `task`); `pinned_at` and `creator` are required keys of a `start_task`
+    (a missing one is no explicit null)."""
     found: list[Listed] = []
     for item in listed:
         if not isinstance(item, dict) or not isinstance(item.get("task"), dict):
             continue
-        row, creator = item["task"], _creator(item.get("creator"))
+        if "creator" not in item or "pinned_at" not in item:
+            continue
+        if not (item["pinned_at"] is None or isinstance(item["pinned_at"], str)):
+            continue
+        row, creator = item["task"], _creator(item["creator"])
         if creator is None or row.get("org_id") != org or not is_uuid7(str(row.get("task_id"))):
             continue
         if not is_uuid7(str(row.get("wg_id"))) or (task is not None and row["task_id"] != task):
@@ -271,18 +283,27 @@ def _tree(
         )
         nodes.append(node | _figures_of(counts, key))
         for main in below:
-            if main["session_id"] not in placed:  # the descent into an earlier one may have placed it
-                visit(main, 1)
+            visit(main, 1)
 
-    # an orchestrator that is a node of the tree takes its tasks below it; the others are at the top. One whose own
-    # task no top node reaches (a cycle of creators) becomes a top node, so no listed task is left out
-    for inner in (False, True):
-        for key, creator, orchestrator in origins:
-            if (orchestrator is not None and orchestrator["session_id"] in ids) != inner:
-                continue
-            below = [main for main in started[key] if main["session_id"] not in placed]
-            if not inner or below:
-                top(key, creator, below, orchestrator, inner)
+    # an orchestrator that is a node of the tree takes its tasks below it; the others are at the top
+    def inside(orchestrator: dict[str, Any] | None) -> bool:
+        return orchestrator is not None and orchestrator["session_id"] in ids
+
+    for key, creator, orchestrator in origins:
+        if not inside(orchestrator):
+            top(key, creator, started[key], orchestrator, False)
+    # one whose own task no top node reaches (a cycle of creators) becomes a top node, so no listed task is left out;
+    # the tasks of every such card are reserved before the descent into the first one, so each stands directly in its
+    # creator's card, never below another card's session
+    left = [
+        (key, creator, orchestrator, [main for main in started[key] if main["session_id"] not in placed])
+        for key, creator, orchestrator in origins
+        if inside(orchestrator)
+    ]
+    left = [entry for entry in left if entry[3]]
+    placed.update(str(main["session_id"]) for *_rest, below in left for main in below)
+    for key, creator, orchestrator, below in left:
+        top(key, creator, below, orchestrator, True)
     # the top nodes in the order of the best placed task each holds (a pinned task below an orchestrator that is
     # itself a node of another task's tree still brings that tree first); one without a task keeps its place at the end
     rank = {str(row["task_id"]): index for index, (row, *_rest) in enumerate(tasks)}

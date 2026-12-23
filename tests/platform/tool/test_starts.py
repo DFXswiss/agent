@@ -232,6 +232,51 @@ def test_a_cycle_of_two_creators_places_every_session_once(tool: Tool, hub: HubF
     assert sum(item["sessions"] for item in shown["models"]) == 3
 
 
+def test_a_cycle_keeps_each_task_directly_in_its_creators_node(tool: Tool, hub: HubFake, account: User) -> None:
+    """Two tasks that created each other and a third task created by the second creator: every session is a node once,
+    and each task stands directly below the node of its creator, never below another node's session."""
+    world = World(tool, hub, account)
+    first = world.task("The first task")
+    second = world.task("The second task")
+    third = world.task("The third task")
+    one, two, three = uuid7(), uuid7(), uuid7()
+    hub.tasks[first]["sessions"] = [_session(first, one, 1)]
+    hub.tasks[second]["sessions"] = [_session(second, two, 2)]
+    hub.tasks[third]["sessions"] = [_session(third, three, 3)]
+    for task, hour in ((first, 12), (second, 11), (third, 10)):
+        hub.tasks[task]["task"]["last_activity_at"] = f"2026-12-07T{hour}:00:00.000Z"
+    agent = uuid7()
+
+    def node(session: str, task: str, second_: int) -> dict[str, Any]:
+        return {
+            "session_id": session,
+            "task_id": task,
+            "parent_session_id": None,
+            "model_id": OPUS,
+            "created_at": f"2026-12-07T12:00:{second_:02d}.000Z",
+        }
+
+    starts(hub).creators[first] = {"kind": "agent", "id": agent, "session": node(two, second, 2)}
+    starts(hub).creators[second] = {"kind": "agent", "id": agent, "session": node(one, first, 1)}
+    starts(hub).creators[third] = {"kind": "agent", "id": agent, "session": node(one, first, 1)}
+    shown = tool.run("session", "starts", "--org", world.org)[1]
+    ids = [item["session_id"] for item in shown["nodes"] if item["kind"] == "session"]
+    assert sorted(ids) == sorted([one, two, three])
+    assert len(ids) == len(set(ids))
+    # the node at the top above each task's main session, and the level of that session
+    above: dict[str, tuple[Any, int]] = {}
+    head = None
+    for item in shown["nodes"]:
+        if item["level"] == 0:
+            head = item["id"]
+        else:
+            above[item["session_id"]] = (head, item["level"])
+    assert above == {one: (two, 1), two: (one, 1), three: (one, 1)}
+    # the hub's figure of each node is the number of tasks it shows
+    tops = {item["id"]: item["started"] for item in shown["nodes"] if item["level"] == 0}
+    assert tops == {two: 1, one: 2}
+
+
 def test_pin_orders_the_tasks_and_is_kept_at_the_hub(tool: Tool, hub: HubFake, account: User) -> None:
     world = World(tool, hub, account)
     older = world.task("Older task")
@@ -306,8 +351,8 @@ def test_one_task_and_the_creators_outside_the_tree(tool: Tool, hub: HubFake, ac
     whole = tool.run("session", "starts", "--org", world.org)[1]
     tops = [(node["creator"], node["id"]) for node in whole["nodes"] if node["kind"] == "creator"]
     assert sorted(tops, key=str) == sorted([("unknown", None), ("agent", agent)], key=str)
-    # a cycle of creators: each orchestrator is a session node once, one of them names the cycle's tasks at the top
-    # (as the web client shows it), and every session is counted once
+    # a cycle of creators: each orchestrator is a session node once and heads a node at the top with its own task
+    # below it (as the web client shows it), and every session is counted once
     made_session = host_session | {"session_id": made_main, "task_id": made, "model_id": OPUS}
     starts(hub).creators[host] = {"kind": "agent", "id": agent, "session": made_session}
     cycle = tool.run("session", "starts", "--org", world.org)[1]
@@ -316,15 +361,16 @@ def test_one_task_and_the_creators_outside_the_tree(tool: Tool, hub: HubFake, ac
     assert cycle["sessions"] == 3
     assert sum(item["sessions"] for item in cycle["models"]) == 3
     at_top = [node for node in cycle["nodes"] if node["level"] == 0]
-    assert sorted(str(node.get("creator")) for node in at_top) == ["orchestrator", "unknown"]
-    orchestrator = next(node for node in at_top if node.get("creator") == "orchestrator")
-    assert orchestrator["id"] in (host_main, made_main)
-    assert orchestrator["short_id"] == orchestrator["id"][:13]
+    assert sorted(str(node.get("creator")) for node in at_top) == ["orchestrator", "orchestrator", "unknown"]
+    orchestrators = [node for node in at_top if node.get("creator") == "orchestrator"]
+    assert sorted(node["id"] for node in orchestrators) == sorted([host_main, made_main])
+    assert all(node["short_id"] == node["id"][:13] for node in orchestrators)
     # a cycle of sessions that asked persons: the node says so
     starts(hub).creators[host] = {"kind": "user", "id": agent, "session": made_session}
     starts(hub).creators[made] = {"kind": "user", "id": agent, "session": host_session}
     asking = tool.run("session", "starts", "--org", world.org)[1]
-    assert sorted(str(node.get("creator")) for node in asking["nodes"] if node["level"] == 0) == ["asking", "unknown"]
+    heads = sorted(str(node.get("creator")) for node in asking["nodes"] if node["level"] == 0)
+    assert heads == ["asking", "asking", "unknown"]
 
 
 def test_a_pinned_task_below_an_orchestrator_brings_its_tree_first(tool: Tool, hub: HubFake, account: User) -> None:
@@ -386,9 +432,17 @@ def test_answers_outside_the_api_shape(tool: Tool, hub: HubFake, account: User) 
         {"task": row | {"org_id": uuid7()}, "pinned_at": None, "creator": person},
         {"task": row | {"task_id": "x"}, "pinned_at": None, "creator": person},
         {"task": row | {"wg_id": "x"}, "pinned_at": None, "creator": person},
+        # a required key missing is no explicit null: a creator without `session`, a task without `creator` or
+        # `pinned_at` (the valid task below keeps the explicit nulls)
+        {"task": row, "pinned_at": None, "creator": {"kind": "user", "id": account.id}},
+        {"task": row, "pinned_at": None},
+        {"task": row, "creator": person},
+        {"task": row, "pinned_at": 5, "creator": person},
     ]
     bad_sessions = [
         "x",
+        {name: value for name, value in session.items() if name != "parent_session_id"},
+        {name: value for name, value in session.items() if name != "model_id"},
         session | {"session_id": "x"},
         session | {"task_id": "x"},
         session | {"parent_session_id": "x"},

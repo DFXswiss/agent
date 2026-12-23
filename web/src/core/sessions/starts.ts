@@ -10,17 +10,20 @@
 //   task's state (its attention record's `work_state`, the ring and word of its row) and group stay with the read and
 //   never enter the shared `attention` slice; an answer that does not fit the contract is `unavailable`. `setPin`
 //   pins a task for the signed-in person (`PUT` / `DELETE /v1/tasks/{task}/pin`), stored on the hub (E-50): the hub
-//   lists it first, so it stands first in its group and its creator's card first.
-// - `changedSince`: whether the live channel brought a session the read does not show (`session` frames into the
-//   `tasks` slice), changed the model of one it shows, or brought an attention record of a listed task newer than the
-//   read's (`attention` frames): the view reads again then, so group, ring and figures change together. It compares
-//   what the store held, not times: a session committed just after the read's snapshot but started before its
-//   `generated_at` counts as well.
+//   lists it first, so it stands first among its creator's tasks (in its group, or in the card's one list while the
+//   card is ungrouped) and its creator's card first.
+// - `readAgain`: the one rule of when the page reads again, for the first read and every later one. Each attempt takes a
+//   snapshot of the store as it is sent (`sentFrom`: the sessions with their models, the version of each attention
+//   record); the page reads again for what the store holds now that was not in that snapshot in that form and that the
+//   shown tree does not show (`changeSince`: `session` and `attention` frames of the live channel), and once more after
+//   a failed attempt. It compares what the store held, not times: a session committed just after the hub's snapshot but
+//   started before its `generated_at` counts as well.
 // - `startTree`: the nodes. A task's main sessions hang below its creator; a creator is the session the hub named (the
 //   asking session of a captured task or an orchestrator; itself a node of the tree when its task is listed, else a
-//   node of its own at the top), else the agent or the person, else "not recorded". The order is the read's: pinned tasks first, then the newest activity; the
-//   top nodes in the order of the best placed task each holds (also below an orchestrator that is itself a node), a
-//   node's subagents oldest first, then the tasks it created in the read's order.
+//   node of its own at the top), else the agent or the person, else "not recorded"; in a cycle of creators each
+//   orchestrator no top node reaches heads a card of its own tasks. The order is the read's: pinned tasks first, then
+//   the newest activity; the top nodes in the order of the best placed task each holds (also below an orchestrator that
+//   is itself a node), a node's subagents oldest first, then the tasks it created in the read's order.
 // - `startLines`: the lines of the windowed list. Below a creator its tasks stand in up to four groups ("Waiting",
 //   "Running", "No agent", "Finished", `START_GROUPS`; a group without a task is left out) as the hub names each
 //   task's group, in the read's order within a group; while a task of a creator has no group, that creator's tasks
@@ -33,7 +36,7 @@ import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { isTaskRow, putTasks, type SessionEntry, type TaskRow, type TasksState } from '../store/slices/tasks';
-import { type AttentionRow, type AttentionState, isAttentionRow, type WorkState } from '../store/slices/attention';
+import { type AttentionState, isAttentionRow, type WorkState } from '../store/slices/attention';
 import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 
@@ -63,12 +66,6 @@ export interface StartCreator {
 export const START_GROUPS = ['waiting', 'running', 'noagent', 'finished'] as const;
 export type StartGroup = (typeof START_GROUPS)[number];
 
-/** The version of a task's attention record in the read (`changedSince`: a newer one in the store reads again). */
-export interface RecordVersion {
-  readonly updatedAt: string;
-  readonly seq: number;
-}
-
 export interface StartTask {
   readonly task: TaskRow;
   readonly pinned_at: string | null;
@@ -76,10 +73,11 @@ export interface StartTask {
   /** The task's state as this read names it (its attention record's `work_state`): the ring and word of its row;
    *  null without a record, with a state this client does not know, and from an older hub. */
   readonly state: WorkState | null;
-  /** The version of that record, null without one; kept also for a record whose state this client does not know. */
-  readonly record: RecordVersion | null;
-  /** Whether the answer carried the field `attention` at all (an older hub does not: its answers never ask for a new
-   *  read because of an attention record, `changedSince`). */
+  /** The version of that record (`versionKey`), null without one; kept also for a record whose state this client does
+   *  not know. */
+  readonly record: string | null;
+  /** Whether the answer carried the field `attention` at all (an older hub does not: a new read would show no record
+   *  of it either, so no record of it asks for one, `changeSince`). */
   readonly recorded: boolean;
   /** The task's group as the hub names it, null without one (and from an older hub). */
   readonly group: StartGroup | null;
@@ -106,27 +104,38 @@ export interface Starts {
   /** The figures of each creator's card by its key (`originKey`), as the hub counted them; null in a cut read and
    *  from an older hub (the page then shows no figure of a card). */
   readonly creators: ReadonlyMap<string, CardCounts> | null;
-  /** The sessions the store held when the read was sent (`changedSince`). */
-  readonly seen: ReadonlySet<string>;
-  /** The versions of the attention records the store held when the read was sent, by task (`versionKey`). */
-  readonly held: ReadonlyMap<string, string>;
 }
 
-/** What the store held when a read was sent - its sessions and the versions of its attention records - kept also for a
- *  read that failed, so the next read is asked for only by what came after it (`changedSince`, `sessionSince`). */
+/** The snapshot of the store taken when an attempt to read is sent (`readAgain`): every session with its model and the
+ *  version of every attention record (`versionKey`). */
 export interface Sent {
-  readonly sessions: ReadonlySet<string>;
+  readonly sessions: ReadonlyMap<string, string | null>;
   readonly records: ReadonlyMap<string, string>;
 }
 
-/** The version of an attention record as one text (`updated_at` and `seq`), to tell the same version again. */
-export const versionKey = (record: { readonly updated_at: string; readonly seq: number }): string =>
-  `${record.updated_at} ${record.seq}`;
+/** The last attempt to read that ended: its snapshot, whether it failed, and whether it was the one automatic retry of
+ *  a failed attempt (`readAgain`). */
+export interface Attempt {
+  readonly sent: Sent;
+  readonly failed: boolean;
+  readonly retry: boolean;
+}
 
-/** What the store holds now, taken as a read is sent. */
+/** The version of an attention record as one text: `updated_at`, `seq` and `work_state` - the hub may write two states
+ *  of one task with the same `seq` in the same millisecond (`done/idle` and `done/closed`, `_WRITE_ALL` of
+ *  `agent_hub/attention/store.py`), so the state is part of the version. */
+export const versionKey = (record: {
+  readonly updated_at: string;
+  readonly seq: number;
+  readonly work_state?: unknown;
+}): string => `${record.updated_at} ${record.seq} ${typeof record.work_state === 'string' ? record.work_state : ''}`;
+
+/** The snapshot of what the store holds now, taken as an attempt is sent. */
 export function sentFrom(state: StoreState): Sent {
   return {
-    sessions: new Set(Object.values(state.tasks.sessions).map((entry) => entry.row.session_id)),
+    sessions: new Map(
+      Object.values(state.tasks.sessions).map((entry) => [entry.row.session_id, fromEntry(entry).model_id]),
+    ),
     records: new Map(Object.values(state.attention.rows).map((row) => [row.task_id, versionKey(row)])),
   };
 }
@@ -204,10 +213,10 @@ function readCreators(value: unknown): ReadonlyMap<string, CardCounts> | null | 
   return new Map(value.map((item) => [originKey(item.creator), { tasks: item.tasks, groups: item.groups }]));
 }
 
-/** The task's own record of an answer by its version alone (its task, `updated_at` and `seq`), whatever its state. */
-const ownVersion = (attention: unknown, task: string): RecordVersion | null =>
+/** The version (`versionKey`) of the task's own record of an answer, also with a state this client does not know. */
+const ownVersion = (attention: unknown, task: string): string | null =>
   isRecord(attention) && attention.task_id === task && isTime(attention.updated_at) && isCount(attention.seq)
-    ? { updatedAt: attention.updated_at, seq: attention.seq }
+    ? versionKey({ updated_at: attention.updated_at, seq: attention.seq, work_state: attention.work_state })
     : null;
 
 /** A task of the answer as the page uses it: the row without its record, the record's state and version, the group;
@@ -238,11 +247,7 @@ const isTotals = (value: unknown): value is StartTotals =>
  * page groups, rings and counts from this answer alone, never from a record another page left in the store. A hub
  * must not slip in another org's task or a session of a task it did not list: such rows are left out.
  */
-export async function loadStarts(
-  context: TasksContext,
-  org: string,
-  sent: Sent = sentFrom(context.store.getState()),
-): Promise<Starts> {
+export async function loadStarts(context: TasksContext, org: string): Promise<Starts> {
   const generation = context.store.generation;
   const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/session-starts`);
   const creators = isRecord(body) ? readCreators(body.creators) : undefined;
@@ -275,13 +280,11 @@ export async function loadStarts(
     sessionsCut: body.sessions_cut as boolean,
     totals: body.totals as StartTotals,
     creators,
-    seen: sent.sessions,
-    held: sent.records,
   };
 }
 
-/** Pins `task` for the signed-in person (`pinned` true: first in its group, its creator's card first) or removes the
- *  pin. */
+/** Pins `task` for the signed-in person (`pinned` true: first among its creator's tasks, its creator's card first) or
+ *  removes the pin. */
 export async function setPin(context: TasksContext, task: string, pinned: boolean): Promise<void> {
   if (pinned) await context.client.request('PUT', `/v1/tasks/${encodeURIComponent(task)}/pin`, { body: {} });
   else await context.client.request('DELETE', `/v1/tasks/${encodeURIComponent(task)}/pin`);
@@ -299,50 +302,51 @@ export function fromEntry(entry: SessionEntry): StartSession {
   };
 }
 
-/** Whether the record `row` is newer than the read's version `read` (by `updated_at`, then `seq`; none: any is). */
-const newer = (row: AttentionRow, read: RecordVersion | null): boolean => {
-  if (read === null) return true;
-  const delta = parseTime(row.updated_at) - parseTime(read.updatedAt);
-  return delta > 0 || (delta === 0 && row.seq > read.seq);
-};
-
-/** Whether the store holds a session of `org` that it did not hold when a read was sent (also a read that failed). */
-export function sessionSince(sent: Sent, org: string, sessions: TasksState['sessions']): boolean {
-  return Object.values(sessions).some((entry) => entry.row.org_id === org && !sent.sessions.has(entry.row.session_id));
+/** What the store holds now, as `changeSince` compares it with a snapshot. */
+export interface Held {
+  readonly sessions: TasksState['sessions'];
+  readonly records: AttentionState['rows'];
+  /** The organization of each record's task. */
+  readonly orgs: AttentionState['orgs'];
 }
 
 /**
- * Whether the live channel brought a change of `org` the read does not show (module comment), so the view reads the
- * hub again: a session that reached the store after the read was sent and that the read does not list (started since,
- * also in a task created since), a listed session whose model changed since, or an attention record of a listed task
- * that reached the store after the read was sent and is newer than the answer's (an `attention` frame: its group, ring
- * and the hub's counts change together with the next read). A session or record the store held already in that version
- * when the read was sent asks nothing, so an answer without a record (an explicit null) or with a state this client
- * does not know never asks again and again; an answer of an older hub, without the field, asks nothing for a record.
+ * Whether the store holds something of `org` now that was not in the snapshot `sent` in that form and that the shown
+ * tree (`starts`, null without one) does not show: a session (also of a task created since) or a model of a session,
+ * and an attention record of a listed task by its version (`versionKey`, so also another state at the same `seq`; with
+ * no tree, a record of any task of the organization). The tree shows a session it lists with the model the store names
+ * (or with any, while the store names none) and a record of the same version; a record of a task it lists without the
+ * field `attention` (an older hub) counts as shown, as a new read would not show it either. What came before the
+ * snapshot - a model the hub answered while the browser was offline, a record another page left - never asks.
  */
-export function changedSince(
-  starts: Starts,
-  org: string,
-  sessions: TasksState['sessions'],
-  records: AttentionState['rows'],
-): boolean {
-  const known = new Map(starts.sessions.map((item) => [item.session_id, item]));
-  const session = Object.values(sessions).some((entry) => {
+export function changeSince(sent: Sent, org: string, held: Held, starts: Starts | null): boolean {
+  const shown = new Map((starts?.sessions ?? []).map((item) => [item.session_id, item.model_id]));
+  const session = Object.values(held.sessions).some((entry) => {
     if (entry.row.org_id !== org) return false;
-    const read = known.get(entry.row.session_id);
-    if (read === undefined) return !starts.seen.has(entry.row.session_id);
+    const id = entry.row.session_id;
     const model = fromEntry(entry).model_id;
-    return model !== null && model !== read.model_id;
+    if (sent.sessions.has(id) && sent.sessions.get(id) === model) return false;
+    return !(shown.has(id) && (model === null || shown.get(id) === model));
   });
-  return (
-    session ||
-    starts.tasks.some((item) => {
-      if (!item.recorded) return false;
-      const stored = records[item.task.task_id];
-      if (stored === undefined || starts.held.get(item.task.task_id) === versionKey(stored)) return false;
-      return newer(stored, item.record);
-    })
-  );
+  if (session) return true;
+  const listed = starts === null ? null : new Map(starts.tasks.map((item) => [item.task.task_id, item]));
+  return Object.entries(held.records).some(([task, row]) => {
+    const version = versionKey(row);
+    if (sent.records.get(task) === version) return false;
+    if (listed === null) return held.orgs[task] === org;
+    const item = listed.get(task);
+    return item !== undefined && item.recorded && item.record !== version;
+  });
+}
+
+/**
+ * Whether the page reads again once the window after the last attempt has passed - one rule for the first read and
+ * every later one: after a failed attempt exactly one automatic retry (a second failure in a row consumes it), else a
+ * change since the last attempt's snapshot that the tree does not show (`changeSince`). After a consumed retry only a
+ * new change, a new connection round or "Reload" reads again.
+ */
+export function readAgain(last: Attempt, org: string, held: Held, starts: Starts | null): boolean {
+  return (last.failed && !last.retry) || changeSince(last.sent, org, held, starts);
 }
 
 /**
@@ -446,12 +450,14 @@ export function startTree(starts: Starts): StartNode[] {
     else roots.push({ kind: 'origin', key, origin, children: nodes });
   }
   // an orchestrator inside the tree whose own task was not reached from any root (a cycle of creators): its tasks
-  // become a top node, so nothing the read listed is left out
-  for (const { key, origin } of origins) {
-    if (!inside(origin)) continue;
-    const left = buildAll(started.get(key)!);
-    if (left.length > 0) roots.push({ kind: 'origin', key, origin, children: left });
-  }
+  // become a top node, so nothing the read listed is left out. The tasks of every such card are reserved before the
+  // descent into the first one, so each stands directly in its creator's card, never below another card's session
+  const left = origins
+    .filter(({ origin }) => inside(origin))
+    .map((item) => ({ ...item, list: started.get(item.key)!.filter((session) => !placed.has(session.session_id)) }))
+    .filter((item) => item.list.length > 0);
+  for (const { list } of left) for (const session of list) placed.add(session.session_id);
+  for (const { key, origin, list } of left) roots.push({ kind: 'origin', key, origin, children: list.map(build) });
   // the top nodes in the order of the best placed task each holds (a pinned task below an orchestrator that is itself
   // a node of another task's tree still brings that tree to the top)
   const rank = new Map(starts.tasks.map((item, index) => [item.task.task_id, index]));
