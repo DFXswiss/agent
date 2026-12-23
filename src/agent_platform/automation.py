@@ -19,9 +19,9 @@ sealed `rule.profile` of the organization, which this tool seals and opens on it
   run. `--expected-version` names the version you read (`automation show`): a save over a newer one is the hub's
   `version_conflict` (409, `detail.expected` the stored version) and writes nothing; without it the tool sends 0 for
   a new rule and the version it reads right before the save for `--rule`.
-- **`automation switch`** switches a rule `--on` or `--off` alone (`POST …/switch`): nothing else of the rule is sent
-  or checked again, so a rule naming a person who is no longer a member is switched like any other, and the rule keeps
-  its saver. `--expected-version` as for a save; without it the version read right before the switch.
+- **`automation switch`** switches a rule alone, `--state on|off` (`POST …/switch`): nothing else of the rule is
+  sent or checked again, so a rule naming a person who is no longer a member is switched like any other, and the rule
+  keeps its saver. `--expected-version` as for a save; without it the version read right before the switch.
 - **`automation archive`** archives a rule; it runs no more.
 - **`automation runs`** the runs of a rule on the tasks of one workgroup you read (`--workgroup`), newest first;
   **`task rule-runs`** those on a task.
