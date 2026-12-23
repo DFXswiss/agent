@@ -118,3 +118,6 @@ def test_hundreds_of_sessions_in_one_request(situation: Situation, workgroups: l
     # every row carries its attention record from the same read (one read for the answer, never one per task)
     assert all(row["task"]["attention"]["task_id"] == row["task"]["task_id"] for row in body["tasks"])
     assert {row["task"]["attention"]["work_state"] for row in body["tasks"]} == {"working"}
+    assert {row["group"] for row in body["tasks"]} == {"running"}
+    # the read is cut (`more`): no figure per creator
+    assert body["creators"] is None

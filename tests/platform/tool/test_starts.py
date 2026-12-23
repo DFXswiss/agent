@@ -6,13 +6,14 @@ double. Answers outside the API shape are counted or refused."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from agent_platform import starts as tool_starts
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
-from .fakes.session_starts import starts
+from .fakes.session_starts import SESSION_FIELDS, starts
 from .hubfake import HubFake, User
 from .test_attention import World
 
@@ -72,7 +73,8 @@ def test_starts_prints_the_tree_from_one_read(tool: Tool, hub: HubFake, account:
     ]
     nodes = {node.get("session_id"): node for node in shown["nodes"]}
     assert nodes[None]["id"] == account.id
-    assert nodes[None]["started"] == 1
+    assert nodes[None]["started"] == 1  # the hub's figure of the card
+    assert nodes[None]["groups"] is None  # the tasks have no group
     assert nodes[main] | {"title": None} == {
         "level": 1,
         "kind": "session",
@@ -105,6 +107,65 @@ def test_starts_prints_the_tree_from_one_read(tool: Tool, hub: HubFake, account:
     # the limit of the hub: the rest is counted
     starts(hub).limit = 1
     assert tool.run("session", "starts", "--org", world.org)[1]["more"] == 1
+
+
+def _answering(answer: dict[str, Any]) -> Callable[[Any, Any], tuple[int, Any]]:
+    """A hook of the fake hub that answers `answer`."""
+
+    def hook(body: Any, request: Any) -> tuple[int, Any]:
+        return 200, answer
+
+    return hook
+
+
+def test_a_creator_names_the_hubs_figures_never_counted_here(tool: Tool, hub: HubFake, account: User) -> None:
+    """The figures of a creator's node are the hub's (`creators`): one task with two main sessions counts once, the
+    groups as the hub counts them; none in a cut read and none from an older hub (ADR-715 addendum of 2026-12-23)."""
+    world = World(tool, hub, account)
+    first = world.task("A task continued once")
+    second = world.task("A finished task")
+    hub.tasks[first]["sessions"] = [_session(first, uuid7(), 1), _session(first, uuid7(), 2)]
+    hub.tasks[second]["sessions"] = [_session(second, uuid7(), 3)]
+    starts(hub).groups |= {first: "running", second: "finished"}
+    shown = tool.run("session", "starts", "--org", world.org)[1]
+    top = shown["nodes"][0]
+    assert (top["kind"], top["started"]) == ("creator", 2)
+    assert top["groups"] == {"waiting": 0, "running": 1, "noagent": 0, "finished": 1}
+    # both main sessions stay nodes of the tree
+    assert len([node for node in shown["nodes"] if node.get("task_id") == first]) == 2
+    # a cut read and an older hub: no figure
+    starts(hub).limit = 1
+    assert tool.run("session", "starts", "--org", world.org)[1]["nodes"][0]["started"] is None
+    starts(hub).limit = 200
+    starts(hub).older = True
+    older = tool.run("session", "starts", "--org", world.org)[1]["nodes"][0]
+    assert (older["started"], older["groups"]) == (None, None)
+    # figures outside the API form are left out, the tree stays
+    person = {"kind": "user", "id": account.id, "session": None}
+    main = hub.tasks[second]["sessions"][0]["session"]
+    groups = {"waiting": 0, "running": 0, "noagent": 0, "finished": 1}
+    for broken in (
+        "x",
+        ["x"],
+        [{"creator": person, "tasks": 0, "groups": None}],
+        [{"creator": person, "tasks": True, "groups": None}],
+        [{"creator": {"kind": "device", "id": account.id, "session": None}, "tasks": 1, "groups": None}],
+        [{"creator": person, "tasks": 1, "groups": groups | {"running": -1}}],
+        [{"creator": person, "tasks": 1, "groups": {"waiting": 1}}],
+        [{"creator": person, "tasks": 1, "groups": "x"}],
+    ):
+        answer = {
+            "generated_at": "2026-12-07T12:00:00.000Z",
+            "tasks": [{"task": hub.tasks[second]["task"], "pinned_at": None, "creator": person, "group": "finished"}],
+            "more": 0,
+            "sessions": [{name: main[name] for name in SESSION_FIELDS}],
+            "sessions_cut": False,
+            "creators": broken,
+        }
+        hub.hooks[("GET", f"/v1/orgs/{world.org}/session-starts")] = _answering(answer)
+        shown = tool.run("session", "starts", "--org", world.org)[1]
+        assert (shown["nodes"][0]["started"], shown["nodes"][0]["groups"]) == (None, None), broken
+        assert len(shown["nodes"]) == 2
 
 
 def test_pin_orders_the_tasks_and_is_kept_at_the_hub(tool: Tool, hub: HubFake, account: User) -> None:

@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { type ReactNode, useEffect, useState } from 'react';
 import { createMemoryRouter, RouterProvider, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Disclosure } from '../../../src/ui/calm/Disclosure';
+import { Disclosure, DisclosureTrigger } from '../../../src/ui/calm/Disclosure';
 import { COPIED_MS, NameWithId } from '../../../src/ui/calm/NameWithId';
 import { StateLabel } from '../../../src/ui/calm/StateLabel';
 import { CLOCK_MS, TimeLabel } from '../../../src/ui/calm/TimeLabel';
@@ -416,6 +416,40 @@ describe('Disclosure', () => {
     fireEvent.click(toggle);
     expect(address()).toBe('/page');
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('offers the toggle alone for a row of a windowed list: controlled by its caller, without a panel', async () => {
+    const user = userEvent.setup();
+    function Row() {
+      const [open, setOpen] = useState(false);
+      return (
+        <DisclosureTrigger
+          open={open}
+          onToggle={() => setOpen(!open)}
+          summary="Waiting"
+          hint="3"
+          testId="list.group"
+          data={{ 'data-group': 'waiting' }}
+        />
+      );
+    }
+    mount(<Row />);
+    const toggle = screen.getByTestId('list.group');
+    expect(toggle.tagName).toBe('BUTTON');
+    expect(toggle).toHaveTextContent(/^Waiting3$/);
+    expect(toggle).toHaveAttribute('data-group', 'waiting');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).not.toHaveAttribute('aria-controls');
+    expect(toggle.className).toContain('min-h-11');
+    // the chevron after the summary and the hint
+    expect(toggle.lastElementChild!.tagName.toLowerCase()).toBe('svg');
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle.querySelector('svg')!.getAttribute('class')).toContain('rotate-90');
+    expect(document.activeElement).toBe(toggle);
+    mount(<DisclosureTrigger open={false} onToggle={() => undefined} summary="Finished" testId="list.bare" />);
+    expect(screen.getByTestId('list.bare')).toHaveTextContent(/^Finished$/);
   });
 });
 

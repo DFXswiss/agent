@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-board-view.response.json",
   "title": "GET /v1/orgs/{org}/boards/{board}/view response",
-  "description": "The board the hub computes over the tasks of its topic the caller reads: its live columns by position with their first ten cards by rank, their counts and WIP marks; summary: the number of cards and per category; readers: the per-reader parts of every card; lanes and lanes_total: the first ten lanes and the number of all, only for a board with a swimlane. A Scrum board shows the tasks of one sprint (sprint), and every column and the summary answer the estimate in the board's unit (WM-07).",
+  "description": "The board the hub computes over the tasks of its topic the caller reads (each task row carries its attention record, `task_row.attention`, null without one): its live columns by position with their first ten cards by rank, their counts and WIP marks; summary: the number of cards and per category; readers: the per-reader parts of every card; lanes and lanes_total: the first ten lanes and the number of all, only for a board with a swimlane. A Scrum board shows the tasks of one sprint (sprint), and every column and the summary answer the estimate in the board's unit (WM-07).",
   "type": "object",
   "properties": {
     "board": {

@@ -80,10 +80,12 @@ None of them shows the start relation across tasks, nor who created a task.
 
 ## Addendum (2026-12-23): the tasks of a creator in groups by state
 
-A change of the view approved in the design prototype on 2026-12-23, with one addition to the read.
-Below a creator at the top its tasks stand in up to four groups, "Waiting", "Running", "Not started" and "Finished", each a row of the same windowed list (06-web.md §5.3a).
-The group of a task follows the state its row shows as ring and word (`work_state` of its attention record), so the two never contradict each other.
-So that a direct visit groups correctly, every task row of `GET /v1/orgs/{org}/session-starts` carries its attention record as the rows of a task list do (the same serializer, one read for the answer, only listed tasks); an older hub leaves it out.
-While a task of a creator has no known state, that creator's tasks stay ungrouped and its head names only how many it started.
+A change of the view approved in the design prototype on 2026-12-23, with additions to the read.
+Below a creator at the top its tasks stand in up to four groups, "Waiting", "Running", "No agent" and "Finished", each a row of the same windowed list (06-web.md §5.3a).
+Every task row of `GET /v1/orgs/{org}/session-starts` carries its attention record as the rows of a task list do (the same serializer, one read for the answer, only listed tasks), and every task its `group`, which the hub derives from the record's `work_state`.
+The answer's `creators` are the figures of each creator's card, counted by the hub: its distinct tasks, never its main sessions (a continuation adds a main session to the same task), and its tasks per group; a cut read carries none (rule E-58).
+The page groups, rings and counts from this answer alone (owner rule 2026-12-10: the browser counts nothing) and never from a record another page left in the browser's store; a newer attention record of a listed task and a new connection round of the live channel read the tree again.
+While a task of a creator has no group, that creator's tasks stay ungrouped; an older hub sends no group and no figures, and the page then shows none.
 Open at first are the person's own card and, in a card, "Waiting" and "Running"; what the person opens or closes holds over a new read.
-The head of a card ("started 15 tasks · 5 waiting · 2 running") and each group count the rows the read lists below the creator, the rule "started N tasks" already followed, and a cut read shows none of these counts (rule E-58).
+An open card's head names how many tasks the creator started and its groups carry their counts; a closed card's head also names how many wait and run.
+The agent tool prints the same figures on the creator nodes of `session starts`.

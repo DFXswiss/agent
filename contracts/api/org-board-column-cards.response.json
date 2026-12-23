@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-board-column-cards.response.json",
   "title": "GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards response",
-  "description": "One page of the cards of a column by rank; total: the column's count under the same filters (the count of the view).",
+  "description": "One page of the cards of a column by rank; total: the column's count under the same filters (the count of the view). Each task row carries its attention record (`task_row.attention`, null without one).",
   "type": "object",
   "properties": {
     "tasks": {

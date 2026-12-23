@@ -31,7 +31,7 @@
   "open-session": "Open the session",
   "group.waiting": "Waiting",
   "group.running": "Running",
-  "group.notstarted": "Not started",
+  "group.noagent": "No agent",
   "group.finished": "Finished",
   "head.waiting": "{count} waiting",
   "head.running": "{count} running"

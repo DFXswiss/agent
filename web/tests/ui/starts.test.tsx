@@ -3,11 +3,13 @@
 // data and the sessions per model as the hub counted them, the creators, a pin stored at the hub that orders the tasks
 // also in another browser, the live update when a session starts (by one new read of the hub, at most once per window
 // of the monitoring overview), an orchestrator outside the tree, the notes of a cut answer, failures, the groups of a
-// creator's tasks by state (open at first, toggled, kept over a new read, a pin inside a group, no counts in a cut read),
-// and the tab "Sessions" of a task as the tree of that one task with its link to the organization's.
+// creator's tasks as the hub names them with the hub's figures (open at first, toggled, kept over a new read, a pin
+// inside a group, none from a cut read or an older hub, never from the shared store; a live attention frame and a new
+// connection round read again), the memo of the rows, and the tab "Sessions" of a task as the tree of that one task
+// with its link to the organization's.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -17,9 +19,16 @@ import { setIdentity, setSession } from '../../src/core/store/slices/me';
 import { addKeys, ensureOrg, setLog } from '../../src/core/store/slices/orgs';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { putSession, type SessionRow } from '../../src/core/store/slices/tasks';
-import { type AttentionRow, putAttentionRows, type WorkState } from '../../src/core/store/slices/attention';
+import {
+  type AttentionRow,
+  flushAttention,
+  putAttentionRows,
+  type WorkState,
+} from '../../src/core/store/slices/attention';
+import { setLiveOrg } from '../../src/core/store/slices/session';
+import { applyFrame } from '../../src/core/net/frames';
 import { I18nProvider } from '../../src/ui/i18n';
-import { FAMILY, StartsScreen } from '../../src/ui/screens/starts/StartsScreen';
+import { FAMILY, sameItem, StartsScreen } from '../../src/ui/screens/starts/StartsScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { SessionsTab } from '../../src/ui/task-tabs/sessions/SessionsTab';
 import { T0 } from '../core/log/world';
@@ -57,8 +66,9 @@ const node = (n: number, task: string, parent: number | null, model: string | nu
   created_at: at(n),
 });
 
-/** The attention record of a task as the hub sends it in the task's row (`attention_row`), with its state. */
-const record = (task: string, state: WorkState, updated = at(0)): AttentionRow => ({
+/** The attention record of a task as the hub sends it in the task's row (`attention_row`), with its state (a state
+ *  this client does not know as well). */
+const record = (task: string, state: string, updated = at(0)): AttentionRow => ({
   task_id: task,
   category: 'needs_decision',
   reason: 'merge',
@@ -73,18 +83,34 @@ const record = (task: string, state: WorkState, updated = at(0)): AttentionRow =
   since_kind: 'needs_decision',
   overview: 'waiting',
   situation: 'merge',
-  work_state: state,
+  work_state: state as WorkState,
   next_action: null,
   waits_for: null,
 });
 
+/** The hub's group of each state (`GROUP_OF_STATE` of `agent_hub.sessions.starts`); another state has none. */
+const GROUP_OF: Readonly<Record<string, string>> = {
+  merge: 'waiting',
+  waiting: 'waiting',
+  working: 'running',
+  noagent: 'noagent',
+  done: 'finished',
+};
+
+/** The key of a creator's card, as the hub forms it (`creator_key`). */
+const cardKey = (creator: unknown): string => {
+  if (creator === null) return 'unknown';
+  const { kind, id, session } = creator as { kind: string; id: string; session: Session | null };
+  return session === null ? `${kind}:${id}` : `session:${session.session_id}`;
+};
+
 /** The hub of the test: the tasks with their creators and states, the sessions and the pins of the person (central,
- *  E-50). */
+ *  E-50); it answers each task's record and group and counts the figures of each creator's card as the hub does. */
 class Hub {
   readonly pins = new Map<string, string>();
   /** The state of each task on its attention record, sent in the task's row (no entry or null: no record). */
-  readonly states = new Map<string, WorkState | null>();
-  /** An older hub: its task rows carry no `attention` at all. */
+  readonly states = new Map<string, string | null>();
+  /** An older hub: no `attention`, `group` or `creators` at all. */
   legacy = false;
   sessions: Session[] = [];
   tasks: { task: Record<string, unknown>; creator: unknown }[] = [];
@@ -121,8 +147,11 @@ class Hub {
           const state = this.states.get(id) ?? null;
           // each row with its record as of the read (`updated_at` the read's time), as the hub reads it
           const attention = state === null ? null : record(id, state, at(this.clock));
-          const task = this.legacy ? item.task : { ...item.task, attention };
-          return { ...item, task, pinned_at: this.pins.get(id) ?? null };
+          const pinned_at = this.pins.get(id) ?? null;
+          if (this.legacy) return { ...item, pinned_at };
+          const group = state === null ? null : (GROUP_OF[state] ?? null);
+          const task: Record<string, unknown> = { ...item.task, attention };
+          return { ...item, task, pinned_at, group };
         })
         .sort(
           (a, b) =>
@@ -137,6 +166,27 @@ class Hub {
       const models = [...counts]
         .map(([model, count]) => ({ model, count }))
         .sort((a, b) => b.count - a.count || (a.model ?? '').localeCompare(b.model ?? ''));
+      // the figures of each creator's card: its distinct tasks and per group its tasks, none in a cut read
+      const cards = new Map<string, { creator: unknown; tasks: Set<string>; of: (string | null)[] }>();
+      for (const item of tasks) {
+        const key = cardKey(item.creator);
+        const card = cards.get(key) ?? { creator: item.creator, tasks: new Set(), of: [] };
+        card.tasks.add(item.task.task_id as string);
+        card.of.push((item as { group?: string | null }).group ?? null);
+        cards.set(key, card);
+      }
+      const creators = [...cards.values()].map((card) => ({
+        creator: card.creator,
+        tasks: card.tasks.size,
+        groups: card.of.includes(null)
+          ? null
+          : Object.fromEntries(
+              ['waiting', 'running', 'noagent', 'finished'].map((group) => [
+                group,
+                card.of.filter((of) => of === group).length,
+              ]),
+            ),
+      }));
       return {
         generated_at: at(this.clock),
         tasks,
@@ -144,6 +194,7 @@ class Hub {
         sessions,
         sessions_cut: this.cut,
         totals: { sessions: sessions.length + this.uncounted, models },
+        ...(!this.legacy && { creators: this.more > 0 || this.cut ? null : creators }),
       };
     });
     for (const task of [T1, T2, T3]) {
@@ -210,6 +261,12 @@ function wrap(store: Store, context: TaskWorld['context'], children: ReactNode) 
   );
 }
 
+/** The session page a link leads to: its organization and session as the route names them. */
+function SessionPage() {
+  const { org, session } = useParams();
+  return <p data-testid="session-page" data-org={org} data-session={session} />;
+}
+
 function mount(t: TaskWorld, query = '', store: Store = t.store, context: TaskWorld['context'] = t.context) {
   return render(
     wrap(
@@ -218,6 +275,7 @@ function mount(t: TaskWorld, query = '', store: Store = t.store, context: TaskWo
       <MemoryRouter initialEntries={[`/o/${t.org}/starts${query}`]}>
         <Routes>
           <Route path="/o/:org/starts" element={<StartsScreen />} />
+          <Route path="/o/:org/s/:session" element={<SessionPage />} />
           <Route path="*" element={<p data-testid="elsewhere">elsewhere</p>} />
         </Routes>
       </MemoryRouter>,
@@ -354,7 +412,8 @@ describe('who started whom', () => {
     const menuOf = () => screen.getAllByTestId('starts.node').find((item) => item.dataset.key === sid(1))!;
     fireEvent.click(within(menuOf()).getByTestId('starts.row.more'));
     fireEvent.click(within(menuOf()).getByTestId('starts.link'));
-    expect(screen.getByTestId('elsewhere')).toBeTruthy();
+    const page = screen.getByTestId('session-page');
+    expect([page.dataset.org, page.dataset.session]).toEqual([t.org, sid(1)]);
   });
 
   it('stores a pin at the hub: the task moves to the top, also in another browser of the person', async () => {
@@ -391,8 +450,8 @@ describe('who started whom', () => {
     const { t } = await setup();
     mount(t);
     await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
-    // the person's own card open with its tasks in their group (no state known yet: "Waiting"), their subagents
-    // closed; the agent's card closed
+    // the person's own card open with its tasks in the group the hub names, their subagents closed; the agent's card
+    // closed
     expect(listed()).toEqual([`user:${t.me.id}`, '[waiting]', sid(1), `agent:${AGENT}`]);
     const toggle = within(nodes()[1]!).getByTestId('starts.toggle');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -714,35 +773,42 @@ describe('the groups of a creator', () => {
     mount(t);
     await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
     const me = `user:${t.me.id}`;
-    // grouped from the one read: no other request, no record put by hand (`loadStarts` puts the records into the store
-    // before it hands the tree to the page)
+    // grouped from the one read: no other request, nothing of the shared attention store
     expect(screen.getAllByTestId('starts.group').length).toBe(4);
     expect(starts(t.client, t)).toHaveLength(1);
     expect(t.client.calls.filter((call) => /\/tasks(\?|$)/.test(call.target))).toEqual([]);
+    expect(t.store.getState().attention.rows).toEqual({});
     expect(groups()).toEqual([
       [me, 'waiting', 2, true],
       [me, 'running', 1, true],
-      [me, 'notstarted', 1, false],
+      [me, 'noagent', 1, false],
       [me, 'finished', 1, false],
     ]);
     // in the read's order within a group
-    expect(listed()).toEqual([me, '[waiting]', sid(2), sid(1), '[running]', sid(3), '[notstarted]', '[finished]']);
-    // the group and the ring with its word never contradict each other: both read the hub's state of the task
+    expect(listed()).toEqual([me, '[waiting]', sid(2), sid(1), '[running]', sid(3), '[noagent]', '[finished]']);
+    // the group and the ring with its word never contradict each other: both come from the read
     const states = screen.getAllByTestId('starts.state').map((item) => item.dataset.state);
     expect(states).toEqual(['merge', 'waiting', 'working']);
-    // the head: how many it started, how many wait and run
+    // the head of the open card: how many it started, once; its groups carry their own counts
     const head = screen.getByTestId('starts.origin');
-    expect(within(head).getByTestId('starts.started').textContent).toBe('started 5 tasks');
-    expect(within(head).getByTestId('starts.head.waiting').textContent).toBe('2 waiting ·');
-    expect(within(head).getByTestId('starts.head.running').textContent).toBe('1 running');
+    expect(within(head).getByTestId('starts.head.counts').textContent).toBe('started 5 tasks');
+    expect(within(head).queryByTestId('starts.head.waiting')).toBeNull();
+    // closed, the head also says how many wait and run
+    fireEvent.click(within(head).getByTestId('starts.toggle'));
+    const closed = screen.getByTestId('starts.origin');
+    expect(within(closed).getByTestId('starts.head.waiting').textContent).toBe('2 waiting ·');
+    expect(within(closed).getByTestId('starts.head.running').textContent).toBe('1 running');
     // each part keeps its words on one line with the separator after it: a line never starts with "·"
-    expect(within(head).getByTestId('starts.head.counts').textContent).toBe('started 5 tasks · 2 waiting · 1 running');
-    const parts = within(head).getByTestId('starts.head.counts').querySelectorAll(':scope > span');
+    expect(within(closed).getByTestId('starts.head.counts').textContent).toBe(
+      'started 5 tasks · 2 waiting · 1 running',
+    );
+    const parts = within(closed).getByTestId('starts.head.counts').querySelectorAll(':scope > span');
     expect([...parts].map((part) => [part.className, (part.textContent ?? '').startsWith('·')])).toEqual([
       ['inline-block whitespace-nowrap', false],
       ['inline-block whitespace-nowrap', false],
       ['inline-block whitespace-nowrap', false],
     ]);
+    fireEvent.click(within(closed).getByTestId('starts.toggle'));
     // a task's row: the menu right after the title, the facts after it on a phone (`order-last`)
     const row = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(2))!;
     const children = [...row.children];
@@ -750,10 +816,12 @@ describe('the groups of a creator', () => {
     const title = children.findIndex((child) => child.querySelector('[data-testid="starts.task"]') !== null);
     expect(menu).toBeGreaterThan(title);
     expect(children.slice(title + 1, menu).every((child) => child.className.includes('max-md:order-last'))).toBe(true);
-    // the group row: its label, its count and its disclosure in one button, a divider above every group but the first
-    const toggle = groupToggle(me, 'notstarted');
+    // the group row: the shared toggle of a list row with its label, its count and its chevron, a divider above every
+    // group but the first
+    const toggle = groupToggle(me, 'noagent');
     expect(toggle.tagName).toBe('BUTTON');
-    expect(toggle.textContent).toBe('Not started1');
+    expect(toggle.textContent).toBe('No agent1');
+    expect(toggle).not.toHaveAttribute('aria-controls');
     expect(toggle.className).toContain('min-h-11');
     expect(toggle.parentElement!.className).toBe('border-t border-gray-200');
     expect(groupToggle(me, 'waiting').parentElement!.className).toBe('');
@@ -766,10 +834,11 @@ describe('the groups of a creator', () => {
     await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
     const me = `user:${t.me.id}`;
     expect(groups()).toEqual([
-      [me, 'notstarted', 1, true],
+      [me, 'noagent', 1, true],
       [me, 'finished', 4, false],
     ]);
-    expect(listed()).toEqual([me, '[notstarted]', sid(4), '[finished]']);
+    expect(listed()).toEqual([me, '[noagent]', sid(4), '[finished]']);
+    fireEvent.click(within(screen.getByTestId('starts.origin')).getByTestId('starts.toggle'));
     const head = screen.getByTestId('starts.origin');
     expect(within(head).queryByTestId('starts.head.waiting')).toBeNull();
     expect(within(head).queryByTestId('starts.head.running')).toBeNull();
@@ -799,21 +868,113 @@ describe('the groups of a creator', () => {
     expect(within(unknown).queryByTestId('starts.state')).toBeNull();
     fireEvent.click(within(nodes().at(-1)!).getByTestId('starts.toggle'));
     expect(listed().slice(-3)).toEqual([`agent:${AGENT}`, '[running]', sid(6)]);
-    // the record arrives (the live channel): the groups come, nothing else is read
-    act(() => putAttentionRows(t.store, t.org, [record(T5, 'done', at(500))]));
-    expect(listed().slice(0, 3)).toEqual([me, '[waiting]', sid(2)]);
-    expect(starts(t.client, t)).toHaveLength(1);
   });
 
-  it('reads the answer of an older hub without records as before the groups', async () => {
+  it('shows no group, ring or figure from an older hub, also with records of another page in the store', async () => {
     const { t, hub } = await grouped();
     hub.legacy = true;
+    // another page (a task list) left records of these tasks in the shared store
+    putAttentionRows(t.store, t.org, [record(T1, 'waiting'), record(T3, 'working'), record(T5, 'done')]);
     mount(t);
     await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
     expect(screen.queryByTestId('starts.error')).toBeNull();
     expect(listed()).toEqual([`user:${t.me.id}`, sid(2), sid(1), sid(3), sid(4), sid(5)]);
-    expect(screen.getByTestId('starts.head.counts').textContent).toBe('started 5 tasks');
+    // no figure at all: the hub sent none, and the page counts nothing
+    expect(screen.queryByTestId('starts.head.counts')).toBeNull();
+    expect(screen.queryByTestId('starts.started')).toBeNull();
     expect(screen.queryAllByTestId('starts.state')).toEqual([]);
+  });
+
+  it('does not keep a group of the store for a task whose new state the client does not know', async () => {
+    const { t, hub } = await grouped();
+    // the store holds T3 as running (another page); the hub's newer record names a state this client does not know
+    putAttentionRows(t.store, t.org, [record(T3, 'working')]);
+    hub.states.set(T3, 'later');
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
+    const me = `user:${t.me.id}`;
+    // the hub names no group for it: the person's tasks stand ungrouped, T3 without a ring
+    expect(listed()).toEqual([me, sid(2), sid(1), sid(3), sid(4), sid(5)]);
+    const row = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(3))!;
+    expect(within(row).queryByTestId('starts.state')).toBeNull();
+    expect(screen.getByTestId('starts.head.counts').textContent).toBe('started 5 tasks');
+  });
+
+  it('reads again for a live attention frame of a listed task: group, ring and figures change together', async () => {
+    const { t, hub } = await grouped();
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
+    const me = `user:${t.me.id}`;
+    expect(groups()[1]).toEqual([me, 'running', 1, true]);
+    // T3 finished: the hub says so in a frame through the live channel's own path, and in its next read
+    hub.states.set(T3, 'done');
+    hub.clock += 10;
+    t.clock.now += RELOAD_MS;
+    act(() => {
+      setLiveOrg(t.store, t.org); // the channel of the org, as the live channel binds it
+      applyFrame(t.store, 'attention', record(T3, 'done', at(hub.clock)), t.clock.now);
+      flushAttention(t.store);
+    });
+    await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
+    await waitFor(() =>
+      expect(groups()).toEqual([
+        [me, 'waiting', 2, true],
+        [me, 'noagent', 1, false],
+        [me, 'finished', 2, false],
+      ]),
+    );
+    fireEvent.click(groupToggle(me, 'finished'));
+    const row = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(3))!;
+    expect(within(row).getByTestId('starts.state').dataset.state).toBe('done');
+    // the read holds the frame's record now: nothing asks again
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(starts(t.client, t)).toHaveLength(2);
+  });
+
+  it('reads again after a new connection round, as missed frames are not replayed', async () => {
+    const { t, hub } = await grouped();
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
+    const me = `user:${t.me.id}`;
+    // T1 started running while the channel was down: no frame reached the page
+    hub.states.set(T1, 'working');
+    hub.clock += 10;
+    expect(groups()[0]).toEqual([me, 'waiting', 2, true]);
+    act(() => {
+      applyFrame(t.store, 'hello', {}, t.clock.now);
+    });
+    await waitFor(() => expect(starts(t.client, t)).toHaveLength(2));
+    await waitFor(() =>
+      expect(groups().slice(0, 2)).toEqual([
+        [me, 'waiting', 1, true],
+        [me, 'running', 2, true],
+      ]),
+    );
+  });
+
+  it('puts a task that already has a result into "No agent", the words of its ring', async () => {
+    const { t, hub } = await grouped();
+    // the hub gives a task whose agent ended its turn with a result the state "noagent" (done/idle)
+    hub.states.set(T1, 'noagent');
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
+    const me = `user:${t.me.id}`;
+    fireEvent.click(groupToggle(me, 'noagent'));
+    expect(groupToggle(me, 'noagent').textContent).toBe('No agent2');
+    const row = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(1))!;
+    expect(within(row).getByTestId('starts.state').textContent).toBe('No agent');
+  });
+
+  it('counts a task with two main sessions once, both sessions staying rows of its group', async () => {
+    const { t, hub } = await grouped();
+    // T3 was continued: a second main session of the same task
+    hub.sessions.push(node(9, T3, null));
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
+    const me = `user:${t.me.id}`;
+    expect(listed().slice(4, 7)).toEqual(['[running]', sid(3), sid(9)]);
+    expect(groups()[1]).toEqual([me, 'running', 1, true]);
+    expect(screen.getByTestId('starts.head.counts').textContent).toBe('started 5 tasks');
   });
 
   it('opens and closes a group with its button, the focus staying on it', async () => {
@@ -830,7 +991,7 @@ describe('the groups of a creator', () => {
     expect(document.activeElement).toBe(finished);
     fireEvent.click(groupToggle(me, 'waiting'));
     expect(groupToggle(me, 'waiting')).toHaveAttribute('aria-expanded', 'false');
-    expect(listed()).toEqual([me, '[waiting]', '[running]', sid(3), '[notstarted]', '[finished]', sid(5)]);
+    expect(listed()).toEqual([me, '[waiting]', '[running]', sid(3), '[noagent]', '[finished]', sid(5)]);
     // the last open group ends the card 16 px below its last row; a closed card ends below its head
     const last = nodes().at(-1)!;
     expect(last.className).toContain('rounded-b-xl');
@@ -881,7 +1042,7 @@ describe('the groups of a creator', () => {
     await waitFor(() => expect(row().dataset.pinned).toBe('true'));
     expect(hub.pins.has(T1)).toBe(true);
     // first in "Waiting" now; the other groups as they were
-    expect(listed()).toEqual([me, '[waiting]', sid(1), sid(2), '[running]', sid(3), '[notstarted]', '[finished]']);
+    expect(listed()).toEqual([me, '[waiting]', sid(1), sid(2), '[running]', sid(3), '[noagent]', '[finished]']);
   });
 
   it('shows no count of a group or of the head when the read is cut (rule E-58)', async () => {
@@ -893,7 +1054,7 @@ describe('the groups of a creator', () => {
     expect(groups()).toEqual([
       [me, 'waiting', null, true],
       [me, 'running', null, true],
-      [me, 'notstarted', null, false],
+      [me, 'noagent', null, false],
       [me, 'finished', null, false],
     ]);
     expect(screen.queryByTestId('starts.started')).toBeNull();
@@ -912,9 +1073,101 @@ describe('the groups of a creator', () => {
     await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
     const top = `session:${sid(30)}`;
     expect(listed()).toEqual([top, '[waiting]', sid(1), '[running]', sid(3)]);
-    const head = screen.getAllByTestId('starts.session')[0]!;
-    expect(within(head).getByTestId('starts.started').textContent).toBe('started 2 tasks');
-    expect(within(head).getByTestId('starts.head.counts').textContent).toBe('started 2 tasks · 1 waiting · 1 running');
+    const head = () => screen.getAllByTestId('starts.session')[0]!;
+    expect(within(head()).getByTestId('starts.head.counts').textContent).toBe('started 2 tasks');
+    fireEvent.click(within(head()).getByTestId('starts.toggle'));
+    expect(within(head()).getByTestId('starts.head.counts').textContent).toBe(
+      'started 2 tasks · 1 waiting · 1 running',
+    );
+  });
+});
+
+describe('the memo of the rows', () => {
+  // the items of the windowed list as the page builds them (`sameItem` decides whether a row renders again)
+  const toggle = () => undefined;
+  const pin = () => undefined;
+  const tree = { kind: 'origin', key: 'user:x', origin: { kind: 'user', id: 'x' }, children: [] } as const;
+  const group = {
+    kind: 'group',
+    key: 'group:user:x:waiting',
+    group: 'waiting',
+    count: 2,
+    index: 0,
+    open: true,
+    last: false,
+    onToggle: toggle,
+  } as const;
+  const counts = { tasks: 3, groups: { waiting: 2, running: 1, noagent: 0, finished: 0 } };
+  const item = {
+    kind: 'node',
+    row: { node: tree, depth: 0 },
+    counts,
+    org: 'o',
+    main: { id: 't', title: 'Title', state: 'waiting' },
+    linked: true,
+    label: 'Name',
+    pinned: false,
+    busy: false,
+    onPin: pin,
+    first: true,
+    last: false,
+    open: true,
+    onToggle: toggle,
+    cut: false,
+  } as const;
+  type Any = Parameters<typeof sameItem>[0];
+  const same = (a: object, b: object) => sameItem(a as Any, b as Any);
+
+  it('takes a row of the other kind for another row', () => {
+    expect(same(group, item)).toBe(false);
+    expect(same(item, group)).toBe(false);
+  });
+
+  it('keeps a group row with the same fields and renders it again on a change of each', () => {
+    expect(same(group, { ...group })).toBe(true);
+    for (const change of [
+      { key: 'group:user:x:running' },
+      { group: 'running' },
+      { count: 3 },
+      { count: null },
+      { index: 1 },
+      { open: false },
+      { last: true },
+      { onToggle: () => undefined },
+    ])
+      expect(same(group, { ...group, ...change }), JSON.stringify(change)).toBe(false);
+  });
+
+  it('keeps a node row with the same fields and renders it again on a change of each', () => {
+    // the same figures in another object are the same
+    expect(same(item, { ...item, counts: { ...counts, groups: { ...counts.groups } } })).toBe(true);
+    expect(same({ ...item, counts: null, main: null }, { ...item, counts: null, main: null })).toBe(true);
+    for (const change of [
+      { row: { node: { ...tree }, depth: 0 } },
+      { row: { node: tree, depth: 1 } },
+      { counts: null },
+      { counts: { ...counts, tasks: 4 } },
+      { counts: { ...counts, groups: null } },
+      { counts: { ...counts, groups: { ...counts.groups, finished: 1 } } },
+      { org: 'p' },
+      { main: null },
+      { main: { ...item.main, id: 'u' } },
+      { main: { ...item.main, title: 'Other' } },
+      { main: { ...item.main, state: 'working' } },
+      { main: { ...item.main, state: null } },
+      { linked: false },
+      { label: 'Other' },
+      { pinned: true },
+      { busy: true },
+      { onPin: () => undefined },
+      { first: false },
+      { last: true },
+      { open: false },
+      { onToggle: () => undefined },
+      { cut: true },
+    ])
+      expect(same(item, { ...item, ...change }), JSON.stringify(change)).toBe(false);
+    expect(same({ ...item, counts: { ...counts, groups: null } }, item)).toBe(false);
   });
 });
 

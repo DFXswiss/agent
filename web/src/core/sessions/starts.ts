@@ -5,34 +5,34 @@
 // session of the live channel is merged into it and no figure is counted here. No React here; the screen is
 // `ui/screens/starts/StartsScreen.tsx`.
 //
-// - `loadStarts`: the one read with the hub's figures of the head (`totals`); the task rows enter the `tasks` slice
-//   like the rows of a task list (their titles come from the event reader) and their attention records the
-//   `attention` slice (`takeAttention`), an answer that does not fit the contract is `unavailable`. `setPin` pins a task to the top for the signed-in person (`PUT` / `DELETE /v1/tasks/{task}/pin`),
-//   stored on the hub (E-50).
-// - `changedSince`: whether the live channel (`session` frames into the `tasks` slice) brought a session the read does
-//   not show, or changed the model of one it shows: the view reads again then. It compares what the store held, not
-//   times: a session committed just after the read's snapshot but started before its `generated_at` counts as well.
+// - `loadStarts`: the one read with the hub's figures of the head (`totals`) and of each creator's card (`creators`);
+//   the task rows enter the `tasks` slice like the rows of a task list (their titles come from the event reader), each
+//   task's state (its attention record's `work_state`, the ring and word of its row) and group stay with the read and
+//   never enter the shared `attention` slice; an answer that does not fit the contract is `unavailable`. `setPin`
+//   pins a task to the top for the signed-in person (`PUT` / `DELETE /v1/tasks/{task}/pin`), stored on the hub (E-50).
+// - `changedSince`: whether the live channel brought a session the read does not show (`session` frames into the
+//   `tasks` slice), changed the model of one it shows, or brought an attention record of a listed task newer than the
+//   read's (`attention` frames): the view reads again then, so group, ring and figures change together. It compares
+//   what the store held, not times: a session committed just after the read's snapshot but started before its
+//   `generated_at` counts as well.
 // - `startTree`: the nodes. A task's main sessions hang below its creator; a creator is the session the hub named (the
 //   asking session of a captured task or an orchestrator; itself a node of the tree when its task is listed, else a
 //   node of its own at the top), else the agent or the person, else "not recorded". The order is the read's: pinned tasks first, then the newest activity; the
 //   top nodes in the order of the best placed task each holds (also below an orchestrator that is itself a node), a
-//   node's subagents oldest first, then the tasks it created in the read's order. `flattenStarts` lists the nodes depth
-//   first.
+//   node's subagents oldest first, then the tasks it created in the read's order.
 // - `startLines`: the lines of the windowed list. Below a creator its tasks stand in up to four groups ("Waiting",
-//   "Running", "Not started", "Finished", `START_GROUPS`; a group without a task is left out) by the state the ring and
-//   word of each row show (`workStateIn`, `GROUP_OF_STATE`), in the read's order within a group; while a task of a
-//   creator has no known state, that creator's tasks stand ungrouped as one list. Open at first: the signed-in
-//   person's card (else the first), "Waiting" and "Running" (else the first group). The counts of a card's head and of
-//   a group are the rows the read lists below it, none in a cut read.
+//   "Running", "No agent", "Finished", `START_GROUPS`; a group without a task is left out) as the hub names each
+//   task's group, in the read's order within a group; while a task of a creator has no group, that creator's tasks
+//   stand ungrouped as one list. Open at first: the signed-in person's card (else the first), "Waiting" and "Running"
+//   (else the first group). The figures of a card's head and of a group are the hub's (`creators`), none without them.
 // - Shown per session: the short ID (`shortId`), the model (`modelName`; its family picks the colour, `modelFamily`),
-//   the start time and how many sessions or tasks it started. Nothing of a session's content.
+//   the start time and how many subagents it started. Nothing of a session's content.
 import { modelName } from '../chat/claude';
 import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { isTaskRow, putTasks, type SessionEntry, type TaskRow, type TasksState } from '../store/slices/tasks';
-import type { WorkState } from '../store/slices/attention';
-import { type ListedRow, takeAttention } from '../tasks/list';
+import { type AttentionRow, type AttentionState, isAttentionRow, type WorkState } from '../store/slices/attention';
 import type { TasksContext } from '../tasks/pull';
 
 /** The most tasks and sessions one read lists (`contracts/api/session-starts.response.json`). */
@@ -57,10 +57,34 @@ export interface StartCreator {
   readonly session: StartSession | null;
 }
 
+/** The groups of a creator's tasks on the page as the hub names them (`start_task.group`), in their order. */
+export const START_GROUPS = ['waiting', 'running', 'noagent', 'finished'] as const;
+export type StartGroup = (typeof START_GROUPS)[number];
+
+/** The version of a task's attention record in the read (`changedSince`: a newer one in the store reads again). */
+export interface RecordVersion {
+  readonly updatedAt: string;
+  readonly seq: number;
+}
+
 export interface StartTask {
   readonly task: TaskRow;
   readonly pinned_at: string | null;
   readonly creator: StartCreator | null;
+  /** The task's state as this read names it (its attention record's `work_state`): the ring and word of its row;
+   *  null without a record, with a state this client does not know, and from an older hub. */
+  readonly state: WorkState | null;
+  /** The version of that record, null without one. */
+  readonly record: RecordVersion | null;
+  /** The task's group as the hub names it, null without one (and from an older hub). */
+  readonly group: StartGroup | null;
+}
+
+/** The figures of a creator's card as the hub counted them (`start_count`): its distinct tasks and per group its
+ *  tasks (null while a task of the creator has no group). */
+export interface CardCounts {
+  readonly tasks: number;
+  readonly groups: Readonly<Record<StartGroup, number>> | null;
 }
 
 export interface Starts {
@@ -74,6 +98,9 @@ export interface Starts {
   /** The figures of the head as the hub counted them over every session of the listed tasks (owner rule 2026-12-10:
    *  the client counts nothing): the sessions and per model (null: none known), most used first. */
   readonly totals: StartTotals;
+  /** The figures of each creator's card by its key (`originKey`), as the hub counted them; null in a cut read and
+   *  from an older hub (the page then shows no figure of a card). */
+  readonly creators: ReadonlyMap<string, CardCounts> | null;
   /** The sessions the store held when the read was sent (`changedSince`). */
   readonly seen: ReadonlySet<string>;
 }
@@ -112,13 +139,58 @@ const isCreator = (value: unknown): value is StartCreator =>
   isText(value.id) &&
   (value.session === null || isStartSession(value.session));
 
-const isStartTask = (value: unknown): value is StartTask =>
+const isGroup = (value: unknown): value is StartGroup => START_GROUPS.includes(value as StartGroup);
+
+/** A task of the answer: its row (with its attention record, `task_row.attention`), pin, creator and group. */
+interface ListedStart {
+  readonly task: TaskRow & { readonly attention?: unknown };
+  readonly pinned_at: string | null;
+  readonly creator: StartCreator | null;
+  readonly group?: StartGroup | null;
+}
+
+const isListedStart = (value: unknown): value is ListedStart =>
   isRecord(value) &&
   isTaskRow(value.task) &&
   (value.pinned_at === null || isTime(value.pinned_at)) &&
-  (value.creator === null || isCreator(value.creator));
+  (value.creator === null || isCreator(value.creator)) &&
+  (value.group === undefined || value.group === null || isGroup(value.group));
 
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
+const isGroups = (value: unknown): value is Record<StartGroup, number> =>
+  isRecord(value) &&
+  Object.keys(value).length === START_GROUPS.length &&
+  START_GROUPS.every((group) => isCount(value[group]));
+
+const isStartCount = (value: unknown): value is { readonly creator: StartCreator | null } & CardCounts =>
+  isRecord(value) &&
+  (value.creator === null || isCreator(value.creator)) &&
+  isCount(value.tasks) &&
+  value.tasks > 0 &&
+  (value.groups === null || isGroups(value.groups));
+
+/** The `creators` of an answer: absent (an older hub) or null (a cut read) is no figure, a list of `start_count`s
+ *  the figures by card key; `undefined` for another form (the answer is refused). */
+function readCreators(value: unknown): ReadonlyMap<string, CardCounts> | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (!Array.isArray(value) || !value.every(isStartCount)) return undefined;
+  return new Map(value.map((item) => [originKey(item.creator), { tasks: item.tasks, groups: item.groups }]));
+}
+
+/** A task of the answer as the page uses it: the row without its record, the record's state and version, the group;
+ *  a record of another task, or one outside the contract (also with a state this client does not know), names none. */
+function startTask({ task: { attention, ...row }, pinned_at, creator, group }: ListedStart): StartTask {
+  const record = isAttentionRow(attention) && attention.task_id === row.task_id ? attention : null;
+  return {
+    task: row,
+    pinned_at,
+    creator,
+    state: record?.work_state ?? null,
+    record: record === null ? null : { updatedAt: record.updated_at, seq: record.seq },
+    group: group ?? null,
+  };
+}
 
 const isModelTotal = (value: unknown): boolean =>
   isRecord(value) && isTextOrNull(value.model) && isCount(value.count) && value.count > 0;
@@ -127,34 +199,36 @@ const isTotals = (value: unknown): value is StartTotals =>
   isRecord(value) && isCount(value.sessions) && Array.isArray(value.models) && value.models.every(isModelTotal);
 
 /**
- * The start tree of `org`; the task rows enter the store (not after a sign-out). A hub must not slip in another org's
- * task or a session of a task it did not list: such rows are left out.
+ * The start tree of `org`; the task rows enter the store (not after a sign-out), their attention records do not: the
+ * page groups, rings and counts from this answer alone, never from a record another page left in the store. A hub
+ * must not slip in another org's task or a session of a task it did not list: such rows are left out.
  */
 export async function loadStarts(context: TasksContext, org: string): Promise<Starts> {
   const generation = context.store.generation;
   const seen = new Set(Object.values(context.store.getState().tasks.sessions).map((entry) => entry.row.session_id));
   const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/session-starts`);
+  const creators = isRecord(body) ? readCreators(body.creators) : undefined;
   const valid =
     isRecord(body) &&
     isTime(body.generated_at) &&
     Array.isArray(body.tasks) &&
-    body.tasks.every(isStartTask) &&
+    body.tasks.every(isListedStart) &&
     isCount(body.more) &&
     Array.isArray(body.sessions) &&
     body.sessions.every(isStartSession) &&
     typeof body.sessions_cut === 'boolean' &&
-    isTotals(body.totals);
+    isTotals(body.totals) &&
+    creators !== undefined;
   if (!valid) throw new HubError('unavailable', 200);
-  const found = (body.tasks as StartTask[]).filter((item) => item.task.org_id === org);
-  const listed = new Set(found.map((item) => item.task.task_id));
-  // each task row brings its attention record (absent from an older hub): it enters the `attention` slice as a task
-  // list's do (`takeAttention`), so the groups follow the hub's state from this read alone; an answer after a sign-out
-  // writes nothing into the next person's store
-  const rows = found.map((item) => item.task as ListedRow);
-  const fresh = context.store.generation === generation;
-  const plain = fresh ? takeAttention(context.store, rows) : rows.map(({ attention: _attention, ...row }) => row);
-  if (fresh) putTasks(context.store, plain);
-  const tasks = found.map((item, index) => ({ ...item, task: plain[index]! }));
+  const tasks = (body.tasks as ListedStart[]).filter((item) => item.task.org_id === org).map(startTask);
+  const listed = new Set(tasks.map((item) => item.task.task_id));
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation === generation) {
+    putTasks(
+      context.store,
+      tasks.map((item) => item.task),
+    );
+  }
   return {
     generatedAt: body.generated_at as string,
     tasks,
@@ -162,6 +236,7 @@ export async function loadStarts(context: TasksContext, org: string): Promise<St
     sessions: (body.sessions as StartSession[]).filter((item) => listed.has(item.task_id)),
     sessionsCut: body.sessions_cut as boolean,
     totals: body.totals as StartTotals,
+    creators,
     seen,
   };
 }
@@ -184,21 +259,42 @@ export function fromEntry(entry: SessionEntry): StartSession {
   };
 }
 
+/** Whether the record `row` is newer than the read's version `read` (by `updated_at`, then `seq`; none: any is). */
+const newer = (row: AttentionRow, read: RecordVersion | null): boolean => {
+  if (read === null) return true;
+  const delta = parseTime(row.updated_at) - parseTime(read.updatedAt);
+  return delta > 0 || (delta === 0 && row.seq > read.seq);
+};
+
 /**
  * Whether the live channel brought a change of `org` the read does not show (module comment), so the view reads the
  * hub again: a session that reached the store after the read was sent and that the read does not list (started since,
- * also in a task created since), or a listed session whose model changed since. A session the store held already when
- * the read was sent is in a task or beyond a cut the read left out on purpose and asks nothing.
+ * also in a task created since), a listed session whose model changed since, or an attention record of a listed task
+ * newer than the one of the read (an `attention` frame: its group, ring and the hub's counts change together with the
+ * next read). A session the store held already when the read was sent is in a task or beyond a cut the read left out
+ * on purpose and asks nothing; a record in the store that is not newer than the read's asks nothing either.
  */
-export function changedSince(starts: Starts, org: string, sessions: TasksState['sessions']): boolean {
+export function changedSince(
+  starts: Starts,
+  org: string,
+  sessions: TasksState['sessions'],
+  records: AttentionState['rows'],
+): boolean {
   const known = new Map(starts.sessions.map((item) => [item.session_id, item]));
-  return Object.values(sessions).some((entry) => {
+  const session = Object.values(sessions).some((entry) => {
     if (entry.row.org_id !== org) return false;
     const read = known.get(entry.row.session_id);
     if (read === undefined) return !starts.seen.has(entry.row.session_id);
     const model = fromEntry(entry).model_id;
     return model !== null && model !== read.model_id;
   });
+  return (
+    session ||
+    starts.tasks.some((item) => {
+      const stored = records[item.task.task_id];
+      return stored !== undefined && newer(stored, item.record);
+    })
+  );
 }
 
 /**
@@ -230,10 +326,12 @@ const byStart = (a: StartSession, b: StartSession): number =>
   parseTime(a.created_at) - parseTime(b.created_at) ||
   Number(a.session_id > b.session_id) - Number(a.session_id < b.session_id);
 
-const originKey = (creator: StartCreator | null): string => {
+/** The key of a creator's card: its session where named, else its kind and ID, else `unknown` (the hub's
+ *  `creator_key`, so the hub's figures of a card find it). */
+function originKey(creator: StartCreator | null): string {
   if (creator === null) return 'unknown';
   return creator.session === null ? `${creator.kind}:${creator.id}` : `session:${creator.session.session_id}`;
-};
+}
 
 const originOf = (creator: StartCreator | null): Origin => {
   if (creator === null) return { kind: 'unknown' };
@@ -320,39 +418,6 @@ export interface StartRow {
   readonly depth: number;
 }
 
-/** Every node, depth first. */
-export function flattenStarts(nodes: readonly StartNode[], depth = 0): StartRow[] {
-  return nodes.flatMap((node) => [{ node, depth }, ...flattenStarts(node.children, depth + 1)]);
-}
-
-/** The groups of a creator's tasks, in the order the page shows them (06-web.md section 5.3a). */
-export const START_GROUPS = ['waiting', 'running', 'notstarted', 'finished'] as const;
-export type StartGroup = (typeof START_GROUPS)[number];
-
-/**
- * The group of each task state the hub names (`WORK_STATES`), every one assigned explicitly: "Waiting" holds what
- * needs somebody (waiting for merge, waiting), "Running" the working tasks, "Not started" the tasks without an agent,
- * "Finished" the finished ones.
- */
-export const GROUP_OF_STATE: Readonly<Record<WorkState, StartGroup>> = {
-  merge: 'waiting',
-  waiting: 'waiting',
-  working: 'running',
-  noagent: 'notstarted',
-  done: 'finished',
-};
-
-/** The group of a task state; null for a task without a known state (none yet, or a state this client does not know):
- *  such a task is never counted or shown in a group it may not belong to. */
-export function groupOf(state: string | null): StartGroup | null {
-  return state !== null && Object.prototype.hasOwnProperty.call(GROUP_OF_STATE, state)
-    ? GROUP_OF_STATE[state as WorkState]
-    : null;
-}
-
-/** The state of a task as the ring and word of its row show it (`workStateIn` of the attention records). */
-export type StateOf = (task: string) => string | null;
-
 export interface TaskGroup {
   readonly group: StartGroup;
   /** The nodes of the group in the read's order (pinned first, then the newest activity). */
@@ -360,15 +425,15 @@ export interface TaskGroup {
 }
 
 /**
- * The tasks below a creator in their groups: only groups with a task, in the order of `START_GROUPS`; null while any
- * of them has no known state (`groupOf`), so the creator's tasks stand ungrouped as one list, never one of them in a
- * wrong group (rule E-58).
+ * The nodes below a creator in the groups the hub named for their tasks (`StartTask.group`): only groups with a node,
+ * in the order of `START_GROUPS`; null while one of them has no group (no record, a state the hub does not group, an
+ * older hub, or a node without a task), so the creator's tasks stand ungrouped as one list, never one of them in a
+ * wrong group. Every main session stays a row: a task with two main sessions has both in its group.
  */
-export function groupTasks(nodes: readonly StartNode[], stateOf: StateOf): TaskGroup[] | null {
+export function groupTasks(nodes: readonly StartNode[]): TaskGroup[] | null {
   const by = new Map<StartGroup, StartNode[]>();
   for (const node of nodes) {
-    const task = node.kind === 'session' && node.task !== null ? node.task.task.task_id : null;
-    const group = groupOf(task === null ? null : stateOf(task));
+    const group = node.kind === 'session' && node.task !== null ? node.task.group : null;
     if (group === null) return null;
     by.set(group, [...(by.get(group) ?? []), node]);
   }
@@ -387,17 +452,6 @@ export function cardOpenAtFirst(roots: readonly StartNode[], me: string | null):
   return (own ?? roots[0])?.key ?? null;
 }
 
-/**
- * What the head of a creator's card counts: the rows shown below it, in all and, while the card is grouped, waiting
- * and running (`states`; null while a task of the creator has no known state). The same rule as "started N tasks"
- * before: the number of rows the read lists below the creator, and nothing at all when the read is cut (rule E-58:
- * never a figure that undercounts).
- */
-export interface CardCounts {
-  readonly tasks: number;
-  readonly states: { readonly waiting: number; readonly running: number } | null;
-}
-
 /** The key of a group row: its card's key and the group (never the key of a node, which is a session ID or a kind). */
 export const groupKey = (card: string, group: StartGroup): string => `group:${card}:${group}`;
 
@@ -406,7 +460,8 @@ export type StartLine =
   | {
       readonly kind: 'node';
       readonly row: StartRow;
-      /** The head of a creator's card (depth 0): what it counts; null on every other row and in a cut read. */
+      /** The head of a creator's card (depth 0): the hub's figures of the card; null on every other row, in a cut read
+       *  and from an older hub. */
       readonly counts: CardCounts | null;
       /** Whether what the row started is shown (a row without children: true). */
       readonly open: boolean;
@@ -416,7 +471,7 @@ export type StartLine =
       readonly key: string;
       readonly card: string;
       readonly group: StartGroup;
-      /** The rows of the group; null in a cut read. */
+      /** The group's tasks as the hub counted them; null without the hub's figures. */
       readonly count: number | null;
       /** The place of the group in its card (0: the first, which has no divider above it). */
       readonly index: number;
@@ -425,16 +480,16 @@ export type StartLine =
 
 /**
  * The lines of the page: per creator its head, then its groups (only those with a task) each with the tasks below it
- * when the group is open, each task with its subtree as far as it is open; while a task of the creator has no known
- * state, its tasks follow the head ungrouped (`groupTasks` null). `isOpen` takes a row's key and whether it is open at
- * first (`cardOpenAtFirst`, `groupsOpenAtFirst`; what a session started is closed at first) and answers what the
- * person chose, so a choice holds over a new read. `cut`: the read is cut, no row counts.
+ * when the group is open, each task with its subtree as far as it is open; while a task of the creator has no group,
+ * its tasks follow the head ungrouped (`groupTasks` null). The figures are the hub's (`creators`, by the card's key;
+ * none without them), never counted here. `isOpen` takes a row's key and whether it is open at first
+ * (`cardOpenAtFirst`, `groupsOpenAtFirst`; what a session started is closed at first) and answers what the person
+ * chose, so a choice holds over a new read.
  */
 export function startLines(
   roots: readonly StartNode[],
-  stateOf: StateOf,
+  creators: Starts['creators'],
   me: string | null,
-  cut: boolean,
   isOpen: (key: string, atFirst: boolean) => boolean,
 ): StartLine[] {
   const lines: StartLine[] = [];
@@ -445,16 +500,13 @@ export function startLines(
   };
   const own = cardOpenAtFirst(roots, me);
   for (const root of roots) {
-    const groups = groupTasks(root.children, stateOf);
-    const count = (found: readonly TaskGroup[], group: StartGroup) =>
-      found.find((item) => item.group === group)?.nodes.length ?? 0;
-    const states = groups === null ? null : { waiting: count(groups, 'waiting'), running: count(groups, 'running') };
-    const counts = cut ? null : { tasks: root.children.length, states };
+    const groups = groupTasks(root.children);
+    const counts = creators?.get(root.key) ?? null;
     const open = root.children.length === 0 || isOpen(root.key, root.key === own);
     lines.push({ kind: 'node', row: { node: root, depth: 0 }, counts, open });
     if (root.children.length === 0 || !open) continue;
     if (groups === null) {
-      // a task of unknown state: the creator's tasks as one list, as before the groups
+      // a task without a group: the creator's tasks as one list
       for (const node of root.children) subtree(node, 1);
       continue;
     }
@@ -462,7 +514,8 @@ export function startLines(
     groups.forEach(({ group, nodes }, index) => {
       const key = groupKey(root.key, group);
       const open = isOpen(key, atFirst.has(group));
-      lines.push({ kind: 'group', key, card: root.key, group, count: cut ? null : nodes.length, index, open });
+      const count = counts?.groups?.[group] ?? null;
+      lines.push({ kind: 'group', key, card: root.key, group, count, index, open });
       if (open) for (const node of nodes) subtree(node, 1);
     });
   }

@@ -69,13 +69,7 @@ export function workStateOf(key: string | null): WorkState | null {
  */
 export const STATE_COLUMN = 'work_state';
 
-/** The state of `task` in the attention records `rows` as the hub names it; null while no record (or no state) is
- *  known. The one source of the ring and word of a task row (`selectWorkState`) and of the groups of "Who started
- *  whom" (`core/sessions/starts.ts`), so the two never contradict each other. */
-export const workStateIn = (rows: StoreState['attention']['rows'], task: string): WorkState | null =>
-  rows[task]?.work_state ?? null;
-
 /** The state of a task as the hub names it on its attention record; null while no record (or no state) is known. */
 export function selectWorkState(task: string): (state: StoreState) => WorkState | null {
-  return (state) => workStateIn(state.attention.rows, task);
+  return (state) => state.attention.rows[task]?.work_state ?? null;
 }

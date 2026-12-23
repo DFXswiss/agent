@@ -8,17 +8,19 @@
 // with its disclosure, the title, the model as a word, the time and the count in mono, the pin in the row's menu.
 //
 // Data: one read of the hub (`core/sessions/starts.ts`, `loadStarts`), shown as it is with the hub's figures of the
-// head (owner rule 2026-12-10); live: a session the read does not show or a changed model (`changedSince`) reads the
-// tree again at most once per `RELOAD_MS` of the monitoring overview (one request, never one per session). A pin is
-// stored on the hub for the person (E-50) and the tree is read again. The rows go through `WindowedList`
-// (`starts.tree`), memoized on their content.
+// head and of each creator's card (owner rule 2026-12-10: nothing is counted here); live: a session the read does not
+// show, a changed model or a newer attention record of a listed task (`changedSince`) reads the tree again at most once
+// per `RELOAD_MS` of the monitoring overview (one request, never one per session), and every new connection round
+// reads it again (`useLiveReload`: missed frames are not replayed). A pin is stored on the hub for the person (E-50)
+// and the tree is read again. The rows go through `WindowedList` (`starts.tree`), memoized on their content.
 //
-// Below a creator the tasks stand in up to four groups ("Waiting", "Running", "Not started", "Finished"; `startLines`),
-// each a row of the same flat list with its label, its count and its disclosure: the group follows the state the row's
-// ring and word show (`workStateIn`, the source of `WorkStateLabel`; the records come with the read, `loadStarts`), and a
-// creator with a task of unknown state keeps its tasks ungrouped, the head saying only how many it started. Open at first: the person's own card (else the
-// first), "Waiting" and "Running" (else a creator's first group); what the person opens or closes holds by the row's
-// key over every new read. The counts of a card's head and of a group are the rows the read lists, none in a cut read.
+// Below a creator the tasks stand in up to four groups ("Waiting", "Running", "No agent", "Finished"; `startLines`),
+// each a row of the same flat list with the shared toggle of a list row (`DisclosureTrigger`): the hub names each
+// task's group, and the ring and word of the row come from the same read (never from a record of the shared store); a
+// creator with a task without a group keeps its tasks ungrouped. Open at first: the person's own card (else the first),
+// "Waiting" and "Running" (else a creator's first group); what the person opens or closes holds by the row's key over
+// every new read. The figures of a card's head and of a group are the hub's (`creators`), none without them; an open
+// card's head says only how many tasks it started, a closed one also how many wait and run.
 import '../../../core/i18n/lazy/starts';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -39,6 +41,7 @@ import {
   SESSIONS_MAX,
   setPin,
   type StartGroup,
+  START_GROUPS,
   startLines,
   type StartRow,
   type StartSession,
@@ -46,10 +49,11 @@ import {
   startTree,
   TASKS_MAX,
 } from '../../../core/sessions/starts';
-import { workStateIn } from '../../../core/tasks/workStates';
+import type { WorkState } from '../../../core/store/slices/attention';
 import { taskNumber } from '../../../core/agents/name';
 import type { Directory } from '../../../core/tasks/directory';
 import { sendErrorCode } from '../../../core/tasks/send';
+import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { WindowedList } from '../../lists/WindowedList';
@@ -58,10 +62,11 @@ import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView, useRowInfo, useTitles } from '../tasks/hooks';
 import { keyedWords, useLabeler } from '../../work/TaskName';
 import { PAGE as PAGE_FRAME, PAGE_TITLE } from '../../calm/Page';
+import { DisclosureTrigger } from '../../calm/Disclosure';
 import { RowMenu } from '../../calm/RowMenu';
 import { initials } from '../../work/Avatar';
 import { BUTTON } from '../task/look';
-import { WorkStateLabel } from '../tasks/WorkStateLabel';
+import { WorkStateWord } from '../tasks/WorkStateLabel';
 
 /** Rows shown at first, added per move, rendered at most. */
 export const WINDOW = 100;
@@ -88,15 +93,6 @@ const INDENT: readonly string[] = [
   'ml-[60px] border-l border-gray-200 pl-3',
 ];
 
-/** The design's triangle of a disclosure: down when open, right when closed. */
-function Triangle({ open }: { readonly open: boolean }) {
-  return (
-    <svg viewBox="0 0 12 12" className="h-3 w-3 shrink-0" aria-hidden="true" focusable="false">
-      <path d={open ? 'M1 3.5h10L6 9.5z' : 'M3.5 1v10L9.5 6z'} fill="currentColor" />
-    </svg>
-  );
-}
-
 /** The disclosure of a row whose subtree can be hidden: a 44 px target with the design's triangle. */
 function Disclosure(props: {
   readonly open: boolean;
@@ -113,7 +109,9 @@ function Disclosure(props: {
       onClick={props.onToggle}
       data-testid={props.testId}
     >
-      <Triangle open={props.open} />
+      <svg viewBox="0 0 12 12" className="h-3 w-3" aria-hidden="true" focusable="false">
+        <path d={props.open ? 'M1 3.5h10L6 9.5z' : 'M3.5 1v10L9.5 6z'} fill="currentColor" />
+      </svg>
     </button>
   );
 }
@@ -124,12 +122,12 @@ type Status =
 /** Opens or closes the row `key`, which is open now when `open` (the person's choice holds over a new read). */
 type Toggle = (key: string, open: boolean) => void;
 
-/** The row of a group below a creator ("Waiting", "Running", "Not started", "Finished"). */
+/** The row of a group below a creator ("Waiting", "Running", "No agent", "Finished"). */
 interface GroupItem {
   readonly kind: 'group';
   readonly key: string;
   readonly group: StartGroup;
-  /** The rows of the group; null in a cut read (rule E-58). */
+  /** The group's tasks as the hub counted them; null without the hub's figures. */
   readonly count: number | null;
   /** The place in its card: the first group has no divider above it. */
   readonly index: number;
@@ -144,11 +142,12 @@ type Item = NodeItem | GroupItem;
 interface NodeItem {
   readonly kind: 'node';
   readonly row: StartRow;
-  /** What the head of a creator's card counts (`startLines`); null on every other row and in a cut read. */
+  /** The hub's figures of a creator's card on its head (`startLines`); null on every other row and without them. */
   readonly counts: CardCounts | null;
   readonly org: string;
-  /** A task's main session: the task's ID and its title (or the title's fallback); null on every other node. */
-  readonly main: { readonly id: string; readonly title: string } | null;
+  /** A task's main session: the task's ID, its title (or the title's fallback) and its state as the read names it
+   *  (the ring and word of the row; null: none); null on every other node. */
+  readonly main: { readonly id: string; readonly title: string; readonly state: WorkState | null } | null;
   /** Whether a session node links to its session page (its task is one of the read's). */
   readonly linked: boolean;
   /** The text of a top node that is no session (`originLabel`; empty on every other node). */
@@ -169,13 +168,14 @@ interface NodeItem {
 
 const key = (item: Item): string => (item.kind === 'group' ? item.key : item.row.node.key);
 
-const mainKey = (main: NodeItem['main']): string => (main === null ? '' : `${main.id}\n${main.title}`);
+const mainKey = (main: NodeItem['main']): string =>
+  main === null ? '' : `${main.id}\n${main.title}\n${main.state ?? ''}`;
 
-const sameStates = (a: CardCounts['states'], b: CardCounts['states']): boolean =>
-  a === b || (a !== null && b !== null && a.waiting === b.waiting && a.running === b.running);
+const sameGroups = (a: CardCounts['groups'], b: CardCounts['groups']): boolean =>
+  a === b || (a !== null && b !== null && START_GROUPS.every((group) => a[group] === b[group]));
 
 const sameCounts = (a: CardCounts | null, b: CardCounts | null): boolean =>
-  a === b || (a !== null && b !== null && a.tasks === b.tasks && sameStates(a.states, b.states));
+  a === b || (a !== null && b !== null && a.tasks === b.tasks && sameGroups(a.groups, b.groups));
 
 const sameGroup = (a: GroupItem, b: GroupItem): boolean =>
   a.key === b.key &&
@@ -250,14 +250,16 @@ function Started({ count, tasks = false }: { readonly count: number; readonly ta
   );
 }
 
-/** The head of a creator's card in the design's words: "started 15 tasks · 5 waiting · 2 running", a part with zero
- *  left out, only "started 15 tasks" while the card is not grouped, nothing in a cut read (`counts` null). Each part
- *  keeps its words on one line and carries the separator after it, so a line may break after a "·", never before. */
-function HeadCounts({ counts }: { readonly counts: CardCounts | null }) {
+/** The head of a creator's card with the hub's figures (`counts`; nothing without them): "started 15 tasks"; while the
+ *  card is closed also "· 5 waiting · 2 running" (a part with zero left out), as its open groups carry their own
+ *  counts - the same figure once. Each part keeps its words on one line and carries the separator after it, so a line
+ *  may break after a "·", never before. */
+function HeadCounts({ counts, open }: { readonly counts: CardCounts | null; readonly open: boolean }) {
   const { t, locale } = useI18n();
   if (counts === null) return null;
-  const waiting = counts.states?.waiting ?? 0;
-  const running = counts.states?.running ?? 0;
+  const groups = open ? null : counts.groups;
+  const waiting = groups?.waiting ?? 0;
+  const running = groups?.running ?? 0;
   // the words of a part and the separator that follows it, kept on one line
   const part = (name: 'waiting' | 'running', count: number, more: boolean) => (
     <>
@@ -280,30 +282,32 @@ function HeadCounts({ counts }: { readonly counts: CardCounts | null }) {
   );
 }
 
-/** The row of a group below a creator: one button of at least 44 px with the label, the count in the quiet style and
- *  the disclosure right after it; a thin divider above every group but the first, 16 px below the last line above. */
+/** The row of a group below a creator: the shared toggle of a list row (`DisclosureTrigger`, at least 44 px) with the
+ *  label at the card's content edge and the hub's count in the quiet style; a thin divider above every group but the
+ *  first, 16 px below the last line above. */
 function GroupRow({ item }: { readonly item: GroupItem }) {
   const { t, locale } = useI18n();
-  const label = t(`starts.group.${item.group}`);
   return (
     <div className={item.index === 0 ? '' : 'pt-4'}>
       <div className={item.index === 0 ? '' : 'border-t border-gray-200'}>
-        <button
-          type="button"
-          className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg text-left text-gray-500 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
-          aria-expanded={item.open}
-          onClick={() => item.onToggle(item.key, item.open)}
-          data-testid="starts.group.toggle"
-          data-group={item.group}
-        >
-          <span className="min-w-0 text-sm font-semibold text-gray-900">{label}</span>
-          {item.count !== null && (
-            <span className="font-mono text-xs text-gray-500" data-testid="starts.group.count" data-count={item.count}>
-              {formatNumber(item.count, locale)}
-            </span>
-          )}
-          <Triangle open={item.open} />
-        </button>
+        <DisclosureTrigger
+          open={item.open}
+          onToggle={() => item.onToggle(item.key, item.open)}
+          summary={<span className="text-sm font-semibold text-gray-900">{t(`starts.group.${item.group}`)}</span>}
+          {...(item.count !== null && {
+            hint: (
+              <span
+                className="font-mono text-xs text-gray-500"
+                data-testid="starts.group.count"
+                data-count={item.count}
+              >
+                {formatNumber(item.count, locale)}
+              </span>
+            ),
+          })}
+          testId="starts.group.toggle"
+          data={{ 'data-group': item.group }}
+        />
       </div>
     </div>
   );
@@ -404,7 +408,7 @@ function Node({ item }: { readonly item: NodeItem }) {
               item.label
             )}
           </b>
-          <HeadCounts counts={item.counts} />
+          <HeadCounts counts={item.counts} open={item.open} />
         </span>
         {session !== null && <Meta session={session} started={0} />}
         {level}
@@ -438,7 +442,7 @@ function Node({ item }: { readonly item: NodeItem }) {
           <>
             <b className="font-semibold">{t(ROLE[node.role])}</b>
             {/* a creator's session at the top heads its card like any creator */}
-            <HeadCounts counts={item.counts} />
+            <HeadCounts counts={item.counts} open={item.open} />
           </>
         )}
         {/* a subagent's row: "Subagent", its session page (the ID only on hover: the design shows no ID) */}
@@ -461,7 +465,12 @@ function Node({ item }: { readonly item: NodeItem }) {
       <Meta
         session={session}
         started={item.cut || node.role !== null ? 0 : node.children.length}
-        state={main === null ? undefined : <WorkStateLabel task={main.id} testId="starts.state" />}
+        // the ring and word from the read itself, the source of the row's group too (no state: an empty column)
+        state={
+          main === null ? undefined : main.state === null ? null : (
+            <WorkStateWord state={main.state} testId="starts.state" />
+          )
+        }
       />
       {level}
       <span className="flex h-11 w-11 shrink-0 items-center justify-end">
@@ -577,9 +586,13 @@ export function StartsScreen() {
     code: null,
   });
   const sessions = useStore((store) => store.tasks.sessions, app.store);
-  // a session the read does not show (started since, also in a task created since) or a changed model: read again –
-  // the page shows the hub's read, never a session of the live channel merged into it (owner rule 2026-12-10)
-  useReadAgain(starts !== null && changedSince(starts, org, sessions), loadedAt, reload, app.tasks.now);
+  const records = useStore((store) => store.attention.rows, app.store);
+  // a session the read does not show (started since, also in a task created since), a changed model or a newer
+  // attention record of a listed task (an `attention` frame): read again – the page shows the hub's read, never a
+  // session or record of the live channel merged into it (owner rule 2026-12-10)
+  useReadAgain(starts !== null && changedSince(starts, org, sessions, records), loadedAt, reload, app.tasks.now);
+  // frames missed while the live channel was down are not replayed: read again on every new connection round
+  useLiveReload(app.store, reload);
   const rows = useMemo(() => (starts === null ? [] : starts.tasks.map((item) => item.task)), [starts]);
   useTitles(rows);
   const info = useRowInfo(rows);
@@ -598,9 +611,6 @@ export function StartsScreen() {
     [app, reload],
   );
   const roots = useMemo(() => (starts === null ? [] : startTree(starts)), [starts]);
-  // the groups follow the state the ring and word of each row show (`workStateIn`, the source of `WorkStateLabel`)
-  const records = useStore((store) => store.attention.rows, app.store);
-  const stateOf = useCallback((task: string) => workStateIn(records, task), [records]);
   const me = useStore((store) => store.me.userId, app.store);
   // open at first: the person's own card (else the first), "Waiting" and "Running" (else a creator's first group),
   // what a session started closed (`startLines`); what the person opens or closes is kept by the row's key, also over
@@ -610,7 +620,8 @@ export function StartsScreen() {
   const onToggle = useCallback<Toggle>((rowKey, open) => setChosen((last) => new Map(last).set(rowKey, !open)), []);
   // a cut read lists only part of the tree: no row counts what it started then (rule E-58)
   const cut = starts !== null && (starts.more > 0 || starts.sessionsCut);
-  const lines = useMemo(() => startLines(roots, stateOf, me, cut, isOpen), [roots, stateOf, me, cut, isOpen]);
+  const creators = starts === null ? null : starts.creators;
+  const lines = useMemo(() => startLines(roots, creators, me, isOpen), [roots, creators, me, isOpen]);
   const items = useMemo(() => {
     if (starts === null) return [];
     const listed = new Set(starts.tasks.map((item) => item.task.task_id));
@@ -646,6 +657,7 @@ export function StartsScreen() {
                     : number === null
                       ? t('starts.task.unnamed')
                       : t('starts.task.untitled', { number: String(number) }),
+                state: main.state,
               },
         linked: node.kind === 'session' && listed.has(node.session.task_id),
         label: origin === null ? '' : originLabel(t, origin, directory),

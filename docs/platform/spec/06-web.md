@@ -3217,19 +3217,22 @@ monitoring overview after the last read (§9.1, `RELOAD_MS`, 15 seconds), also a
 The rows are a windowed list
 `starts.tree` (100 rows at first, 50 per move, at most 200), indented by depth up to four levels (deeper rows name their
 level).
-Below a creator at the top (a person, an agent, an orchestrator or asking session, or "Creator not recorded") its tasks stand in up to four groups, in this order: "Waiting", "Running", "Not started", "Finished".
+Below a creator at the top (a person, an agent, an orchestrator or asking session, or "Creator not recorded") its tasks stand in up to four groups, in this order: "Waiting", "Running", "No agent", "Finished".
 A group without a task is not shown, and within a group the read's order stays (pinned first, then the newest activity), so a pin moves a task to the top of its group; the order of the creators stays as it is.
-The group of a task follows the state its row shows as ring and word (`work_state` of its attention record, `workStateIn`): waiting for merge and waiting are "Waiting", working is "Running", no agent is "Not started", finished is "Finished".
-The attention records come with the read itself (each `task_row` carries its `attention`, 03-api.md §4.6) and enter the store as a task list's do, so a direct visit of the page groups from the read alone; live frames keep them current.
-While a task of a creator has no known state (no record, or a state the client does not know, also from an older hub that sends no record), that creator's tasks stand ungrouped as one list and its head says only "started N tasks": no task is shown or counted in a group it may not belong to.
+The hub names each task's group in the read (`group` of `start_task`, 03-api.md §4.6) from the `work_state` of its attention record: waiting for merge and waiting are "Waiting", working is "Running", no agent is "No agent" (also a paused or stuck task and one with a result: the words of the row's ring), finished is "Finished".
+The ring and word of a task's row come from the same read (the `attention` of its `task_row`), never from a record another page left in the browser's store, and the read's records are not put into that store.
+While a task of a creator has no group (no record, or a state the hub does not group, also from an older hub that sends none), that creator's tasks stand ungrouped as one list: no task is shown in a group it may not belong to.
+Every main session stays a row: a task with several main sessions has each of them in its group.
 The subagents below a task, and the tasks an orchestrator inside the tree created, stay in their tree as before.
-A group is a row of the same windowed list: its label at the card's content edge, its count in the quiet mono style and the disclosure right after it, the whole row one button of at least 44 px with `aria-expanded`, a thin divider between two groups.
+A group is a row of the same windowed list with the shared toggle of a list row (`DisclosureTrigger` of `ui/calm/Disclosure.tsx`): its label at the card's content edge, its count in the quiet mono style and the chevron after it, one button of at least 44 px with `aria-expanded`, a thin divider between two groups.
 It has no `aria-controls`: the windowed list has no container per group, and a closed group renders no row it could name.
-Open at first: the person's own card (without one the first card), in a card "Waiting" and "Running" (with neither, its first group); "Not started", "Finished" and what a session started are closed.
+Open at first: the person's own card (without one the first card), in a card "Waiting" and "Running" (with neither, its first group); "No agent", "Finished" and what a session started are closed.
 What the person opens or closes holds by the row's key over every new read of the tree.
-The head of a card reads "started 15 tasks · 5 waiting · 2 running", a part with zero left out; a line breaks only after a separator, never before one.
+The figures of a card are the hub's (`creators` of the read): the distinct tasks of the creator, never its main sessions, and its tasks per group; the browser counts none of them.
+While a card is open its head reads "started 15 tasks" and each group row carries its count; while it is closed its head reads "started 15 tasks · 5 waiting · 2 running", a part with zero left out; a line breaks only after a separator, never before one.
+A cut read (`more` or `sessions_cut`) and an older hub send no figures, and the page then shows none; a card whose tasks have no group shows only how many tasks it started.
+An `attention` frame of a listed task with a record newer than the read's reads the tree again by the same rule as a session the read does not show, so group, ring and figures change together; every new connection round of the live channel reads it again (`useLiveReload`), as missed frames are not replayed.
 On a phone a task's row is its title line with the row menu at its right end, then one or two lines of facts.
-These counts and the count of a group are the number of rows the read lists below the creator, the rule of "started N tasks", and a cut read (`more` or `sessions_cut`) shows none of them (rule E-58).
 The tree of one task is its tab "Sessions" (§5.3, the same view at the scope of the task); a task's title links
 to the task.
 View type of the UI health report: `starts`.

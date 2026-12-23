@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.attention.derive import WORK_STATES
 from agent_hub.attention.read import DONE_WINDOW
 from agent_hub.crypto.encoding import format_time
 from agent_hub.sessions import starts as read
@@ -149,6 +150,70 @@ def test_every_task_carries_its_attention_record_as_in_a_task_list(situation: Si
     assert full[secret]["work_state"] == "working"
     # the view of one task carries its record as well
     assert tree(situation, reader, task=working)["tasks"][0]["task"]["attention"] == records[working]
+
+
+def test_the_hub_counts_each_creators_tasks_and_groups(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Per creator the distinct listed tasks - one task with two main sessions (a continuation) counts once - and its
+    tasks per group, from the records' `work_state`; `groups` null while a task of the creator has no record; a task of
+    a workgroup the caller cannot read counts for nobody; a cut read counts nothing (ADR-715 addendum of 2026-12-23)."""
+    scene = situation.scene
+    reader, writer = scene.reader, scene.writer
+    now = situation.hub.clock()
+    # the reader's tasks: one running task with two main sessions, one finished, one with a result (No agent)
+    running = task(situation, at=now - timedelta(minutes=3))
+    session(situation, running, at=now - timedelta(minutes=3))
+    session(situation, running, at=now - timedelta(minutes=2))  # a second main session of the same task
+    finished = task(situation, at=now - timedelta(minutes=2))
+    session(situation, finished)
+    result = task(situation, at=now - timedelta(minutes=1))
+    session(situation, result)
+    for created in (running, finished, result):
+        meta(situation, created, reader.id)
+    wg = situation.desk.wg
+    situation.insert_record(running, wg, writer.id, ("working", "working"), now)
+    situation.insert_record(finished, wg, writer.id, ("done", "closed"), now)
+    situation.insert_record(result, wg, writer.id, ("done", "idle"), now)
+    # the writer's task without a record, and one in a workgroup the reader cannot read
+    bare = task(situation, at=now - timedelta(minutes=4))
+    session(situation, bare)
+    meta(situation, bare, writer.id)
+    hidden = hidden_workgroup(situation)
+    secret = task(situation, wg=hidden)
+    session(situation, secret, wg=hidden)
+    meta(situation, secret, reader.id, scope=hidden)
+    situation.insert_record(secret, hidden, writer.id, ("working", "working"), now)
+    body = tree(situation, reader)
+    groups = {row["task"]["task_id"]: row["group"] for row in body["tasks"]}
+    assert groups == {running: "running", finished: "finished", result: "noagent", bare: None}
+    # the sessions stay as they are: both main sessions of the running task are in the tree
+    assert [row["task_id"] for row in body["sessions"]].count(running) == 2
+    assert body["creators"] == [
+        {
+            "creator": {"kind": "user", "id": reader.id, "session": None},
+            "tasks": 3,
+            "groups": {"waiting": 0, "running": 1, "noagent": 1, "finished": 1},
+        },
+        {"creator": {"kind": "user", "id": writer.id, "session": None}, "tasks": 1, "groups": None},
+    ]
+    # the writer reads the hidden workgroup: the secret task counts for the reader as its creator there
+    counted = {item["creator"]["id"]: item for item in tree(situation, writer)["creators"]}
+    assert counted[reader.id]["tasks"] == 4
+    assert counted[reader.id]["groups"]["running"] == 2
+    # a cut read counts nothing, by tasks and by sessions alike
+    monkeypatch.setattr(read, "TASKS_MAX", 2)
+    assert tree(situation, reader)["creators"] is None
+    monkeypatch.setattr(read, "TASKS_MAX", 200)
+    monkeypatch.setattr(read, "SESSIONS_MAX", 2)
+    assert tree(situation, reader)["creators"] is None
+
+
+def test_every_task_state_has_its_group() -> None:
+    assert set(read.GROUP_OF_STATE) == set(WORK_STATES)
+    assert set(read.GROUP_OF_STATE.values()) == set(read.GROUPS)
+    assert read.group_of(None) is None
+    assert read.group_of({"work_state": None}) is None
+    assert read.group_of({"work_state": "later"}) is None
+    assert read.creator_key(None) == "unknown"
 
 
 def test_the_creator_is_the_first_author_of_a_task_meta(situation: Situation) -> None:

@@ -6,7 +6,9 @@
   pin first), then the newest activity; with `task` only that task (`404` when it is not listed). Each task with its
   row, the caller's `pinned_at` and its `creator` (`starts(hub).creators[task]`, else the person who created it: its
   `owner_id`, as the task's first `task.meta` is the owner's in the double); its sessions oldest first with ID, task,
-  parent, model and start time. `starts(hub).limit` cuts the tasks like the hub's 200 (`more` counts the rest).
+  parent, model and start time. `starts(hub).limit` cuts the tasks like the hub's 200 (`more` counts the rest). Each
+  task names its `group` (`starts(hub).groups[task]`, else none) and `creators` the figures of each creator's card as
+  the hub counts them (distinct tasks, per group), none in a cut read; `starts(hub).older` answers as an older hub.
 - `PUT` / `DELETE /v1/tasks/{task}/pin` (a task the caller reads, else `404`): `starts(hub).pins[(user, task)]`; a
   repeated pin keeps its time.
 """
@@ -30,6 +32,36 @@ class Starts:
     pins: dict[tuple[str, str], str] = field(default_factory=dict)
     creators: dict[str, Json | None] = field(default_factory=dict)
     limit: int = 200
+    groups: dict[str, str | None] = field(default_factory=dict)
+    """The group the hub names for a task (`start_task.group`; none without an entry)."""
+    older: bool = False
+    """An older hub: no `group` and no `creators`."""
+
+
+def _card(creator: Json | None) -> str:
+    """The key of a creator's card as the hub forms it (`agent_hub.sessions.starts.creator_key`)."""
+    if creator is None:
+        return "unknown"
+    session = creator["session"]
+    return f"session:{session['session_id']}" if session is not None else f"{creator['kind']}:{creator['id']}"
+
+
+def _figures(tasks: list[Json]) -> list[Json]:
+    """The figures of each creator's card as the hub counts them: distinct tasks, per group (none without groups)."""
+    cards: dict[str, Json] = {}
+    for item in tasks:
+        card = cards.setdefault(_card(item["creator"]), {"creator": item["creator"], "tasks": set(), "of": []})
+        card["tasks"].add(item["task"]["task_id"])
+        card["of"].append(item["group"])
+    names = ("waiting", "running", "noagent", "finished")
+    return [
+        {
+            "creator": card["creator"],
+            "tasks": len(card["tasks"]),
+            "groups": None if None in card["of"] else {name: card["of"].count(name) for name in names},
+        }
+        for card in cards.values()
+    ]
 
 
 def starts(hub: HubFake) -> Starts:
@@ -81,17 +113,24 @@ def install(hub: HubFake) -> None:
             key=lambda session: (session["created_at"], session["session_id"]),
         )
         person = {"kind": "user", "session": None}
+        tasks = [
+            {
+                "task": found["task"],
+                "pinned_at": held.pins.get((user, found["task"]["task_id"])),
+                "creator": held.creators.get(found["task"]["task_id"], person | {"id": found["task"]["owner_id"]}),
+                "group": held.groups.get(found["task"]["task_id"]),
+            }
+            for found in page
+        ]
+        more = len(rows) - len(page)
+        extra: Json = {} if held.older else {"creators": None if more else _figures(tasks)}
+        if held.older:
+            tasks = [{key: value for key, value in item.items() if key != "group"} for item in tasks]
         return 200, {
+            **extra,
             "generated_at": now_ms_text(),
-            "tasks": [
-                {
-                    "task": found["task"],
-                    "pinned_at": held.pins.get((user, found["task"]["task_id"])),
-                    "creator": held.creators.get(found["task"]["task_id"], person | {"id": found["task"]["owner_id"]}),
-                }
-                for found in page
-            ],
-            "more": len(rows) - len(page),
+            "tasks": tasks,
+            "more": more,
             "sessions": [{name: session.get(name) for name in SESSION_FIELDS} for session in sessions],
             "sessions_cut": False,
             # the head's figures as the hub counts them (most used model first, then by model)

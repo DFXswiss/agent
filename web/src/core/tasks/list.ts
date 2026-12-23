@@ -34,29 +34,7 @@ import { readWithZone } from '../work/zone';
 export const PAGE_SIZE = 50;
 
 /** A row of the list as the hub sends it: the task row with its attention record (null while the hub has none). */
-export type ListedRow = TaskRow & { readonly attention?: unknown };
-
-/**
- * The task rows of a read whose rows each bring their attention record (a task list, and the task rows of "Who started
- * whom", `core/sessions/starts.ts`): every record of the right task enters the `attention` slice of the row's org, where
- * live frames keep it current and an older record never replaces a newer one (`putAttentionRows`); the rows come back
- * without it. A row without a record (null, absent from an older hub, or not of its task) puts nothing. The caller
- * checks that no sign-out came between the request and this call.
- */
-export function takeAttention(store: Store, listed: readonly ListedRow[]): TaskRow[] {
-  const rows = listed.map(({ attention: _attention, ...row }): TaskRow => row);
-  const records = listed.flatMap(({ attention, task_id, org_id }) =>
-    isAttentionRow(attention) && attention.task_id === task_id ? [{ org: org_id, row: attention }] : [],
-  );
-  for (const org of new Set(records.map((record) => record.org))) {
-    putAttentionRows(
-      store,
-      org,
-      records.filter((record) => record.org === org).map((record) => record.row),
-    );
-  }
-  return rows;
-}
+type ListedRow = TaskRow & { readonly attention?: unknown };
 
 const NO_ROWS: readonly TaskRow[] = [];
 const rowsCache = new WeakMap<TaskList, { readonly tasks: TasksState['tasks']; readonly rows: readonly TaskRow[] }>();
@@ -120,7 +98,20 @@ export async function loadTasks(
       (body.next_before === null || typeof body.next_before === 'string');
     if (!valid) throw new HubError('unavailable', 200);
     if (store.generation !== generation) return [];
-    const rows = takeAttention(store, body.tasks as ListedRow[]);
+    // each row brings its attention record (the hub's state of the row): it enters the `attention` slice, where
+    // live frames keep it current; the task row is kept without it
+    const listed = body.tasks as ListedRow[];
+    const rows = listed.map(({ attention: _attention, ...row }): TaskRow => row);
+    const records = listed.flatMap(({ attention, task_id, org_id }) =>
+      isAttentionRow(attention) && attention.task_id === task_id ? [{ org: org_id, row: attention }] : [],
+    );
+    for (const org of new Set(records.map((record) => record.org))) {
+      putAttentionRows(
+        store,
+        org,
+        records.filter((record) => record.org === org).map((record) => record.row),
+      );
+    }
     listPage(store, { wg, state: filter, rows, nextBefore: body.next_before as string | null, first: !more, refresh });
     // the per-reader object of each row (work management, ADR-906 section 11; absent while the switch is off)
     putListReaders(
