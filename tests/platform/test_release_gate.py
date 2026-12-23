@@ -2183,6 +2183,12 @@ STATUS_JOBS = (
 """The jobs that may write commit statuses besides the release gate: the commit statuses of dispatched runs (ADR-2111),
 each job with exactly `contents: read` and `statuses: write`, its steps pinned by tests/platform/dispatch_status.py; the
 gate `ci-after-review-1.yml` holds the right at the workflow level for its `pending` before each dispatch."""
+REPORT_JOBS = {
+    ("platform-release-suites.yml", f"report-{Path(target).stem}") for target in dispatch_status.HEAVY_STEPS
+} - {("platform-release-suites.yml", "report-platform-guest-linux")}
+"""The `report <suite>` jobs of the release suites: besides their dispatch of the gate (`actions: write`) they turn a
+pending status of a suite that ended without passing into `error` (ADR-2111, amendment of 2026-12-23), with exactly
+`dispatch_status.REPORT_PERMISSIONS`; their steps are pinned by tests/platform/test_ci_start_rule.py."""
 
 
 def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
@@ -2195,6 +2201,9 @@ def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
             scope = job.get("permissions")
             assert scope != "write-all", (name, job_name)
             if isinstance(scope, dict) and scope.get("statuses") == "write":
+                if (name, job_name) in REPORT_JOBS:
+                    assert scope == dispatch_status.REPORT_PERMISSIONS, (name, job_name)
+                    continue
                 assert (name, job_name) in STATUS_JOBS, (name, job_name)
                 assert scope == dispatch_status.PERMISSIONS, (name, job_name)
 

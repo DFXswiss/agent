@@ -142,7 +142,7 @@ def test_a_called_suite_gets_the_right_to_post_its_status() -> None:
             assert job["permissions"] == ds.PERMISSIONS, job_name
             assert Path(job["uses"]).name in ds.HEAVY_STEPS, job_name
         else:
-            assert job["permissions"] == {"actions": "write", "contents": "read"}, job_name
+            assert job["permissions"] == ds.REPORT_PERMISSIONS, job_name
 
 
 def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispatch() -> None:
@@ -154,6 +154,11 @@ def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispat
             continue
         for job in (load(path.name).get("jobs") or {}).values():
             for step in status_steps(job):
+                if step["run"] == ds.CLEANUP_RUN:
+                    # the cleanup of a report job of the release suites, pinned by
+                    # test_each_report_job_turns_its_suite_s_pending_status_final
+                    assert path.name == SUITES
+                    continue
                 found += 1
                 assert step["run"] == ds.STATUS_RUN, path.name
                 assert step["if"] in {condition for _name, condition, _result in ds.STEPS.values()}, path.name
@@ -353,3 +358,185 @@ def test_the_descriptions_are_short_fixed_words() -> None:
     for text in ("dispatched after Review 1; waiting for the run", "the gate's dispatch failed"):
         assert f'"{text}"' in gate
         assert len(text) <= 140
+
+
+# --- a cancelled release suites run leaves no pending status (ADR-2111, amendment of 2026-12-23) ----------------------
+
+RUN_URL = "https://github.com/DFXswiss/agent/actions/runs/42"
+OTHER_URL = "https://github.com/DFXswiss/agent/actions/runs/41"
+CALLED = {Path(target).name for target in ds.CALLERS.values()}
+REPORTED = {f"report-{name.removesuffix('.yml')}": name for name in sorted(ds.HEAVY_STEPS) if name not in CALLED}
+"""The report job of each heavy suite the release suites call (a suite a suite calls has none of its own)."""
+
+
+@pytest.mark.parametrize(("job_name", "name"), sorted(REPORTED.items()))
+def test_each_report_job_turns_its_suite_s_pending_status_final(job_name: str, name: str) -> None:
+    """The moment of the defect: every job before the aggregator ended, then the run was cancelled; the aggregator is
+    skipped (`!cancelled()`) and no job of the suite is left to post. The report job runs after the suite also in a
+    cancelled run (`always()`), so its second step, after the gate's dispatch, turns the suite's pending statuses of
+    this run final; it holds every context the suite posts, a called suite's included."""
+    job = load(SUITES)["jobs"][job_name]
+    suite = name.removesuffix(".yml")
+    assert job["needs"] == [suite]
+    assert job["if"].startswith("${{ always() && ")
+    assert len(job["steps"]) == 2
+    assert job["steps"][1] == ds.cleanup_step(name)
+    assert job["permissions"] == ds.REPORT_PERMISSIONS
+    contexts = ds.suite_contexts(name)
+    assert set(contexts) == {
+        context
+        for file in (name, *[Path(t).name for (caller, _j), t in ds.CALLERS.items() if caller == name])
+        for context, _kinds in ds.HEAVY_STEPS[file].values()
+    }
+    assert job["steps"][1]["env"]["CONTEXTS"].splitlines() == contexts
+    # every aggregator still skips a cancelled run: the report job is what ends its pending status
+    jobs = load(name)["jobs"]
+    for job_id, (_context, kinds) in ds.HEAVY_STEPS[name].items():
+        if "final" in kinds and len(jobs) > 1 and len({c for c, _k in ds.HEAVY_STEPS[name].values()}) == 1:
+            assert jobs[job_id]["if"] == "${{ !cancelled() }}"
+
+
+def test_the_platform_runner_report_ends_the_guest_tests_status_as_well() -> None:
+    assert ds.suite_contexts("platform-runner.yml") == [
+        "platform-runner (workflow_dispatch)",
+        "platform-guest-linux / guest-linux (workflow_dispatch)",
+    ]
+    assert len(ds.suite_contexts("platform-web.yml")) == 3
+
+
+CLEANUP_GH = """#!/bin/sh
+printf '%s\\n' "$*" >> "$FAKE_LOG"
+case "$*" in
+  *"-X POST"*) if [ -n "$FAKE_POST_FAIL" ]; then exit 1; fi; exit 0 ;;
+esac
+if [ -n "$FAKE_READ_FAIL" ]; then exit 1; fi
+printf '%s' "$FAKE_STATUSES"
+"""
+
+
+def run_cleanup(
+    tmp_path: Path,
+    statuses: list[tuple[str, str, str]],
+    *,
+    contexts: list[str],
+    result: str = "cancelled",
+    read_fail: bool = False,
+    post_fail: bool = False,
+) -> tuple[int, list[str], str]:
+    """The cleanup script as a step runs it (`bash -eo pipefail`), with a fake `gh` whose read answers `statuses` as
+    the step's `--jq` would print them (context, state, link per line, tab-separated)."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "gh").write_text(CLEANUP_GH, encoding="utf-8")
+    (bin_dir / "sleep").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    for tool in ("gh", "sleep"):
+        (bin_dir / tool).chmod(0o755)
+    log = tmp_path / "log"
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "FAKE_LOG": str(log),
+        "FAKE_STATUSES": "".join(f"{c}\t{s}\t{u}\n" for c, s, u in statuses),
+        "GITHUB_SERVER_URL": "https://github.com",
+        "GITHUB_REPOSITORY": "DFXswiss/agent",
+        "GITHUB_RUN_ID": "42",
+        "CONTEXTS": "".join(f"{context}\n" for context in contexts),
+        "RESULT": result,
+        "COMMIT": COMMIT,
+    }
+    if read_fail:
+        env["FAKE_READ_FAIL"] = "1"
+    if post_fail:
+        env["FAKE_POST_FAIL"] = "1"
+    done = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", ds.CLEANUP_RUN], env=env, capture_output=True, text=True, check=False
+    )
+    calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    return done.returncode, calls, done.stdout + done.stderr
+
+
+READ = (
+    f"api repos/DFXswiss/agent/commits/{COMMIT}/status?per_page=100 "
+    "--jq .statuses[] | [.context, .state, .target_url] | @tsv"
+)
+
+
+def _error(context: str, description: str = "cancelled") -> str:
+    return (
+        f"api -X POST repos/DFXswiss/agent/statuses/{COMMIT} -f state=error -f context={context} "
+        f"-f description={description} -f target_url={RUN_URL}"
+    )
+
+
+def test_a_pending_status_of_this_run_becomes_error_cancelled(tmp_path: Path) -> None:
+    """The case of the defect: `test (workflow_dispatch)` still `pending` with this run's link after the cancel."""
+    code, calls, _output = run_cleanup(
+        tmp_path, [("test (workflow_dispatch)", "pending", RUN_URL)], contexts=["test (workflow_dispatch)"]
+    )
+    assert code == 0
+    assert calls == [READ, _error("test (workflow_dispatch)")]
+
+
+def test_only_the_suite_s_pending_statuses_of_this_run_change(tmp_path: Path) -> None:
+    """A final status of this run (a platform-web job that passed), a pending status of another run (a newer run of the
+    suite on the same head) and a context of another suite stay as they are."""
+    web = ds.suite_contexts("platform-web.yml")
+    statuses = [
+        (web[0], "success", RUN_URL),
+        (web[1], "pending", RUN_URL),
+        (web[2], "pending", OTHER_URL),
+        ("test (workflow_dispatch)", "pending", RUN_URL),
+        ("release gate", "pending", RUN_URL),
+    ]
+    code, calls, _output = run_cleanup(tmp_path, statuses, contexts=web)
+    assert code == 0
+    assert calls == [READ, _error(web[1])]
+
+
+def test_a_head_without_a_status_of_the_suite_gets_none(tmp_path: Path) -> None:
+    """A run cancelled before any job of the suite began posted nothing, so nothing is turned."""
+    code, calls, _output = run_cleanup(tmp_path, [], contexts=ds.suite_contexts("platform-runner.yml"))
+    assert code == 0
+    assert calls == [READ]
+
+
+def test_every_pending_context_of_the_suite_is_turned(tmp_path: Path) -> None:
+    contexts = ds.suite_contexts("platform-runner.yml")
+    code, calls, _output = run_cleanup(tmp_path, [(c, "pending", RUN_URL) for c in contexts], contexts=contexts)
+    assert code == 0
+    assert calls == [READ, *[_error(c) for c in contexts]]
+
+
+@pytest.mark.parametrize("result", ["failure", "skipped", ""])
+def test_a_suite_that_ended_otherwise_is_error_without_a_result(tmp_path: Path, result: str) -> None:
+    code, calls, _output = run_cleanup(
+        tmp_path,
+        [("test (workflow_dispatch)", "pending", RUN_URL)],
+        contexts=["test (workflow_dispatch)"],
+        result=result,
+    )
+    assert code == 0
+    assert calls == [READ, _error("test (workflow_dispatch)", "ended without a result")]
+
+
+def test_a_failed_read_fails_the_step_after_three_tries(tmp_path: Path) -> None:
+    code, calls, output = run_cleanup(tmp_path, [], contexts=["test (workflow_dispatch)"], read_fail=True)
+    assert code == 1
+    assert calls == [READ] * 3
+    assert "::error::the commit statuses of the head were not read" in output
+
+
+def test_a_failed_post_fails_the_step_and_the_other_contexts_are_still_posted(tmp_path: Path) -> None:
+    contexts = ds.suite_contexts("platform-runner.yml")
+    code, calls, output = run_cleanup(
+        tmp_path, [(c, "pending", RUN_URL) for c in contexts], contexts=contexts, post_fail=True
+    )
+    assert code == 1
+    assert calls == [READ, *[_error(c) for c in contexts for _try in range(3)]]
+    assert output.count("::error::the commit status") == 2
+
+
+def test_the_cleanup_takes_every_value_from_env_and_posts_fixed_words() -> None:
+    assert "${{" not in ds.CLEANUP_RUN
+    assert re.findall(r"description=(\w+|\"[^\"$]*\")", ds.CLEANUP_RUN) == ["cancelled", '"ended without a result"']
+    # the only state it posts is `error`: a final state that never counts as passed
+    assert re.findall(r"state=(\w+)", ds.CLEANUP_RUN) == ["error"]

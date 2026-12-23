@@ -32,6 +32,14 @@
 # platform-web, and the guest tests of platform-runner), because GitHub lists no check run of a dispatched run in a
 # pull request's checks (ADR-2111).
 #
+# A run cancelled after every job before a suite's aggregator ended but before the aggregator started skips the
+# aggregator (`if: !cancelled()`), and no job of the suite runs any more to post its `cancel` step, so the `pending`
+# its first jobs posted would stay on the head until a new run (ADR-2111, amendment of 2026-12-23). The second step of
+# each job `report <suite>`, which runs after the suite ended in a cancelled run as well, turns every status of the
+# suite that still stands `pending` with this run's link into `error` ("cancelled"): a final state that never counts as
+# passed and links the run to start again. A final status, or one of another run, stays as it is. For that step the
+# report job holds `statuses: write`; it checks out nothing and runs no code of the commit.
+#
 # No pull request, label, comment or push starts it, so an ordinary pull request gets no run; on any branch other than
 # staging its suites are skipped. No job name is the name of a release gate status or of a required check.
 name: release suites
@@ -86,6 +94,7 @@ jobs:
     permissions:
       actions: write
       contents: read
+      statuses: write
     steps:
       - name: Let the release gate judge the suite
         env:
@@ -99,6 +108,54 @@ jobs:
           else
             echo "::notice::not dispatched: the gate of main does not name the release suites or was not read"
           fi
+      # a run cancelled between the suite's jobs and its aggregator leaves no pending status of this run (ADR-2111)
+      - name: Turn a pending status of the suite into its final state
+        if: needs.test.result != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: |
+            test (workflow_dispatch)
+          RESULT: ${{ needs.test.result }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-2111, amendment of 2026-12-23: a suite that ended without passing leaves no pending status of this run
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          case "$RESULT" in
+            cancelled) description=cancelled ;;
+            *) description="ended without a result" ;;
+          esac
+          found=""
+          for try in 1 2 3; do
+            if found="$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT/status?per_page=100" \
+              --jq '.statuses[] | [.context, .state, .target_url] | @tsv')"; then
+              break
+            fi
+            if [ "$try" -eq 3 ]; then
+              echo "::error::the commit statuses of the head were not read; a pending status of this run may stay"
+              exit 1
+            fi
+            sleep 2
+          done
+          failed=0
+          while IFS= read -r context; do
+            if [ -z "$context" ]; then continue; fi
+            line="$(printf '%s\tpending\t%s' "$context" "$url")"
+            if ! printf '%s\n' "$found" | grep -Fxq -- "$line"; then continue; fi
+            posted=no
+            for try in 1 2 3; do
+              if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state=error -f context="$context" \
+                -f description="$description" -f target_url="$url" > /dev/null < /dev/null; then
+                posted=yes
+                break
+              fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+            if [ "$posted" = no ]; then
+              echo "::error::the commit status ${context} (error) was not posted; the head keeps a pending status"
+              failed=1
+            fi
+          done <<< "$CONTEXTS"
+          exit "$failed"
   report-platform-runner:
     name: report platform-runner
     needs: [platform-runner]
@@ -108,6 +165,7 @@ jobs:
     permissions:
       actions: write
       contents: read
+      statuses: write
     steps:
       - name: Let the release gate judge the suite
         env:
@@ -121,6 +179,55 @@ jobs:
           else
             echo "::notice::not dispatched: the gate of main does not name the release suites or was not read"
           fi
+      # a run cancelled between the suite's jobs and its aggregator leaves no pending status of this run (ADR-2111)
+      - name: Turn a pending status of the suite into its final state
+        if: needs.platform-runner.result != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: |
+            platform-runner (workflow_dispatch)
+            platform-guest-linux / guest-linux (workflow_dispatch)
+          RESULT: ${{ needs.platform-runner.result }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-2111, amendment of 2026-12-23: a suite that ended without passing leaves no pending status of this run
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          case "$RESULT" in
+            cancelled) description=cancelled ;;
+            *) description="ended without a result" ;;
+          esac
+          found=""
+          for try in 1 2 3; do
+            if found="$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT/status?per_page=100" \
+              --jq '.statuses[] | [.context, .state, .target_url] | @tsv')"; then
+              break
+            fi
+            if [ "$try" -eq 3 ]; then
+              echo "::error::the commit statuses of the head were not read; a pending status of this run may stay"
+              exit 1
+            fi
+            sleep 2
+          done
+          failed=0
+          while IFS= read -r context; do
+            if [ -z "$context" ]; then continue; fi
+            line="$(printf '%s\tpending\t%s' "$context" "$url")"
+            if ! printf '%s\n' "$found" | grep -Fxq -- "$line"; then continue; fi
+            posted=no
+            for try in 1 2 3; do
+              if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state=error -f context="$context" \
+                -f description="$description" -f target_url="$url" > /dev/null < /dev/null; then
+                posted=yes
+                break
+              fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+            if [ "$posted" = no ]; then
+              echo "::error::the commit status ${context} (error) was not posted; the head keeps a pending status"
+              failed=1
+            fi
+          done <<< "$CONTEXTS"
+          exit "$failed"
   report-platform-web:
     name: report platform-web
     needs: [platform-web]
@@ -130,6 +237,7 @@ jobs:
     permissions:
       actions: write
       contents: read
+      statuses: write
     steps:
       - name: Let the release gate judge the suite
         env:
@@ -143,6 +251,56 @@ jobs:
           else
             echo "::notice::not dispatched: the gate of main does not name the release suites or was not read"
           fi
+      # a run cancelled between the suite's jobs and its aggregator leaves no pending status of this run (ADR-2111)
+      - name: Turn a pending status of the suite into its final state
+        if: needs.platform-web.result != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: |
+            platform-web / web (workflow_dispatch)
+            platform-web / vitest (workflow_dispatch)
+            platform-web / e2e static (workflow_dispatch)
+          RESULT: ${{ needs.platform-web.result }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-2111, amendment of 2026-12-23: a suite that ended without passing leaves no pending status of this run
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          case "$RESULT" in
+            cancelled) description=cancelled ;;
+            *) description="ended without a result" ;;
+          esac
+          found=""
+          for try in 1 2 3; do
+            if found="$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT/status?per_page=100" \
+              --jq '.statuses[] | [.context, .state, .target_url] | @tsv')"; then
+              break
+            fi
+            if [ "$try" -eq 3 ]; then
+              echo "::error::the commit statuses of the head were not read; a pending status of this run may stay"
+              exit 1
+            fi
+            sleep 2
+          done
+          failed=0
+          while IFS= read -r context; do
+            if [ -z "$context" ]; then continue; fi
+            line="$(printf '%s\tpending\t%s' "$context" "$url")"
+            if ! printf '%s\n' "$found" | grep -Fxq -- "$line"; then continue; fi
+            posted=no
+            for try in 1 2 3; do
+              if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state=error -f context="$context" \
+                -f description="$description" -f target_url="$url" > /dev/null < /dev/null; then
+                posted=yes
+                break
+              fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+            if [ "$posted" = no ]; then
+              echo "::error::the commit status ${context} (error) was not posted; the head keeps a pending status"
+              failed=1
+            fi
+          done <<< "$CONTEXTS"
+          exit "$failed"
   report-platform-web-e2e:
     name: report platform-web-e2e
     needs: [platform-web-e2e]
@@ -152,6 +310,7 @@ jobs:
     permissions:
       actions: write
       contents: read
+      statuses: write
     steps:
       - name: Let the release gate judge the suite
         env:
@@ -165,3 +324,51 @@ jobs:
           else
             echo "::notice::not dispatched: the gate of main does not name the release suites or was not read"
           fi
+      # a run cancelled between the suite's jobs and its aggregator leaves no pending status of this run (ADR-2111)
+      - name: Turn a pending status of the suite into its final state
+        if: needs.platform-web-e2e.result != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: |
+            platform-web-e2e (workflow_dispatch)
+          RESULT: ${{ needs.platform-web-e2e.result }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-2111, amendment of 2026-12-23: a suite that ended without passing leaves no pending status of this run
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          case "$RESULT" in
+            cancelled) description=cancelled ;;
+            *) description="ended without a result" ;;
+          esac
+          found=""
+          for try in 1 2 3; do
+            if found="$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT/status?per_page=100" \
+              --jq '.statuses[] | [.context, .state, .target_url] | @tsv')"; then
+              break
+            fi
+            if [ "$try" -eq 3 ]; then
+              echo "::error::the commit statuses of the head were not read; a pending status of this run may stay"
+              exit 1
+            fi
+            sleep 2
+          done
+          failed=0
+          while IFS= read -r context; do
+            if [ -z "$context" ]; then continue; fi
+            line="$(printf '%s\tpending\t%s' "$context" "$url")"
+            if ! printf '%s\n' "$found" | grep -Fxq -- "$line"; then continue; fi
+            posted=no
+            for try in 1 2 3; do
+              if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state=error -f context="$context" \
+                -f description="$description" -f target_url="$url" > /dev/null < /dev/null; then
+                posted=yes
+                break
+              fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+            if [ "$posted" = no ]; then
+              echo "::error::the commit status ${context} (error) was not posted; the head keeps a pending status"
+              failed=1
+            fi
+          done <<< "$CONTEXTS"
+          exit "$failed"

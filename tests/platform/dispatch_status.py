@@ -109,6 +109,92 @@ CALLERS = {
 """Jobs of a heavy suite that call a suite: they grant `PERMISSIONS`, since a called workflow gets no more."""
 
 
+CLEANUP_RUN = "\n".join(
+    [
+        "# ADR-2111, amendment of 2026-12-23: a suite that ended without passing leaves no pending status of this run",
+        'url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"',
+        'case "$RESULT" in',
+        "  cancelled) description=cancelled ;;",
+        '  *) description="ended without a result" ;;',
+        "esac",
+        'found=""',
+        "for try in 1 2 3; do",
+        '  if found="$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT/status?per_page=100" \\',
+        "    --jq '.statuses[] | [.context, .state, .target_url] | @tsv')\"; then",
+        "    break",
+        "  fi",
+        '  if [ "$try" -eq 3 ]; then',
+        '    echo "::error::the commit statuses of the head were not read; a pending status of this run may stay"',
+        "    exit 1",
+        "  fi",
+        "  sleep 2",
+        "done",
+        "failed=0",
+        "while IFS= read -r context; do",
+        '  if [ -z "$context" ]; then continue; fi',
+        '  line="$(printf \'%s\\tpending\\t%s\' "$context" "$url")"',
+        '  if ! printf \'%s\\n\' "$found" | grep -Fxq -- "$line"; then continue; fi',
+        "  posted=no",
+        "  for try in 1 2 3; do",
+        '    if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state=error -f context="$context" \\',
+        '      -f description="$description" -f target_url="$url" > /dev/null < /dev/null; then',
+        "      posted=yes",
+        "      break",
+        "    fi",
+        '    if [ "$try" -lt 3 ]; then sleep 2; fi',
+        "  done",
+        '  if [ "$posted" = no ]; then',
+        '    echo "::error::the commit status ${context} (error) was not posted; the head keeps a pending status"',
+        "    failed=1",
+        "  fi",
+        'done <<< "$CONTEXTS"',
+        'exit "$failed"',
+        "",
+    ]
+)
+"""The script of the second step of each `report <suite>` job of the release suites (ADR-2111, amendment of
+2026-12-23). A run cancelled after every job before a suite's aggregator ended but before the aggregator started skips
+the aggregator (`if: !cancelled()`), and no job of the suite runs any more to post its `cancel` step: the `pending`
+its first jobs posted would stay on the head until a new run. The report job runs after the suite ended, also in a
+cancelled run (`always()`), and turns every status of the suite that still stands `pending` with this run's link into
+`error` (`cancelled`, or `ended without a result`), a final state that never counts as passed. A status of another run
+or a final one stays as it is. Every value comes through env; a failed read or post fails the step."""
+
+REPORT_PERMISSIONS = {"actions": "write", "contents": "read", "statuses": "write"}
+"""The permissions of a `report <suite>` job: `actions: write` for its dispatch of the release gate on main,
+`statuses: write` for its second step. It checks out nothing and runs no code of the commit."""
+
+CLEANUP_NAME = "Turn a pending status of the suite into its final state"
+
+
+def suite_contexts(name: str) -> list[str]:
+    """Every context a run of the heavy suite `name` posts, in file order, the suites it calls included."""
+    contexts: list[str] = []
+    for context, _kinds in HEAVY_STEPS[name].values():
+        if context not in contexts:
+            contexts.append(context)
+    for (caller, _job), target in CALLERS.items():
+        if caller == name:
+            contexts += [c for c in suite_contexts(target.rsplit("/", 1)[-1]) if c not in contexts]
+    return contexts
+
+
+def cleanup_step(name: str) -> dict[str, Any]:
+    """The second step of the job `report <suite>` of the release suites for the heavy suite file `name`."""
+    suite = name.removesuffix(".yml")
+    return {
+        "name": CLEANUP_NAME,
+        "if": f"needs.{suite}.result != 'success'",
+        "env": {
+            "GH_TOKEN": "${{ github.token }}",
+            "CONTEXTS": "".join(f"{context}\n" for context in suite_contexts(name)),
+            "RESULT": f"${{{{ needs.{suite}.result }}}}",
+            "COMMIT": "${{ github.sha }}",
+        },
+        "run": CLEANUP_RUN,
+    }
+
+
 def status_step(kind: str, context: str, *, head_input: bool = False, workdir: bool = False) -> dict[str, Any]:
     """The exact status step of `kind` for `context`, as the YAML loads it."""
     name, condition, result = STEPS[kind]
