@@ -257,8 +257,11 @@ def repeated(facts: ReviewFacts, *, classes: bool = False) -> bool:
     the same kind and head with the same result - the same number of defects and, for Review 2, the same flag
     (`result_flag`) - that is not a Review 2 of another known model (`other_model`), or with an unknown number of
     defects or count."""
-    unread = facts.run is None or facts.head is None or facts.defects is None or facts.posted is None
-    if unread or facts.pull is None or _unread_count(facts.run, facts):
+    unread = facts.run is None or facts.head is None or facts.defects is None or facts.pull is None
+    posted_reviews = facts.posted
+    if posted_reviews is None:
+        return True  # the device did not read the posted reviews: a repetition cannot be ruled out (fail closed)
+    if unread or _unread_count(facts.run, facts):
         return True
     flag = result_flag(facts.run, facts)
     return any(
@@ -269,7 +272,7 @@ def repeated(facts: ReviewFacts, *, classes: bool = False) -> bool:
             and result_flag(facts.run, posted) == flag
             and not other_model(facts.run, facts.model, posted.model)
         )
-        for posted in facts.posted
+        for posted in posted_reviews
         if readable(posted, facts.run, classes)
     )
 
