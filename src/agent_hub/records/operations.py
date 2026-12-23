@@ -21,10 +21,10 @@ of a finished task (hub API 10); a device without it is not asked, and the hub's
 
 A session acts on the to-do list of its own task: the registration names the session's task, and a review runs as a
 subagent of the task whose pull request it reviews. Every write runs in a savepoint: a refused work writes nothing and
-answers `{error, reason?}`, which the executor fails with - `not_found` (no to-do of the task, or no listed core
-repository `owner/name` of the organization, reason `repo`), `limit_exceeded` (`open_todos_limit`: 200 open to-dos),
-`params_invalid` (`todo_state`: the to-do is not open; `todo_exists`; or parameters the store refuses). A write is
-one audit row of the task with the session as actor (`task.todo_add`, `task.todo_done`).
+answers `{error, reason?}`, which the executor fails with - `not_found` (no to-do of the task, or no listed and
+coordinated core repository `owner/name` of the organization, reason `repo`), `limit_exceeded` (`open_todos_limit`:
+200 open to-dos), `params_invalid` (`todo_state`: the to-do is not open; `todo_exists`; or parameters the store
+refuses). A write is one audit row of the task with the session as actor (`task.todo_add`, `task.todo_done`).
 
 A repeated registration (`replayed`) writes nothing: `task.todo_list` reads again, `task.todo_add` answers the to-do of
 the operation as it stands now, `task.todo_done` the to-do it names as it stands now when the first registration did it

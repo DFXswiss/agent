@@ -15,7 +15,8 @@ The text of a person's to-do is the sealed event `task.todo` of the task's workg
 client stores through the event routes; the hub never reads it. Records are for members only: the task routes need the
 task's read or write right (a task the caller cannot read is `404 not_found` like an unknown one, a caller who may read
 and not write is `403 forbidden`), the pull request route the membership of the organization - also for a public
-repository. A repository is `owner/name` of a listed core repository of the organization (`404 not_found` otherwise).
+repository. A repository is `owner/name` of a listed and coordinated core repository of the organization (`404
+not_found` otherwise, also for one the hub reads only for the overview, ADR-1516 section 2).
 
 Each route is one transaction of a bounded number of statements, each one index range or primary key
 (`agent_hub.records.store`, `agent_hub.records.todos`): a list reads the right, the task or the repository, the

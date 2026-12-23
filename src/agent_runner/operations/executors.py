@@ -74,7 +74,9 @@ async def book_done(ctx: OperationContext) -> dict[str, Any]:
         raise OperationFailed(
             str(held["error"]),
             message=f"The task has {count if isinstance(count, int) else 'some'} open to-dos: mark each done with"
-            " `task.todo_done` or ask a person to drop it, then book the task again.",
+            " `task.todo_done`; one only a person can drop goes into your last answer as a line `Open for a person:"
+            " drop the to-do <todo_id> | only a person drops a to-do | agent-platform todo drop --task <task_id>"
+            " --todo <todo_id>`.",
         )
     return {}
 
@@ -122,8 +124,8 @@ TODO_MESSAGES = {
     "first_refused": "The hub refused this operation's work when it was first registered, and the facts it was refused"
     " for have changed since: the to-do is still open; mark it done with a new operation.",
     "todo_state": "The to-do is not open: it is done or dropped already.",
-    "repo": "The repository is no listed core repository of the organization: a to-do is done only by a pull request"
-    " of one.",
+    "repo": "The repository is no listed and coordinated core repository of the organization: a to-do is done only by"
+    " a pull request of one.",
     "open_todos_limit": "The task has 200 open to-dos, the most it keeps.",
 }
 """The sentence of a refused to-do work by its reason (pull-request-records.md)."""
@@ -148,8 +150,9 @@ async def drop_todo(ctx: OperationContext) -> dict[str, Any]:
     anyway (00 section 3 B2: the hub is not trusted), the executor fails it `rights_denied`."""
     raise OperationFailed(
         "rights_denied",
-        message="Only a person drops a to-do: ask the person (`human.question`) to drop it in the web or with"
-        " `agent-platform todo drop`.",
+        message="Only a person drops a to-do: finish the rest of your work and name it in your last answer as a line"
+        " `Open for a person: drop the to-do <todo_id> | only a person drops a to-do | agent-platform todo drop"
+        " --task <task_id> --todo <todo_id>`.",
     )
 
 

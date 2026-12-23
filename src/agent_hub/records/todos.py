@@ -6,9 +6,10 @@ The storage is `agent_hub.records.store`; this module adds what both ways around
 - `shown`: the to-dos of an answer in the shape of the concept ("Shapes"), the repositories named by `owner/name`
   (`pull.repo`, `done.repo`) instead of their IDs - one statement on the primary key of `hub.core_repo` for every
   repository of the page (at most `lists.PAGE` rows, so at most twice as many keys).
-- `listed_repo`: the repository a done to-do names, `owner/name` of a listed core repository of the organization (one
-  statement on the unique partial index `core_repo_listed_name`); another repository is `not_found` - the to-do table
-  names only core repositories (its foreign keys).
+- `listed_repo`: the repository a done to-do names, `owner/name` of a listed and coordinated core repository of the
+  organization (one statement on the unique partial index `core_repo_listed_name`); another repository - also one the
+  hub reads only for the overview (ADR-1516 section 2) - is `not_found`: the to-do table names only core repositories
+  (its foreign keys).
 - `add`, `done`, `drop`: a person's writes (the routes), each the store's one transaction and one audit row of the
   task (`task.todo_add`, `task.todo_done`, `task.todo_drop`). The caller checked `task:write` without the task's row
   lock (`agent_hub.tasks.service.writable`); each write then takes the global audit lock first and the store takes the
@@ -43,7 +44,11 @@ from agent_hub.sessions.taskstate import Actor, TaskRow, audit
 Connection = psycopg.Connection[Any]
 
 REPO_NAMES = "SELECT id, full_name FROM hub.core_repo WHERE id = ANY(%s)"
-LISTED_REPO = "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL"
+LISTED_REPO = (
+    "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL AND coordinated"
+)
+"""A coordinated core repository by its name (`core_repo_listed_name`, one probe): a repository the hub reads only for
+the overview is what an unlisted one is (ADR-1516 section 2)."""
 ADD, DONE, DROP = "task.todo_add", "task.todo_done", "task.todo_drop"
 TASK_PULL = "SELECT head_sha FROM hub.core_pull WHERE repo_id = %s AND number = %s AND responsible_task = %s"
 """The stored head of the pull request when the task is its responsible task (`done_pull`; the unique key
@@ -77,7 +82,8 @@ def shown(connection: Connection, todos: Sequence[store.Todo]) -> list[dict[str,
 
 
 def listed_repo(connection: Connection, org: UUID, full_name: str) -> UUID:
-    """The listed core repository `owner/name` of the organization; `not_found` with the reason `repo` otherwise."""
+    """The listed and coordinated core repository `owner/name` of the organization; `not_found` with the reason `repo`
+    otherwise."""
     row = connection.execute(LISTED_REPO, (org, full_name.lower())).fetchone()
     if row is None:
         raise HubError("not_found", detail={"reason": "repo"})
