@@ -28,6 +28,7 @@ from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.errors import HubError
 from agent_hub.failover import sweep as sweep_module
 from agent_hub.features import MULTI_AGENT, OFF, Switches
+from agent_hub.handling import settings as handling_settings
 from agent_hub.model_credentials import store as credential_store
 from agent_hub.models import access as access_module
 from agent_hub.models import limits
@@ -336,6 +337,72 @@ def test_the_combination_never_changes_and_the_model_stays_inside_it(keys: Keys)
     assert desk.task(task)["combination"]["model_id"] == SUBSCRIPTION_MODEL
     assert model(None).status_code == 200
     assert _pinned(keys, task) == [("claude-code", "claude", "subscription")]
+
+
+# --- a model the catalog no longer offers (docs/platform/runbooks/model-removal.md) ---
+
+REMOVED = "claude-retired-0-0"
+"""A model a stored value may still name after the catalog dropped it (the removal of #2154)."""
+SUBSCRIPTION = {name: value for name, value in ALLOWED[0].as_json(None).items() if name != "model_id"}
+
+
+def test_a_pinned_task_refuses_a_model_the_catalog_no_longer_offers_before_its_pin(keys: Keys) -> None:
+    """The general check of a task's model (`agent_hub.models.allowed.check_task`) runs before the pin's
+    (`pinning.check_model`): a model no catalog offers is `400 params_invalid`, not `409 combination_fixed`, which is
+    for a known model outside the combination (`test_the_combination_never_changes_and_the_model_stays_inside_it`)."""
+    desk, writer = _desk(keys), keys.bill.scene.writer
+    _obeying(keys, TASK_MODEL)
+    assert not keys.hub.config.model_catalog.offered(REMOVED)
+    task, _session = desk.started()
+    assert _pinned(keys, task) == [("claude-code", "claude", "subscription")]
+    refused = writer.browser.put(f"/v1/tasks/{task}/model", json={"model_id": REMOVED})
+    assert (refused.status_code, refused.json()["error"]) == (400, "params_invalid")
+    assert refused.json()["detail"] == {"pointers": ["/model_id"]}
+
+
+def test_a_default_whose_model_left_the_catalog_refuses_new_tasks_until_an_admin_resets_it(keys: Keys) -> None:
+    """A workgroup default is checked when it is set, never again: once the catalog no longer offers its model, every
+    new task that inherits it is `400 request_invalid` at `/model_id` (`pinning.for_new_task`), a request that names
+    its own model is not, and an admin's new default without a model lets the next task be created."""
+    desk, scene = _desk(keys), keys.bill.scene
+    _obeying(keys)
+    assert _put(keys, {**SUBSCRIPTION, "model_id": SUBSCRIPTION_MODEL}).status_code == 200
+    # what a catalog without the stored model leaves behind: the row names a model no catalog offers
+    keys.execute("UPDATE hub.wg_agent_default SET model_id = %s WHERE wg_id = %s", REMOVED, scene.wg)
+    assert not keys.hub.config.model_catalog.offered(REMOVED)
+    assert _workgroup(keys)["agent_default"]["model_id"] == REMOVED
+    fresh = new_id()
+    refused = desk.create(scene.writer, fresh)
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    assert refused.json()["detail"] == {"pointers": ["/model_id"]}
+    assert keys.rows("SELECT count(*) FROM hub.task WHERE id = %s", fresh) == [(0,)]
+    # a request that names its own model replaces the default's model and passes
+    named = new_id()
+    response = scene.writer.browser.post(
+        "/v1/tasks",
+        json={
+            "task_id": named,
+            "wg_id": desk.wg,
+            "events": desk.task_events(scene.writer, named),
+            "model_id": SUBSCRIPTION_MODEL,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["task"]["combination"] == ALLOWED[0].as_json(SUBSCRIPTION_MODEL)
+    # the reset: the admin sets the default again without a model
+    reset = _put(keys, {**SUBSCRIPTION, "model_id": None})
+    assert reset.status_code == 200, reset.text
+    assert reset.json()["agent_default"]["model_id"] is None
+    created = desk.create(scene.writer)
+    assert created.status_code == 200, created.text
+    # a task that starts now takes the role model of its handling, stored as the hub's preference (ADR-1012 section 4)
+    task = created.json()["task"]["task_id"]
+    [(handling,)] = keys.rows("SELECT handling FROM hub.task WHERE id = %s", task)
+    with keys.hub.pool.connection() as connection:
+        role = handling_settings.role_model(connection, UUID(desk.org), handling)
+    assert role is not None
+    assert created.json()["task"]["combination"] == ALLOWED[0].as_json(role)
+    assert keys.rows("SELECT model_id, model_by_role FROM hub.task WHERE id = %s", task) == [(role, True)]
 
 
 # --- the access of every session of a pinned task ---
