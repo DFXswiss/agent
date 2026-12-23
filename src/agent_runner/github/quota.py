@@ -82,6 +82,12 @@ matches) is given again without asking for `FRESH_REPO_S`, the check runs and th
 its SHA for `FRESH_CHECKS_S` (sessions waiting for CI ask for them every few seconds, and they change with every job).
 Any write of this daemon to the repository ends that at once (`ResponseCache.written`); the reads of a merge's gates
 (`github.merge`, an auto-merge attempt) always ask (`UNFRESH_KINDS`). The meter counts such an answer as `fresh`.
+The repository's own answer is the exception to both endings (`REPO_SCOPE`; measured on 2026-12-23: 1 672 counted
+`GET /repos/{r}` in three hours, ended by pushes): its readers take from it only what a push or a write of content
+never changes - `permissions`, `default_branch`, `private`, `fork`, `parent.full_name`, `allow_forking`, `html_url`,
+`full_name`, `owner.login` -, so a `push` event and a write of content (`CONTENT_WRITES`) leave it fresh within its
+window, while every other write to the repository (its settings, a fork, a transfer, collaborators) and an event about
+its settings (`SETTINGS_EVENTS`, should the feed bring one) end it. The answers about checks end exactly as before.
 
 **One request for the same read** (`Flights`, ADR-798 section 4): while a `GET` is on its way, the same read of the
 same token (another session waiting for the same checks, the conflict watch and a session reading the same pull request)
@@ -177,6 +183,26 @@ FRESH_LIVE_S = 600.0
 are live (ADR-798 A1.4): every event that can change such an answer ends it (a push the repository's, a check run,
 check suite, workflow run or status of the commit its checks), so the window is only the slow fallback for a delivery
 that never came."""
+REPO_SCOPE = "repo"
+"""The scope of the repository's own answer (`scope_of`, module docstring "Fresh answers"): ended by a write that is no
+write of content and by an event about the repository's settings, never by a push."""
+CONTENT_WRITES = frozenset(
+    {
+        "git",
+        "pulls",
+        "issues",
+        "merges",
+        "merge-upstream",
+        "statuses",
+        "check-runs",
+        "check-suites",
+        "actions",
+        "contents",
+    }
+)
+"""The first path segments below `/repos/{r}` of writes that change the repository's content, branches, pull requests,
+issues or checks and none of the fields its own answer's readers take (module docstring, "Fresh answers"); every other
+write to the repository ends that answer."""
 CACHE_BYTES = 256 * 1024 * 1024
 CACHE_ENTRY_BYTES = 32 * 1024 * 1024
 EVENT_KEYS = 100_000
@@ -340,9 +366,22 @@ def fresh_for(method: str, path: str, kind: str, *, live: bool = False) -> float
 
 def scope_of(path: str) -> str | None:
     """What an event ends of a kept answer beside its whole repository (ADR-798 A1.4): `sha:<sha>` for the check
-    runs and the status of a commit, None for anything else."""
+    runs and the status of a commit, `REPO_SCOPE` for the repository's own answer (which a push does not end), None for
+    anything else."""
+    if _REPO_ONLY_RE.match(path):
+        return REPO_SCOPE
     found = _CHECKS_RE.match(path)
     return None if found is None else f"sha:{found.group(1).lower()}"
+
+
+def content_write(path: str) -> bool:
+    """A write below `/repos/{r}` whose first segment is one of `CONTENT_WRITES`: it leaves the repository's own answer
+    fresh (module docstring, "Fresh answers"); False for every other write, the repository itself included."""
+    rest = _REPO_RE.sub("", path, count=1)
+    if rest == path:
+        return False
+    parts = [part for part in rest.split("?", 1)[0].split("/") if part]
+    return bool(parts) and parts[0] in CONTENT_WRITES
 
 
 def keeps(path: str, raw: bytes, *, app: bool = False) -> bool:
@@ -745,19 +784,29 @@ class ResponseCache:
     repo_events: dict[str, int] = field(default_factory=dict)
     events: OrderedDict[tuple[str, str], int] = field(default_factory=OrderedDict)
     live: dict[str, float] = field(default_factory=dict)
+    settings: dict[str, int] = field(default_factory=dict)
+    """The write generation of the repository's own answer (`REPO_SCOPE`): every write but one of content."""
+    settings_events: dict[str, int] = field(default_factory=dict)
+    """The event generation of the repository's own answer: events about its settings, never a push."""
 
     def touched(self, repo: str | None, scope: str | None) -> tuple[int, int]:
         """The event generation of an answer of `repo` and `scope`: the events of the whole repository and those of
-        the scope."""
+        the scope; for the repository's own answer (`REPO_SCOPE`) only the events about its settings."""
         if repo is None:
             return (0, 0)
+        if scope == REPO_SCOPE:
+            return (self.settings_events.get(repo, 0), 0)
         whole = self.repo_events.get(repo, 0)
         return (whole, 0 if scope is None else self.events.get((repo, scope), 0))
 
     def touch(self, repo: str, scope: str | None = None) -> None:
-        """An event changed `scope` of `repo` (the whole repository for None): no answer of it kept before is fresh.
-        At most `EVENT_KEYS` scopes are counted; the one touched least recently goes first, and its repository counts
-        an event for it, so no answer kept before it went is fresh again."""
+        """An event changed `scope` of `repo` (the whole repository for None, which leaves the repository's own answer
+        alone): no answer of it kept before is fresh. At most `EVENT_KEYS` scopes are counted; the one touched least
+        recently goes first, and its repository counts an event for it, so no answer kept before it went is fresh
+        again."""
+        if scope == REPO_SCOPE:
+            self.settings_events[repo] = self.settings_events.get(repo, 0) + 1
+            return
         if scope is None:
             self.repo_events[repo] = self.repo_events.get(repo, 0) + 1
             return
@@ -796,15 +845,21 @@ class ResponseCache:
         self.entries.clear()
         self.size = 0
 
-    def generation(self, repo: str | None) -> int:
-        """The write generation of `repo` (0 before the first write and outside a repository)."""
-        return 0 if repo is None else self.generations.get(repo, 0)
+    def generation(self, repo: str | None, scope: str | None = None) -> int:
+        """The write generation of `repo` (0 before the first write and outside a repository); of its own answer
+        (`REPO_SCOPE`) only the writes that are no writes of content."""
+        if repo is None:
+            return 0
+        return self.settings.get(repo, 0) if scope == REPO_SCOPE else self.generations.get(repo, 0)
 
-    def written(self, repo: str | None) -> None:
-        """A write to `repo` is sent, or ended: no answer of the repository kept before is fresh any more (the client
-        calls it at both ends, so an answer begun while the write was on its way is stale too)."""
+    def written(self, repo: str | None, path: str | None = None) -> None:
+        """A write to `repo` (at `path`) is sent, or ended: no answer of the repository kept before is fresh any more
+        - its own answer only after a write that is no write of content (`content_write`) - (the client calls it at
+        both ends, so an answer begun while the write was on its way is stale too)."""
         if repo is not None:
             self.generations[repo] = self.generations.get(repo, 0) + 1
+            if path is None or not content_write(path):
+                self.settings[repo] = self.settings.get(repo, 0) + 1
 
     def fresh(self, entry: Cached, window: float, now: float) -> bool:
         """Whether `entry` is given again without asking GitHub: younger than `window`, no write of this daemon to its
@@ -812,7 +867,7 @@ class ResponseCache:
         return (
             window > 0
             and now - entry.at < window
-            and entry.generation == self.generation(entry.repo)
+            and entry.generation == self.generation(entry.repo, entry.scope)
             and entry.touched == self.touched(entry.repo, entry.scope)
         )
 
@@ -820,7 +875,7 @@ class ResponseCache:
         """Whether only the age of `entry` keeps it from being fresh (`fresh`): no write and no event changed it."""
         return (
             now - entry.at >= window
-            and entry.generation == self.generation(entry.repo)
+            and entry.generation == self.generation(entry.repo, entry.scope)
             and entry.touched == self.touched(entry.repo, entry.scope)
         )
 

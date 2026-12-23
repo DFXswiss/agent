@@ -123,6 +123,9 @@ Hub calls in the same files are no GitHub requests: `events.pull`, `hubpull.brie
   `GET /repos/{r}/commits/<full sha>/check-runs` and `.../status` are fresh for 60 s, or 600 s while live.
   Nothing else has a window: a pull request never has one, and a read of the checks by a branch name does not match the pattern.
   A window ends early on any write of this daemon to the repository (`ResponseCache.written`, at both ends of the write), on a `push` event (the whole repository) and on a check event of that SHA (`ResponseCache.touch`).
+  Amended on 2026-12-23 (measured: 1 672 counted `GET /repos/{r}` in three hours, 11 % of the installation's `core` reads): the answer of `GET /repos/{r}` itself (`quota.REPO_SCOPE`) no longer ends on a `push` event or on a write of content.
+  The writes of content are those below `quota.CONTENT_WRITES`: `git`, `pulls`, `issues`, `merges`, `merge-upstream`, `statuses`, `check-runs`, `check-suites`, `actions`, `contents`.
+  Its readers (R-008, R-010, R-011, R-013, R-015, R-058, R-059, R-077 and the pre-checks behind R-011) take only `permissions`, `default_branch`, `private`, `fork`, `parent.full_name`, `allow_forking`, `html_url`, `full_name` and `owner.login`, which neither changes; every other write to the repository and an event about its settings (`events.SETTINGS_EVENTS`, which the hub's feed does not bring today) still end it, and the answers about checks end as before.
   The type of `UNFRESH_KINDS` (`github.merge`) never uses a window.
   The answer of `GET /repos/{r}` to a personal token is fresh only while it grants `push` (`quota.keeps`); an App's is always eligible.
 - **Flights**: an identical `GET` already on its way for the same key, write generation and event generation is joined (meter `coalesced`).
@@ -158,7 +161,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-007 | src/agent_runner/github/app.py | mint | REST | **WRITE** `POST /app/installations/{id}/access_tokens` | Opening an App client: operation token and read token | Once per token key until `TOKEN_MARGIN_S` before expiry; note 2. | write method, core, gate `app:<id>` | Installation token. | A token exchange, not replaceable. |
 | R-008 | src/agent_runner/github/identity.py | may_write | REST | `GET /repos/{r}` | Signing-first scan (`keyed_writer`) of the `PREFERRING` types, note 3 | Once per candidate record; the fresh window or the ETag avoids it. | caller's lane, core | `permissions.push` of a candidate signing record. | Minutes; a new grant must show soon. |
 | R-009 | src/agent_runner/github/precheck.py | verified_connection | REST | `GET /user` | Pre-check of `github.request_connection` | Once per pre-check run. | read, `github.request_connection`, core | The token is still valid and names the same account. | Now; a revoked token must be seen. |
-| R-010 | src/agent_runner/github/precheck.py | repo_access | REST | `GET /repos/{r}` | Pre-check of every type with `repo`, note 4 | Once per pre-check run; none while fresh (300 s or 600 s). | caller's lane, core | Access, `permissions`, `allow_forking`. | Minutes. |
+| R-010 | src/agent_runner/github/precheck.py | repo_access | REST | `GET /repos/{r}` | Pre-check of every type with `repo`, note 4 | Once per pre-check run; none while fresh (300 s or 600 s), which a push or a write of content no longer ends. | caller's lane, core | Access, `permissions`, `allow_forking`. | Minutes. |
 | R-011 | src/agent_runner/github/access.py | repository | REST | `GET /repos/{r}` | Pre-checks of checkout, commit, push, bundle, merge_base, rebase, rerun | Once per pre-check; none while fresh. | caller's lane, core | Access, default branch, `html_url`, `private`, `fork`, `parent`. | Minutes. |
 | R-012 | src/agent_runner/github/fork.py | login | REST | `GET /user` | `fork.route` and `pull_route` when the identity may not push | Once per pre-check of a write type; the ETag is kept. | write, calling type, core | The login that owns the fork. | Low; stable per token. |
 | R-013 | src/agent_runner/github/fork.py | _same_name | REST | `GET /repos/{login}/{name}` | Fork search, the shortcut | Once per search; the fresh window applies. | write, calling type, core | Whether the repository of the same name is the fork. | Minutes. |
@@ -605,7 +608,7 @@ Every write of this part, with the reads it does before and after itself:
 - R-135, register a signing key: before R-134; after none.
 - R-136, revoke a token: no read.
 
-Any write to a repository ends every fresh answer of that repository on the daemon and puts the rest of its step into the write lane.
+Any write to a repository ends every fresh answer of that repository on the daemon and puts the rest of its step into the write lane; since 2026-12-23 a write of content leaves the answer of `GET /repos/{r}` itself fresh (section 2, "Fresh windows").
 `github.merge` itself is no write of the device (note 13).
 
 ## 7. Verdict per row
