@@ -256,6 +256,30 @@ def test_the_future_margin_is_measured_from_the_arrival_also_in_a_replay(writer:
 PROGRESS = "SELECT clear_table, cleared_through FROM hub.gh_position WHERE name = 'projector'"
 
 
+def test_a_step_of_the_clearing_deletes_forward_from_its_table_s_last_id_and_the_next_table_from_its_start(
+    writer: Connection, owner: Connection
+) -> None:
+    digest = b"\x00" * 32
+    for number in range(1, 6):
+        owner.execute(
+            "INSERT INTO hub.gh_label (id, repository_id, name, fact_digest, seq, written_at, source)"
+            " VALUES (%s, 7, %s, %s, 1, now(), 'delivery')",
+            (number, f"l{number}", digest),
+        )
+    deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(labels=[]), "opened", 2000))], NOW)
+    writer.execute(rebuild.START, (NOW,))
+    with writer.transaction():
+        assert rebuild.clear_step(writer, NOW, "gh_label", 3) == "gh_label"
+    assert writer.execute("SELECT id FROM hub.gh_label ORDER BY id").fetchall() == [(1,), (2,), (3,)]
+    assert one(writer, "SELECT clear_table, cleared_through FROM hub.gh_position WHERE name = 'projector'") == (
+        "gh_label",
+        5,
+    )
+    with writer.transaction():
+        assert rebuild.clear_step(writer, NOW, "gh_label", 5) == "gh_pull"  # the next table from its start
+    assert one(writer, "SELECT count(*) FROM hub.gh_pull") == (0,)
+
+
 def test_the_clearing_goes_forward_by_key_while_another_snapshot_is_held(
     writer: Connection, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -277,6 +301,7 @@ def test_the_clearing_goes_forward_by_key_while_another_snapshot_is_held(
                 break
             progress.append(one(writer, PROGRESS))
         reader.rollback()
+    assert progress[0][1] > 0  # the last cleared ID is kept from the first batch on
     for table in rebuild.TABLES:
         through = [after for name, after in progress if name == table]
         assert through == sorted(through), table  # each batch starts behind the one before

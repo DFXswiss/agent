@@ -251,8 +251,8 @@ While the switch `github_mirror` is on, the job `ghmirror.project` then empties 
 The replay writes the rows and each pull request's event (a copy the first projection wrote stays the one row), opens no reason and counts nothing; it closes the `failed` and `field_missing` reasons of an object it writes, so a rebuild after a fixed error of the projector repairs what that error left, and an open `tie` stays open.
 The comparison `ghmirror.compare` pauses until the replay ends.
 Progress: `agent_hub_github_mirror_rebuild` names the state (`requested`, `clearing`, `replaying`, then `none`); `agent_hub_github_mirror_behind` jumps to every stored delivery when the clearing ends and falls again to 0 as the replay walks, and `agent_hub_github_mirror_differences` keeps its values from before the rebuild until the replay ended.
-Duration, measured on a work VM with 1 core and PostgreSQL 16 (#2110): a replayed delivery of the sizes GitHub sends (pull requests 25 KB, comments 12 KB) REPLAYMS on average as one step with its commit, slowest REPLAYMAX; the clearing of the timing volume CLEARSTEPS steps, slowest CLEARMAX, also while another transaction holds a snapshot.
-For 160,000 stored deliveries that is about REPLAYTOTAL of steps; the job takes at most 500 steps a pass and one pass a second, so the rebuild ends after about six minutes, and every step stays within 100 ms.
+Duration, measured on a work VM with 1 core and PostgreSQL 16 (#2110): a replayed delivery of the sizes GitHub sends (pull requests 25 KB, comments 12 KB) 0.41 ms on average as one step with its commit, slowest 1.0 ms; the clearing of the timing volume (about 400,000 rows) 204 steps, slowest 2.5 ms, 333 ms in all, while another transaction holds a snapshot.
+For 160,000 stored deliveries that is about 66 s of steps; the job takes at most 500 steps a pass and one pass a second, so the rebuild ends after about six minutes, and every step stays within 100 ms.
 
 ## 5. Runner store wipe
 

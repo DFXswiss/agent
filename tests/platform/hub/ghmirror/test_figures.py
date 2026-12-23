@@ -87,6 +87,7 @@ def test_the_figures_never_go_below_zero_and_count_only_open_reasons(writer: Con
         ("clearing = true, clear_table = 'gh_pull', cleared_through = 0, replay_until = 3", "clearing"),
         ("replay_until = 3", "replaying"),
         ("rebuild_requested_at = now(), replay_until = 3", "requested"),
+        ("rebuild_requested_at = now(), clearing = true, clear_table = 'gh_pull', cleared_through = 0", "clearing"),
     ],
 )
 def test_the_figures_name_the_state_of_a_rebuild(writer: Connection, state: str, expected: str) -> None:
