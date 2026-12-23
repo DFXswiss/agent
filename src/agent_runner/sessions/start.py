@@ -69,7 +69,13 @@ from psycopg_pool import PoolTimeout
 from agent_runner import decisions
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient
-from agent_runner.guestlink.errors import GuestError, GuestProtocolError, GuestRefused, GuestUnreachable
+from agent_runner.guestlink.errors import (
+    GuestError,
+    GuestProtocolError,
+    GuestRefused,
+    GuestUnreachable,
+    credential_not_taken,
+)
 from agent_runner.model import access, ordered, provision, relay, selection
 from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
@@ -774,23 +780,29 @@ class Starter:
                 credential = await relay.ready(self.env, session_id, credential, reported)
             except relay.NoGrant:
                 raise StartFailed(access.UNAVAILABLE) from None
+        # the stamp `model.ordered._resolved` stored: only a withdrawal drops it (`model.gateways._withdraw`), which
+        # never reaches a start (`on_purge` skips the sessions whose start runs), and a resume delivers only under the
+        # session's lock while its session was not withdrawn (`prompts.resume.Resumer._withdrawn`)
+        stamp = access.provisions(self.env.context).stamps.get(session_id)
+        holder = None if stamp is None else access.holder_of(stamp)
+        # the write-ahead of every delivery (`access.before_delivery`, as `model.gateways._deliver`): the holder the
+        # session's row keeps is true whatever the outcome - also when the guest takes it and the daemon stops before
+        # its record, or the record fails; a renewal whose stamp a restart lost compares with it
+        # (`model.gateways._same_holder_kept`)
+        before = None if holder is None else await access.before_delivery(self.env, session_id, holder)
         try:
             answer = await guest.put_credential(session_id, credential)
         except GuestUnreachable:
             raise StartFailed("guest_unreachable") from None
         except GuestError as error:
+            if holder is not None and credential_not_taken(error):
+                await access.after_refusal(self.env, session_id, before, holder)
             raise StartFailed("sandbox_failed", failure.guest_details("credential", error)) from None
         if "relay" in credential and not await relay.answered(self.env, session_id, answer):
             # the guest's control process started again between the answer and the provisioning: a new key, a new grant
             raise StartFailed(access.UNAVAILABLE)
-        # the guest took the delivery: its holder is kept with the session (`access.keep_held`), which a renewal
-        # whose stamp a restart of the daemon lost compares with (`model.gateways._same_holder_kept`)
-        stamp = access.provisions(self.env.context).stamps.get(session_id)
-        # the stamp `model.ordered._resolved` stored is there: only a withdrawal drops it (`model.gateways._withdraw`),
-        # which never reaches a start (`on_purge` skips the sessions whose start runs), and a resume delivers only
-        # under the session's lock while its session was not withdrawn (`prompts.resume.Resumer._withdrawn`)
-        assert stamp is not None
-        await access.keep_held(self.env, session_id, access.holder_of(stamp))
+        assert holder is not None
+        await access.keep_held(self.env, session_id, holder)
 
     async def _stop_guest(self, session_id: str) -> None:
         with contextlib.suppress(Exception):

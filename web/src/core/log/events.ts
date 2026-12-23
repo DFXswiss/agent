@@ -134,10 +134,6 @@ export const KIND_RULES: readonly KindRule[] = [
   rule('board.profile', 'org', [USER], ORG_ADMIN, { wg: 'empty', task: 'empty', ref: 'set' }),
   // the name and the description of an automation rule, which an admin saves (ADR-906 section 8)
   rule('rule.profile', 'org', [USER], ORG_ADMIN, { wg: 'empty', task: 'empty', ref: 'set' }),
-  // the address of a subscription the organization's sessions may use, sealed for its members (ADR-1892 amendment of
-  // 2026-12-23): the matrix's member right, which the hub narrows on receipt to who may open the record; a reader
-  // checks the author once more (`core/subscriptions/addresses.ts`)
-  rule('subscription.address', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
   // the title and goal of a milestone and the text of one of its checklist items (ADR-1049 section 2), in the scope of
   // the milestone: the organization's or its workgroup's; `ref` = the milestone or the item. Who manages or contributes
   // to the milestone is the hub's finer check at receipt; a reader checks the right of the scope.
