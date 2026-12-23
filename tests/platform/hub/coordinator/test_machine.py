@@ -1470,16 +1470,14 @@ def test_the_job_of_a_scoped_review_1_names_its_scope() -> None:
 
 
 @pytest.mark.parametrize("records", [False, True], ids=["comments", "records"])
-def test_while_the_record_decides_review_1_names_records_and_offers_no_reduced_review(records: bool) -> None:
-    """With `records_decide` the scope paragraph names the last reviewed head's review record and the earlier
-    records' findings instead of comment IDs, and step 0 of an unscoped Review 1 offers no reduced review by agent a38
-    review-scope, since a record counts only for its own head; off, the job reads as before."""
+def test_while_the_record_decides_review_1_offers_no_reduced_review(records: bool) -> None:
+    """With `records_decide` step 0 of an unscoped Review 1 offers no reduced review by agent a38 review-scope, since a
+    record counts only for its own head; off, the job reads as before. A scope comes only from review comments
+    (`scope._FINDINGS`, `carry` candidates), so its paragraph names their IDs in both states (Review 1 of #2364, F1)."""
     scope = scoped(findings=(52, 41))
     prompt = texts.review_prompt(_order("review_1", run=1, scope=scope, records=records), REPO, 7)
-    assert ("(its Review 1 record)" in prompt) is records
-    assert (texts.RECORD_FINDINGS in prompt) is records
-    assert ("Review 1 comment" in prompt) is not records
-    assert ("earlier review comments 52, 41" in prompt) is not records
+    assert f"the last reviewed head is {OTHER} (its Review 1 comment 401)." in prompt
+    assert "Check that the findings of the earlier review comments 52, 41 are fixed." in prompt
     unscoped = texts.text(_order("review_1", run=1, records=records), REPO, 7)
     assert (texts.RECORD_FIRST_STEP in unscoped) is records
     assert ("first run agent a38 review-scope" in unscoped) is not records

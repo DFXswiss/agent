@@ -104,10 +104,10 @@ SCOPE_LINE = "Scope: interdiff {reviewed}..{head}, {files} touched files of the 
 """The line a scoped Review 1 writes into the record of its A38 comment, after the `Runs` line (docs/a38.md, "Scoped
 Review 1 of a later round"); a reader of the pull request and the measurement count scoped Review 1 comments by it."""
 SCOPE_PROMPT = (
-    "Scope of this Review 1, a later round, given by the hub (ADR-1476): the last reviewed head is {reviewed}"
-    " ({named}). Review the interdiff {reviewed}...{head} in the touched files of the pull request listed below,"
-    " together with the context they need (their callers, their tests and the rules the changed lines touch), and"
-    " the pull request text as always; the parts of the diff outside the interdiff were reviewed at"
+    "Scope of this Review 1, a later round, given by the hub (ADR-1476): the last reviewed head is {reviewed} (its"
+    " Review 1 comment {comment}). Review the interdiff {reviewed}...{head} in the touched files of the pull request"
+    " listed below, together with the context they need (their callers, their tests and the rules the changed lines"
+    " touch), and the pull request text as always; the parts of the diff outside the interdiff were reviewed at"
     " {reviewed}, and Review 2 reviews the whole diff."
 )
 """The scope paragraph of the fixed prompt of a scoped Review 1 (`review_prompt`); it keeps the sentences every pass
@@ -117,13 +117,6 @@ BASE_MOVED = (
     " request; review only how the merge touched the files of the pull request."
 )
 FINDINGS = " Check that the findings of the earlier review comments {comments} are fixed."
-SCOPE_COMMENT_NAME = "its Review 1 comment {comment}"
-"""What the scope paragraph names the last reviewed head's review by while it is a comment."""
-SCOPE_RECORD_NAME = "its Review 1 record"
-"""What the scope paragraph names the last reviewed head's review by while the record decides (`Order.records`): the
-record of that head, which no comment ID names."""
-RECORD_FINDINGS = " Check that the findings of the earlier review records of this pull request are fixed."
-"""The earlier findings of a scoped Review 1 while the record decides (`Order.records`): its records, not comments."""
 RECORD_FIRST_STEP = (
     "0. Records decide the reviews of this pull request, and a record counts only for its own head: run no agent a38"
     " review-scope and give the subagent the prompt below, also for a later head."
@@ -432,13 +425,10 @@ def review_prompt(order: Order, repo: str, number: int, *, classes: bool = False
     scope = order.scope
     if scope is None:
         return prompt
-    named = SCOPE_RECORD_NAME if order.records else SCOPE_COMMENT_NAME.format(comment=scope.comment_id)
-    text = SCOPE_PROMPT.format(reviewed=scope.reviewed, named=named, head=order.head)
+    text = SCOPE_PROMPT.format(reviewed=scope.reviewed, comment=scope.comment_id, head=order.head)
     if scope.base_from is not None and scope.base_to is not None and scope.base_from != scope.base_to:
         text += BASE_MOVED.format(base_from=scope.base_from, base_to=scope.base_to)
-    if scope.findings and order.records:
-        text += RECORD_FINDINGS
-    elif scope.findings:
+    if scope.findings:
         text += FINDINGS.format(comments=", ".join(str(comment) for comment in scope.findings))
     if order.records:
         text += RECORD_SCOPE.format(head=order.head)
