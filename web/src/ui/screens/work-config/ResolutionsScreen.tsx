@@ -393,7 +393,7 @@ export function ResolutionsScreen() {
             loading="workconfig.resolutions.loading"
             testId="workconfig.resolutions.stale"
           />
-          <NoticeLine notice={notice} testId="workconfig.resolutions.notice" />
+          <NoticeLine notice={notice} testId="workconfig.resolutions.notice" settled={page.read.status !== 'loading'} />
           <section
             className={SECTION}
             aria-labelledby="workconfig-resolutions"
@@ -485,7 +485,11 @@ export function ResolutionsAllScreen() {
                 testId="workconfig.resolutions.stale"
               />
             )}
-            <NoticeLine notice={notice} testId="workconfig.resolutions.notice" />
+            <NoticeLine
+              notice={notice}
+              testId="workconfig.resolutions.notice"
+              settled={page.read.status !== 'loading'}
+            />
           </>
         }
         rowAttributes={(item) => ({ 'data-testid': 'workconfig.resolutions.item', 'data-resolution': item.row.id })}

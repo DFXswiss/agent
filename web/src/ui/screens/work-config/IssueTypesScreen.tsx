@@ -477,7 +477,7 @@ export function IssueTypesScreen() {
             loading="workconfig.types.loading"
             testId="workconfig.types.stale"
           />
-          <NoticeLine notice={notice} testId="workconfig.types.notice" />
+          <NoticeLine notice={notice} testId="workconfig.types.notice" settled={page.read.status !== 'loading'} />
           <section className={SECTION} aria-labelledby="workconfig-built-in" data-testid="workconfig.types.built-in">
             <h2 id="workconfig-built-in" className={SECTION_TITLE}>
               {t('workconfig.types.built-in')}
@@ -572,7 +572,7 @@ export function IssueTypesAllScreen() {
                 testId="workconfig.types.stale"
               />
             )}
-            <NoticeLine notice={notice} testId="workconfig.types.notice" />
+            <NoticeLine notice={notice} testId="workconfig.types.notice" settled={page.read.status !== 'loading'} />
           </>
         }
         rowAttributes={(item) => ({ 'data-testid': 'workconfig.types.item', 'data-type': item.row.id })}

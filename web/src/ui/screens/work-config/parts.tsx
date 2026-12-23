@@ -41,18 +41,32 @@ export interface Notice {
 }
 
 /** The line of a notice (`Notice`). With `focus` it catches the focus when the focus fell to the page's body - the row
- *  whose menu was used left the list or moved -, after every render until it did; a focus the person moved elsewhere is
- *  never taken. */
-export function NoticeLine({ notice, testId }: { readonly notice: Notice | null; readonly testId: string }) {
+ *  whose menu was used left the list or moved -, at a render until the page's re-read of that action answered
+ *  (`settled`); a render after it that finds the focus on another element disarms it for good, so a focus the person
+ *  kept or moved elsewhere is never taken, also not by a later render (an event arriving). */
+export function NoticeLine({
+  notice,
+  testId,
+  settled,
+}: {
+  readonly notice: Notice | null;
+  readonly testId: string;
+  /** Whether the page's read after the action answered (the list shows what the action did). */
+  readonly settled: boolean;
+}) {
   const line = useRef<HTMLParagraphElement>(null);
-  // the notice whose focus was caught: a later render never takes it again for it
-  const caught = useRef(0);
+  // the notice whose focus was caught or given up: a later render never takes it for it
+  const done = useRef(0);
   useEffect(() => {
-    if (notice?.focus !== true || caught.current === notice.seq) return;
+    if (notice?.focus !== true || done.current === notice.seq) return;
     const active = document.activeElement;
-    if (active !== null && active !== document.body) return;
-    line.current?.focus();
-    caught.current = notice.seq;
+    if (active === null || active === document.body) {
+      line.current?.focus();
+      done.current = notice.seq;
+    } else if (settled) {
+      // the list shows what the action did and the focus is elsewhere: the person has it, never take it later
+      done.current = notice.seq;
+    }
   });
   if (notice === null) return null;
   return (
