@@ -125,6 +125,9 @@ def _side_tables(database: HubDatabase, source_task: str) -> dict[str, int]:
 
 DIAG = (
     "import dataclasses, logging, os, sys, threading, time\n"
+    "if os.environ.get('MEASURE_CPUS'):\n"
+    "    _cpus = int(os.environ['MEASURE_CPUS'])\n"
+    "    os.cpu_count = lambda: _cpus\n"
     "import agent_hub.http.timing as _timing\n"
     "_configure = _timing.configure\n"
     "_timing.configure = lambda *, slow_seconds: _configure(slow_seconds=1e-6)\n"
@@ -274,8 +277,11 @@ def _cell(served: Served, client: httpx.Client, path: str, count: int, seconds: 
     }
 
 
-JOB_THREADS = min(32, (os.cpu_count() or 1) + 4)
-"""The threads of the job runner of the head (`timing.default_workers`), and the general threads of the base."""
+CPUS = int(os.environ.get("MEASURE_CPUS") or os.cpu_count() or 1)
+"""The cores the served hub sees: MEASURE_CPUS patches `os.cpu_count` in its process (a simulated host)."""
+JOB_THREADS = int(os.environ.get("MEASURE_JOB_THREADS") or min(32, CPUS + 4))
+"""The threads the passes run on: the general threads of the code before #2267 (`timing.default_workers`), the job
+runner's (`job_workers`) after it; MEASURE_JOB_THREADS names them."""
 
 
 def path_template(path: str) -> str:
@@ -310,7 +316,7 @@ def test_measure(desk: Desk, migrated_db: HubDatabase) -> None:
     large.seed(desk, source, N)
     scene: dict[str, Any] = dict(_side_tables(migrated_db, source))
     scene["seed_s"] = round(time.perf_counter() - seeded, 1)
-    result: dict[str, Any] = {"tasks": N, "scene": scene, "cpus": os.cpu_count(), "job_threads": JOB_THREADS}
+    result: dict[str, Any] = {"tasks": N, "scene": scene, "cpus": CPUS, "job_threads": JOB_THREADS}
     HOLD_FLAG.unlink(missing_ok=True)
     served = Served(migrated_db)
     try:
