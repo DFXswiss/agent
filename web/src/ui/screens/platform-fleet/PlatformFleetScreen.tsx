@@ -1089,8 +1089,11 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           )}
         </div>
       </Card>
-      <Card testId="platform-fleet.filters">
-        <div className="flex min-w-0 flex-wrap items-end gap-4 p-4">
+      {/* no number beside the title: the rows are the loaded devices (the hub may cut them) after the filters; the
+          hub's total is the tile "Devices". The filters stand in the card of the table they filter, below its head (a
+          card of their own above it made the page higher than ADR-796 C2 allows) */}
+      <Card title={t('platform-fleet.devices')} testId="platform-fleet.devices.section">
+        <div className="flex min-w-0 flex-wrap items-end gap-4 px-4 pb-4" data-testid="platform-fleet.filters">
           <label htmlFor={ids.search} className={`${FIELD_LABEL} basis-80 grow-[2]`}>
             {t('platform-fleet.filter.search')}
             <input
@@ -1187,10 +1190,6 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
             </button>
           )}
         </div>
-      </Card>
-      {/* no number beside the title: the rows are the loaded devices (the hub may cut them) after the filters; the
-          hub's total is the tile "Devices" */}
-      <Card title={t('platform-fleet.devices')} testId="platform-fleet.devices.section">
         <ResponsiveTable
           label={t('platform-fleet.devices')}
           columns={columns}

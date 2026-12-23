@@ -2269,10 +2269,9 @@ describe('platform overview: device monitoring judges the physical host only (08
     w.client.on(GET, () => world(w));
     const view = mount(w, at, '/platform/fleet', {}, 'de');
     await waitFor(() => expect(devices()).toHaveLength(2));
-    // the table says nothing of attention: only the filter card's control is named so
-    expect(screen.getByTestId('platform-fleet.devices.section').textContent).not.toMatch(
-      /Handlungsbedarf|Aufmerksamkeit/,
-    );
+    // the table says nothing of attention: only the filter's control above it is named so
+    expect(screen.getByTestId('platform-fleet.devices').textContent).not.toMatch(/Handlungsbedarf|Aufmerksamkeit/);
+    expect(screen.getByTestId('platform-fleet.filters')).toHaveTextContent(/Handlungsbedarf|Aufmerksamkeit/);
     void view.router.navigate(`/platform/fleet/${DEVICE}`);
     const device = await screen.findByTestId('platform-fleet.device');
     openDeviceValues();

@@ -146,13 +146,7 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
         </p>
       )}
       {answer !== null && items.length > 0 && (
-        <Overview
-          figures={figures}
-          total={items.length}
-          limit={PEOPLE_SHOWN}
-          allTo={people}
-          testId="subusage.overview"
-        >
+        <Overview figures={figures} total={items.length} limit={PEOPLE_SHOWN} allTo={people} testId="subusage.overview">
           {/* the people as a collapsible section with its lock (`calm/Disclosure.tsx`): open, as the page is about
               them (the owner's decision of 2026-12-11), the figures and "Show all" in sight while closed; the usage
               carries no warning, so nothing reopens it by itself */}
