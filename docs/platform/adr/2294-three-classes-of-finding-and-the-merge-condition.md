@@ -48,6 +48,7 @@ It amends [ADR-1658](1658-one-merge-assessment-of-the-hub-compared-in-shadow.md)
    Off, the job and the start text are unchanged.
 5. Merge: while the switch is on, the feature stage of the assessment has the rule `merge_blockers` right after `review2`: it passes when `hub.core_pull.open_blockers` is 0, fails above, and is `unknown` when the hub did not read it.
    The executor's read (`engine._ROW`) and the stored decision's read (`evaluation.decide._ROW`) each take the column in their one statement by the pull request's key; no statement is added.
+   Their statements of the switch `records_decide` (`_ROW_RECORDED`) take it in the same place, before the review columns, so each stays `_ROW` with the review columns appended.
    The release stages are unchanged: open to-dos never hold a release, and a release has its own rules.
    The count of to-dos is no condition.
    `engine.ENGINE` stays `"2"`: off nothing changes, and on the rule only adds a condition, so a request pinned before the switch is refused rather than let through.
