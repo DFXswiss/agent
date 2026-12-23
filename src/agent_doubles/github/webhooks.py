@@ -135,11 +135,13 @@ def check_suite(
 def workflow_run(
     repo: Repo, sha: str, action: str, at: int, *, conclusion: str | None = None, pulls: list[int] | None = None
 ) -> dict[str, Any]:
-    """`workflow_run` (`requested`, `in_progress`, `completed`)."""
+    """`workflow_run` (`requested`, `in_progress`, `completed`) of the workflow `.github/workflows/ci.yml` (ID 1)."""
     return {
         "action": action,
         "workflow_run": {
             "id": 1,
+            "workflow_id": 1,
+            "path": ".github/workflows/ci.yml",
             "head_sha": sha,
             "status": "completed" if action == "completed" else action,
             "conclusion": conclusion,
@@ -169,6 +171,7 @@ def pull_object(repo: Repo, pull: Pull, at: int, merged_by: str | None = None) -
     merged = pull.state == "merged" or pull.merged_at is not None
     return {
         "id": pull.id,
+        "node_id": f"PR_{pull.id}",
         "number": pull.number,
         "title": pull.title,
         "user": {"login": pull.user, "type": "User"},

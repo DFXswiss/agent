@@ -13,7 +13,11 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
 - every other event is stored and handed to no reader of today (ADR-1937 section 4.2; using it is step 2);
 - after the commit the reads the hand-off asked for go into the reader's dirty queue (`handoff.enqueue`), and every
   active platform device gets the content-free hint `github_events` once per `HINT_EVERY` relayed feed rows and at the
-  end of a pass.
+  end of a pass;
+- while the switch `github_write_echo` is on, every relayed delivery of `deliveries.EVENTS` also goes, after the
+  commit, to the echo of the hub's own writes, and the pass's end decides the writes whose echo did not come
+  (`agent_hub.github_echo`, ADR-2032 S1b): in memory, without a statement, and on the relay's frontier, so a relay
+  that falls behind (a full pass, or another relay at work, `BUSY`) makes no write `missing`.
 
 One delivery is one transaction: the feed row, the hand-off and the move of the position commit together, so each
 stored delivery is handed on exactly once. A relay holds the try lock `store.RELAY_LOCK` and never waits for another
@@ -40,7 +44,9 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from agent_hub import github_echo
 from agent_hub.db.pool import transaction
+from agent_hub.features import GITHUB_WRITE_ECHO
 from agent_hub.pulls import handoff
 from agent_hub.stream.publish import hint
 from agent_hub.webhooks import deliveries, store
@@ -67,11 +73,13 @@ deliveries of an `owner` hook are handed on as before."""
 
 @dataclass(frozen=True)
 class Step:
-    """One relayed delivery: its stored `seq`, whether it reached the feed, and the reads the hand-off asked for."""
+    """One relayed delivery: its stored `seq`, whether it reached the feed, the reads the hand-off asked for, and what
+    the echo of the hub's own writes takes of it (None while that switch is off, `github_echo.arrival_of`)."""
 
     seq: int
     fed: bool
     reads: list[handoff.Read] = field(default_factory=list)
+    arrival: github_echo.Arrival | None = None
 
 
 def _payload(body: bytes) -> dict[str, Any] | None:
@@ -82,37 +90,53 @@ def _payload(body: bytes) -> dict[str, Any] | None:
     return found if isinstance(found, dict) else None
 
 
-def _hand_on(connection: Any, stored: store.Stored, now: datetime) -> tuple[bool, list[handoff.Read]]:
-    """Feed and hand-off of one stored delivery (module docstring), in the caller's savepoint."""
+def _hand_on(
+    connection: Any, stored: store.Stored, now: datetime
+) -> tuple[bool, list[handoff.Read], github_echo.Arrival | None]:
+    """Feed and hand-off of one stored delivery (module docstring), in the caller's savepoint; with the delivery's
+    arrival for the echo of the hub's own writes while its switch is on (ADR-2032 S1b), whether it reached the feed or
+    not."""
     if stored.event not in deliveries.EVENTS:
-        return False, []
+        return False, [], None
     payload = _payload(stored.body)
     if payload is None:  # the request stored only a JSON object; a row of another writer is handed to nobody
-        return False, []
+        return False, [], None
+    arrival = (
+        github_echo.arrival_of(
+            stored.event, deliveries.action_of(payload), deliveries.repo_of(payload), payload, stored.received_at
+        )
+        if github_echo.ECHO.on
+        else None
+    )
     found = deliveries.extract(stored.event, payload)
     seq = store.record(connection, stored.delivery_id, stored.hook_id, found, stored.received_at)
     if seq is None:  # its delivery ID is in the feed already (stored there before this table existed)
-        return False, []
+        return False, [], arrival
     if stored.kind == store.APP and not APP_HOOK_HANDOFF:  # stored and fed, never read by the pull reader before S5
         store.count(connection, store.HANDOFF_SKIPPED, store.APP_HOOK, now)
-        return True, []
-    return True, handoff.hand_off_safely(connection, stored.event, payload, seq, now)
+        return True, [], arrival
+    return True, handoff.hand_off_safely(connection, stored.event, payload, seq, now), arrival
+
+
+BUSY = Step(0, False)
+"""What `relay_one` answers while another relay holds the lock: this pass hands nothing on and has not caught up."""
 
 
 def relay_one(connection: Any, now: datetime) -> Step | None:
-    """Hand on the next stored delivery in the caller's transaction; None when none waits or another relay runs."""
+    """Hand on the next stored delivery in the caller's transaction; None when none waits, `BUSY` when another relay
+    runs."""
     if not store.relay_lock(connection):
-        return None
+        return BUSY
     stored = store.next_raw(connection)
     if stored is None:
         return None
     try:
-        fed, reads = _hand_on(connection, stored, now)
+        fed, reads, arrival = _hand_on(connection, stored, now)
         store.advance(connection, stored.seq, now)
     except Exception as exc:  # the step rolls back whole: the position stays, the next pass hands it on again
         LOG.warning("webhooks.relay seq=%d event=%s failed (%s)", stored.seq, stored.event, type(exc).__name__)
         raise
-    return Step(stored.seq, fed, reads)
+    return Step(stored.seq, fed, reads, arrival)
 
 
 def _platform_devices(connection: Any) -> list[UUID]:
@@ -128,15 +152,21 @@ def _hint(context: Any) -> None:
 
 
 def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] | None = None) -> int:
-    """One pass of the relay (module docstring): the deliveries it handed on."""
+    """One pass of the relay (module docstring): the deliveries it handed on. The echo of the hub's own writes takes the
+    switch `github_write_echo` at the pass's start, each relayed delivery after its commit and the pass's end, in
+    memory and without a statement (`agent_hub.github_echo`, ADR-2032 S1b)."""
     now_of = clock or context.clock
+    github_echo.ECHO.switch(context.config.features.enabled(GITHUB_WRITE_ECHO))
     relayed = unhinted = 0
+    caught_up = False
     while relayed < limit:
         with transaction(context.pool) as connection:
             step = relay_one(connection, now_of())
-        if step is None:
+        if step is None or step is BUSY:
+            caught_up = step is None
             break
         relayed += 1
+        github_echo.ECHO.arrived(step.arrival)
         handoff.enqueue(step.reads)
         unhinted += step.fed
         if unhinted >= HINT_EVERY:
@@ -144,6 +174,7 @@ def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] |
             unhinted = 0
     if unhinted:
         _hint(context)
+    github_echo.ECHO.judge(now_of(), caught_up)
     return relayed
 
 

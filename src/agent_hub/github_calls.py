@@ -8,7 +8,8 @@ it leaves, answered or not, whatever function of the client sent it. Nothing els
 its transport, the mounts of the environment's proxy settings (`HTTPS_PROXY`, `NO_PROXY`, `trust_env`), the limits,
 timeouts and HTTP versions exactly as before, so the measurement never changes the route a request takes
 (`tests/platform/hub/test_github_calls.py`). Every client of the hub sends with `follow_redirects=False`, so one `send`
-is one request.
+is one request. Each answered request is also handed to the echo of package S1b (`agent_hub.github_echo`), which
+keeps only writes and never touches the request; while its switch is off it takes no time and keeps nothing.
 
 | `exit` | Exit of the plan | Client |
 |---|---|---|
@@ -81,6 +82,7 @@ from typing import Any
 
 import httpx
 
+from agent_hub import github_echo
 from agent_hub.http import timing
 
 NAME = "agent_hub_github_requests_total"
@@ -363,12 +365,14 @@ def counted[ClientT: (httpx.Client, httpx.AsyncClient)](
 
     @functools.wraps(original)
     def send(request: httpx.Request, *args: Any, **kwargs: Any) -> httpx.Response:
+        started = github_echo.ECHO.started()
         try:
             response = original(request, *args, **kwargs)
         except BaseException as error:  # counted, then the very same exception goes on: nothing is swallowed
             into.count(exit_name, request, failure_of(error))
             raise
         into.count(exit_name, request, status_of(response.status_code, response.headers))
+        github_echo.ECHO.sent(exit_name, request, response, started)
         return response
 
     setattr(client, "send", send)  # noqa: B010 - an instance attribute in place of the bound method
@@ -379,11 +383,14 @@ async def _measured(
     into: Calls, exit_name: str, request: httpx.Request, sending: Awaitable[httpx.Response]
 ) -> httpx.Response:
     """Await the asynchronous `send` of `request` and count it (`counted`); a cancellation - the caller's
-    `asyncio.timeout` firing while `send` waits - counts as `no_answer` and goes on unchanged."""
+    `asyncio.timeout` firing while `send` waits - counts as `no_answer` and goes on unchanged. An answered write goes to
+    the echo of ADR-2032 S1b as well (`github_echo.ECHO`)."""
+    started = github_echo.ECHO.started()
     try:
         response = await sending
     except BaseException as error:  # counted, then the very same exception goes on: nothing is swallowed
         into.count(exit_name, request, failure_of(error))
         raise
     into.count(exit_name, request, status_of(response.status_code, response.headers))
+    github_echo.ECHO.sent(exit_name, request, response, started)
     return response
