@@ -30,6 +30,9 @@
     "one_review_authors"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["core_repo_core_pull_titles", "O", ["row", "update"], "core_pull_claimed"]
+  ],
   "notes": {
     "columns": [
       "the one-review waiver list of the repository's `.github/pr-guard.json` (ADR-1137 sections 4 and 5, migration",
@@ -46,6 +49,11 @@
       "most) and the newest comment's ID, author and time - never a comment's text",
       "the GitHub logins of `one_review_authors` of the repository's `.github/pr-guard.json` (ADR-1137 sections 4, 5",
       "and 8, migration 20261214152049_core_repo_one_review)"
+    ],
+    "triggers": [
+      "and the stored responsible task of a core pull request: before an update of its title, after the insert",
+      "of a task and after an update of a repository's `coordinated` (ADR-1137 section 6 amendment of",
+      "2026-12-22, migration 20261222190503_core_pull_responsible_task; 4 = insert, 16 = update)"
     ]
   }
 }

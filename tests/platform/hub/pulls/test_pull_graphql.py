@@ -575,3 +575,12 @@ def no_model(base: str) -> str | None:
 def test_a_copy_of_an_answer_is_parsed_alike() -> None:
     node = full_node()
     assert graphql.parse_pull(copy.deepcopy(node)) == graphql.parse_pull(node)
+
+
+def test_the_node_id_of_a_pull_request_is_kept_in_its_form() -> None:
+    """WP-29b (E-93, Review 1 of #1939): `PULL_QUERY` asks GitHub's node ID, which the hub's Ready write takes from the
+    reader's row instead of reading it itself; an answer without one, or one out of GitHub's form, keeps none."""
+    assert " id baseRefOid " in graphql.PULL_QUERY
+    assert graphql.parse_pull(full_node(id="PR_kwDOAbc123")).node_id == "PR_kwDOAbc123"
+    assert graphql.parse_pull(full_node()).node_id is None
+    assert graphql.parse_pull(full_node(id="not a node id")).node_id is None
