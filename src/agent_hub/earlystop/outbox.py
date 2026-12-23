@@ -2,11 +2,13 @@
 #2194).
 
 It runs after the base handler of the item kind `audit`, which checked the action, its detail and `device:session`
-and wrote the audit row, in the same savepoint. For `session.stopped_early {rule, cause, at}` - the guest of a main
-session on the pushing device found that the final text of a turn matched the hub's rule version `rule` with the kind
-`cause`; `at` is the device time of that turn end's `idle` transition, which the runner enqueued before the report in
-the same transaction - it stores the case with the pushing device, the one whose runner sent the report and so carries
-this change, bound to exactly that turn end (`store.record`, two statements); the job `earlystop.decide` decides it
+and wrote the audit row, in the same savepoint. For `session.stopped_early {rule, cause, at, turn}` - the guest of a
+main session on the pushing device found that the final text of a turn matched the hub's rule version `rule` with the
+kind `cause`; `at` is the device time of that turn end's `idle` transition, which the runner enqueued before the report
+in the same transaction, and `turn` the number of that turn in the runner's count (#2310; absent from an older runner)
+- it stores the case with the pushing device, the one whose runner sent the report and so carries this change, bound
+to exactly that turn end (`store.record`, two statements; no case when two `idle` transitions carry that time) and
+with its `turn`, which the continuation carries back to the device; the job `earlystop.decide` decides it
 while the switch `work_through` is on. A report that names a version of the rule the hub never wrote
 (`rule.VERSIONS`), an unknown kind, or the case of a subagent is refused (`request_invalid`): a guest never reports
 one, and a subagent reports to its main agent. A report whose turn end the hub does not hold, or whose turn end has its
@@ -43,8 +45,10 @@ def audit(item: ItemContext, body: AuditBody) -> None:
     if depth != 0:
         raise HubError("request_invalid")
     turn_at = moment(str(body.detail["at"]))
+    named = body.detail.get("turn")  # the audit detail schema checked it: a positive integer, or absent (#2310)
+    turn = named if type(named) is int else None
     session_id = UUID(str(body.session_id))
-    report = store.Report(org_id, wg_id, task_id, session_id, version, str(cause), item.device, turn_at)
+    report = store.Report(org_id, wg_id, task_id, session_id, version, str(cause), item.device, turn_at, turn)
     store.record(item.connection, report, item.push.now)
 
 

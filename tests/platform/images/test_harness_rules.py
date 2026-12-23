@@ -63,7 +63,7 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     # ADR-094 (KOR-51)
     "github.list_reviews": ({"repo", "number"}, set()),
     "github.get_checks": ({"repo", "ref"}, {"wait_seconds"}),
-    "review.verdict": ({"repo", "number", "head_sha", "outcome", "summary"}, {"evidence"}),
+    "review.verdict": ({"repo", "number", "head_sha", "outcome", "summary"}, {"evidence", "record"}),
     "security.report": ({"repo", "ref", "tool", "passed", "findings"}, {"run_id"}),
     "github.merge": ({"repo", "number", "head_sha"}, {"method"}),
     "mail.find": (
@@ -779,7 +779,8 @@ WORK_THROUGH = [
     " the same list for all three.",
     "the session's VM denies the tool `AskUserQuestion` itself: it carries no reason, so nobody is asked and no"
     " operation is requested.",
-    "Elsewhere a `reason` is accepted and ignored; never use `AskUserQuestion` in either case.",
+    "Elsewhere a `reason` is not checked, but the person still sees it with your question, approval or request;"
+    " name it in either case, and never use `AskUserQuestion` in either case.",
     "for a question to the reader in the last two sentences, a next step it announces itself",
     'or work it names as still open ("still open", "not yet done", "TODO") in the last four.',
     "A line in the form `Open for a person: ...` of point 3 or `Other work worth doing: ...` of point 2 is left out"

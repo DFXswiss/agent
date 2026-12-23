@@ -1134,7 +1134,7 @@ A person is really needed only for one of these four reasons, a closed list:
 Every other open point - a design question, a choice between methods, a name, an unclear review finding, the resolution of a conflict, a step a rule leaves open - you settle yourself by the principle of point 1.
 `human.question`, `human.approval` and `person.request` each take `reason` with exactly one of these four values, the same list for all three.
 Where the platform checks this (the switch `work_through`), a main session's `human.question`, `human.approval` or `person.request` without one of them is refused with `question_needs_reason`, and the session's VM denies the tool `AskUserQuestion` itself: it carries no reason, so nobody is asked and no operation is requested.
-Elsewhere a `reason` is accepted and ignored; never use `AskUserQuestion` in either case.
+Elsewhere a `reason` is not checked, but the person still sees it with your question, approval or request; name it in either case, and never use `AskUserQuestion` in either case.
 
 Where the platform checks this, it also continues a main session that stopped early.
 At the end of each turn of a main session, the session's VM reads the closing sentences of the final text - never sending the text anywhere - for a question to the reader in the last two sentences, a next step it announces itself ("I'll continue once ...", "next step: ..."), or work it names as still open ("still open", "not yet done", "TODO") in the last four.

@@ -100,6 +100,7 @@ ALL = frozenset(
         "records_decide",
         "work_through",
         "github_mirror_checks_model",
+        "ci_start_action",
         "guest_hub_link",
     }
 )
@@ -218,6 +219,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "records_decide",
         "work_through",
         "github_mirror_checks_model",
+        "ci_start_action",
         "guest_hub_link",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
@@ -433,8 +435,8 @@ def test_switches_of_an_environment() -> None:
         (
             changed(("features",), {}),
             "features misses keys: admin_private_accesses, ai_value, auto_fix_conflicts, ci_check_anywhere,"
-            " coordinator_base_merge, coordinator_check_triage, coordinator_default, coordinator_light_on_push,"
-            " coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
+            " ci_start_action, coordinator_base_merge, coordinator_check_triage, coordinator_default,"
+            " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
             " finding_classes,"
             " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_mirror,"
@@ -651,6 +653,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "records_decide",
                 "work_through",
                 "github_mirror_checks_model",
+                "ci_start_action",
                 "guest_hub_link",
             }
         ),
