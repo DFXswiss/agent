@@ -482,6 +482,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The subscription got its own mailbox meanwhile, so nothing was written; see it with `agent-platform "
         "subscriptions list` and run the command again if needed."
     ),
+    ("hub_refused", "org_key_missing"): (
+        "You hold no key of the current epoch of the organization's credential key, so its records do not open here "
+        "and nothing was changed. If the epoch is new, another holder passes it on to you by itself: run the command "
+        "again in a few minutes. If the admin who made that epoch was removed or demoted, its keys count for nobody "
+        "any more and never reach you (ADR-1892, open questions); no command of this tool repairs that. To avoid it, "
+        "an admin who stays runs `agent-platform subscriptions org-rotate --org <org_id>` before the admin who made "
+        "the current epoch is removed or demoted."
+    ),
     ("hub_refused", "kas_unverifiable"): (
         "Your own KAS login does not open on this computer (another agent of yours wrote it, or your credential key "
         "changed), so it was not moved. Rotate your credential key (`agent-platform credentials rotate`) and run the "

@@ -179,14 +179,19 @@ describe('an organization without a credential key yet', () => {
     expect(page()).not.toContain(KAS.password);
   });
 
-  it('names the step that works when the key has not reached the admin yet', async () => {
+  it('names both causes of a key the admin does not hold and the safe order', async () => {
     const w = await kasWorld({ noKey: true });
     w.kas.orgEpoch = 1;
     await store(w);
     const failed = await screen.findByTestId('orgkas.form.failed');
     expect(failed).toHaveAttribute('data-code', 'org_key_missing');
-    expect(failed).toHaveTextContent('has not reached you yet');
+    expect(failed).toHaveTextContent('you do not hold its current version');
     expect(failed).toHaveTextContent('try again in a few minutes');
+    // the key of an epoch whose maker left never arrives (ADR-1892, open questions): the text says so
+    expect(failed).toHaveTextContent(
+      'If the admin who made it was removed or lost the admin role, it never reaches you',
+    );
+    expect(failed).toHaveTextContent('an admin who stays runs "agent-platform subscriptions org-rotate"');
     expect(failed.textContent).not.toContain(KAS.password);
     // the form stays open with what the admin typed, the password masked
     expect(screen.getByTestId('orgkas.form.password')).toHaveAttribute('type', 'password');

@@ -4423,7 +4423,9 @@ The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS log
   It sends `DELETE /v1/orgs/{org}/kas` (`404` counts as done); a failure is "Deleting failed: {reason}".
 - The failure texts name their cases:
   - `credentials.orgkas.conflict` for a version or epoch written meanwhile (`version_conflict`, `epoch_stale`): "another admin changed the KAS login meanwhile.";
-  - `credentials.orgkas.key-missing` for a key that exists but has not reached this admin yet (a device or another admin's browser passes it on);
+  - `credentials.orgkas.key-missing` for a key that exists but that this admin does not hold.
+    Either it has not reached the admin yet (a device or another admin's browser passes it on), or the admin who made the current epoch was removed or demoted, so every admin's key of that epoch is refused and nothing passes it on (ADR-1892, open questions).
+    The text names both and the safe order: an admin who stays runs `agent-platform subscriptions org-rotate` before another admin is removed or demoted;
   - `credentials.orgkas.readers-unknown` when the members cannot be verified in this browser, so the first epoch was not made;
   - every other code the text of the error catalog.
 - The password lives only in the card's state (never a store, the address, a log or an error).

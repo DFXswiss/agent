@@ -749,6 +749,20 @@ def test_the_remaining_admins_lose_the_key_when_the_admin_who_made_its_epoch_lea
         orgsubs.org_rotate(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
     assert no_rotation.value.fields["reason"] == "org_key_missing"
     assert hub.epoch == 1
+    # the hint names both causes and the safe order (rotate by an admin who stays, before the removal)
+    hint = str(no_rotation.value.to_json()["next"])
+    assert "passes it on" in hint
+    assert "removed or demoted" in hint
+    assert "an admin who stays runs `agent-platform subscriptions org-rotate --org <org_id>` before" in hint
+
+
+def test_the_hint_of_a_missing_organization_key_holds_with_the_switch_on_and_off() -> None:
+    """`org_key_missing` comes from every record of the organization (`Account.org_cred_key`, `orgsubs.ensure_key`,
+    `org_rotate`), also its subscriptions while `org_kas` is off: its hint names no KAS login and no switch."""
+    hint = str(PlatformError("hub_refused", reason="org_key_missing").to_json()["next"])
+    assert hint != str(PlatformError("hub_refused", reason="another_reason").to_json()["next"])
+    assert "kas" not in hint.lower()
+    assert "subscriptions org-rotate --org <org_id>" in hint
 
 
 # --- the move ---
