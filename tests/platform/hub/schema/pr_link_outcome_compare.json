@@ -1,0 +1,33 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["task_id", "uuid"],
+    ["kind", "text"],
+    ["covered", "boolean"],
+    ["left_reason", "text"],
+    ["hub_outcome", "text"],
+    ["hub_at", "timestamp with time zone"],
+    ["booked_outcome", "text"],
+    ["booked_at", "timestamp with time zone"],
+    ["booked_seen_at", "timestamp with time zone"],
+    ["hub_changed_at", "timestamp with time zone"],
+    ["hub_since", "timestamp with time zone"],
+    ["kind_since", "timestamp with time zone"],
+    ["changed_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["wg_id", "epoch", "tag"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the hub's own outcome of a covered link beside the booked one, the kind of their difference and whether the link is still covered (ADR-1316 P8, F-PR2178, 20261223040233_pr_outcome_compare)"
+    ],
+    "primary_key": [
+      "one row per link, removed with it (cascade; the history trigger keeps it, F-PR2178)"
+    ],
+    "writer": [
+      "written only when its comparison changes or the link leaves or returns; never deleted by the hub (E-66, F-PR2178)"
+    ]
+  }
+}

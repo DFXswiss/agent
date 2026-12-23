@@ -374,6 +374,10 @@ state from the hub's reader"): only of a pull request the hub's own records tie 
 of a listed coordinated repository whose newest read did not fail while the reader runs (`ok`). A state the reader does
 not keep current is never served, and there is no device fallback: the device reports the link `checking` and reads it
 nowhere (ADR-1316 section 5)."""
+WATCHED_OPEN, PULL_STATE = _OPEN, _PULL_STATE
+"""`_OPEN` (the link's own task is open, or an open task watches the adopted link) and `_PULL_STATE`, imported by the
+outcome comparison of ADR-1316 P8 (`agent_hub.tasks.hub_outcomes`), so it covers exactly the links this watch serves the
+reader's state for, with no second copy of the conditions."""
 PULL_COLUMNS = (
     "cr.full_name, cp.number, cp.state, cp.head, cp.head_sha, cp.base, cp.mergeable, cp.mergeable_head_sha,"
     " cp.mergeable_base_sha, cp.mergeable_current, cp.updated_at, w.text_mark"

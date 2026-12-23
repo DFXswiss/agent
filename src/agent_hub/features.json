@@ -361,6 +361,14 @@
         "local": true
       }
     },
+    "github_delivery_ledger": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "placement_free_figure": {
       "environments": {
         "dev": true,
@@ -418,6 +426,14 @@
       }
     },
     "github_write_echo": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "pr_outcomes_compare": {
       "environments": {
         "dev": true,
         "stg": false,

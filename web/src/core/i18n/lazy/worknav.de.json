@@ -1,6 +1,7 @@
 {
   "views.label": "Ansichten des Themas {topic}",
   "view.summary": "Übersicht",
+  "view.timeline": "Zeitleiste",
   "sidebar.topics": "Themen",
   "sidebar.all": "Alle Themen",
   "topics.title": "Themen",
@@ -74,6 +75,6 @@
   "capture.parent-choose": "Eltern-Task wählen",
   "capture.new-task": "den neuen Task",
   "capture.topic-locked": "Ein Sub-Task übernimmt das Thema seines Eltern-Tasks.",
-  "capture.work-failed": "Der Task ist erfasst, aber Typ und Eltern-Task wurden nicht gesetzt: {reason}. \"Speichern\" setzt sie erneut.",
+  "capture.work-failed": "Der Task ist erfasst, aber Typ, Eltern-Task und Daten wurden nicht gesetzt: {reason}. \"Speichern\" setzt sie erneut.",
   "capture.work-hierarchy": "Der Task ist erfasst, aber der Eltern-Task passt nicht zu seinem Typ: {reason}. Wähle einen anderen Eltern-Task oder Typ und \"Speichern\"."
 }

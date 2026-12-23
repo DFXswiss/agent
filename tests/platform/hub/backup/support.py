@@ -970,6 +970,12 @@ class Estate:
                 (new_id(), wg, new_id(), writer.id, "a" * 40, "A" * 43, '{"error": "not_found"}', now),
             ),
             (
+                # a case of the moved-target check, as the guest's report stored it (ADR-1316 P9b)
+                "INSERT INTO hub.moved_target_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule,"
+                " turn_at, at) SELECT c, c, %s, %s, %s, %s, 'found', 1, %s, %s FROM (SELECT %s::uuid AS c) k",
+                (org, wg, new_id(), new_id(), now, now, new_id()),
+            ),
+            (
                 # the merge freeze of the organization (ADR-1660 section 6)
                 "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, %s)",
                 (org, writer.id, now),
@@ -1782,6 +1788,13 @@ class Estate:
                 " VALUES (%s, 1, 'tag', %s, %s, %s)",
                 (wg, self.task, self.session, now),
             ),
+            # the pull request of a tag in the clear and the hub's own read of it (ADR-1316 D-2)
+            (
+                "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at,"
+                " state, github_at, read_at, tried_at) VALUES (%s, 1, %s, %s, 'example-org/repo', 5, 'device', %s, %s,"
+                " 'merged', %s, %s, %s)",
+                (wg, "T" * 42 + "Q", org, self.session, now, now, now, now),
+            ),
             # its merge state and a conflict notice that waits for a session (ADR-608)
             (
                 "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at,"
@@ -1794,12 +1807,17 @@ class Estate:
                 " VALUES (%s, 1, 'tag', %s, %s, %s, %s)",
                 (wg, self.task, "K" * 42 + "Q", "sealed", now),
             ),
-            # the pull request of a tag in the clear and the hub's own read of it (ADR-1316 D-2)
+            # the hub's own outcome of it beside the booked one and the day's count of that kind (ADR-1316 P8)
             (
-                "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at,"
-                " state, github_at, read_at, tried_at) VALUES (%s, 1, %s, %s, 'example-org/repo', 5, 'device', %s, %s,"
-                " 'merged', %s, %s, %s)",
-                (wg, "T" * 42 + "Q", org, self.session, now, now, now, now),
+                "INSERT INTO hub.pr_link_outcome_compare (wg_id, epoch, tag, task_id, kind, covered, left_reason,"
+                " hub_outcome, hub_at, booked_outcome, booked_at, booked_seen_at, hub_changed_at, hub_since,"
+                " kind_since, changed_at) VALUES (%s, 1, 'tag', %s, 'time', true, NULL, 'merged', %s,"
+                " 'merged', %s, %s, %s, %s, %s, %s)",
+                (wg, self.task, now, now, now, now, now, now, now),
+            ),
+            (
+                "INSERT INTO hub.pr_link_outcome_compare_day (day, kind, changes) VALUES (%s, 'time', 1)",
+                (now.date(),),
             ),
             # its auto-merge setting and the hub's decision on it (ADR-695)
             (

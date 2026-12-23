@@ -5402,6 +5402,109 @@ there.
   The capture form of the task overview and of a workgroup's task list gains the same two fields while the switch is
   on.
 
+### 12.1b The timeline and the dates of a task (WM-22; [ADR-906](../adr/906-work-management.md) §§5, 10)
+
+Everything of this section exists only while the hub has the feature `work_management` on; off, and on a hub from
+before it, its routes are the not-found page, the view is not in the topic's navigation, the task page has no section
+of the dates, the capture form has no date fields, and nothing of it is read.
+
+- **The timeline.**
+  `/o/:org/topics/:topic/timeline` is the view `timeline` of a topic's shell (§12.1a, after its summary).
+  It reads `GET /v1/orgs/{org}/topics/{topic}/timeline` at every visit with the reader's zone in `tz` (read again for
+  the UTC day once the hub refused the zone): the hub's three figures of the topic (the open epics, the tasks due in the
+  period, the late dependencies), the zoom - "Weeks" (28 days), "Months" (91 days, the default) or "Quarters" (364
+  days), `?zoom=` - and the period (`?from=`), paged by whole periods with "Earlier", "Today" and "Later"; nothing
+  scrolls sideways.
+  "Today" is the hub's: a read without a period gets the 91 days from the reader's day, and the page takes the start of
+  that window as today (the mark on the axis); the client computes no day of its own.
+  The rows are the hub's first ten epics by rank, each with its key and title as the link to the task, its dates in
+  words ("No dates yet", or "…, from its children" for a span the hub derives) and its bar; a bar outside the period says
+  on which side it lies; the hub's overdue state marks the bar and is said in words.
+  An epic with children offers "Show the children ({n})" (closed by default, C6): the first ten of the period with "Show
+  all {n} children".
+  With more than ten epics "Show all {n}" leads to `/o/:org/topics/:topic/timeline/all`.
+  Each `blocks` link between two bars shown is an arrow from the end of the blocking bar to the start of the blocked
+  one, a late one in the colour of a danger, and each row names its dependencies in words as its link's description;
+  on a phone, where the bars stand below the names, the words are shown instead of the arrows.
+  A failed read is said by the shared read state (§9.3), a failed read again above the rows that stay.
+- **Editing on the timeline** (a writer of the task's workgroup, a bar of the task's own dates).
+  The handle at the start of a bar moves the bar (both dates by the same days, in one `PUT /v1/tasks/{task}/fields`),
+  the handle at its end moves the due date: the shared drag and drop of §12.3a with the days of the period as its places,
+  by pointer, touch and keyboard (Space lifts, the arrows go day by day, Space or Enter drops, Escape puts it back).
+  The bar shows its drop place with the pending mark until the hub answered; then every page shown is read again, or
+  the bar stands at its old place with the refusal in words - a start after the due date in its own sentence.
+  The focus stays on the handle.
+  A span from the children is drawn dashed and has no handle.
+- **The full list** `/o/:org/topics/:topic/timeline/all` (list id `topic.timeline`, the sub-page shell): every epic in
+  the hub's order, or with `?parent=<epic>` every child of that epic, read in pages of 100 ("Load more"), each with its
+  dates in words and the overdue state; a search over key and title and an order by rank or, once every page is read,
+  by start (a row without dates last).
+- **The dates on the task page.**
+  The section "Dates" of the detail column (§5.2e): the start and the due date in words, or "none", and the hub's
+  overdue state; for a writer "Change dates" opens two date fields (1900 to 2999) with "Save" and "Cancel" (Escape as
+  well).
+  The form says a field that holds no day and a start after the due date before it sends; "Save" sends only what
+  changed, an emptied field clears its date; the write waits with the pending mark, a refusal is said in words with
+  "Dismiss", and the focus is on "Change dates" after every outcome.
+- **The dates in "Create".**
+  The capture form (§12.1a) takes the start and the due date; they follow the capture in the same write as type and
+  parent, the form sends nothing while the start is after the due date, a change of the type keeps them, and a failed
+  write after the capture names them with type and parent.
+
+### 12.1c The issue types and the resolutions of an organization (WM-19a; [ADR-906](../adr/906-work-management.md) §§1, 2, 10)
+
+Two pages of the category "Organization", after "Task handling", routes of the feature `work_management`: the issue
+types `/o/:org/settings/issue-types` with the full list of the own types `/o/:org/settings/issue-types/all`, and the
+resolutions `/o/:org/settings/resolutions` with their full list `/o/:org/settings/resolutions/all`.
+The parts are `web/src/ui/screens/work-config/` and their reads and writes `web/src/core/work/config.ts`.
+
+- **What they show.**
+  The issue types: the five built-in types with their icons and levels, and the first ten live own types by name, each
+  with its icon in its colour, its level and its colour in words.
+  The resolutions: the sentence of the built-in resolution "Done" and the first ten live resolutions in the hub's order
+  (position, then ID) with their places.
+  Each landing page links "Show all {n}" with more than ten live ones and "Show the archived … ({n})" when the
+  organization has archived ones; the full list shows every row, the archived ones marked "Archived", with a search over
+  the names (calm pages C3, C4).
+  A row whose name could not be stored is "Type without a name" / "Resolution without a name", one whose newest name this
+  browser cannot open "Name not readable here"; never an ID.
+- **What an admin does.**
+  "New type" opens the one dialog (`Sheet`) with the name, the level (set once), the sixteen icon codes as a choice that
+  writes nothing until "Save", and the colour; "Edit" in a row's menu opens the same dialog with the level fixed.
+  "New resolution" and "Rename" open a dialog with the name.
+  A resolution moves up or down by its row's menu: the new order gets the positions 0, 1, … and only a resolution whose
+  position changes is written, one request each; a refused write leaves the order the hub then holds, which the page
+  reads and shows, and says so.
+  "Archive" and "Restore" stand in the row's menu; nothing is deleted.
+  At the live bound (50 own types, 20 resolutions) the page says so instead of offering a new one.
+  A member reads the pages and is told that only an admin changes them.
+- **The writes.**
+  The hub's row first, then the sealed name (`type.profile`, `resolution.profile`) through the reader's client, as the
+  agent tool writes them: a new object takes an ID the client chose once, so a save repeated after a lost answer is the
+  same object; a name that could not be stored leaves the row stored, the dialog says so and "Save" stores the name
+  alone.
+  A rename reads the name's newest event first and is refused while it is locked.
+- **The reads.**
+  The hub's rows (`GET /v1/orgs/{org}/issue-types?archived=true`, `GET /v1/orgs/{org}/resolutions?archived=true`) and
+  every name of the kind (`GET /v1/scopes/{scope}/events`, to the start) at every visit and after every write; a failed
+  read is said by the calm read state with "Reload", a failed re-read above the rows of the earlier read, which stay.
+  The read of the issue types also fills the store's own types, so every type icon of the client follows a change at
+  once.
+- **Focus and announcements.**
+  What an action did is said in a line above the lists, politely, or as an alert when it failed; when the row whose menu
+  was used leaves the list (an archive on the landing page) or moves, and the focus fell to the page's body, that line
+  takes the focus; a focus the person moved elsewhere is never taken.
+  A row's menu of these pages opens above its button where below it it would end under the phone's bottom navigation,
+  the viewport's lower edge or the lower edge of the scroll frame that clips it, and only where above it, 8 px from
+  the button, it stays inside that frame (`opensUp` of `ui/calm/ActionGroup.tsx`), so no entry is covered or clipped.
+  It is an opt-in of the shared menu (`flipUp` of `ActionGroup` and `RowMenu`) that only these rows set; every other
+  menu of the client opens below as before, also while the switch is off.
+- **The switch** (invariants 10 and 11).
+  Off, and on a hub from before it, the four routes are the not-found page, the two navigation entries do not render and
+  nothing of them is read.
+  A reader whose verified log gives no right on the organization's scope sees no entry and, at the address, that the
+  configuration is open to members only; nothing is read.
+
 ### 12.2 Performance budget
 
 Initial JS ≤ 300 KiB gzip (route-level code splitting: every screen except sign-in, the start redirect and not-found,
@@ -5504,6 +5607,16 @@ well, and the link to it on the sign-in page stays in the first load as the area
 224.5 KiB (measured with `npm run build:check` on the final head of this change, merged with develop 9698eee3).
 Staging 4c98927e, which does not hold #1062, measured 231.5 KiB with `npm run build:check`.
 The staging fixes of #1105, merged with develop b48d8628, which holds #1062, measured 219.8 KiB with `npm run build:check`, so no further area moved.
+Later packages took it to 222.4 KiB (227786 bytes gzip on develop eebde9ba), within the guard, but the time to interactive failed on staging 15b1ccc3 at 3055 ms on the desktop profile (release suites run 51161075853).
+The guard stays at 225 KiB, and the 3 s budget stays as it is.
+Since #2120 the parts of the shell that only a signed-in page shows load with the first signed-in screen, in the chunk of the screens that such a page loads anyway, so they cost it no extra request.
+These parts are the sidebar, the bottom bar, the sub-navigation of the category, the banner of an orchestrator on another computer, the header items with the notification bell and the account menu (`ui/shell/HeaderSignedIn.tsx`).
+The live region of the connection and the notice row of the header stay in the first load.
+The areas `notifications`, `home` and `confirmations`, which only these parts and lazily loaded screens use, are lazily added as well (`core/i18n/lazy/`).
+A part that shows a text of a lazily added area imports its module for its effect, also a new part of these three areas.
+This brings the first load to 188.3 KiB (192859 bytes gzip, measured with `npm run build:check` on 1ae28a6e).
+The first screen measured 2620 to 2661 ms against 2868 to 2875 ms for develop eebde9ba on one core, with CPU ×4 and "Fast 3G" on the desktop profile.
+`web/tests/build/first-load.test.ts` walks the static imports of the entry and fails when one of these parts or areas returns to the first load.
 
 ### 12.2a Page budget: 100 ms
 

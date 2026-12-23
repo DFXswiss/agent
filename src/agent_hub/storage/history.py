@@ -635,6 +635,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "hosted_orchestrator_task": (Kept(TASK, ("task_id",)),),
         "prompt_withdrawal": (Kept(TASK, ("event_id",)),),
         "pr_link": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        # the pull request of a tag in the clear and the hub's own read of it (ADR-1316 D-2, migration
+        # 20261222193000_pr_link_pull): a member's new name or a new state overwrites the row; a read that only moves
+        # the times of the read or the mark of a claim keeps nothing (bump columns)
+        "pr_link_pull": (Kept(WG, ("wg_id", "epoch", "tag"), bumped=("read_at", "tried_at", "claim_id")),),
         "pr_link_watch": (
             Kept(
                 WG,
@@ -657,10 +661,28 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "pr_link_notice": (Kept(WG, ("wg_id", "epoch", "tag")),),
-        # the pull request of a tag in the clear and the hub's own read of it (ADR-1316 D-2, migration
-        # 20261222193000_pr_link_pull): a member's new name or a new state overwrites the row; a read that only moves
-        # the times of the read or the mark of a claim keeps nothing (bump columns)
-        "pr_link_pull": (Kept(WG, ("wg_id", "epoch", "tag"), bumped=("read_at", "tried_at", "claim_id")),),
+        # the hub's own outcome of a link beside the booked one (ADR-1316 P8, 20261223040233_pr_outcome_compare):
+        # every change of the comparison and the removal with its link; `changed_at` moves with them
+        "pr_link_outcome_compare": (
+            Kept(
+                WG,
+                ("wg_id", "epoch", "tag"),
+                watched=(
+                    "task_id",
+                    "kind",
+                    "covered",
+                    "left_reason",
+                    "hub_outcome",
+                    "hub_at",
+                    "booked_outcome",
+                    "booked_at",
+                    "booked_seen_at",
+                    "hub_changed_at",
+                    "hub_since",
+                    "kind_since",
+                ),
+            ),
+        ),
         # auto-merge (ADR-695 section 10, 20261211124936_auto_merge): the workgroup switch, the setting of a link and
         # the hub's decision state; each is overwritten by its next change (automerge/store.py)
         "auto_merge_release": (Kept(WG, ("wg_id",)),),
@@ -1114,6 +1136,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery": ("kept", "never deleted or changed: the writer may only insert (0100_github_webhooks)"),
         "github_delivery_count": ("additive", "an update only adds (0100_github_webhooks)"),
+        "pr_link_outcome_compare_cycle": (
+            "cursor",
+            "one row, the newest complete cycle of the job contexts.pr_outcomes_compare over every watch row, moved by"
+            " the job alone (ADR-1316 P8, 20261223040233_pr_outcome_compare); not exported, so a restored hub's next"
+            " complete cycle writes it again",
+        ),
+        "pr_link_outcome_compare_day": (
+            "additive",
+            "an update only adds: the changes of the outcome comparison's kinds per UTC day (ADR-1316 P8,"
+            " 20261223040233_pr_outcome_compare)",
+        ),
         "github_hook_delivered": (
             "additive",
             "an update only adds a delivery and raises the newest time (20261222203238_github_hook_delivered)",
@@ -1122,6 +1155,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "cursor",
             "the relay's position in the stored GitHub deliveries, moved forward only; the deliveries it passed stay in"
             " github_delivery_raw (ADR-1937 section 4.5, 20261221213000_github_delivery_raw)",
+        ),
+        "gh_hook_health": (
+            "cursor",
+            "one row per compared GitHub webhook, replaced by each pass of the ledger job: how far its list of"
+            " deliveries was compared, its walk, its lease and its open gap counts; what it compared stays in"
+            " gh_delivery_gap and github_delivery_raw (ADR-2032 S1, 20261222182000_github_delivery_ledger)",
+        ),
+        "gh_delivery_gap": (
+            "kept",
+            "never deleted; a gap is appended once and closed_at and closed_by set once (ADR-2032 S1,"
+            " 20261222182000_github_delivery_ledger)",
         ),
         "github_budget_word": (
             "cursor",

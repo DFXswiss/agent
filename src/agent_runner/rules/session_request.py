@@ -26,6 +26,7 @@ import asyncio
 from typing import Any
 
 from agent_runner.credentials import cache
+from agent_runner.rules import moved_target
 from agent_runner.sessions.extensions import RequestAmender
 from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents.guest_features import current_guest
@@ -112,4 +113,8 @@ async def amend(context: Any, session: LocalSession, request: dict[str, Any]) ->
     harness["context_markdown"] = combined
 
 
-AMENDERS = [RequestAmender("rules.personal", amend)]
+AMENDERS = [
+    RequestAmender("rules.personal", amend),
+    # ADR-1316 P9b: the hub's moved-target rule, also for a resumed session (its guest keeps the newest start's rule)
+    RequestAmender("rules.moved_target", moved_target.amend, on_resume=True),
+]

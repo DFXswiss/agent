@@ -1257,7 +1257,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task link --task --to --kind`, `task unlink --task --link`, `task links --task`
   - State: done
 - Action: workflows
-  - Screen: – (agent only until the configuration pages of work package WM-19: the workflows of an organization with their statuses, transitions and conditions, its resolutions and the workflow a topic uses; behind the feature `work_management`; ADR-906 §1)
+  - Screen: screens/work-config for the resolutions (WM-19a: the organization's resolutions in the hub's order on their page of the category Organization and its full list,
+    added, renamed, moved, archived and restored by an admin through `GET /v1/orgs/{org}/resolutions`, `PUT /v1/orgs/{org}/resolutions/{resolution}`, `POST …/archive`, `POST …/unarchive` and the sealed `resolution.profile`);
+    agent only until the configuration pages of WM-19b for the workflows of an organization with their statuses, transitions and conditions and the workflow a topic uses; behind the feature `work_management`; ADR-906 §1, 06-web.md §12.1c
   - Command: `workflow list --org --archived`, `workflow show --org --workflow`, `workflow save --org --file --workflow`, `workflow archive --org --workflow`, `workflow unarchive --org --workflow`, `resolution list --org --archived`, `resolution save --org --name --resolution --position`, `resolution archive --org --resolution`, `resolution unarchive --org --resolution`,
     `topic work --org --topic --workflow`, `topic workflow --org --topic --workflow --map`
   - State: done
@@ -1272,7 +1274,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task key --key`, `task children --task`, `type list --org --archived`, `task move --task --to --resolution`
   - State: done
 - Action: issue-types
-  - Screen: – (agent only until the configuration pages of work package WM-19: the built-in and own issue types of an organization, the types a topic offers, the key prefix of a topic and the start of its keys with the adoption of an existing number list; behind the feature `work_management`; ADR-906 §2)
+  - Screen: screens/work-config for the issue types of an organization (WM-19a: the built-in and own issue types on their page of the category Organization and its full list,
+    an own type added with its level, icon, colour and name, edited, archived and restored by an admin through `GET /v1/orgs/{org}/issue-types`, `PUT /v1/orgs/{org}/issue-types/{type_id}`, `POST …/archive`, `POST …/unarchive` and the sealed `type.profile`);
+    agent only until the configuration pages of WM-19b for the types a topic offers, the key prefix of a topic and the start of its keys with the adoption of an existing number list; behind the feature `work_management`; ADR-906 §2, 06-web.md §12.1c
   - Command: `type list --org --archived`, `type save --org --type --level --icon --color --name`, `type archive --org --type`, `type unarchive --org --type`, `topic types --org --topic --offer`, `topic key --org --topic --set`, `topic keys-start --org --topic --adopt --apply`
   - State: done
 - Action: task-hierarchy
@@ -1364,11 +1368,13 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task log-work --task --time --started --user --remaining --leave --replaces --note`, `task worklogs --task --limit --before --void --remaining`, `task estimate --task --original --remaining`
   - State: done
 - Action: task-dates
-  - Screen: – (agent only until the web package WM-22 builds the dates on the task page: set or clear the start and the due date of a task and read whether it is overdue on the reader's day, for the time zone the command names - `--tz`, else the machine's; work management, behind its switch; ADR-906 §5, work package WM-09)
+  - Screen: screens/task, screens/tasks, screens/timeline (the section "Dates" of the task page's detail column and the dates of "Create", WM-22: the start and the due date in words and the hub's overdue state for the reader's day (`GET /v1/tasks/{task}` with `tz`),
+    set or cleared with `PUT /v1/tasks/{task}/fields`, also by moving a bar of the timeline; the web takes the browser's zone, the command `--tz` or the machine's; behind the feature `work_management`; ADR-906 §5, 06-web.md §12.1b)
   - Command: `task dates --task --start --due --tz`
   - State: done
 - Action: topic-timeline
-  - Screen: – (agent only until the web package WM-22 builds the timeline page: the epics of a topic by rank or the children of one epic, each with its span, the progress of its children and whether it is overdue, the late `blocks` links between them and the three figures of the summary, page by page; work management, behind its switch; ADR-906 §5, work package WM-09)
+  - Screen: screens/timeline (the timeline of a topic, WM-22: `/o/:org/topics/:topic/timeline` with its full list `/o/:org/topics/:topic/timeline/all` and `?parent=`, `GET /v1/orgs/{org}/topics/{topic}/timeline` -
+    the epics by rank or the children of one epic, each with its span as a bar, the progress of its children and whether it is overdue, the `blocks` links as arrows and in words, a late one marked, and the three figures of the summary, by week, month or quarter and page by page; behind the feature `work_management`; ADR-906 §5, 06-web.md §12.1b)
   - Command: `timeline show --org --topic --epic --from --to --tz --cursor --limit --all`
   - State: done
 - Action: task-import
@@ -1877,7 +1883,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `POST /v1/tasks`
   - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling, work-navigation
 - Route: `PUT /v1/tasks/{task}/fields`
-  - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy, work-navigation
+  - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy, work-navigation, task-dates
 - Route: `GET /v1/orgs/{org}/issue-types`
   - Actions: issue-types, work-parts, work-navigation
 - Route: `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`
@@ -1885,7 +1891,19 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `GET /v1/tasks/{task}/transitions`
   - Actions: task-status
 - Route: `GET /v1/orgs/{org}/resolutions`
-  - Actions: task-status
+  - Actions: task-status, workflows
+- Route: `PUT /v1/orgs/{org}/resolutions/{resolution}`
+  - Actions: workflows
+- Route: `POST /v1/orgs/{org}/resolutions/{resolution}/archive`
+  - Actions: workflows
+- Route: `POST /v1/orgs/{org}/resolutions/{resolution}/unarchive`
+  - Actions: workflows
+- Route: `PUT /v1/orgs/{org}/issue-types/{type_id}`
+  - Actions: issue-types
+- Route: `POST /v1/orgs/{org}/issue-types/{type_id}/archive`
+  - Actions: issue-types
+- Route: `POST /v1/orgs/{org}/issue-types/{type_id}/unarchive`
+  - Actions: issue-types
 - Route: `GET /v1/orgs/{org}/workflows/{workflow}`
   - Actions: task-status
 - Route: `GET /v1/orgs/{org}/topics/{topic}/types`

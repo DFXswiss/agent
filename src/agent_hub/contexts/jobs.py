@@ -15,7 +15,11 @@ task completed by that route's rule (`completion.settle_watched`).
 
 `contexts.pulls_done` (HOT-53, "Reconciliation" of `agent_hub.tasks.completion`), every `UNTOLD_INTERVAL_SECONDS`,
 applies that rule again to the open tasks whose pull requests all ended and on which no agent works, so a task closes
-also when no report arrives after its agent went idle (`completion.pulls_ended`)."""
+also when no report arrives after its agent went idle (`completion.pulls_ended`).
+
+`contexts.pr_outcomes_compare` (ADR-1316 P8, first slice), every `hub_outcomes.INTERVAL_SECONDS` while the switch
+`pr_outcomes_compare` is on, derives the outcome of every covered link from the hub's own state and keeps it beside the
+booked one (`agent_hub.tasks.hub_outcomes.sweep`); it books nothing."""
 
 from __future__ import annotations
 
@@ -30,7 +34,7 @@ from agent_hub.contexts.store import expire as expire_uploads
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import completion
+from agent_hub.tasks import completion, hub_outcomes
 
 LOG = logging.getLogger("agent_hub.contexts")
 EXPIRE_INTERVAL_SECONDS = 600.0
@@ -134,4 +138,5 @@ JOBS = (
     Job("contexts.pr_watch_untold", UNTOLD_INTERVAL_SECONDS, pr_watch_untold),
     Job("contexts.pr_watch_outcomes", UNTOLD_INTERVAL_SECONDS, pr_watch_outcomes),
     Job("contexts.pulls_done", UNTOLD_INTERVAL_SECONDS, pulls_done),
+    Job("contexts.pr_outcomes_compare", hub_outcomes.INTERVAL_SECONDS, hub_outcomes.sweep),
 )

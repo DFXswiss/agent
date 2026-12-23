@@ -18,14 +18,17 @@ export interface RowMenuProps {
   readonly items: readonly RowMenuItem[];
   /** Prefix of the test ids, as `ActionGroup`'s: `<testId>.more` (the button), `.menu`, `.item`, `.destructive`. */
   readonly testId?: string;
+  /** Opt-in: the menu opens above its button where below it would be covered (`ActionGroup`'s `flipUp`). */
+  readonly flipUp?: boolean;
 }
 
-export function RowMenu({ name, items, testId = 'calm.row-menu' }: RowMenuProps) {
+export function RowMenu({ name, items, testId = 'calm.row-menu', flipUp = false }: RowMenuProps) {
   const { t } = useI18n();
   if (items.length === 0) return null;
   return (
     <ActionGroup
       look="row"
+      flipUp={flipUp}
       label={t('calm.row.actions', { name })}
       more={items.filter((item) => item.danger !== true)}
       destructive={items.filter((item) => item.danger === true)}
