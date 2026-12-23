@@ -2369,7 +2369,8 @@ A parent holds at most 500 children (`413 quota_exceeded`, scope
 `task`).
 A task that moves to another topic takes its sub-tasks with it after the request (inventory V39): the request answers
 once the task is moved and its follow recorded, and the hub's job `workitems.follow` gives the sub-tasks the task's
-topic; each then gets an audit row `task.fields` with `cause` `parent_moved` under the person who moved the task, the
+topic; each then gets an audit row `task.fields` with `cause` `parent_moved` under the person who moved the task - or,
+when an automation rule's action moved it, under the hub with the rule's `rule_id` and `run_id` (ADR-906 section 8) -, the
 topic and every other value the move changed on it - `status`, `status_id` and `resolution_id` (the workflow of the
 new topic), `key_number` (its key in the new topic, null for none) and `sprint_id`; the moved task's own row names
 `key_number` likewise, and a status the workflow set without the request naming it.
@@ -2387,8 +2388,18 @@ followed a move of it, else `{state, topic_id, requested_at, finished_at, attemp
 `attempts_exhausted` (the job's step failed five times in a row), the topic the task was moved to, when, when it
 ended, the failed steps in a row, and the task's sub-tasks now and those without its topic; a tree lives in one
 workgroup, so every sub-task counted is one the reader reads (invariant 2).
-A failed follow is final; the next move of the task starts a new one (`done` in the move's own request when every
-sub-task has the new topic already), and a new move while one runs replaces it.
+A failed follow stays failed until the next move of the task starts a new one (`done` in the move's own request when
+every sub-task has the new topic already) or a person takes it up again, and a new move while one runs replaces it.
+`POST /v1/tasks/{task}/follow/retry` (`task:write`, the right of a move of the task; body `{}`) takes a `failed`
+follow up again for the job: a new `generation`, `attempts` 0, no `reason` and no `finished_at`, due at once, the
+person who retried as its requester; it answers as `GET /v1/tasks/{task}/follow` does, `running`, or `done` at once
+when no sub-task is left without the task's topic and no frames are owed.
+A follow that runs or is done is `409 conflict` with `detail.reason` `follow_not_failed`; a task whose sub-tasks never
+followed it answers `404 not_found` like an unknown task or one the caller does not read.
+A follow failed `keys_exhausted` may be retried and ends `failed` again after its next step until the topic has key
+numbers for its sub-tasks.
+Audit `task.follow_retry` (`reason`, the reason it had failed with; `state`, `running` or `done`; `from_kind`, who had
+requested the follow before, `user` or `hub`, with `rule_id` and `run_id` for a rule's follow).
 The job ends a follow only while it is still the follow it worked on (its `generation`), so a new move never inherits
 an end meant for the follow it replaced; should a follow still say `done` while `pending` is above 0, a reader sees
 those sub-tasks all the same - the task page names how many lack the task's topic and `task subtasks-follow` answers
@@ -2448,7 +2459,7 @@ topic: `topic_id` for it is refused with that same `409` (integrity stays on, in
 or audited as a change the database did not store, invariant 5); every other request is taken as before the feature,
 and a parent's move takes its sub-tasks along after the request, each audited with `cause` `parent_moved` (the job
 `workitems.follow` runs in both switch states: it is the repair of a call of ADR-1191, section 6; its route
-`GET /v1/tasks/{task}/follow` is the feature's, `404` while it is off).
+`GET /v1/tasks/{task}/follow` and `POST /v1/tasks/{task}/follow/retry` are the feature's, `404` while it is off).
 
 **Keys for every writer.**
 A task that enters a topic with started keys gets its next number from the trigger
@@ -2871,6 +2882,58 @@ holds for a task with points, which the same request may give.
 `sprint.profile` (org scope, a member's, `ref` the sprint ID) holds `{name, goal?}`: a name of 1-60 characters on one
 line and a goal of 1-1000 characters; the hub never reads it.
 
+#### 4.6.15 Automation rules (WM-14, ADR-906 §8)
+
+Every route of this section belongs to the feature `work_management` (§4.1): while it is off the route does not exist
+(`404 not_found`), the event kind `rule.profile` is refused like a kind the hub does not have, and the job
+`automation.rules` runs no rule and moves no cursor: its one write is the mark `paused` of its own cursor row, once.
+Reading needs org:member; saving and archiving a rule org:admin with write (ADR-906, open decision D-906-2).
+The routes of a task are for the members of its workgroup: a support person gets `404` on the reads and `403` on the
+answer (ADR-906 §12, invariant 16).
+The contracts are `contracts/changes/WM-14.md`.
+
+- Endpoint: `GET /v1/orgs/{org}/rule-catalog`
+  - Right: org:member
+  - Body / response: → `{catalog}`: the triggers, the fields of `field_changed`, the actions, the fields of an action `field`, the recipients of `notify`, the values of the condition `actor`, the most actions of a rule and the three rules the order names, ready to save (`templates`)
+- Endpoint: `GET /v1/orgs/{org}/rules`
+  - Right: org:member
+  - Body / response: `?topic=&archived=true&before=&limit=` → `{rules:[automation_rule], next_before}`: the rules of the organization, newest ID first; with `topic` those of that topic and of the whole organization, with `archived` only the archived ones; `before` a rule ID, `limit` 1 to 200 (default 50)
+- Endpoint: `GET /v1/orgs/{org}/rules/{rule}`
+  - Right: org:member
+  - Body / response: → `{rule}`: `automation_rule {rule_id, org_id, topic_id, trigger, condition, actions, state, version, saved_by, saved_at, created_by, created_at, archived_by, archived_at}`
+- Endpoint: `PUT /v1/orgs/{org}/rules/{rule}`
+  - Right: org:admin (write)
+  - Body / response: `{topic_id, trigger, condition, actions, enabled}` → `{rule}`: created under a client-chosen UUIDv7 or replaced whole; the caller becomes `saved_by`, whose rights the rule acts with, and `version` counts the saves.
+    The catalog of ADR-906 §8 decides what a rule takes (`400 request_invalid` with the pointer of the place otherwise): no function of a reader and nothing that names a task in the condition.
+    The topic is one of the organization and every person the rule names an active member (`400`); a status is judged at run time.
+    At most 200 rules not archived and 2000 in all per organization (`413 quota_exceeded`, scope `object`); an archived rule is `409 conflict` `state`; an ID another organization holds is `409 id_conflict`; the same body again changes nothing
+- Endpoint: `POST /v1/orgs/{org}/rules/{rule}/archive`
+  - Right: org:admin (write)
+  - Body / response: `{}` → `{rule}`: the rule runs no more; a repetition changes nothing
+- Endpoint: `GET /v1/orgs/{org}/rules/{rule}/runs`
+  - Right: org:member
+  - Body / response: `?workgroup=&before=&limit=` → `{runs:[automation_run], next_before}`: the runs of the rule on the tasks of one workgroup of the organization the caller reads as a member (`workgroup` required; another one `404` like an unknown one), newest first.
+    `automation_run {run_id, rule_id, rule_version, task_id, trigger, outcome, depth, at}`; `before` a run ID - a position, never a run the hub looks up -, `limit` 1 to 200 (default 50)
+- Endpoint: `GET /v1/tasks/{task}/rule-runs`
+  - Right: task:read
+  - Body / response: `?before=&limit=` → `{runs, next_before}`: the runs of every rule on the task, newest first
+- Endpoint: `GET /v1/tasks/{task}/offers`
+  - Right: task:read
+  - Body / response: `?before=&limit=` → `{offers:[automation_offer], next_before}`: the offers to start an agent on the task, newest first (default 20)
+- Endpoint: `POST /v1/tasks/{task}/offers/{offer}/answer`
+  - Right: task:write
+  - Body / response: `{answer}` → `{offer}`: `taken` or `dismissed`, once (`409 conflict` `state` for an answered or lapsed offer), by the person the offer was made to (`403 forbidden` for anybody else; an offer made to nobody by whoever may write the task); the hub starts nothing
+
+A rule's change goes through the write of `PUT /v1/tasks/{task}/fields` under the hub as the actor: its audit rows
+`task.fields`, `task.close`, `task.watch` and `task.offer` name `rule_id` and `run_id`, and a close of a rule has `by`
+`hub`.
+Every `task.fields` row that gives a task another parent names, beside `parent_id`, the parent it left
+(`from_parent_id`, null: none), whoever made the change: the job reads whose child a moved task was from that row, never
+from the task's history.
+The notification kinds are `task.agent_offer` and `automation.notice` (§4.9).
+`rule.profile` (org scope, an admin's, `ref` the rule ID) holds `{name, description?}`: a name of 1-100 characters on
+one line and a description of 1-2000 characters; the hub never reads it.
+
 ### 4.7 Operations (read-only for browsers)
 
 `GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation
@@ -3223,6 +3286,16 @@ The `ref` of the four kinds of WM-16a is `<by>:<what>`: `<by>` the person who ma
   - `ref`: `<by>:<started|completed>:<sprint>`
   - `detail`: `{by, state, sprint_id}`
   - Preference key: `sprint`
+- Kind: `task.agent_offer` (WM-14, §4.6.15)
+  - To: the person who may start an agent on the task a rule offered it for: its assignee where that person may write the task, else its owner
+  - `ref`: `<rule>:<offer>`
+  - `detail`: `{rule_id, offer_id}`
+  - Preference key: `offer`
+- Kind: `automation.notice` (WM-14, §4.6.15)
+  - To: whom a rule's action `notify` names - the assignee, the reporter, the watchers, the person of the trigger or one person - who reads the task
+  - `ref`: `<rule>:<run>`
+  - `detail`: `{rule_id, run_id}`
+  - Preference key: `rule`
 
 `<fields>` are the names of the changed task fields of `PUT /v1/tasks/{task}/fields` – codes of the hub, at most 32,
 separated by commas, in the order of the field registry –, never a value; a close names `status`.
@@ -4307,11 +4380,18 @@ The hub makes and keeps each hook's secret; it never reaches a device.
   - Auth, right: anon (rate class `webhook`: 3 000 per minute and source), verified by `X-Hub-Signature-256`
   - Answer: GitHub's delivery of any event (`X-GitHub-Event` matching `^[a-z][a-z0-9_]{0,63}$`, `X-GitHub-Delivery`, `Content-Type: application/json`, body at most 1 MiB, else `413 size_exceeded`) → `{status:"stored",seq}`, `seq` the delivery's place in `hub.github_delivery_raw` **(ADR-1937 W1)**;
     refused and counted by reason: headers `400 request_invalid`, a signature of no active hook `401 signature_invalid`, a body that is no JSON object `400 request_invalid`, an owner other than the hook's `403 forbidden`, a delivery ID stored before `409 id_conflict`;
+    since 2026-12-22, while the switch `github_hook_kinds` is on (ADR-1937 section 4.3, ADR-2032 S2), a delivery verified by an `app` hook is checked against the installation it names (`installation.id`) instead of an owner:
+    the App webhook's own `ping`, which names no installation, is accepted when its `hook.app_id` is the hook's App, its row stored as the hook's owner's (the account the App belongs to);
+    any other delivery of an installation that no public organization has bound to the hook's App, or of none (`github_app_authorization`, `security_advisory`, a `ping` of another App), is `403 forbidden`, counted with the reason `installation`;
+    a delivery of a bound installation that names no owner (a repository whose owner login differs from its full name; `installation`, `installation_repositories` and `installation_target` name the account of their installation, never their sender) is `403 forbidden`, counted with the reason `owner`;
+    the binding is an organization admin's unverified choice (Review 1 of #2092, `agent_hub.webhooks.store.BOUND_LOCK`); it is checked only after the signature verified and the body was parsed, in the first statement of the store transaction together with the order's lock, and a refusal for it is counted in that transaction:
+    a stored delivery makes 10 statements through either kind of hook, a refused one 8, a refusal `installation` or `owner` of a named installation 9;
     stores the delivery completely and in the clear in one statement - GitHub's headers with the signature, the body byte for byte, its size and SHA-256, event, action, owner and repository (`hub.github_delivery_raw`, rule E-94) - counts it by its event and answers; audit: the generic row;
     nothing that uses the delivery runs in the request: after the commit the job `webhooks.relay` hands each stored delivery on in the order of arrival, once (ADR-1937 section 4.5):
     a delivery of `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `push`, `issues` or `ping` gets its feed row,
     with the routed fields (repository, head commit, pull request number, state) only sealed for the newest certified epoch of the platform key (`hub.github_delivery`, `04-crypto.md` §4.15), and every active platform device the hint `github_events`;
     every other event is stored and handed to no reader;
+    since 2026-12-22 (ADR-2032 S2) a delivery that came through an `app` hook is fed but never handed to the pull reader until package S5 (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`): the relay counts it in `hub.github_delivery_count` with the outcome `handoff_skipped` and the reason `app_hook` (metric `agent_hub_github_handoff_skipped_total`) and moves on;
     a stored delivery of a listed core repository (`hub.core_repo`, ADR-1137 section 3) is handed in the relay's transaction to the hub's pull reader (`agent_hub.pulls.handoff`):
     a `pull_request` payload's fields are written into `hub.core_pull` when its `updated_at` is not older than the stored one,
     `check_run`, `check_suite` and `status` into `hub.core_check` with the CI rollup of every pull request and listed branch of that head computed again, reading and writing only the rows whose rollup changes (a re-run takes the row of its check suite, and only the newest run of a name counts),
@@ -4327,9 +4407,14 @@ The hub makes and keeps each hook's secret; it never reaches a device.
 - Method and path: `POST /v1/platform/github-hooks`
   - Auth, right: browser, `platform:operator`
   - Answer: body `{owner}` (a GitHub login) → `{id, owner, url, content_type, events, secret, rotated}`: the hub's new secret (64 hex characters) answered only this once; older hooks of the owner stay valid one more day (`rotated`); at most 20 active (`413 quota_exceeded`); audit `github_hook.create {owner, rotated}`
+    Since 2026-12-22 (ADR-2032 S2): body `{owner, kind?, app_id?}` → `{id, owner, kind, app_id?, url, content_type, events, secret, rotated}`;
+    `kind` `owner` (the default) or `app` with `app_id`, the App's numeric ID (1 to 2^53-1, a safe integer, since the audit chain and the answers take no larger one; `owner` then the account the App belongs to), only while the switch `github_hook_kinds` is on;
+    an `owner` hook with `app_id`, an `app` hook without it (the two branches of the request contract's `anyOf`) or while the switch is off `400 request_invalid`;
+    a new `app` hook rotates the older ones of its App, a new `owner` hook those of its owner, never one of the other kind; audit `github_hook.create {owner, rotated, kind, app_id?}`
 - Method and path: `GET /v1/platform/github-hooks`
   - Auth, right: browser, `platform:admin`
-  - Answer: `{hooks:[{id, owner, created_at, retired_at?, active, deliveries, last_delivery_at?}], truncated}` the newest 100, `truncated` when older ones were left out, never a secret (read resource `platform.github_hooks`)
+  - Answer: `{hooks:[{id, owner, kind, app_id?, created_at, retired_at?, active, deliveries, last_delivery_at?}], truncated}` the newest 100, `truncated` when older ones were left out, never a secret (read resource `platform.github_hooks`)
+    Since 2026-12-22 (ADR-1937 section 4.3, ADR-2032 S2) each hook names its `kind`, `owner` or `app`, and an `app` hook its `app_id`, two columns of the hook's own row read in the same statement.
     Since 2026-12-22 (the repair of V-PR2114 of `hub-call-inventory.md`) `deliveries` and `last_delivery_at` are read by key from `hub.github_hook_delivered`, which the feed's write keeps, not counted from the feed at each request; the answer is the same.
 - Method and path: `POST /v1/platform/github-hooks/{id}/retire`
   - Auth, right: browser, `platform:operator`
@@ -4338,6 +4423,17 @@ The hub makes and keeps each hook's secret; it never reaches a device.
   - Auth, right: browser, `platform:admin`
   - Answer: `{budgets:[{identity, resource, limit, remaining, reset_at, sessions, devices, rates, floors, held, longest, low, person_held}], apps:[{slug, missing}], owners:[{owner, open, silent_s, silent}]}` (the webhook alarms of ADR-1051 §7 besides): every GitHub budget a central executor reported within two minutes, merged across the executors (ADR-1051):
     the requests per hour and the floors of the lanes, the holds and the longest hold per lane of the last 15 minutes, and the alarms (`low`: below 30 % more than 15 minutes before the reset; `person_held`: a read or a write was held) (read resource `platform.github_budgets`)
+- Method and path: `GET /v1/platform/github-mirror` **(new, ADR-2032 S1a; feature `github_delivery_ledger`)**
+  - Auth, right: browser, `platform:admin`
+  - Answer: `{as_of, newest_delivery_at?, hooks:[{hook, kind, healthy, reasons, walking, compared_through?, compared_at?, listed_at?, open:{failed, signature, unstored}, error?:{code, at}, import?:{reason, at}}], gaps:[{hook, delivery_id, event?, action?, reason, http_status, delivered_at, listed_at}], truncated}` (read resource `platform.github_mirror`):
+    the ledger of GitHub's deliveries (`agent_hub.deliveryledger`), from the hub's rows only, nothing read at GitHub and nothing of a delivery's body;
+    per webhook whose list of deliveries the hub compares (`hub.gh_hook_health`, at most 50; `kind` `app` or `owner`; until open decision O-3 of ADR-2032 only `app:<App ID>`, the webhook of a GitHub App the hub holds the key of) whether it is healthy and the reasons it is not:
+    `not_compared` (its list was not compared within 90 seconds), `list_failed` (a list request failed since the last answered one), `missing` (open gaps of deliveries GitHub could not deliver), `signature` (open gaps of deliveries the route refused for their signature),
+    `unstored` (open gaps of deliveries GitHub lists as answered `2XX` that the hub does not hold), `import` (a walk asked for an import within the last 600 seconds), `budget_unknown` (the pass's last reading of the App's budget was missing; it reads one page a pass);
+    S1a redelivers nothing: an open gap closes when a person redelivers its delivery from GitHub's list, else after GitHub's three days, so its activation beyond the development hub follows S1c, the redelivery;
+    `compared_through` is GitHub's time of the newest delivery the last complete walk compared (the name of the plan's section 7, step 4), `http_status` GitHub's recorded answer of the route (0: none);
+    the newest open gaps of every hook (`hub.gh_delivery_gap`, at most 50, `truncated` when older ones were left out); the arrival of the newest stored delivery.
+    Off, the route does not exist (`404 not_found`).
 - Method and path: `GET /v1/platform/github-capacity?hours=<1-168>` **(new, ADR-1914)**
   - Auth, right: browser, `platform:admin`
   - Answer: `{hours, target_share, budgets:[{identity, resource, limit, summary, hours, limits}]}`: the consumption of every GitHub credential per hour against the limit GitHub names, for the last `hours` hours (default 168, the current hour included; `hub.github_budget_hour`, `agent_hub.github_budgets.capacity`).
@@ -5058,6 +5154,21 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The `poll` of a run ticket that places nothing - a closed ticket, one with a live attempt, one before its retry time - answers without that lock the same way (`starts._unjudged_run`); a new run ticket and a due one without a live attempt are judged under it.
     While another writer holds either row, a `poll` or `refuse` answers `503 unavailable` with `Retry-After: 1` and changes nothing; the runner sends the same action again, and a `close` needs neither row.
     Stored in `hub.work_start` (no audit row of its own: the generic `request.write`), a run's attempts in `hub.run_placement`; see 13-work-vm.md §2, §7 and §12.2a.
+    **ML-18**: while the switch `work_vm_anywhere` is on and the caller announced `work.placed`, a ticket of the kind `work` is placed on the first eligible device with room by the occupancy order, the caller's own device one candidate among the others, and no session or task moves for it (`agent_hub.workplace.store`).
+    Its answer is `{state: placed, placement_id, device_id, placement_state, reason}` or `waiting` (a wait without any device names the reason `ineligible` in the ticket); a closed ticket whose VM booted answers its placement, and a `close` ends its placement that has not started.
+    Every other caller, and every caller while the switch is off, keeps the answers above; while it is off the hub reads nothing more for it and places nothing new.
+    The switch gates only new placements: a ticket placed while it was on that comes back on the path of these answers (the switch off, or its caller without `work.placed`) is never answered as the caller's own grant.
+    A grant on another device, a live placement or a size of another class makes it judged anew in the caller's class, and its unstarted placement ends `cancelled` with the reason `withdrawn`.
+    A `close` ends that placement too, and a closed ticket whose VM started on a placement answers that placement.
+    The switch stays off until the session's calls reach a placed VM between two devices (the sealed records of `agent_runner.workvm.remote` over a stream between the devices, which is not part of this endpoint).
+- Endpoint: `POST /v1/device/work-placements/report` **(ML-18)**
+  - Right: device, `device` (the placement's target, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, so a placement made while it was on is settled after it went off (the switch gates only new placements)
+  - Request → Response: body `{placement_id, event, reason?}` (`event` `accepted`: it obtained the VM, `refused` with a reason, `alive`, `started`: the VM booted, `ended`: it deleted the VM) → `{state}`: the placement's state after the report.
+    A live placement whose source no longer holds it (its session ends, its task closed, or before the start its ticket's time lapsed) ends `cancelled` on this report; a report of a placement that ended answers its state, and the target deletes the VM.
+    Stored in `hub.work_placement` (no audit row of its own: the generic `request.write`; its history in `hub.row_history`).
+- Endpoint: `POST /v1/device/work-placements/cancel` **(ML-18)**
+  - Right: device, `device` (the placement's source, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, like the report
+  - Request → Response: body `{placement_id, reason}` (`released`, `stopped`, `session_ended`, `task_closed`, `restart`) → `{state}`: a live placement ends `cancelled` and its ticket closes; an ended one keeps its state.
 - Endpoint: `POST /v1/device/run-placements/report` **(ADR-1776)**
   - Right: device, `device` (the attempt's target, else `404 not_found`); only while the feature `placed_test_runs` is on, else no route (`404`)
   - Request → Response: body `{placement_id, event, reason?, token?, outcome?}` (`event` `accepted`, `refused`, `alive`, `started` with a fresh 32-hex `token`, `ended` with the run's `outcome`) → `{state, go, keep_until?}`: the attempt's state after the report, `go: true` only to the one start of the operation (again to the same token).
@@ -5286,6 +5397,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Each is one prompt with the hub's text, `id` and `covers` the order's ID, `prompt_id` derived from the order and the session.
     `kind` `supervision`: a wake of the hub's supervision of unfinished pull request work (ADR-1490 §3), listed for the task's newest main session on the device while it has ended its turn (`idle`, `suspended`).
     It is listed while the wake is the task's newest supervision row, was not delivered, is younger than a day and no input of a person came after it: one prompt per wake with the hub's text, `id` and `covers` the wake's ID, `prompt_id` derived from the wake and the session.
+    `kind` `moved_target` (ADR-1316 P9b): the hub's answer to a main session whose turn ended with a moved target branch as its reason (ADR-497), ordered by the job `movedtarget.decide` (`hub.moved_target_event`), listed only to a runner of version 20 (`agent_hub.notices.moved_target.MOVED_TARGET_RUNNER`, the raise file `PR-1970.json`) or later.
+    It is listed while the session is its open task's newest main session on the device, has ended its turn and began no turn after the reported turn ended, for six hours: one prompt per case with the hub's text naming the open pull requests, `id` and `covers` the case's ID, `prompt_id` derived from the case and the session.
     The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new or overdue job of `coordinator.sweep`, a notice of `openpulls.sweep`, a wake of `supervision.sweep`, an open restart prompt, a new dead-man message); the device also fetches with the conflict watch's tick (`events.TICK_S`); read-logged `read.device.notices`.
     A notice is new work: a device whose runner is below the minimum runner version (KONZEPT E-89, ADR-1299) is listed none, and the failover sweep continues its resting orchestrator session elsewhere.
     Such monitor work does not wait for the grace of a release (§4.6.5): the session moves at once.
@@ -5304,9 +5417,15 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `kind` `supervision` (ADR-1490 §3): `delivered` records the wake's delivery once (audit `task.supervision {event, reason, pulls}` by the device); `held` and `refused` change nothing.
     A wake that is not one of the session's on the device is `404`, `covers` other than the wake alone `400`; while another transaction holds the task's row longer than 50 ms `503 unavailable` with `Retry-After: 1`.
     The same answer comes while another transaction holds the global audit lock the write of `delivered` waits for longer than 50 ms, and nothing is written.
+    `kind` `moved_target` (ADR-1316 P9b): `delivered` records the case's delivery once (audit `session.moved_target {case_id, step, reason, answers}` with the step `delivered`, actor the device); `held` and `refused` change nothing; an answer that is not the session's on the device is `404`, `covers` other than the case alone `400`.
     A restart prompt (`kind` `monitor`, ADR-1495 §1): `delivered` stores the outcome once (`state` `delivered`); `held` and `refused` change nothing; a prompt whose session is not `session_id` live on the calling device `404`, `covers` other than the prompt alone `400`.
     A dead-man message in `covers` of an orchestrator prompt (ADR-1495 §2): `delivered` sets it `delivered` once, on its own (it takes no other message or notice); `held` and `refused` change nothing.
     Every stored outcome of a restart prompt or a dead-man message is audited `monitor.message {notice_id, channel, event, outcome, delivery_id}` (actor the device).
+- Endpoint: `GET /v1/device/moved-target-rule` **(ADR-1316 P9b)**
+  - Right: device
+  - Request → Response: → `{version, patterns}`: the hub's moved-target text rule (`agent_hub.movedtarget.rule.RULE`, contracts/guest/objects.json `moved_target_rule`), a constant of the release.
+    The device state names its version (`moved_target_rule_version`); a runner that holds another version fetches it and hands it to the main sessions it starts on a guest with the change `MOVED-TARGET-RULE`, which applies it to the final text of each turn and names only the rule's version (`session.state idle` `moved_target`, carried as the outbox audit `session.target_moved {rule, at}`).
+    No statement; read-logged `read.device.moved_target_rule`.
 - Endpoint: `POST /v1/device/auto-merge-attempts` **(ADR-695)**
   - Right: device:wg
   - Request → Response: `{ids:[uuid]}` (1–100: the auto-merge attempts the device holds rows of that are not reported yet, its oldest first) → `{settled:[uuid]}`: of the IDs asked, in the order asked and each once, those the hub no longer awaits - no pull-request link is `merging` with the attempt any more (`hub.auto_merge_state.attempt`, `agent_hub.automerge.store.settled`):

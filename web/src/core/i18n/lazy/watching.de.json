@@ -123,5 +123,7 @@
   "preference.mentioned": "Jemand hat mich erwähnt",
   "preference.due": "Ein Task von mir ist fällig",
   "preference.sprint": "Ein Sprint mit einem Task von mir hat begonnen oder geendet",
-  "preference.conflict_fixes": "Ein Merge-Konflikt meines Tasks konnte nicht automatisch gelöst werden"
+  "preference.conflict_fixes": "Ein Merge-Konflikt meines Tasks konnte nicht automatisch gelöst werden",
+  "preference.offer": "Eine Regel bietet an, den Agenten für einen Task zu starten",
+  "preference.rule": "Eine Regel meldet sich bei mir"
 }

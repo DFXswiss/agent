@@ -80,10 +80,10 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 |---|---|---|---|---|
 | high | 141 | 14 | 4 | 159 |
 | medium | 196 | 26 | 13 | 235 |
-| low | 92 | 23 | 88 | 203 |
-| total | 429 | 63 | 105 | 597 |
+| low | 93 | 23 | 89 | 205 |
+| total | 430 | 63 | 106 | 599 |
 
-597 items in 960 modules; 461 modules decide nothing (their line in the module table names why).
+599 items in 970 modules; 468 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 They were counted again on 2026-12-22, when VM-58 (the device-wide bound of the runner's running processes in `spawner.py`, a line that had said "none - process start mechanics") was added: 958 module lines, one for each module of the device, of which 460 name no item.
 They were counted again on 2026-12-22 after the module line of `src/agent_runner/github/attribution.py` (#1767, it names no item) came in: 959 module lines, of which 461 name no item.
@@ -92,6 +92,9 @@ They were counted again on 2026-12-22 by #2052 after that item MI-44 (low, stays
 They were counted again on 2026-12-22 by #1965 (ADR-1316 P9a, the branch keeper leaves the runner): GA-39 to GA-42, GA-44 and GA-45 became "removed", CT-44 (`contexts/obligations.py`, medium, moves) was added, the module lines of `keeper.py` and `keeper_migrations.py` went and `migration_note.py` came: 597 items, 960 module lines, of which 460 name no item.
 They were counted again on 2026-12-22 by #1939 (WP-29b) after its merge of develop at 0b5b14a, with the module line of `src/agent_runner/github/ready_target.py` (it names the target of a Ready and decides nothing): 597 items, 961 module lines, of which 461 name no item.
 They were counted again on 2026-12-22 by #1939 after its merge of develop at 6edd285, whose #2106 removed the module line of `src/agent_runner/github/checks_rule.py` (it named RG-03, which stays as an item): 597 items, 960 module lines, of which 461 name no item.
+On 2026-12-23 the item GB-50 (the daemon's bound of a hold below its own GitHub budget floors, `OWN_FLOOR_RECHECK_S`, which #2108 added and the inventory had missed) was added with the verdict "moves" to WP-30; its line numbers refer to a6bc5da, and the module line of `src/agent_runner/github/quota.py` names it.
+The figures were counted again from the summary and the module table at the head of #2145 after its merge of develop 2afa54e, which had brought in an item and module lines no count above included: 599 items, 970 module lines, of which 468 name no item.
+The new item is WV-51 (low, stays, #1776); the ten new module lines are `src/agent_runner/runplace/__init__.py`, `reconcile.py`, `seal.py`, `source.py`, `stream.py`, `target.py` and `wiring.py` (#1776), `src/agent_runner/ci/placed.py` and `src/agent_runner/ci/reconcile.py` (#2098) and `src/agent_runner/metrics/guestdisk.py` (#1865), seven of which name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -654,7 +657,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, elect, local-state
   - Where: `src/agent_runner/github/events.py` `TICK_S`; scheduled by `src/agent_runner/github/tasks.py` `run_watch` (the task `github_pr_watch`); the branch keeper's own round and candidates (`keeper.run_once`, `candidates`) were removed by ADR-1316 work package P9a (pull request #1965)
-  - Decides: a tick of the conflict watch and the moved-target check every 120 s after the previous one ended (also the fallback of the fetches of fix orders and notices).
+  - Decides: a tick of the conflict watch every 120 s after the previous one ended (also the fallback of the fetches of fix orders and notices); the moved-target check ran in it until ADR-1316 P9b.
   - Package: WP-28
 - ID: GA-40
   - Risk: high
@@ -2055,27 +2058,30 @@ covers that.
   - Package: WP-27
 - ID: GB-05
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: policy-check, measure-decide, fallback
   - Where: `src/agent_runner/github/moved_target.py` `reason`, `_excuse`, `_held`, `legitimate`, `state_of`, `conflicted`, `_github`, `check`, `_new_case` (374-411, 512-725)
   - Decides: whether a session's turn end is a forbidden "waiting for the target branch" case that is counted, reported and answered.
-    Since the ADR-1417 addendum of 2026-12-21 it carries out the hub's turn rules of a mode on for the task (`runner.task_mode.turns`, `agent_hub.coordinator.turns`): with `answer_turn_end` false a case is still counted and reported but not answered, as the hub decided.
-    The hub sends no turn rules for a coordinator task that keeps a hand-back while the machine drives no open pull request of it (ADR-1417, "The hand-back"), so its case is answered.
+    Since the ADR-1417 addendum of 2026-12-21 it carried out the hub's turn rules of a mode on for the task (`runner.task_mode.turns`, `agent_hub.coordinator.turns`): with `answer_turn_end` false a case is still counted and reported but not answered, as the hub decided.
+    The hub sent no turn rules for a coordinator task that keeps a hand-back while the machine drives no open pull request of it (ADR-1417, "The hand-back"), so its case was answered; the hub's decision reads the same condition.
   - Package: WP-28
+  - Done: ADR-1316 P9b (decision D-5) removed `src/agent_runner/github/moved_target.py`: the guest applies the hub's text rule (`agent_guest.moved_target`) and names only the rule's version, and the hub decides and answers (`agent_hub.movedtarget`, notices of the kind `moved_target`), also the turn rule `answer_turn_end` (a case of such a task is final `unanswered`).
 - ID: GB-07
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: admit, local-state
   - Where: `src/agent_runner/github/moved_target.py` `CANDIDATES`, `run_once` (805-824)
   - Decides: that only main sessions of tasks whose pull request was opened on this device are checked (subagents and pull requests opened elsewhere never).
   - Package: WP-28
+  - Done: ADR-1316 P9b (decision D-5) removed `src/agent_runner/github/moved_target.py`: the guest applies the hub's text rule (`agent_guest.moved_target`) and names only the rule's version, and the hub decides and answers (`agent_hub.movedtarget`, notices of the kind `moved_target`).
 - ID: GB-08
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: schedule, admit, retry-policy
   - Where: `src/agent_runner/github/moved_target.py` `_free`, `_answer`, `_register`, `_accepted` (742-802)
   - Decides: when the platform answer is given to the session (not while a person's prompt waits or a credit/model pause holds it), that a suspended session is resumed for it (a VM start), and for which person the turn acts.
   - Package: WP-28
+  - Done: ADR-1316 P9b (decision D-5) removed `src/agent_runner/github/moved_target.py`: the guest applies the hub's text rule (`agent_guest.moved_target`) and names only the rule's version, and the hub decides and answers (`agent_hub.movedtarget`, notices of the kind `moved_target`).
 - ID: GB-14
   - Risk: medium
   - Verdict: moves
@@ -2171,8 +2177,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule
-  - Where: `src/agent_runner/github/tasks.py` `run_watch`, `_watch` (20-43)
-  - Decides: that every 120 s after the previous tick ended, each enrolled device runs the conflict watch, then the moved-target check, for its own sessions (the branch keeper's round between them was removed by ADR-1316 P9a); a failing part is logged and the loop goes on.
+  - Where: `src/agent_runner/github/tasks.py` `run_watch`, `_watch` (24-42)
+  - Decides: that every 120 s after the previous tick ended, each enrolled device runs the conflict watch for its own sessions (the branch keeper's round was removed by ADR-1316 P9a, the moved-target check after the watch by P9b); a failing part is logged and the loop goes on.
   - Package: WP-28
 - ID: GB-41
   - Risk: medium
@@ -3523,11 +3529,12 @@ covers that.
   - Package: WP-27
 - ID: GB-06
   - Risk: low
-  - Verdict: moves
+  - Verdict: removed
   - Kind: threshold, local-state, retry-policy
   - Where: `src/agent_runner/github/moved_target.py` `MAX_ANSWERS`, `store`, `stored`, `settled`, `turn_start`, `answer_id` (98, 454-509, 626)
   - Decides: that a session gets at most 2 answers in a row, that a turn end is judged once, and that an unfinished check is repeated every tick.
   - Package: WP-28
+  - Done: ADR-1316 P9b (decision D-5) removed `src/agent_runner/github/moved_target.py`: the guest applies the hub's text rule (`agent_guest.moved_target`) and names only the rule's version, and the hub decides and answers (`agent_hub.movedtarget`, notices of the kind `moved_target`).
 - ID: GB-16
   - Risk: low
   - Verdict: moves
@@ -3585,6 +3592,16 @@ covers that.
     that a sealed notice is built once per conflict, row and person; that 8 links are read at a time; and that an unreadable link is reported `checking`.
     The short form without files of a notice too long to seal (`_seal`) is gone with ADR-1316 P9a (#1965): the text never holds files.
   - Package: WP-28
+- ID: GB-50
+  - Risk: low
+  - Verdict: moves
+  - Kind: threshold, schedule, fallback
+  - Where: `src/agent_runner/github/quota.py` `OWN_FLOOR_RECHECK_S` (126), `Budget.recheck` (528), `Budget.hold` (546); line numbers of `develop` a6bc5da (#2108 added the name; the inventory had missed it)
+  - Decides: How long a request held below the daemon's own floors of GB-28 waits before the scheduler judges it again (at most 60 s instead of until the reset): the daemon's own floors hold only while no view of the hub does, and the next report may bring a view with lower floors.
+    It is a copy of the hub's `agent_hub.github_budgets.view.VALID_FOR_S`, a policy threshold and a schedule of a fallback, not a physical necessity (ADR-820 section 3).
+  - Why: goes with the scheduler of GB-28: once the central executor holds the one budget of an account, no device holds a request below a floor of its own, and the bound of a hold is the hub's.
+  - Allow-list: `tests/platform/runner_decisions/WP-30.json`, entry `agent_runner.github.quota:OWN_FLOOR_RECHECK_S`, `ceiling` 18 (a decision the inventory had missed, so a new item may add it)
+  - Package: WP-30
 - ID: GU-13
   - Risk: low
   - Verdict: moves
@@ -4981,6 +4998,8 @@ covers that.
   - Items: none - own process memory
 - Module: `src/agent_guest/metrics.py`
   - Items: none - measures and reports
+- Module: `src/agent_guest/moved_target.py`
+  - Items: none - applies the hub's text rule to a turn's final text and names only the rule's version (ADR-1316 D-5, ADR-820 D-820-5)
 - Module: `src/agent_guest/monitor.py`
   - Items: none - carries out the hub's run; bounds of a contract (ADR-940, ADR-820 section 3)
 - Module: `src/agent_guest/monitorkit/__init__.py`
@@ -5547,8 +5566,6 @@ covers that.
   - Items: DY-01
 - Module: `src/agent_runner/github/migration_numbers.py`
   - Items: DY-01, GB-04
-- Module: `src/agent_runner/github/moved_target.py`
-  - Items: GB-05, GB-06, GB-07, GB-08
 - Module: `src/agent_runner/github/op_prechecks.py`
   - Items: none - registry table only
 - Module: `src/agent_runner/github/operator.py`
@@ -5580,7 +5597,7 @@ covers that.
 - Module: `src/agent_runner/github/push.py`
   - Items: GB-17, GB-26, GB-27
 - Module: `src/agent_runner/github/quota.py`
-  - Items: DW-02, GB-28, GB-29, GB-30
+  - Items: DW-02, GB-28, GB-29, GB-30, GB-50
 - Module: `src/agent_runner/github/reach.py`
   - Items: GB-31
 - Module: `src/agent_runner/github/ready_rule.py`
@@ -6239,6 +6256,8 @@ covers that.
   - Items: MI-44
 - Module: `src/agent_runner/rules/__init__.py`
   - Items: none - empty file
+- Module: `src/agent_runner/rules/moved_target.py`
+  - Items: none - carries the hub's moved-target rule of the version the device state names to the guests (ADR-1316 P9b)
 - Module: `src/agent_runner/rules/session_request.py`
   - Items: MI-30, MI-34
 - Module: `src/agent_runner/runplace/__init__.py`
@@ -6642,6 +6661,11 @@ covers that.
   - Items: WV-17, WV-24
 - Module: `src/agent_runner/workvm/records.py`
   - Items: WV-05, WV-28
+- Module: `src/agent_runner/workvm/remote.py`
+  - Items: none - carries the calls of a work VM the hub placed on another device (ML-18) as sealed, numbered records between the two devices and decides nothing: where the VM runs is the hub's placement (transport, format)
+  - `ATTEMPTS` (transport): the source reopens a broken stream for the same call under its ID, which the target runs at most once and answers again from its kept result, so a repetition never repeats an effect and is no retry policy
+  - `TIMEOUT_MAX` (transport): the longest timeout a sealed call may name; the target refuses a call outside the closed shapes of `KINDS` or beyond it (zero trust, ADR-820 section 3)
+  - `MARGIN` (transport): how long the source waits beyond the call's own timeout for its close before it counts the stream as broken
 - Module: `src/agent_runner/workvm/resources.py`
   - Items: WV-03
 - Module: `src/agent_runner/workvm/service.py`

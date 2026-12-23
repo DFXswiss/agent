@@ -266,6 +266,10 @@
         "disabled_tools"
       ],
       "additionalProperties": false
+    },
+    "moved_target_rule": {
+      "description": "ADR-1316 D-5 (contracts/changes/ADR-1316-P9b.md): the hub's moved-target text rule (agent_hub.movedtarget.rule.RULE, served by GET /v1/device/moved-target-rule), which the guest applies to the final text of each turn of a main session and names only by its version in the session.state idle record (moved_target); absent: no check",
+      "$ref": "objects.json#/$defs/moved_target_rule"
     }
   },
   "required": [

@@ -11,6 +11,7 @@
 //   "My tasks" - stood in none, so the card said 0 beside them.)
 // - "My tasks" (the prototype's `myOpen`): the hub's filter "My tasks", only the open ones while the hub can filter them
 //   (work management on), with "N open"; without it every own task and its number.
+import '../../../core/i18n/lazy/home';
 import { type ReactNode, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import type { OrgState } from '../../../core/log/state';

@@ -166,8 +166,11 @@ function Filters(props: {
   const ids = { base: useId() };
   const bad = invalidFields(draft);
   const [period, setPeriod] = useState('');
-  // the further filters are open while one of them is set (a link may name them)
+  // the further filters are open while one of them is set (a link may name them), and stay open while the person keeps
+  // them open: clearing the last of them never closes the part under the person's hands
+  const [kept, setKept] = useState(false);
   const moreOpen =
+    kept ||
     draft.on_behalf_of !== '' ||
     draft.session !== '' ||
     draft.from !== '' ||
@@ -264,7 +267,12 @@ function Filters(props: {
       </div>
       {/* the further filters of the hub (a person an agent acted for, a task, a session, an exact time window) stay
           one step away, as the prototype's "More filters" */}
-      <details className="min-w-0" open={moreOpen} data-testid="audit.filter.more">
+      <details
+        className="min-w-0"
+        open={moreOpen}
+        onToggle={(event) => setKept(event.currentTarget.open)}
+        data-testid="audit.filter.more"
+      >
         <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium">
           {t('audit.filter.more')}
         </summary>
