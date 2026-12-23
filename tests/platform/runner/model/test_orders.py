@@ -2721,3 +2721,66 @@ def test_a_deferred_purge_that_failed_is_decided_by_the_next_renewal_of_all_sess
     assert done == withdrawn
     assert renewed == [("s1", withdrawn)]  # decided before the session's renewal
     assert access.provisions(context).purges == {}
+
+
+def test_a_kept_purge_of_an_ended_session_is_dropped_and_one_that_fails_again_stays(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 1 of #2375 at 958d6415: `refresh_all` drops the kept purge of a session that is neither live nor busy
+    (it ended) without deciding it, and a kept purge of a live session whose decision fails again (`_purge_one` raises
+    in `retry_purges`) stays for the next run: the failure is logged (`refresh_failed`) and that session is not
+    renewed in this run."""
+    session: Any = SimpleNamespace(id="s1", owner_id=OWNER, model_access="subscription", state="working")
+    context, done = _purge_world(monkeypatch, access.Stamp(access="subscription", owner_id=OWNER), sessions=[session])
+    service = gateways.running_service(context)
+    assert service is not None
+    lines: list[str] = []
+    decided: list[str] = []
+
+    async def broken(_context: Any, _env: Any, found: Any, *_args: Any) -> None:
+        decided.append(found.id)
+        raise RuntimeError("store")
+
+    monkeypatch.setattr(gateways, "_purge_one", broken)
+    monkeypatch.setattr(gateways, "_line", lambda _env, text: lines.append(text))
+    purged = (OWNER, OPENAI, "subscription")
+    kept = access.provisions(context).purges
+    kept.update({"ended": {purged}, "s1": {purged}})
+    renewed = renewal_of_all(monkeypatch, service.env, [session], done)
+    asyncio.run(gateways.refresh_all(service.env, set()))
+    assert decided == ["s1"]  # the ended session's purge was dropped, never decided
+    assert kept == {"s1": {purged}}
+    assert lines == ["refresh_failed session_id=s1 error=RuntimeError"]
+    assert (renewed, done) == ([], [])
+
+
+def test_a_deferred_purge_cancelled_before_it_decided_leaves_no_obligation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #2375 at 958d6415: a purge left to a task of its own (`gateways._later`) that is cancelled while it
+    waits for the session's lock - held here - leaves `Provisions.later`, keeps no obligation (`Provisions.purges`)
+    and logs no `purge_failed`: a cancellation is the daemon stopping, not a failed decision."""
+    session: Any = SimpleNamespace(id="s1", owner_id=OWNER, model_access="subscription", state="working")
+    context, done = _purge_world(monkeypatch, access.Stamp(access="subscription", owner_id=OWNER), sessions=[session])
+    service = gateways.running_service(context)
+    assert service is not None
+    lines: list[str] = []
+    monkeypatch.setattr(gateways, "_line", lambda _env, text: lines.append(text))
+
+    async def scene() -> None:
+        async with gateways.session_lock(context, "s1"):
+            gateways._later(context, service.env, session, OWNER, (OPENAI, "subscription"))
+            [task] = access.provisions(context).later
+            await asyncio.sleep(0)  # the task now waits for the session's lock
+            assert not task.done()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await asyncio.sleep(0)
+
+    asyncio.run(scene())
+    assert task_state(context) == (set(), {})
+    assert (lines, done) == ([], [])
+
+
+def task_state(context: Any) -> tuple[set[Any], dict[str, Any]]:
+    """`(Provisions.later, Provisions.purges)` of the daemon `context`."""
+    found = access.provisions(context)
+    return found.later, found.purges
