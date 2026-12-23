@@ -39,9 +39,8 @@ and then finds the first.
 
 An accepted registration with a record writes, after the decision (`record`, in the registration's transaction): the
 record and its findings (`store.insert_record`, which computes the counts per class and the pull request's merge
-blockers), the comparison with the review comment of the same head and run when the reader keeps one
-(`store.compare_with_comment`; a comment read later is compared by the reader, `store.compare_with_record`), and
-answers `review_record: {accepted: true}`. While the switch `records_decide` is on, the record decides right after it is
+blockers), and answers `review_record: {accepted: true}`; nothing compares the record with a review comment (one hard
+switch, no comparison phase). While the switch `records_decide` is on, the record decides right after it is
 stored, in the same transaction (`store.decide_review`, only in a listed coordinated repository): the row of
 `hub.core_review` with the record as its source, the review columns of `hub.core_pull` from the records of the current
 head and their change rows, and for a clean Review 1 the dispatch of the head's light checks as the flow's intent (only
@@ -276,9 +275,9 @@ def record(
     connection: Connection, decision: Decision | None, *, switches: Switches, now: datetime, effects: Effects
 ) -> None:
     """Store the record of an accepted decision (module docstring); nothing for a decision without one. It writes the
-    record, its findings, the counts and the agreement counter, and while `records_decide` is on the record decides
-    (`store.decide_review`): the frame `pulls` of the organization goes out after the commit (`effects`) when the
-    review columns changed."""
+    record, its findings and the counts, and while `records_decide` is on the record decides (`store.decide_review`):
+    the frame `pulls` of the organization goes out after the commit (`effects`) when the review columns changed;
+    nothing compares it with a review comment."""
     if decision is None or decision.record is None:
         return
     # to-dos from findings (`task_todos`, a part of its own): it passes the task whose list a `task_todo` finding
@@ -287,14 +286,6 @@ def record(
     # the record decides (switch `records_decide`, a listed coordinated repository): the row of `hub.core_review` with
     # the record as its source and the review columns of `hub.core_pull`, in this transaction; off it writes nothing
     decided = store.decide_review(connection, stored, switches=switches, now=now)
-    found = stored.record
     if decided.changed:
+        found = stored.record
         effects.org_frame(found.org, frames.FRAME, {"org_id": str(found.org)})
-    counts = found.counts or {}
-    facts: store.ReviewFacts = (
-        counts.get("merge_blocker", 0),
-        counts.get("task_todo", 0),
-        tuple(found.models or ()),
-    )
-    run = int(found.run or 0)
-    store.compare_with_comment(connection, found.repo, found.number, found.head, run=run, record=facts)
