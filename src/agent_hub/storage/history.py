@@ -620,8 +620,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "told_key",
                     "told_at",
                     "told_session_id",
-                    # the columns the hub's own writes of a link's watch row clear (`watch.reader_ended`, migration
-                    # 20261222225014_pr_link_watch_reader; the same list as ADR-1316 D-2's `pulls.linked`)
+                    # columns a write of the hub (`watch.reader_ended` clears `reason` and `conflict_at`) or a device's
+                    # report overwrites, kept since migration 20261222225014_pr_link_watch_reader (E-66)
                     "reason",
                     "conflict_at",
                     "repo_id",
