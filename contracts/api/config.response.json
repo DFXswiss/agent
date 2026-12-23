@@ -381,7 +381,7 @@
         },
         "github_mirror_checks_model": {
           "type": "boolean",
-          "description": "ADR-2032 package S4: with github_mirror on, the job ghmirror.project also projects the stored check_suite, check_run, status, workflow_run and workflow_job deliveries into the hub's mirror and derives the CI state of each head, which a consumer on the hub reads; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-2032 package S4: with github_mirror on, the job ghmirror.project also projects the stored check_run, status and workflow_run deliveries into the hub's mirror, which a consumer on the hub reads as the checks of a head; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

@@ -794,15 +794,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_label": ("latest", "one row per GitHub label, replaced by its newer fact (ADR-2032)"),
         "gh_comment": ("latest", "one row per GitHub issue comment, replaced by its newer fact (ADR-2032)"),
         "gh_a38_review": ("latest", "one row per A38 review comment, following its comment (ADR-2032)"),
-        "gh_check_suite": ("latest", "one row per GitHub check suite, replaced by its newer fact (ADR-2032 S4)"),
         "gh_check_run": ("latest", "one row per GitHub check run, replaced by its newer fact (ADR-2032 S4)"),
-        "gh_status": ("latest", "one row per repository, commit and status context, the newest status (ADR-2032 S4)"),
+        "gh_status": ("latest", "one row per GitHub commit status, written once (ADR-2032 S4)"),
         "gh_workflow_run": (
             "latest",
-            "one row per GitHub Actions run and attempt, replaced by its newer fact (ADR-2032 S4)",
+            "one row per GitHub Actions run at its newest attempt (ADR-2032 S4)",
         ),
-        "gh_workflow_job": ("latest", "one row per GitHub Actions job, replaced by its newer fact (ADR-2032 S4)"),
-        "gh_ci_head": ("latest", "one row per commit with a check run or status: its derived CI state (ADR-2032 S4)"),
         "gh_pull_event": (
             "record",
             "one row per action of a pull request GitHub delivered, appended only (ADR-2032; the timeline of the"

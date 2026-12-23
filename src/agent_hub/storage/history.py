@@ -981,12 +981,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_label": ("projection", f"{_MIRROR} (ghmirror/store.py)"),
         "gh_comment": ("projection", f"{_MIRROR} (ghmirror/store.py)"),
         "gh_a38_review": ("projection", f"{_MIRROR}, derived from the comment's text (ghmirror/store.py)"),
-        "gh_check_suite": ("projection", f"{_MIRROR} (ghmirror/checkstore.py)"),
         "gh_check_run": ("projection", f"{_MIRROR} (ghmirror/checkstore.py)"),
         "gh_status": ("projection", f"{_MIRROR} (ghmirror/checkstore.py)"),
         "gh_workflow_run": ("projection", f"{_MIRROR} (ghmirror/checkstore.py)"),
-        "gh_workflow_job": ("projection", f"{_MIRROR} (ghmirror/checkstore.py)"),
-        "gh_ci_head": ("projection", f"{_MIRROR}, derived from its runs and statuses (ghmirror/checkstore.py)"),
         "gh_compare": (
             "3c",
             "the comparison's current result per row of core_pull and core_review, recomputed by each pass of"

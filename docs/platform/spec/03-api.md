@@ -4443,7 +4443,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     the comparison's current differences and every change of a row to a difference counted so far, by subject and cause; the state of a rebuild (`none`, `requested`, `clearing`, `replaying`).
     While `github_mirror` is off, `mirror` is absent and no statement of the mirror runs; nothing of it is served from the mirror's facts, only these counts.
     The counts are the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`, at most 303 rows), never a count of the rows they total; an outcome names at most 60 events or actions, every further one under the name `other`.
-    Since ADR-2032 S4 the ties also name S4's five tables and the reasons its five kinds; `hub.gh_total` holds at most `totals.ROWS_MAX` rows (333 since S4).
+    Since ADR-2032 S4 the ties also name S4's three tables and the reasons its three kinds; `hub.gh_total` holds at most `totals.ROWS_MAX` rows (321 since S4).
 - Method and path: `GET /v1/platform/github-capacity?hours=<1-168>` **(new, ADR-1914)**
   - Auth, right: browser, `platform:admin`
   - Answer: `{hours, target_share, budgets:[{identity, resource, limit, summary, hours, limits}]}`: the consumption of every GitHub credential per hour against the limit GitHub names, for the last `hours` hours (default 168, the current hour included; `hub.github_budget_hour`, `agent_hub.github_budgets.capacity`).

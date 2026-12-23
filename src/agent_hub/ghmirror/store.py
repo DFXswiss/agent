@@ -307,13 +307,11 @@ TABLES = {
     "pull": "gh_pull",
     "label": "gh_label",
     "comment": "gh_comment",
-    "check_suite": "gh_check_suite",
     "check_run": "gh_check_run",
     "status": "gh_status",
     "workflow_run": "gh_workflow_run",
-    "workflow_job": "gh_workflow_job",
 }
-"""The table of each kind of object a tie is counted by (`hub.gh_count`, outcome `tie`); the last five are S4's
+"""The table of each kind of object a tie is counted by (`hub.gh_count`, outcome `tie`); the last three are S4's
 (`agent_hub.ghmirror.checkstore`)."""
 
 

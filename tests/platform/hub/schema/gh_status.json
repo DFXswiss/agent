@@ -1,22 +1,19 @@
 {
   "columns": [
+    ["id", "bigint"],
     ["repository_id", "bigint"],
     ["sha", "text"],
     ["context", "text"],
-    ["id", "bigint"],
     ["state", "text"],
-    ["created_at", "timestamp with time zone"],
-    ["fact_digest", "bytea"],
+    ["creator_login", "text"],
     ["seq", "bigint"],
     ["as_of", "timestamp with time zone"],
     ["written_at", "timestamp with time zone"],
     ["source", "text"]
   ],
-  "primary_key": ["repository_id", "sha", "context"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
-    "columns": ["the newest GitHub commit status of one context on one commit (ADR-2032 S4,", "migration 20261223120050_github_mirror_checks)"],
-    "primary_key": ["one row per repository_id, sha, context (ADR-2032 S4, migration 20261223120050_github_mirror_checks)"],
+    "columns": ["a GitHub commit status, written once (ADR-2032 S4,", "migration 20261223120050_github_mirror_checks)"],
     "writer": ["a fact is replaced by its newer one; the rows are deleted only by the projector's rebuild of the class projection, which", "replays them from github_delivery_raw (ghmirror/rebuild.py; ADR-2032 S4, migration", "20261223120050_github_mirror_checks)"]
   }
 }
