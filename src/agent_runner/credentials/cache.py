@@ -334,9 +334,16 @@ async def fetch(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
     return cast(dict[str, Any], record)
 
 
-async def refresh_owner(context: Any, owner: str) -> None:
-    """Re-read every kind of the owner; a failing kind is logged and the others are still read."""
-    for kind in KINDS:
+ORG_KINDS = ("openai_subscription",)
+"""The kinds an organization holds one primary record of (ADR-1882 as amended on 2026-12-21, the hub's
+`records.ORG_PRIMARY_KINDS`): the organization's subscription of the second agent program, read like an owner's record
+under the organization's credential key."""
+
+
+async def refresh_owner(context: Any, owner: str, kinds: tuple[str, ...] = KINDS) -> None:
+    """Re-read every kind of the owner (`kinds`: those of an organization, `ORG_KINDS`); a failing kind is logged and
+    the others are still read."""
+    for kind in kinds:
         try:
             await fetch(context, owner, kind)
         except Exception as exc:
