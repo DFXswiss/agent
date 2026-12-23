@@ -1473,6 +1473,37 @@ def test_no_review_is_ordered_while_the_merge_state_is_unknown() -> None:
     assert again.order == delivered(reviewed).order  # no second start of Review 1 on an unknown merge state
     assert (again.step, again.tries, again.wait_reason) == ("review_1", 1, machine.MERGE_UNKNOWN)
     assert machine.MERGE_UNKNOWN in machine.WAITS
+    # the wait is bounded (Round 1 of #2159): after `MERGE_WAIT` from its start the session merges the base
+    assert waiting.merge_since == NOW
+    assert State.of(waiting.json(NOW)) == waiting
+    held = step(unknown, waiting, machine.MERGE_WAIT)
+    assert (held.order, held.wait_reason, held.merge_since) == (None, machine.MERGE_UNKNOWN, NOW)
+    merging = step(unknown, waiting, machine.MERGE_WAIT + timedelta(seconds=1))
+    assert merging.order is not None
+    assert (merging.step, merging.order.kind, merging.order.reason, merging.rounds, merging.merge_since) == (
+        machine.CONFLICT,
+        "conflict",
+        machine.MERGE_UNKNOWN,
+        1,
+        None,
+    )
+    text = texts.text(merging.order, REPO, 7)
+    assert f"for {int(machine.MERGE_WAIT.total_seconds() // 60)} minutes, so the hub orders no review" in text
+    assert "2. When github.merge_base lists no conflict" in text
+    assert "3. Commit with merge: true" in text
+    # the base merge is given once: the machine waits for its push, then asks the person (`no_push`)
+    merged = delivered(merging)
+    assert step(unknown, merged, machine.FIX_WAIT) == replace(merged, wait_reason=None)
+    asked = step(unknown, merged, machine.FIX_WAIT + timedelta(seconds=1))
+    assert asked.order is not None
+    assert (asked.order.kind, asked.order.reason) == ("ask", "no_push")
+    # a state known meanwhile orders the review, the wait's start cleared with it
+    known = step(facts(), merged, timedelta(minutes=1))
+    assert known.order is not None
+    assert (known.order.kind, known.merge_since) == ("review_1", None)
+    # the turn that runs meanwhile keeps the wait's start
+    busy = step(facts(mergeable="unknown", turn_ended=False), waiting, timedelta(minutes=1))
+    assert (busy.wait_reason, busy.merge_since) == (machine.TURN_OPEN, NOW)
     # the audit takes the reason, in the hub's detail schema and in the contract
     [schema] = DETAIL_SCHEMAS["task.mode_driver"]["properties"]["reason"]
     contract = json.loads((ROOT / "contracts/audit/task.mode_driver.json").read_text(encoding="utf-8"))

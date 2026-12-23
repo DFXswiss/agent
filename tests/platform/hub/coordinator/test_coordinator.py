@@ -1431,16 +1431,18 @@ def _base(ops: Ops, repo: str, tip: str) -> None:
     )
 
 
-def test_no_review_is_ordered_while_the_merge_state_is_unknown_or_stale_for_the_base(ops: Ops) -> None:
+def test_no_review_is_ordered_while_a_base_push_left_the_merge_state_unknown(ops: Ops) -> None:
     """Evidence run of #2149 (2026-12-22, head bc96745): the sweep ordered Review 1 on a head that conflicted with the
-    moved base. Now the stored merge state counts only for the current head and the listed base branch's current tip
-    (`store._PULLS`); while it is unknown or stale the machine orders no review and records `merge_unknown`, once,
-    and a conflict once known is the job `conflict` (ADR-1417 point 4a, ADR-1469)."""
+    moved base. A push to the base clears `mergeable_current` (`handoff._push`, `test_core_handoff`), and GitHub's
+    fresh answer keeps its recorded base (`baseRefOid`), older than the base's tip (Round 1 of #2159). While the state
+    is not current the machine orders no review and records `merge_unknown` once; after `MERGE_WAIT` the session merges
+    the base (the job `conflict` with that reason); a fresh clean answer on the old recorded base orders the review,
+    and a fresh conflicting one the job `conflict` (ADR-1417 point 4a, ADR-1469)."""
     now = _now(ops)
     task, session = _on(ops)
-    old, tip = "1" * 40, "2" * 40
-    # GitHub's answer is for the head and an older tip of the base: a moved base the reader has not read again
-    repo = _pull(ops, task, mergeable_base_sha=old)
+    recorded, tip = "1" * 40, "2" * 40
+    # the base moved to `tip` and the hand-off cleared the answer computed on the recorded base
+    repo = _pull(ops, task, mergeable_base_sha=recorded, mergeable_current=False)
     _base(ops, repo, tip)
     _session(ops, session, "idle")
     switches = ops.hub.app.state.hub.config.features
@@ -1452,15 +1454,43 @@ def test_no_review_is_ordered_while_the_merge_state_is_unknown_or_stale_for_the_
     state = _state(ops, task)
     assert (state.step, state.order, state.wait_reason) == ("observe", None, machine.MERGE_UNKNOWN)
     assert _jobs(ops) == []
-    assert _sweep(ops, now + timedelta(minutes=1)) == 0  # the same reason: no second row
-    # no answer at all after a push (the hand-off made it not current): the same wait
-    _set(ops, repo, mergeable_base_sha=tip, mergeable_current=False)
-    assert _sweep(ops, now + timedelta(minutes=2)) == 0
-    assert _state(ops, task).wait_reason == machine.MERGE_UNKNOWN
+    assert _sweep(ops, now + machine.MERGE_WAIT) == 0  # the same reason: no second row, within the bound
     reasons = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
     assert reasons.count({"mode": "coordinator", "step": "observe", "reason": "merge_unknown"}) == 1
-    # the reader's answer for the new tip: a conflict is the job `conflict`, never a review
-    _set(ops, repo, mergeable="conflict", mergeable_current=True)
+    # the bound passed: the session merges the base
+    assert _sweep(ops, now + machine.MERGE_WAIT + timedelta(seconds=1)) == 1
+    merging = _state(ops, task)
+    assert merging.order is not None
+    assert (merging.step, merging.order.kind, merging.order.reason) == ("conflict", "conflict", "merge_unknown")
+    [job] = _jobs(ops)
+    assert "so the hub orders no review: call github.merge_base" in job["text"]
+    _post(ops, str(merging.order.id), session)
+    _turn(ops, session)
+    _session(ops, session, "idle")
+    # GitHub's fresh answer, still on the old recorded base while the tip is newer: clean, and Review 1 comes
+    _set(ops, repo, mergeable_current=True)
+    with ops.hub.pool.connection() as connection:
+        fresh = store.facts(connection, UUID(task), switches, now)
+    assert fresh is not None
+    assert fresh[0].mergeable == "clean"
+    assert _sweep(ops, now + timedelta(minutes=30)) == 1
+    reviewed = _state(ops, task)
+    assert reviewed.order is not None
+    assert (reviewed.step, reviewed.order.kind, reviewed.merge_since) == ("review_1", "review_1", None)
+
+
+def test_a_fresh_conflicting_answer_on_an_old_recorded_base_gives_the_conflict_job(ops: Ops) -> None:
+    """Round 1 of #2159: GitHub's fresh answer of a conflict keeps its recorded base (`baseRefOid`), older than the base
+    branch's tip; it is a known conflict, so the job `conflict` comes with the hub's list (ADR-1469), never a review
+    and never the wait `merge_unknown`."""
+    now = _now(ops)
+    task, session = _on(ops)
+    recorded, tip = "1" * 40, "2" * 40
+    other = "d" * 40
+    repo = _pull(ops, task, mergeable="conflict", mergeable_base_sha=recorded)
+    _base(ops, repo, tip)
+    _set(ops, repo, head_sha=other)
+    _session(ops, session, "idle")
     [(pull,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", repo)
     ops.desk.execute(
         "INSERT INTO hub.pr_fix_setting (pull_id, org_id, setting, set_by, set_at) VALUES (%s, %s, 'off', %s, now())",
@@ -1468,20 +1498,18 @@ def test_no_review_is_ordered_while_the_merge_state_is_unknown_or_stale_for_the_
         ops.desk.org,
         ops.scene.writer.id,
     )
-    _checks(ops, repo, "pending", built=now, more={"conflict_paths": {"paths": ["src/a.py"], "total": 1}})
-    assert _sweep(ops, now + timedelta(minutes=3)) == 1
+    later = now + timedelta(hours=1)
+    _checks(ops, repo, "pending", built=later, head=other, more={"conflict_paths": {"paths": ["src/a.py"], "total": 1}})
+    assert _sweep(ops, later) == 1
     conflict = _state(ops, task)
     assert conflict.order is not None
-    assert (conflict.step, conflict.order.kind, conflict.wait_reason) == ("conflict", "conflict", None)
-    # the session merged the base: the new head is clean for the current tip, and Review 1 comes
-    _post(ops, str(conflict.order.id), session)
-    _turn(ops, session)
-    _session(ops, session, "idle")
-    _set(ops, repo, head_sha="d" * 40, mergeable="clean")
-    assert _sweep(ops, now + timedelta(minutes=30)) == 1
-    reviewed = _state(ops, task)
-    assert reviewed.order is not None
-    assert (reviewed.step, reviewed.order.kind, reviewed.order.head) == ("review_1", "review_1", "d" * 40)
+    assert (conflict.step, conflict.order.kind, conflict.order.reason, conflict.order.head) == (
+        "conflict",
+        "conflict",
+        None,
+        other,
+    )
+    assert conflict.order.paths == ("src/a.py",)
 
 
 def test_the_first_review_1_job_of_a_new_pull_request_names_the_light_checks(ops: Ops) -> None:

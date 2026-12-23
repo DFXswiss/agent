@@ -88,7 +88,7 @@ The steps, in the order of today's process:
 - Step: `review_1`, `review_2`
   - The hub: no valid Review 1 (then Review 2) comment names the head.
     It gives the job `review_1` / `review_2`.
-    Amended by the addendum of 2026-12-23: no review job while GitHub's merge state is not known for the current head and base (`merge_unknown`).
+    Amended by the addendum of 2026-12-23: no review job while GitHub's merge state of the head is not current (`merge_unknown`, bounded by `MERGE_WAIT`).
     As today, a review run posts its A38 comment only without a defect: its findings go to the session in the job, which fixes them and pushes a new head, whose review the hub orders again.
     No result within `REVIEW_WAIT`, or an invalid record posted after the job, gives the job once more; the second time it asks the person (`no_verdict`).
 - Step: `fixing`
@@ -401,12 +401,15 @@ The evidence run of task #2609 on DFXswiss/agent#2149 (2026-12-22) showed four g
   Check H4c of the hub still admits a light dispatch only for the head branch of the task's own pull request in the repository itself, so a fork's branch is refused there.
 - **A light dispatch was refused although GitHub ran it** (22:57Z, head `fb2bbb7`, `platform-pr-check.yml`; run 51192021828 succeeded).
   The executor of `github.workflow_dispatch` read the run once, right after GitHub's answer, and a run GitHub did not list yet counted as one on "an unreadable head", which it cancelled or failed to cancel.
-  Now it reads the run again after 1, 2 and 4 seconds before it judges the head ([ADR-1259](1259-sessions-start-allowed-workflows.md), amendment of 2026-12-23).
+  Now such a run is neither refused nor cancelled, and the device reads it no second time: the operation succeeds and names in `note` that the run's head was not confirmed ([ADR-1259](1259-sessions-start-allowed-workflows.md), amendment of 2026-12-23).
+  The hub judges the run's head from the runs and checks of the head it synchronizes, like every check of the head; a run that names another head is still cancelled and refused.
   The refusals of 23:41Z on another branch were dispatches without inputs, and both light workflows of DFXswiss/agent declare the input `head` as required, so GitHub refused them (`422`); every `review_1` job that names the light checks names the inputs `pr` and `head`.
 - **A review was ordered on a conflicting head** (23:11Z, head `bc96745`).
-  The machine took every merge state other than `conflict` as clean, also `unknown`: a push makes the stored answer not current (`hub.core_pull.mergeable_current` false) until the reader reads GitHub's new one.
+  The machine took every merge state other than `conflict` as clean, also `unknown`: a push to the head or to the base makes the stored answer not current (`hub.core_pull.mergeable_current` false, `pulls.handoff`) until the reader reads GitHub's new one.
   Now the machine orders no review job while the merge state is `unknown` and waits with the reason `merge_unknown` (section 3, point 4a of `agent_hub.coordinator.machine`); a conflict, once known, is the job `conflict` with the hub's list of ADR-1469.
-  The merge state counts as known only for the current head and, where the hub lists the base branch, for its current tip (`hub.core_branch.head_sha` equal to `mergeable_base_sha`).
+  The merge state is known while the stored answer is current for the head; GitHub's recorded base of the answer (`mergeable_base_sha`, its `baseRefOid`) does not follow the base branch's tip and is not compared with it.
+  A read in which GitHub answers `UNKNOWN` no longer makes an answer that a base push cleared current again (`pulls.store._merge_state`): its head and recorded base are unchanged although the base moved.
+  The wait is bounded by `MERGE_WAIT`, the delivery bound of 15 minutes (ADR-1490): after it the session gets the job `conflict` with the reason `merge_unknown`, merges the base with `github.merge_base`, and a merge that brings no new head asks the person after `FIX_WAIT` (`no_push`).
   The audit's `reason` takes `merge_unknown` (`contracts/changes/ADR-1417.md`).
 - **The session posted the review comments the job asked the subagent to post** (both reviews of #2149).
   The job `review_1` told its subagent to post the A38 comment, and the profile `review` the session gave it is refused `github.comment`.
