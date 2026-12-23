@@ -45,8 +45,9 @@ A session's gateway holds the credential it was provisioned with at the start (`
   `guest.error credential_missing`. The journal handler (`sessions/journal.py`) calls `credential_missing`: the
   session's stamp is dropped and the credential provisioned again at once (`reprovision`, a task of its own, under the
   session's lock); a deleted credential withdraws the session (`model_access_unavailable`). A credential that cannot be
-  used right now, or a guest that does not take it, is tried again by the next renewal, which sees no stamp. Records
-  within `COOLDOWN_S` of a provisioning are stale and ignored.
+  used right now, or a guest that does not take it, is tried again by the next renewal, which sees no stamp: the
+  session's row keeps that the guest holds none (`access.HELD_NONE`), so such a renewal's failed delivery withdraws
+  nothing and the session stays. Records within `COOLDOWN_S` of a provisioning are stale and ignored.
 - **The hub's order** (KONZEPT E-73, ADR-818 section 6): a running session's gateway follows its access order
   (`ordered_target`). A new order of the same kind is provisioned in place - another subscription of the
   organization, or the owner's own record after one - and the model stays; an order of another kind keeps the gateway
@@ -111,7 +112,7 @@ from typing import Any
 from agent_runner.credentials import cache
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.model import access, hosted, limits, operator, ordered, orders, pauses, provision, relay, revocation
+from agent_runner.model import access, hosted, operator, ordered, orders, pauses, provision, relay, revocation
 from agent_runner.model.access import Stamp, provisions
 from agent_runner.orgs.db import session as store_session
 from agent_runner.prompts.resume import child_model, desired_of
@@ -633,6 +634,8 @@ async def _withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
     upstream = env.upstream_openrouter if kind == "platform" else access.upstream_of(env.context, family, kind)
     delivered = await put(env, session, provision.withdrawn_credential(kind=kind, upstream=upstream, family=family))
     provisions(env.context).stamps.pop(session.id, None)
+    if delivered:
+        await access.keep_held(env, session.id, access.HELD_NONE)  # the guest took the withdrawal: it holds nothing
     # after an undelivered change of the holder (`_renew`) a guest that did not take the withdrawal either may still
     # hold the former credential: never paused then - the session fails and its guest is stopped
     if (delivered or cause != UNDELIVERED) and await _paused(env, session):
@@ -749,7 +752,8 @@ def changes_holder(known: Stamp | None, stamp: Stamp) -> bool:
     program's switch between the own subscription and the organization's -, a move between the owner's own login and
     the organization's, or another record of the same owner (`Stamp.record`). Never a renewal of the same entry or
     record, nor the relay form (`Stamp.grant`, which holds no secret). Without a stamp (nothing provisioned in this
-    daemon, for example after its restart) nothing is known here: `_same_holder_kept` decides from the session's row."""
+    daemon, for example after its restart) nothing is known here: `_same_holder_kept` decides from the holder of the
+    session's last confirmed delivery."""
     if known is None or known.grant is not None or stamp.grant is not None:
         return False
     entry = None if known.operator is None else known.operator[0]
@@ -763,26 +767,16 @@ def changes_holder(known: Stamp | None, stamp: Stamp) -> bool:
 
 
 async def _same_holder_kept(env: SessionEnv, session: LocalSession, stamp: Stamp) -> bool:
-    """Without a stamp in this daemon (the stamps live in its memory only; a restart empties them): whether the
-    session's row names the holder `stamp` names (`access.stored_access`, `runner.session.model_label` and `model_key`,
-    kept across a restart). The row identifies the holder of the first program's accesses: an entry of the pool by its
-    key (`limits.operator_key`), the owner's own subscription by the owner's key (`limits.own_key`), an API key or DFX
-    access by the access kind, of the session's own owner. It does not identify a further family's login: its label is
-    the access kind and its key none, for the owner's own record and the organization's alike - unknown, so False. The
-    relay form holds no secret: True."""
-    if stamp.grant is not None:
-        return True
-    if stamp.record is not None:
-        return False  # a further family's login: the row names neither its owner nor its record
-    found = await access.stored_access(env, session)
-    if found is None:
-        return False
-    label, key = found
-    if stamp.operator is not None:
-        return key == limits.operator_key(stamp.operator[0])
-    if stamp.access == "subscription":
-        return key == limits.own_key(stamp.owner_id)
-    return label == stamp.access
+    """Without a stamp in this daemon (the stamps live in its memory only; a restart empties them): whether a failed
+    delivery of `stamp` may keep the session - the holder of its last confirmed delivery (`access.held`,
+    `runner.session.held_holder`, written only after a delivery the guest confirmed) is the one `stamp` names, or the
+    guest provably holds nothing (`access.HELD_NONE`, after `credential_missing` or a taken withdrawal): nothing of
+    another holder is live then, and the next renewal tries again. Another holder, and an unknown one (a session
+    provisioned before the holder was kept, a one-time limit of the roll-out), are not kept: the access is withdrawn.
+    Not `runner.session.model_key`, which `operator.bind` rewrites before a delivery, and which names no owner of a
+    further family's login."""
+    found = await access.held(env, session.id)
+    return found is not None and found in (access.HELD_NONE, access.holder_of(stamp))
 
 
 async def _renew(env: SessionEnv, session: LocalSession, stamp: Stamp, body: dict[str, Any] | None) -> None:
@@ -790,8 +784,9 @@ async def _renew(env: SessionEnv, session: LocalSession, stamp: Stamp, body: dic
     what the gateway holds and the next run tries again. A change of the holder (`changes_holder`) whose delivery the
     guest refused or did not confirm is fail-closed: the session's access is withdrawn at once (`UNDELIVERED`), so the
     former owner's or record's credential never stays live under an order that no longer names it. Without a stamp in
-    this daemon (after its restart) the session's row decides (`_same_holder_kept`): a short failure of the same
-    holder keeps the session, and another or an unknown holder withdraws."""
+    this daemon (after its restart) the holder of the last confirmed delivery decides (`_same_holder_kept`): the same
+    holder, or none, keeps the session and the next renewal tries again; another or an unknown holder withdraws. A
+    confirmed delivery keeps its holder (`access.keep_held`)."""
     found = provisions(env.context)
     known = found.stamps.get(session.id)
     if known == stamp:
@@ -799,6 +794,7 @@ async def _renew(env: SessionEnv, session: LocalSession, stamp: Stamp, body: dic
     assert body is not None  # `target` builds the body whenever the stamp changed
     if await put(env, session, body):
         found.stamps[session.id] = stamp
+        await access.keep_held(env, session.id, access.holder_of(stamp))
         orders.provisioned(env.context, session.id, stamp.operator, env.wall())
         revocation.provisioned(env.context, session.id, env.clock())
         _line(env, f"credential_renewed session_id={session.id} access={stamp.access}")
@@ -1039,6 +1035,9 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
         if session.model_access is None:
             return
         found.stamps.pop(session_id, None)
+        # the guest reported `credential_missing`: it provably holds no credential, so a failed delivery after this
+        # one withdraws nothing (`_same_holder_kept`)
+        await access.keep_held(env, session_id, access.HELD_NONE)
         read = read_order(env, session)
         wanted = await target(env, session, read)
         if wanted is None or (isinstance(wanted, str) and wanted in WITHDRAWALS):
@@ -1052,6 +1051,7 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
         assert body is not None  # no stamp: the body is built
         if await put(env, session, body):
             found.stamps[session_id] = stamp
+            await access.keep_held(env, session_id, access.holder_of(stamp))
             orders.provisioned(env.context, session_id, stamp.operator, env.wall())
             reprovisions(env.context).done_at[session_id] = env.clock()
             note_order(env, await taken(env, session, stamp, read), stamp, read)

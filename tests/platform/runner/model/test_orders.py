@@ -1045,6 +1045,121 @@ def test_a_refused_or_withdrawn_order_takes_the_token_away_at_once(
     case(store_dsn, tmp_path, body)
 
 
+async def held_holder(found: FKit, sid: str) -> str | None:
+    """The holder of the session's last confirmed delivery as its row keeps it (`runner.session.held_holder`)."""
+    async with found.env.pool.connection() as conn:
+        row = await (await conn.execute("SELECT held_holder FROM runner.session WHERE id = %s", (sid,))).fetchone()
+    assert row is not None
+    holder: str | None = row[0]
+    return holder
+
+
+def restart(found: FKit) -> None:
+    """A restart of the daemon: the stamps of the provisionings, kept in its memory only, are gone."""
+    access.provisions(found.context).stamps.clear()
+
+
+def refused_once(found: FKit) -> None:
+    """The guest refuses the next `PUT .../credential` and takes the ones after it."""
+    from agent_runner.guestlink.errors import GuestRefused  # noqa: PLC0415
+
+    refusals = [GuestRefused("put_credential", 409, "credential_refused")]
+
+    def credential(_sid: str) -> None:
+        if refusals:
+            raise refusals.pop()
+
+    found.guest.on_credential = credential
+
+
+def test_after_a_restart_a_refused_delivery_of_another_holder_withdraws_the_access(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """Review of #2311 at a22a5fe9: the session's start confirmed the delivery of the pool's entry `a`, kept with the
+    session (`held_holder` `entry:a`, `access.keep_held`). The daemon restarts (its stamps are gone), the hub orders
+    entry `b`, `_ordered_entry` binds it (`operator.bind`, which rewrites `model_key`) and the guest refuses its
+    credential: the holder of the last confirmed delivery is another one, so the access is withdrawn at once and the
+    withdrawal, which the guest takes, leaves it holding nothing."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        assert await held_holder(found, sid) == "entry:a"
+        restart(found)
+        refused_once(found)
+        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        await renew(found, sid)
+        assert found.pool.bindings == {sid: "b"}
+        assert f"credential_undelivered session_id={sid} access=subscription" in found.log()
+        assert secret(found.credentials()[-1][1]) == "withdrawn"
+        assert sid in access.provisions(found.context).withdrawn
+        assert await held_holder(found, sid) == access.HELD_NONE
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_after_a_restart_a_short_failure_of_the_same_holder_keeps_the_session(store_dsn: str, tmp_path: Path) -> None:
+    """The same restart with the same order: the guest refuses the delivery of entry `a` once, whose holder is the one
+    of the last confirmed delivery - nothing of another holder is live, so the session stays and the next renewal
+    delivers it."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        restart(found)
+        refused_once(found)
+        await renew(found, sid)
+        assert f"credential_undelivered session_id={sid}" not in found.log()
+        assert sid not in access.provisions(found.context).withdrawn
+        assert (await found.stored(sid)).state == "working"
+        await renew(found, sid)  # tried again: delivered
+        assert [secret(body) for _sid, body in found.credentials()] == [token(1), token(1), token(1)]
+        assert access.provisions(found.context).stamps[sid].operator is not None
+        assert await held_holder(found, sid) == "entry:a"
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_guest_that_lost_its_credential_withdraws_nothing_on_failed_deliveries(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """The gateway reports `credential_missing` (`gateways.reprovision`): the guest provably holds nothing, kept as
+    `HELD_NONE`. Its reprovisioning and two renewals after it fail to deliver - also of another holder: nothing is
+    withdrawn and the session stays, since no former credential is live."""
+    from agent_runner.guestlink.errors import GuestRefused  # noqa: PLC0415
+
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        sid = await started(found, 1, on_file("a"))
+        found.guest.fail["put_credential"] = GuestRefused("put_credential", 409, "credential_refused")
+        await gateways.reprovision(env, sid)
+        assert await held_holder(found, sid) == access.HELD_NONE
+        await renew(found, sid)
+        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        await renew(found, sid)
+        assert f"credential_undelivered session_id={sid}" not in found.log()
+        assert sid not in access.provisions(found.context).withdrawn
+        assert "withdrawn" not in [secret(body) for _sid, body in found.credentials()]
+        assert (await found.stored(sid)).state == "working"
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_an_unknown_holder_is_withdrawn_on_a_failed_delivery_after_a_restart(store_dsn: str, tmp_path: Path) -> None:
+    """A session provisioned before the holder was kept (`held_holder` NULL, the one-time limit of the roll-out): after
+    a restart a failed delivery cannot tell the holder it would leave, so the access is withdrawn."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET held_holder = NULL WHERE id = %s", (sid,))
+        restart(found)
+        refused_once(found)
+        await renew(found, sid)
+        assert f"credential_undelivered session_id={sid} access=subscription" in found.log()
+        assert sid in access.provisions(found.context).withdrawn
+
+    case(store_dsn, tmp_path, body)
+
+
 def test_the_gateway_of_a_subagent_follows_its_order_without_a_pause(store_dsn: str, tmp_path: Path) -> None:
     """Nothing pauses, suspends or resumes a subagent for its access (`model.fallback`). So its gateway keeps the
     access while its order waits without one - its continuation is aligned with the hub's `until` and runs on that

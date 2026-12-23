@@ -856,6 +856,10 @@ def _renewal_env(monkeypatch: pytest.MonkeyPatch, given: orders.Order | None) ->
     async def taken(_env: Any, found: Any, *_args: Any) -> Any:
         return found
 
+    async def keep_held(_env: Any, _session_id: str, holder: str) -> None:
+        env.held = holder  # the session's row of a confirmed delivery (`access.keep_held`; no store here)
+
+    monkeypatch.setattr(access, "keep_held", keep_held)
     monkeypatch.setattr(gateways, "_ended_misbound", misbound)
     monkeypatch.setattr(gateways, "read_order", lambda _env, _session: (desired(), given))
     monkeypatch.setattr(gateways, "taken", taken)
@@ -936,57 +940,22 @@ def test_only_a_change_of_owner_or_record_changes_the_holder() -> None:
 
 
 @pytest.mark.parametrize(
-    ("stamp", "row", "withdrawn"),
+    ("stamp", "holder"),
     [
-        # the first program's own subscription, the row names the owner's key: the same holder, a short failure
-        (access.Stamp(access="subscription", owner_id=OWNER), ("subscription", "own:" + OWNER), False),
-        # the row names an entry of the organization's pool: another holder
-        (access.Stamp(access="subscription", owner_id=OWNER), ("operator", "operator:sub-a"), True),
-        # the pool's entry `sub-b` while the row names `sub-a`: another holder; the same entry: the same
-        (
-            access.Stamp(access="subscription", owner_id=OWNER, operator=("sub-b", (0, 0, 1, 0))),
-            ("operator", "operator:sub-a"),
-            True,
-        ),
-        (
-            access.Stamp(access="subscription", owner_id=OWNER, operator=("sub-a", (0, 0, 2, 0))),
-            ("operator", "operator:sub-a"),
-            False,
-        ),
-        # a further family's login: the row names neither its owner nor its record - unknown, withdrawn
-        (access.Stamp(access="subscription", owner_id=OWNER, version=5, record="own-a"), ("subscription", None), True),
-        (access.Stamp(access="subscription", owner_id=OWNER), None, True),  # no row of the access: unknown
+        (access.Stamp(access="subscription", owner_id=OWNER), "owner:" + OWNER),  # the first program's own record
+        (access.Stamp(access="api_key", owner_id=OWNER), "owner:" + OWNER),  # an access other than a subscription
+        (access.Stamp(access="subscription", owner_id=OWNER, version=5, record="own-a"), "owner:" + OWNER + ":own-a"),
+        (access.Stamp(access="subscription", owner_id=OWNER, operator=("sub-a", (0, 0, 1, 0))), "entry:sub-a"),
+        (access.Stamp(access="subscription", owner_id=OWNER, grant="g"), "relay"),  # the relay form: no secret
     ],
 )
-def test_without_a_stamp_the_sessions_row_decides_a_failed_delivery(
-    monkeypatch: pytest.MonkeyPatch, stamp: access.Stamp, row: tuple[str, str | None] | None, withdrawn: bool
-) -> None:
-    """Review 2 of #2311 at 6c03a8e4, L1: the stamps live in the daemon's memory only, so after a restart (which the
-    roll-out of this change makes) nothing tells the holder a renewal's failed delivery would leave. The session's row
-    decides (`gateways._same_holder_kept`, `access.stored_access`): a short failure of the same holder keeps the
-    session, and another holder - or one the row does not identify - is withdrawn at once (`UNDELIVERED`)."""
-    from agent_runner.model import gateways, limits  # noqa: PLC0415
-
-    assert (limits.own_key(OWNER), limits.operator_key("sub-a")) == ("own:" + OWNER, "operator:sub-a")
-    done: list[str] = []
-
-    async def put(_env: Any, _session: Any, _body: Any) -> bool:
-        return False
-
-    async def stored(_env: Any, _session: Any) -> tuple[str, str | None] | None:
-        return row
-
-    async def withdraw(_env: Any, found: Any, cause: str) -> None:
-        done.append(cause)
-
-    monkeypatch.setattr(gateways, "put", put)
-    monkeypatch.setattr(access, "stored_access", stored)
-    monkeypatch.setattr(gateways, "_withdraw", withdraw)
-    env = SimpleNamespace(context=SimpleNamespace(), log=lambda _text: None)
-    session = SimpleNamespace(id="s1", owner_id=OWNER, model_access="subscription")
-    asyncio.run(gateways._renew(env, session, stamp, {"auth_value": "x"}))  # type: ignore[arg-type]
-    assert done == ([gateways.UNDELIVERED] if withdrawn else [])
-    assert ("s1" in access.provisions(env.context).withdrawn) is withdrawn
+def test_the_holder_a_session_keeps_names_no_secret(stamp: access.Stamp, holder: str) -> None:
+    """`access.holder_of`, the holder `runner.session.held_holder` keeps after a confirmed delivery: an entry of the
+    pool by its name, the relay form, else the owner and a further family's record - never a secret or a version, so
+    a renewal of the same record or entry names the same holder."""
+    assert access.holder_of(stamp) == holder
+    assert access.holder_of(replace(stamp, version=9)) == holder
+    assert access.HELD_NONE == ""
 
 
 @pytest.mark.parametrize("first", ["refused", "unreachable"])

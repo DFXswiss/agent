@@ -158,6 +158,8 @@ TABLES = {
         "failure_reason",
         "failure_detail",
         "retry_decided",
+        # 20261223180457_session_held_holder (ADR-1882 amendment): the holder of the last confirmed delivery
+        "held_holder",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent; 20261212065927_monitor_turn_end adds ended_at

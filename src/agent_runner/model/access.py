@@ -49,7 +49,7 @@ import asyncio
 import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, cast
 
 from agent_runner.config import PROGRAM_API_UPSTREAM, PROGRAM_SUBSCRIPTION_UPSTREAM
 from agent_runner.credentials import cache
@@ -466,6 +466,37 @@ async def remember(
             " agent_program = COALESCE(agent_program, %s) WHERE id = %s",
             (label, key, family, model, program, session_id),
         )
+
+
+HELD_NONE = ""
+"""`runner.session.held_holder` of a session whose guest provably holds no credential (`keep_held`)."""
+
+
+def holder_of(stamp: Stamp) -> str:
+    """The holder a provisioning names, as the session's row keeps it (`keep_held`, never a secret): an entry of the
+    organization's pool by its name, the relay form (no secret on the device), else the owner and - for a further
+    family's login - its record."""
+    if stamp.grant is not None:
+        return "relay"
+    if stamp.operator is not None:
+        return "entry:" + stamp.operator[0]
+    return "owner:" + stamp.owner_id + ("" if stamp.record is None else ":" + stamp.record)
+
+
+async def keep_held(env: Any, session_id: str, holder: str) -> None:
+    """Keep the holder of the credential the session's guest holds (`runner.session.held_holder`, the runner migration
+    `20261223180457_session_held_holder`): `holder_of` of a delivery the guest confirmed, or `HELD_NONE` once it
+    provably holds none. It survives a restart of the daemon, whose stamps live in memory only."""
+    async with store_session(env.context.pool) as conn:
+        await conn.execute("UPDATE runner.session SET held_holder = %s WHERE id = %s", (holder, session_id))
+
+
+async def held(env: Any, session_id: str) -> str | None:
+    """The holder `keep_held` kept for the session; None when it is unknown (a session provisioned before it)."""
+    async with store_session(env.context.pool) as conn:
+        cur = await conn.execute("SELECT held_holder FROM runner.session WHERE id = %s", (session_id,))
+        row = await cur.fetchone()
+    return None if row is None else cast(str | None, row[0])
 
 
 async def stored_access(env: Any, session: records.LocalSession) -> tuple[str, str | None] | None:
