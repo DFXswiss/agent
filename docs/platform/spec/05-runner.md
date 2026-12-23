@@ -3528,22 +3528,37 @@ Otherwise the runner provisions the direct form:
   program's switch between the own subscription and the pool -, `model.gateways.changes_holder`) whose credential the
   guest refuses or does not confirm withdraws the access at once (`credential_undelivered`): the former login never
   stays live; a guest that does not confirm the withdrawal either is never paused - the session fails, its guest stops.
-  Without a stamp in the daemon (after its restart) the holder the session's row keeps decides
-  (`model.gateways._same_holder_kept`): `runner.session.held_holder` (runner migration
-  `20261223180457_session_held_holder`, `model.access.keep_held`), written once a delivery succeeded - the start's or
-  resume's, a renewal, a reprovisioning - and, while the value is empty, also before a delivery; as the pool's entry,
-  or the owner with a further family's record, never a secret; it is empty only when the guest provably holds nothing
-  (`credential_missing`, a taken withdrawal, an explicit refusal of a delivery written before it).
+  Without a stamp in the daemon (after its restart, or while a delivery that changed the holder is not confirmed) the
+  holder the session's row keeps decides: `runner.session.held_holder` (runner migration
+  `20261223180457_session_held_holder`, `model.access.keep_held`), as the pool's entry, or the owner with a further
+  family's record, never a secret.
+  Every delivery - the start's, the resume's, a renewal, a reprovisioning - writes ahead
+  (`model.access.before_delivery`): a delivery of the same holder leaves it, one while the guest provably holds
+  nothing (empty, after a withdrawal it took) keeps the new holder, and every other change keeps none known (NULL) and
+  drops the gateway's stamp until the guest confirms it; once the guest took it, its holder is kept.
+  So a lost answer, a stop of the daemon or a store failure between the delivery and its record never leaves the former
+  holder named while the guest may hold the new one.
+  Only a refusal the guest makes before it hands the credential over - `404 not_found` or `400 request_invalid` of
+  `PUT /v1/sessions/{id}/credential` (`guestlink.errors.credential_not_taken`) - puts the former value back; a server
+  error after the hand-off or an answer without a known code may have been taken.
+  A `credential_missing` record proves nothing about what the guest holds now (it is reported more than once, and an
+  old record may be handled after a later delivery): the reprovisioning keeps the holder the row names.
+  A failed delivery of the holder the row names, or while it is empty, keeps the session and the next renewal tries
+  again; a failed delivery of another holder and one while the holder is not known are withdrawn
+  (`model.gateways._undelivered`).
+  The same holder decides, without a stamp, which owner's record the gateway holds (`model.gateways.installed_owner`):
+  a renewal without an order keeps another owner's record or an unknown one (`KEEP`), an own order opens the own
+  record as a start does and is refused when it does not open, and a purge withdraws the session from the owner its
+  row names - an unknown holder from a purge of its owner or of its organization.
+  An unknown holder (NULL: a session provisioned before this change) is withdrawn on a failed delivery as well, and a
+  further family's session with it keeps its credential without an order until its next delivery - a one-time limit
+  of the roll-out, which ends with the next delivery of each session.
   A resume whose session a withdrawal ended while the guest created its session (its login deleted meanwhile)
   delivers nothing: under the session's lock it checks the withdrawal first, stops the new guest session and keeps
   the cause `model_access_unavailable` (`prompts.resume.Resumer._withdrawn`).
-  While it is empty, a delivery keeps the holder it brings before the attempt (`model.gateways._deliver`), so the
-  guest holds nothing or exactly that holder - also after a lost answer or a stop of the daemon in between; only the
-  guest's explicit refusal (`GuestRefused`) empties it again.
-  A failed delivery of the holder it names, or while it is empty, keeps the session and the next renewal tries again;
-  another holder is withdrawn.
-  An unknown holder (NULL: a session provisioned before this change) is withdrawn as well - a one-time limit of the
-  roll-out, which ends with the next delivery of each session.
+  Under that lock it also reads whether the record its provisioning was opened from (`Stamp.record`) is still the one
+  this device caches (`model.access.record_present`): a record purged after its opening - whose purge may have found
+  the session without that stamp - fails the session with `model_access_unavailable`, and nothing is delivered.
   An order of `platform`, of a shared API key or of a token file is `order_invalid` as well.
   A start makes no check of production logs: the family `openai` is a permitted provider family like the first
   program's (`provision.LOG_PROVIDERS`, ADR-775 §3 as amended on 2026-12-23); a family outside the list would make it
