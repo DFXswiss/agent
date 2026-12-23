@@ -1,8 +1,8 @@
 """U-RUN-model (KOR-69, ADR-090 section 3, ADR-788; KONZEPT E-73, ADR-818 section 5): shared subscriptions of users
 in the operator pool. Entries `sub-<record>` come from `subscriptions.shared` of the desired state - only the records
-an access order of this device names and those its live sessions are bound to are opened -, are read from verified
-records and serve only the organizations their row names (the one rule of the hub's list) and their sealed `use`
-allows (`orgs`, or `pool` for an owner with the platform role `operator` and an organization the platform log
+an access order of this device names and those its live sessions are bound to or hold are opened -, are read from
+verified records and serve only the organizations their row names (the one rule of the hub's list) and their sealed
+`use` allows (`orgs`, or `pool` for an owner with the platform role `operator` and an organization the platform log
 grants); without a directory the pool holds them alone.
 The pool checks an entry and never chooses one: which subscription a session runs on is the hub's order."""
 
@@ -12,6 +12,7 @@ import asyncio
 import io
 import time
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -21,9 +22,10 @@ import pytest
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import RecordRefused
 from agent_runner.metrics.sampler import Sampler
-from agent_runner.model import access, gateways, operator, provision
+from agent_runner.model import access, gateways, operator, orders, provision
 from agent_runner.model.operator import USABLE, Entry, Pool, Use
 from agent_runner.quota import operator as quota_operator
+from agent_runner.sessions import records
 from agent_runner.sessions.records import time_text
 
 from ..credentials.kit import ALICE, BOB, Env, ck, kit_env, make_record
@@ -558,6 +560,125 @@ def test_a_session_bound_to_a_further_subscription_keeps_what_it_holds_without_a
         assert await target(state(5, shared=({**row, "orgs": [OTHER]},))) == gateways.ENDED
         assert await target(state(5, shared=())) == gateways.ENDED
         assert f"shared_release_ended session_id={SID} file={name}" in context.log.getvalue()
+
+    run(store_dsn, body)
+
+
+TASK = "01930005-0000-7000-8000-0000000000f1"
+WAITS = {"seq": 2, "kind": None, "cause": {"trigger": "start", "reason": None}}
+"""An access order without an access that waits (`wait` added with its `until`), as the hub sends it."""
+
+
+async def holding(env: Env, holder: str | None, depth: int = 0) -> Any:
+    """Session `SID` of `ORG`, running, whose row keeps `holder` as what its gateway holds (`access.keep_held`; None:
+    not known), as the real store has it after a restart of the daemon (no stamp); the session as a renewal reads it."""
+    async with env.pool.connection() as conn:
+        await records.insert(
+            conn,
+            session_id=SID,
+            task_id=TASK,
+            org_id=ORG,
+            wg_id=ORG,
+            parent_id=None,
+            depth=depth,
+            owner_id=ALICE,
+            created_at=datetime.now(UTC),
+        )
+        await conn.execute("UPDATE runner.session SET state = 'working' WHERE id = %s", (SID,))
+    kind = None if holder is None else "subscription"
+    await access.keep_held(SimpleNamespace(context=env.context), SID, holder, kind)
+    return SimpleNamespace(id=SID, org_id=ORG, owner_id=ALICE, model_id=None, parent_id=None, depth=depth)
+
+
+def renewing(monkeypatch: pytest.MonkeyPatch, context: Any, shared: list[Any], *sessions: Any) -> Any:
+    """The session service's environment of a renewal: the hub lists `shared` and the `sessions`; the body of a
+    provisioning is a stand-in (`provision.owner_credential`)."""
+    senv = SimpleNamespace(context=context, catalog=None, log=lambda text: context.log.write(text + "\n"))
+    senv.desired = {"subscriptions": {"api": 6, "shared": shared}, "sessions": list(sessions)}
+    monkeypatch.setattr(gateways, "running_service", lambda _context: SimpleNamespace(env=senv))
+    monkeypatch.setattr(access, "upstream_anthropic", lambda _context: "https://upstream.invalid")
+    monkeypatch.setattr(provision, "owner_credential", lambda **_kw: {"auth_value": "x"})
+    return senv
+
+
+@pytest.mark.parametrize("binding", ["replaced", "dropped"])
+def test_the_shared_entry_a_session_holds_by_its_row_is_checked_whatever_its_binding_says(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, binding: str
+) -> None:
+    """Review 2 of #2349 at 24396739, finding 2, through the real `refresh_shared`, the real records and the real
+    store: the gateway of a session without an order holds the shared entry `A` by its row (`held_holder`, written once
+    the guest took it), while an order replaced its binding by entry `B` (`replaced`) or dropped it (`dropped`) before
+    a delivery that never completed, and the daemon restarted (no stamp). The renewal opens `A` all the same
+    (`operator._installed`): the session stays on it while its sealed use allows the organization, and once the owner
+    seals a use without it the release ended and the access is taken away (`ENDED`). Red before: only the ordered and
+    the bound records were opened, so `A` was no entry and its revoked use was never seen."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context = env.context
+        use = {"pool": False, "orgs": [ORG]}
+        held, other = (hub.add(subscription_body(token=n, use=use), owner=ALICE) for n in (VALID, token(8)))
+        name = "sub-" + held
+        rows = [{"subscription_id": record, "owner_id": ALICE, "orgs": [ORG]} for record in (held, other)]
+        senv = renewing(monkeypatch, context, rows, {"session_id": SID})
+        session = await holding(env, "entry:" + name)
+        pool = operator.ensure(context)
+        assert pool is not None
+        if binding == "replaced":
+            await operator.bind(context, pool, SID, "sub-" + other)
+        stamp = access.Stamp("subscription", ALICE, operator=(name, (0, 0, 1, 0)))
+        assert await gateways._subscription_target(cast(Any, senv), session, None) == (stamp, {"auth_value": "x"})
+        assert pool.uses[name].orgs == frozenset({ORG})
+        hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [OTHER]}), owner=ALICE, version=2,
+                record_id=held)  # fmt: skip
+        await subscriptions.sync_owner(context, ALICE)
+        assert await gateways._subscription_target(cast(Any, senv), session, None) == gateways.ENDED
+        assert pool.uses[name].orgs == frozenset({OTHER})
+        assert f"shared_release_ended session_id={SID} file={name}" in context.log.getvalue()
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("holder", ["entry", "unknown"])
+def test_a_waiting_subagent_is_checked_on_the_entry_its_gateway_holds_never_on_its_binding(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, holder: str
+) -> None:
+    """Review 2 of #2349 at 24396739, finding 3, through the real `refresh_shared`, the real records and the real
+    store: a subagent whose order waits without an access keeps what its gateway holds only while that is released for
+    it. Its row holds entry `A` (`entry`), or no known holder (`unknown`: a change from `A` to `B` whose delivery was
+    never confirmed), and its binding names `B`, whose release stands. The installed `A` is checked
+    (`gateways._waiting`): kept while its sealed use allows the organization, taken away once the owner seals a use
+    without it (`ENDED`). An unknown holder is withdrawn (`HOLDER_UNKNOWN`): the guest may still hold `A`, which no
+    check reaches. Red before: the binding `B` was checked, and the subagent kept the token of `A`."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context = env.context
+        use = {"pool": False, "orgs": [ORG]}
+        held, bound = (hub.add(subscription_body(token=n, use=use), owner=ALICE) for n in (VALID, token(8)))
+        name = "sub-" + held
+        rows = [{"subscription_id": record, "owner_id": ALICE, "orgs": [ORG]} for record in (held, bound)]
+        given = {**WAITS, "wait": {"until": time_text(time.time() + 3600), "dfx_choice": False}}
+        senv = renewing(monkeypatch, context, rows, {"session_id": SID, "access": given})
+        session = await holding(env, "entry:" + name if holder == "entry" else None, depth=1)
+        pool = operator.ensure(context)
+        assert pool is not None
+        await operator.bind(context, pool, SID, "sub-" + bound)
+        order = orders.parse(given)
+
+        async def waits() -> Any:
+            return await gateways._without_access(cast(Any, senv), session, order)
+
+        assert await waits() == (gateways.KEEP if holder == "entry" else gateways.HOLDER_UNKNOWN)
+        hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [OTHER]}), owner=ALICE, version=2,
+                record_id=held)  # fmt: skip
+        await subscriptions.sync_owner(context, ALICE)
+        log = context.log.getvalue
+        if holder == "unknown":
+            assert await waits() == gateways.HOLDER_UNKNOWN
+            assert f"bound_holder_unknown session_id={SID} seq=2" in log()
+            return
+        assert await waits() == gateways.ENDED
+        assert f"shared_release_ended session_id={SID} file={name} seq=2" in log()
+        assert pool.bindings == {SID: "sub-" + bound}  # the binding was never what was checked
 
     run(store_dsn, body)
 

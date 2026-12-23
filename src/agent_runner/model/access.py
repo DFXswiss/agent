@@ -47,7 +47,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
@@ -209,6 +210,21 @@ def provisions(context: Any) -> Provisions:
     created = Provisions()
     setattr(context, ATTRIBUTE, created)
     return created
+
+
+@contextmanager
+def attempt(context: Any, session_id: str) -> Iterator[None]:
+    """One attempt of a start or resume, from the resolution of its access - `model.ordered._resolved` proposes its
+    stamp (`Provisions.proposed`) - through its delivery (`sessions.start.Starter._provision`, which takes it): on
+    every exit of the attempt - a delivery, a failure before or after the guest session was created, a retry of the
+    steps, a cancellation - no proposal of the session is left, so none outlives the attempt that made it and none is
+    read by a later attempt or kept by the renewal for a session that stays `resuming` (Review 2 of #2349, finding 4).
+    Without a daemon context nothing is proposed."""
+    try:
+        yield
+    finally:
+        if context is not None:
+            provisions(context).proposed.pop(session_id, None)
 
 
 @dataclass(frozen=True)

@@ -157,7 +157,14 @@ MOVED = "order_other_kind"
 """`target` of a subagent whose access order names a kind its gateway cannot take in place (`IN_PLACE`): nothing
 suspends and resumes a subagent, so its gateway would keep the former token; also the cause of its withdrawal. The
 hub does not order this for a running subagent (ADR-818 section 6: it orders a wait instead)."""
-WITHDRAWALS = frozenset({ENDED, ORDERED, REFUSED, MOVED})
+HOLDER_UNKNOWN = "holder_unknown"
+"""The cause of a withdrawal while the holder the guest may hold is not known and cannot be established as still
+authorized: a reprovisioning that cannot deliver now (`KEEP`, `reprovision`: the gateway lost its credential, and no
+later delivery may guess what it held - the session is paused for its order, a resume provisions under the start
+protocol, or fails `model_access_unavailable`), and the `target` of a session of the organization's pool without an
+order whose holder is not known (`_unknown_bound`, `_waiting`): the guest may still hold an entry an earlier binding
+named, which no check reaches (Review 2 of #2349, finding 3)."""
+WITHDRAWALS = frozenset({ENDED, ORDERED, REFUSED, MOVED, HOLDER_UNKNOWN})
 """The targets that take the access away at once without a deleted record."""
 PROGRAM_SQL = "SELECT agent_program FROM runner.session WHERE id = %s"
 
@@ -256,17 +263,18 @@ async def _subscription_target(
     return await owner_target(env, session, wanted)
 
 
-async def _unknown_bound(
-    env: SessionEnv, session: LocalSession, name: str
-) -> tuple[Stamp, dict[str, Any] | None] | str | None:
+async def _unknown_bound(env: SessionEnv, session: LocalSession, name: str) -> str | None:
     """`target` of a session bound to the entry `name` whose holder is not known: an ended release (`ENDED`) or a
-    revoked approval (None) of the bound entry withdraws, which is fail-closed for both holders the guest may hold;
-    otherwise the entry or the former holder is kept (`KEEP`) and nothing is delivered on a guess."""
+    revoked approval (None) of the bound entry withdraws for that cause; otherwise the access is withdrawn as well
+    (`HOLDER_UNKNOWN`). The guest may still hold the entry an earlier binding named - a change from it to `name` whose
+    delivery was not confirmed before the daemon stopped -, which no row names and no check reaches, so the runner
+    cannot establish that what the guest holds is still authorized (Review 2 of #2349, finding 3); nothing is
+    delivered on a guess either (the binding proves no completed change). An order of the hub provisions it anew."""
     found = await bound_target(env, session, name)
     if found is None or found == ENDED:
         return found
     _line(env, f"bound_holder_unknown session_id={session.id}")
-    return KEEP
+    return HOLDER_UNKNOWN
 
 
 async def _installed_entry(env: SessionEnv, session: LocalSession) -> str | None:
@@ -400,21 +408,35 @@ async def _without_access(env: SessionEnv, session: LocalSession, order: orders.
     check of an order could refuse, so the entry its gateway is bound to gets the test of a session without an order
     (`_release_ended`) first - `ENDED` takes the access away at once."""
     if session.depth > 0 and order.until is not None:
-        name = await operator.bound(env.context, session.id) if session.model_access == "subscription" else None
-        if name is not None and await _release_ended(env, session, name):
-            _line(env, f"shared_release_ended session_id={session.id} file={name} seq={order.seq}")
-            return ENDED
-        return KEEP
+        return await _waiting(env, session, order)
     _line(env, f"order_without_access session_id={session.id} seq={order.seq}")
     return ORDERED
 
 
+async def _waiting(env: SessionEnv, session: LocalSession, order: orders.Order) -> str:
+    """`_without_access` of a subagent whose order waits: the entry of the organization's pool its gateway holds - the
+    installed one (`_installed_entry`: its confirmed stamp, else the holder its row keeps), never the binding, which an
+    order may have replaced before a delivery that did not complete (Review 2 of #2349, finding 3) - gets the test of an
+    ended release (`ENDED`); a holder that is not known on a device with a pool is withdrawn (`HOLDER_UNKNOWN`), since
+    the guest may hold an entry no check reaches; else the gateway keeps what it holds (`KEEP`)."""
+    if env.context is None or operator.ensure(env.context) is None:
+        return KEEP
+    installed = await _installed_entry(env, session)
+    if installed == access.UNKNOWN_HOLDER:
+        _line(env, f"bound_holder_unknown session_id={session.id} seq={order.seq}")
+        return HOLDER_UNKNOWN
+    if installed is not None and await _release_ended(env, session, installed):
+        _line(env, f"shared_release_ended session_id={session.id} file={installed} seq={order.seq}")
+        return ENDED
+    return KEEP
+
+
 async def _release_ended(env: SessionEnv, session: LocalSession, name: str) -> bool:
-    """The entry `name` a session is bound to is a shared subscription that is no longer released for any
+    """The entry `name` the session's gateway holds is a shared subscription that is no longer released for any
     organization the session may be served for, by the pool read again now (`operator.refreshed`, which opens the
-    records live sessions are bound to; `_ended`)."""
+    records live sessions are bound to and those their gateways hold; `_ended`)."""
     pool = await operator.refreshed(env.context)
-    assert pool is not None  # `operator.bound` found a binding
+    assert pool is not None  # `_waiting` found one
     return _ended(pool, name, await hosted.of_session(env.context, session))
 
 
@@ -868,12 +890,6 @@ async def refresh(env: SessionEnv, session: LocalSession) -> None:
 UNDELIVERED = "credential_undelivered"
 """The cause of a withdrawal after a change of owner or record whose delivery the guest refused or did not confirm
 (`_renew`)."""
-HOLDER_UNKNOWN = "holder_unknown"
-"""The cause of a withdrawal by a reprovisioning that cannot deliver now (`KEEP`) while the holder the guest may
-hold is not known (`reprovision`): the gateway lost its credential, and no later delivery may guess what it held -
-the session is paused for its order (a resume provisions under the start protocol) or fails
-`model_access_unavailable`."""
-
 
 def changes_holder(known: Stamp | None, stamp: Stamp) -> bool:
     """`stamp` names another holder than the provisioning the gateway holds (`known`): another entry of the

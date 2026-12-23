@@ -3581,13 +3581,12 @@ Otherwise the runner provisions the direct form:
   (`model.access.Provisions.proposed`, `model.ordered._resolved`), published as installed once the delivery was
   confirmed and its holder kept, and dropped on every other exit; without a proposed stamp nothing is sent and the start
   fails `model_access_unavailable` (`sessions.start.Starter._provision`).
-  A binding to an entry of the organization's pool proves no delivery (an order writes it before its delivery):
-  without an order the renewal renews the entry the gateway holds - the confirmed stamp's or the one the row keeps -,
-  keeps an unknown holder of a bound session (`KEEP`), and never delivers the bound entry on a guess
-  (`model.gateways._installed_entry`); the bound entry is still tested first (`bound_target`), so an ended release
-  (`ENDED`) or a revoked approval of the operator's subscriptions withdraws that session, whichever holder the guest
-  holds; a purge decides on the installed holder alone, so a matching or unknown holder is
-  withdrawn despite a binding.
+  The proposal lives only for its attempt (`model.access.attempt`): from the resolution through the delivery, every exit of a start, a set-up-again start or a resume - a failure before the guest session exists, a retry, a cancellation - leaves no proposal (Review 2 of #2349, finding 4).
+  A binding to an entry of the organization's pool proves no delivery (an order writes it before its delivery): without an order the renewal renews the entry the gateway holds - the confirmed stamp's or the one the row keeps - and never delivers the bound entry on a guess (`model.gateways._installed_entry`).
+  The record of a shared entry a session's row keeps as its holder is opened by the pool's refresh whatever the binding says (`model.operator.refresh_shared`), so its sealed use is checked for the session's organization also after its binding was replaced or dropped (Review 2 of #2349, finding 2).
+  A bound session without an order whose holder is not known is withdrawn: an ended release (`ENDED`) or a revoked approval of the bound entry withdraws it for that cause, and otherwise it is withdrawn as `holder_unknown`, because the guest may still hold an entry an earlier binding named, which no check reaches (Review 2 of #2349, finding 3).
+  A subagent whose order waits tests the entry its gateway holds (the installed one, never the binding) for an ended release, and one whose holder is not known on a device with a pool is withdrawn as `holder_unknown` (`model.gateways._waiting`).
+  A purge decides on the installed holder alone, so a matching or unknown holder is withdrawn despite a binding.
   A withdrawal or a purge that waited for the session's lock reads the session's row again under it
   (`model.gateways._current`): its credential and its stop reach the VM a resume moved the session to meanwhile.
   A resume whose session a withdrawal ended while the guest created its session (its login deleted meanwhile)

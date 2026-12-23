@@ -80,6 +80,7 @@ from agent_runner.crypto.log.platform import PlatformState
 from agent_runner.model import limits, orders
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
+from agent_runner.sessions import records as session_records
 
 ATTRIBUTE = "model_operator_pool"
 SUFFIX = ".token"
@@ -674,13 +675,13 @@ def _expired(pool: Pool, name: str) -> bool:
 async def refresh_shared(context: Any, pool: Pool) -> None:
     """The shared subscriptions of the desired state as entries of the pool, with the organizations the hub releases
     each for (`Pool.released`; module docstring). Only the records an access order of this device names
-    (`orders.records`, ADR-090 section 3 as amended by ADR-818 section 5) and the records its live sessions are
-    bound to (`Pool.bindings`) are opened: a listed record nobody is ordered onto and no session runs on is no entry
-    and its record is never opened. A bound record is opened without an order - a hub that sends none
-    (`orders.obeys`), a session whose entry carries none, a subagent whose order waits without an access -, because
-    the session's gateway holds its token: only the opened record says whether its sealed use still allows the
-    session's organization (`Pool.ended`, ADR-788 section 4). Opening it offers it to nobody: this device chooses
-    no entry."""
+    (`orders.records`, ADR-090 section 3 as amended by ADR-818 section 5), the records its live sessions are
+    bound to (`Pool.bindings`) and those their gateways hold by their rows (`_installed`) are opened: a listed
+    record nobody is ordered onto and no session runs on is no entry and its record is never opened. A bound or held
+    record is opened without an order - a hub that sends none (`orders.obeys`), a session whose entry carries none, a
+    subagent whose order waits without an access -, because the session's gateway holds its token: only the opened
+    record says whether its sealed use still allows the session's organization (`Pool.ended`, ADR-788 section 4).
+    Opening it offers it to nobody: this device chooses no entry."""
     desired = _desired(context)
     found = listed_shared(desired)
     listed = found or []
@@ -693,6 +694,8 @@ async def refresh_shared(context: Any, pool: Pool) -> None:
     pool.unknown = frozenset(SHARED_PREFIX + record for record, _owner, orgs in listed if orgs is None)
     ordered = orders.records(context, desired) if orders.obeys(desired) else frozenset()
     held = {name[len(SHARED_PREFIX) :] for name in pool.bindings.values() if name.startswith(SHARED_PREFIX)}
+    if listed:
+        held |= await _installed(context)
     kept = {
         SHARED_PREFIX + record_id
         for record_id, owner, _orgs in listed
@@ -701,6 +704,27 @@ async def refresh_shared(context: Any, pool: Pool) -> None:
     for name in [name for name in pool.shared if name not in kept]:
         del pool.shared[name]
         pool.uses.pop(name, None)
+
+
+INSTALLED_SQL = (
+    "SELECT DISTINCT substr(held_holder, %s) FROM runner.session"
+    " WHERE starts_with(held_holder, %s) AND NOT (state = ANY(%s))"
+)
+"""The records of the shared entries the gateways of sessions that have not ended hold by their rows."""
+
+
+async def _installed(context: Any) -> set[str]:
+    """The records of the shared subscriptions whose entry the gateway of a session that has not ended holds - the
+    holder its row keeps (`runner.session.held_holder` `entry:sub-<record ID>`, written by `model.access.keep_held`
+    once the guest took the entry, and kept across a restart of the daemon): opened by `refresh_shared` whatever the
+    binding says now, so a binding an order replaced or dropped before a delivery that did not complete never hides the
+    entry the guest holds, and its sealed use is still checked for the session's organization (Review 2 of #2349,
+    finding 2)."""
+    prefix = "entry:" + SHARED_PREFIX
+    async with store_session(context.pool) as conn:
+        cursor = await conn.execute(INSTALLED_SQL, (len(prefix) + 1, prefix, sorted(session_records.FINAL)))
+        rows = await cursor.fetchall()
+    return {str(row[0]) for row in rows}
 
 
 async def refreshed(context: Any) -> Pool | None:

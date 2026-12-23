@@ -16,11 +16,14 @@ import pytest
 
 from agent_guest.schema import SchemaSet
 from agent_runner.config import PROGRAM_API_UPSTREAM, PROGRAM_SUBSCRIPTION_UPSTREAM
+from agent_runner.credentials import cache
 from agent_runner.model import access, ordered, orders, provision, selection
 from agent_runner.model.selection import load_catalog
 from agent_runner.sessions import records as session_records
 from agent_runner.sessions.desired import Desired, Program
 from agent_runner.vm import records as vm_records
+
+from .kit import model_env
 
 REPO = Path(__file__).resolve().parents[4]
 SCHEMA = "guest/session-credential.request.json"
@@ -390,9 +393,7 @@ def org_cache(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     body, or the reason it does not open; `asked` the owners and kinds it was asked for."""
     from contextlib import asynccontextmanager  # noqa: PLC0415
 
-    from agent_runner.credentials import cache  # noqa: PLC0415
-
-    login = {"token": TOKEN, "refresh_token": "r", "account_id": ACCOUNT, "kind": "oauth_login"}
+    login ={"token": TOKEN, "refresh_token": "r", "account_id": ACCOUNT, "kind": "oauth_login"}
     state: dict[str, Any] = {"header": {"id": ORG_RECORD, "version": 5}, "body": login, "fails": None, "asked": []}
 
     @asynccontextmanager
@@ -559,7 +560,6 @@ def cached(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """The cache rows `owner_target` reads (`credentials.cache.cached`) and what it opens."""
     from contextlib import asynccontextmanager  # noqa: PLC0415
 
-    from agent_runner.credentials import cache  # noqa: PLC0415
     from agent_runner.model import gateways  # noqa: PLC0415
 
     state: dict[str, Any] = {"rows": {}, "asked": []}
@@ -887,11 +887,7 @@ def test_a_resume_delivers_only_while_the_record_it_opened_is_cached(store_dsn: 
     session without that stamp. Provisionings that name no record are decided by their own rules; without a stamp
     nothing is delivered. The whole resume over the real store: `test_orders.py`
     `test_a_resume_of_the_second_program_delivers_only_while_the_record_it_opened_is_cached`."""
-    from agent_runner.credentials import cache  # noqa: PLC0415
-
-    from .kit import model_env  # noqa: PLC0415
-
-    org = "01930001-0000-7000-8000-0000000000a1"  # the organization as the cache's `owner_id` (a uuid column)
+    org ="01930001-0000-7000-8000-0000000000a1"  # the organization as the cache's `owner_id` (a uuid column)
     kind = "openai_subscription"
     stamp = access.Stamp(access="subscription", owner_id=org, version=5, record=ORG_RECORD)
     second = desired().agent_program
@@ -1646,8 +1642,6 @@ def test_a_login_of_the_family_names_the_record_and_version_its_secret_opened_fr
     the very record the secret was opened from (`cache.opened_header`), never a second read of the cache that a fetch
     may have moved meanwhile - the cached row is not read at all."""
     from contextlib import asynccontextmanager  # noqa: PLC0415
-
-    from agent_runner.credentials import cache  # noqa: PLC0415
 
     @asynccontextmanager
     async def opened_header(_context: Any, _owner: str, _kind: str) -> Any:
