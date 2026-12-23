@@ -24,6 +24,7 @@ plan of each reads by its index or key and no table whole but `hub.gh_total`."""
 from __future__ import annotations
 
 import functools
+import time
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -35,6 +36,8 @@ from agent_hub.ghmirror import checkstore, ci, projector, rebuild, store
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.ghmirror.support import retotal
 from tests.platform.hub.ghmirror.test_timing import (
+    BOUND,
+    CALLS,
     RAW,
     REPOS,
     SEEDED,
@@ -342,25 +345,43 @@ def _rollup(writer: psycopg.Connection[Any]) -> None:
             _each_call(f"ci.head_checks rollup {shape}", checks)
 
 
+def _each_batch(label: str, writer: psycopg.Connection[Any], statement: str, params: dict[str, Any]) -> None:
+    """`_each_call` of a batch of the clearing: each call deletes a whole batch of `rebuild.BATCH` rows behind the same
+    key and answers the same last key, in a transaction rolled back after the timer, so the batch is there again for
+    the next call and no timed call finds the rows a call before it deleted."""
+    answers: list[tuple[Any, ...]] = []
+    for index in range(CALLS + 1):
+        with writer.transaction(force_rollback=True):  # the deleted batch comes back after the timer
+            started = time.perf_counter()
+            found = writer.execute(statement, params).fetchone()
+            took = time.perf_counter() - started
+        assert found is not None, f"{label} call {index} deleted no row"
+        answers.append(tuple(found))
+        assert answers[-1] == (rebuild.BATCH, *answers[0][1:]), f"{label} call {index} answered {answers[-1]}"
+        if index:  # the first call warms the plan cache, as the job's first pass does
+            assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
+            SLOWEST[label] = max(SLOWEST.get(label, 0.0), took * 1000)
+
+
 def _clear(writer: psycopg.Connection[Any]) -> None:
-    """S4's batches of the rebuild's clearing, forward by the key from the middle of each table."""
+    """S4's batches of the rebuild's clearing, forward by the key from the middle of each table, each timed call a
+    whole batch (`_each_batch`)."""
     after = {"gh_check_run": MIDDLE * 100, "gh_status": MIDDLE * 10, "gh_workflow_run": MIDDLE}
     for table, start in after.items():
         statement, params = rebuild.CLEAR[table], rebuild.clear_params((start, 0, ""), rebuild.BATCH)
         _uses(writer, statement, params, f"{table}_pkey")
-        with writer.transaction(force_rollback=True):  # each call the next batch: the rows before it are deleted
-            _each_call(f"rebuild.CLEAR[{table}]", functools.partial(_fetch, writer, statement, params))
+        _each_batch(f"rebuild.CLEAR[{table}]", writer, statement, params)
     # a batch of the workflow runs deletes at most its bound of rows by the whole key - each attempt of both owners -,
     # also when its limit ends amid an ID's rows, and the next batch goes on behind the last key it deleted
     flows, before = rebuild.CLEAR["gh_workflow_run"], 10_000_000  # the worst commit's runs start behind it
     rows = WORST_ATTEMPTS * 2  # each run of the worst commit: two attempts of `OWNER` and of `OTHER`
-    start = (before, 0, "")
-    _uses(writer, flows, rebuild.clear_params(start, rebuild.BATCH), "gh_workflow_run_pkey")
+    origin = (before, 0, "")
+    _uses(writer, flows, rebuild.clear_params(origin, rebuild.BATCH), "gh_workflow_run_pkey")
     with writer.transaction(force_rollback=True):
-        found = writer.execute(flows, rebuild.clear_params(start, rebuild.BATCH)).fetchone()
+        found = writer.execute(flows, rebuild.clear_params(origin, rebuild.BATCH)).fetchone()
         assert found == (rebuild.BATCH, before + rebuild.BATCH // rows, WORST_ATTEMPTS, OWNER)
     with writer.transaction(force_rollback=True):
-        first = writer.execute(flows, rebuild.clear_params(start, rows - 1)).fetchone()
+        first = writer.execute(flows, rebuild.clear_params(origin, rows - 1)).fetchone()
         assert first is not None
         assert tuple(first) == (rows - 1, before + 1, WORST_ATTEMPTS, OTHER)  # the owner's last attempt is left
         cursor = (int(first[1]), int(first[2]), str(first[3]))

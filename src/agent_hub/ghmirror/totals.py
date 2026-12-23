@@ -69,9 +69,7 @@ COUNTS = (
     " ORDER BY day, outcome, name LIMIT %s"
 )
 COMPARED = "SELECT id, subject, cause FROM hub.gh_compare WHERE id > %s ORDER BY id LIMIT %s"
-OPEN_REASONS = (
-    "SELECT id, kind, cause FROM hub.gh_sync_reason WHERE closed_at IS NULL AND id > %s ORDER BY id LIMIT %s"
-)
+OPEN_REASONS = "SELECT id, kind, cause FROM hub.gh_sync_reason WHERE closed_at IS NULL AND id > %s ORDER BY id LIMIT %s"
 """A page of the open reasons by the partial index `gh_sync_reason_id_open` (`id`), forward from the last ID read."""
 SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
 STATEMENTS = (READ, STORED, COUNTS, COMPARED, OPEN_REASONS)
