@@ -161,37 +161,55 @@ stays one of work."""
 _TEIL = r"(?!\s+(?:an|am|in|im|der|des|ausser|ausserhalb|bis\s+auf)\b)"
 """`_PART` in German ("ändere nichts an den Tests", "keine Änderungen an der API"; casefolded, so "außer" reads
 "ausser")."""
-_PLAN = r"(?!(?:\s(?:me|mir))?(?:\s(?:bitte|zuerst|erst|erstmal|einmal|first)){0,3}\s(?:a|the|einen|den)\splan\b)"
-"""After a verb of making or writing: its object is a plan ("make a plan", "erstelle zuerst einen Plan"), no work."""
-_NOT_YET = r"(?!\s(?:es|das|ihn|sie|dies)\snoch\snicht)"
-"""After a German verb of work: "noch nicht" bound to it ("implementiere es noch nicht"), no work."""
-_WORK_VERB = (
-    r"(?:implement|fix|build|change|update|add|remove|delete|refactor|rename|open|merge|push|commit|deploy|release"
-    r"|migrate|finish|complete|continue|proceed|resume|start|begin|run|apply|rewrite|resolve|address|install|upgrade"
-    r"|bump|go\sahead|go\son|carry\son|work\son|set\sup"
-    f"|write{_PLAN}|create{_PLAN}|make{_PLAN})\\b"
+_PLAN = r"(?:\s(?:me|mir))?(?:\s(?:bitte|zuerst|erst|erstmal|einmal|first)){0,3}\s(?:a|the|einen|den)\splan\b"
+"""The object of a verb of making or writing that is a plan ("make a plan", "erstelle zuerst einen Plan"): no work."""
+_NOT_YET = r"\s(?:es|das|ihn|sie|dies)\snoch\snicht\b"
+""""noch nicht" bound to a German verb ("implementiere es noch nicht", "setze es noch nicht um"): no work."""
+_ANSWER = (
+    r"(?:(?:explain|tell|describe|show|list|summari[sz]|clarif|say|answer|outlin|compar)\w*"
+    r"|give\sme|walk\sme\sthrough|(?:check|confirm)\w*\s(?:whether|if))\b"
 )
-"""A verb of work in English (casefolded): a plan is no work (`_PLAN`)."""
-_DE_WORK_VERB = (
-    r"(?:beheb\w*|ergänz\w*|entfern\w*|lösch\w*|fix\w*|aktualisier\w*|migrier\w*|merge\w*|push\w*|committe\w*"
-    r"|öffne\w*|beginn\w*|start\w*|leg\w*\slos|fahr\w*\sfort|änder(?:e|n|t)?\b(?!\snichts)"
-    f"|implementier\\w*\\b{_NOT_YET}|bau(?:e|t)?\\b{_NOT_YET}"
-    r"|setz\w*\s(?!(?:es|das|ihn|sie|dies)\snoch\snicht)(?:\w+\s){0,4}?um"
-    f"|schreib\\w*\\b{_PLAN}|erstell\\w*\\b{_PLAN}|mach\\w*\\b{_PLAN})\\b"
+"""A verb that asks for an answer in English (casefolded, any form: "explain", "explaining", "summarize")."""
+_DE_ANSWER = r"(?:erklär|beschreib|sag|zeig|nenn|fass)\w*"
+"""A verb that asks for an answer in German ("erklären", "beschreibe", "sag", "zeig", "nenne", "fasse ... zusammen")."""
+_FILLER = (
+    r"(?:(?:please|just|also|now|then|first|maybe|mind|and|but|plus|bitte|nur|auch|jetzt|dann|zuerst|erst|mal|kurz"
+    r"|und|aber|sowie|danach)\s){0,3}"
 )
-"""A verb of work in German: a plan is no work (`_PLAN`), nor a verb bound to "nichts" or "noch nicht"."""
+"""The words a clause may open with before its verb ("please", "just", "then", "but", "bitte", "nur", "aber", "would you
+mind ...")."""
+_NOT_WORK = (
+    r"(?:what|why|how|when|where|which|who|whose|whom|whether|if|is|are|was|were|am|do|does|did|don't|doesn't"
+    r"|didn't|isn't|aren't|wasn't|can|could|would|will|shall|should|may|might|must|can't|won't|not|no|none|nothing"
+    r"|never|the|a|an|this|that|these|those|it|it's|its|i|i'm|we|you|my|our|your|their|they|he|she|there|here|any"
+    r"|all|both|each|ok|okay|thanks|thank|yes|so|or|because|since|as|in|on|for|with|without|to|from|by|about"
+    r"|after|before|until|unless|instead|only|except|stop|halt|cancel|wait|review|read|look\sat|analy[sz]\w*"
+    r"|report\w*|plan\w*|was|warum|wieso|weshalb|wie|wann|wo|welche\w*|wer|wen|wem|ob|ist|sind|war|gibt|gab|hat"
+    r"|haben|kann|kannst|könntest|würdest|magst|könnt|soll|sollen|darf|der|die|das|den|dem|des|ein\w*|es|ich|wir"
+    r"|du|ihr|sie|er|mein\w*|unser\w*|dein\w*|kein\w*|nicht|nichts|nie|danke|ja|nein|weil|da|wenn|falls|mit|ohne"
+    r"|für|bei|im|am|an|auf|aus|nach|vor|bis|ausser|stopp|hör|warte|prüf\w*|überprüf\w*|lies|analysier\w*)\b"
+    f"|{_ANSWER}|{_DE_ANSWER}\\b"
+    f"|(?:make|write|create|draft|erstell\\w*|mach\\w*|schreib\\w*|entwirf\\w*)\\b(?={_PLAN})"
+    f"|\\w+\\snichts\\b|\\w+{_NOT_YET}"
+)
+"""What may open a clause without asking for work: a question word, an auxiliary, a pronoun, an article, a negation, a
+verb that asks for an answer, a review, a plan or a stop, a verb whose object is a plan, and a German verb bound to
+"nichts" or "noch nicht". Every other opening asks for work (module docstring, "Which way the detection leans")."""
 _WORK_CLAUSE = (
-    r"(?:(?:^|[.;:!?,]\s?|\b(?:and|then|but|also|plus|und|dann|danach|aber|sowie)\s"
-    r"|\b(?:can|could|would|will)\syou\s|\b(?:kannst|könntest|würdest)\sdu\s)"
-    r"(?:(?:please|just|also|now|then|first|bitte|nur|auch|jetzt|dann|zuerst|erst)\s){0,3}"
-    f"(?:{_WORK_VERB}|{_DE_WORK_VERB})"
-    r"|\b(?:kannst|könntest|würdest)\sdu\b[^.;!?]{0,200}?"
-    r"\b(?:beheb|implementier|bau|änder|schreib|fix|ergänz|entfern|lösch|umsetz|erstell)\w*)"
+    r"(?:(?:^|[.;:!?,]\s|\b(?:and|then|but|also|plus|und|dann|danach|aber|sowie)\s)"
+    f"(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
+    r"|\b(?:can|could|would|will)\syou\s"
+    f"(?!{_FILLER}{_ANSWER})"
+    r"|\b(?:(?:kannst|könntest|würdest|magst)\sdu|könnt\sihr)\b"
+    f"(?![^.;!?]{{0,200}}?\\b{_DE_ANSWER})"
+    r")"
 )
-"""A clause of the instruction that asks for work: a verb of work at the start of the instruction or of a clause (after
-a punctuation mark, "and", "then", "but", "und", "dann", "aber", maybe after "please", "just", "bitte", "nur"), or
-asked for with "can you" / "kannst du". Its imperative position tells the verb from a noun ("why does the build
-fail?")."""
+"""A clause of the instruction that asks for work, decided the strict way: a clause - the start of the instruction, or
+after a punctuation mark, "and", "then", "but", "und", "dann", "aber" - whose opening word (after "please", "just",
+"bitte", "nur" and the like) is none of `_NOT_WORK`; or a request "can / could / would / will you ..." whose verb does
+not ask for an answer (`_ANSWER`: "could you explain ...?" is none, "could you look into ...?" is one); or a request
+"kannst / könntest / würdest / magst du ...", "könnt ihr ..." without a verb that asks for an answer in its sentence
+(`_DE_ANSWER`). A work clause after an answer ("can you explain the bug and then fix it?") counts on its own."""
 _ONLY = re.compile(
     r"^(?!.*?"
     f"{_WORK_CLAUSE}"
@@ -230,8 +248,9 @@ waiting for develop and finish the pull request"); asks to answer, explain, plan
 ("make a plan", "bitte erstelle zuerst einen Plan"); or forbids all change or all work ("do not change anything",
 "don't implement it yet", "setze es noch nicht um", "no code changes", "ändere nichts"). A restriction of a part ("no
 changes needed to the docs", "ändere nichts an den Tests", `_PART`, `_TEIL`) is no such instruction, and any clause
-with a verb of work makes the instruction one of work: "fix the bug, but do not change the tests", "write a plan, then
-start with part one", "can you fix the login bug?"."""
+that asks for work makes the instruction one of work - a clause whose opening word is not known to ask for none, or a
+request whose verb does not ask for an answer: "fix the bug, but do not change the tests", "write a plan, then start
+with part one", "can you take care of the flaky test?", "kannst du das bitte übernehmen?"."""
 
 CLOSING_SENTENCES = 4
 """The closing sentences of a final text the guest reads, from the last one backwards: where a turn says how it ends

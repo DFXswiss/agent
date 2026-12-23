@@ -297,6 +297,18 @@ def test_a_finished_turn_is_no_early_stop(text: str) -> None:
         ("Why does the build fail?", True),
         ("Kannst du mir den Fehler erklären?", True),
         ("Ändere nichts und erkläre mir den Fehler.", True),
+        # Review 1 at 9c27490: a request is work unless its verb asks for an answer, whatever the verb
+        ("Can you take care of the flaky test?", False),
+        ("Could you look into the failing deploy?", False),
+        ("Can you handle the review findings?", False),
+        ("Could you clean up the migration?", False),
+        ("Would you mind fixing the login?", False),
+        ("Kannst du dich um den fehlschlagenden Test kümmern?", False),
+        ("Kannst du das bitte übernehmen?", False),
+        ("Can you explain the bug and then fix it?", False),
+        ("Could you explain why the build fails?", True),
+        ("Can you tell me which tests fail?", True),
+        ("Would you summarize the review findings?", True),
     ],
 )
 def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:
