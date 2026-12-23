@@ -129,13 +129,27 @@ def child_device(
     minimum runner version and no other device takes the child (KONZEPT E-89,
     `agent_hub.operations.placement.below_minimum`)."""
     setting = setting_model(connection, task.owner_id, requested_model, task.id) is not None
-    if placement.outdated_parent(connection, task, parent.device_id):
-        return None
-    if setting and placement.outdated_for_setting(connection, parent.device_id):
+    if _outdated(connection, task, parent, setting=setting):
         return None
     return placement.device_for(
         connection, task, parent.device_id, now, binding.online_window(), setting=setting, runtime=runtime
     )
+
+
+def _outdated(connection: Connection, task: TaskRow, parent: Parent, *, setting: bool) -> bool:
+    """The parent's device cannot have the child (`child_device`): the task's model is chosen and it has not announced
+    `task.model`, or the child would take its owner's setting for subagents and it has not announced
+    `model.access_order`."""
+    if placement.outdated_parent(connection, task, parent.device_id):
+        return True
+    return setting and placement.outdated_for_setting(connection, parent.device_id)
+
+
+def parent_outdated(connection: Connection, task: TaskRow, parent: Parent, requested_model: str | None) -> bool:
+    """Whether `child_device` answered None for the parent's device (`_outdated`) rather than for a missing place: read
+    only after it answered None, on the refusal's path (`agent_hub.operations.register._child_placement`)."""
+    setting = setting_model(connection, task.owner_id, requested_model, task.id) is not None
+    return _outdated(connection, task, parent, setting=setting)
 
 
 def create_child(

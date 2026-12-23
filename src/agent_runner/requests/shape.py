@@ -64,6 +64,7 @@ CODES = frozenset(
         "forbidden",
         "no_screen",
         "no_terminal",
+        "relay_missing",
     }
 )
 """`code` of `failed` (`contracts/requests/objects.json#/$defs/failure_code`)."""

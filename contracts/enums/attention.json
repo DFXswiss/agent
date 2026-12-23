@@ -32,7 +32,10 @@
         "skills_unavailable",
         "conflict_untold",
         "urgency_hold",
-        "pulls_unfinished"
+        "pulls_unfinished",
+        "review2_logs_read",
+        "review2_credential_missing",
+        "review2_no_device"
       ]
     },
     {

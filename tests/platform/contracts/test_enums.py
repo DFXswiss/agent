@@ -432,7 +432,9 @@ SPEC_ATTENTION = {
         " skills_unavailable"  # ADR-433 section 5
         " conflict_untold"  # ADR-608 amendment of 2026-12-12
         " urgency_hold"  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
-        " pulls_unfinished",  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
+        " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
+        # DFXswiss/intern#787 (contracts/changes/REVIEW2-REFUSAL.md)
+        " review2_logs_read review2_credential_missing review2_no_device",
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted

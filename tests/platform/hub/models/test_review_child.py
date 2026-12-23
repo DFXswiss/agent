@@ -270,7 +270,9 @@ def test_a_review_child_goes_only_to_a_device_that_runs_the_program(
     _obeying(keys, CAPACITY_MOVE)  # the device no longer announces the program's runtime, and no other device does
     _features(keys, keys.issuer, MODEL_ACCESS_ORDER, CAPACITY_MOVE)
     operation, _answer = _review(ops, session, ASTRA)
-    assert ops.operation(operation)[0] == "denied"
+    # DFXswiss/intern#787: refused with its reason, not as a model the task may not run
+    assert ops.operation(operation)[:2] == ("rejected", "combination_unavailable")
+    assert keys.rows("SELECT refusal_reason FROM hub.operation WHERE id = %s", operation) == [("no_device",)]
     assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
 
 
@@ -282,7 +284,8 @@ def test_a_review_child_never_stays_on_its_parents_device(
     start a child kept with it from the registration answer, which names no program - the task's program on the
     reviewer's model, refused `model_not_served`. So while only the parent's device runs the second program (with room,
     and also when it takes no remote child), and for a task whose children stay with their parent (a test workgroup,
-    ADR-112) even while another device runs it, the request is denied and no child exists."""
+    ADR-112) even while another device runs it, the request is refused with the reason `no_device`
+    (DFXswiss/intern#787) and no child exists."""
     _accepted(monkeypatch, accepted=True)
     _task, session, ops = _main(keys)
     _record(keys, keys.bill.scene.writer.id, "openai_subscription")
@@ -298,7 +301,8 @@ def test_a_review_child_never_stays_on_its_parents_device(
         )
     _desk(keys).set_capacity(keys.device, ROOM)
     operation, _answer = _review(ops, session, ASTRA)
-    assert ops.operation(operation)[:2] == ("denied", "model_not_allowed")
+    assert ops.operation(operation)[:2] == ("rejected", "combination_unavailable")
+    assert keys.rows("SELECT refusal_reason FROM hub.operation WHERE id = %s", operation) == [("no_device",)]
     assert keys.rows("SELECT count(*) FROM hub.session WHERE parent_session_id IS NOT NULL") == [(0,)]
     assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
     # an ordinary child of the task is placed as before

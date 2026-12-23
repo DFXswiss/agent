@@ -223,12 +223,14 @@ _ASKED = (
 )
 # Rule 3b: the newest refused operation of the main session's last turn (created by the device after the end of its
 # previous turn - its last `idle` before its newest `working`, device clock; an operation may be requested a moment
-# before the guest reports `working` - and decided by the hub after the last prompt, hub clock) that matters.
+# before the guest reports `working` - and decided by the hub after the last prompt, hub clock) that matters: a
+# blocking code, or a refused reviewer with its reason (`refusal_reason`, a column of the same row: no statement of its
+# own, DFXswiss/intern#787).
 _LAST_TURN = (
-    "SELECT o.id, o.type, o.state, o.error_code FROM hub.operation o"
+    "SELECT o.id, o.type, o.state, o.error_code, o.refusal_reason FROM hub.operation o"
     " WHERE o.session_id = %(session)s AND o.created_at > %(turn)s"
     " AND COALESCE(o.decided_at, o.created_at) > %(prompt)s"
-    " AND o.state = ANY(%(refused)s) AND o.error_code = ANY(%(codes)s)"
+    " AND o.state = ANY(%(refused)s) AND (o.error_code = ANY(%(codes)s) OR o.refusal_reason IS NOT NULL)"
     " AND NOT EXISTS (SELECT 1 FROM hub.operation l WHERE l.task_id = o.task_id AND l.type = o.type"
     " AND l.state = %(succeeded)s AND (l.created_at, l.id) > (o.created_at, o.id))"
     " ORDER BY o.created_at DESC, o.id DESC LIMIT 1"
@@ -283,7 +285,7 @@ _INPUTS_ALL = (
 )
 """`_INPUTS` of several tasks at once (`read_inputs_all`), each row after its task's ID; `{person}` as in `_INPUTS`."""
 _LAST_TURNS = (
-    "SELECT k.n, x.id, x.type, x.state, x.error_code"
+    "SELECT k.n, x.id, x.type, x.state, x.error_code, false, x.refusal_reason"
     " FROM unnest(%(sessions)s::uuid[], %(turns)s::timestamptz[], %(prompts)s::timestamptz[]) WITH ORDINALITY"
     " AS k(session, turn, prompt, n) CROSS JOIN LATERAL ("
     + _LAST_TURN.replace("%(session)s", "k.session").replace("%(turn)s", "k.turn").replace("%(prompt)s", "k.prompt")

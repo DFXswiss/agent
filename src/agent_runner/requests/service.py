@@ -205,7 +205,13 @@ credential key (`Flow.user` is the organization)."""
 CENTRAL_ORG_KINDS = frozenset({"program.login"})
 """The kinds of `ORG_KINDS` whose request naming an organization only a central executor serves (KONZEPT E-95, as
 `credentials.identities` re-reads the record only there): any other device refuses it `forbidden` before the handler
-starts (`RequestService.org_owner`), whatever log and key it holds."""
+starts (`RequestService.org_owner`), whatever log and key it holds - except a device the root's certificate names
+central whose model relay is not configured (`_relay_missing`): it answers the verified request of an admin of the
+organization `{step: "failed", code: "relay_missing"}` (`Incoming.unserved`), so the admin's tool ends at once with that
+reason instead of waiting until the request expires (DFXswiss/intern#787; ADR-538 section 3a: the central executor
+serves the organization's records only with its relay)."""
+RELAY_MISSING = "relay_missing"
+"""The failure of such a request (`contracts/requests/objects.json#/$defs/failure_code`)."""
 
 
 def _central(context: Any) -> bool:
@@ -213,6 +219,16 @@ def _central(context: Any) -> bool:
     from agent_runner.central_models import records  # noqa: PLC0415 - the role reads areas that import this module
 
     return records.central(context)
+
+
+def _relay_missing(context: Any) -> bool:
+    """A central certificate names this device (`central.role.current`) but its model relay is not configured
+    (`relay.tasks.configured`: `RELAY_URL` and `RELAY_LISTEN`), so it is no central executor for the organization's
+    records (`_central`) - an installation fault an operator fixes, which the admin is told (`CENTRAL_ORG_KINDS`)."""
+    from agent_runner.central import role  # noqa: PLC0415 - as `_central`
+    from agent_runner.relay import tasks  # noqa: PLC0415 - as `_central`
+
+    return bool(role.current(context)) and not tasks.configured(context)
 
 
 @dataclass(frozen=True)
@@ -235,6 +251,9 @@ class Incoming:
     the owner itself, or for a request about an organization's subscription (ADR-1892) an active admin of that
     organization - the only senders whose click into a check for humans, whose consents and whose screen take-over
     count."""
+    unserved: str | None = None
+    """The failure this device answers the verified request with instead of starting its handler (`RELAY_MISSING`,
+    `CENTRAL_ORG_KINDS`), None for every request it serves."""
 
     @property
     def slot(self) -> object:
@@ -575,17 +594,21 @@ class RequestService:
             raise Refused("device_not_assigned", log_dependent=True)
         return principal, owner
 
-    def org_owner(self, book: OrgBook, user: str, body: dict[str, Any], kind: str) -> str | None:
+    def org_owner(self, book: OrgBook, user: str, body: dict[str, Any], kind: str) -> tuple[str | None, str | None]:
         """The organization a request of `ORG_KINDS` names in its sealed body (`owner`, ADR-1892): the requester (a
         user, or an agent of one that is not revoked) is an active admin of it in this device's verified log, and the
         device reads the organization's credential key; a kind of `CENTRAL_ORG_KINDS` only on a central executor, else
-        `forbidden` (KONZEPT E-95); None for a request without `owner`. The hub admitted the request for the
-        organization only while its switch `org_subscriptions` is on."""
+        `forbidden` (KONZEPT E-95) - on a certified one without its relay checked like any other and then answered
+        `RELAY_MISSING` (the second value, `Incoming.unserved`); None for a request without `owner`. The hub admitted
+        the request for the organization only while its switch `org_subscriptions` is on."""
         org = body.get("owner")
         if org is None:
-            return None
+            return None, None
+        unserved = None
         if kind in CENTRAL_ORG_KINDS and not _central(self.context):
-            raise Refused("forbidden")
+            if not _relay_missing(self.context):
+                raise Refused("forbidden")
+            unserved = RELAY_MISSING
         log = book.log(org) if isinstance(org, str) else None
         if log is None:
             raise Refused("device_not_assigned", log_dependent=True)
@@ -594,7 +617,7 @@ class RequestService:
             raise Refused("forbidden", log_dependent=True)
         if self.device_id not in cred_readers([state], org, book.excluded(org)):
             raise Refused("device_not_assigned", log_dependent=True)
-        return str(org)
+        return str(org), unserved
 
     async def verify(self, request_id: str, envelope: object) -> Incoming:
         try:
@@ -636,7 +659,9 @@ class RequestService:
             body = None
         if not isinstance(body, dict):
             raise Refused("request_invalid")
-        org = self.org_owner(book, str(header["user"]), body, str(header["kind"])) if org_request else None
+        org, unserved = (
+            self.org_owner(book, str(header["user"]), body, str(header["kind"])) if org_request else (None, None)
+        )
         if org is None and not owner:
             raise Refused("device_not_assigned", log_dependent=True)
         # the owner itself, or an admin's own identity for the organization's request - never an agent
@@ -655,6 +680,7 @@ class RequestService:
             user_kem=b64u_decode(principal.kem),
             owner=owner,
             person=person,
+            unserved=unserved,
         )
 
     # --- dispatch ----------------------------------------------------------------------------------------------
@@ -678,6 +704,11 @@ class RequestService:
         root.follow_ups.put_nowait(FollowUp(request))
 
     async def start(self, request: Incoming) -> None:
+        if request.unserved is not None:
+            # a verified request this device cannot serve: its sender learns why at once (`CENTRAL_ORG_KINDS`)
+            self.line(f"unserved request_id={request.id} code={request.unserved}")
+            await self.close_unanswerable(request, request.unserved)
+            return
         wanted = (request.owner, request.kind, request.slot)
         running = next(
             (f for f in self.flows.values() if not f.finished and (f.user, f.request.kind, f.request.slot) == wanted),

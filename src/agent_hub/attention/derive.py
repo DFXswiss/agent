@@ -39,6 +39,8 @@ that an open question (rule 3a) comes before the record of every other rule but 
    b. the main session is not `working` and the newest operation of its last turn that matters (`Inputs.last_turn`)
       ended `rejected`, `denied`, `failed` or `expired` (`REFUSED_STATES`) with a blocking error code
       (`BLOCKING_CODES`) and no later operation of the same type of the task `succeeded` (`Operation.superseded`)
+      → its record; a refused reviewer of the second program with its reason (`Operation.refusal_reason`,
+      DFXswiss/intern#787) → `blocked/review2_<reason>` (`REVIEW2_PREFIX`)
    (ref: the operation);
 3c. task `working` or `idle` and an operation of a live session of the task waits for the GitHub account's quota (the
    item `session_wait` with `cause: github_quota`, HOT-52) → `working/github_wait` with the earliest `wait_until`: the
@@ -140,6 +142,9 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "conflict_untold",
                 "urgency_hold",
                 "pulls_unfinished",
+                "review2_logs_read",
+                "review2_credential_missing",
+                "review2_no_device",
             ),
         ),
         WORKING: (
@@ -201,6 +206,12 @@ BLOCKING_CODES: Mapping[str, Outcome] = MappingProxyType(
         "limit_exceeded": (BLOCKED, "limit_reached"),
     }
 )
+REVIEW2_PREFIX = "review2_"
+"""Rule 3b (DFXswiss/intern#787): a refused reviewer of the second program names its reason in the record -
+`blocked/review2_<reason>` with the reasons of `agent_hub.agents.review_refusal.REASONS` (the operation's
+`refusal_reason`), whatever its error code (`combination_unavailable`): the clients' text of each names the next step -
+`logs_read` a Review 2 in an isolated review task or by a person, `credential_missing` an admin's `agent-platform
+program login --org <org_id>` or the owner's own record, `no_device` an operator's device that runs the program."""
 SCHEDULING_REASONS: Mapping[str, Outcome] = MappingProxyType(
     {
         # waiting for a device (03-api.md section 4.6.2, KOR-41): someone must provide or reach one
@@ -521,6 +532,8 @@ class Operation:
     error_code: str | None
     superseded: bool = False
     """A later operation of the same type of the task succeeded."""
+    refusal_reason: str | None = None
+    """The reason of a refused reviewer of the second program (`hub.operation.refusal_reason`, `REVIEW2_PREFIX`)."""
 
 
 @dataclass(frozen=True)
@@ -589,6 +602,8 @@ def _session(outcome: Outcome, main_id: UUID | None) -> Attention:
 
 def _matters(operation: Operation) -> Outcome | None:
     """Rule 3b: the record an operation of the last turn calls for, None when it does not matter."""
+    if operation.state in REFUSED_STATES and not operation.superseded and operation.refusal_reason is not None:
+        return BLOCKED, REVIEW2_PREFIX + operation.refusal_reason
     if operation.state in REFUSED_STATES and not operation.superseded and operation.error_code is not None:
         return BLOCKING_CODES.get(operation.error_code)
     return None

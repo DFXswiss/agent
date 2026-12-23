@@ -126,8 +126,9 @@ def test_one_review_2_runs_from_the_session_through_runner_and_hub_to_the_gates(
 
 def test_a_review_child_of_a_task_with_a_dedicated_mac_is_denied(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1882, amendment "the reviewer never starts on its parent's device": a task that holds a dedicated Mac keeps
-    its children with their parent (ADR-325), so its reviewer of the second program is denied, also while another
-    device runs the program and has room - never started on the wrong program."""
+    its children with their parent (ADR-325), so its reviewer of the second program is refused, also while another
+    device runs the program and has room - never started on the wrong program; the refusal names `no_device`
+    (DFXswiss/intern#787)."""
     _accepted(monkeypatch, accepted=True)
     _task, session, ops = _main(keys)
     _record(keys, keys.bill.scene.writer.id, "openai_subscription")
@@ -146,6 +147,7 @@ def test_a_review_child_of_a_task_with_a_dedicated_mac_is_denied(keys: Keys, mon
     body = {**ops.request(session, SUBAGENT), "child_model": checked["model_id"], "child_profile": checked["profile"]}
     response = ops.register(body)
     assert response.status_code == 200, response.text
-    assert ops.operation(str(body["operation_id"]))[:2] == ("denied", "model_not_allowed")
+    assert ops.operation(str(body["operation_id"]))[:2] == ("rejected", "combination_unavailable")
+    assert keys.rows("SELECT refusal_reason FROM hub.operation WHERE id = %s", body["operation_id"]) == [("no_device",)]
     assert keys.rows("SELECT count(*) FROM hub.session WHERE parent_session_id IS NOT NULL") == [(0,)]
     assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]

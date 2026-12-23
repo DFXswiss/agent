@@ -16,5 +16,6 @@
   "failure.github_not_connected": "No GitHub account you may use is connected.",
   "failure.forbidden": "The device does not serve this workgroup, or you cannot read it.",
   "failure.no_screen": "No sandbox with a screen is waiting for a person here.",
-  "failure.no_terminal": "The session does not run on this device with its terminal."
+  "failure.no_terminal": "The session does not run on this device with its terminal.",
+  "failure.relay_missing": "The central executor has no model relay configured, so it serves no record of the organization – an operator configures it."
 }

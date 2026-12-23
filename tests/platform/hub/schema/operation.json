@@ -28,7 +28,8 @@
     ["handed_mib", "integer"],
     ["executor_id", "uuid"],
     ["boot_key", "bytea"],
-    ["boot_sig", "bytea"]
+    ["boot_sig", "bytea"],
+    ["refusal_reason", "text"]
   ],
   "indexes": [
     "(task_id, created_at DESC, id DESC) WHERE ((state = 'succeeded'::text) AND (type = ANY (ARRAY['human.approval'::text, 'human.question'::text])))",
@@ -38,7 +39,8 @@
     "(handed_to) WHERE (handed_to IS NOT NULL)"
   ],
   "closed": [
-    ["state", ["received", "rejected", "accepted", "duplicate", "denied", "executing", "succeeded", "failed", "expired"]]
+    ["state", ["received", "rejected", "accepted", "duplicate", "denied", "executing", "succeeded", "failed", "expired"]],
+    ["refusal_reason", ["logs_read", "credential_missing", "no_device"]]
   ],
   "plaintext_allowed": [
     "params_event_id",
@@ -55,7 +57,8 @@
       "KOR-47, migration 0022",
       "ADR-631 section 8, migration 0105_handed_runs: a test run handed to another device",
       "ADR-538 step P1, migration 20261210111730_central_executor",
-      "ADR-538 section 4b point 1, migration 20261216063512_operation_handover"
+      "ADR-538 section 4b point 1, migration 20261216063512_operation_handover",
+      "DFXswiss/intern#787, migration 20261223105840_operation_refusal_reason: the reason of a refused reviewer"
     ],
     "indexes": [
       "the open question of a task and the typed turns (ADR-076 addendum 2026-12-14, 20261214195512_open_questions)",

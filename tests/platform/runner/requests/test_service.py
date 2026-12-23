@@ -16,6 +16,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.orgs import audit
 from agent_runner.reconcile.wire import ResponseInvalid
 from agent_runner.requests import service as service_module
+from agent_runner.requests import shape
 from agent_runner.requests.hints import HANDLERS as HINTS
 from agent_runner.requests.reconcile import STEPS
 from agent_runner.requests.service import Flow, RequestService, ResponseFormat, service_for
@@ -975,6 +976,57 @@ def test_a_device_that_is_no_central_executor_refuses_the_organizations_program_
         assert await state(env, refused) == ("rejected", 0)
 
     run(store_dsn, body)
+
+
+def test_a_certified_executor_without_its_relay_answers_the_organizations_program_login_relay_missing(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DFXswiss/intern#787: a device the root's certificate names central whose model relay is not configured serves no
+    record of the organization (ADR-538 section 3a), so an admin's verified `program.login` naming the organization is
+    answered `failed` `relay_missing` at once - the admin's tool ends with that reason instead of waiting until the
+    request expires; a member that is no admin still gets nothing (`forbidden`), and the admin's own login is served."""
+    monkeypatch.setattr(central_records, "central", lambda _context: False)
+    monkeypatch.setattr(service_module, "_relay_missing", lambda _context: True)
+    seen: list[tuple[str, str, dict[str, Any]]] = []
+    org = pid("a/org")
+
+    async def handler(flow: Flow) -> None:
+        seen.append((flow.request.kind, flow.user, flow.body))
+        await flow.respond({"step": "done"}, final=True)
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {"program.login": handler})
+        login = env.hub.add_request(seal_request("program.login", {"kind": "openai_subscription", "owner": org}))
+        member = env.hub.add_request(
+            seal_request("program.login", {"kind": "openai_subscription", "owner": org}, user="bob")
+        )
+        own = env.hub.add_request(seal_request("program.login", {"kind": "openai_subscription"}))
+        for request_id in (login, member, own):
+            await service.process(request_id)
+        await settle(service)
+        assert seen == [("program.login", pid("alice"), {"kind": "openai_subscription"})]
+        responses = env.hub.responses(login)
+        assert [(h["seq"], h["final"]) for h, _b in responses] == [(1, True)]
+        assert [b for _h, b in responses] == [{"step": "failed", "code": service_module.RELAY_MISSING}]
+        assert await state(env, login) == ("answered", 1)
+        assert f"unserved request_id={login} code=relay_missing" in env.log()
+        assert env.hub.responses(member) == []
+        assert [(a["target_id"], a["detail"]["code"]) for a in await env.audits()][:1] == [(member, "forbidden")]
+
+    run(store_dsn, body)
+
+
+def test_relay_missing_is_a_certified_central_device_without_its_relay(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`_relay_missing`: the root's certificate names the device (`central.role.current`) and `RELAY_URL` or
+    `RELAY_LISTEN` is not set (`relay.tasks.configured`); any other device is no executor that lacks only its relay."""
+    from agent_runner.central import role  # noqa: PLC0415
+    from agent_runner.relay import tasks  # noqa: PLC0415
+
+    for current, configured, expected in ((True, False, True), (True, True, False), (False, False, False)):
+        monkeypatch.setattr(role, "current", lambda _context, value=current: value)
+        monkeypatch.setattr(tasks, "configured", lambda _context, value=configured: value)
+        assert service_module._relay_missing(object()) is expected
+    assert "relay_missing" in shape.CODES
 
 
 def test_an_admins_organization_request_needs_the_organizations_key_not_its_own(store_dsn: str) -> None:

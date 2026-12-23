@@ -88,6 +88,30 @@ HUB_REASONS = {
 """The reason of a refusal the hub decided, which answers only its code (`hub_reason`)."""
 
 
+REVIEW2_REASONS = {
+    "logs_read": "The hub refused the reviewer of the second agent program (combination_unavailable, logs_read): this"
+    " task read production logs, so its sessions stay with the first program's provider (ADR-775 section 3), also a"
+    " reviewer. Next step: the Review 2 runs in an isolated review task that never read production logs, or a person"
+    " starts it; no other model stands in. Nothing was done.",
+    "credential_missing": "The hub refused the reviewer of the second agent program (combination_unavailable,"
+    " credential_missing): neither the task's organization holds a subscription of the program's family nor the task"
+    " owner an own record of it. Next step: an admin of the organization runs `agent-platform program login --org"
+    " <org_id>`, or the task owner adds an own record (`agent-platform program login`); no other model stands in."
+    " Nothing was done.",
+    "no_device": "The hub refused the reviewer of the second agent program (combination_unavailable, no_device): no"
+    " device but this session's takes the reviewer - none announces the program's runtime and capacity.move with room"
+    " for it, or the task keeps its subagents with their parent (a dedicated Mac, a workgroup with one VM per task)."
+    " Next step: an operator provides such a device; no other model stands in. Nothing was done.",
+}
+"""The sentence of each reason of a refused reviewer of the second program (`review2_refused: {reason}` of the hub's
+answer, DFXswiss/intern#787), each with its next step (`review2_reason`); the keys are the contract's enum."""
+
+
+def review2_reason(reason: str) -> str:
+    """The sentence of the hub's reason of a refused reviewer of the second program (`REVIEW2_REASONS`)."""
+    return REVIEW2_REASONS[reason]
+
+
 OUTDATED_CODE = "runner_outdated"
 """The hub's refusal of a registration that needs the runner of the hub's release (`agent_hub.compat`)."""
 

@@ -135,6 +135,11 @@ that announced it; a device without it keeps the behaviour it had before.
 `subagent.retry` (the owner's order of 2026-12-15): the runner follows the hub's next attempt of a subagent a device
 refused for lack of capacity (`SUBAGENT_RETRY`, `agent_hub.sessions.child_retry`). For a parent whose device has not
 announced it a refused child ends as before.
+
+`refusal.review2` (DFXswiss/intern#787): the runner reads `review2_refused: {reason}` of a refusal of a
+`subagent.request` and names the reason of a refused reviewer of the second program (`logs_read`, `credential_missing`,
+`no_device`) with its next step. The hub answers the field only to such a device (`agent_hub.agents.review_refusal`):
+the parser of an older runner refuses unknown fields of the answer and reads the code's sentence as before.
 """
 
 from __future__ import annotations
@@ -211,6 +216,9 @@ setting), announced only together with `subscriptions` (the login takes the firs
 program's twin of `subscriptions` without `login.cli_missing`. The hub offers the purpose `program_login` only to
 such a device (`agent_hub.requests.purposes`) and stores a `program.login` only for it (`409 peer_outdated` otherwise,
 `agent_hub.requests.store`): every login on another device would end at once."""
+REVIEW2_REFUSAL = "refusal.review2"
+"""The runner reads `review2_refused` of a refusal of `subagent.request` (DFXswiss/intern#787; module docstring,
+`agent_hub.agents.review_refusal.FEATURE`)."""
 CAPACITY_MOVE = "capacity.move"
 """The runner takes part in the moves of ADR-631 and ADR-1284 (protocol compatibility, no switch): it takes
 `child_elsewhere` in the registration answer of `subagent.request` (an older runner's parser refuses that answer,
@@ -274,7 +282,11 @@ cuts only `vnc`, the last sorted token, of a fully configured central executor's
 56 since `ci.placed_check` (ML-20, the checks the hub places on the device) beside `run.placed` and `ready.hub`: the
 largest valid announcement is 50 tokens, 56 leaves room for six; at most 1,847 bytes of header value (the 50 of today
 are 745), and `devices[].features` of `GET /v1/me/devices` takes as many (`maxItems` 56). A hub of 52 keeps all 50
-tokens of a runner of this release whole as well; a hub of 48 cuts the last two sorted tokens, `vm.cpus` and `vnc`."""
+tokens of a runner of this release whole as well; a hub of 48 cuts the last two sorted tokens, `vm.cpus` and `vnc`.
+
+Since `refusal.review2` (DFXswiss/intern#787) `FEATURES` of the runner holds 35: the largest valid announcement is 51
+tokens, so 56 leaves room for five and a hub of 52 still keeps it whole; a hub of 48 cuts the last three sorted tokens
+of it, `vm.choice`, `vm.cpus` and `vnc`."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

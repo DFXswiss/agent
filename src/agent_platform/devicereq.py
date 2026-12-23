@@ -73,8 +73,15 @@ FAILURE_CODES = frozenset(
         "forbidden",
         "no_screen",
         "no_terminal",
+        "relay_missing",
     }
 )
+RELAY_MISSING = "relay_missing"
+"""The failure of an organization's `program.login` on a central executor without its model relay (ADR-538 section
+3a, DFXswiss/intern#787), and the `reason` of `no_device` when the chosen executor announces no relay (`RELAY`)."""
+RELAY = "central.relay"
+"""The feature a central executor announces only while its model relay is configured
+(`agent_runner.sync.ws.RELAY_FEATURES`)."""
 REQUEST_FAILED = "request_failed"
 REQUEST = "request"
 """The purpose of `GET /v1/me/devices` for any device request (03-api.md section 4.1)."""
@@ -374,9 +381,14 @@ def org_device_keys(account: Account, org: str, device: str) -> Keys | None:
     return b64u_decode(found.kem, 32), b64u_decode(found.sig, 32)
 
 
-def org_serving_device(account: Account, org: str, device: str | None, purpose: str) -> tuple[str, Keys, list[str]]:
+def org_serving_device(
+    account: Account, org: str, device: str | None, purpose: str, *, relay: bool = False
+) -> tuple[str, Keys, list[str]]:
     """As `serving_device`, among the devices of the organization `org` that read its credential key (ADR-1892);
-    `no_device` with `reason` otherwise."""
+    `no_device` with `reason` otherwise. With `relay` (the organization's `program.login`, served only by a central
+    executor with its model relay, ADR-538 section 3a) a chosen device whose row names its features without `RELAY` is
+    `no_device` with the reason `relay_missing` before anything is sealed or sent (DFXswiss/intern#787: such a device
+    never answers the request); a row of a hub that names no features passes, and the device itself answers then."""
     rows, preferred = for_purpose(account, purpose, org=org)
     able = {str(row.get("device_id")): row["can"] for row in rows}
     chosen = preferred if device is None else uuid_argument(device)
@@ -384,6 +396,9 @@ def org_serving_device(account: Account, org: str, device: str | None, purpose: 
     keys = org_device_keys(account, org, chosen) if serves and chosen is not None else None
     if chosen is None or keys is None:
         raise PlatformError("no_device", reason=serving_reason(rows, purpose, device, chosen, serves=serves))
+    named = [row for row in rows if str(row.get("device_id")) == chosen and isinstance(row.get("features"), list)]
+    if relay and named and not any(RELAY in _features(row) for row in named):
+        raise PlatformError("no_device", reason=RELAY_MISSING, device_id=chosen)
     return chosen, keys, able[chosen]
 
 
@@ -676,9 +691,11 @@ def wait(account: Account, prepared: dict[str, Any], seconds: int, steps: frozen
 
 
 def finish(prepared: dict[str, Any], found: dict[str, Any]) -> dict[str, Any]:
-    """The result of a flow step; a failure is `device_request_failed` with its code."""
+    """The result of a flow step; a failure is `device_request_failed` with its code (`relay_missing` also as its
+    `reason`, whose next step names the missing relay, DFXswiss/intern#787)."""
     if found["step"] == "failed":
-        raise PlatformError("device_request_failed", failure=found["code"], request_id=prepared["id"])
+        reason = {"reason": RELAY_MISSING} if found["code"] == RELAY_MISSING else {}
+        raise PlatformError("device_request_failed", failure=found["code"], request_id=prepared["id"], **reason)
     return {"request_id": prepared["id"], "device_id": prepared["device"], **found}
 
 

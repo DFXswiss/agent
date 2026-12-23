@@ -83,6 +83,10 @@ BY_RECORD = {
     "blocked/conflict_untold": "failed",  # ADR-608 amendment of 2026-12-12: nobody was told of a conflict
     "blocked/urgency_hold": "paused",  # ADR-1148 section 7: it continues by itself, like a quota wait
     "blocked/pulls_unfinished": "failed",  # ADR-1490: the agent stopped with review work open, a person looks
+    # DFXswiss/intern#787: the hub refused the reviewer of Review 2, the text names the next step
+    "blocked/review2_logs_read": "failed",
+    "blocked/review2_credential_missing": "failed",
+    "blocked/review2_no_device": "failed",
     "working/queued": "starting",
     "working/starting": "starting",
     "working/working": "working",
@@ -137,6 +141,8 @@ def test_every_record_has_one_state_word_with_its_since_line() -> None:
         ("blocked", "conflict_untold", None),
         # "Open task" and write to the agent: the platform's one wake did not finish the reviews (ADR-1490)
         ("blocked", "pulls_unfinished", None),
+        # "Open task": the reason's text names who acts - a review task, an admin's login, an operator's device
+        ("blocked", "review2_credential_missing", None),
         # it continues by itself: nothing to do
         ("blocked", "quota_wait", None),
         # it continues by itself, and a raised urgency lifts the hold at once (ADR-1148 section 7 point 5)

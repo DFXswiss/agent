@@ -414,6 +414,24 @@
           ],
           "additionalProperties": false
         },
+        "review2_refused": {
+          "type": "object",
+          "description": "subagent.request rejected combination_unavailable for the reviewer of a base's preferred Review 2 model (ADR-1882 decision 4, DFXswiss/intern#787), only to a device whose runner announced refusal.review2, also on a repetition: the reason, so the session reads its sentence and next step - logs_read (the task read production logs, ADR-775 section 3), credential_missing (neither the task's organization holds a subscription of the program's family nor the task owner an own record of it), no_device (no device but the parent's takes the child: none announces the program's runtime and capacity.move with room for it, or the task keeps its children with their parent) (contracts/changes/REVIEW2-REFUSAL.md)",
+          "properties": {
+            "reason": {
+              "type": "string",
+              "enum": [
+                "logs_read",
+                "credential_missing",
+                "no_device"
+              ]
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "additionalProperties": false
+        },
         "runner_outdated": {
           "type": "object",
           "description": "a refusal with the code runner_outdated, only to a device whose runner announced code.runner_outdated, also on a repetition: the registration field the hub needs and the device's runner does not send (contracts/changes/RUNNER-OUTDATED.md)",
