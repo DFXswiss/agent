@@ -63,10 +63,10 @@ _FACTS = (
 
 
 def from_records(facts: conditions.Facts, row: Any) -> conditions.Facts:
-    """`facts` with Review 1 and Review 2 taken from the review columns of the pull request's row (`row[13:19]` of
+    """`facts` with Review 1 and Review 2 taken from the review columns of the pull request's row (from `row[13]` on,
     `_FACTS`, switch `records_decide`, `review_columns.reviews_of`): the record decides, not the comment the build
-    read."""
-    return review_columns.reviews_of(facts, row[13:19])
+    read, and nothing stands for a missing Review 2 (the Ready rule's waiver stays in `fork_approval_allowed`)."""
+    return review_columns.reviews_of(facts, row[13 : 13 + review_columns.COUNT])
 
 
 def _review(value: object) -> ReviewState:

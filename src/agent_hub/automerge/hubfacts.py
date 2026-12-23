@@ -93,7 +93,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import declared
+from agent_hub.automerge import declared, review_columns
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, guard_config, methods, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
@@ -1133,17 +1133,20 @@ class Kept:
     """When the hub built these facts (`hub.core_pull_facts.built_at`, read with them by `kept_many`): a new build is
     new facts, so a link waiting for the hand-over is decided anew (`agent_hub.automerge.store._settled`); None where a
     caller builds `Kept` itself."""
+    reviews: tuple[Any, ...] | None = None
+    """The review columns of the pull request (`review_columns.COLUMNS`, read with the facts by `kept_many`): with the
+    switch `records_decide` they decide Review 1 and Review 2 (`facts_of`); None where a caller builds `Kept` itself."""
 
 
 _KEPT_MANY = (
     "SELECT w.wg, w.epoch, w.tag, k.repo_id, k.number, k.pull_head, k.built_head, k.facts, k.checks_read, k.failure,"
     " k.built_at, k.source_read_at, k.changed_at, k.reader, k.read_error, k.read_failure, k.checks, k.repo_name,"
-    " k.base, k.in_scope"
+    " k.base, k.in_scope, k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
     " JOIN LATERAL (SELECT ct.repo_id, ct.number, p.head_sha AS pull_head, f.head_sha AS built_head, f.facts,"
     " f.checks_read, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
     " r.read_failure AS read_failure, r.full_name AS repo_name, p.base,"
-    " (r.unlisted_at IS NULL AND r.coordinated) AS in_scope,"
+    " (r.unlisted_at IS NULL AND r.coordinated) AS in_scope, " + review_columns.COLUMNS + ","
     # the check runs and statuses of the head and of the merge commit (E-67: `hub.core_check`, the unique key)
     " (SELECT COALESCE(jsonb_agg(jsonb_build_array(c.kind, c.name, c.status, c.conclusion)), '[]'::jsonb)"
     " FROM hub.core_check c WHERE c.repo_id = ct.repo_id AND c.kind IN ('check_run', 'status')"
@@ -1207,6 +1210,7 @@ def kept_many(
             str(row[18]),
             bool(row[19]),
             cast(datetime | None, row[10]),
+            tuple(row[20 : 20 + review_columns.COUNT]),
         )
     return found
 
@@ -1232,14 +1236,19 @@ def named_checks(names: tuple[str, ...], found: Kept) -> str:
     return checks.named_state(names, runs, statuses)
 
 
-def facts_of(found: Kept, conditions: Conditions) -> Facts:
+def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> Facts:
     """The `conditions.Facts` of the kept facts for a link with its conditions: its named checks (`named_checks`),
     `criteria` true - the hub's merge executor checks it right before its write with the workgroup's kept constraints
     (`agent_hub.mergepolicy.constraints.KeptCriteria`, ADR-1316 D-7; no device checks it since WP-29a) -, the hub's
-    head key and facts key."""
+    head key and facts key. With `records` (the switch `records_decide`), Review 1 and Review 2 are those of the pull
+    request's review columns (`Kept.reviews`, `review_columns.words`; none read: both missing), never those the build
+    parsed from the comments, and the facts key follows them."""
     facts = dict(found.facts)
     for name in (REVIEW2_MODEL_READ, READY_HOLD):
         facts.pop(name, None)  # the Ready rule's alone: never part of auto-merge's key or decision
+    if records:
+        reviewed = review_columns.words(found.reviews) if found.reviews is not None else ("missing", "missing")
+        facts["review1"], facts["review2"] = reviewed
     named = named_checks(conditions.checks, found)
     methods_found = facts.pop("merge_methods", None)
     head = head_key(found.repo_id, found.number, found.head_sha)

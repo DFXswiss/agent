@@ -14,7 +14,7 @@ import psycopg
 from agent_hub.operations import reviews
 from tests.platform.hub.conftest import uuid7
 from tests.platform.hub.operations.support import tag
-from tests.platform.hub.records.test_store import HEAD, NOW, NUMBER, Scene, make_scene
+from tests.platform.hub.records.test_store import HEAD, NOW, NUMBER, Explaining, Scene, make_scene
 
 KEPT = tag("dfxswiss/agent#7")
 UNWATCHED = tag("dfxswiss/agent#8")
@@ -98,3 +98,25 @@ def test_a_repository_the_hub_does_not_coordinate_or_no_longer_lists_keeps_the_c
         assert claim(writer, scene, KEPT, records=True)
         assert not claim(writer, scene, KEPT, records=True)
         assert claims(writer, scene) == 1
+
+
+def test_the_recorded_pull_statement_reads_by_keys(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
+) -> None:
+    """`reviews.RECORDED_PULL` (ADR-1191: every statement under an endpoint within 100 ms): with scans off it finds
+    the watch by its primary key and the repository by its key - no sequential scan, no sort."""
+    scene = make_scene(writer)
+    watch(owner, scene, KEPT, scene.repo)
+    pull = facts(KEPT).pull
+    assert pull is not None
+    with writer.transaction():
+        for setting in ("enable_seqscan", "enable_bitmapscan"):
+            writer.execute(f"SET LOCAL {setting} = off")
+        explaining: Any = Explaining(writer)
+        assert reviews.recorded(explaining, pull, scene.wg)
+    [(query, plan)] = explaining.plans
+    assert query == reviews.RECORDED_PULL
+    assert "Seq Scan" not in plan, plan
+    assert "Sort" not in plan, plan
+    assert "pr_link_watch_pkey" in plan, plan
+    assert "core_repo_pkey" in plan, plan

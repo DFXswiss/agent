@@ -194,7 +194,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_within, hold
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import hubfacts, orders, reads
+from agent_hub.automerge import hubfacts, orders, reads, review_columns
 from agent_hub.automerge.conditions import (
     HAND_OVER,
     Conditions,
@@ -1667,8 +1667,10 @@ def _decided(
         # the link waits for the hand-over on the same build of its facts and the same obstacle holds: the same wait
         # again, without deciding its facts at every report (ADR-1191, the report route)
         return None
-    # the class of the head is the hub's own as well (`hubfacts.head_class`), for every link (ADR-1276)
-    facts = None if found is None else hubfacts.facts_of(found, link.conditions)
+    # the class of the head is the hub's own as well (`hubfacts.head_class`), for every link (ADR-1276); with the switch
+    # `records_decide` the reviews are those of the review columns (`review_columns`), in scope only: `found.in_scope`
+    records = found is not None and found.in_scope and review_columns.records()
+    facts = None if found is None else hubfacts.facts_of(found, link.conditions, records=records)
     unread = None
     if facts is None:
         unread = reads.reason_of(prefetched.reads.get(key, reads.NOT_TIED))
@@ -1705,7 +1707,10 @@ def decide(
         # an attempt the hub's executor carries out: its outcome is the executor's, never a device's; it is stopped
         # when its ground went (`_stopped`)
         found = prefetched.kept.get(key)
-        gone = _gone(link, before, None if found is None else hubfacts.facts_of(found, link.conditions))
+        records = found is not None and found.in_scope and review_columns.records()
+        gone = _gone(
+            link, before, None if found is None else hubfacts.facts_of(found, link.conditions, records=records)
+        )
         # the workgroup's own constraints are no longer ones the executor can pass (ADR-1316 D-7, `_judged`): a ground
         # that went as well, read once per report with the hand-over's read (`Prefetched.judged`)
         # the merge writer cannot write for the link's organization any more (`_writable`): the executor never claims

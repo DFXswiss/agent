@@ -263,9 +263,9 @@ def test_inputs_of_names_why_facts_are_missing() -> None:
     assert failed.unread == "moved"
 
 
-NO_RECORD = (None, None, None, None, "dev-one", None)
+NO_RECORD = (None, None, None, None)
 """The review columns of a pull request without a review record (`review_columns.COLUMNS`)."""
-RECORDED = ("no_defect", True, "no_defect", True, "dev-one", None)
+RECORDED = ("no_defect", True, "no_defect", True)
 """The review columns of a clean Review 1 and Review 2 record of the head."""
 
 

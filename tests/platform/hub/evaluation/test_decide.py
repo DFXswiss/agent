@@ -19,6 +19,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.automerge import review_columns
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
 from agent_hub.evaluation.jobs import JOBS
@@ -152,10 +153,12 @@ def test_the_decision_is_the_executors_own_assessment_with_every_blocker() -> No
     assert (blocked.verdict, blocked.blockers) == (expected.verdict, engine.failing(expected))
 
 
-NO_RECORD = (None, None, None, None, "dev-one", None)
+NO_RECORD = (None, None, None, None)
 """The review columns of `decide._ROW` (from `decide.REVIEWS` on) without a review record."""
-RECORDED = ("no_defect", True, "no_defect", True, "dev-one", None)
+RECORDED = ("no_defect", True, "no_defect", True)
 """The review columns of a clean Review 1 and Review 2 record of the head."""
+ONLY_REVIEW1 = ("no_defect", True, None, False)
+"""The review columns of a clean Review 1 record of the head and no Review 2."""
 
 
 @pytest.mark.parametrize("records", [False, True])
@@ -171,7 +174,19 @@ def test_with_records_the_stored_verdict_follows_the_record_not_the_comment(reco
     merged = decide.Decision("merge", HEAD, ())
     assert (by_comment == merged, by_record == merged) == (not records, records)
     assert (by_record if not records else by_comment).blockers  # what does not count names why
-    assert len(decide._ROW.split(" FROM ")[0].split(",")) == decide.REVIEWS + 6
+    assert len(decide._ROW.split(" FROM ")[0].split(",")) == decide.REVIEWS + review_columns.COUNT
+
+
+@pytest.mark.parametrize("review2", ["missing", "waived"])
+def test_with_records_a_one_review_author_with_only_review_1_is_no_merge(review2: str) -> None:
+    """`one_review_authors` waives no Review 2 for a merge (ADR-1153, `automerge.conditions`): with the switch on, a
+    clean Review 1 record alone - whoever opened the pull request, whatever the kept facts say of Review 2 (the guard's
+    `waived` of an older runner, or missing) - leaves Review 2 missing, and the stored decision is no merge."""
+    unread = stored(feature_facts(APP, change_class="tests", review1="missing", review2=review2))
+    found = decide.decision_of((*row(unread), *ONLY_REVIEW1), APP.name, "develop", NOW, records=True)
+    assert found.verdict != "merge"
+    assert "review2" in found.blockers
+    assert "review1" not in found.blockers  # the record's Review 1 counts
 
 
 @pytest.mark.parametrize(

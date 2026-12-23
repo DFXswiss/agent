@@ -301,9 +301,9 @@ def test_the_hub_s_own_status_through_the_webhook_hand_off_moves_no_change_but_c
     assert facts.FactsAssessor().assess(owner, pull) is None
 
 
-def _columns(first: Any = None, first_on: Any = None, second: Any = None, second_on: Any = None, **rest: Any) -> Any:
-    """A row of `facts._FACTS` with only the review columns, the author and the waiver list (`row[13:19]`)."""
-    return (None,) * 13 + (first, first_on, second, second_on, rest.get("author", "dev-one"), rest.get("authors"))
+def _columns(first: Any = None, first_on: Any = None, second: Any = None, second_on: Any = None) -> Any:
+    """A row of `facts._FACTS` with only the review columns (from `row[13]` on)."""
+    return (None,) * 13 + (first, first_on, second, second_on)
 
 
 def test_with_records_the_review_columns_decide_the_reviews() -> None:
@@ -318,14 +318,11 @@ def test_with_records_the_review_columns_decide_the_reviews() -> None:
     assert (found.review1, found.review2) == ("missing", "missing")
     found = facts.from_records(CLASSED, _columns("defects", None, None, None))
     assert (found.review1, found.review2) == ("missing", "missing")
-    # the one-review waiver: a clean Review 1 of a listed author stands for Review 2, as the reader derives it
-    waived = _columns("no_defect", True, author="Dev-One", authors=["dev-one"])
-    assert facts.from_records(CLASSED, waived).review2 == "clean"
-    assert facts.from_records(CLASSED, _columns("no_defect", True, authors=["dev-two"])).review2 == "missing"
-    assert facts.from_records(CLASSED, _columns("defects", True, authors=["dev-one"])).review2 == "missing"
-    found = facts.from_records(CLASSED, _columns("no_defect", True, "defects", True, authors=["dev-one"]))
-    assert found.review2 == "defects"  # a Review 2 with defects is never waived away
-    assert facts.from_records(CLASSED, _columns("no_defect", True)).review2 == "missing"  # no list read yet
+    # `one_review_authors` waives no Review 2 for a merge (ADR-1153): a clean Review 1 alone leaves Review 2 missing,
+    # whoever the author is, so the merge is not allowed
+    found = facts.from_records(CLASSED, _columns("no_defect", True))
+    assert (found.review1, found.review2) == ("clean", "missing")
+    assert facts.assessment_of(found, NOW).merge_allowed is False
 
 
 def test_with_records_the_assessor_reads_the_review_columns(owner: psycopg.Connection[Any]) -> None:

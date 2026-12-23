@@ -19,7 +19,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import OFF
@@ -129,6 +129,39 @@ def test_a_reader_pass_builds_keeps_and_the_decision_orders_on_the_kept_facts(sc
     assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "executor_unavailable", None), found
     scene.run()
     assert len(scene.built) == 1  # fresh: nothing due
+
+
+REVIEWED = (
+    "UPDATE hub.core_pull SET review1_result = 'no_defect', review1_on_head = true, review2_result = 'no_defect',"
+    " review2_on_head = true WHERE repo_id = %s"
+)
+"""The review columns of a clean Review 1 and Review 2 of the head, as review records set them (no change of the
+facts' freshness: the row's `read_at` stays)."""
+
+
+@pytest.mark.parametrize(
+    ("records", "commented", "recorded", "reason"),
+    [
+        (False, True, False, "executor_unavailable"),  # off: the comments the build parsed decide, as before
+        (False, False, True, "review1"),  # off: the review columns decide nothing
+        (True, True, False, "review1"),  # on: a comment without a record counts for nothing
+        (True, False, True, "executor_unavailable"),  # on: the record decides without a comment
+    ],
+)
+def test_with_records_the_links_decision_takes_the_reviews_of_the_review_columns(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, *, records: bool, commented: bool, recorded: bool, reason: str
+) -> None:
+    """Switch `records_decide` (docs/platform/pull-request-records.md, "The record decides"): auto-merge's decision of a
+    task link (`automerge.store._decided`) takes Review 1 and Review 2 of a pull request of a listed coordinated
+    repository from its review columns (`hubfacts.facts_of` with `records`, `review_columns`), never from the comments
+    the kept facts were built from; off, everything is as before."""
+    monkeypatch.setattr(review_columns, "_BOUND", [records])
+    facts = BUILT if commented else {**BUILT, "review1": "missing", "review2": "missing"}
+    if recorded:
+        scene.desk.execute(REVIEWED, str(scene.repo.id))
+    scene.run(built(facts))
+    found = scene.decided()
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", reason, None), found
 
 
 @pytest.mark.parametrize(
@@ -316,6 +349,30 @@ def test_the_named_checks_over_the_kept_rows(checks: tuple[Any, ...], read: bool
     assert hubfacts.named_checks(("e2e",), kept) == expected
     assert hubfacts.named_checks((), kept) == "none"
     assert hubfacts.facts_of(kept, Conditions(0, ("e2e",), 0)).named_checks == expected
+
+
+@pytest.mark.parametrize(
+    ("reviews", "expected"),
+    [
+        (None, ("missing", "missing")),  # no review columns read: both missing, never the comments
+        (("no_defect", True, None, False), ("clean", "missing")),  # no one-review waiver for a merge (ADR-1153)
+        (("no_defect", True, "no_defect", True), ("clean", "clean")),
+        (("no_defect", False, "no_defect", True), ("missing", "clean")),  # a review of an older head
+        (("defects", True, "no_defect", True), ("defects", "clean")),
+    ],
+)
+def test_with_records_the_facts_take_the_review_columns(
+    reviews: tuple[Any, ...] | None, expected: tuple[str, str]
+) -> None:
+    """`hubfacts.facts_of` with `records` (the switch `records_decide`): Review 1 and Review 2 come from the kept
+    review columns and the facts key follows them; without, the facts the build parsed decide, as before."""
+    kept = hubfacts.Kept(UUID(int=1), 7, HEAD, {**BUILT}, True, (), reviews=reviews)
+    conditions = Conditions(0, (), 0)
+    found = hubfacts.facts_of(kept, conditions, records=True)
+    assert (found.review1, found.review2) == expected
+    before = hubfacts.facts_of(kept, conditions)
+    assert (before.review1, before.review2) == (BUILT["review1"], BUILT["review2"])
+    assert (found.facts_key == before.facts_key) is (expected == (BUILT["review1"], BUILT["review2"]))
 
 
 def test_freshness_reads_every_condition() -> None:

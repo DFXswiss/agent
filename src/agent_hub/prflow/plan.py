@@ -279,13 +279,14 @@ def record_dispatch(
     """The `ci_dispatch` a clean Review 1 record of `head_sha` starts (switch `records_decide`,
     docs/platform/pull-request-records.md, "What follows a record instead of a comment"): exactly the intent the
     planner's own transitions (`_transitions`) give for `assessment` with that clean Review 1, with its key and detail,
-    so a pass of `prflow.shadow` that plans it later finds it recorded - nothing while the assessment holds the pull
-    request, while GitHub reports a conflict, for a fork's head (its workflow files would run with this repository's
-    secrets) or unless its light checks are `missing` (`not_required`, `passed`, `pending`, `failed` and `unreadable`
-    plan no dispatch). None as well without an assessment of exactly that head (the planner plans nothing then), unless
-    the view is open, untied and of exactly that head, of the repository itself (an unknown fork counts as one), on the
-    ordinary route and not a branch of the chain, and when a check run of the head was seen (`light_seen`: the light
-    checks run already)."""
+    so a pass of `prflow.shadow` that plans it later finds it recorded.
+
+    It plans a dispatch only when all of this holds: the view is open, untied, of exactly `head_sha` and without a
+    conflict; the head is the repository's own (a fork's or an unknown head is not: its workflow files would run with
+    this repository's secrets); its route is ordinary and its branch is no long-lived branch of the chain; no check run
+    of the head was seen (`light_seen`: the light checks run already); there is an assessment of exactly that head
+    (without one the planner plans nothing either); and the planner's transitions want the dispatch - nothing while the
+    assessment holds the pull request or its light checks are anything but `missing`. Otherwise None."""
     if view.tied or view.state != "open" or view.conflict or view.head_sha != head_sha or view.fork or light_seen:
         return None
     if view.fork is None or assessment is None or assessment.head_sha != head_sha:
