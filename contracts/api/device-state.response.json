@@ -233,7 +233,7 @@
               "at": {"type": "string", "maxLength": 64}
             }
           },
-          "description": "ADR-1882 amendment of 2026-12-23: per task of the device's sessions whose Review 2 fell back to the base's review2_model because the preferred model could not be used for it, the newest reason (logs_read, credential, quota, start_failed, no_device), the model the reviewer ran on, the preferred model and when the hub decided it; the hub decides and starts the reviewer on that model, and its gates count that Review 2; the device decides nothing from it; absent from an older hub"
+          "description": "ADR-1882 amendment of 2026-12-23: per task of the device's sessions whose Review 2 fell back to the base's review2_model because the preferred model could not be used for it, the newest reason (credential, quota, start_failed, no_device; logs_read only in a fallback kept before 2026-12-23, which the hub no longer decides - ADR-1882 amendment \"production logs are no reason\"), the model the reviewer ran on, the preferred model and when the hub decided it; the hub decides and starts the reviewer on that model, and its gates count that Review 2; the device decides nothing from it; absent from an older hub"
         },
         "moved_target_rule_version": {
           "type": "integer",
@@ -666,7 +666,7 @@
               },
               "logs_read": {
                 "type": "boolean",
-                "description": "the hub ran a production log query for a session of the task that answered or has not finished (hub.log_query, ADR-775 section 3): no session of the task is started, resumed or moved to a model access outside Anthropic; kept after the task's close, the runner's wipe and a move to another device; absent means false"
+                "description": "the hub ran a production log query for a session of the task that answered or has not finished (hub.log_query, ADR-775 section 3): no session of the task is started, resumed or moved to a model access outside the permitted provider families (the first and the second agent program's families on their own access kinds, never DFX access; ADR-775 section 3 as amended on 2026-12-23); kept after the task's close, the runner's wipe and a move to another device; absent means false"
               },
               "task_closed": {
                 "type": "boolean",

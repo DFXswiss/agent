@@ -1224,6 +1224,40 @@ def test_a_session_on_the_admins_organizations_record_keeps_its_order_while_its_
     assert _current(keys, session)[1:3] == ("subscription", "own")
 
 
+def _read_logs(keys: Keys, session: str) -> None:
+    """The session's task has read production logs: an answered log query (`hub.log_query`, `access.LOGS_READ`)."""
+    keys.execute(
+        "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id, device_id,"
+        " logql, range_start, range_end, row_limit, direction, outcome, entries, started_at, finished_at)"
+        " SELECT %s, 1, s.org_id, s.wg_id, s.task_id, s.id, s.owner_id, s.device_id, '{app=\"api\"}', %s, %s, 10,"
+        " 'backward', 'ok', 0, %s, %s FROM hub.session s WHERE s.id = %s",
+        new_id(), T0, LATER, T0, T0, session,
+    )  # fmt: skip
+
+
+def test_after_a_read_of_production_logs_the_admins_organizations_record_still_serves_the_second_program(
+    keys: Keys, bound: None
+) -> None:
+    """Production logs bar no step of the second program's family (ADR-775 section 3, `access._logs_bar`), so a session
+    of the private organization whose task has read them is ordered X's record exactly as a session of X whose task has
+    read them, and keeps it while X's provider refuses that record (`_holds_organization`); with the switch off X's
+    record serves it neither before nor after the read."""
+    private, record, session = _program_scene(keys)
+    theirs = _pinned_session(keys)
+    _read_logs(keys, session)
+    _read_logs(keys, theirs)
+    _obeying(keys)
+    assert _decide(keys, theirs, T0) == Order("subscription", SHARED, record)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
+    _limit(keys, record, "blocked", session)
+    _decide(keys, session, T0 + timedelta(seconds=1), trigger=access.REFUSAL, again=True)
+    assert _current(keys, session)[1:4] == ("subscription", SHARED, record)
+    settings.bind(replace(keys.hub.config, features=WITHOUT))
+    other = _pinned_session(keys, org_id=private)
+    _read_logs(keys, other)
+    assert not _served(_decide(keys, other, T0 + timedelta(seconds=2)), record)
+
+
 def test_leaving_the_admins_organizations_record_names_its_release(keys: Keys, bound: None) -> None:
     """`Reader._former_program` judges the record the order names among every record the decision read: leaving X's
     used-up record for the owner's own record names `exhausted` with its release, not `removed` - also while the

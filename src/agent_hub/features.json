@@ -465,6 +465,14 @@
         "local": true
       }
     },
+    "rounds_from_hub": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "pull_records": {
       "environments": {
         "dev": false,
