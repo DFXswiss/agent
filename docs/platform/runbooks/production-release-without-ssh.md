@@ -14,7 +14,7 @@ The one-step release of [ADR-1821](../adr/1821-one-step-production-release-of-df
    The page stores the signature, sealed for the device, in the mailbox.
 5. The gate's next run takes the signature and verifies it itself against its own allowlist (namespace `dfx-deploy-prd`).
    Once as many distinct allowlisted keys signed as its `REQUIRED_KEYS` names, it starts its hook for exactly that commit; on `agent-core` that is one key, owner decision of 2026-12-21 ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key)).
-6. The hook on the device (DFXServer/dfxstuff `agent-hub/bin/deploy-gate-hook.sh`, mode `approved-commit`) runs the stack's `auto-release.sh` with backup; a commit that does not contain the running one is refused (`release-blocked`), each request ID runs once.
+6. The hook on the device (`agent-hub/bin/deploy-gate-hook.sh` of the infrastructure repository, mode `approved-commit`) runs the stack's `auto-release.sh` with backup; a commit that does not contain the running one is refused (`release-blocked`), each request ID runs once.
 7. The release is done when `GET https://agent.dfx.swiss/v1/health` answers `commit` = the approved commit (platform-release.md §0.1); the device's signed status on the approval page names it deployed.
 
 Nothing in the path is a session or an agent: the merge and the approval are a person's, the proposal and the release the device's.
@@ -57,6 +57,6 @@ The gate counts any key type of its allowlist (an SSH key, also one on a YubiKey
 
 ## 5. The device side, once
 
-The operator's steps on the production device stand in the order to run them in the stack's README of the infrastructure repository (DFXServer/dfxstuff `agent-hub/README.md`, "Einschalten: PRD-Release ohne SSH").
+The operator's steps on the production device stand in the order to run them in the stack's README of the infrastructure repository (`agent-hub/README.md`, "Einschalten: PRD-Release ohne SSH").
 They are: the gate with its keys and its mirror, its configuration with `REQUIRED_KEYS=1`, the target and reader key, the allowlist, the hook and `release-gated` with `mode approved-commit`, then the gate's timer and the publication timer of the runner package (`agent-hub-runner-publish`).
 Each is a change of a running system with its own go of the owner.

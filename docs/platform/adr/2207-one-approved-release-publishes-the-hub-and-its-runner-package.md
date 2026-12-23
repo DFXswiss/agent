@@ -13,7 +13,7 @@ It does not switch on [ADR-1821](1821-one-step-production-release-of-dfxswiss-ag
 ## Context
 
 - The production hub (`agent.dfx.swiss`, VM `agent-core`) is released by hand over SSH after a signature of an allowlisted key ([platform-release.md](../runbooks/platform-release.md) §0).
-- The receiving device's gate of ADR-849 (DFXServer/server `infrastructure/deploy-gate/`) proposes a commit of `main`, takes the approvals from the sealed mailbox, verifies them against its own allowlist and runs a hook; DFXServer/server#4279 lets a device count one key (`REQUIRED_KEYS=1`), and DFXServer/dfxstuff#153 adds the hook mode `approved-commit` for `agent-core`.
+- The receiving device's gate of ADR-849 (DFXServer/server `infrastructure/deploy-gate/`) proposes a commit of `main`, takes the approvals from the sealed mailbox, verifies them against its own allowlist and runs a hook; DFXServer/server#4279 lets a device count one key (`REQUIRED_KEYS=1`), and a pull request of the infrastructure repository adds the hook mode `approved-commit` for `agent-core`.
 - The runner package of own devices (ADR-074) is published by hand with the hub's release (platform-release.md step 2); a hub release that skips it leaves own devices on an older runner.
 - The package is built with macOS tools (`pkgbuild`, `codesign`) and notarised with an Apple Developer ID; its feed and manifest are signed with a release key (Ed25519) whose public half `src/agent_runner/install/release_keys.py` lists.
   A device trusts only the keys of its installed release.
@@ -36,7 +36,7 @@ It does not switch on [ADR-1821](1821-one-step-production-release-of-dfxswiss-ag
    This step may come before or after step 4.
 4. A person with a key of the allowlist approves the request on agent.dfx.swiss.
 5. The gate releases the hub of `C` (hook mode `approved-commit`, `auto-release.sh` with backup); the hub reports `C` in `/v1/health`.
-6. Then a timer of the same device (`agent-hub-runner-publish`, DFXServer/dfxstuff `agent-hub/bin/publish-runner-package.py`) publishes the runner package of `C` (section 3) into the hub's download area, package first, feed last.
+6. Then a timer of the same device (`agent-hub-runner-publish`, `agent-hub/bin/publish-runner-package.py` of the infrastructure repository) publishes the runner package of `C` (section 3) into the hub's download area, package first, feed last.
 
 The hub of a release comes before its runners (platform-release.md §0.2); outside the case of section 4a the device publishes a package of `C` only while the hub runs `C`.
 
@@ -83,14 +83,14 @@ The check needs no secret, and a device verifies the same signature again with t
 - A person: the merge of the release pull request, and the approval with an allowlisted key.
 - A holder of a release key: the build, the notarisation and the upload of the assets (section 2 step 3).
 - The production device: the proposal and the hub release (the gate and its hook), and the publication (its timer); nothing else.
-- An operator, once and with the owner's go for each step on the device: the gate, its configuration, the allowlist, the hook, the publication timer (DFXServer/dfxstuff `agent-hub/README.md`, "Einschalten: PRD-Release ohne SSH").
+- An operator, once and with the owner's go for each step on the device: the gate, its configuration, the allowlist, the hook, the publication timer (`agent-hub/README.md` of the infrastructure repository, "Einschalten: PRD-Release ohne SSH").
 
 ## Consequences
 
 - One approval releases the hub and, with the assets of its commit, the runner package; no session, agent or SSH connection is in the path.
 - A release key holder can publish a package without the other holder, and own devices move to a new holder's key once.
 - The hub stays a store of release files that it never signs or changes (ADR-074 section 7); the device's publication is a second writer of the download area beside the operator.
-- Until the publication timer runs on the device (DFXServer/dfxstuff), the package of a released commit is published by hand as [own-device-release.md](../runbooks/own-device-release.md) §4 says.
+- Until the publication timer runs on the device, the package of a released commit is published by hand as [own-device-release.md](../runbooks/own-device-release.md) §4 says.
 
 ## Alternatives considered
 
