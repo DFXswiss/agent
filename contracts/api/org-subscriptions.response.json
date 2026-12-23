@@ -37,6 +37,28 @@
       "minItems": 0,
       "maxItems": 1
     },
+    "records": {
+      "description": "only with the query records=sealed (ADR-1892 amendment of 2026-12-23): every claude_subscription record of the organization sealed under its credential key, by ID, in one answer, so an admin's client opens them all with one request to seal their addresses for the members (subscription.address) instead of one request per record",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "record": {
+            "$ref": "../common.json#/$defs/credential_record"
+          }
+        },
+        "required": [
+          "id",
+          "record"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 200
+    },
     "rotation_due": {
       "type": "boolean"
     },

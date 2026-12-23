@@ -930,7 +930,7 @@ Store wipe: the runner's store is deleted (identity kept); the first new outbox 
 
 ## 8. CI definitions
 
-All jobs run on GitHub-hosted runners (this repository is public: its tests run on GitHub Actions, never in a work VM,
+All jobs run on GitHub-hosted runners (this repository is public: its required checks run on GitHub Actions,
 [ADR-552](../adr/552-tests-of-public-repositories-run-on-github-actions.md)); every job stays under ten minutes: a
 suite that takes longer runs as a matrix of shards (`scripts/pytest_shard.py`, `PYTEST_SHARD=<index>/<count>`, the
 tests of every test file on one shard, the files dealt out by their measured seconds in
@@ -1084,8 +1084,8 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 
 - E2E, ATK, PERF and LIVE are not in GitHub CI (they need macOS with Lima and nested virtualization); they run on
   the work devices and produce a local CI report (A38 style) attached to the PR.
-- The GitHub checks above are the test evidence of a pull request; a work VM of the platform never runs them
-  instead (ADR-552).
+- The GitHub checks above are the test evidence of a pull request; a session's own test run (`test.run`) does not replace
+  them (ADR-552).
   `make platform-ci` (+ `make platform-ci-linux`) stays for a person's own machine.
 - PERF-01 is mandatory for every Claude Code version bump and every change
   of the golden image, managed settings, harness, sandbox code or gateway.

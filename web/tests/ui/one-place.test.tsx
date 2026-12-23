@@ -48,6 +48,10 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/github/:owner/:repo/pull/:number':
     'the GitHub-shaped deep link of one pull request (PR-DEEP-LINK), reached by its address, which a person pastes',
   '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
+  '/deploy/:target/:request':
+    'the approval page of one production deploy request (ADR-849 section 7), reached by the link its people receive',
+  '/deploy/:target/:request/keys':
+    'every approval key of the person, below the approval page: "Show all {n}" of its key list',
 };
 
 /** Each view and the one module that renders it. */
@@ -351,12 +355,17 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   },
   // ADR-1821 section 2: the person's two approval keys, set up inline where the release is approved
   ApprovalKeys: {
-    modules: ['src/ui/release/ReleaseCard.tsx', 'src/ui/release/ReleaseSection.tsx'],
+    modules: [
+      'src/ui/release/ReleaseCard.tsx',
+      'src/ui/release/ReleaseSection.tsx',
+      'src/ui/screens/deploy/DeployApprovalScreen.tsx',
+    ],
     reason:
       "the two key steps of the one-step release (no page to manage keys, the owner's order): in the dialog of the " +
       "card on the workgroup's pull request page while no release pull request is open, and inline in the release " +
       'action of the release pull request while the person has fewer than two registered keys - one component, the ' +
-      'same read of `GET /v1/me/approval-passkeys`, never both on one page',
+      'same read of `GET /v1/me/approval-passkeys`, never both on one page; and inline on the approval page of a ' +
+      'production deploy request (ADR-849 section 7) while the person has fewer than two keys',
   },
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
@@ -902,6 +911,11 @@ const SUB_PAGES: Readonly<
   '/github/:owner/:repo/pull/:number/all': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+  },
+  // every approval key of the person below the approval page of a production deploy request (ADR-849 section 7)
+  '/deploy/:target/:request/keys': {
+    landing: '/deploy/:target/:request',
+    module: 'src/ui/screens/deploy/DeployApprovalScreen.tsx',
   },
   // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },

@@ -2843,6 +2843,7 @@ Deltas of different subscriptions are not merged.
   (`credentials.acting.writing_owner`, ADR-636; else that read is skipped as `owner_gone`) -, and reports the ended ones to
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task.
+  With the hub's switch `rounds_from_hub` on (ADR-2032), a due pull request whose merge (with GitHub's time) or open state the hub served to this daemon's conflict watch is taken from there until the hub's `served_until` instead of being read; a close is always read at GitHub.
   A merged one carries its A38 review facts at the merged head (`reviews`, ADR-1153): `unread` until the hub's answer
   asked for them (`read_reviews`) and the device read them with the same identity after that report, both `none` for a
   base whose rule asks no A38 reviews; the hub names the session that gets the instruction of a merge obligation
@@ -5037,7 +5038,8 @@ Pipeline for every `request_operation`:
     still no `git` binary) streamed to scratch (≤ 512 MiB, `size_exceeded`) → read as untrusted (`gitwire`: pkt-line framing, side bands, `ERR` → `not_found`, pack header and the trailer of the repository's object format, SHA-1 or SHA-256; the objects are not parsed) → v2 bundle (a v3 bundle with `@object-format=sha256` for a SHA-256 repository;
     `refs/heads/head`, `refs/heads/base` when the base differs, `HEAD`) → plain tar with the one file → `files/import?dir=bundles/<owner>/<name>&replace=true`.
     GitHub serves every commit reachable from a ref of `repo`, pull-request heads included, so the head of a pull request from a fork - whatever the fork is called (HOT-56) - comes from the target repository.
-    In the work VM `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` (outside the mirrored `/workspace`) gives a clean checkout of `ref` with its file modes and the base commit: the input of `agent a38 run` (`docs/a38.md`).
+    In a VM of the session `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` (outside the mirrored `/workspace`) gives a clean checkout of `ref` with its file modes and the base commit.
+    `agent a38 run` takes that checkout in the test VM of `test.run` (`docs/a38.md`).
     No credential reaches the workspace or the work VM; the protected names of a checkout stay packed in the bundle
 - Type: `github.get_pull_request`
   - Steps: brief by default (HOT-52): one GraphQL query (`query BriefPull`, on the `graphql` budget, ADR-1052 section 2) for the pull request and the state of its head's check runs and statuses, asked again after 1 s and 2 s while `mergeable` is unknown;
@@ -5196,6 +5198,7 @@ of the kept answers is the token's digest, for a GitHub App's installation token
 repository and the permission set every token of that key shares (ADR-809 section 1) - for the reads of every
 operation type the one permission set of the read token, so they share one key per installation and repository
 (ADR-1052 section 1).
+Since 2026-12-23 (#2272) a write of content (`quota.CONTENT_WRITES`) leaves the repository's own answer kept, every other write of the daemon to the repository still ends it, and the answer of an empty repository (`size` no int above 0) is never answered from the kept answer, a GitHub App's neither.
 The conflict watch's rounds (`github_pr_watch`) read their pull requests and the tips of their branches with one GraphQL query
 per repository and key on the `graphql` budget, REST for whatever it cannot answer (`github.pullbatch`, ADR-809
 section 3).
@@ -5209,6 +5212,7 @@ waits for the checks of its commit; while the feed names a hook of the repositor
 event of the answer opened) the repository and the checks of a commit are answered from the kept answer for
 10 min (the slow fallback; a pull request never), and a `push` or `pull_request`
 event starts the next tick of `github_pr_watch` (every `events.TICK_S`, 120 s) early (at least 15 s after the last).
+Since 2026-12-23 (#2272) a `push` ends every kept answer of the repository except its own answer (`GET /repos/{r}`), which an event about the repository's settings (`events.SETTINGS_EVENTS`) ends.
 `github.get_checks` with
 `wait_seconds` (≤ 1 800) waits while the checks are `pending` for such an event, reads again after it or after the
 fallback time (10 min live, else 60 s), and answers `wait_ended` `finished`, `no_checks` (a commit without checks is waited for until a read after the fallback

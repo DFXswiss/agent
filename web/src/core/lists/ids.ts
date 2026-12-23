@@ -74,6 +74,8 @@ export const LIST_IDS = [
   'task.glance.pulls',
   // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK), the sub-page of its overview
   'pulls.deeplink',
+  // every approval key of the person on the sub-page of a production deploy request (ADR-849 section 7, C3 and C4)
+  'deploy.keys',
   // the history of a task (ADR-455 section 1)
   'task.history',
   // the links of a task (ADR-455 section 4, at most 1000)

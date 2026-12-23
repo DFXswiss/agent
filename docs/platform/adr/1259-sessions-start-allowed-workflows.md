@@ -11,6 +11,7 @@ Status: Accepted (2026-12-15)
 ## Context
 
 Since [ADR-552](552-tests-of-public-repositories-run-on-github-actions.md) a public repository's tests run only on GitHub's runners, and the platform refuses `test.run` for it.
+Since the addendum of ADR-552 of 2026-12-23 the platform no longer refuses it.
 Some artefacts of a pull request only a workflow of its repository produces: the visual baselines of `DFXswiss/app` (`.github/workflows/visual-update.yml`) and the Flutter goldens of `RealUnitCH/app` (`.github/workflows/golden-regenerate.yaml`).
 A session had no way to start such a workflow: task 01a276e6 (`DFXswiss/app#2023`) needed new visual baselines, and the orchestrator dispatched run 49433518364 by hand.
 `github.rerun` re-runs an existing run only, and a workflow with the trigger `workflow_dispatch` alone never has one.
