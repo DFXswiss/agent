@@ -182,7 +182,8 @@ def active_state(
 ) -> dict[str, Any]:
     """The desired state of an active device (module docstring); `device_kind` is the kind its key names (None for a
     key without one), required, so no caller leaves a section such as `guest_links` without it. The device's own row is
-    read once and kept for every section (`agent_hub.device.row`: about twelve probes of it per request before, #2290)."""
+    read once and kept for every section (`agent_hub.device.row`: about twelve probes of it per request before,
+    #2290)."""
     with device_row.kept(device_row.read(connection, device)):
         return _active_state(connection, device, config, now, device_kind=device_kind)
 
