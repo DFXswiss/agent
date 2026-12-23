@@ -445,6 +445,24 @@ def _comment(action: str, payload: Mapping[str, Any], repo: RepoFact) -> Comment
     )
 
 
+OBJECTS: Mapping[str, tuple[str, str]] = {
+    "pull_request": ("pull", "pull_request"),
+    "issue_comment": ("comment", "comment"),
+    "label": ("label", "label"),
+    "repository": ("repository", "repository"),
+}
+"""The kind of object each projected event names and the payload's key of it."""
+
+
+def named(event: str, payload: Mapping[str, Any]) -> tuple[str, int | None, int | None]:
+    """What a delivery names as far as its payload can be read, for the reason of a delivery the projector could not
+    apply: the kind and ID of its object (`delivery` and None when it names none readable) and its repository's ID."""
+    repository_id = _id(_obj(payload.get("repository")).get("id"))
+    kind, key = OBJECTS.get(event, ("delivery", ""))
+    object_id = _id(_obj(payload.get(key)).get("id")) if key else None
+    return (kind, object_id, repository_id) if object_id is not None else ("delivery", None, repository_id)
+
+
 def read(event: str, payload: Mapping[str, Any]) -> Facts:
     """The facts of one delivery (module docstring); `Missing` for a known event without a field it needs."""
     action = payload.get("action")

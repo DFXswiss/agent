@@ -296,7 +296,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
     }
     for statement, (params, index) in writes.items():
         assert f"Conflict Arbiter Indexes: {index}" in _plan(writer, statement, params), statement
-    assert set(store.STATEMENTS) == {*finds, *writes, store.OPEN}
+    assert set(store.STATEMENTS) == {*finds, *writes, store.OPEN, store.RECORD}
     with writer.transaction(force_rollback=True):
         for statement, (params, _index) in {**finds, **writes}.items():
             _each_call(_name(store, statement), functools.partial(writer.execute, statement, params))
@@ -305,7 +305,15 @@ def _store(writer: psycopg.Connection[Any]) -> None:
             "store.OPEN",
             lambda: writer.execute(store.OPEN, (UUID(int=next(counter)), "pull", middle, 25, "tie", None, 2, NOW)),
         )
-        _each_call("store.open_reason", lambda: store.open_reason(writer, store.Subject("delivery"), "failed", 2, NOW))
+        _each_call(
+            "store.RECORD",
+            lambda: writer.execute(
+                store.RECORD, (UUID(int=next(counter)), None, 25, "unreadable", None, 2, NOW, NOW, 2)
+            ),
+        )
+        _each_call(
+            "store.record_reason", lambda: store.record_reason(writer, store.Subject("delivery"), "failed", 2, NOW)
+        )
 
 
 def _compare(writer: psycopg.Connection[Any]) -> None:

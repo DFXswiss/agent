@@ -12,8 +12,12 @@ like the relay of ADR-1937 section 4.5; the webhook route keeps its statements. 
 
 A delivery the projector cannot apply does not stop it: the savepoint is rolled back alone, the failure is recorded in
 `hub.gh_sync_reason` - `unreadable` for a body that is no JSON object, `field_missing` with the field for a known event
-whose payload lacks one (for the object it names), `failed` with the class of the error for a value of its content the
-reader or a check of the database refuses (`CONTENT_ERRORS`) -, counted, and the position moves on. An error of the
+whose payload lacks one, `failed` with the class of the error for a value of its content the reader or a check of the
+database refuses (`CONTENT_ERRORS`) -, counted, and the position moves on. The reason names the repository and the
+object of the payload as far as it can be read (`facts.named`): an object's reason stays open until a newer fact of
+it closes it, and a reason of kind `delivery` - no object readable - is a recorded event, closed as it is recorded
+(`store.record_reason`); a body that is no JSON object names nothing, and its repository is the stored delivery's
+(`hub.github_delivery_raw.repository` of its `seq`). An error of the
 database itself - inside the savepoint or outside it - rolls the whole step back, so the position stays and the next
 pass takes the delivery again. An event or action this version does not
 project is counted `skipped` by its name; its repository is still kept.
@@ -94,20 +98,21 @@ def _project(connection: Any, delivery: store.Delivery, event: str, body: bytes,
     seq = delivery.seq
     payload = _payload(body)
     if payload is None:
-        store.open_reason(connection, store.Subject("delivery"), "unreadable", seq, now)
+        store.record_reason(connection, store.Subject("delivery"), "unreadable", seq, now)
         return "unreadable", event
     try:
         with connection.transaction():
             found = facts.read(event, payload)
             applied = store.apply(connection, found, delivery, now)
     except facts.Missing as missing:
-        repo = facts.repository(payload)
-        subject = store.Subject(missing.kind, missing.object_id, None if repo is None else repo.id)
-        store.open_reason(connection, subject, "field_missing", seq, now, detail=missing.field)
+        repository_id = facts.named(event, payload)[2]
+        subject = store.Subject(missing.kind, missing.object_id, repository_id)
+        store.note_reason(connection, subject, "field_missing", seq, now, detail=missing.field)
         return "failed", event
     except CONTENT_ERRORS as exc:  # the savepoint is rolled back alone; the position moves on (module docstring)
         LOG.warning("ghmirror.project seq=%d event=%s failed (%s)", seq, event, type(exc).__name__)
-        store.open_reason(connection, store.Subject("delivery"), "failed", seq, now, detail=type(exc).__name__)
+        subject = store.Subject(*facts.named(event, payload))
+        store.note_reason(connection, subject, "failed", seq, now, detail=type(exc).__name__)
         return "failed", event
     for table in applied.ties:
         count(connection, "tie", table, now)

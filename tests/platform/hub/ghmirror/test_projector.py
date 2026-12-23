@@ -444,22 +444,28 @@ def test_a_delivery_it_cannot_apply_never_stops_the_projector(
     assert one(writer, "SELECT seq FROM hub.gh_position WHERE name = 'projector'") == (steps[-1].seq,)
     assert one(writer, "SELECT count(*) FROM hub.gh_pull") == (1,)
 
+    # a reason of kind `delivery` is a recorded event, closed as it is recorded; the object's reason stays open
+    assert reasons_of(writer) == [("pull", 1213, 7, "field_missing", "pull_request.updated_at")]
     caplog.set_level("WARNING", logger="agent_hub.ghmirror")
-    for error in projector.CONTENT_ERRORS:
+    for index, error in enumerate(projector.CONTENT_ERRORS):
 
         def fail(*_: Any, error: type[BaseException] = error) -> None:
             raise error("boom")
 
         monkeypatch.setattr(store, "apply", fail)
-        failed = deliver(writer, [good], NOW)
+        number = 20 + index
+        failed = deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(number), "opened", 2000))], NOW)
         assert [(step.outcome, step.name) for step in failed] == [("failed", "pull_request")]
-        assert one(writer, "SELECT kind, cause, detail FROM hub.gh_sync_reason ORDER BY seq DESC LIMIT 1") == (
-            "delivery",
-            "failed",
-            error.__name__,
-        )
+        last = "SELECT kind, object_id, repository_id, cause, detail FROM hub.gh_sync_reason ORDER BY seq DESC LIMIT 1"
+        assert one(writer, last) == ("pull", 1200 + number, 7, "failed", error.__name__)
         assert one(writer, "SELECT seq FROM hub.gh_position WHERE name = 'projector'") == (failed[0].seq,)
     assert "ghmirror.project seq=" in caplog.text
+    again = deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(20), "edited", 2500))], NOW)
+    assert one(writer, "SELECT count(*) FROM hub.gh_sync_reason WHERE object_id = 1220") == (1,)  # one while open
+    assert again[0].outcome == "failed"
+    nothing = deliver(writer, [Sent("check_run", gh.event_payload("check_run", double()))], NOW)
+    assert one(writer, last) == ("delivery", None, 7, "failed", projector.CONTENT_ERRORS[-1].__name__)
+    assert one(writer, "SELECT closed_seq FROM hub.gh_sync_reason WHERE seq = %s", nothing[0].seq) == (nothing[0].seq,)
 
 
 @pytest.mark.parametrize("error", [RuntimeError, psycopg.OperationalError, psycopg.InterfaceError, KeyError])

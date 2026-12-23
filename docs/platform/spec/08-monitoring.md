@@ -371,13 +371,15 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   hub textfile, `agent_hub.ghmirror.figures`, only while the switch `github_mirror` is on)
   - Type: gauge
   - Labels: –
-- Metric: `agent_hub_github_mirror_deliveries_total` (the stored deliveries the projector took, by outcome - `projected`, `skipped` for an event or action this version does not project, `failed`, `unreadable` - and by the event or `<event>.<action>`; `hub.gh_count`) / `agent_hub_github_mirror_ties_total` (ties of the order rule, by table)
+- Metric: `agent_hub_github_mirror_deliveries_total` (the stored deliveries the projector took, by outcome - `projected`, `skipped` for an event or action this version does not project, `failed`, `unreadable` - and by the event or `<event>.<action>`; `hub.gh_count`;
+  a failed or unreadable delivery whose object cannot be read is counted here only, its reason of kind `delivery` being a recorded event) / `agent_hub_github_mirror_ties_total` (ties of the order rule, by table, each tie of an object once while its reason is open)
   - Type: counter
   - Labels: `outcome`, `name` / `table`
-- Metric: `agent_hub_github_mirror_reasons_open` (open reasons of `hub.gh_sync_reason`, by the kind of object and the cause) / `agent_hub_github_mirror_differences` (the comparison's current differences to `hub.core_pull` and `hub.core_review`, by subject and cause)
+- Metric: `agent_hub_github_mirror_reasons_open` (open reasons of the mirror's objects in `hub.gh_sync_reason`, by the kind of object and the cause - `tie`, `field_missing`, `failed`, `foreign`, `future`; reasons of kind `delivery` are recorded closed and are no part of it)
+  / `agent_hub_github_mirror_differences` (the comparison's current differences to `hub.core_pull` and `hub.core_review`, by subject and cause, `tie` among them)
   - Type: gauge
   - Labels: `kind`, `cause` / `subject`, `cause`
-- Metric: `agent_hub_github_mirror_differences_total` (the comparison's differences, each counted once when a row's cause turns to it; per UTC day in `hub.gh_count`, outcome `pull` or `review` - the measurement "differences per day by cause" of package S3)
+- Metric: `agent_hub_github_mirror_differences_total` (the comparison's differences: each change of a row's cause to a difference, counted on the UTC day of the change in `hub.gh_count`, outcome `pull` or `review` - the measurement "differences per day by cause" of package S3)
   - Type: counter
   - Labels: `subject`, `cause`
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)

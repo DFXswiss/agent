@@ -46,7 +46,7 @@ def test_the_figures_name_the_position_the_lag_the_outcomes_the_reasons_and_the_
         ("unreadable", "pull_request", 1),
     )
     assert found.ties == (("gh_pull", 1),)
-    assert found.reasons == (("delivery", "unreadable", 1), ("pull", "tie", 1))
+    assert found.reasons == (("pull", "tie", 1),)  # the unreadable delivery is a recorded event, not an open reason
     assert found.differences == (("pull", "mirror_behind", 1),)
     assert found.found == (("pull", "mirror_behind", 1),)
     shown = found.as_dict()

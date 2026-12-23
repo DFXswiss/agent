@@ -11,9 +11,12 @@ only while the switch `github_mirror` is on (`measured`; no statement of the mir
 | `agent_hub_github_mirror_lag_seconds` | gauge | - (age of the oldest delivery not projected yet; 0 without one) |
 | `agent_hub_github_mirror_deliveries_total` | counter | `outcome`, `name` (`DELIVERY_OUTCOMES`; event or action) |
 | `agent_hub_github_mirror_ties_total` | counter | `table` (ties the order rule settled by the larger digest) |
-| `agent_hub_github_mirror_reasons_open` | gauge | `kind`, `cause` (open reasons of `hub.gh_sync_reason`) |
+| `agent_hub_github_mirror_reasons_open` | gauge | `kind`, `cause` (open reasons of the objects; note 1) |
 | `agent_hub_github_mirror_differences` | gauge | `subject`, `cause` (current differences of the comparison) |
-| `agent_hub_github_mirror_differences_total` | counter | `subject`, `cause` (differences found, each once) |
+| `agent_hub_github_mirror_differences_total` | counter | `subject`, `cause` (each change of a row to a difference) |
+
+Note 1: a reason of kind `delivery` (no object readable) is recorded closed (`agent_hub.ghmirror.store.record_reason`):
+it is counted with its delivery's outcome in `agent_hub_github_mirror_deliveries_total` and is no open reason.
 
 The differences per day by cause are the rows of `hub.gh_count` with the outcome `pull` or `review`, and the
 projector's lag is `agent_hub_github_mirror_lag_seconds`: the two measurements the plan names for S3. The operator page

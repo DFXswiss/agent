@@ -177,6 +177,10 @@ OPEN = (
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
 )
 FIND_OPEN = "SELECT cause FROM hub.gh_sync_reason WHERE kind = %s AND object_id = %s AND closed_at IS NULL"
+RECORD = (
+    "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at, closed_at,"
+    " closed_seq) VALUES (%s, 'delivery', %s, %s, %s, %s, %s, %s, %s, %s)"
+)
 STATEMENTS = (
     FIND_REPO,
     WRITE_REPO,
@@ -193,6 +197,7 @@ STATEMENTS = (
     CLOSE,
     OPEN,
     FIND_OPEN,
+    RECORD,
 )
 """Every statement of the projector's writes; `tests/platform/hub/ghmirror/test_timing.py` times each of them."""
 
@@ -212,6 +217,27 @@ def open_reason(
     """Record a reason of `hub.gh_sync_reason` (appended; closed once by a newer fact, `CLOSE`)."""
     reason = UUID(uuid7(int(now.timestamp() * 1000)))
     connection.execute(OPEN, (reason, subject.kind, subject.object_id, subject.repository_id, cause, detail, seq, now))
+
+
+def record_reason(
+    connection: Any, subject: Subject, cause: str, seq: int, now: datetime, *, detail: str | None = None
+) -> None:
+    """Record the reason of a delivery whose object cannot be read (kind `delivery`): an event, closed as it is
+    recorded, so it is in no gauge of open reasons and nothing closes it later; it is counted with the delivery's
+    outcome in `hub.gh_count`."""
+    reason = UUID(uuid7(int(now.timestamp() * 1000)))
+    connection.execute(RECORD, (reason, subject.object_id, subject.repository_id, cause, detail, seq, now, now, seq))
+
+
+def note_reason(
+    connection: Any, subject: Subject, cause: str, seq: int, now: datetime, *, detail: str | None = None
+) -> None:
+    """The reason of a delivery the projector could not apply: recorded closed for a delivery whose object cannot be
+    read (`record_reason`), else opened for the object unless it has an open one of the same cause."""
+    if subject.kind == "delivery":
+        record_reason(connection, subject, cause, seq, now, detail=detail)
+    elif cause not in open_causes(connection, subject):
+        open_reason(connection, subject, cause, seq, now, detail=detail)
 
 
 @dataclass

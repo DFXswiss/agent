@@ -266,6 +266,21 @@ def test_a_label_event_gives_the_label_and_its_deletion() -> None:
         facts.read("label", payload)
 
 
+def test_a_delivery_names_its_object_and_repository_as_far_as_they_can_be_read() -> None:
+    assert facts.named("pull_request", opened()) == ("pull", 1212, 7)
+    comment = gh.issue_comment(double(), 12, "created", 2500, comment=9)
+    assert facts.named("issue_comment", comment) == ("comment", 9, 7)
+    assert facts.named("label", gh.label(double(), "ready", "edited")) == (
+        "label",
+        gh.label_object(double(), "ready")["id"],
+        7,
+    )
+    assert facts.named("repository", gh.event_payload("repository", double(), "edited")) == ("repository", 7, 7)
+    assert facts.named("check_run", gh.event_payload("check_run", double())) == ("delivery", None, 7)
+    assert facts.named("pull_request", _without(opened(), "pull_request", "id")) == ("delivery", None, 7)
+    assert facts.named("pull_request", {"pull_request": {"id": True}}) == ("delivery", None, None)
+
+
 def test_the_digest_of_a_fact_leaves_out_its_time() -> None:
     first = facts.read("pull_request", opened()).pull
     later = facts.read("pull_request", gh.pull_request(double(), pull(), "edited", 9000)).pull
