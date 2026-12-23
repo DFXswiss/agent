@@ -1,7 +1,8 @@
 """`scripts/pytest_shard.py` (ADR-552): the shards of a matrix are disjoint, together the whole suite, keep each test
-file whole and are dealt out by the measured seconds of `tests/platform/shard_seconds/`, one file per test file (the
-longest first to the shard with the fewest seconds, a file the table lacks with the default); without `PYTEST_SHARD`
-every test runs, an invalid value or a broken table stops the run."""
+file whole (a file above `PYTEST_SHARD_SPLIT` in pieces of its tests) and are dealt out by the measured seconds of
+`tests/platform/shard_seconds/`, one file per test file (the longest first to the shard with the fewest seconds, a file
+the table lacks with the default); without `PYTEST_SHARD` every test runs, an invalid value or a broken table stops the
+run."""
 
 from __future__ import annotations
 
@@ -232,6 +233,93 @@ def test_the_reports_of_a_run_renew_the_table(tmp_path: Path, capsys: pytest.Cap
     assert shard.main([str(table)]) == 2
 
 
+def test_the_reports_of_a_file_in_pieces_add_up(tmp_path: Path) -> None:
+    """A file dealt out in pieces (`SPLIT_VARIABLE`) is named by the report of each shard of a piece: the table gets
+    the sum, the seconds of the whole file."""
+    table = tmp_path / "seconds"
+    shard.write_seconds(table, {"test_old.py": 9.0})
+    reports = [tmp_path / "one.json", tmp_path / "two.json"]
+    reports[0].write_text(json.dumps({"shard": "1/2", "files": {"test_big.py": 100.2, "a.py": 1.0}}), encoding="utf-8")
+    reports[1].write_text(json.dumps({"shard": "2/2", "files": {"test_big.py": 99.9}}), encoding="utf-8")
+    assert shard.main([str(table), *map(str, reports)]) == 0
+    assert shard.load_seconds(table) == {"test_old.py": 9.0, "test_big.py": 200.1, "a.py": 1.0}
+
+
+def test_a_file_above_the_split_limit_is_dealt_out_in_pieces() -> None:
+    seconds = {"big.py": 250.0, "mid.py": 100.0, "small.py": 30.0}
+    # without a limit, or with none above it, `deal` places whole files as `assign` does
+    for limit in (None, 250.0, 1000.0):
+        assert shard.deal(seconds, 3, seconds, limit) == {
+            name: [number] for name, number in shard.assign(seconds, 3, seconds).items()
+        }
+    # big.py in two pieces of 125: one to shard 1, one to shard 2; mid.py to shard 3; small.py to shard 3 (100 < 125)
+    assert shard.deal(seconds, 3, seconds, 180.0) == {"big.py": [1, 2], "mid.py": [3], "small.py": [3]}
+    # fewer shards than pieces: pieces share a shard, nothing is lost
+    assert shard.deal({"big.py": 1000.0}, 2, {"big.py": 1000.0}, 180.0) == {"big.py": [1, 2, 1, 2, 1, 2]}
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "x", "nan", "inf"])
+def test_an_invalid_split_limit_stops_the_run(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv(shard.SPLIT_VARIABLE, value)
+    with pytest.raises(shard.ShardError, match=shard.SPLIT_VARIABLE):
+        shard.split_limit()
+
+
+@pytest.mark.parametrize("count", [2, 3, 4])
+def test_the_pieces_of_a_split_file_are_disjoint_and_together_the_file(
+    monkeypatch: pytest.MonkeyPatch, suite: Path, count: int
+) -> None:
+    """A listed file above `SPLIT_VARIABLE` is collected by the shards of its pieces only, each keeps every
+    `len(pieces)`-th of its tests, and the shards stay the whole suite, every test on exactly one."""
+    table = shard.SECONDS_FILE
+    table.write_text(json.dumps({"files": {"a/test_one.py": 300, "b/test_four.py": 20}}), encoding="utf-8")
+    monkeypatch.setenv(shard.SPLIT_VARIABLE, "180")
+    paths = [suite / name for name in SUITE]
+    dealt = shard.deal(SUITE, count, shard.load_seconds(table), 180.0)
+    assert len(dealt["a/test_one.py"]) == 2
+    seen: list[str] = []
+    for index in range(1, count + 1):
+        monkeypatch.setenv(shard.VARIABLE, f"{index}/{count}")
+        config = SuiteConfig(suite, ["a", "b"])
+        shard.pytest_configure(config)
+        assert getattr(config, shard.SPLIT) == {"a/test_one.py": dealt["a/test_one.py"]}
+        found = collect(config, paths)
+        collected = {item.nodeid.split("::")[0] for item in found}
+        assert ("a/test_one.py" in collected) == (index in dealt["a/test_one.py"])
+        shard.pytest_collection_modifyitems(config, found)
+        seen.extend(item.nodeid for item in found)
+        # of the split file each shard of a piece keeps the tests of its piece, in turn by collection order
+        kept = [int(item.nodeid.rsplit("_", 1)[1]) for item in found if item.nodeid.startswith("a/test_one.py")]
+        pieces = dealt["a/test_one.py"]
+        assert kept == [n for n in range(3) if pieces[n % len(pieces)] == index]
+    assert sorted(seen) == sorted(f"{name}::test_{n}" for name in SUITE for n in range(3))
+
+
+def test_ignore_collect_of_a_split_file(suite: Path) -> None:
+    config = SuiteConfig(suite, ["a", "b"])
+    setattr(config, shard.LISTED, (2, {"b/test_four.py": 1}))
+    setattr(config, shard.SPLIT, {"a/test_one.py": [1, 2]})
+    assert shard.pytest_ignore_collect(suite / "a" / "test_one.py", config) is None  # shard 2 holds a piece
+    setattr(config, shard.LISTED, (3, {"b/test_four.py": 1}))
+    assert shard.pytest_ignore_collect(suite / "a" / "test_one.py", config) is True  # shard 3 holds none
+
+
+def test_the_shards_split_as_the_plan_counts() -> None:
+    """The job `runner` sets `SPLIT_VARIABLE` to the plan's `SHARD_SECONDS`, so a shard splits exactly the files the
+    plan counted in pieces; the jobs `realhub` and `timing` run no shard and set none."""
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "platform-runner.yml").read_text(encoding="utf-8"))
+    spec = importlib.util.spec_from_file_location("affected_tests_for_split", ROOT / "scripts" / "affected_tests.py")
+    assert spec is not None
+    assert spec.loader is not None
+    affected = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = affected
+    spec.loader.exec_module(affected)
+    assert float(workflow["jobs"]["runner"]["env"][shard.SPLIT_VARIABLE]) == affected.SHARD_SECONDS
+    for job in ("realhub", "timing"):
+        assert shard.SPLIT_VARIABLE not in workflow["jobs"][job]["env"]
+        assert shard.VARIABLE not in workflow["jobs"][job]["env"]
+
+
 def test_a_missing_table_stops_the_run(tmp_path: Path) -> None:
     with pytest.raises(shard.ShardError, match="no table"):
         shard.load_seconds(tmp_path / "absent.json")
@@ -359,6 +447,8 @@ def suite(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     table.write_text(json.dumps({"files": {"a/test_one.py": 30, "b/test_four.py": 20}}), encoding="utf-8")
     monkeypatch.setattr(shard, "SECONDS_FILE", table)
     monkeypatch.delenv(shard.REPORT_VARIABLE, raising=False)
+    # the job `runner` sets it for its own run; a test sets it where it means to
+    monkeypatch.delenv(shard.SPLIT_VARIABLE, raising=False)
     return root
 
 

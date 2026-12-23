@@ -1010,8 +1010,9 @@ worker-second on 14 December, 504 s with the longest setup seen, 7 % below the 9
 `plan` computes their count on every run, the fewest that keep each within that limit, a file the table lacks at the
 shard plugin's default (`whole_suite_shards`, at most `MAX_SHARDS`), so new test files raise it without a change of
 the scripts.
-A test file that alone holds more than the limit runs in a shard of its own, and the log of `plan` names it to be split
-(ADR-552).
+A test file that alone holds more than the limit runs in pieces of its tests in as many shards (`PYTEST_SHARD_SPLIT` of
+the job `runner`, `deal` of `scripts/pytest_shard.py`), so no shard holds more than the limit, and the log of `plan`
+names it (ADR-552).
 `combine` checks that every module of the gate is in the coverage data (`scripts/ci_plan.py measured`) and enforces
 100 %.
 A manual run of `test`

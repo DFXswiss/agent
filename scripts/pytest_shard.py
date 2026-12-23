@@ -37,6 +37,15 @@ lacks (outside the rootdir, or another suite) is collected by every shard and de
 suite whose table is elsewhere (`test.yml`) every file is. A file named as an argument itself is collected by every
 shard (pytest does not ask `pytest_ignore_collect` about it) and kept by its listed shard only.
 
+With `PYTEST_SHARD_SPLIT=<seconds>` (the job `runner` of `platform-runner.yml` sets `SHARD_SECONDS` of
+`scripts/affected_tests.py`), a listed test file whose measured seconds exceed that limit is no longer kept whole: it
+becomes `ceil(seconds / limit)` pieces of equal seconds (`pieces`), which `deal` places like files, and each shard of a
+piece collects the file and keeps the tests of its piece: the file's tests in collection order, dealt out in turn
+(the i-th test to piece i mod the count), so the parameters of one heavy test spread over the pieces. Its module
+fixtures run once per piece. A file at or below the limit, every unlisted file and every run without the variable keep
+their files whole, as before. With two workers per shard a file above the limit would otherwise give each worker more
+than the shard's limit per worker (release suites of staging 43e2a805: five files of 201 to 302 worker-seconds).
+
 With `PYTEST_SHARD_REPORT=<file>`, the controlling process (not an xdist worker) writes the seconds each test file of
 the run took (setup, call and teardown of its tests, summed over the workers) as `{"shard": "<index>/<count>",
 "files": {...}}` to that file, rewritten whenever the next report belongs to another test file (and at the end), so a
@@ -48,6 +57,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import math
 import os
 import re
 import sys
@@ -62,6 +72,8 @@ shards `--ignore` the directory). `listed_files` leaves them out, so the shards 
 plan counts them (`scripts/affected_tests.py`)."""
 VARIABLE = "PYTEST_SHARD"
 REPORT_VARIABLE = "PYTEST_SHARD_REPORT"
+SPLIT_VARIABLE = "PYTEST_SHARD_SPLIT"
+"""The measured seconds above which a listed test file is dealt out in pieces (module docstring); unset: none is."""
 SECONDS_FILE = Path(__file__).resolve().parents[1] / "tests" / "platform" / "shard_seconds"
 """The committed table: a directory of one file per test file (module docstring)."""
 SUFFIX = ".json"
@@ -149,8 +161,52 @@ def assign(paths: Iterable[str], count: int, seconds: Mapping[str, float]) -> di
     return shards
 
 
+def pieces(seconds: float, limit: float | None) -> int:
+    """The pieces a test file of `seconds` is dealt out in: `ceil(seconds / limit)` above `limit`, else one (also
+    without a limit)."""
+    if limit is None or seconds <= limit:
+        return 1
+    return math.ceil(seconds / limit)
+
+
+def deal(paths: Iterable[str], count: int, seconds: Mapping[str, float], limit: float | None) -> dict[str, list[int]]:
+    """{test file: the 1-based shard of each of its pieces among `count`}: every file in `pieces` of equal seconds,
+    the longest piece first (ties by path, then by piece), each to the shard with the fewest seconds so far, as
+    `assign` deals whole files; without a file above `limit` the same shards as `assign`."""
+    loads = [0.0] * count
+    found: list[tuple[float, str, int]] = []
+    for path in set(paths):
+        total = seconds.get(path, DEFAULT_SECONDS)
+        parts = pieces(total, limit)
+        found += [(total / parts, path, piece) for piece in range(parts)]
+    shards: dict[str, list[int]] = {}
+    for weight, path, _piece in sorted(found, key=lambda entry: (-entry[0], entry[1], entry[2])):
+        index = min(range(count), key=lambda shard: (loads[shard], shard))
+        shards.setdefault(path, []).append(index + 1)
+        loads[index] += weight
+    return shards
+
+
+def split_limit() -> float | None:
+    """The limit of `SPLIT_VARIABLE`, None when it is unset or empty; a value that is no positive number stops the
+    run."""
+    value = os.environ.get(SPLIT_VARIABLE, "").strip()
+    if not value:
+        return None
+    try:
+        limit = float(value)
+    except ValueError:
+        limit = 0.0
+    if not math.isfinite(limit) or limit <= 0:
+        raise ShardError(f"{SPLIT_VARIABLE} must be a positive number of seconds, not {value!r}")
+    return limit
+
+
 LISTED = "_pytest_shard_listed"
 """The attribute of the pytest config that holds `{listed test file: its shard}` (`pytest_configure`)."""
+SPLIT = "_pytest_shard_split"
+"""The attribute of the pytest config that holds `{listed test file dealt out in pieces: the shard of each piece}`
+(`pytest_configure`, `SPLIT_VARIABLE`)."""
 
 
 def listed_files(config: Any) -> list[str] | None:
@@ -186,7 +242,11 @@ def pytest_ignore_collect(collection_path: Path, config: Any) -> bool | None:
     root = Path(config.rootpath).resolve()
     if not path.is_relative_to(root):
         return None
-    shard = shards.get(path.relative_to(root).as_posix())
+    name = path.relative_to(root).as_posix()
+    split: dict[str, list[int]] = getattr(config, SPLIT, {})
+    if name in split:
+        return None if index in split[name] else True
+    shard = shards.get(name)
     return True if shard is not None and shard != index else None
 
 
@@ -196,17 +256,31 @@ def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
         return
     index, count = parse(value)
     listed: dict[str, int] = getattr(config, LISTED, (index, {}))[1]
+    split: dict[str, list[int]] = getattr(config, SPLIT, {})
     # the collected files the listing lacks: every shard collects all of them, and deals out just those
     rest = assign(
-        (name for name in (item.nodeid.split("::", 1)[0] for item in items) if name not in listed),
+        (
+            name
+            for name in (item.nodeid.split("::", 1)[0] for item in items)
+            if name not in listed and name not in split
+        ),
         count,
         load_seconds(SECONDS_FILE),
     )
     shards = {**rest, **listed}
     kept: list[Any] = []
     dropped: list[Any] = []
+    # a file dealt out in pieces: its tests in collection order, the i-th to piece i mod the count of its pieces
+    position: dict[str, int] = {}
     for item in items:
-        (kept if shards[item.nodeid.split("::", 1)[0]] == index else dropped).append(item)
+        name = item.nodeid.split("::", 1)[0]
+        if name in split:
+            order = position.get(name, 0)
+            position[name] = order + 1
+            mine = split[name][order % len(split[name])] == index
+        else:
+            mine = shards[name] == index
+        (kept if mine else dropped).append(item)
     items[:] = kept
     if dropped:
         config.hook.pytest_deselected(items=dropped)
@@ -242,16 +316,35 @@ def pytest_configure(config: Any) -> None:
         index, count = parse(value)
         files = listed_files(config)
         if files is not None:
-            setattr(config, LISTED, (index, assign(files, count, load_seconds(SECONDS_FILE))))
+            limit = split_limit()
+            seconds = load_seconds(SECONDS_FILE)
+            if limit is None:
+                setattr(config, LISTED, (index, assign(files, count, seconds)))
+            else:
+                dealt = deal(files, count, seconds, limit)
+                whole = {name: shards[0] for name, shards in dealt.items() if len(shards) == 1}
+                setattr(config, LISTED, (index, whole))
+                setattr(config, SPLIT, {name: shards for name, shards in dealt.items() if len(shards) > 1})
     path = os.environ.get(REPORT_VARIABLE, "")
     # an xdist worker sends its reports to the controller, which counts every test once
     if path and not hasattr(config, "workerinput"):
         config.pluginmanager.register(Report(path, os.environ.get(VARIABLE, "")), "pytest_shard_report")
 
 
+def _report_shard(path: Path) -> str:
+    """The shard (`<index>/<count>`) a report names, empty for a report without one (a run without `PYTEST_SHARD`)."""
+    try:
+        shard = json.loads(path.read_text(encoding="utf-8")).get("shard", "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return shard.strip() if isinstance(shard, str) else ""
+
+
 def main(argv: list[str]) -> int:
-    """`pytest_shard.py <table directory> <report>...`: renew the table from the reports of the shards of a run (each
-    test file runs in one shard, so a file two reports name is refused); a test file no report names keeps its file."""
+    """`pytest_shard.py <table directory> <report>...`: renew the table from the reports of the shards of a run; a test
+    file several reports name (a file dealt out in pieces, `SPLIT_VARIABLE`) gets the sum of their seconds, and a report
+    of a shard another report already named (the same report twice) is refused; a test file no report names keeps its
+    file."""
     if len(argv) < 2:
         print("usage: pytest_shard.py <table directory> <report>...", file=sys.stderr)
         return 2
@@ -260,13 +353,19 @@ def main(argv: list[str]) -> int:
         print(f"{table}: no table directory", file=sys.stderr)
         return 2
     files: dict[str, float] = {}
+    seen: set[str] = set()
     try:
         for report in reports:
             measured = load_seconds(report)
-            twice = sorted(set(files) & set(measured))
-            if twice:
-                raise ShardError(f"{report}: test files another report names too: {twice}")
-            files.update(measured)
+            shard = _report_shard(report)
+            if shard in seen:
+                raise ShardError(f"{report}: shard {shard} another report names too")
+            if shard:
+                seen.add(shard)
+            elif set(files) & set(measured):
+                raise ShardError(f"{report}: test files another report names too: {sorted(set(files) & set(measured))}")
+            for name, seconds in measured.items():
+                files[name] = round(files.get(name, 0.0) + seconds, 1)
         write_seconds(table, files)
     except ShardError as error:
         print(error, file=sys.stderr)

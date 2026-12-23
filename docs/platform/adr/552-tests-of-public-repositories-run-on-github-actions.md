@@ -157,9 +157,12 @@ removed it until the pin moved); its pull requests need no author report, and th
   suite, and all of them ran out of time.
   The count is capped at `MAX_SHARDS` (192, three quarters of the 256 jobs GitHub allows in one matrix; 128 while a
   shard ran four workers); a suite that needs more runs in 192 shards, and the log of `plan` says so.
-  A test file that alone holds more than `SHARD_SECONDS` runs in a shard of its own, because no shard count can split
-  a file and the limit keeps about 7 % to the 9 minutes on the slowest runner seen, so a file a little above it still
-  passes; the log of `plan` names the file, which is split before it runs out of time.
+  A test file that alone holds more than `SHARD_SECONDS` runs in pieces of its tests: `ceil(seconds / SHARD_SECONDS)`
+  pieces of equal seconds, placed like files, each shard of a piece keeping every n-th test of the file in collection
+  order (`PYTEST_SHARD_SPLIT` of the job `runner`, `deal` of `scripts/pytest_shard.py`), so no shard holds more than
+  `SHARD_SECONDS`, 90 per worker; the log of `plan` names the file, since each piece pays its module fixtures.
+  Until the shards ran two workers such a file ran whole in a shard of its own; with two workers it would have given
+  each worker up to 151 worker-seconds (`hub/backup/test_restore.py`, 302.3).
   Every test
   job has at most 9 minutes (the legacy shards and `timing` at most 7), the
   `scope` jobs before the shards at most 3 and the jobs after them at most 2, so every job stays under ten minutes.
