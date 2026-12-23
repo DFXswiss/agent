@@ -64,8 +64,9 @@ PAGE = 1000
 OWN, USER_MODE = "own", "user"
 """The two modes of an account (module docstring)."""
 MEMBER_NAME = "member.name"
-SUBSCRIPTION_ADDRESS = "subscription.address"
 """The kind of a name an admin gives to a member or an invitation (ADR-073)."""
+SUBSCRIPTION_ADDRESS = "subscription.address"
+"""The kind of a subscription's address sealed for the organization's members (ADR-1892 amendment of 2026-12-23)."""
 KeyRing = dict[tuple[str, str, int], bytes]
 
 
