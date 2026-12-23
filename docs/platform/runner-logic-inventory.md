@@ -2146,6 +2146,8 @@ covers that.
   - Kind: threshold, local-state, measure-decide
   - Where: `src/agent_runner/github/quota.py` `fresh_for`, `keeps`, `ResponseCache.fresh`, `ResponseCache.written` (178-199, 404-417)
   - Decides: that the repository's answer is reused for 300 s and check runs for 60 s unless this daemon wrote to the repository; a merge's gates (`github.merge`, an auto-merge attempt) always ask.
+    Since 2026-12-23 (#2272) a write of content (`quota.CONTENT_WRITES`) by this daemon does not end the reuse of the repository's answer.
+    Since 2026-12-23 (#2272) the answer of an empty repository (`size` no int above 0) is never reused, for an App's answer too.
   - Package: WP-30
 - ID: GB-30
   - Risk: medium
@@ -3036,6 +3038,7 @@ covers that.
   - Where: `src/agent_runner/github/events.py` `PULL_S` (74), `LIVE_S` (75), `REFUSED_S` (76), `KEEPER_MIN_S` (77), `apply` (150), `opens` (209), `route` (217), `pull` (248), `run` (306), `keeper_pause` (318); `src/agent_runner/github/quota.py` `ResponseCache.set_live` (479), `ResponseCache.is_live` (484), `ResponseCache.touch` (466); `src/agent_runner/github/client.py` `GitHubClient._fresh` (577)
   - Decides: that the feed is read on every hint and at least every 60 s, from the feed's current end at a daemon's first read, and not for 3600 s after a `403`; that an owner's hooks count as live for 180 s after an answer, only while this device holds the key of the epoch the hub names and every event of that answer opened (then the fresh windows of GB-29 grow to 600 s);
     which kept answers an event ends (a `push` all of the repository, a failed or new check event the commit's checks, a successful or running one nothing); and that a `push` or `pull_request` starts the conflict watch's next tick early (the keeper's round until ADR-1316 P9a), at least 15 s after the event (GB-40).
+    Since 2026-12-23 (#2272) a `push` no longer ends the repository's own answer (`GET /repos/{r}`).
   - Package: WP-30
 - ID: GA-43
   - Risk: medium

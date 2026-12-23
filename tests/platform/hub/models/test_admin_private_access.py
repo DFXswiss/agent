@@ -5,9 +5,10 @@ organization; a member who is no admin, another person's private organization, a
 and an admin who lost the role get nothing new, and with the switch `admin_private_accesses` off nothing changes. The
 decision and the hold stay the private organization's (`access_decision.org_id`, `urgency_hold.org_id`). Only a device
 whose runner announced `model.admin_private` gets such an order, and the private organization's views (its model
-picker, its quotas, its default access kind, its figure, its health state) count an organization only while a device
-of the private organization can serve it. Every switch is read from the configuration of the request, the job or the
-decision's binding - also right after a start, before the first binding."""
+picker, its quotas, its default access kind, its figure) count an organization only while a device of the private
+organization can serve it; its health state counts only its own records (develop's #2282). Every switch is read from
+the configuration of the request, the job or the decision's binding - also right after a start, before the first
+binding."""
 
 from __future__ import annotations
 
@@ -336,7 +337,7 @@ def test_a_device_enrolled_in_the_admins_organization_without_a_workgroup_there_
 def test_a_device_that_is_only_a_member_of_the_private_organization_promises_nothing(keys: Keys, bound: None) -> None:
     """The views of the private organization count the admin's organization only through a device assigned to a
     workgroup of the private organization (`shared.IN_PRIVATE`): a device that is only a member there runs no session
-    of it, so its picker, default, quotas, figure, health state and occasions promise nothing through it."""
+    of it, so its picker, default, quotas, figure and occasions promise nothing through it."""
     private, _record, _session_id = _scene(keys)
     writer = keys.bill.scene.writer.id
     assert _offered(keys, private)
@@ -933,9 +934,13 @@ def test_the_urgency_job_keeps_the_figures_of_the_admins_organization_only_while
     assert float(found[private]) == pytest.approx(float(found[keys.org]))
 
 
-def test_the_health_job_follows_the_switch_of_its_configuration(keys: Keys, states: StateStore) -> None:
-    """`health.jobs.refresh_subscription_state` for a configured private organization: on, a subscription of the
-    admin's organization that waits for its owner makes the private organization wait; off, it is ok."""
+def test_the_health_state_of_a_private_organization_counts_nothing_of_an_admin_organization(
+    keys: Keys, states: StateStore
+) -> None:
+    """`health.jobs.refresh_subscription_state` for a configured private organization counts only the records the
+    private organization owns itself (develop's #2282, owner decision of 2026-12-23): a member's record released to the
+    admin's organization that waits for its owner leaves it ok, with the switch `admin_private_accesses` on as off -
+    the health state is no view of ADR-1907 since that change."""
     private, _record, _session_id = _scene(keys)
     writer = keys.bill.scene.writer.id
     waiting = _further(keys, writer, 20)
@@ -948,9 +953,9 @@ def test_the_health_job_follows_the_switch_of_its_configuration(keys: Keys, stat
         LATER,
         keys.device.id,
     )
-    assert health_jobs.refresh_subscription_state(_job(keys, health_subscription_org=private)) is True
     now = keys.hub.clock()
-    assert states.served(private, now).state.status == "waiting"
+    assert health_jobs.refresh_subscription_state(_job(keys, health_subscription_org=private)) is True
+    assert states.served(private, now).state.status == "ok"
     assert health_jobs.refresh_subscription_state(_job(keys, WITHOUT, health_subscription_org=private)) is True
     assert states.served(private, now).state.status == "ok"
 
