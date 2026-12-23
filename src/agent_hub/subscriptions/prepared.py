@@ -150,12 +150,14 @@ DIRTY_FILES = (
     " ORDER BY stored_at, device_id, label, bucket LIMIT %(page)s"
 )
 """The same of the token files' samples, along the index `operator_sample_stored`."""
-DIRTY_PAGE = 500
+DIRTY_PAGE = 200
 """The rows of one page of `DIRTY_RECORDS` and `DIRTY_FILES`: what one statement reads, however long ago the last
 pass began (passes that failed for days). Each is an index-only scan that reads a row from the table while its page is
 not all-visible, and rows stored at once (one transaction, `stored_at` alike) follow in the index by record and bucket,
-not in the order of the table: on a table never vacuumed a page of 2,000 such rows took 130.5 and 136.4 ms cold, one
-of 500 38.3 and 41.4 ms (V11)."""
+not in the order of the table, so each row of a page may be a page of the table: on a table never vacuumed a page of
+500 such rows took 62.7 to 135.5 ms cold on a one-core VM with slower reads (the review of c807b8df); a page of 200
+reads 205 pages of the table, 10.3 to 13.9 ms cold right after a load of 2.3 million samples on the VM of #2028 (500
+rows there 36.7 to 42.9 ms; V11)."""
 NEVER = datetime(1, 1, 1, tzinfo=UTC)
 """A bucket before every bucket: the start of the first page's key."""
 SAMPLED = (
@@ -169,10 +171,11 @@ SAMPLED = (
 )
 """One page of the records with a sample after `after`, by a loose scan of the samples' primary key: one probe per
 record with samples, never a read of the credentials without any (`_discovered`)."""
-OWNERS_PAGE = 500
+OWNERS_PAGE = 200
 """The records of one statement of `OWNERS`: each is a row of `hub.credential` read through its primary key, on a hub
 with many credentials a page of the table each (cold, at 100,000 credentials, 2,000 records took up to 186.6 ms and
-1,000 up to 100.1 ms; 500 32.3 to 32.5 ms; V11)."""
+1,000 up to 100.1 ms; 500 up to 123.9 ms in the minutes after a load on a one-core VM with slower reads, 200 there
+35.4 to 40.3 ms; on the VM of #2028 right after the load 200 records 25.0 to 38.0 ms and 500 44.8 to 82.4 ms; V11)."""
 DISCOVERY_PAGE = 200
 """The records of one page of `SAMPLED`: each probe reads its key from the table while the page of its sample is not
 all-visible (a table never vacuumed or restored, V11), so a page reads at most this many rows of the table. The first

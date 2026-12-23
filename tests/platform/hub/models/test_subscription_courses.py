@@ -668,6 +668,35 @@ def test_a_computation_left_on_a_series_no_pass_prepares_is_cleared(keys: Keys) 
     assert _parts_of(keys, shared) == _parts_of(keys, courses.record_series(record))
 
 
+def test_the_request_reads_its_series_in_pages(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #2028 at c807b8df: a series whose parts do not compress is read from the TOAST table as well, so the
+    request reads at most `courses.READ_PAGE` series per statement (100); with pages of one series it finds the same
+    series."""
+    assert courses.READ_PAGE == 100
+    _user, records, query = _records(keys)
+    run_pass(keys.hub)
+    span = history.checked(query["since"], query["until"], query["step"], keys.hub.clock())
+    wanted = [courses.record_series(record) for record in records] + ["r:none"]
+    with keys.hub.pool.connection() as connection:
+        whole = courses.read(connection, wanted, span)
+        monkeypatch.setattr(courses, "READ_PAGE", 1)
+        statements: list[int] = []
+        execute = connection.execute
+
+        def counted(statement: Any, params: Any = None, **kwargs: Any) -> Any:
+            if statement == courses.READ:
+                statements.append(len(params[1]))
+            return execute(statement, params, **kwargs)
+
+        monkeypatch.setattr(connection, "execute", counted)
+        paged = courses.read(connection, wanted, span)
+    assert statements == [1, 1, 1]
+    assert set(paged) == set(whole) == {courses.record_series(record) for record in records}
+    assert {key: (series.codes, series.general.tobytes()) for key, series in paged.items()} == {
+        key: (series.codes, series.general.tobytes()) for key, series in whole.items()
+    }
+
+
 def test_the_series_keep_their_pages_without_a_vacuum(keys: Keys) -> None:
     """Every pass updates every series: the table leaves half of each page free for the next versions of its rows
     (`fillfactor` 50), so the update stays on the page and a later read of it removes the former versions without a
@@ -1076,11 +1105,13 @@ def test_discovery_and_the_prepared_series_are_read_page_by_page(keys: Keys, mon
 
 
 def test_the_owners_of_a_page_of_records_probe_each_use_once(keys: Keys) -> None:
-    """Review 2 of #2028 at 423a1fe4: `OWNERS` reads at most `OWNERS_PAGE` records per statement, each a row of
-    `hub.credential` and on a cold hub a page of the table (2,000 records up to 186.6 ms cold, 500 up to 55.0 ms; V11),
-    and probes the use of each record once (a `LIMIT 1` per record), never the whole of `hub.subscription_use` in a
-    hashed subplan."""
-    assert prepared.OWNERS_PAGE == 500
+    """Review 2 of #2028 at 423a1fe4 and Review 1 of c807b8df: `OWNERS` reads at most `OWNERS_PAGE` records per
+    statement, each a row of `hub.credential` and on a cold hub a page of the table (2,000 records up to 186.6 ms cold,
+    500 up to 123.9 ms after a load on a slower VM, 200 there up to 40.3 ms; V11), and probes the use of each record
+    once (a `LIMIT 1` per record), never the whole of `hub.subscription_use` in a hashed subplan. The samples stored
+    since the last pass are read in pages of the same size (`DIRTY_PAGE`, a page of the table per row at worst)."""
+    assert prepared.OWNERS_PAGE == 200
+    assert prepared.DIRTY_PAGE == 200
     user, records, _query = _records(keys)
     _share(keys, records[0], user)
     with keys.hub.pool.connection() as connection:

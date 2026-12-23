@@ -79,6 +79,11 @@ READ = (
     "SELECT series, since, prepared_at, codes, general, fable, scope FROM hub.subscription_course_series"
     " WHERE step = %s AND series = ANY(%s)"
 )
+READ_PAGE = 100
+"""The series one statement of `READ` reads (`read`): each is a row of the table through its primary key and, where its
+parts do not compress to fit the row, two values of the TOAST table of two chunks each, so a page of a cold table each
+(the review of c807b8df: 200 series with such parts 53.2 to 70.2 ms cold on a slower one-core VM; V11). A caller with
+more rows reads them in more statements."""
 FILLED = "SELECT filled_at FROM hub.subscription_course_pass WHERE id = 1"
 """The hub's time of the last pass that prepared every series with samples (`filled`)."""
 
@@ -192,8 +197,14 @@ def checked(span: history.Query, now: datetime) -> None:
 
 def read(connection: Connection, keys: list[str], span: history.Query) -> dict[str, Series]:
     """The prepared series of `keys` (a request's rows and the token files listed now) for the step of `span` (a span
-    `checked` admits), by their key; a key without a prepared series is missing (module docstring)."""
-    return dict(decoded(row) for row in connection.execute(READ, (span.step, sorted(set(keys)))).fetchall())
+    `checked` admits), by their key, `READ_PAGE` keys per statement; a key without a prepared series is missing (module
+    docstring)."""
+    ordered = sorted(set(keys))
+    found: dict[str, Series] = {}
+    for first in range(0, len(ordered), READ_PAGE):
+        page = connection.execute(READ, (span.step, ordered[first : first + READ_PAGE])).fetchall()
+        found.update(decoded(row) for row in page)
+    return found
 
 
 def filled(connection: Connection) -> datetime | None:
