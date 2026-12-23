@@ -569,6 +569,7 @@ All switches of the coordinated repositories are turned on together in one pull 
 That pull request changes nothing but the lines of the switches (`CONTRIBUTING.md`, "Switching a feature on or off is a one-line change").
 The way back is a pull request that turns the same lines off and nothing else; then the comments hold again as before, and the records given meanwhile stay as history and count for nothing.
 A pull request reviewed only by records meanwhile needs its reviews as comments again at its current head.
+The pull requests of the other coordinated repositories merged after the activation are reverted with the way back, because their documents state the record alone.
 
 The switches it turns on, each one line of `src/agent_hub/features.json`, in every environment of that file:
 
