@@ -108,7 +108,13 @@ def test_every_vm_has_the_ram_and_disk_of_the_device_class() -> None:
     D15): class M5 has 15 GiB of disk per core as M6 (owner decision of 2026-12-19, #1858: 15, 30, 60, 120, 240 GiB)
     and 16 cores with 48 GiB."""
     m5 = VmSettings(
-        cpus=4, memory_mib=8192, disk_gib=60, memory_reserve_mib=None, vm_idle_seconds=600, vm_class=vm_size.M5
+        cpus=4,
+        memory_mib=8192,
+        disk_gib=60,
+        memory_reserve_mib=None,
+        vm_idle_seconds=600,
+        pool_size=1,
+        vm_class=vm_size.M5,
     )
     assert (m5.memory_of(2), m5.disk_of(2)) == (4096, 30)
     assert (m5.memory_of(16), m5.disk_of(16)) == (49152, 240)

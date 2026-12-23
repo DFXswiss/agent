@@ -1,0 +1,35 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["topic_id", "uuid"],
+    ["trigger", "text"],
+    ["trigger_field", "text"],
+    ["condition", "jsonb"],
+    ["actions", "jsonb"],
+    ["state", "text"],
+    ["version", "integer"],
+    ["saved_by", "uuid"],
+    ["saved_at", "timestamp with time zone"],
+    ["created_by", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["archived_by", "uuid"],
+    ["archived_at", "timestamp with time zone"],
+    ["since_seq", "bigint"]
+  ],
+  "primary_key": ["id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "automation rules, their runs, the offers to start an agent and the job's place in the audit chain (ADR-906",
+      "section 8, migration 20261219174512_automation_rules): IDs, codes, numbers and times; rules and offers are",
+      "archived or answered, runs only added (E-66)"
+    ],
+    "primary_key": [
+      "automation (ADR-906 section 8, migration 20261219174512_automation_rules)"
+    ],
+    "writer": [
+      "replaced, disabled or archived, never deleted (E-66, ADR-906 section 8)"
+    ]
+  }
+}

@@ -5,6 +5,7 @@ Status: Accepted (2026-12-03); stacked on the E-52 change of ADR-484 (pull reque
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): "Files into the window" - with P7 the files are fetched, opened and sealed to the session's guest like the attachments of a prompt, and the runner device carries ciphertext (§4a).
 The SSH stream of the window stays end to end between the person and the VM.
 Until then this decision holds as written.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the idle time of a session (`SESSION_IDLE_SECONDS`) is the hub's `idle.session_s`, sent in the device state's `decisions`.
 
 - [KONZEPT](../KONZEPT.md): [E-56](../KONZEPT.md#e-56), [E-51](../KONZEPT.md#e-51), [E-52](../KONZEPT.md#e-52), [E-46](../KONZEPT.md#e-46), [E-49](../KONZEPT.md#e-49), [E-50](../KONZEPT.md#e-50), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no

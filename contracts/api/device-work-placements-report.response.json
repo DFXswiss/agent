@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-work-placements-report.response.json",
+  "title": "POST /v1/device/work-placements/report response",
+  "description": "The placement's state after the report; cancelled, lost, ended or refused tell the target to delete the VM (03-api.md section 6.1, ML-18).",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "placed",
+        "accepted",
+        "running",
+        "ended",
+        "refused",
+        "lost",
+        "cancelled"
+      ]
+    }
+  },
+  "required": [
+    "state"
+  ],
+  "additionalProperties": false
+}

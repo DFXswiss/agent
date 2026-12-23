@@ -1,0 +1,30 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["rule_id", "uuid"],
+    ["run_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["offered_to", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["state", "text"],
+    ["answered_by", "uuid"],
+    ["answered_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "automation rules, their runs, the offers to start an agent and the job's place in the audit chain (ADR-906",
+      "section 8, migration 20261219174512_automation_rules): IDs, codes, numbers and times; rules and offers are",
+      "archived or answered, runs only added (E-66)"
+    ],
+    "primary_key": [
+      "automation (ADR-906 section 8, migration 20261219174512_automation_rules)"
+    ],
+    "writer": [
+      "answered once, never deleted (E-66, ADR-906 section 8)"
+    ]
+  }
+}

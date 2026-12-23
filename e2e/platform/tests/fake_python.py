@@ -66,6 +66,10 @@ class Json(BaseHTTPRequestHandler):
 note("python " + " ".join(ARGS))
 if ARGS[:1] == ["-c"] and "runpy.run_module('agent_hub'" in ARGS[1] and "sys.argv = ['agent_hub', 'serve']" in ARGS[1]:
     ARGS = ["-m", "agent_hub", "serve"]  # the hub launch of the run (`orchestrator.services.HUB_LAUNCH`)
+if ARGS[:1] == ["-c"] and ARGS[1].startswith("# e2e: hub decisions (ADR-820)"):
+    # `orchestrator.decisions.WRITE`: the hub's decisions of the run
+    note(f"decisions {ARGS[2]} device={ARGS[3] or '-'}")
+    sys.exit(1 if switch("DECISIONS_FAIL") else 0)
 module = ARGS[1] if ARGS[:1] == ["-m"] else ""
 
 if module.startswith("orchestrator.") or (ARGS[:1] and ARGS[0].endswith("/scripts/contracts_version.py")):

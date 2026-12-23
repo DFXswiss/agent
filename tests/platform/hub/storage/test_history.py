@@ -456,6 +456,59 @@ def test_a_work_start_keeps_the_grant_and_its_time_that_a_judgement_voids(writer
     assert writer.execute("SELECT granted_at FROM hub.work_start WHERE seq = %s", (seq,)).fetchone() == (LATER,)
 
 
+def test_a_ci_placement_keeps_the_claim_time_a_refusal_clears(writer: Connection) -> None:
+    """E-66 (20261223022051_ci_placement_history_started_at): a VM refused after the claim makes the placement
+    `requested` again and clears its claim time (`ciplace/store.py` `report`, ML-20), and the placement anew on the next
+    device overwrites the placement's time and VM size (`decide`); the history keeps all three."""
+    org, owner, task, session, ident = _org(writer), _principal(writer), uuid7(), uuid7(), uuid7()
+    source, target, other = _principal(writer, "device"), _principal(writer, "device"), _principal(writer, "device")
+    for device in (source, target, other):
+        writer.execute(
+            "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os,"
+            " arch, updated_at) VALUES (%s, 'org', %s, %s, %s, 'active', %s, '0.1.0', 'macos', 'arm64', %s)",
+            (device, secrets.token_bytes(32), secrets.token_bytes(32), org, FIXED_NOW, FIXED_NOW),
+        )
+    writer.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " SELECT %s, id, default_wg, %s, 'idle', %s, %s, %s FROM hub.org WHERE id = %s",
+        (task, owner, FIXED_NOW, FIXED_NOW, FIXED_NOW, org),
+    )
+    writer.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)"
+        " SELECT %s, t.id, t.org_id, t.wg_id, t.owner_id, 0, 'requested', %s FROM hub.task t WHERE t.id = %s",
+        (session, FIXED_NOW, task),
+    )
+    writer.execute(
+        "INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, memory_mib, order_sealed,"
+        " target_id, state, created_at, placed_at) VALUES (%s, %s, %s, %s, %s, 1, 1, 2048, 'sealed', %s, 'placed',"
+        " %s, %s)",
+        (ident, source, "a" * 32, session, uuid7(), target, FIXED_NOW, FIXED_NOW),
+    )
+    writer.execute(  # the claim
+        "UPDATE hub.ci_placement SET state = 'running', started_at = %s WHERE id = %s", (LATER, ident)
+    )
+    writer.execute(  # its VM refused after the claim: the next device takes it
+        "UPDATE hub.ci_placement SET state = 'requested', target_id = NULL, started_at = NULL,"
+        " refused = %s::uuid[] WHERE id = %s",
+        ([target], ident),
+    )
+    writer.execute(  # placed anew on the next device, of another VM size
+        "UPDATE hub.ci_placement SET state = 'placed', target_id = %s, memory_mib = 4096, refused = %s::uuid[],"
+        " placed_at = %s WHERE id = %s",
+        (other, [target], LATER + timedelta(seconds=15), ident),
+    )
+    kept = _history(writer, "ci_placement")
+    assert all(row[:2] == ("update", {"id": str(ident)}) and row[3:] == ("session", session) for row in kept), kept
+    assert [row[2] for row in kept] == [
+        {"state": "placed", "started_at": None},
+        {"state": "running", "target_id": str(target), "started_at": "2026-11-21T12:00:15.123+00:00"},
+        {"state": "requested", "target_id": None, "placed_at": "2026-11-21T12:00:00.123+00:00", "memory_mib": 2048},
+    ]
+    assert writer.execute(
+        "SELECT target_id, placed_at, memory_mib FROM hub.ci_placement WHERE id = %s", (ident,)
+    ).fetchone() == (other, LATER + timedelta(seconds=15), 4096)
+
+
 def test_the_selection_kinds(writer: Connection) -> None:
     org = _org(writer)
     user = _principal(writer)

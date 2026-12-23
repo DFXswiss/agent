@@ -58,6 +58,9 @@ export const NOTIFICATION_KINDS = [
   'task.mentioned',
   'task.due',
   'sprint.state',
+  // an automation rule's offer to start the agent on a task and a rule's notice (WM-14)
+  'task.agent_offer',
+  'automation.notice',
 ] as const;
 
 /** The notification kinds of milestones (ADR-1049 section 4): detail `{milestone, seq}`, target `milestone`. */

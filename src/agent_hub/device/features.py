@@ -201,7 +201,8 @@ READY_HUB = "ready.hub"
 """The runner decides no Ready and writes none (WP-29b of ADR-1932, ADR-1939): it names `ready_target` in every
 registration of `github.update_pull_request` that passed its checks, and the hub decides Ready from its own facts and
 writes it (`agent_hub.operations.readying`, check H3e). Only for such a device; an older runner, which still decides
-Ready with its own rule, registers as before and is never refused for the missing field."""
+Ready with its own rule, is never refused for the missing field - only by its runner version, below
+`agent_hub.automerge.rules.policy.GATE_WORK_MINIMUM` (`features_and_version`, ADR-1932)."""
 PROGRAM_LOGIN = "login.program"
 """The runner runs the second agent program's subscription login (`program.login`, the owner decision of 2026-12-14):
 its login area handles the kind and the program's device-code login command resolves exactly as the login starts it:
@@ -228,6 +229,13 @@ on it with the first child's session ID and names the reason in `get_subagent_re
 takes an instruction that names the first child (`sessions[].retry_of`). The hub creates an attempt only for a parent
 whose device announced it, places it only on a device that announced it and lists the fields only to such a device:
 the parser of an older runner refuses unknown fields of the device state."""
+WORK_PLACED = "work.placed"
+"""The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
+docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer
+`placed` of `POST /v1/device/work-start` and sends the session's calls over the placement's stream, as the target it
+carries out `work_placements` of its desired state. While the switch `work_vm_anywhere` is on the hub places a work
+start of such a caller on any eligible device that announced it as well (`agent_hub.workplace.store`), and every other
+runner keeps today's answers: the parser of an older runner refuses the state `placed`."""
 CENTRAL_HOST = "host.central_executor"
 """The device is the central executor's Linux host (`agent_runner.sync.ws.CENTRAL_HOST`, ADR-538 sections 1 and 2): a
 VM on the hub host, never a runner device, so the platform's device list leaves it out (`agent_hub.platform.fleet`)."""
@@ -307,3 +315,20 @@ def features_of(connection: Connection, device_id: object) -> frozenset[str]:
     (ADR-1191)."""
     row = connection.execute("SELECT features FROM hub.device WHERE id = %s", (device_id,)).fetchone()
     return frozenset() if row is None or row[0] is None else frozenset(str(token) for token in row[0])
+
+
+FEATURES_AND_VERSION = "SELECT features, runner_version FROM hub.device WHERE id = %s"
+"""The statement of `features_and_version`: a probe of `device_pkey`."""
+
+
+def features_and_version(connection: Connection, device_id: object) -> tuple[frozenset[str], int | None]:
+    """`features_of` together with the runner version the device reported on its last connection
+    (`hub.device.runner_version`, `agent_hub.device.runner_version.record`; None: unknown, or no such device), in the
+    same one statement (a probe of the primary key): a route that refuses gate work to a runner below
+    `agent_hub.automerge.rules.policy.GATE_WORK_MINIMUM` reads the version with the features it reads anyway, so it
+    gains no statement (ADR-1191, ADR-1932 amendment of 2026-12-22 point 3)."""
+    row = connection.execute(FEATURES_AND_VERSION, (device_id,)).fetchone()
+    if row is None:
+        return frozenset(), None  # no such device: no feature, an unknown version
+    # `features` is NOT NULL (migration 0013_admit); `runner_version` is NULL for a runner that named none
+    return frozenset(str(token) for token in row[0]), None if row[1] is None else int(row[1])

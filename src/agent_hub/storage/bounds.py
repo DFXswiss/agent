@@ -278,6 +278,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " last contact time, never deleted",
         ),
         "device_vm_queue": ("latest", "one row per device: its newest VM start queue (at most 100 entries)"),
+        "device_decision": (
+            "latest",
+            "one row per decision field and scope (the platform, a device kind, a device): its newest value (ADR-820)",
+        ),
+        "device_decision_carry": (
+            "latest",
+            "one row per device that reported a former operator root: whether the job carried it over (ADR-820)",
+        ),
         "metric_latest": (
             "latest",
             "one row per sampled device, VM, session and work VM: the key and six figures of its newest sample",
@@ -471,6 +479,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per work log of a task, a voided or replaced log kept (E-66); at most 2000 live per task (ADR-906)",
         ),
         "task_due_day": ("entity", "one per task and UTC day its due day was reached (ADR-906 section 9)"),
+        # automation (ADR-906 section 8): rules are archived, runs and offers only added (E-66)
+        "automation_rule": ("entity", "one per rule of an organization, at most 2000 per organization (ADR-906)"),
+        "automation_run": ("record", "one per run of a rule on a task and event, append-only (ADR-906 section 8)"),
+        "automation_offer": ("entity", "one per offer to start an agent, at most one open per task (ADR-906)"),
+        "automation_cursor": ("entity", "one row: the place of the job automation.rules in the audit chain"),
         # milestones (ADR-1049 section 1): a person creates them; links and items are ended, never deleted (E-66)
         "milestone": (
             "entity",
@@ -763,6 +776,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " agent_hub.health.restarts), append-only",
         ),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
+        "github_hook_delivered": (
+            "latest",
+            "one row per GitHub hook with a row in the feed: its deliveries and newest one, kept by the feed's write",
+        ),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),
         "github_owner_word": ("latest", "one row per executor and GitHub owner with an active hook (ADR-1051)"),
@@ -886,6 +903,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per attempt of a test run the hub placed on a device (ADR-1776), ended and never deleted; its changes"
             " of state and target are kept in row_history (E-66)",
+        ),
+        "work_placement": (
+            "record",
+            "one per placement of a work VM start on a device (ML-18, 20261222222426_work_placement), ended once"
+            " (ended, refused, lost or cancelled) and never deleted (E-66); grows with the placed work VMs, at most one"
+            " live per ticket; readers load one ticket's placements or the live ones of one target (indexes"
+            " work_placement_live, work_placement_target)",
         ),
         "launcher_order": (
             "record",

@@ -241,6 +241,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_status",),
             ("task_subtask_topic",),
             ("task_tree",),
+            # a person's write of a follow is a person's, also the previous hub code's (WM-14, migration
+            # 20261222223457_task_follow_requester)
+            ("task_follow_requester_kind",),
             ("task_reopen_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a reopened task leaves
             ("task_tree_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a task's sprint kept valid
             ("task_workflow_status",),
@@ -437,7 +440,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # mention is stored once and kept, append-only by its grant (E-66; ADR-906 section 9, migration
     # 20261211180947_work_watchers); a due day the job reached likewise (20261216091853_work_dates)
     # SELECT, INSERT, UPDATE:
-    # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)
+    # a hook is retired, never deleted; the daily counters and each hook's kept figures only grow (E-66, ADR-798 A1.2,
+    # V-PR2114 of docs/platform/hub-call-inventory.md)
     # SELECT, INSERT, UPDATE:
     # a board and a column are archived, a status leaves a column by an ended row (E-66; ADR-906 section 3,
     # migration 20261214072649_boards);

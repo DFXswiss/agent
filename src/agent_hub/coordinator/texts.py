@@ -93,10 +93,58 @@ def _short(sha: str) -> str:
     return sha[:SHA_SHOWN]
 
 
-def text(order: Order, repo: str, number: int) -> str:
-    """The prompt of the job `order` (module docstring)."""
+def text(order: Order, repo: str | None, number: int | None) -> str:
+    """The prompt of the job `order` (module docstring); a `hand_back` names the pull request as far as the hub can
+    (`hand_back`)."""
+    if order.kind == machine.HAND_BACK:
+        return hand_back(order, repo, number)
     head = HEAD.format(kind=order.kind, repo=repo, number=number, head=_short(order.head), id=order.id)
-    return "\n".join((head, *_steps(order, repo, number), END))
+    return "\n".join((head, *_steps(order, cast(str, repo), cast(int, number)), END))
+
+
+HAND_BACK_REASON = {
+    "not_tied": "the hub ties it to no pull request this task opened or names in its title",
+    "not_core": "the hub does not coordinate its repository",
+    "read_failed": "the hub's reader cannot read it",
+    "read_throttled": "the hub's reader holds every read of its repository for now",
+    "not_read_yet": "the hub's reader has not read it yet",
+    "not_named": "the hub cannot name this pull request",
+}
+"""Why the hub gives no job for a pull request (`store.hand_backs`), by auto-merge's reasons of a link without facts
+(`agent_hub.automerge.reads.READ_REASONS`) and `not_named` (`store.HAND_BACK_REASONS`)."""
+HAND_BACK_HEAD = "Platform job hand_back of the working mode coordinator for {what} (job {id}):"
+HAND_BACK_STEPS = (
+    "1. The hub gives no job for this pull request ({reason}: {why}), so it hands the pull request back to you.",
+    "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md and"
+    " the documents it names), Review 1 until it finds no defect and its comment, the light checks, Review 2 and Ready,"
+    " and the merge only where your task's instructions ask for it.",
+    "3. Wait for what you start inside your turn (a subagent's answer, an operation, checks with github.get_checks and"
+    " wait_seconds): no job of the hub follows for this pull request, and the hub counts this task as a normal one for"
+    " it from now on.",
+    "4. While the hub drives no other pull request of this task, it also answers an early end of your turn as for a"
+    " task without the mode; while it drives one, its jobs for that one continue the task.",
+)
+HAND_BACK_END = "Never open another pull request for it; a decision only a person can make: ask with human.question."
+"""The job `hand_back` (ADR-1417, the addendum "The hand-back"): the one job of a pull request the task takes part in
+that the hub's machine does not drive; the session's brief says the same (images/harness/RULES.md, "Working mode:
+coordinator")."""
+ROLES_SHOWN = 6
+"""The involvement rows a hand-back names at most: the first row of each working role, of which there are six."""
+
+
+def hand_back(order: Order, repo: str | None, number: int | None) -> str:
+    """The prompt of a `hand_back` job: the pull request by its name where the hub ties it to a core repository, else
+    by the task's involvement rows - the ID of a device's row is that of its operation - and the reason."""
+    if repo is not None and number is not None:
+        what = f"pull request {repo}#{number}" + (f" at head {_short(order.head)}" if order.head else "")
+    else:
+        rows = ", ".join(f"{row_id} ({role})" for row_id, role in order.involved[:ROLES_SHOWN])
+        what = f"the pull request this task took part in through {rows}"
+        what += " (the ID of an operation, or of a person's request for the role asked)"
+    reason = cast(str, order.reason)
+    first = HAND_BACK_STEPS[0].format(reason=reason, why=HAND_BACK_REASON.get(reason, reason))
+    head = HAND_BACK_HEAD.format(what=what, id=order.id)
+    return "\n".join((head, first, *HAND_BACK_STEPS[1:], HAND_BACK_END))
 
 
 FIX_REVIEW_STEPS = (

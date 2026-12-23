@@ -556,9 +556,16 @@ def _close_all(
     together."""
     from agent_hub.tasks.service import stop_sessions_all  # noqa: PLC0415 - the service is the tasks area's writer
 
-    closed = close_tasks(connection, [task for task, _pulls in closing], now, HUB, effects, refresh=False)
+    # the read of the parked orchestrators of the closed tasks goes out with the close and is taken after the reads of
+    # the stop, which wait anyway: no wait of its own in the pipeline of `report` (ADR-1191, V9)
+    revocations: list[Callable[[], None]] = []
+    closed = close_tasks(
+        connection, [task for task, _pulls in closing], now, HUB, effects, refresh=False, deferred=revocations
+    )
     stopped: list[AuditRow] = []
     stop_sessions_all(connection, closed, now, HUB, effects, audits=stopped, derive=False)
+    for revoke in revocations:
+        revoke()
     # closed by this request: their records need only the state and the counters (`attention_store.read_closed_all`)
     attention_store.refresh_all(connection, [task.id for task in closed], now, effects, closed=True)
     audits: list[AuditRow] = []

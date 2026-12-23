@@ -20,8 +20,8 @@ Nothing in the guest VMs: no root or sudo of the Lima default user is needed for
   `/usr/local/libexec/agent-runner-profile/profile-runner` and the sudoers rule `/etc/sudoers.d/agent-runner-profile`.
   Check: `sudo -l -U <runner account>` lists exactly that wrapper.
 
-The command below works on every device, with or without the operator's root in the guest VMs (runner setting
-`GUEST_OPERATOR_ROOT`, [runner-installation.md](runner-installation.md) §3a): the capture runs in the VM's control
+The command below works on every device, with or without the operator's root in the guest VMs (the hub's decision
+`guest_operator_root` per device, [runner-installation.md](runner-installation.md) §3a): the capture runs in the VM's control
 process, which is root, never through `sudo` of the Lima default user.
 It is journaled (who, target, mode, duration,
 result), bounded, one capture per process, never with local variables, and it needs no shell on the device.
