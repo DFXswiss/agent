@@ -268,7 +268,8 @@ test('is used like Claude Code: Enter sends, Shift+Enter starts a line, Esc inte
   expect((await interrupted).postDataJSON()).toEqual({ action: 'interrupt' });
   // the prompt is a signed prompt of the task, as from the chat
   await page.getByTestId('task.tabs.chat').click();
-  await expect(page.getByTestId('chat.prompt.text').last()).toHaveText('Also cover the boundary with a test');
+  // the chat shows the newest item first (the DFX Work design, #1608)
+  await expect(page.getByTestId('chat.prompt.text').first()).toHaveText('Also cover the boundary with a test');
 });
 
 test('draws a queued message as Claude Code does, and a click on its text never withdraws it', async ({

@@ -25,9 +25,8 @@ async function openTasks(page: Page): Promise<void> {
   if (await bottom.isVisible()) await bottom.click();
   // the main navigation shows Tasks as a page of its category (ADR-642)
   else await openPage(page, 'tasks');
-  // "Tasks" is the calm landing page (ADR-796); its figure "All tasks" leads to the full list, the dashboard
-  await expect(page.getByTestId('tasks.landing')).toBeVisible();
-  await page.getByTestId('tasks.summary.link.total').click();
+  // "Tasks" is the full list, the dashboard, since the DFX Work design (#1608): no landing page with a figure "All
+  // tasks" before it
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
 }
 
