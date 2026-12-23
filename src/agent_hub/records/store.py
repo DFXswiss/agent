@@ -89,8 +89,8 @@ COUNT_CLOSED: LiteralString = (
     "UPDATE hub.task SET open_todos = open_todos - 1 WHERE id = %s AND open_todos > 0 RETURNING id"
 )
 TASK_ORG: LiteralString = "SELECT org_id FROM hub.task WHERE id = %s"
-"""The organization of a task (primary key), compared by the caller before anything is written or a range of the
-task is read."""
+"""The organization of a task (primary key), compared by the caller before the task's count, a record or a to-do is
+written, or before a range of the task is read."""
 REPO_ORG: LiteralString = "SELECT org_id FROM hub.core_repo WHERE id = %s"
 """The organization of a repository (primary key), compared by the caller, also before a range of its pull request is
 read (every record and to-do of a pull request references its repository)."""
@@ -107,8 +107,8 @@ TODOS_OWNED: LiteralString = (
 )
 """How many of the to-dos that findings of a review record open again are to-dos of the named task and organization,
 by their keys (primary key, at most `MAX_FINDINGS` probes); it reads without a lock, so a row of another task held by
-another transaction does not hold it up, and the caller refuses a missing or foreign one before any to-do is
-changed."""
+another transaction does not hold it up, and the caller refuses a missing or foreign one before the record is
+inserted or any to-do is changed."""
 REOPEN_DONE: LiteralString = (
     "UPDATE hub.task_todo_item SET state = 'open', state_at = %(now)s, done_repo_id = NULL, done_number = NULL,"
     " done_head_sha = NULL, done_session_id = NULL, done_by = NULL"
@@ -473,7 +473,7 @@ def _repo_of(connection: Any, org: UUID, repo: UUID) -> None:
 
 def _owned(connection: Any, org: UUID, task: UUID | None, todos: list[UUID]) -> None:
     """`not_found` unless every to-do of `todos` is a to-do of the task `task` of the organization `org`, read by their
-    keys without a lock before anything is written."""
+    keys without a lock before the record is inserted or any to-do is changed."""
     owned = connection.execute(TODOS_OWNED, {"ids": todos, "task": task, "org": org}).fetchone()
     if int(owned[0]) != len(todos):
         raise HubError("not_found")
