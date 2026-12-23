@@ -78,6 +78,35 @@ def test_a_save_names_the_version_it_replaces(desk: Desk) -> None:
     assert _stored(desk, rule_id) == (3, [FIVE], "archived")
 
 
+def test_a_stale_save_learns_of_its_version_before_its_names(desk: Desk) -> None:
+    """The version is checked before the topic and the people a save names: a save over a version it did not read is
+    `409 version_conflict` with the stored version, also when it names a person who left the organization or a topic
+    the organization does not know - the caller learns first that its copy is stale. With the stored version the same
+    save is refused at the name's pointer. Nothing of either is written or audited."""
+    former = desk.scene.reader.id
+    rule_id = rule(desk, spec("task_created", {"kind": "assign", "to": former}))
+    assert ok(save(desk, {**spec("task_created", THREE), "expected_version": 1}, rule=rule_id))["rule"]["version"] == 2
+    desk.execute(
+        "UPDATE hub.org_member SET removed_seq = 999 WHERE org_id = %s AND principal_id = %s", desk.org, former
+    )
+    names_former = {**spec("task_created", {"kind": "assign", "to": former}), "expected_version": 1}
+    assert _refusal(save(desk, names_former, rule=rule_id)) == (409, "version_conflict", {"expected": 2})
+    unknown_topic = {**spec("task_created", THREE, topic=new_id()), "expected_version": 1}
+    assert _refusal(save(desk, unknown_topic, rule=rule_id)) == (409, "version_conflict", {"expected": 2})
+    assert _refusal(save(desk, {**names_former, "expected_version": 2}, rule=rule_id)) == (
+        400,
+        "request_invalid",
+        {"pointers": ["/actions/0/to"]},
+    )
+    assert _refusal(save(desk, {**unknown_topic, "expected_version": 2}, rule=rule_id)) == (
+        400,
+        "request_invalid",
+        {"pointers": ["/topic_id"]},
+    )
+    assert _stored(desk, rule_id) == (2, [THREE], "enabled")
+    assert _saves(desk, rule_id) == 2
+
+
 @pytest.mark.parametrize("version", [-1, 1_000_001, 2**31, "1", 1.5, True, None])
 def test_a_version_out_of_form_is_refused(desk: Desk, version: Any) -> None:
     """Out of the contract's form, also an explicit `null`: the field is left out for a save without the check, and
