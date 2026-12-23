@@ -445,9 +445,10 @@ def _red(order: Order, repo: str) -> list[str]:
                 " to retry the failed check manually with human.question and the reason reserved_approval (the"
                 " repository leaves the retry to a person)."
             )
-        if order.comment_id is not None:
-            findings = RECORD_FINDINGS_STEP if order.records else FINDINGS_STEP.format(comment=order.comment_id)
-            steps.insert(1, findings)
+        if order.records and (order.findings or order.comment_id is not None):
+            steps.insert(1, RECORD_FINDINGS_STEP)  # the row of a Review 1 record names no comment (`Order.findings`)
+        elif order.comment_id is not None:
+            steps.insert(1, FINDINGS_STEP.format(comment=order.comment_id))
         return [STOP_REVIEW, *steps] if order.run == 1 else steps
     if light.manual_retry(repo):
         # A retry job may already have been queued when the hub upgraded.

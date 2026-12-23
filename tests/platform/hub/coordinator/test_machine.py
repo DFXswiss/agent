@@ -8,6 +8,7 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import cast
 from uuid import UUID
 
 import pytest
@@ -562,6 +563,33 @@ def test_while_the_record_decides_the_fix_jobs_name_the_record_s_findings() -> N
     checks = Order(id=make_id(), kind=machine.FIX_CHECKS, head=HEAD, at=NOW, run=1, comment_id=9, records=True)
     assert texts.RECORD_FINDINGS_STEP in texts.text(checks, REPO, 7)
     assert texts.FINDINGS_STEP.format(comment=9) in texts.text(replace(checks, records=False), REPO, 7)
+
+
+def test_while_the_record_decides_a_red_light_check_names_the_findings_of_the_review_1_record() -> None:
+    """ADR-1478 with `records_decide`: the review row of a Review 1 record names no comment (`hub.core_review.comment_id`
+    null), so the fix job of a red light check names the record's findings by `Order.findings`, once per head, and a
+    fix job given before those findings arrived is replaced by one that names them; off, nothing of this applies."""
+    record = Review(machine.DEFECTS, cast(int, None), NOW)  # the row of a record: no comment ID
+    plain = facts(light=LIGHT, branch="feature", ci="failure", records=True)
+    red = replace(plain, review1=record)
+    fixing = step(red, State())
+    assert fixing.order is not None
+    assert (fixing.order.kind, fixing.order.comment_id, fixing.order.findings) == ("fix_checks", None, True)
+    assert texts.RECORD_FINDINGS_STEP in texts.text(fixing.order, REPO, 7)
+    assert step(red, delivered(fixing), timedelta(minutes=5)) == delivered(fixing)  # the same job is not given twice
+    assert Order.of(fixing.order.json()) == fixing.order
+    reviewing = delivered(step(facts(light=LIGHT, branch="feature", records=True), State()))
+    first = step(plain, reviewing, timedelta(minutes=5))
+    assert first.order is not None
+    assert (first.order.kind, first.order.findings) == ("fix_checks", False)
+    assert texts.RECORD_FINDINGS_STEP not in texts.text(first.order, REPO, 7)
+    both = step(red, delivered(first), timedelta(minutes=5))
+    assert both.order is not None
+    assert (both.order.kind, both.order.findings) == ("fix_checks", True)
+    off = step(replace(red, records=False, review1=Review(machine.DEFECTS, 9, NOW)), State())
+    assert off.order is not None
+    assert (off.order.comment_id, off.order.findings) == (9, False)
+    assert "findings" not in off.order.json()
 
 
 def test_the_hub_posts_the_closing_comment_itself_while_it_writes_for_the_organization() -> None:

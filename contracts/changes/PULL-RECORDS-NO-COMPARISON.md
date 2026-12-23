@@ -21,7 +21,8 @@ Before the one activation the review comments decide as today; from it on only t
 
 ## Web
 
-- `web/src/core/records`: `counts` without `agreement`; the page shows no comparison.
+- `web/src` never read `agreement`, and the page never showed a comparison, so no file of it changes.
+- The web test fixtures (`web/tests/core/records/fixtures.ts`, `web/tests/core/records/contract/pull-with-records.json`) drop `agreement`.
 
 ## Fixtures
 

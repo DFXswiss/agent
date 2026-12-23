@@ -436,6 +436,9 @@ class Order:
     records: bool = False
     """The job names the review record of `review.verdict` instead of a review comment (`Facts.records`): a review job
     asks for the record, a fix job and a `rerun` that leaves a review running name the record's findings."""
+    findings: bool = False
+    """A `fix_checks` job while the record decides also names the findings of the head's Review 1 record (ADR-1478):
+    its review row names no comment, so `comment_id` cannot tell it."""
     outcome: str | None = None
     """The outcome of the hub's write a `write_back` job gives back (its kind is `reason`)."""
     write: Write | None = None
@@ -455,6 +458,7 @@ class Order:
             **_overlap_json(self),
             **({"hub": True} if self.hub else {}),
             **({"records": True} if self.records else {}),
+            **({"findings": True} if self.findings else {}),
             **({"involved": [list(item) for item in self.involved]} if self.involved else {}),
             **({"outcome": self.outcome} if self.outcome is not None else {}),
             **({"write": self.write.json()} if self.write is not None else {}),
@@ -495,6 +499,7 @@ class Order:
             base=value.get("base"),
             hub=value.get("hub") is True,  # nor before the hub's own writes
             records=value.get("records") is True,  # nor before the end of the comments
+            findings=value.get("findings") is True,
             outcome=value.get("outcome"),
             write=None if value.get("write") is None else Write.of(value["write"]),
             involved=tuple((str(item[0]), str(item[1])) for item in value.get("involved") or ()),  # `hand_back` only
@@ -892,14 +897,19 @@ def _light_red(facts: Facts, state: State, now: datetime, make_id: MakeId, revie
     the head counts, `_carried`); Review 1 may still run in the session's subagent, which the hub cannot stop (the fix
     job tells the session to end it); the findings of a Review 1 with defects go into the same fix job, so one push
     fixes both."""
-    findings = review1.comment_id if review1 is not None and review1.result == DEFECTS else None
+    defects = review1 is not None and review1.result == DEFECTS
+    comment_id = cast(Review, review1).comment_id if defects else None
+    # while the record decides the review row of Review 1 names no comment: the job names the record's findings
+    findings = defects and facts.records
     open_run = 1 if review1 is None or review1.result == INVALID else 2
     left: tuple[int, datetime | None] | None = None  # the review whose subagent may still run, and its wait's start
     if state.step == (REVIEW_1 if open_run == 1 else REVIEW_2):
         left = (open_run, _began(state))
     elif state.running == open_run:
         left = (open_run, state.running_since)
-    return _red(facts, state, now, make_id, review=open_run == 1, comment_id=findings, left=left)
+    return _red(
+        facts, state, now, make_id, review=open_run == 1, comment_id=comment_id, findings=findings, left=left
+    )
 
 
 def _carried(facts: Facts, state: State, run: int) -> Review | None:
@@ -1170,15 +1180,17 @@ def _red(
     *,
     review: bool = False,
     comment_id: int | None = None,
+    findings: bool = False,
     left: tuple[int, datetime | None] | None = None,
 ) -> State:
     """A check of the head is red (module docstring, point 6): the job `fix_checks` once per head, after the job
     `rerun` where the hub may re-run the red runs (ADR-1467); `review`: Review 1 of the head may still run (ADR-1478),
     so the fix job names run 1 and tells the session to end its review subagent; `comment_id`: Review 1 of the head
-    found defects, whose review comment the same fix job names (ADR-1478); `left`: the review run whose subagent may
+    found defects, whose review comment the same fix job names (ADR-1478); `findings`: the same while the record decides
+    (`Order.findings`), whose review row names no comment; `left`: the review run whose subagent may
     still run and the start of its wait (ADR-1478) - kept with its tries (`State.running`) and named in the job `rerun`,
     whose session acts on that review's result; the fix job with run 1 ends Review 1."""
-    if _fixing(state, FIX_CHECKS, comment_id):
+    if _fixing(state, FIX_CHECKS, comment_id, findings=findings):
         return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
     running, since = (None, None) if left is None else left
     kept = {} if running is None else {"tries": state.tries}
@@ -1192,15 +1204,20 @@ def _red(
         return _waiting(state, (RERUN_PENDING, None, ()))
     if review and running == 1:
         running, since = None, None  # the fix job ends Review 1 (`texts.STOP_REVIEW`)
-    run = 1 if review else None
-    fixed = _round(state, FIX_CHECKS, now, make_id, run=run, comment_id=comment_id, records=facts.records, **kept)
+    run, records = 1 if review else None, facts.records
+    fixed = _round(
+        state, FIX_CHECKS, now, make_id, run=run, comment_id=comment_id, records=records, findings=findings, **kept
+    )
     return replace(fixed, running=running, running_since=since)
 
 
-def _fixing(state: State, kind: str, comment_id: int | None = None) -> bool:
-    """The session got the fix job `kind` for this head (and this comment) already."""
+def _fixing(state: State, kind: str, comment_id: int | None = None, *, findings: bool = False) -> bool:
+    """The session got the fix job `kind` for this head (and this comment, or while the record decides these findings
+    of the Review 1 record, `Order.findings`) already."""
     order = state.order
-    return state.step == STEP_OF[kind] and order is not None and order.kind == kind and order.comment_id == comment_id
+    if not (state.step == STEP_OF[kind] and order is not None and order.kind == kind):
+        return False
+    return order.comment_id == comment_id and order.findings == findings
 
 
 def _step(state: State, step: str, now: datetime) -> State:
