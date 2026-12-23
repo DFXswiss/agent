@@ -42,10 +42,10 @@ def link(writer: psycopg.Connection[Any], scene: Scene, task: UUID, role: str = 
 
 
 def todo_tasks(writer: psycopg.Connection[Any], scene: Scene) -> list[UUID]:
-    rows = writer.execute(
+    found = writer.execute(
         "SELECT task_id FROM hub.task_todo_item WHERE repo_id = %s AND number = %s ORDER BY id", (scene.repo, NUMBER)
     ).fetchall()
-    return [row[0] for row in rows]
+    return [row[0] for row in found]
 
 
 def test_the_responsible_task_is_the_one_the_database_keeps(writer: psycopg.Connection[Any], scene: Scene) -> None:
