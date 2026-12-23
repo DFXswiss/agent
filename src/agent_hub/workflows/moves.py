@@ -265,14 +265,37 @@ def waiting(connection: Connection, topic: UUID) -> list[UUID]:
     return [] if found is None else list(found[0])
 
 
-def forget_cursor(connection: Connection, topics: Sequence[UUID], statuses: Sequence[UUID]) -> None:
-    """A status of `statuses` is live again for `topics` (a topic goes back to its workflow, an archive is taken back):
-    a cursor on it is forgotten, so no probe skips a task a person gives that status from now on."""
-    if topics and statuses:
+_LIVE_AGAIN = (
+    "UPDATE hub.topic_move m SET statuses = ARRAY(SELECT u.s FROM unnest(m.statuses) WITH ORDINALITY AS u(s, n)"
+    " WHERE u.s <> ALL(%(live)s::uuid[]) ORDER BY u.n),"
+    " cursor_status = CASE WHEN m.cursor_status = ANY(%(live)s::uuid[]) THEN NULL ELSE m.cursor_status END,"
+    " cursor = CASE WHEN m.cursor_status = ANY(%(live)s::uuid[]) THEN NULL ELSE m.cursor END,"
+    " skipped = CASE WHEN m.cursor_status = ANY(%(live)s::uuid[]) THEN '{}' ELSE m.skipped END"
+)
+_NAMING = "(m.statuses && %(live)s::uuid[] OR m.cursor_status = ANY(%(live)s::uuid[]))"
+
+
+def forget_live(
+    connection: Connection, statuses: Sequence[UUID], *, topics: Sequence[UUID] = (), workflow: UUID | None = None
+) -> None:
+    """The statuses `statuses` are live again for `topics`, or for every topic that uses `workflow` (a topic goes back
+    to its workflow, an archive is taken back), and the caller found no task of them still to move
+    (`holding`): they leave the moves' lists, with a cursor on one of them and its skipped tasks. So no probe skips a
+    task a person gives such a status from now on, and the read counts none of them as pending (`answer`): a live
+    status holds no task to move. A step that would have probed it found its final status to be itself and dropped it
+    as well; the order of the other statuses stays."""
+    if not statuses:
+        return
+    live = {"live": list(statuses)}
+    if workflow is not None:
         connection.execute(
-            "UPDATE hub.topic_move SET cursor_status = NULL, cursor = NULL, skipped = '{}'"
-            " WHERE topic_id = ANY(%s::uuid[]) AND cursor_status = ANY(%s::uuid[])",
-            (list(topics), list(statuses)),
+            _LIVE_AGAIN + " FROM hub.topic_workflow w WHERE w.topic_id = m.topic_id AND w.workflow_id = %(workflow)s"
+            f" AND {_NAMING}",
+            {**live, "workflow": workflow},
+        )
+    if topics:
+        connection.execute(
+            _LIVE_AGAIN + f" WHERE m.topic_id = ANY(%(topics)s::uuid[]) AND {_NAMING}", {**live, "topics": list(topics)}
         )
 
 
