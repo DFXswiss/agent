@@ -44,8 +44,10 @@ organization is `404 not_found` like an unknown one.
   time with microseconds (`CURSOR_RE`). Three
   rows by key (`records.store.pull_of`, the same pull requests `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`
   answers, and the repository's organization) and one range of `pull_record_by_pull`.
-- `findings`: the record (`{record, findings}`) and its findings by position, at most `MAX_FINDINGS`: two rows by key
-  (the record, its organization) and one range of the key of `hub.pull_finding`.
+- `findings`: the record (`{record, findings}`) and its findings by position, at most `MAX_FINDINGS`, only for a record
+  of a listed and coordinated repository of the organization, as `records` (`records.store.coordinated`; another one is
+  `404 not_found`): three rows by key (the record, its repository, its organization) and one range of the key of
+  `hub.pull_finding`.
 
 Outside the core repositories (switch `pull_records_all_repositories`, `agent_hub.records.outside`): for a pull request
 of no listed coordinated core repository, `records` probes whether the organization lists the repository at all
@@ -56,8 +58,10 @@ repository, number, head, task, the counts `open_blockers` and `todos_left`, its
 head as `head_records` (`store.head_records` with `outside`: the review record of each run and the newest record of
 every other kind, one statement of at most seven rows on `pull_record_outside_head`), so the page shows the reviews of
 the current head also when they lie beyond the first page. `findings` answers a record of such a pull request only
-while the switch is on, and the to-dos route reads the row the same way (`todos.pull_rows`, at most three rows by key)
-and one range of `task_todo_item_outside`. While the switch is off such a pull request is `404 not_found`, as before.
+while the switch is on and the organization does not list its repository at all (`_shown`: the record's row of
+`hub.pull_record_pull` by key and `outside.listed`, instead of `store.coordinated`), and the to-dos route reads the row
+the same way (`todos.pull_rows`, at most three rows by key) and one range of `task_todo_item_outside`. While the switch
+is off such a pull request is `404 not_found`, as before.
 
 The extension of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (`counts`, `head_records`) is
 `agent_hub.records.store.pull_extension`, which `agent_hub.pulls.routes.get_pull` calls in its transaction while the
@@ -359,9 +363,23 @@ async def get_findings(context: Context, principal: CurrentPrincipal, *, org: st
 
     def work(connection: Any, org_id: UUID, _user: UUID) -> dict[str, Any]:
         found = store.record(connection, org_id, record_id)
-        if found is None or (found.outside and not every):  # outside the core repositories only with its switch
+        if found is None or not _shown(connection, org_id, found, every=every):
             raise HubError("not_found")
         rows = store.findings(connection, org_id, record_id)
         return {"record": found.api(), "findings": [row.api() for row in rows]}
 
     return await pull_routes.read_route(context, principal, org, "findings", work)
+
+
+def _shown(connection: Any, org_id: UUID, found: store.Record, *, every: bool) -> bool:
+    """Whether `findings` answers the record `found`: the same repositories as the records of a pull request. A record
+    of a core repository only while the hub lists and coordinates it (`store.coordinated`, by its key); a record outside
+    them only with the switch (`every`) and while the organization does not list its repository at all
+    (`outside.listed`, also for the overview only), its name read from its row of `hub.pull_record_pull` (`found.repo`,
+    `store.outside_names`, by key) - that row is never a repository's key."""
+    if not found.outside:
+        return store.coordinated(connection, org_id, found.repo)
+    if not every:
+        return False
+    name = store.outside_names(connection, [found.repo]).get(found.repo)
+    return name is not None and outside.listed(connection, org_id, name) is None

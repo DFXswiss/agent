@@ -16,6 +16,13 @@ take it from there and decide nothing of their own.
   never take a model of the device's own - also not the base's `review2_model`.
 
 `take` is called with every device state the runner receives (`agent_runner.sessions.reconcile.sessions_step`).
+
+**A task that cannot start the preferred model** (ADR-1882, second amendment of 2026-12-23): the device state also
+names, per task of the device's sessions none of whose accesses can start a preferred model in effect, the base's model
+the hub decided for that task's pull requests (`review2_task_models`: task -> {preferred: model},
+`agent_hub.agents.review2_fallback.task_models`). `for_task` names that model where the base's decision names the
+preferred one and the task's entry maps it to the base's `review2_model`; anything else is the base's decision
+(`model`). It is the model `github.get_pull_request` names for a session of the task; the hub's gates count it.
 """
 
 from __future__ import annotations
@@ -26,9 +33,13 @@ from typing import Any
 from agent_runner.github.approval_policy import PolicyInvalid
 
 FIELD = "review2_models"
+TASK_FIELD = "review2_task_models"
 _UNSET: Any = object()
 _HELD: list[Any] = [_UNSET]
 """The `review2_models` of the newest device state: `_UNSET` before the first, `{}` for a state that names none."""
+_TASKS: list[dict[str, dict[str, str]]] = [{}]
+"""The `review2_task_models` of the newest device state (module docstring); `{}` before the first, for a state of an
+older hub without it and for one of another form."""
 MISSING = (
     "decision_missing review2_models: the platform's Review 2 model of this base is not known on this device yet, so"
     " nothing that depends on it passes; try again in a minute, and when it stays, tell the person"
@@ -49,11 +60,22 @@ def take(desired: Mapping[str, Any] | None) -> None:
         return
     found = desired.get(FIELD)
     _HELD[0] = dict(found) if isinstance(found, Mapping) else {}
+    tasks = desired.get(TASK_FIELD)
+    _TASKS[0] = (
+        {
+            str(task): {str(preferred): str(model) for preferred, model in models.items()}
+            for task, models in tasks.items()
+            if isinstance(models, Mapping)
+        }
+        if isinstance(tasks, Mapping)
+        else {}
+    )
 
 
 def forget() -> None:
     """Back to no device state (tests, a restart)."""
     _HELD[0] = _UNSET
+    _TASKS[0] = {}
 
 
 def model(name: str, base: Any) -> str | None:
@@ -70,3 +92,17 @@ def model(name: str, base: Any) -> str | None:
     if found not in (fallback, preferred):
         raise DecisionMissing(f"review2_models names no model of the base {name}")
     return str(found)
+
+
+def for_task(name: str, base: Any, task: str | None) -> str | None:
+    """The model Review 2 into the base `name` must name now for a pull request of `task` (module docstring, "A task
+    that cannot start the preferred model"): the base's `review2_model` where the base's decision (`model`) names the
+    preferred model and the hub named the task as one that cannot start it, else the base's decision;
+    `DecisionMissing` as `model`."""
+    decided = model(name, base)
+    preferred = getattr(base, "review2_preferred", None)
+    fallback = getattr(base, "review2_model", None)
+    if task is None or preferred is None or decided != preferred:
+        return decided
+    named = _TASKS[0].get(str(task), {}).get(preferred)
+    return fallback if named is not None and named == fallback else decided

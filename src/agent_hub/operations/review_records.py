@@ -25,7 +25,8 @@ written (ADR-1191: one statement by key or one bounded index range each, no call
   `review_recorded`.
 
 `not_core` and `not_kept` (`ACCEPTING`) refuse nothing: the hub keeps no row of the pull request, so it has nowhere to
-store a record and the review stays a comment, as it was before this part. The verdict is decided as without the field
+store a record; after `not_core` the review stays a comment, as it was before this part, and after `not_kept` the
+session rules say what follows. The verdict is decided as without the field
 and, accepted, answers the reason (`review_record: {refused}`) so the session knows that no record was stored. Every
 other reason (`REFUSING`) is about the facts the session named: the registration is `rejected` with `CODE`
 (`params_invalid`) and answers its reason, so the session corrects them; nothing is stored. H3f decides after the

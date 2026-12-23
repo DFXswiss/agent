@@ -664,7 +664,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-1882, only where the central approval policy governs Review 2 of the base: the model Review 2 of this pull request must run with now - the base's review2_model, for a base with a preferred model the hub's decision of the device state; start the Review 2 subagent with exactly this model_id and the profile review; null while the rule applies but the decision is not known on the device yet (wait); absent where no such rule applies (Review 2 runs as before) and in results of older runners"
+          "description": "ADR-1882, only where the central approval policy governs Review 2 of the base: the model Review 2 of this pull request must run with now - the base's review2_model, for a base with a preferred model the hub's decision of the device state, and the base's review2_model where the device state names it for the session's task (review2_task_models: the task cannot start the preferred model, ADR-1882 second amendment of 2026-12-23); start the Review 2 subagent with exactly this model_id and the profile review; null while the rule applies but the decision is not known on the device yet (wait); absent where no such rule applies (Review 2 runs as before) and in results of older runners"
         },
         "hub_read_at": {
           "$ref": "../common.json#/$defs/time",
@@ -4840,7 +4840,7 @@
           "description": "the name of the session's effective rights profile when it gave the verdict, null without (ADR-094 section 5)"
         },
         "review_record": {
-          "description": "only for a verdict that named record, toward a hub whose switch pull_records is on (docs/platform/pull-request-records.md, check H3f): accepted - the hub stored the review record; refused - it stored none (not_core: no listed core repository of the organization; not_kept: the hub keeps no row of the pull request), the review stays a comment, with the sentence review_record=<reason>: ...",
+          "description": "only for a verdict that named record, toward a hub whose switch pull_records is on (docs/platform/pull-request-records.md, check H3f): accepted - the hub stored the review record; refused - it stored none (not_core: no listed core repository of the organization, the review stays a comment; not_kept: the hub keeps no row of the pull request, the session rules say what follows), with the sentence review_record=<reason>: ...",
           "oneOf": [
             {
               "type": "object",

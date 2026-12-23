@@ -212,19 +212,22 @@ def test_a_repository_listed_only_for_the_overview_keeps_no_row(
 ) -> None:
     """A repository the organization lists only for the overview (`coordinated` false) is no repository outside: its
     review comments decide, so the records and the to-dos routes answer `404` for it even when a row and records exist
-    from before it was listed, also for a later page."""
+    from before it was listed, also for a later page, and the findings route for such a record by its ID."""
     pull = Outside(desk, seed)
-    pull.review(1, seconds=1)
+    first = pull.review(1, Finding("hint"), seconds=1)
     pull.review(2, seconds=2)
     monkeypatch.setattr(lists, "PAGE", 1)
     page = get(desk, path(desk) + "/records")
     assert page["next"] is not None
+    findings = f"/v1/orgs/{desk.scene.org}/records/{first.record.id}/findings"
+    assert get(desk, findings)["record"] == first.record.api()
     seed.repo(REPO.lower(), coordinated=False)
     with desk.hub.pool.connection() as connection:
         assert outside.listed(connection, pull.org, REPO) is False
     get(desk, path(desk) + "/records", status=404)
     get(desk, path(desk) + "/records", status=404, before=page["next"])
     get(desk, path(desk) + "/todos", status=404)
+    get(desk, findings, status=404)
 
 
 @outside_off

@@ -6,10 +6,12 @@ them and refuses such a start visibly without them."""
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from agent_guest import contract_version
 from agent_runner.model import access, selection
 from agent_runner.prompts.resume import Resumer
 from agent_runner.sessions import start
@@ -275,6 +277,31 @@ def test_a_change_this_tree_does_not_know_is_held_by_no_golden(golden: set[str])
     assert found.model_id is None
 
 
+def test_the_known_guest_changes_are_read_once_and_asked_in_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Second review of #2229, L3: the change names of the installed tree are read once, when the module is imported
+    (`guest_features.KNOWN_CHANGES`, the change files `contract_version.changes` lists); `holds_change` asks the
+    filesystem nothing on the event loop - a known name asks only the VM's golden record, and a name the tree has no
+    change file for is held by no golden, also not by a new VM (fail closed)."""
+    assert set(guest_features.KNOWN_CHANGES) == set(contract_version.changes())
+    assert start.DEFAULT_MODELS.name in guest_features.KNOWN_CHANGES
+    asked: list[tuple[str | None, Any]] = []
+
+    async def current_guest(_db: Any, vm_id: str | None, change: Any) -> bool:
+        asked.append((vm_id, change))
+        return True
+
+    def no_filesystem(_path: Path) -> bool:
+        raise AssertionError("holds_change asked the filesystem")
+
+    monkeypatch.setattr(guest_features, "current_guest", current_guest)
+    monkeypatch.setattr(Path, "is_file", no_filesystem)
+    assert asyncio.run(guest_features.holds_change(None, VM, start.DEFAULT_MODELS.name))
+    for vm_id in (VM, None):
+        assert not asyncio.run(guest_features.holds_change(None, vm_id, "LATER-CHANGE-OF-ANOTHER-TREE"))
+    monkeypatch.undo()
+    assert asked == [(VM, guest_features.KNOWN_CHANGES[start.DEFAULT_MODELS.name])]
+
+
 @pytest.mark.parametrize("held", [None, "without"])
 def test_without_the_hub_s_rule_a_credential_start_fails_visibly(golden: set[str], held: str | None) -> None:
     """No device default (ADR-820 section 4): without `model_guest_changes` - an older hub, or none in its decisions -
@@ -299,16 +326,17 @@ def test_without_the_hub_s_rule_a_credential_start_fails_visibly(golden: set[str
 
 
 def test_the_default_models_go_only_to_a_guest_that_knows_both(golden: set[str]) -> None:
-    """The hub's Opus default is the 5.6 model: a guest with `CLI-355-default-models` takes the two variables and knows
-    it; a guest that takes the variables but lacks the change a default model needs (a rule naming another change)
-    fails the start visibly - the two variables count only together, so one is never left out."""
-    decided.install({"model_guest_changes": NEEDS})
+    """When the hub's Opus default is the 5.6 model (the later change of the rollout amendment to decision 9): a guest
+    with `CLI-355-default-models` takes the two variables and knows it; a guest that takes the variables but lacks the
+    change a default model needs (a rule naming another change) fails the start visibly - the two variables count only
+    together, so one is never left out."""
+    decided.install({"model_guest_changes": NEEDS, "default_models.opus": NEW_OPUS})
     found = body(selection.Choice(access="subscription", model_id=None))
     assert found["env"] == {
         "ANTHROPIC_DEFAULT_OPUS_MODEL": NEW_OPUS,
         "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5",
     }
-    decided.install({"model_guest_changes": {NEW_OPUS: "ADR-1905"}})
+    decided.install({"model_guest_changes": {NEW_OPUS: "ADR-1905"}, "default_models.opus": NEW_OPUS})
     with pytest.raises(start.StartFailed) as failed:
         body(selection.Choice(access="subscription", model_id=None))
     assert dict(failed.value.details or {})["model_guest_change"] == "ADR-1905"

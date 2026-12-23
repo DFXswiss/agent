@@ -307,7 +307,7 @@ def test_where_the_hub_keeps_no_row_the_verdict_stands_without_a_record(
     ops: Ops, change: dict[str, Any], reason: str
 ) -> None:
     """`not_core` and `not_kept` refuse nothing: the verdict is accepted as without the facts, no record is stored,
-    and the answer names the reason - also on a repetition - so the session knows its review stays a comment."""
+    and the answer names the reason - also on a repetition - so the session knows that no record was stored."""
     task, session = ops.session()
     seed(ops, task)
     body = verdict(ops, session, **change)
@@ -870,8 +870,8 @@ def comment_facts(link: str) -> dict[str, Any]:
 
 def test_with_records_the_hub_refuses_the_review_comment_and_the_record_replaces_it(ops: Ops) -> None:
     """The test hub's state, `records_decide` on: H3b refuses a review comment of a pull request whose review the record
-    decides with `params_invalid`, recorded like every refusal, and claims nothing; the runner names `review.verdict`
-    in its sentence. A review comment of a pull request the record does not decide passes as before."""
+    decides with `params_invalid`, recorded like every refusal, and claims nothing; the runner names the neutral reason
+    of the code. A review comment of a pull request the record does not decide passes as before."""
     task, session = ops.session()
     repo = seed(ops, task)
     linked(ops, task, session, repo, ENDED)
@@ -883,12 +883,12 @@ def test_with_records_the_hub_refuses_the_review_comment_and_the_record_replaces
     assert ops.desk.rows("SELECT count(*) FROM hub.review_claim WHERE wg_id = %s", ops.desk.wg) == [(0,)]
     other = ops.request(session, "github.comment", review_once=comment_facts(tag(f"{REPO}#8")))
     assert ops.register(other).json() == {"state": "accepted"}
-    sentence = failures.REVIEW_ENDED
-    assert failures.ended_review("github.comment", reviews.ENDED_CODE, comment_facts(ENDED), sent=True)
-    assert "review.verdict" in sentence
-    assert not failures.ended_review("github.comment", reviews.ENDED_CODE, None, sent=True)  # the missing facts
-    assert not failures.ended_review("github.comment", reviews.ENDED_CODE, comment_facts(ENDED), sent=False)
-    assert not failures.ended_review("web.request", reviews.ENDED_CODE, comment_facts(ENDED), sent=True)
+    # the runner names the neutral reason of the code: the code and the facts do not tell this end of the comment from
+    # the refusal of a merge signal of the wrong shape (`tests/platform/runner/operations/test_review_record.py`)
+    neutral = failures.hub_reason("github.comment", "rejected", reviews.ENDED_CODE)
+    assert "review.verdict" not in neutral
+    assert not hasattr(failures, "ended_review")
+    assert not hasattr(failures, "REVIEW_ENDED")
 
 
 @in_addition

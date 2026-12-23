@@ -90,6 +90,7 @@ ALL = frozenset(
         "work_vm_anywhere",
         "github_hook_kinds",
         "github_write_echo",
+        "github_delivery_redelivery",
         "github_mirror",
         "pr_outcomes_compare",
         "hub_pull_facts",
@@ -210,6 +211,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "work_vm_anywhere",
         "github_hook_kinds",
         "github_write_echo",
+        "github_delivery_redelivery",
         "github_mirror",
         "pr_outcomes_compare",
         "hub_pull_facts",
@@ -293,6 +295,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.GITHUB_HOOK_KINDS not in features.KIND_FEATURES.values()
     assert features.GITHUB_WRITE_ECHO == "github_write_echo"
     assert features.GITHUB_WRITE_ECHO not in features.KIND_FEATURES.values()
+    assert features.GITHUB_DELIVERY_REDELIVERY == "github_delivery_redelivery"
+    assert features.GITHUB_DELIVERY_REDELIVERY not in features.KIND_FEATURES.values()
     assert (features.STEP_CONFIRMATION, features.STEP_CONFIRMATION in features.KIND_FEATURES.values()) == (
         "step_confirmation",
         False,
@@ -441,8 +445,8 @@ def test_switches_of_an_environment() -> None:
             " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
             " finding_classes,"
-            " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_mirror,"
-            " github_mirror_checks_model, github_write_echo,"
+            " fleet_device_hardware, github_delivery_ledger, github_delivery_redelivery, github_hook_kinds,"
+            " github_mirror, github_mirror_checks_model, github_write_echo,"
             " guest_hub_link, head_read_installation, hub_pr_live,"
             " hub_pr_merge_handoff,"
             " hub_pr_orchestration, hub_pull_facts, mac_booking,"
@@ -645,6 +649,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "work_vm_anywhere",
                 "github_hook_kinds",
                 "github_write_echo",
+                "github_delivery_redelivery",
                 "github_mirror",
                 "pr_outcomes_compare",
                 "hub_pull_facts",
