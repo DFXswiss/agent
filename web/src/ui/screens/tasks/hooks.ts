@@ -1,7 +1,7 @@
 // Hooks shared by the home screen, the task list and the task page: the verified org state with the user's rights,
 // the org's names (profiles pulled once and read by the event reader) and task titles. A list reads the titles and
 // owners of its rows with one selector (`useRowInfo`), never one store subscription per row.
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { OrgState } from '../../../core/log/state';
 import { orgEntry } from '../../../core/store/slices/orgs';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -16,19 +16,8 @@ import {
 } from '../../../core/tasks/directory';
 import { titles } from '../../../core/tasks/list';
 import { pullOnce } from '../../../core/tasks/pull';
-import { type HubRangeMode, hubRangeMode } from '../../../core/tasks/table';
-import { workManagementOn } from '../../../core/work/features';
-import { onRefused, ownZone, refusedCount } from '../../../core/work/zone';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
-
-/** Which ranges of the table the hub evaluates (`hubRangeMode`, WM-25a): read again when the switch changes and when
- *  the hub refuses a zone (`onRefused`), so the day ranges then stay the browser's. */
-export function useRangeMode(): HubRangeMode {
-  const { app } = useAppEnv();
-  useSyncExternalStore(onRefused, refusedCount);
-  return hubRangeMode(useStore(workManagementOn, app.store), ownZone());
-}
 
 export interface OrgView {
   /** The verified membership state, null while the log is not verified yet. */

@@ -119,7 +119,8 @@ import {
   valueHints,
   valueText,
 } from './fieldkit';
-import { useDirectories, useRangeMode } from './hooks';
+import { useDirectories } from './hooks';
+import { useRangeMode } from './useRangeMode';
 import { LabelPicker } from './LabelsDialog';
 import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
