@@ -954,6 +954,12 @@ SWITCHED = {
         "A review reads the list first: what stands open there is known and is not reported again.",
         "Only a person drops a to-do",
         "An open to-do of your task's list is open as well: `task.complete` is refused while one is open",
+        # the four operation types answer `unknown_type` while the switch is off, so the list offers them only while
+        # it is on (audit of #2291)
+        "- `task.todo_list` \N{EN DASH} the to-do list of your own task, 50 by position",
+        "- `task.todo_add` \N{EN DASH} add a to-do to your own task, for example a missing test",
+        "- `task.todo_done` \N{EN DASH} mark an open to-do of your task done by a pull request",
+        "- `task.todo_drop` \N{EN DASH} only a person drops a to-do; a session's request is denied",
     ],
     "records_decide": [
         "## Where records decide",

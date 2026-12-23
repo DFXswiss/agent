@@ -9,9 +9,10 @@ person may.
 - **Sealed texts.** The text of a person's to-do is the sealed `task.todo` (`ref` the to-do, `task` the task, in the
   task's workgroup): `add` seals it with the user's keys under a new ID, stores it and then asks the hub to add the
   to-do with that ID (`POST /v1/tasks/{task}/todos`). The text of a session's to-do is the `operation.params` of its
-  `task.todo_add` (`ref` the operation, which is the to-do's ID). `list` reads the events of each to-do of the page by
-  its `ref` and opens the newest verified one; a text that cannot be read is null with `text_state` `locked` (a key
-  the user does not hold) or `none` (no readable event). `pull` names the to-dos a pull request left without their
+  `task.todo_add` (`ref` the operation, which is the to-do's ID). `list` reads the task's events of both kinds once
+  for the whole page and opens, for each to-do of the page by its `ref`, the newest verified one of its own kind; a
+  text that cannot be read is null with `text_state` `locked` (a key the user does not hold) or `none` (no readable
+  event). `pull` names the to-dos a pull request left without their
   texts: they belong to tasks of several workgroups; `todo list --task` opens them.
 - **Done and dropped.** `done` names the pull request (`<owner>/<name>#<n>`, a pull request of the task in a listed
   and coordinated core repository of the organization) and its head as the hub knows it; `drop` names the caller as
@@ -45,6 +46,7 @@ FEATURE = "task_todos"
 CONFIG = "/v1/config"
 SWITCHED_OFF = "task_todos_off"
 KIND = "task.todo"
+SESSION_KIND = "operation.params"
 ADD_TYPE = "task.todo_add"
 TEXT_MAX = 300
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -112,26 +114,44 @@ def _body_text(body: object, ref: str, session: bool) -> str | None:
     return text if isinstance(text, str) else None
 
 
+TEXT_KINDS = {False: KIND, True: SESSION_KIND}
+"""The kind of the event that holds a to-do's text, by whether a session added it (module docstring)."""
+
+
+def _header_ref(item: object) -> object:
+    """The `ref` of a stored item's header as stored, unchecked: it only picks the items worth opening, and the opened
+    event's own checked `ref` decides (`_texts`)."""
+    event = item.get("event") if isinstance(item, dict) else None
+    header = event.get("header") if isinstance(event, dict) else None
+    return header.get("ref") if isinstance(header, dict) else None
+
+
 def _texts(account: Account, row: dict[str, Any], todos: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """The text of each to-do of the page (module docstring), read by the to-do's own `ref` - a person's `task.todo`,
-    a session's `operation.params` -, so a page reads the events of its own to-dos only; the newest verified event
-    decides."""
+    """The text of each to-do of the page (module docstring): one read of the task's events of both text kinds - a
+    person's `task.todo`, a session's `operation.params` - for the whole page (pages of `reader.PAGE`), as the web
+    client reads them, not one read per to-do; only the events whose `ref` is a to-do of the page are opened, each
+    must be of its to-do's own kind, and the newest verified event decides."""
     org, wg, task = str(row["org_id"]), str(row["wg_id"]), str(row["task_id"])
+    wanted = {str(todo["id"]): todo.get("origin") == "session" for todo in todos}
     ring = account.keys(org)
     found: dict[str, dict[str, Any]] = {}
-    for todo in todos:
-        ref, session = str(todo["id"]), todo.get("origin") == "session"
-        query = {"kinds": "operation.params" if session else KIND, "task": task, "ref": ref}
-        for item in scope_events(account, wg, query):
-            event = open_item(account, org, (WG, wg), item, ring=ring)
-            if event is None or event.get("ref") != ref or event.get("task") != task:
-                continue
-            if event.get("locked"):
-                found[ref] = {"text": None, "text_state": "locked"}
-                continue
-            text = _body_text(event.get("body"), ref, session)
-            if text is not None:
-                found[ref] = {"text": text, "text_state": "available"}
+    query = {"kinds": f"{KIND},{SESSION_KIND}", "task": task}
+    for item in scope_events(account, wg, query):
+        ref = _header_ref(item)
+        if not isinstance(ref, str) or ref not in wanted:
+            continue
+        session = wanted[ref]
+        event = open_item(account, org, (WG, wg), item, ring=ring)
+        if event is None or event.get("ref") != ref or event.get("task") != task:
+            continue
+        if event.get("kind") != TEXT_KINDS[session]:
+            continue
+        if event.get("locked"):
+            found[ref] = {"text": None, "text_state": "locked"}
+            continue
+        text = _body_text(event.get("body"), ref, session)
+        if text is not None:
+            found[ref] = {"text": text, "text_state": "available"}
     return found
 
 
