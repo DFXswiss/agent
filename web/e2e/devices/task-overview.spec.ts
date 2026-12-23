@@ -161,50 +161,46 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   // default workgroup is named like its organization (#334)
   const adaDefault = 'Privat Ada Lovelace · Privat Ada Lovelace';
   await expect(rows.getByTestId('tasks.row.wg')).toHaveText(['Privat Ada Lovelace', 'Research', 'Privat Ada Lovelace']);
-  await expect(rows.getByTestId('tasks.row.owner')).toHaveText([bobName, 'Ada Lovelace', 'Ada Lovelace']);
-  // Ada's readable workgroups (the route's organization first), then Bob's own; never "Secret" (the filters by
-  // organization and workgroup stand behind "More filters")
-  await openMoreFilters(page);
-  await expect(page.getByTestId('tasks.filter.wg').locator('option')).toHaveText([
-    'All workgroups',
+  // the card table has exactly the prototype's cells: the owner is a column of Home's lists only (`owner` of
+  // TaskCardTable, #1608)
+  await expect(rows.getByTestId('tasks.row.owner')).toHaveCount(0);
+  // the filter card of the DFX Work design (#1608): Ada's readable workgroups (the route's organization first), then
+  // Bob's own; never "Secret"; the organizations behind "More filters and counts"
+  const workgroups = page.getByTestId('tasks.filter.wg');
+  await expect(workgroups.locator('option')).toHaveText([
+    'All',
     adaDefault,
     'Privat Ada Lovelace · Research',
     `Privat ${bobName} · Privat ${bobName}`,
   ]);
+  await openMoreFilters(page);
   await expect(page.getByTestId('tasks.filter.org').locator('option')).toHaveCount(3);
+  await closeMoreFilters(page);
   expect(requested).toContain(`/v1/workgroups/${research}/tasks`);
   expect(requested.filter((path) => path.includes(secret))).toEqual([]);
 
-  // "My tasks": the first filter behind "More filters" narrows the dashboard to the tasks Bob created or is assigned
-  // to - the hub's list and the hub's counters of the same set, beside the filter; then the title search and the
-  // workgroup filter
-  const mine = page.locator('[data-testid="calm.filter.select"][data-key="mine"]');
-  const mineChip = page.locator('[data-testid="calm.filter.chip"][data-key="mine"]');
-  await expect(page.getByTestId('tasks.filter.mine')).toHaveCount(0);
-  await expect(page.getByTestId('calm.filter.sheet').getByTestId('calm.filter.select').first()).toHaveAttribute(
-    'data-key',
-    'mine',
-  );
-  await expect(mine).toHaveValue('');
-  expect((await mine.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // "Only my tasks" of the filter card narrows the dashboard to the tasks Bob created or is assigned to - the hub's
+  // list and the hub's counters of the same set; then the title search and the workgroup filter
+  const mine = page.getByTestId('tasks.filter.mine');
+  await expect(mine).not.toBeChecked();
   const listed: string[] = [];
   page.on('request', (request) => {
     const url = new URL(request.url());
     if (/\/v1\/workgroups\/[0-9a-f-]{36}\/tasks$/.test(url.pathname)) listed.push(url.search);
   });
-  await mine.selectOption({ label: 'My tasks' });
-  await expect(mine).toHaveValue('1');
+  await mine.check();
   await expect(rows.getByTestId('tasks.row.title')).toHaveText([WEEKLY]);
-  await expect(page).toHaveURL(/\/tasks\/all\?filters=1&mine=1$/);
+  await expect(page).toHaveURL(/[?&]mine=1(&|$)/);
   expect(listed.length).toBeGreaterThan(0);
   expect(listed.every((query) => new URLSearchParams(query).get('mine') === '1')).toBe(true);
   // the request names no person: the hub knows the reader from the signed request
   expect(listed.some((query) => query.includes(bobUser.userId))).toBe(false);
-  // the counters per status of the reader's tasks are the ones behind "More filters", where the filter stands: the
-  // page has no second row of figures
+  // the counters per status of the reader's tasks stand behind "More filters and counts": the page has no second row
+  // of figures
+  await openMoreFilters(page);
   await expect(page.getByTestId('dashboard.counts')).toHaveCount(1);
   await expect(page.getByTestId('dashboard.counts.own')).toHaveCount(0);
-  const own = page.getByTestId('calm.filter.sheet').getByTestId('dashboard.counts');
+  const own = page.getByTestId('dashboard.counts');
   await expect(own.getByTestId('dashboard.count.status.inProgress')).toHaveAttribute('data-count', '1');
   await expect(own.getByTestId('dashboard.count.status.todo')).toHaveAttribute('data-count', '0');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -218,46 +214,34 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
   await own.getByTestId('dashboard.count.status.todo').click();
   await expect(rows).toHaveCount(2);
-  // the filter is a chip of the bar, and "More filters" counts it
   await closeMoreFilters(page);
-  await expect(mineChip).toContainText('My tasks');
-  await expect(page.getByTestId('calm.filter.more')).toHaveText('More filters (1 active)');
-  await expect(page).toHaveURL(/\/tasks\/all\?mine=1$/);
   // a reload of the address keeps the choice
   await page.goto(`/o/${ada.org}/tasks/all?mine=1`);
   await page.getByTestId('login.submit').click();
-  await expect(mineChip).toBeVisible();
+  await expect(mine).toBeChecked();
   await expect(rows).toHaveCount(2);
-  // a link of before the full list had its own address leads there
+  // the address of before the full list had its own one shows the same page with the choice
   await page.goto(`/o/${ada.org}/tasks?mine=1`);
   await page.getByTestId('login.submit').click();
-  await expect(page).toHaveURL(/\/tasks\/all\?mine=1$/);
-  await expect(mineChip).toBeVisible();
+  await expect(mine).toBeChecked();
   await expect(rows).toHaveCount(2);
   // the same filter in the board and the table
   for (const mode of ['board', 'table', 'list'] as const) {
     await page.getByTestId(`tasks.mode.${mode}`).click();
     await expect(page.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', mode);
-    await expect(mineChip).toHaveCount(1);
+    await expect(mine).toBeChecked();
     await expect(page.getByTestId('dashboard.counts.own')).toHaveCount(0);
   }
   await expect(rows).toHaveCount(2);
-  // its chip removes it
-  await mineChip.click();
-  await expect(page).toHaveURL(/\/tasks\/all$/);
-  await expect(mineChip).toHaveCount(0);
+  await mine.uncheck();
+  await expect(page).not.toHaveURL(/[?&]mine=/);
   await expect(rows).toHaveCount(3);
-  await page.getByTestId('calm.filter.search').fill('report');
+  const search = page.getByTestId('tasks.filter.search');
+  await search.fill('report');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText([MARKET, WEEKLY]);
-  await openMoreFilters(page);
-  await page.getByTestId('tasks.filter.wg').selectOption(research);
+  await workgroups.selectOption(research);
   await expect(rows.getByTestId('tasks.row.title')).toHaveText([MARKET]);
-  await closeMoreFilters(page);
-  // the workgroup filter behind "More filters" is counted there and named as a chip of the bar above the list
-  const workgroupChip = page.locator('[data-testid="calm.filter.chip"][data-key="workgroup"]');
-  await expect(page.getByTestId('calm.filter.more')).toHaveText('More filters (1 active)');
-  await expect(workgroupChip).toContainText('Privat Ada Lovelace · Research');
-  await page.getByTestId('calm.filter.search').fill('launch');
+  await search.fill('launch');
   await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
   // the state of the list stands in its address: the workgroup in the query, the search text in the fragment, which
   // a browser never sends; a reload (the identity is locked again and unlocks with the passkey) shows the same list
@@ -266,16 +250,16 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   expect(new URL(page.url()).search).not.toContain('launch');
   await page.reload();
   await page.getByTestId('login.submit').click();
-  await expect(page.getByTestId('calm.filter.search')).toHaveValue('launch');
-  await expect(workgroupChip).toContainText('Privat Ada Lovelace · Research');
+  await expect(search).toHaveValue('launch');
+  await expect(workgroups).toHaveValue(research);
   await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
-  // the one "Reset" of the bar clears the search and every filter
-  await expect(page.getByTestId('calm.filter.reset')).toHaveCount(1);
-  await page.getByTestId('calm.filter.reset').click();
+  // the one "Reset" of the filter card clears the search and every filter
+  await expect(page.getByTestId('tasks.filter.reset')).toHaveCount(1);
+  await page.getByTestId('tasks.filter.reset').click();
   await expect(rows).toHaveCount(3);
-  await expect(page.getByTestId('calm.filter.search')).toHaveValue('');
-  await expect(page.getByTestId('calm.filter.chip')).toHaveCount(0);
-  await expect(page.getByTestId('calm.filter.more')).toHaveText('More filters');
+  await expect(search).toHaveValue('');
+  await expect(workgroups).toHaveValue('');
+  await expect(page.getByTestId('tasks.filter.reset')).toHaveCount(0);
   await expect(page).not.toHaveURL(/[?&]wg=|#q=/);
   await page.getByTestId('tickets.capture.open').click();
   await page.getByTestId('tickets.capture.title').fill(longTitle);
