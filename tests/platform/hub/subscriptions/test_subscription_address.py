@@ -295,7 +295,7 @@ def test_a_write_waits_for_a_login_and_for_an_append_to_the_organizations_log(de
                 UUID(str(scene.admin.id)),
                 addresses.Opened(1, bytes(64)),
                 [(item["org_id"], item["epoch"], item["sealed"])],
-                studio.hub.clock(),
+                now=studio.hub.clock(),
             )
 
     for statement, target in held.items():

@@ -323,6 +323,7 @@ def write(
     user: UUID,
     opened: Opened,
     addresses: Sequence[tuple[str, int, str | None]],
+    *,
     now: datetime,
 ) -> int:
     """Store the addresses `(organization, epoch, sealed)` of the record `opened` of `record` that the caller opened

@@ -444,7 +444,7 @@ async def put_subscription_addresses(
     user, record_id, now = user_id(principal), _path(id), context.clock()
     items = [(item.org_id, item.epoch, item.sealed) for item in body.addresses]
     opened = addresses.Opened(body.version, b64u_decode(body.sig))
-    written = await _in_transaction(context, lambda c: addresses.write(c, record_id, user, opened, items, now))
+    written = await _in_transaction(context, lambda c: addresses.write(c, record_id, user, opened, items, now=now))
     return {"written": written}
 
 
