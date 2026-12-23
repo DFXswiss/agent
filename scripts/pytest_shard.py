@@ -2,7 +2,8 @@
 job under 10 minutes, so a suite runs as a matrix of shards.
 
 Load it with `-p pytest_shard` (`scripts/` on `PYTHONPATH`) and set `PYTEST_SHARD=<index>/<count>` (1-based): every
-test file goes whole to one shard (module fixtures stay in one job), and the run keeps the tests of the files on its
+test file goes whole to one shard (module fixtures stay in one job), except a listed file above `PYTEST_SHARD_SPLIT`,
+which goes in pieces of its tests to several shards (below), and the run keeps the tests of the files and pieces on its
 shard. The other tests are not collected (a listed file, below) or are reported as deselected. Without the variable
 every test runs; an invalid value stops the run.
 
@@ -49,8 +50,10 @@ than the shard's limit per worker (release suites of staging 43e2a805: five file
 With `PYTEST_SHARD_REPORT=<file>`, the controlling process (not an xdist worker) writes the seconds each test file of
 the run took (setup, call and teardown of its tests, summed over the workers) as `{"shard": "<index>/<count>",
 "files": {...}}` to that file, rewritten whenever the next report belongs to another test file (and at the end), so a
-job that runs out of time still leaves what it measured: the measurement the table is renewed from. The report is a
-run artifact (`.gitignore`), never part of the change under test.
+job that runs out of time still leaves what it measured: the measurement the table is renewed from. A shard that holds
+a piece of a split file adds `"split": {<file>: [<shard of each piece>]}` for those files, so the renewal (`main`) adds
+up the pieces of one file of one plan and nothing else. The report is a run artifact (`.gitignore`), never part of the
+change under test.
 """
 
 from __future__ import annotations
@@ -287,11 +290,13 @@ def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
 
 
 class Report:
-    """The seconds per test file of this run, written to `path` whenever the reported test file changes."""
+    """The seconds per test file of this run, written to `path` whenever the reported test file changes; with the
+    pieces of every split file it names (`split`: {file: the shard of each piece}, `SPLIT`)."""
 
-    def __init__(self, path: str, shard: str) -> None:
+    def __init__(self, path: str, shard: str, split: Mapping[str, list[int]] | None = None) -> None:
         self.path = Path(path)
         self.shard = shard
+        self.split = dict(split or {})
         self.files: dict[str, float] = {}
         self.current = ""
 
@@ -306,7 +311,13 @@ class Report:
         self.write()
 
     def write(self) -> None:
-        payload = {"shard": self.shard, "files": {name: round(self.files[name], 1) for name in sorted(self.files)}}
+        payload: dict[str, Any] = {
+            "shard": self.shard,
+            "files": {name: round(self.files[name], 1) for name in sorted(self.files)},
+        }
+        split = {name: list(self.split[name]) for name in sorted(self.files) if name in self.split}
+        if split:
+            payload["split"] = split
         self.path.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
 
 
@@ -328,23 +339,75 @@ def pytest_configure(config: Any) -> None:
     path = os.environ.get(REPORT_VARIABLE, "")
     # an xdist worker sends its reports to the controller, which counts every test once
     if path and not hasattr(config, "workerinput"):
-        config.pluginmanager.register(Report(path, os.environ.get(VARIABLE, "")), "pytest_shard_report")
+        report = Report(path, os.environ.get(VARIABLE, ""), getattr(config, SPLIT, {}))
+        config.pluginmanager.register(report, "pytest_shard_report")
 
 
-def _report_shard(path: Path) -> str:
-    """The shard (`<index>/<count>`) a report names, empty for a report without one (a run without `PYTEST_SHARD`)."""
+def _report_meta(path: Path) -> tuple[tuple[int, int] | None, dict[str, list[int]]]:
+    """The shard (`(index, count)`, None for a report of a run without `PYTEST_SHARD`) and the pieces of the split files
+    (`{file: [shard of each piece]}`) a report names; a shard or pieces that are malformed stop the renewal."""
     try:
-        shard = json.loads(path.read_text(encoding="utf-8")).get("shard", "")
-    except (OSError, ValueError, AttributeError):
-        return ""
-    return shard.strip() if isinstance(shard, str) else ""
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ShardError(f"{path}: no report ({error})") from error
+    value = payload.get("shard", "") if isinstance(payload, dict) else ""
+    if not isinstance(value, str):
+        raise ShardError(f"{path}: the shard must be <index>/<count> or empty")
+    shard = parse(value) if value.strip() else None
+    split = payload.get("split", {}) if isinstance(payload, dict) else {}
+    if not isinstance(split, dict) or not all(
+        isinstance(name, str)
+        and isinstance(shards, list)
+        and len(shards) > 1
+        and all(isinstance(number, int) and not isinstance(number, bool) and number >= 1 for number in shards)
+        for name, shards in split.items()
+    ):
+        raise ShardError(f"{path}: split must map test files to the shards of their pieces")
+    if split and shard is None:
+        raise ShardError(f"{path}: pieces of split files without a shard")
+    return shard, {name: list(shards) for name, shards in split.items()}
+
+
+def _renewed(reports: list[Path]) -> dict[str, float]:
+    """The seconds per test file of `reports` (`main`). A file one report names takes its seconds. Several reports may
+    name a file only as the pieces of one split file of one plan: every report names a shard of the same count, each
+    shard once, each of them names the file with the same pieces (`split`) and holds one of them; they add up. Every
+    other file several reports name is refused, in any order: a whole file of two shards or of two plans (counts that
+    differ), and a file a report without a shard (the jobs `timing` and `realhub`) names beside any other report."""
+    seen: set[tuple[int, int]] = set()
+    counts: set[int] = set()
+    named: dict[str, list[tuple[Path, tuple[int, int] | None, list[int] | None, float]]] = {}
+    for report in reports:
+        measured = load_seconds(report)
+        shard, split = _report_meta(report)
+        if shard is not None:
+            if shard in seen:
+                raise ShardError(f"{report}: shard {shard[0]}/{shard[1]} another report names too")
+            seen.add(shard)
+            counts.add(shard[1])
+            if len(counts) > 1:
+                raise ShardError(f"{report}: shards of plans of different counts {sorted(counts)}")
+        for name, seconds in measured.items():
+            named.setdefault(name, []).append((report, shard, split.get(name), seconds))
+    files: dict[str, float] = {}
+    for name, entries in named.items():
+        if len(entries) > 1:
+            paths = [str(entry[0]) for entry in entries]
+            if any(entry[1] is None for entry in entries):
+                raise ShardError(f"{name}: a report without a shard and another report name it: {paths}")
+            pieces = entries[0][2]
+            if pieces is None or any(entry[2] != pieces for entry in entries):
+                raise ShardError(f"{name}: several reports name it, not as the pieces of one split file: {paths}")
+            if any(entry[1] is not None and entry[1][0] not in pieces for entry in entries):
+                raise ShardError(f"{name}: a report of a shard that holds no piece of it names it: {paths}")
+        files[name] = round(sum(entry[3] for entry in entries), 1)
+    return files
 
 
 def main(argv: list[str]) -> int:
-    """`pytest_shard.py <table directory> <report>...`: renew the table from the reports of the shards of a run; a test
-    file several reports name (a file dealt out in pieces, `SPLIT_VARIABLE`) gets the sum of their seconds, and a report
-    of a shard another report already named (the same report twice) is refused; a test file no report names keeps its
-    file."""
+    """`pytest_shard.py <table directory> <report>...`: renew the table from the reports of the shards of a run; the
+    pieces of one split file of one plan add up, and every other file several reports name is refused (`_renewed`); a
+    test file no report names keeps its file."""
     if len(argv) < 2:
         print("usage: pytest_shard.py <table directory> <report>...", file=sys.stderr)
         return 2
@@ -352,20 +415,8 @@ def main(argv: list[str]) -> int:
     if not table.is_dir():
         print(f"{table}: no table directory", file=sys.stderr)
         return 2
-    files: dict[str, float] = {}
-    seen: set[str] = set()
     try:
-        for report in reports:
-            measured = load_seconds(report)
-            shard = _report_shard(report)
-            if shard in seen:
-                raise ShardError(f"{report}: shard {shard} another report names too")
-            if shard:
-                seen.add(shard)
-            elif set(files) & set(measured):
-                raise ShardError(f"{report}: test files another report names too: {sorted(set(files) & set(measured))}")
-            for name, seconds in measured.items():
-                files[name] = round(files.get(name, 0.0) + seconds, 1)
+        files = _renewed(reports)
         write_seconds(table, files)
     except ShardError as error:
         print(error, file=sys.stderr)

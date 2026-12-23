@@ -238,11 +238,88 @@ def test_the_reports_of_a_file_in_pieces_add_up(tmp_path: Path) -> None:
     the sum, the seconds of the whole file."""
     table = tmp_path / "seconds"
     shard.write_seconds(table, {"test_old.py": 9.0})
+    pieces = {"test_big.py": [1, 2]}
     reports = [tmp_path / "one.json", tmp_path / "two.json"]
-    reports[0].write_text(json.dumps({"shard": "1/2", "files": {"test_big.py": 100.2, "a.py": 1.0}}), encoding="utf-8")
-    reports[1].write_text(json.dumps({"shard": "2/2", "files": {"test_big.py": 99.9}}), encoding="utf-8")
+    one = {"shard": "1/2", "files": {"test_big.py": 100.2, "a.py": 1.0}, "split": pieces}
+    reports[0].write_text(json.dumps(one), encoding="utf-8")
+    reports[1].write_text(json.dumps({"shard": "2/2", "files": {"test_big.py": 99.9}, "split": pieces}), "utf-8")
     assert shard.main([str(table), *map(str, reports)]) == 0
     assert shard.load_seconds(table) == {"test_old.py": 9.0, "test_big.py": 200.1, "a.py": 1.0}
+
+
+def _renew(tmp_path: Path, *reports: dict[str, object]) -> int:
+    table = tmp_path / "seconds"
+    table.mkdir(exist_ok=True)
+    paths = []
+    for number, payload in enumerate(reports):
+        path = tmp_path / f"report{number}.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        paths.append(str(path))
+    return int(shard.main([str(table), *paths]))
+
+
+@pytest.mark.parametrize(
+    "reports",
+    [
+        # a report without a shard (the jobs `timing` and `realhub`) and a shard's report of one file, in either order
+        ({"shard": "", "files": {"test_a.py": 5.0}}, {"shard": "1/2", "files": {"test_a.py": 7.0}}),
+        ({"shard": "1/2", "files": {"test_a.py": 7.0}}, {"shard": "", "files": {"test_a.py": 5.0}}),
+        # also when the shard holds a piece of it (tool/hostchrome/test_hostchrome_actions.py: split, and timing)
+        (
+            {"shard": "", "files": {"test_a.py": 5.0}},
+            {"shard": "1/2", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [1, 2]}},
+            {"shard": "2/2", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [1, 2]}},
+        ),
+        # two reports without a shard
+        ({"shard": "", "files": {"test_a.py": 5.0}}, {"shard": "", "files": {"test_a.py": 5.0}}),
+        # shards of two plans (different counts), also of a whole file
+        ({"shard": "1/4", "files": {"test_a.py": 7.0}}, {"shard": "2/5", "files": {"test_a.py": 7.0}}),
+        ({"shard": "1/4", "files": {"test_a.py": 7.0}}, {"shard": "2/5", "files": {"test_b.py": 7.0}}),
+        # one whole (unsplit) file in two shards of one plan
+        ({"shard": "1/4", "files": {"test_a.py": 7.0}}, {"shard": "2/4", "files": {"test_a.py": 7.0}}),
+        # pieces that disagree, or a report that names the file without its pieces
+        (
+            {"shard": "1/4", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [1, 2]}},
+            {"shard": "2/4", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [2, 3]}},
+        ),
+        (
+            {"shard": "1/4", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [1, 2]}},
+            {"shard": "2/4", "files": {"test_a.py": 7.0}},
+        ),
+        # a shard that holds no piece of the file
+        (
+            {"shard": "1/4", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [1, 2]}},
+            {"shard": "3/4", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [1, 2]}},
+        ),
+        # the same shard twice
+        ({"shard": "1/4", "files": {"test_a.py": 7.0}}, {"shard": "1/4", "files": {"test_b.py": 7.0}}),
+        # malformed: pieces without a shard, pieces that are no list of shards
+        ({"shard": "", "files": {"test_a.py": 7.0}, "split": {"test_a.py": [1, 2]}},),
+        ({"shard": "1/4", "files": {"test_a.py": 7.0}, "split": {"test_a.py": "1,2"}},),
+    ],
+)
+def test_the_renewal_refuses_seconds_counted_twice(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], reports: tuple[dict[str, object], ...]
+) -> None:
+    """Only the pieces of one split file of one plan add up (`_renewed`); every other file several reports name, and a
+    malformed report, is refused in any order, and the table stays as it was."""
+    assert _renew(tmp_path, *reports) == 1
+    assert capsys.readouterr().err
+    assert shard.load_seconds(tmp_path / "seconds") == {}
+
+
+def test_the_report_names_the_pieces_of_its_split_files(tmp_path: Path) -> None:
+    path = tmp_path / "times.json"
+    report = shard.Report(str(path), "2/4", {"tests/test_a.py": [2, 3], "tests/test_c.py": [1, 4]})
+    report.pytest_runtest_logreport(SimpleNamespace(nodeid="tests/test_a.py::x", duration=1.0))
+    report.pytest_runtest_logreport(SimpleNamespace(nodeid="tests/test_b.py::y", duration=2.0))
+    report.pytest_sessionfinish()
+    # only the split files it names
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "shard": "2/4",
+        "files": {"tests/test_a.py": 1.0, "tests/test_b.py": 2.0},
+        "split": {"tests/test_a.py": [2, 3]},
+    }
 
 
 def test_a_file_above_the_split_limit_is_dealt_out_in_pieces() -> None:
