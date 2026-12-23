@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Repo
-from agent_hub.ghmirror import cli, compare
+from agent_hub.ghmirror import cli, compare, store
 from agent_hub.webhooks import deliveries
 from agent_hub.webhooks import store as webhooks
 from tests.platform.hub.conftest import FIXED_NOW
@@ -121,6 +121,33 @@ def test_only_the_newest_row_of_a_repository_id_is_current(writer: Connection) -
     # a fact that changes no repository reads no other row and marks nothing
     deliver(writer, [Sent("pull_request", gh.pull_request(owned(5000), pull(12), "edited", 7000))], NOW)
     assert writer.execute(OPEN).fetchall() == [("repository", 7, OWNER, "moved")]
+
+
+def test_more_owners_of_a_repository_id_than_one_step_reads_leave_no_row_current(writer: Connection) -> None:
+    """Nine other owners hold the repository ID, one more than one step marks (`store.MOVED_MAX`): the newest of them,
+    `other-9`, sorts last by login and the older eight first, so a read by login would miss it. The owner's fact,
+    newer than the eight but older than `other-9`, still marks the owner's own row (`OTHERS` reads newest first), and
+    the ID gets the reason `moved` without an owner, which holds for every row of it; the owner's newest fact then
+    closes only its own reason and marks `other-9`, and the reason without an owner stays open until a read."""
+    assert store.MOVED_MAX == 8
+    for number in range(1, 9):
+        sent = Sent("pull_request", gh.pull_request(owned(1000 + number), pull(12), "opened", 1000 + number))
+        stored_as(writer, sent, f"other-{number}")
+    stored_as(writer, Sent("pull_request", gh.pull_request(owned(9000), pull(12), "opened", 9000)), "other-9")
+    project_all(writer, NOW)
+    assert ("repository", 7, None, "moved") not in writer.execute(OPEN).fetchall()  # eight others: one step reads all
+    deliver(writer, [Sent("pull_request", gh.pull_request(owned(5000), pull(12), "edited", 5000))], NOW)
+    held = writer.execute(OPEN).fetchall()
+    assert ("repository", 7, OWNER, "moved") in held  # `other-9` is newer: the owner's row is not current
+    assert ("repository", 7, None, "moved") in held
+    assert ("repository", 7, "other-9", "moved") not in held
+    marked = {row[2] for row in held if row[:2] == ("repository", 7)}
+    assert marked == {OWNER, None, *(f"other-{number}" for number in range(1, 9))}
+    deliver(writer, [Sent("pull_request", gh.pull_request(owned(9500), pull(12), "edited", 9500))], NOW)
+    held = writer.execute(OPEN).fetchall()
+    assert ("repository", 7, OWNER, "moved") not in held  # its own newer fact closed it
+    assert ("repository", 7, "other-9", "moved") in held
+    assert [row for row in held if row[2] is None] == [("repository", 7, None, "moved")]  # opened once
 
 
 def test_a_reason_is_the_row_s_own_and_closes_only_by_its_owner(writer: Connection) -> None:

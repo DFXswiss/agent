@@ -314,8 +314,10 @@ def _superseded(object_id: int, seq: int) -> dict[str, Any]:
 
 
 def _moved(repository: int) -> dict[str, Any]:
-    """The parameters of `store.MOVED` for the rows of the other owners of one repository (ADR-2032 S3b)."""
-    owners = [f"other-{number}" for number in range(1, OTHER_OWNERS + 1)]
+    """The parameters of `store.MOVED` for the rows of the other owners of one repository (ADR-2032 S3b) and the
+    reason without an owner of an ID more owners hold than one step decides (`store.MOVED_MAX`)."""
+    owners: list[str | None] = [f"other-{number}" for number in range(1, OTHER_OWNERS + 1)]
+    owners.append(None)
     return {
         "object": repository,
         "seq": 2,
@@ -332,7 +334,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
     later = NOW + timedelta(days=1)
     finds: dict[str, tuple[tuple[Any, ...], str]] = {
         store.FIND_REPO: ((REPOS // 2, OWNER), "gh_repo_pkey"),
-        store.OTHERS: ((REPOS // 2, OWNER, store.MOVED_MAX), "gh_repo_pkey"),
+        store.OTHERS: ((REPOS // 2, OWNER, store.MOVED_MAX + 1), "gh_repo_newest"),
         store.FIND_PULL: ((middle, OWNER), "gh_pull_pkey"),
         store.FIND_LABEL: ((1200, OWNER), "gh_label_pkey"),
         store.FIND_COMMENT: ((comment, OWNER), "gh_comment_pkey"),

@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.db.migrate import load_migrations
 from agent_hub.ghmirror import checks, ci, cli, facts, projector, rebuild, store, totals
 from agent_hub.pulls import derive
 from tests.platform.hub.conftest import FIXED_NOW
@@ -299,6 +300,64 @@ def test_a_delivery_that_names_no_owner_keeps_the_commit_unknown_for_every_owner
         found = head(writer)
         assert (found.state, found.reasons) == ("unknown", ("unsettled",))
         other = head(writer, owner=FORGER)  # an owner without a row of the commit: not held, and unsettled as well
+        assert (other.state, other.reasons) == ("unknown", ("not_held", "unsettled"))
+
+
+def test_a_delivery_that_names_no_owner_taken_with_the_switch_off_keeps_the_commit_unknown_after_a_rebuild(
+    writer: Connection,
+) -> None:
+    """A failing check run that speaks for nobody, taken with the switch off: its first record names no commit. The
+    replay of a rebuild with the switch on records it with its commit, once over two rebuilds, so the commit the owner's
+    passing run is on stays `unknown` for the owner and for every other owner."""
+    nobody = run(3, "completed", 3, conclusion="failure")
+    nobody["repository"] = {**nobody["repository"], "owner": {"login": "Someone-Else", "id": 72}}
+    records = "SELECT count(*) FROM hub.gh_sync_reason WHERE kind = 'delivery' AND owner IS NULL AND head_sha = %s"
+    with writer.transaction(force_rollback=True):
+        for item in (Sent("check_run", run(1, "completed", 2, conclusion="success")), Sent("check_run", nobody)):
+            stored(writer, item, NOW)
+        while projector.project_one(writer, NOW) is not None:  # the switch off
+            pass
+        assert one(writer, records, HEAD) == (0,)
+        assert one(writer, "SELECT count(*) FROM hub.gh_sync_reason WHERE owner IS NULL AND head_sha IS NULL") == (1,)
+        for _ in range(2):
+            cli.request_rebuild(writer, NOW)
+            project_all(writer)
+            assert one(writer, records, HEAD) == (1,)
+            assert one(writer, "SELECT count(*) FROM hub.gh_check_run") == (1,)
+            found = head(writer)
+            assert (found.state, found.reasons) == ("unknown", ("unsettled",))
+            other = head(writer, owner=FORGER)
+            assert (other.state, other.reasons) == ("unknown", ("not_held", "unsettled"))
+
+
+BACKFILL = "UPDATE hub.gh_sync_reason s SET owner"
+"""The start of the statement of the hub migration `20261223202623_github_mirror_owner` that gives the reasons of
+before it the owner of their delivery."""
+
+
+def _backfill() -> str:
+    """That statement as the migration holds it, up to its semicolon."""
+    text = {item.stem: item for item in load_migrations()}["20261223202623_github_mirror_owner"].text
+    start = text.index(BACKFILL)
+    return text[start : text.index(";", start)]
+
+
+def test_the_migration_binds_a_closed_record_that_names_a_commit_to_its_delivery_s_owner(writer: Connection) -> None:
+    """Before the migration a reason had no owner. A closed record of kind `delivery` of another owner's delivery that
+    names the owner's commit is read by `ci.UNHELD` for good: the migration's backfill gives it its delivery's owner, so
+    it keeps the commit `unknown` for that owner alone and no longer for the owner whose passing run is on it."""
+    nameless = forged(run(2, "completed", 3, conclusion="failure"))
+    nameless["check_run"] = {key: value for key, value in nameless["check_run"].items() if key != "id"}
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("check_run", run(1, "completed", 2, conclusion="success")), Sent("check_run", nameless)])
+        record = "SELECT kind, owner, head_sha, closed_at IS NOT NULL FROM hub.gh_sync_reason WHERE kind = 'delivery'"
+        assert one(writer, record) == ("delivery", FORGER, HEAD, True)
+        writer.execute("UPDATE hub.gh_sync_reason SET owner = NULL WHERE kind = 'delivery'")  # as before the migration
+        assert head(writer).state == "unknown"  # without an owner it holds for every owner
+        writer.execute(_backfill())
+        assert one(writer, record) == ("delivery", FORGER, HEAD, True)
+        assert head(writer).state == "success"
+        other = head(writer, owner=FORGER)
         assert (other.state, other.reasons) == ("unknown", ("not_held", "unsettled"))
 
 

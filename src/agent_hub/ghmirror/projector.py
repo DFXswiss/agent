@@ -28,7 +28,9 @@ delivery's (`hub.github_delivery_raw.repository` of its `seq`). An error that is
 next pass takes the delivery again. An event or action this version does not project is counted `skipped` by its name;
 its repository is still kept. A readable delivery whose stored owner is unknown speaks for no owner: it writes nothing,
 is counted `failed` and gets the reason `owner` of kind `delivery`, recorded closed (the webhook route stores no such
-delivery since it checks the owner, so this guards a row of another writer).
+delivery since it checks the owner, so this guards a row of another writer); a replay with the switch
+`github_mirror_checks_model` on records it once more where it names a commit no record of it names yet, which keeps
+that commit `unknown` for every owner.
 
 A pass projects at most `PASS_LIMIT` deliveries; the job runs every `PASS_SECONDS` while the switch `github_mirror`
 is on (`src/agent_hub/features.json`), and reads and writes nothing while it is off.
@@ -156,23 +158,23 @@ def _failed(
     connection: Any,
     subject: store.Subject,
     cause: str,
-    delivery: store.Delivery,
+    seq: int,
     *,
     now: datetime,
-    detail: str,
+    detail: str | None,
     record: bool,
 ) -> None:
-    """The reason of a delivery that failed (`store.note_reason`): also in a replay for an object; for a delivery whose
-    object cannot be read (kind `delivery`) in a replay only where it names a commit (S4, `subject.head_sha`) and no
-    record of its `seq` names that commit yet (`RECORDED`), so a delivery stored with the switch off and replayed with
-    it on keeps its commit `unknown` for its owner (`agent_hub.ghmirror.ci.UNHELD`) and a second replay records nothing
-    twice."""
+    """The reason of the delivery `seq` that failed (`store.note_reason`): also in a replay for an object; for a
+    delivery whose object cannot be read or that names no owner (kind `delivery`) in a replay only where it names a
+    commit (S4, `subject.head_sha`) and no record of its `seq` names that commit yet (`RECORDED`), so a delivery stored
+    with the switch off and replayed with it on keeps its commit `unknown` - for its owner, and for every owner where it
+    names none (`agent_hub.ghmirror.ci.UNHELD`) - and a second replay records nothing twice."""
     if record or subject.kind != "delivery":
-        store.note_reason(connection, subject, cause, delivery.seq, now, detail=detail)
+        store.note_reason(connection, subject, cause, seq, now, detail=detail)
     elif subject.head_sha is not None and subject.repository_id is not None:
-        found = connection.execute(RECORDED, (subject.repository_id, subject.head_sha, delivery.seq)).fetchone()
+        found = connection.execute(RECORDED, (subject.repository_id, subject.head_sha, seq)).fetchone()
         if found is None:
-            store.note_reason(connection, subject, cause, delivery.seq, now, detail=detail)
+            store.note_reason(connection, subject, cause, seq, now, detail=detail)
 
 
 @dataclass(frozen=True)
@@ -193,19 +195,19 @@ def _project(
     """Apply one delivery in a savepoint (module docstring); the outcome and name it is counted by. Without `record`
     (a rebuild's replay) it writes the rows and the event and counts nothing (`agent_hub.ghmirror.rebuild`); a delivery
     that fails again keeps or opens its object's reason (`store.note_reason`), and one of kind `delivery` - no object
-    readable, recorded closed at its first projection - is not recorded again. Every row and reason is bound to the
-    delivery's owner; a readable delivery without one writes nothing (module docstring)."""
+    readable or no owner named, recorded closed at its first projection - is recorded again only with a commit no
+    record of it names yet (`_failed`). Every row and reason is bound to the delivery's owner; a readable delivery
+    without one writes nothing (module docstring)."""
     seq, event, owner = stored.seq, stored.event, stored.owner
     payload = payload_of(stored.body)
     if payload is None:
         if record:
             store.record_reason(connection, store.Subject("delivery", owner=owner), "unreadable", seq, now)
         return "unreadable", event
-    if owner is None:
-        if record:
-            head = checks.head_of(event, payload) if checks_on else None  # S4: the commit it names stays unknown
-            subject = store.Subject("delivery", None, checks.named(event, payload)[2], None, head)
-            store.record_reason(connection, subject, "owner", seq, now)
+    if owner is None:  # recorded at its first projection, and in a replay with the commit it names (`_failed`)
+        head = checks.head_of(event, payload) if checks_on else None  # S4: the commit it names stays unknown
+        subject = store.Subject("delivery", None, checks.named(event, payload)[2], None, head)
+        _failed(connection, subject, "owner", seq, now=now, detail=None, record=record)
         return "failed", event
     delivery = store.Delivery(seq, stored.received_at, owner)
     try:
@@ -216,7 +218,7 @@ def _project(
         head = checks.head_of(event, payload) if checks_on else None  # S4: the commit the failed delivery names
         repository = checks.named(event, payload)[2]
         subject = store.Subject(missing.kind, missing.object_id, repository, owner, head)
-        _failed(connection, subject, "field_missing", delivery, now=now, detail=missing.field, record=record)
+        _failed(connection, subject, "field_missing", seq, now=now, detail=missing.field, record=record)
         return "failed", event
     except DATABASE_ERRORS:
         raise
@@ -226,7 +228,7 @@ def _project(
             subject = store.Subject(*checks.named(event, payload), owner, checks.head_of(event, payload))
         else:
             subject = store.Subject(*facts.named(event, payload), owner)
-        _failed(connection, subject, "failed", delivery, now=now, detail=type(exc).__name__, record=record)
+        _failed(connection, subject, "failed", seq, now=now, detail=type(exc).__name__, record=record)
         return "failed", event
     for table in applied.ties:
         count(connection, "tie", table, now)

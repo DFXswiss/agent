@@ -612,7 +612,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "task_link": (Kept(ORG, ("id",)),),
-        # the mapping of a GitHub owner to an organization (ADR-2032 S3b, 20261223192339_github_mirror_owner): a
+        # the mapping of a GitHub owner to an organization (ADR-2032 S3b, 20261223202623_github_mirror_owner): a
         # confirmation or an end overwrites its row once
         "gh_owner_map": (Kept(ORG, ("id",)),),
         # milestones (ADR-1049 section 1, 20261212151830_milestones): an edit overwrites the target or the responsible
@@ -709,6 +709,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # a look at a request in the merge queue moves only `looked_at` (20261219035921_merge_request_enqueued)
         "merge_request": (Kept(WG, ("id",), bumped=("looked_at",)),),
         "merge_freeze": (Kept(ORG, ("org_id",)),),
+        # a start of heavy checks as a platform action (20261223180000_ci_start): ended once, never deleted
+        "ci_start": (Kept(WG, ("id",)),),
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),

@@ -101,7 +101,7 @@ CLEAR = {
 deleted before and never passes over them, also while another transaction's snapshot keeps them in the index. A batch
 deletes the rows of at most `BATCH` IDs of S3a's tables and of S4's, every owner's row of each ID (and of
 `gh_workflow_run` every attempt of each run's ID), so a batch that ends amid an ID leaves none of it behind; the
-primary key of each table starts with `id` (S3b binds every row to its owner, `20261223192339_github_mirror_owner`)."""
+primary key of each table starts with `id` (S3b binds every row to its owner, `20261223202623_github_mirror_owner`)."""
 REQUEST = (
     "UPDATE hub.gh_position SET rebuild_requested_at = %s WHERE name = 'projector'"
     " RETURNING seq, replay_until, clearing"

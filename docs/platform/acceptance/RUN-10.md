@@ -19,8 +19,9 @@
     `repo_not_accessible`, `upstream_error` pre-checks; `size_exceeded` (archive and re-packed tar); unsafe archives
     (`..`, absolute → `path_invalid`, garbage → `upstream_error`); guest unreachable (retried 3 times, retryable),
     ended session, odd answer; session without VM; scratch removed; sweep of old scratch directories;
-  - commit: exact sequence `GET /repos/{r}`, `GET …/git/ref/heads/{b}`, `GET …/git/commits/{parent}`,
-    `GET …/git/trees/{tree}?recursive=1`, `POST …/git/blobs` per changed file, `POST …/git/trees`,
+  - commit: exact sequence `GET /repos/{r}`, `GET …/git/ref/heads/{b}`,
+    `GET …/git/trees/{parent}?recursive=1`,
+    `POST …/git/blobs` per changed file, `POST …/git/trees`,
     `POST …/git/commits`; no ref update; parent from the branch or from the session's checkout; GitHub's tree equals the
     local one (the commit's files in the double are compared); executable bit and link kept; `paths`; deletions;
     dedupe tags equal for the same snapshot and different after a change; `tree_mismatch` (double fault, and a blob
@@ -29,6 +30,7 @@
     limits (changes, file, total); `path_invalid`; truncated parent listing; export too large, unreachable or not
     matching its manifest; missing pipeline or VM; revoked token and unusable credential (`github_not_connected`);
     snapshot missing or altered at execution; every way an export can differ from its manifest (17 cases);
+  - commit: the parent's tree and files come from that one listing of the parent commit, its tree the answer's `sha` (ADR-2032);
   - push: new branch (`POST …/git/refs`), fast-forward (`GET …/compare/{head}...{sha}` then `PATCH` with
     `force:false`), identical branch (no write), backwards and diverged (`non_fast_forward`), a commit of no
     `github.commit` of the task (`not_found`), protected branch; lost races on create and update settled by reading the

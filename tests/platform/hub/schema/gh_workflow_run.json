@@ -27,11 +27,11 @@
     "columns": [
       "a GitHub Actions run at one of its attempts, one row per run and attempt (ADR-2032 S4, migration",
       "20261223164829_github_mirror_checks) and owner whose hook spoke for it (ADR-2032 S3b, migration",
-      "20261223192339_github_mirror_owner)"
+      "20261223202623_github_mirror_owner)"
     ],
     "primary_key": [
       "one row per GitHub run ID, attempt and owner, so the check suite of every attempt stays (ADR-2032 S4, migration",
-      "20261223164829_github_mirror_checks; the owner since ADR-2032 S3b, migration 20261223192339_github_mirror_owner)"
+      "20261223164829_github_mirror_checks; the owner since ADR-2032 S3b, migration 20261223202623_github_mirror_owner)"
     ],
     "indexes": [
       "a commit's runs of one owner newest first, and the workflow run of a check run's suite of the same owner",

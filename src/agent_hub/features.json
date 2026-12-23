@@ -529,6 +529,14 @@
         "local": true
       }
     },
+    "ci_start_action": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "github_owner_map": {
       "environments": {
         "dev": true,

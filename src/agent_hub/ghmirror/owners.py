@@ -5,19 +5,25 @@ The readers of the mirror's facts are the members of the platform organization t
 every row of the mirror is bound by (`agent_hub.ghmirror.store`, "The binding"):
 
 1. an active admin of the organization asks for it (`request`, `PUT /v1/orgs/{org}/github-owners/{owner}`); a second
-   request of the same organization is the same request, one of another organization while a request or mapping of
-   the owner is open is `409 conflict`;
-2. a platform operator confirms it (`confirm`, `POST /v1/platform/github-owners/{owner}/confirm`); only a confirmed
-   mapping will grant reads. The organization's admin alone cannot prove that the GitHub owner is theirs - the hub
-   holds no fact that says so before package S5 brings the App's installations from GitHub, and the binding of an
-   `app` hook's installation is an unverified choice of the same admins (ADR-2032 S2, Review 1 of #2092) -, so the
-   platform operator, who creates the owner's hooks (`POST /v1/platform/github-hooks`), confirms it, as for a hook;
+   request of the same organization is the same request, also one that loses the race for the insert to it, and one
+   of another organization while a request or mapping of the owner is open is `409 conflict`; the answer names the
+   request's `id`;
+2. a platform operator confirms exactly the request it verified, named by its `id` (`confirm`,
+   `POST /v1/platform/github-owners/{owner}/confirm`); only a confirmed mapping will grant reads. The organization's
+   admin alone cannot prove that the GitHub owner is theirs - the hub holds no fact that says so before package S5
+   brings the App's installations from GitHub, and the binding of an `app` hook's installation is an unverified choice
+   of the same admins (ADR-2032 S2, Review 1 of #2092) -, so the platform operator, who creates the owner's hooks
+   (`POST /v1/platform/github-hooks`), confirms it, as for a hook. A confirmation whose request is no longer the
+   owner's open one (ended, and perhaps replaced by another organization's request) is `409 conflict` and confirms
+   nothing;
 3. an admin of the organization or a platform operator ends it (`end`, `DELETE /v1/orgs/{org}/github-owners/{owner}`);
    the row stays (E-66) and the owner may be asked for again.
 
-One open request or mapping per owner (the partial unique index `gh_owner_map_open`); each step is one locked row read
-by that index and one write, audited `github_owner.request`, `github_owner.confirm` and `github_owner.end`. Nothing
-reads the mapping yet: the packages that serve the mirror's facts (S7 to S12) take their readers from it.
+One open request or mapping per owner (the partial unique index `gh_owner_map_open`); each step reads the locked open
+row by that index (`OPEN`) and writes once (`INSERT`, `CONFIRM`, `END`), audited `github_owner.request`,
+`github_owner.confirm` and `github_owner.end` (`agent_hub.audit.chain.append_audit`: the audit lock, the chain's head
+and the insert); a request whose insert lost the race reads the winner's row once more (`OPEN`) and writes nothing.
+Nothing reads the mapping yet: the packages that serve the mirror's facts (S7 to S12) take their readers from it.
 """
 
 from __future__ import annotations
@@ -58,7 +64,12 @@ class OwnerMap:
 
     def answer(self, owner: str) -> dict[str, Any]:
         """The routes' answer (`contracts/api/org-github-owner-put.response.json` and its siblings)."""
-        return {"owner": owner, "org_id": str(self.org_id), "confirmed": self.confirmed_at is not None}
+        return {
+            "id": str(self.id),
+            "owner": owner,
+            "org_id": str(self.org_id),
+            "confirmed": self.confirmed_at is not None,
+        }
 
 
 def _open(connection: Any, owner: str) -> OwnerMap | None:
@@ -90,21 +101,28 @@ def request(connection: Any, org: UUID, owner: str, user: UUID, now: datetime) -
     found = _open(connection, owner)
     if found is None:
         made = UUID(uuid7(int(now.timestamp() * 1000)))
-        if connection.execute(INSERT, (made, owner, org, user, now)).fetchone() is None:
-            raise HubError("conflict")  # another request of the owner committed in the meantime
-        found = OwnerMap(made, org, now, None)
-        _audit(connection, "github_owner.request", user, found, owner=owner, now=now)
-    elif found.org_id != org:
+        if connection.execute(INSERT, (made, owner, org, user, now)).fetchone() is not None:
+            found = OwnerMap(made, org, now, None)
+            _audit(connection, "github_owner.request", user, found, owner=owner, now=now)
+            return found.answer(owner)
+        # another transaction committed a request of the owner after the first read: under READ COMMITTED this read
+        # sees it, locked; an organization's own winner is the same request, without a second audit row
+        found = _open(connection, owner)
+        if found is None:  # the winner ended before this read: nothing is open, and the caller may ask again
+            raise HubError("conflict")
+    if found.org_id != org:
         raise HubError("conflict")
     return found.answer(owner)
 
 
-def confirm(connection: Any, owner: str, user: UUID, now: datetime) -> dict[str, Any]:
+def confirm(connection: Any, owner: str, request_id: UUID, user: UUID, now: datetime) -> dict[str, Any]:
     """Step 2 of the module docstring (the caller checked the operator's right): `404 not_found` without an open
-    request; a confirmed mapping answers as it is."""
+    request, `409 conflict` when the open request is not `request_id`; a confirmed mapping answers as it is."""
     found = _open(connection, owner)
     if found is None:
         raise HubError("not_found")
+    if found.id != request_id:
+        raise HubError("conflict")
     if found.confirmed_at is None:
         connection.execute(CONFIRM, (user, now, found.id))
         found = OwnerMap(found.id, found.org_id, found.requested_at, now)

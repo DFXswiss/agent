@@ -102,7 +102,7 @@ def _names_pull_request(name: str) -> bool:
         # the mirror of GitHub's facts of every hooked owner, written from the deliveries the hub stores in the clear
         # since the owner's decision of 2026-12-21 (E-94, ADR-1937 section 4.4; ADR-2032 S3a, migration
         # 20261222201947_github_mirror); who may read them the owner decided on 2026-12-23 (O-2), each row is bound to
-        # the owner whose hook spoke for it (ADR-2032 S3b, 20261223192339_github_mirror_owner), and no route reads them
+        # the owner whose hook spoke for it (ADR-2032 S3b, 20261223202623_github_mirror_owner), and no route reads them
         # before the packages that serve them
         return False
     if name.startswith(("pull_record", "pull_finding")) or name == "task_todo_item_pull":

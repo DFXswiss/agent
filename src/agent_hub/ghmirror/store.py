@@ -52,10 +52,11 @@ A repository fact a delivery writes as new or newer for its owner while other ow
 (`OTHERS`) marks each row older than it with the reason `moved` (`MOVED`), and its own row when another owner's is as
 new or newer: by GitHub's time only the newest row of a repository ID is current. Such a pair is a transfer, or a hook
 that names a foreign object - the hub cannot tell them apart without a read -, so a marked row is no longer current
-until a newer fact of its own owner closes the reason (`CLOSE`) or a read decides (S3c). A delivery whose owner is
-unknown writes nothing (`agent_hub.ghmirror.projector`). The rows of S4's tables (`agent_hub.ghmirror.checkstore`) are
-bound the same way, keyed by GitHub's identifier and the owner, and a consumer reads a commit's checks for one owner
-(`agent_hub.ghmirror.ci.head_checks`).
+until a newer fact of its own owner closes the reason (`CLOSE`) or a read decides (S3c). Where more than `MOVED_MAX`
+other owners hold the ID, one step does not read them all, so the reason `moved` without an owner marks every row of
+it until a read decides (S3c). A delivery whose owner is unknown writes nothing (`agent_hub.ghmirror.projector`). The
+rows of S4's tables (`agent_hub.ghmirror.checkstore`) are bound the same way, keyed by GitHub's identifier and the
+owner, and a consumer reads a commit's checks for one owner (`agent_hub.ghmirror.ci.head_checks`).
 """
 
 from __future__ import annotations
@@ -125,12 +126,14 @@ WRITE_REPO = (
     " EXCLUDED.fact_digest, seq = EXCLUDED.seq, as_of = EXCLUDED.as_of, written_at = EXCLUDED.written_at, source ="
     " EXCLUDED.source"
 )
-OTHERS = "SELECT owner, as_of FROM hub.gh_repo WHERE id = %s AND owner <> %s ORDER BY owner LIMIT %s"
-"""The rows other owners hold of a repository a delivery inserts for its owner (module docstring, "The binding"), by
-the primary key (`id`, `owner`); at most `MOVED_MAX`."""
+OTHERS = "SELECT owner, as_of FROM hub.gh_repo WHERE id = %s AND owner <> %s ORDER BY as_of DESC, owner LIMIT %s"
+"""The rows other owners hold of a repository a delivery writes for its owner (module docstring, "The binding"), newest
+first by GitHub's time through the index `gh_repo_newest` (`id`, `as_of` descending, `owner`); at most `MOVED_MAX` + 1,
+so the first row is the newest of them all and a further row tells that more are held than one step decides."""
 MOVED_MAX = 8
-"""Other owners' rows of one repository ID `OTHERS` reads at most: each stands for a hook of its own; a further one is
-not marked (`moved`), which the comparison shows as a difference."""
+"""Other owners' rows of one repository ID one step marks at most (`_moved`): each stands for a hook of its own. When
+more are held, the step marks the `MOVED_MAX` newest of them and opens the reason `moved` without an owner, which holds
+for every owner's row of the ID until a read decides (S3c)."""
 FIND_PULL = "SELECT as_of, fact_digest, false FROM hub.gh_pull WHERE id = %s AND owner = %s FOR UPDATE"
 WRITE_PULL = (
     "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
@@ -257,12 +260,14 @@ MOVED = (
     "WITH o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, seq, opened_at)"
     " SELECT t.id, 'repository', %(object)s, %(object)s, t.owner, 'moved', %(seq)s, %(now)s"
     " FROM unnest(%(ids)s::uuid[], %(owners)s::text[]) AS t(id, owner) WHERE NOT EXISTS (SELECT 1 FROM"
-    " hub.gh_sync_reason s WHERE s.kind = 'repository' AND s.object_id = %(object)s AND s.owner = t.owner"
+    " hub.gh_sync_reason s WHERE s.kind = 'repository' AND s.object_id = %(object)s"
+    " AND (s.owner = t.owner OR (s.owner IS NULL AND t.owner IS NULL))"
     " AND s.cause = 'moved' AND s.closed_at IS NULL) RETURNING kind, cause)" + _MOVE_REASONS.format(sign="", rows="o")
 )
 """The reason `moved` of the rows of a repository (module docstring, "The binding") that lost to a newer row of
 another owner, one per row and only when it has no open one, with the totals' move in the same statement; through
-the partial index `gh_sync_reason_open`."""
+the partial index `gh_sync_reason_open`. An owner NULL is the reason of every owner's row of the ID (`MOVED_MAX`),
+opened once as well."""
 STATEMENTS = (
     FIND_REPO,
     WRITE_REPO,
@@ -471,18 +476,22 @@ def _guarded(step: _Step, subject: Subject, decision: str, as_of: datetime | Non
 def _moved(step: _Step, repo: RepoFact) -> None:
     """After a repository's fact written as new or newer for this delivery's owner (module docstring, "The binding"):
     the reason `moved` of each other owner's row of the same ID whose fact is older, and of this row when another
-    owner's is as new or newer (`OTHERS`, `MOVED`); a row with an open one is not marked again. Only a written fact
-    reads the other rows, so a delivery whose repository is unchanged costs no statement; a replay marks nothing (the
-    reasons outlive a rebuild, `REPAIR`)."""
+    owner's is as new or newer (`OTHERS`, `MOVED`); a row with an open one is not marked again. `OTHERS` reads the
+    other rows newest first, so whether this row is current is decided by the newest of them all; when more than
+    `MOVED_MAX` are held, the rows past the page are not decided one by one, and the reason `moved` without an owner
+    marks every row of the ID instead. Only a written fact reads the other rows, so a delivery whose repository is
+    unchanged costs no statement; a replay marks nothing (the reasons outlive a rebuild, `REPAIR`)."""
     if not step.record:
         return
     owner = step.delivery.owner
-    others = step.connection.execute(OTHERS, (repo.id, owner, MOVED_MAX)).fetchall()
+    others = step.connection.execute(OTHERS, (repo.id, owner, MOVED_MAX + 1)).fetchall()
     if not others:
         return
-    marked = [str(row[0]) for row in others if row[1] < repo.as_of]
-    if len(marked) < len(others):
+    marked: list[str | None] = [str(row[0]) for row in others[:MOVED_MAX] if row[1] < repo.as_of]
+    if others[0][1] >= repo.as_of:  # the newest other row is as new or newer: this one is not current
         marked.append(owner)
+    if len(others) > MOVED_MAX:  # more rows than one step decides: the ID is undecided for every owner
+        marked.append(None)
     params = {
         "object": repo.id,
         "seq": step.delivery.seq,

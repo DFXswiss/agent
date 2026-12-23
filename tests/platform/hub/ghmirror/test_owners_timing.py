@@ -1,7 +1,9 @@
 """U-HUB-ghmirror (timing, ADR-1191): every statement of the owner mapping (ADR-2032 S3b, `agent_hub.ghmirror.owners`)
 stays within 100 ms on each single call, on a real PostgreSQL, with `MAPPINGS` rows of `hub.gh_owner_map` of which
 every `OPEN_EVERY`th is open - far more GitHub owners than the platform's organizations will ever map. Each statement
-reads its row by the partial unique index `gh_owner_map_open` or by the primary key (asserted from its plan)."""
+reads its row by the partial unique index `gh_owner_map_open` or by the primary key (asserted from its plan). Each
+call of `CONFIRM` and `END`, the untimed first one as well, takes an open row of its own and updates exactly that row,
+so every timed call writes the row and its history row (`hub.keep_row`) as a confirmation and an end do."""
 
 from __future__ import annotations
 
@@ -52,6 +54,21 @@ def _each_call(label: str, call: Any) -> None:
         assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
 
 
+def _open_ids(connection: psycopg.Connection[Any], first: int) -> list[Any]:
+    """The open rows of the owners `owner-<first>` to `owner-<first + CALLS>`: one for each call of `_each_call`."""
+    found = [
+        connection.execute(owners.OPEN.replace(" FOR UPDATE", ""), (f"owner-{number}",)).fetchone()
+        for number in range(first, first + CALLS + 1)
+    ]
+    assert all(row is not None for row in found)
+    return [row[0] for row in found if row is not None]
+
+
+def _updates_one(connection: psycopg.Connection[Any], statement: str, row_id: Any) -> None:
+    """`statement` (`CONFIRM` or `END`) on the open row `row_id`: it updates exactly that row."""
+    assert connection.execute(statement, (USER, NOW, row_id)).rowcount == 1
+
+
 @pytest.mark.timing
 def test_every_statement_of_the_owner_mapping_stays_within_100_ms(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], migrated_db: HubDatabase
@@ -75,5 +92,7 @@ def test_every_statement_of_the_owner_mapping_stays_within_100_ms(
                 owners.INSERT, (UUID(int=next(counter)), f"new-owner-{next(counter)}", ORG, USER, NOW)
             ).fetchone(),
         )
-        _each_call("owners.CONFIRM", lambda: writer.execute(owners.CONFIRM, (USER, NOW, open_row[0])))
-        _each_call("owners.END", lambda: writer.execute(owners.END, (USER, NOW, open_row[0])))
+        confirming = iter(_open_ids(writer, 1))  # owner-1 to owner-21, each open and not confirmed
+        _each_call("owners.CONFIRM", lambda: _updates_one(writer, owners.CONFIRM, next(confirming)))
+        ending = iter(_open_ids(writer, CALLS + 2))  # owner-22 to owner-42, each open
+        _each_call("owners.END", lambda: _updates_one(writer, owners.END, next(ending)))
