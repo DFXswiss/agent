@@ -6,7 +6,7 @@ stay with Anthropic" lives in the hub's decision (`agent_hub.models.access`: `wa
 the runner's own check of an ordered start or resume outside Anthropic (`agent_runner.model.ordered.outside`, which
 refuses the order with `access_refused` `logs_read` and makes the claim); the runner's walk named below is gone
 Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the gate `AGENT_HUB_CAPACITY_MOVE` is removed, so §3's `outside_claims` is sent whenever the hub holds a login at the log store.
-Amended on 2026-12-23 by the owner's decision (section "Amendment of 2026-12-23" below): §3 - the second agent program's provider family `openai` is treated exactly like the first program's family `claude`; "Anthropic only" reads "the permitted provider families only" (`LOG_PROVIDERS`), DFX access and every other family stay outside.
+Amended on 2026-12-23 (section "Amendment of 2026-12-23" below): §3 - the second agent program's provider family `openai` is treated exactly like the first program's family `claude`; "Anthropic only" reads "the permitted provider families only" (`LOG_PROVIDERS`), DFX access and every other family stay outside.
 
 - [KONZEPT](../KONZEPT.md): [§5 Punkt 2](../KONZEPT.md#k-5-b2) and [§5 Punkt 4](../KONZEPT.md#k-5-b4) (the one exception, [A24](../KONZEPT.md#a-24): the hub sees the query and relays its result), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-31](../KONZEPT.md#e-31), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
@@ -216,10 +216,9 @@ copy either (Cloudflare shows the secret only when the token is created), and ar
 
 ## Amendment of 2026-12-23: the second program's family is treated like the first
 
-The owner's decision of 2026-12-23, in the owner's words: "wir unterscheiden nicht zwischen claude und astra, ist exakt
-das selbe, da soll es keiunen unterschied in der behandlung geben".
-It answered who does Review 2 after a task read
-production logs (ADR-1882), and it holds for every session.
+Since 2026-12-23 the first and the second agent program's provider families are treated alike: no rule treats the two
+differently.
+This holds for every session, also for Review 2 after a task read production logs (ADR-1882).
 
 - **One closed list.**
   The provider families whose sessions may read production logs and may run once their task has

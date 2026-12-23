@@ -179,7 +179,7 @@ def test_the_hubs_mark_of_a_task(sessions: Any, *, read: bool) -> None:
 
 
 def test_which_kinds_may_run_after_a_production_log_read() -> None:
-    """The owner's decision of 2026-12-23: the first and the second program's families alike, each on its own kinds;
+    """Since 2026-12-23 the first and the second program's families are treated alike, each on its own kinds;
     DFX access and every other or unknown family stay outside (fail closed)."""
     kinds = ("subscription", "api_key", access.OPERATOR, "platform")
     permitted = ["subscription", "api_key", access.OPERATOR]

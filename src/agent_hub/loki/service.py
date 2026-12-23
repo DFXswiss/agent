@@ -10,8 +10,8 @@ hub with the operation, the session, the attempt and the parameters. **Admission
 4. **The permitted provider families only** (ADR-775 section 3 as amended on 2026-12-23,
    `agent_hub.agents.combinations.LOG_PROVIDERS`): every session of the task that has not ended (`stopped`, `failed`)
    runs on an own model access (`subscription`, `api_key`; the hub's `session.model_access`) of the first program's
-   family `claude` or the second program's family `openai` - the owner's decision of 2026-12-23: "wir unterscheiden
-   nicht zwischen claude und astra, ist exakt das selbe, da soll es keiunen unterschied in der behandlung geben"; a
+   family `claude` or the second program's family `openai` - since 2026-12-23 the first and the second agent program's
+   provider families are treated alike; a
    session without a known access, one on DFX access (`platform`), one that is `resuming`, one whose claim of a start
    outside that access no report has answered yet (`CLAIM_OPEN`, `claims`) and one whose task or own combination names
    another family (`OTHER_PROVIDER`: `openrouter`, `google`, any unknown one) counts as outside;

@@ -1,8 +1,8 @@
 """The one closed list of the provider families that production logs may reach (ADR-775 section 3 as amended on
 2026-12-23), kept equal on both sides.
 
-The owner's decision of 2026-12-23: "wir unterscheiden nicht zwischen claude und astra, ist exakt das selbe, da soll es
-keiunen unterschied in der behandlung geben". The hub (`agent_hub.agents.combinations.LOG_PROVIDERS`) and the runner
+Since 2026-12-23 the first and the second agent program's provider families are treated alike. The hub
+(`agent_hub.agents.combinations.LOG_PROVIDERS`) and the runner
 (`agent_runner.model.provision.LOG_PROVIDERS`) may share no module (`test_import_boundaries`), so each keeps the list
 and this test keeps both equal: a family added on one side only fails here, never silently on a device.
 """

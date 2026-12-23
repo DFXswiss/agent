@@ -645,7 +645,7 @@ def test_the_second_program_walks_its_own_record_under_ck_like_the_first(
 def test_the_second_programs_family_keeps_its_access_once_the_task_read_production_logs(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, body: dict[str, str]
 ) -> None:
-    """ADR-775 section 3 as amended on 2026-12-23 (the owner's decision: the two programs are treated exactly alike):
+    """ADR-775 section 3 as amended on 2026-12-23 (since that day the two programs are treated alike):
     once the task has read production logs the second program's family keeps its access - the same order as before the
     read. A pinned family outside the permitted provider families (here: the list without `openai`) is left out before
     any record is read (fail closed), and the session gets no access with `model_quota_exhausted` - with a usable

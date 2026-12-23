@@ -46,7 +46,7 @@ DFX_ONLY = {
 
 
 def test_the_one_closed_list_of_permitted_provider_families() -> None:
-    """The owner's decision of 2026-12-23: the first and the second program's families alike, each on its own kinds;
+    """Since 2026-12-23 the first and the second program's families are treated alike, each on its own kinds;
     DFX access over OpenRouter, the relayed family and every unknown family stay outside (fail closed)."""
     assert frozenset({"claude", "openai"}) == combinations.LOG_PROVIDERS
     for kind in ("subscription", "api_key"):

@@ -502,8 +502,9 @@ def _decided(ops: Any, session: str, op_type: str) -> tuple[str, str | None]:
 def test_a_review_child_follows_its_review_profile_like_a_first_program_reviewer(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1882 as amended on 2026-12-23 (the owner's decision: "da soll es keiunen unterschied in der behandlung
-    geben"): the review child of the second program has no scope of its own - its operations are bounded by its `review`
+    """ADR-1882 as amended on 2026-12-23 (since that day
+    the first and the second agent program's provider families are treated alike): the review child of the second
+    program has no scope of its own - its operations are bounded by its `review`
     profile exactly like those of a first-program review subagent of the same task. An operation the profile allows is
     admitted for both, one it refuses is refused for both; the parent keeps its own rights."""
     task, session, child, ops = _child(keys, monkeypatch)

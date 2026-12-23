@@ -284,7 +284,7 @@ def test_a_base_without_a_decided_preferred_model_has_no_fallback(monkeypatch: p
 def test_a_production_log_read_is_no_reason_and_an_old_logs_read_row_still_reads(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-775 section 3 as amended on 2026-12-23 (the owner's decision: the two programs are treated exactly alike):
+    """ADR-775 section 3 as amended on 2026-12-23 (since that day the two programs are treated alike):
     a task that read production logs gets the preferred model's reviewer of the second program, and no fallback is
     kept. A row of the reason `logs_read` kept before the amendment is still read and named in the device state, so an
     older runner meets no unknown value (`review2_fallback.REASONS`)."""

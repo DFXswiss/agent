@@ -59,9 +59,9 @@ family `openai` left it with the owner decision of 2026-12-14: its credentials a
 
 LOG_PROVIDERS = frozenset({CLAUDE, OPENAI})
 """The one closed list of the provider families whose sessions may run once their task has read production logs, and
-whose sessions may read them (ADR-775 section 3 as amended on 2026-12-23; the owner's decision of that day: "wir
-unterscheiden nicht zwischen claude und astra, ist exakt das selbe, da soll es keiunen unterschied in der behandlung
-geben"): the first program's family `claude` and the second program's family `openai`, with their own access kinds
+whose sessions may read them (ADR-775 section 3 as amended on 2026-12-23; since that day the first and the second agent
+program's provider families are treated alike): the
+first program's family `claude` and the second program's family `openai`, with their own access kinds
 `subscription` and `api_key` (`logs_permitted`). Every other family - DFX access over OpenRouter (`openrouter`,
 `platform`), the relayed family `google` and any unknown one - stays outside, fail closed. The hub's every check reads
 it (`agent_hub.models.access`, `agent_hub.loki.service`); the runner keeps its twin

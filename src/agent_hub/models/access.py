@@ -97,8 +97,8 @@ free access:
   program's family `openai`, each on its own kinds) - DFX access (`platform`, family `openrouter`) - is left out for
   every decision, whatever the settings allow, and offered as no choice; what is left decides as for a used-up access,
   and with nothing left the session gets no access with `model_quota_exhausted`. A session pinned to the second
-  program's family walks its steps after a read exactly as before it (`_program_order`, the owner's decision of
-  2026-12-23: "wir unterscheiden nicht zwischen claude und astra, ist exakt das selbe"); a pinned family outside the
+  program's family walks its steps after a read exactly as before it (`_program_order`: since 2026-12-23
+  the first and the second agent program's provider families are treated alike); a pinned family outside the
   list is left out, fail closed (`_logs_bar`). The runner still claims a start on DFX access at the hub before it
   makes it (`agent_runner.model.ordered`, `agent_hub.loki.claims`) and refuses the order when the task read the logs
   meanwhile.
@@ -2374,7 +2374,8 @@ def _program_order(connection: Connection, facts: Facts, reader: Reader) -> Orde
     **Production logs stay with the permitted provider families** (ADR-775 section 3 as amended on 2026-12-23, the rule
     `walk` applies to the first program's steps): the second program's family `openai` is one of them
     (`combinations.LOG_PROVIDERS`), so a task that has read production logs walks these steps exactly as before the
-    read - the owner's decision of 2026-12-23. A pinned family outside the list (`_logs_bar`) is left out once the
+    read: since 2026-12-23 the first and the second agent program's provider families are treated alike. A pinned family
+    outside the list (`_logs_bar`) is left out once the
     task has read them, whatever its record says - fail closed, before any record is read - and, nothing else being
     left, the session gets no access with `model_quota_exhausted` (`order_of` with `Outcome.logs`), as a first-program
     session whose only serving step is DFX access."""

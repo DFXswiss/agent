@@ -496,8 +496,9 @@ def test_a_query_that_ran_is_in_the_audit_chain_also_when_the_hub_stops(
 def test_a_working_session_of_a_task_pinned_to_the_second_program_reads(
     logs: Logs, store: LogStore, access: str
 ) -> None:
-    """ADR-775 section 3 as amended on 2026-12-23 (the owner's decision: "wir unterscheiden nicht zwischen claude und
-    astra, ist exakt das selbe"): a task pinned to the second program runs its own `api_key` or `subscription` record of
+    """ADR-775 section 3 as amended on 2026-12-23 (since that day
+    the first and the second agent program's provider families are treated alike): a task pinned to the second program
+    runs its own `api_key` or `subscription` record of
     the family `openai`, a permitted provider family (`combinations.LOG_PROVIDERS`). Its working main session on either
     kind reads production logs exactly as a first-program session: admitted, the store asked, the query recorded."""
     logs.released()

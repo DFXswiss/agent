@@ -8,7 +8,7 @@ Amended on 2026-12-22 (section "Amendment of 2026-12-22"): the runner judges no 
 Amended on 2026-12-23 by the owner's decision on the stored subscription of the second program (section "Amendment of 2026-12-23: held exactly like the first-program subscriptions"): the organization's record takes the one release and access rule of the organization's first-program subscriptions, at any time, and a person's own login of it moves to the organization without a new login.
 Amended by the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hand-back": the guard's order of a Review 2 of another model reaches a task in the working mode `coordinator` for a pull request it handed back.
 Amended on 2026-12-23 by the owner's decision on the fallback (section "Amendment of 2026-12-23: Review 2 falls back to the base's model"): it replaces decision 1 as far as it forbids the base's model once the preferred one is decided, and decision 9.
-Amended on 2026-12-23 by the owner's decision on production logs (section "Amendment of 2026-12-23: production logs are no reason"): with [ADR-775](775-production-logs-through-the-hub.md) section 3 as amended that day, a task that has read production logs gets the reviewer of the second program like any task; the fallback reason `logs_read` is no longer decided.
+Amended on 2026-12-23 on production logs (section "Amendment of 2026-12-23: production logs are no reason"): with [ADR-775](775-production-logs-through-the-hub.md) section 3 as amended that day, a task that has read production logs gets the reviewer of the second program like any task; the fallback reason `logs_read` is no longer decided.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -80,13 +80,12 @@ What stood in the way:
 
 ## Amendment of 2026-12-23: production logs are no reason
 
-### Owner decision (verbatim)
+### Rule
 
-"wir unterscheiden nicht zwischen claude und astra, ist exakt das selbe, da soll es keiunen unterschied in der behandlung geben"
-
-It answered who does Review 2 after a task read production logs: [ADR-775](775-production-logs-through-the-hub.md)
-section 3 kept such tasks with the first program's family, so their reviewer fell back to the base's model (reason
-`logs_read`).
+Since 2026-12-23 the first and the second agent program's provider families are treated alike, also for Review 2
+after a task read production logs.
+Before, [ADR-775](775-production-logs-through-the-hub.md) section 3 kept such tasks with the first program's family,
+so their reviewer fell back to the base's model (reason `logs_read`).
 ADR-775 section 3 is amended the same day: the second program's family `openai` is a permitted provider
 family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
 
@@ -117,9 +116,8 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    `agent_hub.operations.register`) are removed, so the reviewer of the second program is bounded by its `review`
    rights profile exactly like a first-program review subagent - an operation the profile allows is admitted for both,
    one it refuses is refused for both.
-   The owner's words above ("da soll es keiunen unterschied in der behandlung
-   geben") leave no rule-only difference between the two reviewers; 03-api.md section 4 no longer says the child
-   "registers only its review scope".
+   The rule above leaves no rule-only difference between the two reviewers; 03-api.md section 4 no longer says the
+   child "registers only its review scope".
 5. An older runner still refuses the second program's order for such a task (`access_refused` `logs_read`); the
    reviewer then fails before it works, and the parent's next request falls back with `start_failed` - the older side
    keeps the stricter rule until it is updated.

@@ -11,8 +11,8 @@ hub decides the fallback (`reason`, `REASONS`), keeps it (`record`, `hub.review2
 the base's `review2_model` instead (`agent_hub.operations.register`). The reasons, in the order the hub checks them:
 
 - `logs_read`: no longer decided. Until ADR-775 section 3 was amended on 2026-12-23 a task that had read production
-  logs fell back for this reason; since the owner's decision of that day ("wir unterscheiden nicht zwischen claude und
-  astra, ist exakt das selbe, da soll es keiunen unterschied in der behandlung geben") the second program's family runs
+  logs fell back for this reason; since that day the first and the second agent program's provider families are treated
+  alike, and the second program's family runs
   for such a task like the first program's (`agent_hub.agents.combinations.LOG_PROVIDERS`). The value stays in
   `REASONS`, in the column's closed list (migration `20261223105019_review2_fallback`) and in the device state's
   contract, so the rows that name it are read as before and no older runner meets an unknown value;

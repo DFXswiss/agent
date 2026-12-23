@@ -3,8 +3,8 @@ families only).
 
 Production logs may carry personal data, and the exception that admits them to a model covers the permitted provider
 families only (`model.provision.LOG_PROVIDERS`): the first program's family `claude` and the second program's family
-`openai` - the owner's decision of 2026-12-23: "wir unterscheiden nicht zwischen claude und astra, ist exakt das
-selbe, da soll es keiunen unterschied in der behandlung geben". A session reads them only while it runs on an own
+`openai`: since 2026-12-23 the first and the second agent program's provider families are treated alike. A session reads
+them only while it runs on an own
 access of such a family: the runner's record of the session's model access (`runner.session.model_access`, set when
 the session starts and on every switch) is one of the owner's own accesses (`PERMITTED_ACCESS`: `api_key` and
 `subscription`; the operator's pool is recorded as `subscription`) **of a program whose family is permitted**: every

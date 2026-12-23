@@ -25,8 +25,8 @@ keep the task's pin.
   holds: the child runs the task's program), and that Review 2 counts. Before that amendment such a request was
   refused with `combination_unavailable`, and no Review 2 of the base could count. A task that has read production
   logs is no reason (ADR-775 section 3 as amended on 2026-12-23: every family of `FAMILY_OF` is one of
-  `combinations.LOG_PROVIDERS`, the owner's decision "wir unterscheiden nicht zwischen claude und astra, ist exakt das
-  selbe"): the reviewer of the second program runs for it as for any task, and the reason `logs_read` is no longer
+  `combinations.LOG_PROVIDERS`; since that day the first and the second agent program's provider families are treated
+  alike): the reviewer of the second program runs for it as for any task, and the reason `logs_read` is no longer
   decided - the rows that name it stay, read as before (`review2_fallback.LOGS`);
 - the `Combination` of the child: the program, its family and the access kind - the subscription where the task's
   organization holds one of the family (ADR-1882 as amended on 2026-12-21: the organization's `openai_subscription`,
@@ -42,8 +42,8 @@ child, which goes only to another device than its parent's that announces the pr
 (`agent_hub.operations.placement.device_for`, ADR-1882 amendment of 2026-12-21).
 The child sees only what its parent hands it in the prompt and what its `review` profile reads: its operations are
 bounded by that profile exactly like those of a first-program review subagent, with no scope of its own (ADR-1882 as
-amended on 2026-12-23, the owner's decision "wir unterscheiden nicht zwischen claude und astra, ist exakt das selbe, da
-soll es keiunen unterschied in der behandlung geben"; the former `SCOPE` and `out_of_scope` are removed); it opens no
+amended on 2026-12-23: since that day the first and the second agent program's provider families are treated alike; the
+former `SCOPE` and `out_of_scope` are removed); it opens no
 record of
 the parent's family and copies no credential: its access is the organization's subscription of the family, else the
 owner's own record of it, opened like that of any session of the program (`agent_hub.models.access.org_program_step`,
