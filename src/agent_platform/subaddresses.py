@@ -332,7 +332,7 @@ def _org_emails(account: Any, org: str) -> tuple[list[dict[str, Any]], dict[str,
         if not isinstance(header, dict) or header.get("owner") != org:
             continue
         try:
-            _version, body = orgsubs._opened_org_record(log, readers, keys, record)
+            _version, body = orgsubs.opened_org_record(log, readers, keys, record)
         except subscriptions.Unverifiable:
             continue
         emails[str(header.get("id"))] = token_address(body.get("token"))

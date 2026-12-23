@@ -161,11 +161,14 @@ class Hub:
             if self.session:
                 raise refused("forbidden", reason="human_only")
             return self._kas(caller, method, path.removeprefix(f"{base}/kas"), body)
-        if (method, path) == ("GET", f"{base}/subscriptions"):
+        if method == "GET" and path.split("?", maxsplit=1)[0] == f"{base}/subscriptions":
             rows = [self._meta(rid, self.subs[rid], self.org) for rid in self.subs]
             held = self.org_record is not None and not self.session
             records = [{"kind": "kas", "record": self.org_record}] if held else []
-            return {"subscriptions": rows, "program_records": records, "rotation_due": False}
+            listed: Json = {"subscriptions": rows, "program_records": records, "rotation_due": False}
+            if path.endswith("?records=sealed"):  # every record sealed as stored, in the same answer (ADR-1892 §6c)
+                listed.update(records=[{"id": rid, "record": self.subs[rid]} for rid in self.subs], addresses=[])
+            return listed
         if (method, path) == ("POST", f"{base}/credentials/rotate"):
             if self.session and self.org_record is not None:
                 raise refused("forbidden", reason="human_only")
