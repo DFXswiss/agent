@@ -477,7 +477,7 @@ def _facts_of(
         base=str(pull[23]),
         hub_writes=own and org is not None and writes.writes_for(org),
         # the closing record alone counts (owner decision of 2026-12-23, `agent_hub.records.hub_records`)
-        records_decide=hub_records.level(switches) == hub_records.DECIDE,
+        records_decide=hub_records.level(switches, "closing") == hub_records.DECIDE,
         review2_unread=unread,
         # GitHub's count of the files of the diff against the merge base, read for exactly this head (ADR-1417
         # addendum of 2026-12-22); a count of another head, or none yet, is not counted yet (`change_read` false): a
@@ -965,9 +965,9 @@ def _closing_records(
     connection: Connection, task_id: UUID, decisions: list[Decision], switches: Switches | None, now: datetime
 ) -> None:
     """The hub's closing record of each new closing job of the pass (`agent_hub.records.hub_records.closing`), in the
-    transaction that keeps the job, while the switch `pull_records` is on: one statement per new closing job, at most
-    one per pull request of the task; a head that has its closing record already gets none."""
-    if hub_records.level(switches) == hub_records.OFF:
+    transaction that keeps the job, while `pull_records` and `pull_records_closing` are on: one statement per new
+    closing job, at most one per pull request of the task; a head that has its closing record already gets none."""
+    if hub_records.level(switches, "closing") == hub_records.OFF:
         return
     for item in decisions:
         order, was = item.after.order, item.before.order

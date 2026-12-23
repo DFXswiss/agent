@@ -410,8 +410,11 @@ condition of a finished task - an open to-do holds `task.complete` and the hub's
 finishes as before; nothing reads or writes the to-dos."""
 FINDING_CLASSES = "finding_classes"
 """The three classes of a finding and the harms of a merge blocker (docs/platform/pull-request-records.md, "Three
-classes of finding"): the prompts, `REVIEW.md`, the hub's writing of to-dos from a record and the changed merge
-condition. Nothing is behind the switch yet; off, the merge condition and the reviews are as before."""
+classes of finding"; ADR-2294): the review prompts of the coordinator's jobs and the record the hub posts
+(`agent_hub.coordinator.texts.CLASSES_PROMPT`), the to-dos of a review record for the task responsible for the pull
+request (`agent_hub.records.review.store_review`), and the merge condition of the executor's assessment and of the
+stored decision (rule `merge_blockers`: the pull request's count of open merge blockers is zero); `REVIEW.md` states
+both states. Off, the merge condition, the prompts and the records are as before."""
 RECORDS_DECIDE = "records_decide"
 """The record decides (docs/platform/pull-request-records.md, "Order of the work"). One line for the hub, as every
 switch; it acts per repository, only on a repository whose Ready, CI and merge the hub decides: a listed coordinated
@@ -434,6 +437,19 @@ history), and no Review 2 is waived for a merge (ADR-1153). The claim of the one
 registration of review records (the operation that stores them and calls `decide_review`) is merged: until then no
 record is written, while the reader already stops parsing review comments and the claim stops, so no review would
 count. Off, every path is as before: the comments decide."""
+PULL_RECORDS_CLOSING = "pull_records_closing"
+"""The start of the kind `closing` (docs/platform/pull-request-records.md, "Closing and notice records";
+`agent_hub.records.hub_records`): with `pull_records` on as well, the coordinator's step that orders the closing job
+stores the hub's closing record, and with `records_decide` on too nobody posts the closing comment (the job names
+`agent_hub.coordinator.texts.RECORDED_CLOSING`). Off, no closing record is stored and the closing comment is as
+before, whatever the other switches say."""
+PULL_RECORDS_NOTICE = "pull_records_notice"
+"""The start of the kind `notice` (docs/platform/pull-request-records.md, "Closing and notice records";
+`agent_hub.records.hub_records`): with `pull_records` on as well, the guard of open pull requests stores a notice
+record with each order and person-wait count, and check H3h takes a session's `notice_record`
+(`agent_hub.operations.notice_records`); with `records_decide` on too the guard's notice asks for the parameter `notice`
+instead of a comment (`agent_hub.notices.pull`). Off, no notice record is stored, H3h ignores the field, and every
+notice is as before, whatever the other switches say."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
 the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
@@ -529,6 +545,8 @@ FEATURES = (
     TASK_TODOS,
     FINDING_CLASSES,
     RECORDS_DECIDE,
+    PULL_RECORDS_CLOSING,
+    PULL_RECORDS_NOTICE,
     WORK_THROUGH,
     GITHUB_MIRROR_CHECKS_MODEL,
     CI_START_ACTION,

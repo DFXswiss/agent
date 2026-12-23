@@ -1,13 +1,14 @@
 """The closing and notice records (docs/platform/pull-request-records.md, "Closing and notice records"; migration
-`20261223201000_pull_record_codes`): who writes them, their codes, and the one hard switch of the owner's decision of
-2026-12-23.
+`20261223201000_pull_record_codes`): who writes them, their codes, and their switches; the owner's decision of
+2026-12-23 ends their comments hard, without a comparison.
 
-Switches (`level`): with `pull_records` off nothing here writes, and the closing comment and the notices are as before
-(`OFF`). With `pull_records` on the hub stores each record and every comment is still posted (`STORE`). With
-`records_decide` on as well, the record alone counts (`DECIDE`): the hub posts no closing comment and no session is
-asked for one (`agent_hub.coordinator.machine.Facts.records_decide`), and the guard's notice asks a session for its
-notice record instead of a comment (`agent_hub.notices.pull.text`). There is no comparison of record and comment for
-these kinds: nothing reads either of them to decide; both are for the people of the workgroup and their agents.
+Switches (`level`, per kind): with `pull_records` or the switch of the kind (`KIND_SWITCHES`: `pull_records_closing`,
+`pull_records_notice`) off nothing of the kind is written here, and its comments are as before (`OFF`). With both on
+the hub stores each record of the kind and every comment is still posted (`STORE`). With `records_decide` on as well,
+the record alone counts (`DECIDE`): the hub posts no closing comment and no session is asked for one
+(`agent_hub.coordinator.machine.Facts.records_decide`), and the guard's notice asks a session for its notice record
+instead of a comment (`agent_hub.notices.pull.text`). There is no comparison of record and comment for these kinds:
+nothing reads either of them to decide; both are for the people of the workgroup and their agents.
 
 Who writes which record, each in the transaction that writes what it records, one statement:
 
@@ -38,10 +39,12 @@ from typing import Any, LiteralString
 from uuid import UUID
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.features import PULL_RECORDS, RECORDS_DECIDE, Switches
+from agent_hub.features import PULL_RECORDS, PULL_RECORDS_CLOSING, PULL_RECORDS_NOTICE, RECORDS_DECIDE, Switches
 from agent_hub.records import lists
 
 OFF, STORE, DECIDE = "off", "store", "decide"
+KIND_SWITCHES = {"closing": PULL_RECORDS_CLOSING, "notice": PULL_RECORDS_NOTICE}
+"""The start of each kind of this module (`agent_hub.features`)."""
 LOGIN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 """A GitHub login, as the CHECK `pull_record_login`."""
 
@@ -65,10 +68,10 @@ INSERT_BY_NAME: LiteralString = (
 `core_pull_repo_id_number_key`; the task by its primary key)."""
 
 
-def level(switches: Switches | None) -> str:
-    """`OFF`, `STORE` or `DECIDE` (module docstring): `records_decide` acts only with `pull_records`, since a record
-    that alone counts must be stored."""
-    if switches is None or not switches.enabled(PULL_RECORDS):
+def level(switches: Switches | None, kind: str) -> str:
+    """`OFF`, `STORE` or `DECIDE` of `kind` (`closing` or `notice`; module docstring): `records_decide` acts only with
+    `pull_records` and the switch of the kind, since a record that alone counts must be stored."""
+    if switches is None or not switches.enabled(PULL_RECORDS) or not switches.enabled(KIND_SWITCHES[kind]):
         return OFF
     return DECIDE if switches.enabled(RECORDS_DECIDE) else STORE
 
@@ -140,7 +143,7 @@ def closing(
 ) -> UUID | None:
     """The hub's closing record of `head` (module docstring): `finished`, and `review1_carried`, `review2_carried` for
     a review carried over from an older head (`machine.Order.carried`); its ID, None when the head has one already or
-    the hub keeps no such pull request. The caller writes it only with `pull_records` on (`level`)."""
+    the hub keeps no such pull request. The caller writes it only from the level `STORE` on (`level`)."""
     codes = ["finished"]
     codes += [code for code, older in zip(("review1_carried", "review2_carried"), carried, strict=True) if older]
     row = connection.execute(

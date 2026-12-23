@@ -469,26 +469,29 @@ def test_a_pull_request_that_waits_for_a_person_is_left_alone(ops: Ops) -> None:
     assert sorted(_records(ops), key=str) == sorted([waits, started], key=str)  # both at the same clock
 
 
-def test_the_notice_records_and_texts_follow_the_one_switch(ops: Ops) -> None:
+def test_the_notice_records_and_texts_follow_the_switches(ops: Ops) -> None:
     """The three states of the owner's decision of 2026-12-23 (docs/platform/pull-request-records.md, "Closing and
-    notice records"): off the guard writes no record and its notice asks for comments; with `pull_records` it writes
-    the notice record of each order and still asks for comments; with `records_decide` as well its notice asks for the
-    session's notice record instead of each comment."""
+    notice records"): off - `pull_records` or the kind's `pull_records_notice` - the guard writes no record and its
+    notice asks for comments; with both on it writes the notice record of each order and still asks for comments; with
+    `records_decide` as well its notice asks for the session's notice record instead of each comment."""
     now = _now(ops)
     task, session = ops.session()
     repo = _pull(ops, task)
     _session(ops, session, "idle", now)
     every = frozenset(features.FEATURES)
     off = features.Switches("dev", every - {features.PULL_RECORDS, features.RECORDS_DECIDE})
+    kind_off = features.Switches("dev", every - {features.PULL_RECORDS_NOTICE})
     stored = features.Switches("dev", every - {features.RECORDS_DECIDE})
     decide = features.Switches("dev", every)
-    assert _sweep(ops, now + LATER, off) == {"notice": 1}
+    assert _sweep(ops, now + LATER, kind_off) == {"notice": 1}
     assert _records(ops) == []
     device = UUID(str(ops.device.id))
     with ops.hub.pool.connection() as connection:
-        texts = [pull.listed(connection, device, 10, switches)[0]["text"] for switches in (off, stored, decide)]
+        texts = [
+            pull.listed(connection, device, 10, switches)[0]["text"] for switches in (off, kind_off, stored, decide)
+        ]
     plain, recorded = pull.text("notice", REPO, NUMBER, HEAD), pull.text("notice", REPO, NUMBER, HEAD, recorded=True)
-    assert texts == [plain, plain, recorded]
+    assert texts == [plain, plain, plain, recorded]
     assert pull.CLOSE in plain
     assert pull.WAIT in plain
     assert pull.CLOSE_RECORDED in recorded

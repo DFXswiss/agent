@@ -1,6 +1,6 @@
 """U-HUB-records on PostgreSQL (docs/platform/pull-request-records.md, "Closing and notice records"; migration
 `20261223201000_pull_record_codes`): the closing and notice records of `agent_hub.records.hub_records` - the three
-levels of the one hard switch, the catalog of codes and logins, the closing once per head, the notices of the hub and
+levels of each kind's switches, the catalog of codes and logins, the closing once per head, the notices of the hub and
 of a session, the checks of the database beside the storage, and the plans of both writes (ADR-1191)."""
 
 from __future__ import annotations
@@ -31,19 +31,31 @@ def kept(writer: psycopg.Connection[Any]) -> list[tuple[Any, ...]]:
     ).fetchall()
 
 
+@pytest.mark.parametrize("kind", ["closing", "notice"])
 @pytest.mark.parametrize(
-    ("switches", "level"),
+    ("off", "level"),
     [
         (None, hub_records.OFF),
-        (Switches("dev", ALL - {features.PULL_RECORDS, features.RECORDS_DECIDE}), hub_records.OFF),
+        ({features.PULL_RECORDS, features.RECORDS_DECIDE}, hub_records.OFF),
         # `records_decide` alone stores nothing: a record that alone counts must be stored
-        (Switches("dev", ALL - {features.PULL_RECORDS}), hub_records.OFF),
-        (Switches("dev", ALL - {features.RECORDS_DECIDE}), hub_records.STORE),
-        (Switches("dev", ALL), hub_records.DECIDE),
+        ({features.PULL_RECORDS}, hub_records.OFF),
+        # the kind's own switch off: nothing of the kind, whatever the others say
+        ({"kind"}, hub_records.OFF),
+        ({features.RECORDS_DECIDE}, hub_records.STORE),
+        (set(), hub_records.DECIDE),
     ],
 )
-def test_the_three_levels_of_the_switch(switches: Switches | None, level: str) -> None:
-    assert hub_records.level(switches) == level
+def test_the_three_levels_of_each_kind(kind: str, off: set[str] | None, level: str) -> None:
+    switches = None
+    if off is not None:
+        named = {hub_records.KIND_SWITCHES[kind] if name == "kind" else name for name in off}
+        switches = Switches("dev", ALL - named)
+    assert hub_records.level(switches, kind) == level
+    # the switch of the other kind changes nothing of this one
+    if switches is not None:
+        other = next(name for name in hub_records.KIND_SWITCHES if name != kind)
+        alone = Switches("dev", switches.on - {hub_records.KIND_SWITCHES[other]})
+        assert hub_records.level(alone, kind) == level
 
 
 @pytest.mark.parametrize(

@@ -37,8 +37,9 @@ def sweep(context: Any) -> dict[str, int]:
         return {}
     # rule 5 of `store`: a head the supervision of ADR-1490 woke or escalated is its own, only while its switch is on
     supervision = context.config.features.enabled(PULL_SUPERVISION)
-    # the notice record of each order and count (`store`, "Records"), while the switch `pull_records` is on
-    records = hub_records.level(context.config.features)
+    # the notice record of each order and count (`store`, "Records"), while `pull_records` and `pull_records_notice`
+    # are on
+    records = hub_records.level(context.config.features, "notice")
     now = context.clock()
     with transaction(context.pool) as connection:
         pulls = store.candidates(connection, SWEEP_LIMIT, _after[0])

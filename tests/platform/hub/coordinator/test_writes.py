@@ -123,6 +123,8 @@ RECORDS_OFF = Switches("local", frozenset(features.FEATURES) - {features.PULL_RE
 """Every feature on but the records: the closing as before the closing record."""
 RECORDS_STORED = Switches("local", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
 """`pull_records` on, `records_decide` off: the closing record beside the closing comment."""
+CLOSING_OFF = Switches("local", frozenset(features.FEATURES) - {features.PULL_RECORDS_CLOSING})
+"""Every feature on but the kind's own `pull_records_closing`: the closing as before the closing record."""
 
 
 def _closings(ops: Ops) -> list[tuple[Any, ...]]:
@@ -134,8 +136,8 @@ def _closings(ops: Ops) -> list[tuple[Any, ...]]:
 
 @pytest.mark.parametrize(
     ("switches", "recorded", "commented"),
-    [(RECORDS_OFF, False, True), (RECORDS_STORED, True, True), (None, True, False)],
-    ids=["records-off", "records-stored", "records-decide"],
+    [(RECORDS_OFF, False, True), (CLOSING_OFF, False, True), (RECORDS_STORED, True, True), (None, True, False)],
+    ids=["records-off", "closing-off", "records-stored", "records-decide"],
 )
 def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(
     ops: Ops, writer: Writer, recorded: bool, commented: bool
@@ -180,7 +182,8 @@ def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(
     kind, target, body = writer.calls[-1]
     assert (kind, body) == ("comment", texts.hub_closing_comment(closing, REPO, NUMBER))
     # the job function takes the executor's writer of the process
-    assert writes.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now)) == {}
+    off = SimpleNamespace(features=Switches("dev"))
+    assert writes.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=off)) == {}
 
 
 def test_a_write_that_no_longer_applies_is_stale_and_a_refusal_is_kept(ops: Ops, writer: Writer) -> None:

@@ -168,6 +168,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-2020",  # ML-20: a device asks the hub to place a CI check on another device, polls, cancels and reports
         "ADR-2194",  # a device fetches the hub's early-stop text rule (contracts/changes/EARLY-STOP.md)
         "ML-06",  # ADR-2020 D-2020-7: a device asks for the link of a work VM's guest and reads the state of its links
+        "CI-START",  # a device fetches the open starts of heavy checks of its workgroups and reports their end
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {

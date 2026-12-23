@@ -26,8 +26,10 @@ CLOSE, WAIT = "github.update_issue", "github.update_pull_request"
 STORED = Switches("dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
 """`pull_records` on, `records_decide` off: the record beside the comment a session may still post."""
 RECORDS_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULL_RECORDS, features.RECORDS_DECIDE})
+NOTICE_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULL_RECORDS_NOTICE})
+"""Every feature on but the kind's own `pull_records_notice`: H3h ignores the field as with the records off."""
 stored = pytest.mark.parametrize("switches", [STORED], ids=["records-stored"])
-records_off = pytest.mark.parametrize("switches", [RECORDS_OFF], ids=["records-off"])
+records_off = pytest.mark.parametrize("switches", [RECORDS_OFF, NOTICE_OFF], ids=["records-off", "notice-off"])
 CONTRACT = Path(__file__).resolve().parents[4] / "contracts" / "api" / "device-operations.response.json"
 ACCEPTED = ("accepted", None, {"accepted": True}, False)
 PLAIN = ("accepted", None, None, False)

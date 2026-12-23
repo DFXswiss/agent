@@ -2,8 +2,8 @@
 
 The concept is [pull request records](../../docs/platform/pull-request-records.md), section "Closing and notice records".
 
-Additive contract change (ADR-027 section 3) behind the feature switches `pull_records` and `records_decide` (`src/agent_hub/features.json`, both off).
-While `pull_records` is off the hub ignores the new field, stores no record, and every existing answer and text stays as it was.
+Additive contract change (ADR-027 section 3) behind the feature switches `pull_records`, `pull_records_closing`, `pull_records_notice` and `records_decide` (`src/agent_hub/features.json`, all off).
+While `pull_records` or the switch of a kind is off the hub stores no record of that kind, ignores the new field of the notice, and every existing answer and text stays as it was.
 
 ## Added
 
@@ -25,6 +25,7 @@ While `pull_records` is off the hub ignores the new field, stores no record, and
 ## Hub
 
 - `limits.api` of `GET /v1/device/state` is 13.
+- `GET /v1/config` names `features.pull_records_closing` and `features.pull_records_notice` (`api/config.response.json`).
 - Migration `20261223201000_pull_record_codes` adds `codes` and `login` to `hub.pull_record`, their checks and the partial unique index `pull_record_closing_once`.
 - The coordinator writes the `closing` record in the step that orders the closing job; the guard of open pull requests writes a `notice` record with each order and person-wait count.
 - Check H3h (`agent_hub.operations.notice_records`) stores a session's `notice` record in the accepting transaction.

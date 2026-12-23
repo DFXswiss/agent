@@ -110,7 +110,9 @@ def _uuids(values: Iterable[UUID | str]) -> list[str]:
     return sorted({str(value) for value in values})
 
 
-def current(connection: Connection, records: Iterable[UUID | str], orgs: Iterable[UUID | str]) -> dict[str, dict]:
+def current(
+    connection: Connection, records: Iterable[UUID | str], orgs: Iterable[UUID | str]
+) -> dict[str, dict[str, Current]]:
     """`record ID -> organization ID -> Current` of the asked records in the asked organizations (`CURRENT`)."""
     asked, within = _uuids(records), _uuids(orgs)
     if not asked or not within:
@@ -145,7 +147,7 @@ def annotate(connection: Connection, wanted: Sequence[Wanted]) -> list[dict[str,
     orgs = {org for item in wanted for org in item.orgs}
     held = current(connection, (item.record for item in wanted), orgs)
     members = _members(connection, (item.owner for item in wanted), orgs)
-    found = []
+    found: list[dict[str, Any]] = []
     for item in wanted:
         stored = held.get(str(item.record), {})
         sealed = next((stored[org] for org in item.orgs if org in stored and stored[org].sealed is not None), None)
@@ -170,7 +172,9 @@ def _epochs(connection: Connection, orgs: Iterable[str]) -> dict[str, int]:
     return {str(org): int(epoch) for org, epoch in connection.execute(EPOCHS, {"orgs": asked}).fetchall()}
 
 
-def addresses_of(connection: Connection, records: Sequence[tuple[str, str]], orgs: Sequence[str]) -> list[dict]:
+def addresses_of(
+    connection: Connection, records: Sequence[tuple[str, str]], orgs: Sequence[str]
+) -> list[dict[str, Any]]:
     """The writer's view of its records `(ID, kind)` in their target organizations `orgs`: per record the current
     sealed addresses (`sealed`, which the writer opens and compares with the record) and the organizations whose
     address is missing, cleared or sealed under an older epoch than the organization's current one (`due`)."""

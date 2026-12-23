@@ -77,8 +77,8 @@ def decide_for(
     now: datetime,
 ) -> review_records.Decision | None:
     """The decision of check H3h (module docstring), None for every other type, for a registration without
-    `notice_record` and while `pull_records` is off."""
-    if operation_type not in TYPES or facts is None or not review_records.taken(switches):
+    `notice_record` and while `pull_records` or `pull_records_notice` is off (`hub_records.level`)."""
+    if operation_type not in TYPES or facts is None or hub_records.level(switches, "notice") == hub_records.OFF:
         return None
     return decide(connection, facts, org=org, task=task, session=session, now=now)
 

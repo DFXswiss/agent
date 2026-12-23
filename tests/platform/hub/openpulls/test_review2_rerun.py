@@ -15,6 +15,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub import features
 from agent_hub.agents import acceptance
 from agent_hub.automerge.rules import policy
 from agent_hub.crypto.ids import uuid7
@@ -23,6 +24,7 @@ from agent_hub.openpulls import jobs, store
 from agent_hub.pulls import a38_reviews
 from agent_hub.pulls import reader as pulls_reader
 from agent_hub.pulls import store as pulls_store
+from agent_hub.pulls.graphql import Comment, Pull
 from agent_hub.sessions.prompts import OPEN_PULL_REASON
 from tests.platform.hub.openpulls.test_openpulls import (
     HEAD,
@@ -326,6 +328,81 @@ def test_the_reader_writes_the_flag_in_the_rows_own_upsert(ops: Ops) -> None:
     assert _written(ops, repo, comment, "second-non-blocking", now) is False
     assert _written(ops, repo, comment, "first-no-defect", now) is None  # now Review 1: cleared in the same write
     assert ops.desk.rows("SELECT run, result FROM hub.core_review WHERE comment_id = %s", comment) == [(1, "no_defect")]
+
+
+def _read_pull(ops: Ops, repo: str, comment: int, fixture: str, at: datetime, *, classes: bool) -> None:
+    """The reader writes the pull request in full with the one comment `comment` of the body of `fixture`
+    (`pulls.store.write_pull`), under the switch `finding_classes` as its job takes it (`store.Context.classes`)."""
+    body = (FIXTURES / f"{fixture}.txt").read_text(encoding="utf-8")
+    head = "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0"  # the head the fixtures' comments name
+    found = Pull(
+        number=NUMBER,
+        title="Invented change",
+        author="dev-one",
+        draft=True,
+        labels=(),
+        state="open",
+        base="develop",
+        head="feature",
+        head_sha=head,
+        base_sha=head,
+        merged_by=None,
+        created_at=at,
+        updated_at=at,
+        merged_at=None,
+        closed_at=None,
+        review_decision=None,
+        mergeable="MERGEABLE",
+        rollup=None,
+        comment_count=1,
+        comments=(Comment(comment_id=comment, author="dev-one", at=at, body=body),),
+        comments_cursor=None,
+        checks=(),
+        checks_cursor=None,
+    )
+    listed = pulls_store.Repo(
+        id=UUID(repo),
+        org_id=UUID(str(ops.desk.org)),
+        full_name=SERVED,
+        alias=None,
+        default_branch="develop",
+        read_error=None,
+        reader="ok",
+        reconcile_seconds=60,
+        reader_reset_at=None,
+        branches=("develop",),
+    )
+    context = pulls_store.Context(frozenset(), (), classes=classes)
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        pulls_store.write_pull(connection, listed, found, context, cause="read", now=at)
+
+
+@pytest.mark.parametrize("classes", [False, True])
+def test_the_reader_keeps_a_review2_with_merge_blockers_only_with_the_switch(ops: Ops, classes: bool) -> None:
+    """Review 1 of #2294 (D3): with the switch `finding_classes` on, a reader pass keeps a Review 2 that names
+    `merge_blockers` as a valid record with its flag (a count above 0 blocks) and one that names `blocks_merge` as
+    none; off, exactly as before: the count is no review and the flag keeps its record."""
+    now = _now(ops)
+    task, _session_id = ops.session()
+    repo = _pull(ops, task, name=SERVED)
+    _read_pull(ops, repo, 5151, "blockers-second-two", now, classes=classes)
+    query = "SELECT run, result, defects, blocks_merge FROM hub.core_review WHERE comment_id = %s"
+    assert ops.desk.rows(query, 5151) == ([(2, "defects", 2, True)] if classes else [])
+    _read_pull(ops, repo, 5252, "second-blocking", now + timedelta(seconds=1), classes=classes)
+    assert ops.desk.rows(query, 5252) == ([] if classes else [(2, "defects", 2, True)])
+
+
+def test_the_reader_takes_the_switch_finding_classes_from_its_job_s_features() -> None:
+    """Review 1 of #2294 (D3): the reader's pass writes with the switch of its job's features (`reader.classes_on`);
+    a context without features (a test's) is off."""
+
+    def context(*on: str) -> Any:
+        return SimpleNamespace(config=SimpleNamespace(features=features.Switches("local", frozenset(on))))
+
+    assert pulls_reader.classes_on(context(features.FINDING_CLASSES)) is True
+    assert pulls_reader.classes_on(context()) is False
+    assert pulls_reader.classes_on(SimpleNamespace(config=SimpleNamespace(features=None))) is False
+    assert pulls_reader.classes_on(SimpleNamespace()) is False
 
 
 def _unflagged(ops: Ops, repo: str) -> bool:

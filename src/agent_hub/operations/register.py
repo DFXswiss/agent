@@ -219,7 +219,7 @@ from agent_hub.device.features import (
 )
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
-from agent_hub.features import OFF, RECORDS_DECIDE, TASK_TODOS, Switches
+from agent_hub.features import FINDING_CLASSES, OFF, RECORDS_DECIDE, TASK_TODOS, Switches
 from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
 from agent_hub.macbooking import registration as mac_registration
@@ -840,7 +840,10 @@ def _type_refusal(connection: Connection, request: RegistrationRequest, device: 
     refused = labels.refusal(request.type, request.label_ci)
     if refused is None and request.type in reviews.REVIEW_TYPES:
         refused = reviews.refusal(
-            request.type, request.review_once, announced=announced(connection, device, REVIEW_ONCE)
+            request.type,
+            request.review_once,
+            announced=announced(connection, device, REVIEW_ONCE),
+            classes=features.enabled(FINDING_CLASSES),  # ADR-2294: the shape of the merge signal
         )
     return refused or releases.refusal(request.type, request.merge_release, request.merge_target)
 

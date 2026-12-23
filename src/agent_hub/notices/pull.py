@@ -145,7 +145,7 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> lis
         return []
     rows = connection.execute(_OPEN, (device, limit)).fetchall()
     # `records_decide` acts only on a coordinated repository (`agent_hub.features.RECORDS_DECIDE`)
-    deciding = hub_records.level(switches) == hub_records.DECIDE
+    deciding = hub_records.level(switches, "notice") == hub_records.DECIDE
     return [
         {
             "id": str(order),
