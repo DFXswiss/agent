@@ -19,7 +19,7 @@ import {
 } from '../../../src/ui/screens/timeline/TimelineScreen';
 import { createI18n } from '../../../src/core/i18n';
 import '../../../src/core/i18n/lazy/timeline';
-import { TOPIC } from '../../core/work/fixtures';
+import { OTHER_TOPIC, TOPIC } from '../../core/work/fixtures';
 import { held } from '../task-page/kit';
 import {
   address,
@@ -422,6 +422,42 @@ describe('reads answered out of order', () => {
     await act(async () => earlier.answer.resolve(newer));
     await act(async () => later.answer.resolve(older));
     expect(within(row(E1)).getAllByTestId('timeline.row')).toHaveLength(2);
+  });
+});
+
+describe('another topic on the mounted page', () => {
+  it('shows nothing of the topic before, also not from its late answer, and starts its own page fresh', async () => {
+    const w = await timelineWorld();
+    const view = await opened(w);
+    // an epic of the first topic opened, and a read of its later period waiting
+    fireEvent.click(within(row(E1)).getByTestId('timeline.row.toggle'));
+    await waitFor(() => expect(within(row(E1)).getAllByTestId('timeline.row')).toHaveLength(2));
+    const waiting: { target: string; answer: ReturnType<typeof held<unknown>> }[] = [];
+    w.t.client.on(READ(w), (_body, target) => {
+      const answer = held<unknown>();
+      waiting.push({ target, answer });
+      return answer.promise;
+    });
+    fireEvent.click(screen.getByTestId('timeline.later'));
+    await waitFor(() => expect(waiting.length).toBeGreaterThan(0));
+    // the other topic: one epic, its read waiting too
+    const other = held<unknown>();
+    w.t.client.on(`GET /v1/orgs/${w.t.org}/topics/${OTHER_TOPIC}/timeline`, () => other.promise);
+    await act(async () => {
+      await view.router.navigate(`/o/${w.t.org}/topics/${OTHER_TOPIC}/timeline`);
+    });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Timeline of Onboarding');
+    // while its read waits, no row of the topic before
+    expect(screen.queryAllByTestId('timeline.row')).toHaveLength(0);
+    expect(screen.getByTestId('timeline')).toHaveAttribute('data-read', 'false');
+    w.pages[''] = [E3];
+    await act(async () => other.resolve(timelineAnswer(w, '?limit=10')));
+    // the late answers of the topic before come after it
+    w.pages[''] = [E1, E2, E3];
+    for (const { target, answer } of waiting) await act(async () => answer.resolve(timelineAnswer(w, target)));
+    expect(screen.getAllByTestId('timeline.row').map((item) => item.dataset.task)).toEqual([E3]);
+    expect(screen.getByTestId('timeline.window')).toHaveTextContent('Dec 23, 2026 to Mar 23, 2027');
+    expect(screen.getByTestId('timeline')).toHaveAttribute('data-read', 'true');
   });
 });
 

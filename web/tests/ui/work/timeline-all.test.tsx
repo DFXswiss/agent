@@ -3,13 +3,17 @@
 // its span in words and the hub's overdue state, the search over key and title, the order by start once every page is
 // read, the way back to the timeline, and a failed read with "Try again".
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { TOPIC } from '../../core/work/fixtures';
+import { OTHER_TOPIC, TOPIC } from '../../core/work/fixtures';
 import { taskRow } from '../../core/tasks/world';
+import { held } from '../task-page/kit';
 import { C1, C2, E1, E2, E3, mountTimeline, task, timelineAnswer, timelinePath, timelineWorld } from './timeline-kit';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const items = () => screen.queryAllByTestId('timeline.page.item');
 const keys = () => screen.queryAllByTestId('timeline.page.link').map((link) => link.textContent);
@@ -147,6 +151,48 @@ describe('the full list of the timeline', () => {
       [E1, null],
       [E2, null],
     ]);
+  });
+
+  it('lists the epics, then one epic, then the epics again on one mounted page, each once', async () => {
+    const w = await timelineWorld();
+    const error = vi.spyOn(console, 'error');
+    const { router } = mountTimeline(w.t, timelinePath(w.t, '/all'));
+    await waitFor(() => expect(items()).toHaveLength(3));
+    await act(async () => {
+      await router.navigate(`${timelinePath(w.t, '/all')}?parent=${E1}`);
+    });
+    await waitFor(() => expect(keys()).toEqual(['SEC-24 Card form', 'SEC-25 Receipt']));
+    expect(screen.getByTestId('timeline.page.title')).toHaveTextContent('Children of SEC-21 Checkout');
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    await waitFor(() => expect(keys()).toEqual(['SEC-21 Checkout', 'SEC-22 Onboarding', 'SEC-23 Reports']));
+    expect(screen.getByTestId('timeline.page.title')).toHaveTextContent('Epics of Payments');
+    // no row twice: React reports no duplicate key
+    expect(error.mock.calls.filter((call) => String(call[0]).includes('same key'))).toEqual([]);
+  });
+
+  it('lists the epics of the topic the address names now, also when the topic before answers late', async () => {
+    const w = await timelineWorld();
+    const { router } = mountTimeline(w.t, timelinePath(w.t, '/all'));
+    await waitFor(() => expect(items()).toHaveLength(3));
+    // a further read of the first topic waits while the address names another topic with one epic
+    const late = held<unknown>();
+    w.t.client.on(READ(w.t.org), () => late.promise);
+    w.t.client.on(`GET /v1/orgs/${w.t.org}/topics/${OTHER_TOPIC}/timeline`, (_body, target) => {
+      const kept = w.pages[''];
+      w.pages[''] = [E3];
+      const answer = timelineAnswer(w, target);
+      w.pages[''] = kept!;
+      return answer;
+    });
+    await act(async () => {
+      await router.navigate(`/o/${w.t.org}/topics/${OTHER_TOPIC}/timeline/all`);
+    });
+    await waitFor(() => expect(keys()).toEqual(['SEC-23 Reports']));
+    expect(screen.getByTestId('timeline.page.title')).toHaveTextContent('Epics of Onboarding');
+    await act(async () => late.resolve(timelineAnswer(w, '?limit=100')));
+    expect(keys()).toEqual(['SEC-23 Reports']);
   });
 
   it('says an epic without children, and a topic without epics', async () => {

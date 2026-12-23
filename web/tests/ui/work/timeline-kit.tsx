@@ -116,10 +116,12 @@ export function timelineAnswer(world: TimelineWorld, target: string): Record<str
 
 function Shell() {
   const location = useLocation();
+  // the topic of the address, as the shell finds it (`TopicShell.tsx`): `TOPIC` is "Payments", any other "Onboarding"
+  const topic = location.pathname.split('/')[4]!;
   const context: TopicViewContext = {
     org: location.pathname.split('/')[2]!,
-    topic: TOPIC,
-    name: 'Payments',
+    topic,
+    name: topic === TOPIC ? 'Payments' : 'Onboarding',
     prefix: 'SEC',
   };
   return (
