@@ -308,6 +308,18 @@ The job yields to the App's other uses: below 1 000 remaining points of the App'
 - `agent-hub-github-deliveries-lost`: a delivery is gone for good (`expired`: it did not arrive within GitHub's three days) or an import was asked for (`import`: more than 2 000 missing (failed or unstored) in one walk, more than 2 000 refused for a wrong secret once the secret works again, or no complete walk for three days).
   Until the import of package S3 exists, the reader's reconciliation of the core repositories (§2.1) brings their state back; name the hook and the time in the incident.
 
+### 2.6 The reader's reconciliation as the anchor of the mirror (ADR-2032 S7, switch `github_mirror_reader`)
+
+While the switches `github_mirror_reader` and `github_mirror` of `src/agent_hub/features.json` are both on, the reader of §2.1 compares each page of its reconciliation that GitHub answered with the mirror's rows of the same pull requests (`agent_hub.ghmirror.anchor`).
+It sends no request of its own and changes nothing the reader reads or writes; nothing decides from it.
+A difference counts only once it has lasted 180 seconds (`anchor.SETTLE_SECONDS`); one that ends before counts `delivery_late`.
+The counts per UTC day are the rows of `hub.gh_anchor_count`: `SELECT cause, count FROM hub.gh_anchor_count WHERE day = '<day>'`.
+A clean day has `compared` above 0 and no row of `delivery_missing`, `projection` or `unexplained`; seven clean days in production are the condition before package S7 stops the reader's reads after a delivery.
+The current differences of a repository are the rows of `hub.gh_anchor` with its `repo_id` (the row of `hub.core_repo`) and a `cause` other than `equal`; `fields` names what differs.
+`repository_unknown` and `not_projected` are expected until the import of S3c, and `tie` while the mirror holds two facts of one time.
+A counted `delivery_missing`, `projection` or `unexplained` is a finding: name the repository, the number, the fields and the day in the incident, and check the deliveries of that pull request in `hub.github_delivery_raw` and the ledger of §2.5.
+The textfile shows the same counts since the process started (`agent_hub_github_anchor_total`) and the failed comparisons (`agent_hub_github_anchor_failures_total`, each logged as `pulls.read repo=<id> anchor failed`); a failure never stops the reader.
+
 ## 3. Database and start
 
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;
