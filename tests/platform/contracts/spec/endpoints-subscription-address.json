@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint of the package SUBSCRIPTION-ADDRESS (ADR-1892 section 6c as amended on 2026-12-23): the addresses of a subscription record sealed for the members of its organizations, written by the owner's client for a person's own record and by an active admin's client for a record of the organization.",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "PUT",
+      "path": "/v1/subscriptions/{id}/addresses",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    }
+  ]
+}
