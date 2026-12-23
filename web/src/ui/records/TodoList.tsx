@@ -225,7 +225,9 @@ export function TodoCells({ item }: { readonly item: Item }) {
       {columns.map((column) => (
         <div
           key={column.id}
-          className={column.kind === 'title' ? 'flex min-w-0 basis-full flex-col md:basis-1/3' : 'flex min-w-0 flex-col'}
+          className={
+            column.kind === 'title' ? 'flex min-w-0 basis-full flex-col md:basis-1/3' : 'flex min-w-0 flex-col'
+          }
         >
           {column.kind !== 'menu' && <span className="text-xs text-gray-600">{column.header}</span>}
           {column.cell(item)}
@@ -471,9 +473,7 @@ export function TodoList({
           {/* the compact overview: ten rows at most, the whole list on the sub-page (calm pages C3, C4) */}
           <Overview
             total={items.length}
-            {...(load.next === null
-              ? { allTo: all }
-              : { remainder: { label: t('records.todos.show_all'), to: all } })}
+            {...(load.next === null ? { allTo: all } : { remainder: { label: t('records.todos.show_all'), to: all } })}
             testId="todos.overview"
           >
             {first.length > 0 && (

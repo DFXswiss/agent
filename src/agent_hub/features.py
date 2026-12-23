@@ -284,6 +284,15 @@ route `PUT /v1/github-identities/{id}/head-read-installation`, the verification 
 `dfx_app.verify` and its use by the job `centralbuilds.loop`. Off, the route does not exist, nothing of it is read or
 verified and every head read goes through the organization's chosen installation as before; a stored authorization
 stays stored and is used by nothing."""
+ADMIN_PRIVATE_ACCESSES = "admin_private_accesses"
+"""An admin's private organization uses the accesses of the organizations its owner is an active admin of (ADR-1907,
+`agent_hub.subscriptions.shared.admin_orgs`): a session of a private organization whose owner is its only active user
+member is placed on every subscription the one rule releases for those organizations, the operator's pool they are
+granted included, with the same limits and judged by the same figures of the hold by urgency; its use of such a record
+is kept in `hub.subscription_usage`; the private organization's own views (its quotas, its figure) follow; the device
+state names `subscriptions.admin_private` true, so the runner and the central relay admit such an order through their
+own verified logs (`agent_runner.model.hosted.admin_orgs`). Off, nothing of it applies: every statement runs as before,
+the device state does not name the field and the runner and the relay check as before. No route is behind it."""
 PULLS_ONE_PAGE = "pulls_one_page"
 """The one complete page "Pull Requests" of an organization (ADR-1516 section 9, the owner's order of 2026-12-21): in
 the web client `/o/:org/pulls` shows every view of the open pull requests and the workgroup pages lead there, and the
@@ -511,6 +520,7 @@ FEATURES = (
     ORG_SUBSCRIPTIONS,
     FLEET_DEVICE_HARDWARE,
     HEAD_READ_INSTALLATION,
+    ADMIN_PRIVATE_ACCESSES,
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
     PULL_DECISION_READ,
