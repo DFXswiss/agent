@@ -13,7 +13,7 @@ It does not switch on [ADR-1821](1821-one-step-production-release-of-dfxswiss-ag
 ## Context
 
 - The production hub (`agent.dfx.swiss`, VM `agent-core`) is released by hand over SSH after a signature of an allowlisted key ([platform-release.md](../runbooks/platform-release.md) §0).
-- The receiving device's gate of ADR-849 (DFXServer/server `infrastructure/deploy-gate/`) proposes a commit of `main`, takes the approvals from the sealed mailbox, verifies them against its own allowlist and runs a hook; DFXServer/server#4279 lets a device count one key (`REQUIRED_KEYS=1`), and a pull request of the infrastructure repository adds the hook mode `approved-commit` for `agent-core`.
+- The receiving device's gate of ADR-849, which lives outside this repository, proposes a commit of `main`, takes the approvals from the sealed mailbox, verifies them against its own allowlist and runs a hook; its setting `REQUIRED_KEYS=1` lets a device count one key, and the hook mode `approved-commit` of the infrastructure repository serves `agent-core`.
 - The runner package of own devices (ADR-074) is published by hand with the hub's release (platform-release.md step 2); a hub release that skips it leaves own devices on an older runner.
 - The package is built with macOS tools (`pkgbuild`, `codesign`) and notarised with an Apple Developer ID; its feed and manifest are signed with a release key (Ed25519) whose public half `src/agent_runner/install/release_keys.py` lists.
   A device trusts only the keys of its installed release.
@@ -83,7 +83,7 @@ The check needs no secret, and a device verifies the same signature again with t
 - A person: the merge of the release pull request, and the approval with an allowlisted key.
 - A holder of a release key: the build, the notarisation and the upload of the assets (section 2 step 3).
 - The production device: the proposal and the hub release (the gate and its hook), and the publication (its timer); nothing else.
-- An operator, once and with the owner's go for each step on the device: the gate, its configuration, the allowlist, the hook, the publication timer (`agent-hub/README.md` of the infrastructure repository, "Einschalten: PRD-Release ohne SSH").
+- An operator, once and with the owner's go for each step on the device: the gate, its configuration, the allowlist, the hook, the publication timer (`agent-hub/README.md` of the infrastructure repository, its section on switching on the production release without SSH).
 
 ## Consequences
 

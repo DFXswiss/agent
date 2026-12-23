@@ -7,7 +7,7 @@ The one-step release of [ADR-1821](../adr/1821-one-step-production-release-of-df
 ## 1. The path
 
 1. A person merges the release pull request `staging` -> `main` on GitHub as today.
-2. The gate on the device (DFXServer/server `infrastructure/deploy-gate/`, its timer every two minutes) reads `main` into its own mirror and, when the head is not deployed, proposes it.
+2. The gate on the device (the deploy gate of ADR-849, which lives outside this repository, its timer every two minutes) reads `main` into its own mirror and, when the head is not deployed, proposes it.
    The proposal is a text `dfx-deploy-approval-v1` naming the commit and the deployed `base`, valid for 24 hours, signed with the device key (namespace `dfx-deploy-proposal`) and sealed for the target's reader key into the target's mailbox on the hub.
 3. The request appears on the platform by itself: the workgroup's settings show, at the deploy target, "The device proposes a deploy that waits for approval" and the link "Review and approve" to the approval page `/deploy/<target>/<request ID>`.
 4. The approval page opens the proposal, checks the device's signature, parses the text with the gate's rules and shows every line; the person approves with one of their approval keys (a passkey, also on a security key such as a YubiKey).
@@ -57,6 +57,6 @@ The gate counts any key type of its allowlist (an SSH key, also one on a YubiKey
 
 ## 5. The device side, once
 
-The operator's steps on the production device stand in the order to run them in the stack's README of the infrastructure repository (`agent-hub/README.md`, "Einschalten: PRD-Release ohne SSH").
+The operator's steps on the production device stand in the order to run them in the stack's README of the infrastructure repository (`agent-hub/README.md`, its section on switching on the production release without SSH).
 They are: the gate with its keys and its mirror, its configuration with `REQUIRED_KEYS=1`, the target and reader key, the allowlist, the hook and `release-gated` with `mode approved-commit`, then the gate's timer and the publication timer of the runner package (`agent-hub-runner-publish`).
 Each is a change of a running system with its own go of the owner.
