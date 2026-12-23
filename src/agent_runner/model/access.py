@@ -486,21 +486,83 @@ def holder_of(stamp: Stamp) -> str:
     return "owner:" + stamp.owner_id + ("" if stamp.record is None else ":" + stamp.record)
 
 
-async def keep_held(env: Any, session_id: str, holder: str) -> None:
+async def keep_held(env: Any, session_id: str, holder: str | None) -> None:
     """Keep the holder of the credential the session's guest holds (`runner.session.held_holder`, the runner migration
-    `20261223180457_session_held_holder`): `holder_of` of a delivery, written once the delivery succeeded and, while
-    the value is `HELD_NONE`, also before it (`model.gateways._deliver`); `HELD_NONE` only when the guest provably holds
-    nothing. It survives a restart of the daemon, whose stamps live in memory only."""
+    `20261223180457_session_held_holder`): `holder_of` of a delivery once the guest took it; before a delivery that
+    changes it the holder the guest may hold afterwards (`before_delivery`); None (unknown) while the guest may hold
+    either of two holders; `HELD_NONE` only when the guest provably holds nothing. It survives a restart of the daemon,
+    whose stamps live in memory only."""
     async with store_session(env.context.pool) as conn:
         await conn.execute("UPDATE runner.session SET held_holder = %s WHERE id = %s", (holder, session_id))
 
 
 async def held(env: Any, session_id: str) -> str | None:
-    """The holder `keep_held` kept for the session; None when it is unknown (a session provisioned before it)."""
+    """The holder `keep_held` kept for the session; None when it is unknown (a session provisioned before it, or a
+    delivery that changed it whose outcome is not known)."""
     async with store_session(env.context.pool) as conn:
         cur = await conn.execute("SELECT held_holder FROM runner.session WHERE id = %s", (session_id,))
         row = await cur.fetchone()
     return None if row is None else cast(str | None, row[0])
+
+
+async def before_delivery(env: Any, session_id: str, holder: str) -> str | None:
+    """The write-ahead of every delivery of a credential (the start's and the resume's, `sessions.start.Starter`, a
+    renewal and a reprovisioning, `model.gateways._deliver`): the holder the session's row keeps is made true for every
+    outcome of the delivery of `holder` before it goes out - unchanged when it is that holder already, `holder` while
+    the guest provably holds nothing (`HELD_NONE`), else None (unknown: the guest may hold the former holder or
+    `holder`, also when the daemon stops or the store fails between the delivery and its record). Returns the value
+    before, which only a refusal the guest made before it took anything puts back (`after_refusal`)."""
+    before = await held(env, session_id)
+    if before != holder:
+        await keep_held(env, session_id, holder if before == HELD_NONE else None)
+    return before
+
+
+async def after_refusal(env: Any, session_id: str, before: str | None, holder: str) -> None:
+    """A delivery of `holder` the guest provably did not take (`guestlink.errors.credential_not_taken`): the value
+    `before_delivery` replaced is true again."""
+    if before != holder:
+        await keep_held(env, session_id, before)
+
+
+def owner_held(kept: str | None, owner: str) -> str | None:
+    """The owner whose record the guest holds by the holder the session's row keeps (`held`; `owner`: the session's
+    owner): that owner for `owner:<owner>[:<record>]`, the session's owner for the relay form, nobody (None) for an
+    entry of the organization's pool and for `HELD_NONE`, and `UNKNOWN_HOLDER` when it is unknown (None)."""
+    if kept is None:
+        return UNKNOWN_HOLDER
+    if kept == "relay":
+        return owner
+    if kept.startswith("owner:"):
+        return kept.split(":")[1]
+    return None
+
+
+UNKNOWN_HOLDER = "?"
+"""`owner_held` of a holder that is not known (`runner.session.held_holder` NULL): the guest may hold the session's
+owner's record or another owner's (the organization's of a further family); every decision treats it conservatively."""
+
+
+async def record_present(env: Any, stamp: Stamp | None, program: str | None) -> bool:
+    """The record a provisioning was opened from (`Stamp.record`, a further family's direct login: the owner's own or
+    the organization's) is still the one this device caches for its owner and kind - read under the session's lock
+    before a resume delivers it (`prompts.resume.Resumer._resume`): a purge deletes the cached record before its
+    listener decides the sessions (`credentials.cache.purge`), so a record deleted between its opening and the delivery
+    is seen here, also one whose purge found the session without that stamp. A local read of the cache only: no fetch,
+    no purge. False without a stamp; True for every provisioning that names no record (the pool's entries, the relay,
+    the first program's records, which their own rules decide)."""
+    if stamp is None:
+        return False
+    family = provision.family_of(program)
+    if stamp.record is None or family is None or family == provision.CLAUDE:
+        return True
+    try:
+        kind = provision.credential_kind(family, stamp.access)
+    except KeyError:
+        return True  # an access kind without an owner's record of the family names none
+    async with store_session(env.context.pool) as conn:
+        found = await cache.cached(conn, stamp.owner_id, kind)
+    return record_of(found) == stamp.record
 
 
 async def stored_access(env: Any, session: records.LocalSession) -> tuple[str, str | None] | None:

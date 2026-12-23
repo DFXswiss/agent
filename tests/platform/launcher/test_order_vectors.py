@@ -359,7 +359,7 @@ def test_the_launchers_bounds_are_the_contracts() -> None:
     assert int(_go_value(state, "MaxInstances")) == models.INSTANCES_MAX == report["instances"]["maxItems"]
     assert int(_go_value(state, "MaxImages")) == models.IMAGES_MAX == report["images"]["maxItems"]
     # the capacity names one disk per instance at most, and an installation allows no more VMs than a report names
-    assert models.INSTANCES_MAX <= definitions["capacity"]["properties"]["vm_disks"]["maxItems"]
+    assert definitions["capacity"]["properties"]["vm_disks"]["maxItems"] >= models.INSTANCES_MAX
     config = (ROOT / "launcher/internal/config/config.go").read_text(encoding="utf-8")
     assert int(_go_value(config, "MaxVMs")) == models.INSTANCES_MAX
     # validAddress checks AddressPattern by hand with its bound
