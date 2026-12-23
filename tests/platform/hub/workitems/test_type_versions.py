@@ -103,6 +103,48 @@ def test_a_writer_that_knows_no_version_moves_it_too(desk: Desk) -> None:
     assert _codes(_read(desk, subject)) == [("story", False), ("bug", True)]
 
 
+class _Interleaved:
+    """A reading connection that lets `write` commit on another connection right after its first statement that reads
+    the rows of `hub.topic_type`: a read that takes the list and its version in two statements answers a list with the
+    version of a later one."""
+
+    def __init__(self, connection: Any, write: Any) -> None:
+        self._connection, self._write, self.done = connection, write, False
+
+    def execute(self, query: Any, *args: Any, **kwargs: Any) -> Any:
+        cursor = self._connection.execute(query, *args, **kwargs)
+        if not self.done and "FROM hub.topic_type " in str(query):
+            self.done = True
+            self._write()
+        return cursor
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._connection, name)
+
+
+def test_a_read_answers_the_list_with_its_own_version(desk: Desk) -> None:
+    """The list and its version come from one snapshot: a write committed between the read's statements is either
+    wholly in the answer or wholly out of it, so a write based on the answer is refused when the list moved since."""
+    subject = topic(desk)
+    assert _put(desk, subject, [BUG, STORY], 0).status_code == 200
+
+    def hide() -> None:
+        with desk.hub.pool.connection() as other, other.transaction():
+            other.execute(
+                "UPDATE hub.topic_type SET hidden_at = now() WHERE topic_id = %s AND issue_type = 'bug'", (subject,)
+            )
+
+    with desk.hub.pool.connection() as connection:
+        reading = _Interleaved(connection, hide)
+        found = store.get_topic_types(reading, UUID(desk.scene.reader.id), UUID(desk.org), UUID(subject))["topic"]
+    assert reading.done
+    assert (_codes(found), found["version"]) == ([("bug", False), ("story", False)], 1)
+    # the caller saves over what it read: the hidden entry it never saw is not overwritten
+    stale = _put(desk, subject, [{**STORY, "hidden": True}, BUG], found["version"])
+    assert refusal(stale) == (409, "version_conflict", {"expected": 2})
+    assert _codes(_read(desk, subject)) == [("bug", True), ("story", False)]
+
+
 def test_two_writes_of_one_version_at_once(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     """Two writes that read version 1: the first holds the organization's configuration lock and the list's rows until
     the second waits for the lock, then writes version 2; the second then finds version 2 and is refused. Exactly one
