@@ -4155,7 +4155,7 @@ class WorkVms:
         for gone in set(self.asked) - live:
             del self.asked[gone]
         self._keep_running_links(live)
-        linking =self._guest_links_switch() and bool(running)
+        linking = self._guest_links_switch() and bool(running)
 
         def waits(vm: WorkVm) -> bool:
             if vm.id not in self.linked and vm.id not in self.no_guest_link and vm.id not in self.no_link_route:
