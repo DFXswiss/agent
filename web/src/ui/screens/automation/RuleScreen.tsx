@@ -378,6 +378,8 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
         ]}
         label={t('automation.rule.more')}
         testId="automation.rule.tools"
+        // on a phone the head's actions stand at the page's left edge: the menu opens from their start there
+        flipStart
       />
     ) : undefined;
   return (
