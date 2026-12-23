@@ -299,6 +299,7 @@ class Estate:
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
+        pull_record, task_todo = new_id(), new_id()
         merge_obligation, release_id = new_id(), new_id()
         automation_rule, automation_run = new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
@@ -539,6 +540,39 @@ class Estate:
                 "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects,"
                 " author, at, read_at) VALUES (%s, %s, %s, 7, 12, 1, %s, 'no_defect', 0, 'someone', %s, %s)",
                 (new_id(), org, core_repo, "b" * 40, now, now),
+            ),
+            (
+                # the review record of that pull request's head, the to-do its finding opened for the task and the
+                # finding (docs/platform/pull-request-records.md)
+                "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id,"
+                " at, run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, 7, 'review', %s, %s, %s, %s,"
+                " 2, 1, '{model-x,model-y}', 0, 1, 0)",
+                (pull_record, org, wg, core_repo, "b" * 40, self.session, self.task, now),
+            ),
+            (
+                "INSERT INTO hub.task_todo (id, org_id, wg_id, task_id, position, origin, record_id, record_position,"
+                " repo_id, number, session_id, created_at, state, state_at, done_repo_id, done_number, done_head_sha,"
+                " done_session_id) VALUES (%s, %s, %s, %s, 1, 'review', %s, 1, %s, 7, %s, %s, 'done', %s, %s, 8, %s,"
+                " %s)",
+                (
+                    task_todo,
+                    org,
+                    wg,
+                    self.task,
+                    pull_record,
+                    core_repo,
+                    self.session,
+                    now,
+                    now,
+                    core_repo,
+                    "c" * 40,
+                    self.session,
+                ),
+            ),
+            (
+                "INSERT INTO hub.pull_finding (record_id, position, org_id, class, harm, todo_id)"
+                " VALUES (%s, 1, %s, 'task_todo', NULL, %s)",
+                (pull_record, org, task_todo),
             ),
             (
                 # the hub's build of the facts of auto-merge of that pull request (ADR-1316 P5)
