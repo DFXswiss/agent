@@ -652,7 +652,22 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             Kept(
                 WG,
                 ("wg_id", "epoch", "tag"),
-                watched=("state", "conflict_key", "conflict_since", "told_key", "told_at", "told_session_id"),
+                watched=(
+                    "state",
+                    "conflict_key",
+                    "conflict_since",
+                    "told_key",
+                    "told_at",
+                    "told_session_id",
+                    # columns a write of the hub (`watch.reader_ended` clears `reason` and `conflict_at`) or a device's
+                    # report overwrites, kept since migration 20261222225014_pr_link_watch_reader (E-66)
+                    "reason",
+                    "conflict_at",
+                    "repo_id",
+                    "number",
+                    "text_codes",
+                    "text_at",
+                ),
             ),
         ),
         "pr_link_notice": (Kept(WG, ("wg_id", "epoch", "tag")),),
