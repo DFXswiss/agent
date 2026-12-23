@@ -143,8 +143,7 @@ def on_slot(today: datetime) -> bool:
 
 
 _READ_SQL = (
-    "WITH w AS (SELECT watermark FROM hub.task_count_job WHERE id = 1),"
-    " p AS (" + MARKED_SQL.format(w="(SELECT watermark FROM w)") + ")"
+    "WITH p AS (" + MARKED_SQL.format(w="%(w)s") + ")"
     " SELECT 0 AS part, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::timestamptz,"
     " count(*) FILTER (WHERE g.state = 'ready'), NULL::boolean, NULL::text, NULL::text, NULL::text, NULL::text,"
     " NULL::text, NULL::timestamptz FROM hub.task_count_wg g WHERE g.wg_id = ANY(%(wgs)s)"
@@ -162,9 +161,12 @@ _READ_SQL = (
 )
 """The read of the kept counts in one statement, so in one snapshot (module docstring): part 0 the counted workgroups
 that are `ready`, part 1 the kept counts per key, part 2 the closed tasks per quarter hour at or after `since`, part 3
-the tasks marked at or above the watermark with their key now, whether the key last counted belongs to their
-workgroup's generation, and that key. The watermark is read by the same statement: the job's fold commits the counts,
-the keys and the watermark together."""
+the tasks marked at or above the watermark `w` with their key now, whether the key last counted belongs to their
+workgroup's generation, and that key. The watermark is a value of the statement, read just before it (`read_kept`):
+as a sub-select its value is unknown to the planner, which then took a third of all tasks as marked and read every
+task of the table (35 to 48 ms at 100,000 tasks against about 2 ms at 5,000; inventory M-PR2196)."""
+
+_WATERMARK_SQL = "SELECT watermark FROM hub.task_count_job WHERE id = 1"
 
 
 @dataclass(frozen=True)
@@ -177,9 +179,17 @@ class Kept:
 
 def read_kept(connection: Connection, wgs: Sequence[UUID], since: datetime) -> Kept | None:
     """The counts of the tasks of `wgs` at the statement's snapshot (`_READ_SQL`), with the closed ones per quarter
-    hour at or after `since`; None when a workgroup is not `ready` or more than `READ_PENDING_MAX` tasks are marked."""
+    hour at or after `since`; None when a workgroup is not `ready` or more than `READ_PENDING_MAX` tasks are marked.
+
+    The watermark is read first, in its own snapshot: the job only raises it, so the statement after it reads the tasks
+    marked since this watermark or a lower one - every task whose key changed since the job last counted it, and
+    perhaps some it counted already, whose difference is zero. Without the job's row no workgroup is `ready`."""
     wanted = sorted(set(wgs))
-    found = connection.execute(_READ_SQL, {"wgs": wanted, "since": since, "pending": READ_PENDING_MAX + 1}).fetchall()
+    held = connection.execute(_WATERMARK_SQL).fetchone()
+    if held is None:
+        return None if wanted else Kept(Counter(), Counter())
+    params = {"w": int(held[0]), "wgs": wanted, "since": since, "pending": READ_PENDING_MAX + 1}
+    found = connection.execute(_READ_SQL, params).fetchall()
     counts = Counts(Counter(), Counter())
     pending = 0
     for row in found:
@@ -562,23 +572,24 @@ def run(context: Any) -> int:
 # --- the drift check ---
 
 
-_FULL_SQL = (
-    f"SELECT {KEY_SQL}, count(*) FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
-    " WHERE t.wg_id = %s GROUP BY 1, 2, 3, 4, 5, 6"
-)
-"""Every task of a workgroup counted per key and quarter hour, as the backfill counts them."""
-
-
 def full_counts(connection: Connection, wg: UUID) -> Kept:
-    """The counts of every task of `wg` read now (`_FULL_SQL`), in the form of `read_kept` with every quarter hour."""
+    """The counts of every task of `wg`, in the form of `read_kept` with every quarter hour: read as the backfill reads
+    them, `BUILD_BATCH` tasks per statement along `task_wg` (one statement over 100,000 tasks took 127 to 186 ms on a
+    work VM of one core, inventory M-PR2196). The caller's `REPEATABLE READ` transaction makes them one snapshot."""
     counts = Counts(Counter(), Counter())
-    for row in connection.execute(_FULL_SQL, (wg,)).fetchall():
-        counted = Counted.of(row[:6])
-        counts.main[counted.key] += int(row[6])
-        if counted.slot is not None:
-            state, status, urgency = counted.key[:3]
-            counts.closed[(counted.slot, state, status, urgency)] += int(row[6])
-    return Kept(counts.main, counts.closed)
+    cursor: tuple[datetime, UUID] | None = None
+    while True:
+        after = "" if cursor is None else " AND (t.created_at, t.id) < (%s, %s)"
+        batch = connection.execute(
+            f"SELECT t.id, t.created_at, {KEY_SQL} FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
+            f" WHERE t.wg_id = %s{after} ORDER BY t.created_at DESC, t.id DESC LIMIT %s",
+            (wg, BUILD_BATCH) if cursor is None else (wg, cursor[0], cursor[1], BUILD_BATCH),
+        ).fetchall()
+        for row in batch:
+            counts.add(Counted.of(row[2:8]), 1)
+        if len(batch) < BUILD_BATCH:
+            return Kept(counts.main, counts.closed)
+        cursor = (batch[-1][1], batch[-1][0])
 
 
 def _nonzero(counter: Counter[Any]) -> dict[Any, int]:
