@@ -1469,6 +1469,24 @@ def test_the_job_of_a_scoped_review_1_names_its_scope() -> None:
     assert unscoped == fixed.replace(texts.REVIEW2_POSTING.format(run=1), texts.REVIEW2_ANSWER.format(run=1))
 
 
+@pytest.mark.parametrize("records", [False, True], ids=["comments", "records"])
+def test_while_the_record_decides_review_1_names_records_and_offers_no_reduced_review(records: bool) -> None:
+    """With `records_decide` the scope paragraph names the last reviewed head's review record and the earlier
+    records' findings instead of comment IDs, and step 0 of an unscoped Review 1 offers no reduced review by agent a38
+    review-scope, since a record counts only for its own head; off, the job reads as before."""
+    scope = scoped(findings=(52, 41))
+    prompt = texts.review_prompt(_order("review_1", run=1, scope=scope, records=records), REPO, 7)
+    assert ("(its Review 1 record)" in prompt) is records
+    assert (texts.RECORD_FINDINGS in prompt) is records
+    assert ("Review 1 comment" in prompt) is not records
+    assert ("earlier review comments 52, 41" in prompt) is not records
+    unscoped = texts.text(_order("review_1", run=1, records=records), REPO, 7)
+    assert (texts.RECORD_FIRST_STEP in unscoped) is records
+    assert ("first run agent a38 review-scope" in unscoped) is not records
+    classes = texts.text(_order("review_1", run=1, records=records), REPO, 7, classes=True)
+    assert ("review-scope with --classes" in classes) is not records
+
+
 def _order(kind: str, **params: object) -> Order:
     return Order(id=UUID(int=1), kind=kind, head=HEAD, at=NOW, **params)  # type: ignore[arg-type]
 

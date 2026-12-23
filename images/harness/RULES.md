@@ -981,9 +981,18 @@ head it reviewed (section "Every other action is an operation").
   `findings_limit` (more than 50 findings), `harm_missing` (a merge blocker without its harm), `open_todos_limit` (the
   task would pass 200 open to-dos), `review_facts` or `finding` (facts that do not fit), `stale_head` (not the head the
   platform keeps) or `not_reviewer` (your task has no link to the pull request).
+<!-- switch end -->
+<!-- switch: pull_records !records_decide -->
 - Where the platform keeps no row of the pull request it stores no record and accepts the verdict without one: the
   result's `review_record` names `not_core` (no listed, coordinated core repository) or `not_kept` (a pull request it
   has not read yet), and the review of that pull request stays a comment.
+<!-- switch end -->
+<!-- switch: pull_records records_decide -->
+- Where the platform keeps no row of the pull request it stores no record and accepts the verdict without one: the
+  result's `review_record` names `not_core` (no listed, coordinated core repository) or `not_kept` (a pull request it
+  has not read yet); section "Where records decide" says what follows.
+<!-- switch end -->
+<!-- switch: pull_records -->
 - Members of the organization read the records on the page of the pull request; a visitor without an account reads
   none.
 <!-- switch end -->
@@ -997,6 +1006,8 @@ head it reviewed (section "Every other action is an operation").
 
 Records decide the reviews of a pull request of a listed, coordinated core repository; every other pull request keeps
 its review comments.
+Records decide only together with the switch `pull_records`, which the activation turns on with or before
+`records_decide`: a review in case (a) needs its record.
 
 - A review record is the verdict a review subagent gives itself with `review.verdict` and its parameter `record` at
   exactly the head it reviewed: `run` (1 or 2), `passes`, `models` (the model number of each lane) and `findings`,
@@ -1011,8 +1022,12 @@ its review comments.
 - Case (b), a pull request of every other repository: it keeps its review comments, and every rule of these rules on
   them holds as written - `github.comment` with `"a38_review": true`, the titles and lane lines that may name the
   model, the comment that starts the light checks and the order of the label `ci` and the comment on a draft.
-- Case (c), a review whose verdict the platform answers with `review_record` `not_core` or `not_kept`: the platform
-  stored no record, and that review stays a comment as in case (b), also in a core repository.
+- Case (c), a review whose verdict the platform answers with `review_record` `not_core`: the platform stored no
+  record, and that review stays a comment as in case (b).
+- A verdict the platform answers with `review_record` `not_kept` in case (a) (a pull request it has not read yet)
+  stored no record, and no review comment counts there either: once the platform has read the pull request, a new
+  review subagent gives the verdict with its record again, since a second verdict of the same session at the same head
+  is the `duplicate` of its first.
 - A record counts only for exactly its head: in case (a) a later head, also one that only merged the base or only
   changed Markdown, gets its own Review 1 and Review 2 records before Ready and the merge.
 - A second record of the same run at the same head is refused (`review_recorded`), so a review is recorded once.

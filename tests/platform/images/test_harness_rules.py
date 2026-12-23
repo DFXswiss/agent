@@ -934,6 +934,7 @@ SWITCHED = {
         "a second verdict of the same session at the same head is the `duplicate` of its first, also with other facts",
         "`review_recorded` (a record of the same run at the same head exists)",
         "the result's `review_record` names `not_core`",
+        "has not read yet), and the review of that pull request stays a comment.",
         "Until records decide, the review comment stays the review that counts",
     ],
     "finding_classes": [
@@ -981,12 +982,19 @@ CASES = {
     ' rules on them holds as written - `github.comment` with `"a38_review": true`, the titles and lane lines that may'
     " name the model, the comment that starts the light checks and the order of the label `ci` and the comment on a"
     " draft.",
-    "c": "Case (c), a review whose verdict the platform answers with `review_record` `not_core` or `not_kept`: the"
-    " platform stored no record, and that review stays a comment as in case (b), also in a core repository.",
+    "c": "Case (c), a review whose verdict the platform answers with `review_record` `not_core`: the platform stored"
+    " no record, and that review stays a comment as in case (b).",
+    "not_kept": "A verdict the platform answers with `review_record` `not_kept` in case (a) (a pull request it has not"
+    " read yet) stored no record, and no review comment counts there either: once the platform has read the pull"
+    " request, a new review subagent gives the verdict with its record again, since a second verdict of the same"
+    " session at the same head is the `duplicate` of its first.",
+    "pull_records": "Records decide only together with the switch `pull_records`, which the activation turns on with or"
+    " before `records_decide`: a review in case (a) needs its record.",
 }
-"""The three cases of `records_decide` (Review 1 of #2364, D1): the switch acts only on listed, coordinated core
-repositories (`agent_hub.features.RECORDS_DECIDE`); every other repository keeps its comments until the switch
-`pull_records_all_repositories` of DFXswiss/agent#2360, whose sentence a later pull request adds."""
+"""The three cases of `records_decide` (Review 1 of #2364, D1), `not_kept` in case (a) and the tie to `pull_records`
+(E1): the switch acts only on listed, coordinated core repositories (`agent_hub.features.RECORDS_DECIDE`); every other
+repository keeps its comments until the switch `pull_records_all_repositories` of DFXswiss/agent#2360, whose sentence
+a later pull request adds."""
 COMMENT_RULES = [
     'For an A38 review comment add `"a38_review": true`',
     "clean Review 2 comment of exactly the current head",
@@ -1016,6 +1024,7 @@ REPLACED = {
 }
 """Sentences of the rules of today that a switch replaces: none of them is read while it is on."""
 BOTH = {
+    "has not read yet), and the review of that pull request stays a comment.": ("pull_records", "records_decide"),
     "Until records decide, the review comment stays the review that counts": ("pull_records", "records_decide"),
 }
 """Sentences that hold only while their first switch is on and their second is off."""
@@ -1119,11 +1128,26 @@ def test_the_comment_rules_stay_readable_while_records_decide(text: str, switche
         assert sentence in flat, sentence
 
 
+@pytest.mark.parametrize("switches", [*STATES, frozenset({"pull_records", "records_decide"})], ids=[*STATE_IDS, "both"])
+def test_a_review_without_a_record_stays_a_comment_only_until_records_decide(switches: frozenset[str]) -> None:
+    """Review 1 of #2364, E1: with `records_decide` on the hub counts no review comment in a listed, coordinated core
+    repository, where `not_kept` happens, so the bullet of `pull_records` that says such a review stays a comment is
+    read only while `records_decide` is off, and with both on it points to the section "Where records decide"; no
+    state says that a `not_kept` review stays a comment in a core repository."""
+    flat = flat_of(switches)
+    comment = "has not read yet), and the review of that pull request stays a comment."
+    pointer = 'has not read yet); section "Where records decide" says what follows.'
+    assert (comment in flat) is ("pull_records" in switches and "records_decide" not in switches)
+    assert (pointer in flat) is ({"pull_records", "records_decide"} <= switches)
+    assert "stays a comment as in case (b), also in a core repository" not in flat
+
+
 @pytest.mark.parametrize("switches", STATES, ids=STATE_IDS)
 def test_the_three_cases_of_records_decide_are_stated_while_it_is_on(switches: frozenset[str]) -> None:
-    """Review 1 of #2364, D1: with `records_decide` on, the rules state (a) records only for a pull request of a listed,
-    coordinated core repository, (b) the comments of every other repository and (c) the comment of a review the
-    platform answers `not_core` or `not_kept`; off, none of the three."""
+    """Review 1 of #2364, D1 and E1: with `records_decide` on, the rules state (a) records only for a pull request of
+    a listed, coordinated core repository, (b) the comments of every other repository, (c) the comment of a review the
+    platform answers `not_core`, a new record after `not_kept` in case (a) and that records decide only with
+    `pull_records`; off, none of them."""
     flat = flat_of(switches)
     for case, sentence in CASES.items():
         assert (sentence in flat) is ("records_decide" in switches), case
