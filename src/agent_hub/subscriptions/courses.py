@@ -18,12 +18,12 @@ under the record's owner at its preparation (`record_scope`; `subscription_sampl
 caller's own samples (`history.OWN_SAMPLES`, `p.owner_id = %(user)s`): a sample stored while the record had another
 owner (an organization's transfer, `agent_hub.subscriptions.orgowned`, moves the record, not its samples) never enters
 its owner's course; the newest sample before the window counts whoever stored it, as the request's newest sample before
-its span (`history.OWN_BEFORE`). A shared record (one with a `hub.subscription_use`, the only ones another owner's
-sessions may use) has a second series (`shared_series`, scope `EVERY_SAMPLE`): every sample of the record, as the
-request read a subscription of another owner (`history.SHARED_SAMPLES`), also a former owner's. A token file's series
-holds the
-samples of the devices of the operator's granted organizations that list the file (`file_scope`). An owner, a share or
-a file's devices change without a sample, so the job computes a series whose scope changed again over its whole window
+its span (`history.OWN_BEFORE`). A shared record (`shared.SHAREABLE`: a further one with a `hub.subscription_use` or an
+organization's login of a further program, the only ones `shared.usable_by` names to another caller) has a second
+series (`shared_series`, scope `EVERY_SAMPLE`): every sample of the record, as the request read a subscription of
+another owner (`history.SHARED_SAMPLES`), also a former owner's. A token file's series holds the samples of
+the devices of the operator's granted organizations that list the file (`file_scope`). An owner, a share or a file's
+devices change without a sample, so the job computes a series whose scope changed again over its whole window
 (and a shared series first when a record becomes shared), and a request reads its row's series only of the scope it
 expects - its own record's series of the caller, a shared record's every sample, the file's scope now for a token file
 -, else the row has no part until the series is computed. Every scope also names the version of the rule the parts are
@@ -102,7 +102,7 @@ def file_series(user: UUID | str, label: str) -> str:
 def shared_series(record: UUID | str) -> str:
     """The series of a subscription record as a caller of another owner whose sessions may use it is shown it: every
     sample of the record, whoever stored it (`history.SHARED_SAMPLES`), kept only for a record that is shared
-    (`hub.subscription_use`; module docstring)."""
+    (`agent_hub.subscriptions.shared.SHAREABLE`; module docstring)."""
     return f"a:{record}"
 
 

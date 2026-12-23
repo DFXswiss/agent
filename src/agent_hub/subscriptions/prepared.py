@@ -59,7 +59,7 @@ from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions import courses, history, summary
+from agent_hub.subscriptions import courses, history, shared, summary
 
 LOG = logging.getLogger("agent_hub.subscriptions")
 
@@ -214,13 +214,15 @@ pass after a load of the samples also sets the hint bits of each such row (a pag
 2.3 million samples were loaded, 18.7 ms cold later; V11)."""
 SERIES = courses.READ
 OWNERS = (
-    "SELECT c.id, c.owner_id, c.kind = 'claude_subscription' AND NOT c.is_primary AND u.used IS NOT NULL"
-    " FROM hub.credential c LEFT JOIN LATERAL (SELECT true AS used FROM hub.subscription_use s"
+    "SELECT c.id, c.owner_id, "
+    + shared.SHAREABLE.format(c="c.", used="u.used IS NOT NULL")
+    + " FROM hub.credential c LEFT JOIN LATERAL (SELECT true AS used FROM hub.subscription_use s"
     " WHERE s.credential_id = c.id LIMIT 1) u ON true WHERE c.id = ANY(%s::uuid[])"
 )
 """The owners of a page of records (`_owners`, `OWNERS_PAGE`), through the primary key of `hub.credential`: the scope
-of their own series; and whether a record is shared (a further record with a use, the only ones
-`agent_hub.subscriptions.shared` lets another owner's sessions use): only a shared record has a series of every
+of their own series; and whether a record is shared (`shared.SHAREABLE`: a further record with a use, or an
+organization's login of a further program - the records `shared.usable_by` can name to another caller, whose rows of
+the summary read the series of every sample, `summary.series_key`): only a shared record has a series of every
 sample. The use is one probe per record (a `LIMIT 1` per row, which the planner cannot turn into a join that reads
 the whole table): through the primary key of `subscription_use` wherever that table is more than a page or two."""
 STORE = (
@@ -450,12 +452,12 @@ def _owners(context: Any, records: list[str]) -> tuple[dict[str, str], set[str]]
     """The owner of every record of `records` now, and the shared ones among them, `OWNERS_PAGE` records per statement
     (`OWNERS`); a record that is gone is missing."""
     found: dict[str, str] = {}
-    shared: set[str] = set()
+    shareable: set[str] = set()
     for first in range(0, len(records), OWNERS_PAGE):
         page = _owner_page(context, records[first : first + OWNERS_PAGE])
         found.update({str(record): str(owner) for record, owner, _shared in page})
-        shared.update(str(record) for record, _owner, is_shared in page if is_shared)
-    return found, shared
+        shareable.update(str(record) for record, _owner, is_shared in page if is_shared)
+    return found, shareable
 
 
 def _redo(context: Any, left: dict[tuple[str, int], datetime]) -> None:
@@ -662,12 +664,12 @@ def prepare_courses(context: Any) -> Pass:
     records = {key[0][2:] for key in known if key[0].startswith("r:")} | set(dirty)
     if not discovered:
         records |= set(_discovered(context))
-    owners, shared = _owners(context, sorted(records))
+    owners, shareable = _owners(context, sorted(records))
     records &= set(owners)  # a record that is gone has no row to show its series
     scope = _Scope(began, now, known, done, devices, last=passed)
     for step in courses.STEPS:
         window = courses.window(step, now)
-        units = [(record, False) for record in records] + [(record, True) for record in records & shared]
+        units = [(record, False) for record in records] + [(record, True) for record in records & shareable]
         _advance_records(context, scope, {unit: dirty.get(unit[0]) for unit in units}, owners, window)
         for user, rows in files.items():
             _advance_files(context, scope, user, rows, dirty=dirty_files, window=window)
