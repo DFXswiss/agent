@@ -60,6 +60,9 @@ FILL_BATCH = 4
 """The most records one statement of a first fill reads (a week of samples each, `PIECE_SECONDS`)."""
 FILE_BATCH = 4
 """The most token files one statement reads (of every device of an organization that lists them)."""
+STEP_ROWS = 600
+"""The most rows of `hub.subscription_sample` one statement of a piece reads from the table: one per step and record
+(`batch_size`); the keys come from the index alone (`history.PIECE_SAMPLES`)."""
 RECORD_SECONDS = FILL_BATCH * PIECE_SECONDS
 """What one statement reads at most, in records times seconds of their span (`batch_size`): 4 records of a week, the
 same for an advance after a backlog of days as for a first fill. A token file counts once per device that lists it
@@ -213,11 +216,16 @@ def _parts() -> _Parts:
     return _Parts(bytearray(), [], [])
 
 
-def batch_size(seconds: float) -> int:
+def batch_size(seconds: float, step: int | None = None) -> int:
     """How many records one statement reads over a span of `seconds` (each piece at most `PIECE_SECONDS`): at most
-    `RECORD_SECONDS` records times seconds, at least one record, at most `BATCH`."""
+    `RECORD_SECONDS` records times seconds, at least one record, at most `BATCH`; with the `step` of the span also at
+    most `STEP_ROWS` rows of the table, one per step and record (`history.PIECE_SAMPLES` reads the keys from the index
+    and then one row of the table per step, which on a disk where a record's samples lie apart is a page each)."""
     piece = min(max(seconds, 1.0), float(PIECE_SECONDS))
-    return max(1, min(BATCH, int(RECORD_SECONDS // piece)))
+    size = max(1, min(BATCH, int(RECORD_SECONDS // piece)))
+    if step is not None:
+        size = max(1, min(size, STEP_ROWS // -(-int(piece) // step)))
+    return size
 
 
 def _series_of(record: str, every: bool) -> str:
@@ -452,7 +460,7 @@ def _advance_records(
         group = by_start[(start, every)]
         seconds = (window.until - start).total_seconds()
         fill = start == window.since or seconds > PIECE_SECONDS
-        size = batch_size(seconds)
+        size = batch_size(seconds, step=window.step)
         for first in range(0, len(group), size):
             if fill and time.monotonic() - scope.began > BUDGET_SECONDS:
                 scope.leave([_series_of(record, every) for record in group[first:]], window.step, start)

@@ -120,14 +120,22 @@ row per bucket, so the newest bucket of a step holds its newest measurement; cho
 joined through the primary key."""
 OWN_SAMPLES = RECORD_SAMPLES.replace("{which}", "p.owner_id = %(user)s")
 SHARED_SAMPLES = RECORD_SAMPLES.replace("{which}", "p.credential_id = ANY(%(ids)s::uuid[])")
-PIECE_SAMPLES = RECORD_SAMPLES.replace(
-    "FROM hub.subscription_sample p WHERE {which}",
-    "FROM unnest(%(ids)s::uuid[], %(owners)s::uuid[]) w(id, owner) JOIN hub.subscription_sample p"
-    " ON p.credential_id = w.id AND p.owner_id = w.owner WHERE true",
+PIECE_STEP = "floor(extract(epoch FROM p.bucket - %(since)s) / %(step)s)"
+PIECE_SAMPLES = (
+    "SELECT s.credential_id, s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s JOIN ("
+    "SELECT p.credential_id, max(p.bucket) AS bucket FROM unnest(%(ids)s::uuid[], %(owners)s::uuid[]) w(id, owner)"
+    " JOIN hub.subscription_sample p ON p.credential_id = w.id AND p.owner_id = w.owner"
+    f" WHERE p.bucket >= %(since)s AND p.bucket < %(until)s GROUP BY p.credential_id, {PIECE_STEP}) n"
+    " ON s.credential_id = n.credential_id AND s.bucket = n.bucket ORDER BY s.credential_id, s.at"
 )
 """The samples of the records `ids` of every kind, each only those stored under its owner of `owners` (as
 `OWN_SAMPLES` reads the caller's, `p.owner_id = %(user)s`): the job that prepares the course reads a piece of a span
-with it (`record_rows`)."""
+with it (`record_rows`). The newest sample of each step is chosen on the keys of the index
+`subscription_sample_owner_bucket` (`credential_id`, `owner_id`, `bucket`) alone, an index-only scan; only the one
+row of each step is read from the table. `RECORD_SAMPLES` places a sample by its `at`, which the table has to be read
+for, also on a disk where the samples of a record lie far apart (V11): a piece starts and ends on the 5-minute grid
+of the buckets (a multiple of its step, which is one of the buckets), and every sample lies in the bucket of its `at`
+(`bucket_start`, `bucket <= at < bucket + SAMPLE_SECONDS`), so its bucket gives the same step and the same span."""
 CURRENT_FILES = (
     "SELECT q.device_id, e.value->>'name' AS label FROM hub.operator_quota q CROSS JOIN LATERAL"
     f" jsonb_array_elements(q.snapshot) e WHERE q.device_id IN ({OPERATOR_DEVICES.replace('%s', '%(org)s')})"
@@ -207,13 +215,19 @@ the newest sample before it, as `OWN_BEFORE` gave the request, and inside it onl
 `OWN_SAMPLES` read them. Two probes of at most two index rows each, the newer row that qualifies wins: a row comparison
 on (`credential_id`, `owner_id`, `bucket`) in the order of the index `subscription_sample_owner_bucket`, which only that
 index answers (an equality on the owner let the planner walk the primary key past every sample of a former owner when
-the owner has many samples of other records: 1,329 ms and more), and one on (`credential_id`, `bucket`) along the
+the owner has many samples of other records: at step 21600 of 2.88 million samples 5,907.0 ms cold and 318.7 to
+3,880.9 ms cached, V11), and one on (`credential_id`, `bucket`) along the
 primary key; credential and owner are checked on the rows found. Two rows, as the newest bucket at or before a time may
 end after it (`at < since`; buckets are 5 minutes, so the second row never does)."""
-PIECE_EVERY_SAMPLE = RECORD_SAMPLES.replace("{which}", "p.credential_id = ANY(%(ids)s::uuid[])")
+PIECE_EVERY_SAMPLE = PIECE_SAMPLES.replace(
+    "unnest(%(ids)s::uuid[], %(owners)s::uuid[]) w(id, owner)"
+    " JOIN hub.subscription_sample p ON p.credential_id = w.id AND p.owner_id = w.owner WHERE",
+    "hub.subscription_sample p WHERE p.credential_id = ANY(%(ids)s::uuid[]) AND",
+)
 PIECE_EVERY_BEFORE = RECORD_BEFORE.replace("{records}", "SELECT DISTINCT unnest(%(ids)s::uuid[]) AS id")
 """`SHARED_SAMPLES` and the newest sample before the span of the records `ids`, whoever stored them: the pieces of a
-shared record's series of every sample (`record_rows` with `every`)."""
+shared record's series of every sample (`record_rows` with `every`); the samples chosen on the keys of the primary key
+alone, as `PIECE_SAMPLES` on the owner index."""
 OPERATOR_BEFORE = (
     f"SELECT DISTINCT ON (f.label) f.label, b.at, b.entry FROM ({CURRENT_FILES}) f"
     " CROSS JOIN LATERAL (SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = f.device_id"
@@ -422,6 +436,8 @@ def record_rows(
     course (`agent_hub.subscriptions.prepared`, which keeps the pieces and the number of records small enough for 100 ms
     per statement, `origin` the start of its window), never of a request. `every`: every sample of the records whoever
     stored it, as `shared_rows` gives them (`PIECE_EVERY_BEFORE`, `PIECE_EVERY_SAMPLE`)."""
+    # the samples are placed by their buckets (`PIECE_SAMPLES`): a piece on the grid of the buckets
+    assert all(moment.timestamp() % SAMPLE_SECONDS == 0 for moment in (query.since, query.until)), query
     ids = list(owners)
     params = _params(query, ids=ids, owners=[owners[record] for record in ids], origin=origin)
     statements = (PIECE_EVERY_BEFORE, PIECE_EVERY_SAMPLE) if every else (PIECE_BEFORE, PIECE_SAMPLES)

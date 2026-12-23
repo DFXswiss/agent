@@ -313,7 +313,7 @@ def test_before_the_first_complete_pass_every_value_is_null(keys: Keys, monkeypa
         monkeypatch.setattr(prepared, "BUDGET_SECONDS", -1.0)  # the budget is used up after this batch
         return found
 
-    monkeypatch.setattr(prepared, "batch_size", lambda _seconds: 1)
+    monkeypatch.setattr(prepared, "batch_size", lambda _seconds, step=None: 1)
     monkeypatch.setattr(prepared, "_record_steps", once)
     first = run_pass(keys.hub)
     assert first.filled == 1
@@ -673,7 +673,7 @@ def test_passes_that_each_do_one_fill_finish_a_backlog(keys: Keys, monkeypatch: 
             monkeypatch.setattr(prepared, "BUDGET_SECONDS", -1.0)  # a fill: the budget is spent
         return found
 
-    monkeypatch.setattr(prepared, "batch_size", lambda _seconds: 1)
+    monkeypatch.setattr(prepared, "batch_size", lambda _seconds, step=None: 1)
     monkeypatch.setattr(prepared, "_record_steps", one)
     done = []
     for _ in range(12):
@@ -821,6 +821,12 @@ def test_a_statement_reads_at_most_four_records_of_a_week() -> None:
     """An advance after a backlog is sized like a first fill (records times seconds, `RECORD_SECONDS`)."""
     day = 86_400
     assert [prepared.batch_size(seconds) for seconds in (300, 2 * day, 3 * day, 7 * day, 90 * day)] == [50, 14, 9, 4, 4]
+    # with the step also at most `STEP_ROWS` rows of the table, one per step and record
+    for seconds, step in ((600, 300), (day + 600, 300), (8 * day, 1800), (31 * day, 7200), (91 * day, 21_600)):
+        size = prepared.batch_size(seconds, step=step)
+        rows = -(-int(min(seconds, prepared.PIECE_SECONDS)) // step)
+        assert size * rows <= max(prepared.STEP_ROWS, rows)
+        assert size <= prepared.batch_size(seconds)
 
 
 def test_an_old_series_is_advanced_over_its_backlog_and_filled_when_older_than_the_window(keys: Keys) -> None:
