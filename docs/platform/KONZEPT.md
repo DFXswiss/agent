@@ -1703,7 +1703,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   private Repos bleibt es bei den Arbeits-VMs, weil GitHub-Runner dort Minuten kosten.“
   (Vorgabe des Auftraggebers,
   in den Worten der Person, die sie weitergab)
-- **Bezug:** ergänzt [Idee 27](#k-idee-27) (Wegwerf-VM je Testlauf) und [E-36](#e-36).
+- **Bezug:** adds to [Idee 27](#k-idee-27) (a throwaway VM per test run) and [E-36](#e-36).
   [E-90](#e-90) says where a session's own tests run.
   Steht neben [E-34](#e-34): dort geht es um selbst gehostete Läufe,
   die aus bleiben.

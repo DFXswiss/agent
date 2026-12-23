@@ -35,7 +35,7 @@ MESSAGE = (
     " the operation test.run with this command, its cwd relative to the workspace and kind unit (or integration),"
     " and install what it needs in the same command; it tests your session workspace with its uncommitted edits."
     " Files you changed only inside the work VM are not in it: bring them back with workvm_sync direction from_vm"
-    " first. Lint and formatting checks run with test.run as well, kind lint. Building stays in the work VM."
+    " first. Lint (kind lint) and formatting checks (kind format) run there too. Building stays in the work VM."
 )
 """The sentence of the refusal (printable ASCII, at most `resources.MESSAGE_LIMIT` characters with any program)."""
 PROGRAM_CHARS = 120
