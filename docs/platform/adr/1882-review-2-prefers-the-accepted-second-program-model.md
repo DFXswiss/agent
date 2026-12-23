@@ -129,7 +129,8 @@ What stood in the way:
 
 ### Not covered
 
-- A reviewer that started on the preferred model and fails during its review is no `start_failed` (it worked); its parent asks again, and the next request is decided anew.- The fallback of a pull request is read from its task links: a task that reviews another task's pull request and fell back lets a Review 2 of the base's model count for that pull request.
+- A reviewer that started on the preferred model and fails during its review is no `start_failed` (it worked); its parent asks again, and the next request is decided anew.
+- The fallback of a pull request is read from its task links: a task that reviews another task's pull request and fell back lets a Review 2 of the base's model count for that pull request.
 
 ## Amendment of 2026-12-21: the organization's subscription
 
