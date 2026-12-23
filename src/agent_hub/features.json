@@ -353,6 +353,14 @@
         "local": true
       }
     },
+    "pull_decision_read": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "pulls_age_filter": {
       "environments": {
         "dev": true,

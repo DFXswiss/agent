@@ -77,6 +77,7 @@ ALL = frozenset(
         "head_read_installation",
         "pulls_one_page",
         "e93_agent_db_authority",
+        "pull_decision_read",
         "pulls_age_filter",
         "github_delivery_ledger",
         "placement_free_figure",
@@ -188,6 +189,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "head_read_installation",
         "pulls_one_page",
         "e93_agent_db_authority",
+        "pull_decision_read",
         "pulls_age_filter",
         "github_delivery_ledger",
         "placement_free_figure",
@@ -259,6 +261,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.MERGE_CRITERIA_HUB not in features.KIND_FEATURES.values()
     assert features.E93_AGENT_DB_AUTHORITY == "e93_agent_db_authority"
     assert features.E93_AGENT_DB_AUTHORITY not in features.KIND_FEATURES.values()
+    assert features.PULL_DECISION_READ == "pull_decision_read"
+    assert features.PULL_DECISION_READ not in features.KIND_FEATURES.values()
     assert features.GITHUB_DELIVERY_LEDGER == "github_delivery_ledger"
     assert features.GITHUB_DELIVERY_LEDGER not in features.KIND_FEATURES.values()
     assert features.GITHUB_HOOK_KINDS == "github_hook_kinds"
@@ -402,7 +406,8 @@ def test_switches_of_an_environment() -> None:
             " hub_pr_merge_handoff,"
             " hub_pr_orchestration, hub_pull_facts, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
-            " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare, pull_records,"
+            " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare,"
+            " pull_decision_read, pull_records,"
             " pull_supervision,"
             " pulls_age_filter, pulls_one_page, pulls_stale_by_person, records_decide, referral, repo_overview,"
             " run_vm_lifetime,"
@@ -586,6 +591,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "head_read_installation",
                 "pulls_one_page",
                 "e93_agent_db_authority",
+                "pull_decision_read",
                 "pulls_age_filter",
                 "github_delivery_ledger",
                 "placement_free_figure",

@@ -331,6 +331,10 @@
           "type": "boolean",
           "description": "KONZEPT E-93, ADR-1869 part 1: the job evaluation.decide keeps one stored decision per open pull request of a core repository, read only from the Agent DB; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "pull_decision_read": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, the Agent API: the answer of GET /v1/orgs/{org}/pulls/{owner}/{name}/{number} carries the stored decision of the pull request (decision, ADR-1869 part 1); off, the answer has no decision; absent from a hub older than the feature, which a client reads as off"
+        },
         "pulls_age_filter": {
           "type": "boolean",
           "description": "ADR-1516 section 11 (contracts/changes/PULLS-AGE-FILTER.md): the one page /o/:org/pulls offers the age filter All, > 24h, > 3d, > 7d at its top, and the reads of the page take the query age (24h, 3d, 7d): open-counts, open-list, open-history and the workgroup's pr-links; GET /v1/orgs/{org}/pulls/open-all takes 24h, 3d or 7d as its age instead of day, week and month, the other set refused at /age; off, the query is no parameter of the first four routes and open-all keeps day, week and month; absent from a hub older than the feature, which a client reads as off"

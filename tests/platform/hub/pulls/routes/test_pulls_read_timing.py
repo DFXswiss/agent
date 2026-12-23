@@ -1,10 +1,11 @@
 """U-HUB-pulls-read (timing, ADR-1137 section 7): 50 core repositories with 1,000 open pull requests each, their task
 links (`timing_links`) and 500,000 changes, a reader who ignores 500 of them; the p95 of 200 calls of each read route
 (the list with `task=none`, the ignore list and the feed with `ignored=0` and `ignored=1` included) stays below 100 ms
-in the hub's process, on a real PostgreSQL. Each call is a member's signed request through the hub app, as the route
-tests make it: the signature and rights check, the worker thread, the read audit, the statement and the JSON encoding
-of the answer are all inside the measured time (the client's contract validation of the answer is not, it is no part
-of the hub)."""
+in the hub's process, on a real PostgreSQL. Each pull request has a stored decision (`hub.core_pull_decision`), which
+one pull request reads by its key while the switch `pull_decision_read` is on, as it is in the test hub.
+Each call is a member's signed request through the hub app, as the route tests make it: the signature and rights
+check, the worker thread, the read audit, the statement and the JSON encoding of the answer are all inside the
+measured time (the client's contract validation of the answer is not, it is no part of the hub)."""
 
 from __future__ import annotations
 
@@ -61,6 +62,12 @@ FROM hub.core_repo r CROSS JOIN generate_series(1, {PULLS}) n CROSS JOIN generat
 WHERE r.org_id = %(org)s;
 INSERT INTO hub.core_pull_ignore (id, org_id, user_id, core_pull_id, created_at)
 SELECT {V7}, %(org)s, %(user)s, p.id, %(now)s FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number <= {IGNORED};
+INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers, rule_version,
+  assessed_at, facts_built_at, source_changed_at)
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.head_sha, CASE WHEN p.merge_ready THEN 'merge' ELSE 'wait' END,
+  CASE WHEN p.merge_ready THEN ARRAY[]::text[] ELSE ARRAY['ci_pending', 'review1_missing'] END, 'mergepolicy/1',
+  %(now)s, %(now)s, %(now)s
+FROM hub.core_pull p WHERE p.org_id = %(org)s;
 {LINKS}
 """
 SEEDED = (
@@ -72,6 +79,7 @@ SEEDED = (
     "hub.task",
     "hub.core_pull_task",
     "hub.core_pull_ignore",
+    "hub.core_pull_decision",
 )
 """The tables `SEED` writes (with `timing_links`): `quiet` vacuums and analyzes them as the server's superuser, waits
 for autovacuum and takes a checkpoint before the first timed call. ADR-1191 section 2 measures the hub's own work per
@@ -134,7 +142,10 @@ def test_every_route_stays_below_100_ms_at_the_95th_percentile(
     assert len(call(desk, *ROUTES["pulls"], contract=True)["pulls"]) == read.PULLS_MAX
     assert {item["class"] for item in call(desk, *ROUTES["pulls of one repository and class"])["pulls"]} == {"conflict"}
     assert len(call(desk, *ROUTES["ignored pulls"], contract=True)["pulls"]) == REPOS * IGNORED
-    assert len(call(desk, *ROUTES["pull"], contract=True)["checks"]) == 20
+    one = call(desk, *ROUTES["pull"], contract=True)
+    assert len(one["checks"]) == 20
+    # the test hub has `pull_decision_read` on: the one statement also reads the stored decision by its key
+    assert (one["decision"]["verdict"], one["decision"]["current"]) == ("wait", True)
     none = call(desk, *ROUTES["pulls without a task"], contract=True)
     assert not none["more"]
     assert {item["task"] is None for item in none["pulls"]} == {True}

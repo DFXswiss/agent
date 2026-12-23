@@ -624,6 +624,100 @@
     },
     "ignored": {
       "type": "boolean"
+    },
+    "decision": {
+      "description": "only while the switch pull_decision_read is on (absent off): the stored decision of the pull request (hub.core_pull_decision, ADR-1869 part 1), null when none is stored. covers names what it covers: the pull request's own rules and the hub-wide gates; a stored merge means that the pull request's own rules pass and no hub-wide gate is closed (ADR-1869 section 3), never that it can merge: the conditions of one merge request (its origin, the workgroup's kept constraints, grant, freeze, scope, pin) are not in it. current is true only when head_sha is the head_sha of this answer.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "head_sha": {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            "assessed_sha": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "verdict": {
+              "type": "string",
+              "enum": [
+                "merge",
+                "person",
+                "wait",
+                "blocked",
+                "unknown",
+                "ended"
+              ]
+            },
+            "blockers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "rule_version": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "assessed_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "facts_built_at": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "source_changed_at": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "current": {
+              "type": "boolean"
+            },
+            "covers": {
+              "type": "string",
+              "const": "pull_request_rules"
+            }
+          },
+          "required": [
+            "head_sha",
+            "assessed_sha",
+            "verdict",
+            "blockers",
+            "rule_version",
+            "assessed_at",
+            "facts_built_at",
+            "source_changed_at",
+            "current",
+            "covers"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

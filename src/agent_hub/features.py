@@ -224,7 +224,13 @@ E93_AGENT_DB_AUTHORITY = "e93_agent_db_authority"
 repository in `hub.core_pull_decision`, assessed as the merge executor assesses (`agent_hub.mergepolicy.engine`) and
 read only from the Agent DB. No consumer reads the decision yet and the executor is unchanged. Off, the job reads and
 writes nothing. No route is behind it."""
-MERGE_CRITERIA_HUB = "merge_criteria_hub"
+PULL_DECISION_READ = "pull_decision_read"
+"""The stored decision of a pull request in the Agent API (docs/platform/pull-request-records.md, "The Agent API";
+ADR-1869 part 1): the answer of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` carries the field `decision`, the
+row of `hub.core_pull_decision` of that pull request read by its key (`agent_hub.pulls.read.pull`), or null without
+one. A stored `merge` means that the pull request's own rules pass and no hub-wide gate is closed, never that a merge
+request would be merged. Off, the answer has no `decision` and the route runs the same statement as before."""
+MERGE_CRITERIA_HUB ="merge_criteria_hub"
 """The owner's decision D-7 of ADR-1316 for the hub's own merges (ADR-1660 section 5): the workgroup's merge criteria,
 protected branches and separate duties live in the device-held workgroup settings, which the hub cannot read. Off, the
 executor's assessor fails every request on `merge_criteria`, so the hub merges nothing; on, it applies the workgroup's
@@ -428,6 +434,7 @@ FEATURES = (
     HEAD_READ_INSTALLATION,
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
+    PULL_DECISION_READ,
     PULLS_AGE_FILTER,
     GITHUB_DELIVERY_LEDGER,
     PLACEMENT_FREE_FIGURE,
