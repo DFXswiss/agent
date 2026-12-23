@@ -6148,7 +6148,9 @@ A **sub-page** is a route below it that a person opens on purpose.
 - #: C4
   - Criterion: A full list has its own route below its landing page (`<landing>/<name>`), a heading, a back link to the landing page, a search, a sort, the shared `WindowedList` of §12.4 for its rows (a window, more only on request) and filters as in C5.
     Its state stands in the address: sort and filters in the query (`?sort=`, one parameter per filter), the search text `q` in the fragment (`#q=…`), because a query reaches the hub on a reload and a search text is usually part of a sealed name or title (ADR-796, open decision D-796-4).
-    Exception: the subscription pages (the full list, usage, limits, the manager and the costs page's search by owner) keep the search text in the state of the page only (`localSearch` of `FullListPage`), never in the address, its fragment or the history, so the search does not survive a reload there, because the names they search are e-mail addresses, which must stay out of the whole URL (second review of #2260, ADR-796 D-796-4).
+    Exception: the subscription pages (the full list, usage, limits, the manager and the costs page's search by owner) keep the search text in the state of the page only (`localSearch` of `FullListPage`).
+    It never stands in the address, its fragment or the history, so the search does not survive a reload there.
+    The reason: the names they search are e-mail addresses, which must stay out of the whole URL (second review of #2260, ADR-796 D-796-4).
     The list rules of §12.4 stay; newest first, where it applies, is the default sort.
 - #: C5
   - Criterion: At most three filter controls are visible, the search included; every other filter is behind one control "Weitere Filter" / "More filters" that shows the number of active hidden filters.
