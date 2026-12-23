@@ -28,7 +28,7 @@ from agent_hub.models import access
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _current
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _order, _put, _record
-from tests.platform.hub.models.test_review_child import ASTRA, CODEX, _accepted, _instructed, _main, _review
+from tests.platform.hub.models.test_review_child import ASTRA, CODEX, FABLE, _accepted, _instructed, _main, _review
 from tests.platform.hub.orgs.support import new_id
 
 KIND = "openai_subscription"
@@ -235,7 +235,8 @@ def test_a_used_up_organization_subscription_leaves_the_owners_own_record(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Used up by a limit the hub keeps under the record's ID (`limits.ACCESS_KEY` of a `shared` order): the own record
-    serves; without one the child waits for the release - never another model, program or family."""
+    serves the preferred model; without one the reviewer runs the base's model instead (ADR-1882 amendment of
+    2026-12-23, reason `quota`), never another program or family for the preferred model."""
     _accepted(monkeypatch, accepted=True)
     _task, session, ops = _main(keys)
     record = _org_record(keys)
@@ -253,13 +254,16 @@ def test_a_used_up_organization_subscription_leaves_the_owners_own_record(
         keys.device.id,
         now,
     )
-    waiting = _child(keys, ops, session)
-    kind, source, _key, cause = _order(keys, waiting)
-    assert (kind, source) == (None, None)
-    assert cause["reason"] == "model_quota_exhausted"
+    fallen = _child(keys, ops, session)
+    assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", fallen) == [(FABLE,)]
+    assert keys.rows("SELECT 1 FROM hub.session_combination WHERE session_id = %s", fallen) == []
+    assert keys.rows("SELECT reason FROM hub.review2_fallback") == [("quota",)]
+    # a free own subscription of the owner keeps the preferred model (the access walk takes it after the used-up one)
     _record(keys, keys.bill.scene.writer.id, KIND)
     served = _child(keys, ops, session)
+    assert keys.rows("SELECT model_id FROM hub.session_combination WHERE session_id = %s", served) == [(ASTRA,)]
     assert _order(keys, served)[:2] == ("subscription", "own")
+    assert keys.rows("SELECT count(*) FROM hub.review2_fallback") == [(1,)]
 
 
 def _block(keys: Keys, record: str, session: str) -> None:
@@ -801,7 +805,8 @@ def test_the_review_decision_of_a_registration_is_asked_with_the_tasks_organizat
 def test_the_organizations_subscription_never_serves_a_task_that_read_production_logs(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-775 section 3 holds for the organization's subscription as for the owner's own record: refused, no child."""
+    """ADR-775 section 3 holds for the organization's subscription as for the owner's own record: no child of the
+    second program; the reviewer runs the base's model (ADR-1882 amendment of 2026-12-23, reason `logs_read`)."""
     _accepted(monkeypatch, accepted=True)
     task, session, ops = _main(keys)
     _org_record(keys)
@@ -815,9 +820,12 @@ def test_the_organizations_subscription_never_serves_a_task_that_read_production
         new_id(), desk.org, desk.wg, task, session, desk.scene.writer.id, desk.scene.device.id,
         now - timedelta(hours=1), now, now, now,
     )  # fmt: skip
-    operation, _answer = _review(ops, session, ASTRA)
-    assert ops.operation(operation)[:2] == ("rejected", "combination_unavailable")
+    operation, answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("accepted", None)
     assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
+    child = str(answer["child_session_id"])
+    assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(FABLE,)]
+    assert keys.rows("SELECT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("logs_read",)]
 
 
 def test_an_organization_holds_at_most_one_record_of_the_kind(keys: Keys) -> None:
