@@ -111,7 +111,8 @@ def test_a_rebuild_ends_in_the_rows_the_projector_wrote_and_writes_no_second_eve
     assert steps[0] == projector.Step(0, "rebuild", "start")
     cleared = [step.name for step in steps if step.outcome == "rebuild"]
     assert cleared[-1] == "cleared"
-    assert set(cleared[1:-1]) == set(rebuild.TABLES)
+    # S4's tables hold no row here: their switch is off in this projection (test_checks.py rebuilds them)
+    assert set(cleared[1:-1]) == {"gh_a38_review", "gh_comment", "gh_label", "gh_pull", "gh_repo"}
     replayed = [step for step in steps if step.outcome == "replayed"]
     assert [step.seq for step in replayed] == list(range(1, position + 1))
     assert digests(writer) == before

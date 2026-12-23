@@ -55,11 +55,11 @@ STATE = (
     " FROM hub.gh_position WHERE name = 'projector'"
 )
 NEXT = (
-    "SELECT r.seq, r.event, r.body, r.received_at, h.kind, h.app_id FROM hub.github_delivery_raw r"
-    " LEFT JOIN hub.github_hook h ON h.id = r.hook_id WHERE r.seq > %s ORDER BY r.seq LIMIT 1"
+    "SELECT seq, event, body, received_at, hook_id FROM hub.github_delivery_raw WHERE seq > %s ORDER BY seq LIMIT 1"
 )
-"""The next stored delivery by the primary key, with the kind and App of its hook (`hub.github_hook`, by its primary
-key), which the answers of S4 count by (`agent_hub.ghmirror.checks.answers`)."""
+HOOK = "SELECT kind, app_id FROM hub.github_hook WHERE id = %s"
+"""The kind and App of a delivery's hook by its primary key, which S4's answers are counted by
+(`agent_hub.ghmirror.checks.answers`); read only for a delivery of S4's events while its switch is on."""
 ADVANCE = (
     "UPDATE hub.gh_position SET seq = %s, moved_at = %s,"
     " replay_until = CASE WHEN replay_until <= %s THEN NULL ELSE replay_until END"
@@ -78,6 +78,8 @@ COUNT = (
 totals`) in one statement: a name the outcome's total does not hold yet is added as its own while the outcome holds
 fewer than `totals.NAMES_MAX` names, else to `totals.OTHER`; both reads go by the primary key of `hub.gh_total`."""
 STATEMENTS = (LOCK, STATE, NEXT, ADVANCE, COUNT)
+CHECK_STATEMENTS = (HOOK,)
+"""The projector's own statement of S4 (`tests/platform/hub/ghmirror/test_checks_timing.py` times it)."""
 """The projector's own statements beside those of `store.STATEMENTS`."""
 DATABASE_ERRORS: tuple[type[Exception], ...] = (
     psycopg.OperationalError,
@@ -215,7 +217,9 @@ def project_one(connection: Any, now: datetime, *, checks_on: bool = False) -> S
     if not replaying:
         count(connection, outcome, name, now)
         if checks_on and event in checks.EVENTS and (payload := payload_of(body)) is not None:
-            for answer in checks.answers(event, payload, row[4], row[5]):
+            hook = connection.execute(HOOK, (row[4],)).fetchone()
+            kind, app_id = (None, None) if hook is None else (hook[0], hook[1])
+            for answer in checks.answers(event, payload, kind, app_id):
                 count(connection, "answer", answer, now)
     connection.execute(ADVANCE, (seq, now, seq, seq))
     return Step(seq, "replayed" if replaying else outcome, name)

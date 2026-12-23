@@ -419,6 +419,11 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Source of the counters and gauges of the mirror (amended on 2026-12-23, #2110): the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`), moved in the same statement as the rows of `hub.gh_count`, `hub.gh_compare` and `hub.gh_sync_reason` they total, so the textfile and `GET /v1/platform/github-mirror` read at most `totals.ROWS_MAX` rows and count none of those rows.
     An outcome of `agent_hub_github_mirror_deliveries_total` names at most `totals.NAMES_MAX` events or actions; every further one is counted under the name `other`.
     `agent-hub ghmirror totals` checks the totals against their rows (runbook `hub-operation.md`).
+- Metric: `agent_hub_github_mirror_answers_total` (ADR-2032 S4, while the switch `github_mirror_checks_model` is on: the stored deliveries of `check_run`, `workflow_run` and `workflow_job` by what each answers to V1, V4 and V5 of webhook-facts.md, `hub.gh_count` outcome `answer`, `agent_hub.ghmirror.checks.answers`)
+  - Type: counter
+  - Labels: `name` (`v1.<hook kind>.<action>.<own|actions|other>`, `v4.<event>.<action>.<first|later>`, `v5.<fork|same>.<trigger>.<with|without>_pulls`; at most `totals.NAMES_MAX`, then `other`)
+  - Reading: V1 is answered yes when `v1.app.*.actions` or `v1.app.*.other` counts above 0; V4 yes when a `v4.*.later` name counts; V5 yes when `v5.fork.*.with_pulls` counts, no when only `v5.fork.*.without_pulls` does.
+  - Since S4 the differences of `agent_hub_github_mirror_differences` and `_total` also name the subjects `check` (`hub.core_check`) and `ci` (the CI state of `hub.core_pull`) and the cause `rule_all`, the ties S4's tables and the open reasons S4's kinds; "differences per day by cause" of S4 is `increase(agent_hub_github_mirror_differences_total{subject=~"check|ci"}[1d])`.
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`

@@ -773,6 +773,22 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: differences per day by cause, and the answers to V1, V4 and V5 of [webhook-facts.md](github-request-inventory/webhook-facts.md) from the stored deliveries.
 - Removes: nothing.
 - Switch: `github_mirror_checks_model`.
+- Built on 2026-12-23 by #2256 (`agent_hub.ghmirror.checks`, `.checkstore`, `.checkcompare`, hub migration `20261223120050_github_mirror_checks`): the five tables and `gh_ci_head`, the derived CI state of a commit, projected by S3a's projector while both `github_mirror` and `github_mirror_checks_model` are on, compared by S3a's comparison as the subjects `check` and `ci`.
+- Amended on 2026-12-23 (#2256), because the code is the fact: a check suite's order is its `updated_at` first and its rank second, not the rank first.
+  GitHub resets a suite to `queued` under its ID on `rerequested`, so the rank of a suite does go back; a check run is a new run with a new ID at a re-run and keeps the order "rank, then time" of section 4.1.
+- Amended on 2026-12-23 (#2256): a job names no `updated_at`, so its time is `completed_at`, else `started_at`, else `created_at`; a run's time is `completed_at`, else `started_at`, else its suite's `updated_at`.
+- Amended on 2026-12-23 (#2256): `gh_workflow_run` keeps one row per run and attempt, so a re-run adds a row and the earlier attempt's row stays; a status's reasons are named by its status ID, and a status of a higher ID closes the reasons of the one it replaced.
+- Amended on 2026-12-23 (#2256): "the latest check run of a name" is the run with the highest ID of one App and one name on a commit (`gh_ci_head.ci`); `gh_ci_head.ci_all` counts every run, as `filter=all` lists them.
+  No new read of GitHub is added, so the comparison takes the lists the hub already holds: the reader's rollup (`hub.core_pull.ci`, from GraphQL's `statusCheckRollup`) and `hub.core_check`, whose rows include those the merge facts read with the default `filter=latest`.
+  The cause `rule_all` counts a reader's state that equals the rollup of every run and not the latest one.
+  A comparison with an answer of `filter=all` itself needs a read, which S6 can add as a read by key.
+- Amended on 2026-12-23 (#2256): the sender of a status cannot be compared with its creator yet, because no stored source of the hub holds the creator (`hub.core_check` keeps none, and the echo of S1b keeps it in memory only).
+  `gh_status` keeps the sender, and `checkcompare.sender_cause` is the rule the read of a status by key of S6 calls once it holds the creator (F9 of section 11).
+- Amended on 2026-12-23 (#2256): the answers to V1, V4 and V5 are counted per stored delivery at projection (`hub.gh_count` outcome `answer`, the textfile's `agent_hub_github_mirror_answers_total{name}` and the field `answers` of `GET /v1/platform/github-mirror`), so an operator reads them without a query of the stored bodies.
+  The hook kind is read by the delivery's hook ID (`hub.github_hook`, by its primary key), only for S4's events while the switch is on.
+- Amended on 2026-12-23 (#2256): deliveries of S4's events stored while the switch was off are skipped as before and are projected by a rebuild of the mirror (`agent-hub ghmirror rebuild`) after it is switched on; the rebuild empties `gh_ci_head` with the runs and statuses of each commit.
+- Amended on 2026-12-23 (#2256): what "current" means for a consumer of `gh_ci_head` (S10): `unsettled` is 0, the owner is healthy and the projector has no lag (section 5.1), and the repository's checks are marked complete by the import of S3c; S4 serves nothing.
+- The comparison's seven clean days can start with the first production release that carries #2256 with `github_mirror` and `github_mirror_checks_model` on; the owner switches.
 
 ### S5: refs, commits, installations
 
