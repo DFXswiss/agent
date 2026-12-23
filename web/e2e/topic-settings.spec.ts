@@ -180,9 +180,11 @@ test('the settings of a topic: the workflow, the prefix, the types offered, hidd
   await choose(page.getByTestId('topicconfig.types.list.item').first(), 'topicconfig.type.down');
   await expect(page.getByTestId('topicconfig.notice')).toHaveText('Epic is now at place 2.');
 
-  // a new own type is not in the list yet: "Add a type" offers it
+  // a new own type is not in the list yet: "Add a type" offers it (read again at the next visit of the view)
   await ownType(seed.user, seed.org, 'Chore');
-  await page.reload();
+  await read(page);
+  await navigateInApp(page, `/o/${seed.org}/topics/${seed.topic}`);
+  await navigateInApp(page, `/o/${seed.org}/topics/${seed.topic}/settings`);
   await read(page);
   await page.getByTestId('topicconfig.types.add').click();
   const add = page.getByTestId('topicconfig.add.dialog');
