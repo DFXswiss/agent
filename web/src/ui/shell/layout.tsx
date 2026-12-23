@@ -16,7 +16,7 @@
 // after a new own name) "Privat <own name>" (`ensureNamesOnce`), and an org in the blocking error state shows that
 // state instead of the screen. A signed-in browser with the push worker starts push (`usePushStart`). The public
 // landing page at `/` is rendered without the shell: it has its own header and footer (section 2.4a).
-import { lazy, type ReactNode, Suspense, useEffect } from 'react';
+import { lazy, useEffect } from 'react';
 import { matchPath, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { watchSessionExpiry } from '../../core/account/expiry';
 import { HOSTED_PATH, type HostedState, hostedTask, shownOf } from '../../core/agents/hosted-task';
@@ -29,7 +29,7 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { usePushStart } from '../push/start';
 import { useKeyboardInset } from '../responsive/keyboard';
-import { ChunkBoundary } from '../lazy/ChunkBoundary';
+import { Deferred } from '../lazy/Deferred';
 import { BlockedOrg } from './BlockedOrg';
 import { useAppEnv } from './context';
 import { loginTarget, needsUnlock } from './guard';
@@ -46,14 +46,6 @@ const CategoryNav = lazy(() => import('./CategoryNav').then((module) => ({ defau
 const RemoteAgentBanner = lazy(() =>
   import('./RemoteAgentBanner').then((module) => ({ default: module.RemoteAgentBanner })),
 );
-
-function Deferred({ children }: { readonly children: ReactNode }) {
-  return (
-    <ChunkBoundary fallback={null}>
-      <Suspense fallback={null}>{children}</Suspense>
-    </ChunkBoundary>
-  );
-}
 
 export function Layout() {
   const { app } = useAppEnv();

@@ -4,6 +4,7 @@
 // toasts of live notifications – a polite live region (06-web.md section 12.3), each toast closes by itself after
 // `TOAST_MS` (paused while hovered or focused, WCAG 2.2.1) or with its button; a click on the text marks it read and
 // navigates like the center.
+import '../../../core/i18n/lazy/notifications';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { dismissToast, type NotificationRow, selectUnread } from '../../../core/store/slices/notifications';
