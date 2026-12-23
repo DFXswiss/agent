@@ -28,7 +28,7 @@ from typing import Any
 import pytest
 
 from agent_runner.crypto.encoding import b64u_encode
-from agent_runner.install import build, hosttools, release
+from agent_runner.install import build, release
 
 from .conftest import (
     COMMIT,
@@ -695,19 +695,6 @@ def test_the_repository_lock_pins_the_goldens_program_for_both_macs_and_the_cent
         "codex-darwin-x86-64",
         "codex-linux-arm64",
     ]
-
-
-def test_the_linux_arm64_pin_of_the_lock_is_the_goldens_build() -> None:
-    """The Linux arm64 build of the second program is pinned twice: in the golden (`images/versions.json`
-    `codex_tarball_*`) and in the lock the central executor's login program follows. Raising one without the other
-    fails here: same version, same URL, same SHA-256, and the tarball's member is the golden's."""
-    root = Path(__file__).resolve().parents[4]
-    lock = json.loads((root / build.LOCK).read_text(encoding="utf-8"))[build.PROGRAM_LOCK]
-    versions = json.loads((root / build.VERSIONS).read_text(encoding="utf-8"))
-    assert lock["version"] == versions["codex"]
-    assert lock["linux-arm64"] == {"url": versions["codex_tarball_url"], "sha256": versions["codex_tarball_sha256"]}
-    assert hosttools.program_member(lock["linux-arm64"]["url"]) == versions["codex_tarball_member"]
-    assert hosttools.device_build("Linux", "aarch64") == "linux-arm64"
 
 
 def test_inputs_are_downloaded_once_and_checked(tmp_path: Path) -> None:

@@ -1261,9 +1261,12 @@ def test_the_program_login_pin_is_the_packages_and_the_goldens() -> None:
     for build in ("darwin-arm64", "darwin-x86-64", "linux-arm64"):
         assert ru.program_member(lock[build]["url"]) is not None
         assert ru.DIGEST.fullmatch(lock[build]["sha256"])
-    # the central executor's build is the golden's: the same tarball, digest and member
+    # the central executor's build is the golden's: the same tarball, digest and member, so raising one pin without the
+    # other fails here; the installer takes the same member and build name for a Linux aarch64 host
     assert lock["linux-arm64"] == {"url": versions["codex_tarball_url"], "sha256": versions["codex_tarball_sha256"]}
     assert ru.program_member(lock["linux-arm64"]["url"]) == versions["codex_tarball_member"]
+    assert hosttools.program_member(lock["linux-arm64"]["url"]) == versions["codex_tarball_member"]
+    assert hosttools.device_build("Linux", "aarch64") == "linux-arm64"
     assert Layout().host_tools == ru.HOST_TOOLS
     assert Layout().program_login() == ru.HOST_TOOLS / "bin" / ru.PROGRAM
     assert config.PROGRAM_LOGIN_ARGV[0] == str(ru.HOST_TOOLS / "bin" / ru.PROGRAM)
