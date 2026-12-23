@@ -87,7 +87,8 @@ def test_the_files_the_launcher_writes_are_the_closed_list() -> None:
 
 
 def test_another_write_of_the_agent_fails_the_guard() -> None:
-    """A further destination of writeWhole, a further call of writeFile and a direct os.WriteFile each fail the guard."""
+    """A further destination of writeWhole, a further call of writeFile and a direct os.WriteFile each fail the
+    guard."""
     agent = go_files()["internal/agent/agent.go"]
     extra = '\nfunc (a *Agent) extra() error { return writeWhole(a.marker("x"), []byte("x")) }\n'
     assert agent_writes(agent + extra) != AGENT_WRITES

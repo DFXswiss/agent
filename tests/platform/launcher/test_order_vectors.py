@@ -430,9 +430,9 @@ def test_a_refusal_ends_a_result_only_where_the_hub_never_holds_it() -> None:
 
 
 def test_every_count_of_a_snapshot_keeps_the_contracts_bound() -> None:
-    """Every count of an evidence snapshot (`$defs/count`, also a group's) is given at most at `MaxCount` of evidence.go,
-    the contract's bound and the one constant the report's health keeps to: an oversized kernel reading never makes a
-    snapshot - and with it every report that carries the outstanding ones - invalid."""
+    """Every count of an evidence snapshot (`$defs/count`, also a group's) is given at most at `MaxCount` of
+    evidence.go, the contract's bound and the one constant the report's health keeps to: an oversized kernel reading
+    never makes a snapshot - and with it every report that carries the outstanding ones - invalid."""
     evidence = (ROOT / "launcher/internal/watchdog/evidence.go").read_text(encoding="utf-8")
     definitions = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]
     assert int(_go_value(evidence, "MaxCount")) == definitions["count"]["maximum"]
