@@ -10,17 +10,16 @@ operation and `seq > 0` and orders by `(- seq)` descending, the key, predicate a
 
 The scene: one task with `HISTORY` audit rows of other operations, a second task of the same organization as long, and
 the looked-up operation's rows after them, the newest of the task (the far end of the old walk). The statement runs
-`EXECUTIONS` times on one connection with the hub's defaults and as often with `plan_cache_mode = force_generic_plan`;
-every execution is timed from the call to the last row and must stay below `BOUND_MS` - no average, percentile or
-repetition excuses one. The generic plan must read `audit_org_target_newest` and no sequential scan of `hub.audit`.
-The registration test repeats `TRIES` registrations of the task beside the same history and times each repetition."""
+`EXECUTIONS` times on one connection with the hub's defaults and as often with `plan_cache_mode = force_generic_plan`
+(`_timed` of `test_rare_audit_plan_timing`, whose history size, plans and bound this test takes); every execution is
+timed from the call to the last row and must stay below `BOUND_MS` - no average, percentile or repetition excuses one.
+The generic plan must read `audit_org_target_newest` and no sequential scan of `hub.audit`. The registration test
+repeats `TRIES` registrations of the task beside the same history and times each repetition."""
 
 from __future__ import annotations
 
 import time
-from typing import Any
 
-import psycopg
 import pytest
 
 from agent_hub.crypto.ids import uuid7
@@ -28,15 +27,11 @@ from agent_hub.operations import register
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.tasks.test_rare_audit_plan_timing import BOUND_MS, HISTORY, _generic_plan, _timed
 
 pytestmark = [pytest.mark.timing]
-HISTORY = 400_000
-"""Audit rows of other operations per task (production's longest task histories are of this order)."""
-EXECUTIONS = 16
-"""Executions per connection: the first five custom, from the sixth prepared on the server, then generic plans."""
 TRIES = 20
 """Repeated registrations, each timed on its own."""
-BOUND_MS = 100.0
 INDEX = "audit_org_target_newest"
 BEFORE = (
     "SELECT detail->>'local_check' FROM hub.audit WHERE task_id = %s AND target_kind = 'operation'"
@@ -63,24 +58,6 @@ def _seed(database: HubDatabase, org: str, task: str) -> None:
     with database.admin() as admin:
         for owner in (task, str(uuid7())):
             admin.execute(_SEED, {"org": org, "task": owner, "n": HISTORY, "target": None, "check": "passed"})
-
-
-def _timed(connection: psycopg.Connection[Any], sql: str, params: tuple[Any, ...]) -> tuple[list[float], list[Any]]:
-    """The time in ms of each of `EXECUTIONS` executions of `sql`, each to its last row, and the rows of the last."""
-    took, rows = [], []
-    for _ in range(EXECUTIONS):
-        started = time.perf_counter()
-        rows = connection.execute(sql, params).fetchall()
-        took.append((time.perf_counter() - started) * 1000)
-    return took, rows
-
-
-def _generic_plan(connection: psycopg.Connection[Any], sql: str) -> str:
-    """`EXPLAIN (GENERIC_PLAN)` of `sql` with its placeholders numbered."""
-    first, *rest = sql.split("%s")
-    numbered = first + "".join(f"${index}{part}" for index, part in enumerate(rest, start=1))
-    explained = connection.execute(f"EXPLAIN (GENERIC_PLAN) {numbered}").fetchall()
-    return "\n".join(row[0] for row in explained)
 
 
 def test_the_replay_audit_lookup_reads_its_index_within_the_bound_in_its_generic_plan(
