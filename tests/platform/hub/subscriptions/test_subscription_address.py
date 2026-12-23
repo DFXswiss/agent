@@ -1,47 +1,274 @@
-"""U-HUB-subscriptions, ADR-1892 amendment of 2026-12-23 (owner order: every subscription is titled with its e-mail
-address): the org-scope event kind `subscription.address`, which every member reads and only who may open the record
-writes (`agent_hub.events.addresses`: an active admin for the organization's record, the owner or the owner's agent for
-a person's; at most `ADDRESSES_PER_REF` per record and scope) - the hub stores it like every sealed name of the
-organization and never sees the address -, and the batched read of an organization's sealed records
-(`GET /v1/orgs/{org}/subscriptions?records=sealed`), all in one answer; no client asks it while the writes are
-stopped. The timing test measures, per ADR-1191 section 6, every single call at the bound of the records (200
-subscriptions of the organization): the write of 50 and of 100 address events with the writer's check, the read of
-the kind a member's page makes with 400 such events among the organization's events, and the batched list."""
+"""U-HUB-subscriptions, ADR-1892 section 6c as amended on 2026-12-23 (owner order: every subscription is titled with its
+e-mail address): the address of a subscription record sealed for the members of each organization whose members may
+see a row of it (`agent_hub.subscriptions.addresses`, `hub.subscription_address`). Who writes it (the owner's client for
+a person's record, an active admin's client for a record of the organization, `PUT /v1/subscriptions/{id}/addresses`),
+what every list answer carries with it (`address` of a shared row, `own_addresses`, `addresses` of the organization's
+list), Limit 1 (a login with a new account clears the stored addresses) and Limit 2 (the operator's pool in an
+organization without the operator stays without one). The hub never sees an address: the tests seal real ones with an
+invented organization key (`agent_hub.crypto.subaddress`) only to show that the hub passes them through unchanged.
+
+The timing test measures, per ADR-1191 section 6, every single call of the list and write routes at the bound of the
+records (200 subscriptions of the organization, each with ten earlier addresses in its history). It measures the other
+changed routes statement by statement only: the three statements of `annotate` for the most entries one answer of a
+session holds (`SERVED_MAX`, `GET /v1/sessions/{id}`) and the clear of a login (`PUT /v1/device/subscriptions/{id}`,
+`PUT /v1/device/credentials/{owner}/{kind}`)."""
 
 from __future__ import annotations
 
+import secrets
 import time
 from collections.abc import Callable
 from typing import Any
 
+import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.events.addresses import ADDRESSES_PER_REF
+from agent_hub.crypto.subaddress import open_address, seal_address
 from agent_hub.http.timing import TIMINGS
+from agent_hub.subscriptions import addresses
+from agent_hub.subscriptions.sessions import SERVED_MAX
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, status
+from tests.platform.hub.credentials.test_device import program_device
 from tests.platform.hub.github.support import Studio
-from tests.platform.hub.subscriptions.test_org_owned import _first_key
+from tests.platform.hub.subscriptions.test_org_owned import _first_key, _online
 from tests.platform.hub.subscriptions.test_org_owned_timing import _seed
+from tests.platform.hub.subscriptions.test_org_program_subscription import _login, _store
+from tests.platform.hub.subscriptions.test_org_program_subscription import _record as _program_record
 
-KIND = "subscription.address"
-READ = f"kinds={KIND}&limit=1000"
-
-
-FILLER = 100_000
-"""Events of other kinds in the organization's scope beside the addresses: far more than an organization writes."""
-_FILLER = """
-INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, session_id, author_id, author_kind, kind,
-  ref, epoch, ts, lh, header_text, ct, sig, size, origin_device_id, origin_seq, received_at)
-SELECT e.scope_id, m.top + i, gen_random_uuid(), e.scope, e.org_id, e.wg_id, e.task_id, e.session_id, e.author_id,
-  e.author_kind, e.kind, e.ref, e.epoch, e.ts, e.lh, e.header_text, e.ct, e.sig, e.size, NULL, NULL, e.received_at
-FROM (SELECT * FROM hub.event WHERE scope_id = %(org)s AND kind = 'org.profile' LIMIT 1) e,
-  (SELECT max(scope_seq) AS top FROM hub.event WHERE scope_id = %(org)s) m, generate_series(1, %(count)s) i
-"""
-
-
+ORG_KEY = secrets.token_bytes(32)
+"""An invented member key of the organization: the hub never holds one, so any key shows the pass-through."""
 UNCHECKED = {"contract": False}
 """A request the harness does not check against its contract (`tests/platform/hub/conftest.py` `_check_request`)."""
+
+
+def _epoch(studio: Studio) -> int:
+    found = studio.rows("SELECT max(epoch) FROM hub.scope_epoch WHERE scope = 'org' AND scope_id = %s", studio.org)
+    return int(found[0][0])
+
+
+def _record(studio: Studio, owner: str, owner_kind: str, kind: str = "claude_subscription") -> str:
+    """A stored subscription record of `owner` (only its owner matters here; the content is a placeholder)."""
+    record = str(uuid7())
+    studio.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', '\\x00', %s, now(), %s, now(), %s)",
+        record,
+        owner,
+        kind,
+        bytes(64),
+        owner_kind,
+        kind != "claude_subscription",
+    )
+    return record
+
+
+def _released(studio: Studio, record: str, owner: str, *, pool: bool = False, orgs: list[str] | None = None) -> None:
+    """The use mirror of a record (`hub.subscription_use`): released to the organization, or into the pool."""
+    studio.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, %s, %s, now())",
+        record,
+        owner,
+        pool,
+        Jsonb([studio.org] if orgs is None else orgs),
+    )
+
+
+def _sealed(studio: Studio, record: str, email: str = "team@example.com") -> dict[str, Any]:
+    epoch = _epoch(studio)
+    text = seal_address(ORG_KEY, org_id=studio.org, epoch=epoch, record_id=record, email=email)
+    return {"org_id": studio.org, "epoch": epoch, "sealed": text}
+
+
+def _write(caller: Any, record: str, *items: dict[str, Any], **options: Any) -> Any:
+    return caller.browser.put(f"/v1/subscriptions/{record}/addresses", json={"addresses": list(items)}, **options)
+
+
+def _shared(reader: Any, record: str) -> dict[str, Any]:
+    answer = reader.browser.get("/v1/me/subscriptions?shared=brief")
+    assert answer.status_code == 200, answer.text
+    [row] = [row for row in answer.json()["shared"] if row["id"] == record]
+    return dict(row["address"])
+
+
+def test_an_admin_writes_the_address_of_the_organizations_record_and_every_member_reads_it(desk: Any) -> None:
+    studio = Studio(desk)
+    scene = studio.scene
+    ours = _record(studio, studio.org, "org")
+    _released(studio, ours, studio.org)
+    # before any write: the member's row names who writes it
+    assert _shared(scene.reader, ours) == {"sealed": None, "missing": "admins"}
+    # the admin's list names it as due
+    listed = scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions?records=sealed")
+    assert listed.status_code == 200, listed.text
+    [due] = [item for item in listed.json()["addresses"] if item["id"] == ours]
+    assert (due["kind"], due["sealed"], due["due"]) == ("claude_subscription", [], [studio.org])
+    # without `records=sealed` the list carries neither the records nor their addresses
+    plain = scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
+    assert "records" not in plain
+    assert "addresses" not in plain
+    # a member who is no admin may not write it; the admin may
+    item = _sealed(studio, ours)
+    assert _write(scene.reader, ours, item).status_code == 404
+    written = _write(scene.admin, ours, item)
+    assert (written.status_code, written.json()) == (200, {"written": 1}), written.text
+    address = _shared(scene.reader, ours)
+    assert address == {"sealed": item, "missing": None}
+    # the member's client opens it with the organization's key, bound to the organization, the epoch and the record
+    opened = open_address(ORG_KEY, org_id=studio.org, epoch=item["epoch"], record_id=ours, sealed=item["sealed"])
+    assert opened == "team@example.com"
+    # a stranger reads and writes nothing of it
+    assert _write(scene.stranger, ours, item).status_code == 404
+
+
+def test_the_owner_writes_the_address_of_a_persons_record(desk: Any) -> None:
+    studio = Studio(desk)
+    scene = studio.scene
+    owner = str(scene.admin.id)
+    mine = _record(studio, owner, "user")
+    _released(studio, mine, owner)
+    assert _shared(scene.reader, mine) == {"sealed": None, "missing": "owner"}
+    # the owner's own list names the record and where its address is due: every organization of the owner
+    own = scene.admin.browser.get("/v1/me/subscriptions").json()["own_addresses"]
+    [entry] = [item for item in own if item["id"] == mine]
+    assert (entry["sealed"], entry["due"]) == ([], [studio.org])
+    # nobody else writes it, also not the reader for whom the row is shown
+    item = _sealed(studio, mine, "person@example.com")
+    assert _write(scene.reader, mine, item).status_code == 404
+    assert _write(scene.admin, mine, item).status_code == 200
+    assert _shared(scene.reader, mine) == {"sealed": item, "missing": None}
+    own = scene.admin.browser.get("/v1/me/subscriptions").json()["own_addresses"]
+    [entry] = [item for item in own if item["id"] == mine]
+    assert (entry["sealed"], entry["due"]) == ([item], [])
+
+
+def test_a_write_names_only_target_organizations_once_under_their_current_epoch(desk: Any) -> None:
+    studio = Studio(desk)
+    scene = studio.scene
+    ours = _record(studio, studio.org, "org")
+    item = _sealed(studio, ours)
+
+    def refused(response: Any, pointer: str) -> None:
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"]["pointers"] == [pointer], response.text
+
+    refused(_write(scene.admin, ours, {**item, "org_id": str(uuid7())}), "/addresses/0/org_id")
+    refused(_write(scene.admin, ours, item, item), "/addresses/1/org_id")
+    refused(_write(scene.admin, ours, {**item, "epoch": item["epoch"] + 1}), "/addresses/0/epoch")
+    # a text of the sealed length that is no b64u (sent past the harness's own check of the body)
+    bad = {**item, "sealed": "=" * 496}
+    assert _write(scene.admin, ours, bad, extensions=UNCHECKED).status_code == 400
+    # an unknown record and a record of another kind
+    assert _write(scene.admin, str(uuid7()), item).status_code == 404
+    assert _write(scene.admin, _record(studio, studio.org, "org", "mailbox"), item).status_code == 404
+    assert studio.rows("SELECT count(*) FROM hub.subscription_address WHERE record_id = %s", ours) == [(0,)]
+
+
+def test_a_login_with_a_new_account_clears_the_stored_addresses(desk: Any) -> None:
+    # Limit 1 of ADR-1892 section 6c: the device of a login holds no member key; the route clears the addresses in the
+    # transaction of the record's write (`routes.put_device_subscription`), and renewals keep them
+    studio = Studio(desk)
+    scene = studio.scene
+    ours = _record(studio, studio.org, "org")
+    _released(studio, ours, studio.org)
+    item = _sealed(studio, ours)
+    assert _write(scene.admin, ours, item).status_code == 200
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        addresses.clear_for_login(connection, ours, studio.hub.clock())
+    assert _shared(scene.reader, ours) == {"sealed": None, "missing": "admins_login"}
+    listed = scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions?records=sealed")
+    assert listed.status_code == 200, listed.text
+    [due] = [entry for entry in listed.json()["addresses"] if entry["id"] == ours]
+    assert (due["sealed"], due["due"]) == ([], [studio.org])
+    # a second clear appends nothing: only a sealed address is cleared
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        addresses.clear_for_login(connection, ours, studio.hub.clock())
+    assert studio.rows("SELECT count(*) FROM hub.subscription_address WHERE record_id = %s", ours) == [(2,)]
+    # the admin's next visit writes the new one; it is the current one again
+    item = _sealed(studio, ours, "new@example.com")
+    assert _write(scene.admin, ours, item).status_code == 200
+    assert _shared(scene.reader, ours) == {"sealed": item, "missing": None}
+    # the table keeps every row (KONZEPT E-66)
+    assert studio.rows("SELECT count(*) FROM hub.subscription_address WHERE record_id = %s", ours) == [(3,)]
+
+
+def _reasons(studio: Studio, record: str) -> list[tuple[Any, ...]]:
+    return studio.rows("SELECT reason FROM hub.subscription_address WHERE record_id = %s ORDER BY id", record)
+
+
+def test_a_login_of_the_credentials_route_clears_the_addresses_and_a_renewal_keeps_them(desk: Any) -> None:
+    # Limit 1 of ADR-1892 section 6c on the primary records (`PUT /v1/device/credentials/{owner}/{kind}`): the login a
+    # device stores while answering a request clears the record's addresses in the transaction of its write, the
+    # elected device's renewal of the same account keeps them
+    studio = Studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    program_device(desk, scene.device)
+    first = _program_record(studio, scene.device)
+    assert _store(studio, first, 0, request_id=_login(studio, scene.admin)).status_code == 200
+    record = str(first["header"]["id"])
+    _released(studio, record, studio.org)
+    assert _write(scene.admin, record, _sealed(studio, record)).status_code == 200
+    _online(studio, scene.device)
+    renewed = _program_record(studio, scene.device, version=2, record_id=record)
+    assert _store(studio, renewed, 1, renewal=True).status_code == 200
+    assert _reasons(studio, record) == [("written",)]
+    login = _program_record(studio, scene.device, version=3, record_id=record)
+    assert _store(studio, login, 2, request_id=_login(studio, scene.admin)).status_code == 200
+    assert _reasons(studio, record) == [("written",), ("login",)]
+
+
+def test_the_reasons_without_an_address(desk: Any) -> None:
+    studio = Studio(desk)
+    scene = studio.scene
+    person, outsider = str(scene.admin.id), str(uuid7())
+    mine = _record(studio, person, "user")
+    pooled = _record(studio, outsider, "user")
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        found = addresses.annotate(
+            connection,
+            [
+                addresses.Wanted(mine, person, (studio.org,)),
+                # Limit 2: the owner of a pooled record is no member of the reader's organization
+                addresses.Wanted(pooled, outsider, (studio.org,)),
+                addresses.Wanted(mine, person, ()),
+            ],
+        )
+    assert [item["missing"] for item in found] == ["owner", "outside", "outside"]
+    assert all(item["sealed"] is None for item in found)
+    assert _write(scene.admin, mine, _sealed(studio, mine)).status_code == 200
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        addresses.clear_for_login(connection, mine, studio.hub.clock())
+        [cleared] = addresses.annotate(connection, [addresses.Wanted(mine, person, (studio.org,))])
+    assert cleared == {"sealed": None, "missing": "owner_login"}
+
+
+def test_the_removed_event_kind_is_refused(desk: Any) -> None:
+    # the event kind `subscription.address` of #2260 is gone (ADR-1892 section 6c as amended): a client that still
+    # writes it or names it in a read gets the answer of a kind the matrix does not have; the fixture
+    # `contracts/fixtures/api/events-post.request/invalid/removed-kind-subscription-address.json` refuses its form
+    studio = Studio(desk)
+    scene = studio.scene
+    ours = _record(studio, studio.org, "org")
+    event = scene.org_event(scene.admin, "subscription.address", wg="", task="", ref=ours)
+    refused = scene.post(scene.admin, event, extensions=UNCHECKED)
+    assert (refused.status_code, refused.json()["error"]) == (400, "kind_not_allowed"), refused.text
+    read = scene.reader.browser.get(
+        f"/v1/scopes/{studio.org}/events?kinds=subscription.address&limit=10", extensions=UNCHECKED
+    )
+    assert read.status_code == 400, read.text
+
+
+def test_the_table_is_append_only_for_the_writer(desk: Any) -> None:
+    studio = Studio(desk)
+    ours = _record(studio, studio.org, "org")
+    assert _write(studio.scene.admin, ours, _sealed(studio, ours)).status_code == 200
+    # the hub's role lacks the privilege, and the trigger refuses it for the owner
+    # (`tests/platform/hub/db/test_append_only.py`)
+    with pytest.raises(psycopg.Error):
+        studio.execute("DELETE FROM hub.subscription_address WHERE record_id = %s", ours)
+    assert studio.rows("SELECT count(*) FROM hub.subscription_address WHERE record_id = %s", ours) == [(1,)]
 
 
 def _measured(method: str, route: str, call: Callable[[], object]) -> tuple[float, float]:
@@ -57,138 +284,8 @@ def _measured(method: str, route: str, call: Callable[[], object]) -> tuple[floa
     return client, max(hub)
 
 
-def _event(studio: Studio, author: Any, ref: str) -> dict[str, Any]:
-    return studio.scene.org_event(author, KIND, wg="", task="", ref=ref)
-
-
-def _record(studio: Studio, owner: str, owner_kind: str, kind: str = "claude_subscription") -> str:
-    """A stored subscription record of `owner` (only its owner matters to the check; the content is a placeholder)."""
-    record = str(uuid7())
-    studio.execute(
-        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
-        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', '\\x00', %s, now(), %s, now(), %s)",
-        record,
-        owner,
-        kind,
-        bytes(64),
-        owner_kind,
-        kind != "claude_subscription",
-    )
-    return record
-
-
-def _refused(response: Any) -> None:
-    assert (response.status_code, response.json()["error"]) == (403, "forbidden"), response.text
-
-
-def test_only_who_may_open_the_record_writes_its_address(desk: Any) -> None:
-    studio = Studio(desk)
-    scene = studio.scene
-    ours = _record(studio, studio.org, "org")
-    readers = _record(studio, str(scene.reader.id), "user")
-    program = _record(studio, str(scene.reader.id), "user", "openai_subscription")
-    # an organization's record: its admin, never a member who is no admin
-    assert scene.post(scene.admin, _event(studio, scene.admin, ours)).status_code == 200
-    _refused(scene.post(scene.reader, _event(studio, scene.reader, ours)))
-    # a person's record (also one of the operator's pool, whose owner is the operator): its owner, never an admin
-    assert scene.post(scene.reader, _event(studio, scene.reader, readers)).status_code == 200
-    assert scene.post(scene.reader, _event(studio, scene.reader, program)).status_code == 200
-    _refused(scene.post(scene.admin, _event(studio, scene.admin, readers)))
-    # another organization's record, an ID that is no subscription record, a record of another kind
-    _refused(scene.post(scene.admin, _event(studio, scene.admin, _record(studio, str(uuid7()), "org"))))
-    _refused(scene.post(scene.admin, _event(studio, scene.admin, str(uuid7()))))
-    _refused(
-        scene.post(scene.reader, _event(studio, scene.reader, _record(studio, str(scene.reader.id), "user", "mailbox")))
-    )
-    # without a record ID, and from a device: refused by the kind's rules before
-    assert scene.post(scene.admin, studio.scene.org_event(scene.admin, KIND, wg="", task="", ref="")).status_code == 400
-    device = desk.client(scene.device).post(
-        "/v1/events", json={"events": [{"event": _event(studio, scene.device, ours)}]}
-    )
-    assert device.status_code in (400, 403), device.text
-    # a member reads the kind of the org scope - only the events the hub took; a stranger is no member
-    read = scene.reader.browser.get(f"/v1/scopes/{studio.org}/events?{READ}")
-    assert read.status_code == 200, read.text
-    assert sorted(item["event"]["header"]["ref"] for item in read.json()["events"]) == sorted([ours, readers, program])
-    assert scene.stranger.browser.get(f"/v1/scopes/{studio.org}/events?{READ}").status_code in (403, 404)
-
-
-def test_only_the_canonical_form_of_a_record_id_is_taken(desk: Any) -> None:
-    # Review 1 of pull request 2260: `UUID` takes other spellings of an ID, which would pass the writer's check and
-    # escape the count of the record's events (`c.id::text` is the canonical form) - every one of them is refused by
-    # the hub itself (sent past the harness's own check of the body against its contract)
-    studio = Studio(desk)
-    scene = studio.scene
-    ours = _record(studio, studio.org, "org")
-
-    # (the event header's own check takes a `ref` that is a UUID only in its canonical form and answers every other
-    # spelling `header_invalid` first; the address check refuses it once more, `forbidden`, as
-    # `tests/platform/hub/events/test_address_writer.py` shows without the header's check)
-    def invalid(response: Any) -> None:
-        assert (response.status_code, response.json()["error"]) == (400, "header_invalid"), response.text
-
-    for other in (ours.upper(), ours.replace("-", ""), f"uuid:{ours}", f"urn:uuid:{ours}"):
-        invalid(scene.post(scene.admin, _event(studio, scene.admin, other), extensions=UNCHECKED))
-    # a request with the canonical form and another spelling of the same ID is refused as a whole
-    mixed = (_event(studio, scene.admin, ours), _event(studio, scene.admin, ours.upper()))
-    invalid(scene.post(scene.admin, *mixed, extensions=UNCHECKED))
-    assert scene.post(scene.admin, _event(studio, scene.admin, ours)).status_code == 200
-    read = scene.reader.browser.get(f"/v1/scopes/{studio.org}/events?{READ}").json()["events"]
-    assert [item["event"]["header"]["ref"] for item in read] == [ours]
-
-
-def test_the_bound_holds_within_one_request(desk: Any) -> None:
-    studio = Studio(desk)
-    scene = studio.scene
-    ours = _record(studio, studio.org, "org")
-    # one more than the bound in one request: refused, nothing stored
-    _refused(scene.post(scene.admin, *[_event(studio, scene.admin, ours) for _ in range(ADDRESSES_PER_REF + 1)]))
-    # exactly the bound in one request, then no further one
-    bound = [_event(studio, scene.admin, ours) for _ in range(ADDRESSES_PER_REF)]
-    assert scene.post(scene.admin, *bound).status_code == 200
-    _refused(scene.post(scene.admin, _event(studio, scene.admin, ours)))
-    read = scene.reader.browser.get(f"/v1/scopes/{studio.org}/events?{READ}").json()["events"]
-    assert len(read) == ADDRESSES_PER_REF
-
-
-def test_a_flood_of_one_record_stops_at_the_bound(desk: Any) -> None:
-    studio = Studio(desk)
-    scene = studio.scene
-    ours = _record(studio, studio.org, "org")
-    # a member who is no admin cannot add one event (above); the admin fills the bound, the next one is refused - also
-    # when it comes in the same request as the last free place
-    first = [_event(studio, scene.admin, ours) for _ in range(ADDRESSES_PER_REF - 1)]
-    assert scene.post(scene.admin, *first).status_code == 200
-    _refused(scene.post(scene.admin, _event(studio, scene.admin, ours), _event(studio, scene.admin, ours)))
-    assert scene.post(scene.admin, _event(studio, scene.admin, ours)).status_code == 200
-    _refused(scene.post(scene.admin, _event(studio, scene.admin, ours)))
-    # another record keeps its places
-    other = _record(studio, studio.org, "org")
-    assert scene.post(scene.admin, _event(studio, scene.admin, other)).status_code == 200
-    read = scene.reader.browser.get(f"/v1/scopes/{studio.org}/events?{READ}").json()["events"]
-    assert len(read) == ADDRESSES_PER_REF + 1
-
-
-def test_an_admin_reads_every_sealed_record_of_the_organization_in_one_answer(desk: Any) -> None:
-    studio = Studio(desk)
-    admin = studio.scene.admin
-    _first_key(studio)
-    _job, ids = _seed(studio)
-    base = f"/v1/orgs/{studio.org}/subscriptions"
-    plain = admin.browser.get(base)
-    assert plain.status_code == 200, plain.text
-    assert "records" not in plain.json()
-    found = admin.browser.get(f"{base}?records=sealed")
-    assert found.status_code == 200, found.text
-    records = found.json()["records"]
-    assert sorted(item["id"] for item in records) == sorted(ids)
-    assert all(item["record"]["header"]["id"] == item["id"] for item in records)
-    # a value the contract does not name (sent past the request check of the harness)
-    refused = admin.browser.get(f"{base}?records=all", extensions={"contract": False})
-    assert refused.status_code == 400, refused.text
-    assert refused.json()["detail"]["pointers"] == ["/records"]
-    # a member who is no admin learns nothing of it
-    assert studio.scene.reader.browser.get(f"{base}?records=sealed").status_code == 404
+HISTORY = 10
+"""Earlier addresses of each record: far more than a record gathers (a login with a new account, a rotation)."""
 
 
 @pytest.mark.timing
@@ -198,54 +295,73 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
     scene, admin = studio.scene, studio.scene.admin
     _first_key(studio)
     _job, ids = _seed(studio)
-    # the organization's other events a member's page reads beside them: profiles and whiteboard entries
-    for _ in range(4):
-        filler = [studio.scene.org_event(admin, "org.profile") for _ in range(100)]
-        status(scene.post(admin, *filler), 200)
+    epoch = _epoch(studio)
+    text = "A" * 495 + "w"
+    # every record released to the organization, with `HISTORY` earlier addresses and a current one (seeded through
+    # the owner's connection, outside the hub's statements)
+    with owner.transaction():
+        owner.execute(
+            "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+            " SELECT r, %s, false, %s, now() FROM unnest(%s::uuid[]) r",
+            (studio.org, Jsonb([studio.org]), ids),
+        )
+        owner.execute(
+            "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at)"
+            " SELECT r, %s, %s, %s, 'written', %s, now() FROM unnest(%s::uuid[]) r, generate_series(0, %s) i",
+            (studio.org, epoch, text, admin.id, ids, HISTORY),
+        )
+    owner.execute("ANALYZE hub.subscription_address")
     figures: dict[str, float] = {}
     at_hub: dict[str, float] = {}
-    # half of what the route takes (50, the most one request of the web carried before its writers were removed) and
-    # the most the route takes (100), with the hub's check of every writer (two statements per call); measured without
-    # the harness's own check of the body against its contract (the tests above check the same events with it)
-    for size in (50, 100):
-        name = f"POST /v1/events ({size} subscription.address)"
-        for start in range(0, len(ids), size):
-            batch = [_event(studio, admin, rid) for rid in ids[start : start + size]]
-
-            def post(sent: list[dict[str, Any]] = batch) -> None:
-                status(scene.post(admin, *sent, extensions=UNCHECKED), 200)
-
-            client, hub = _measured("POST", "/v1/events", post)
-            figures[name], at_hub[name] = max(figures.get(name, 0.0), client), max(at_hub.get(name, 0.0), hub)
-    # an organization scope of a long life: `FILLER` more events of other kinds after the addresses, which the read of
-    # the kind passes over (stored copies of a profile event, as the hub stores them)
-    # (seeded through the owner's connection, outside the hub's statements)
-    with owner.transaction():
-        owner.execute(_FILLER, {"org": studio.org, "count": FILLER})
-    owner.execute("ANALYZE hub.event")
-    url = f"/v1/scopes/{studio.org}/events?{READ}"
-    assert len(scene.reader.browser.get(url).json()["events"]) == 400
     base = f"/v1/orgs/{studio.org}/subscriptions"
-    reads = {
-        "GET /v1/scopes/{org}/events?kinds=subscription.address (400 of 100,800)": (
-            "/v1/scopes/{scope_id}/events",
-            lambda: status(scene.reader.browser.get(url), 200),
+    item = {"org_id": studio.org, "epoch": epoch, "sealed": text}
+    calls = {
+        "GET /v1/me/subscriptions?shared=brief (200 shared rows with addresses)": (
+            "GET",
+            "/v1/me/subscriptions",
+            lambda: status(scene.reader.browser.get("/v1/me/subscriptions?shared=brief"), 200),
         ),
-        "GET /v1/orgs/{org}/subscriptions (200 records, before)": (
-            "/v1/orgs/{org}/subscriptions",
-            lambda: status(admin.browser.get(base), 200),
+        "GET /v1/me/subscriptions (200 shared rows, own addresses)": (
+            "GET",
+            "/v1/me/subscriptions",
+            lambda: status(admin.browser.get("/v1/me/subscriptions"), 200),
         ),
-        "GET /v1/orgs/{org}/subscriptions?records=sealed (200 records)": (
+        "GET /v1/orgs/{org}/subscriptions?records=sealed (200 records with addresses)": (
+            "GET",
             "/v1/orgs/{org}/subscriptions",
             lambda: status(admin.browser.get(f"{base}?records=sealed"), 200),
         ),
+        "PUT /v1/subscriptions/{id}/addresses": (
+            "PUT",
+            "/v1/subscriptions/{id}/addresses",
+            lambda: status(_write(admin, ids[0], item), 200),
+        ),
     }
-    for name, (route, call) in reads.items():
+    for name, (method, route, call) in calls.items():
         for _ in range(TRIES):
-            client, hub = _measured("GET", route, call)
+            client, hub = _measured(method, route, call)
             figures[name], at_hub[name] = max(figures.get(name, 0.0), client), max(at_hub.get(name, 0.0), hub)
+    # the three statements of `annotate` for the most entries of one session (`SERVED_MAX`), as `served` runs them for
+    # `GET /v1/sessions/{session}` and the consumption of a task: measured at the statements, the route's other reads
+    # are unchanged
+    wanted = [addresses.Wanted(ids[index % len(ids)], studio.org, (studio.org,)) for index in range(SERVED_MAX)]
+    for _ in range(TRIES):
+        with studio.hub.pool.connection() as connection, connection.transaction():
+            started = time.perf_counter()
+            found = addresses.annotate(connection, wanted)
+            seconds = time.perf_counter() - started
+        assert all(entry["sealed"] is not None for entry in found)
+        name = f"annotate ({SERVED_MAX} served entries)"
+        figures[name] = max(figures.get(name, 0.0), seconds)
+    # the clear of a login, inside the route's transaction
+    for rid in ids[:TRIES]:
+        with studio.hub.pool.connection() as connection, connection.transaction():
+            started = time.perf_counter()
+            addresses.clear_for_login(connection, rid, studio.hub.clock())
+            seconds = time.perf_counter() - started
+        figures["clear_for_login"] = max(figures.get("clear_for_login", 0.0), seconds)
     report(figures)
     report({f"{name} at the hub": seconds for name, seconds in at_hub.items()})
-    # every call, the 100 events the route takes as well, at the hub (ADR-1191's measure) and at the client (ADR-1191:
-    # no call unasserted)
+    # every call at the hub (ADR-1191's measure) and at the client, and every statement group (ADR-1191: no call
+    # unasserted)
     assert all(seconds < BOUND for seconds in [*figures.values(), *at_hub.values()]), (figures, at_hub)
