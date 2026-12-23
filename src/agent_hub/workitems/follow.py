@@ -524,7 +524,7 @@ def retry(connection: Connection, user: UUID, task: UUID, *, now: datetime) -> d
     A follow failed `keys_exhausted` may be retried as well: unless the topic got numbers back meanwhile, its next step
     fails the same way and it ends `failed` again. Nothing is deleted: the failed follow stays in `hub.row_history`
     (`task_follow_history`, rule E-66), and the audit row names who retried it."""
-    row =readable_task(connection, user, task)
+    row = readable_task(connection, user, task)
     rights.require(connection, user, rights.TASK_WRITE, wg_id=row.wg_id, write=True)
     store.lock_tree(connection, row.wg_id)
     done = connection.execute(_RETRY, (now, now, now, user, row.id)).fetchone()
