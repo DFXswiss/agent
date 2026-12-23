@@ -160,7 +160,8 @@ test('connects the main orchestrator with one gesture; a second one is added nex
   await page.goto(`/o/${ada.org}/audit`);
   await page.getByTestId('login.submit').click();
   const marked = page.locator('[data-testid="audit.row"][data-action="read.org"] [data-testid="audit.row.agent"]');
-  await expect(marked.first()).toHaveText('by agent Claude Code');
+  // the marker follows the actor after a separator (the DFX Work design, #1608)
+  await expect(marked.first()).toHaveText('· by agent Claude Code');
 
   // the dialogs say what happens
   await page.getByTestId('shell.settings').click();
@@ -181,17 +182,16 @@ test('connects the main orchestrator with one gesture; a second one is added nex
   );
   await page.getByTestId('agents.dialog.cancel').click();
 
-  // one orchestrator disconnects itself: the user is notified (account-level notification); the other one stays
-  expect((await second.request('DELETE', `/v1/me/agents/${second.id}`)).status).toBe(200);
-  expect((await second.request('GET', '/v1/agent/me')).status).toBe(401);
-  expect((await agent.request('GET', '/v1/agent/me')).status).toBe(200);
-  await page.goto('/notifications');
-  await page.getByTestId('login.submit').click();
-  const notice = page.locator('[data-testid="notifications.item"][data-kind="agent.account_change"]').first();
-  await expect(notice).toHaveText(/Agent “Helper” disconnected an agent/);
-  await notice.click();
-  await expect(page).toHaveURL(/\/settings$/);
+  // no orchestrator revokes an agent of the account, also not itself: the account's security stays with the person
+  // (#1528, `ORCHESTRATOR_EXCEPTIONS` of agents/scope.py); the person disconnects it in the settings, the other one stays
+  expect((await second.request('DELETE', `/v1/me/agents/${second.id}`)).status).toBe(403);
+  expect((await second.request('GET', '/v1/agent/me')).status).toBe(200);
+  await helper.getByTestId('agents.item.menu.more').click();
+  await helper.getByTestId('agents.item.disconnect').click();
+  await page.getByTestId('agents.dialog.confirm').click();
   await expect(helper).toHaveAttribute('data-state', 'revoked');
+  await expect.poll(async () => (await second.request('GET', '/v1/agent/me')).status).toBe(401);
+  expect((await agent.request('GET', '/v1/agent/me')).status).toBe(200);
   await expect(page.getByTestId('agents.main').locator('[data-testid="agents.item"]')).toHaveAttribute(
     'data-agent',
     agent.id,
