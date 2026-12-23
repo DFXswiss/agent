@@ -610,7 +610,8 @@ def _replay(
     local_error_matches = request.local_check == "passed" or tuple(decision) == ("rejected", request.error_code)
     if stored != given or not local_error_matches:
         raise HubError("id_conflict")
-    child = children.child_of(connection, operation)
+    # only an accepted operation has a child: a refusal reads none (ADR-1191, DFXswiss/intern#787)
+    child = children.child_of(connection, operation) if decision[0] == "accepted" else None
     announced_now = features_of(connection, row[11])  # one statement for every feature flag of the answer
     knows = compat.KNOWS_CODE in announced_now
     body = _answer(
