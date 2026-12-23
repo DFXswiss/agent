@@ -20,10 +20,11 @@ Writes
   (`conflict`, reason `todo_state`, for one that is not done), the task's next position, the new to-dos and the
   findings, each one statement of several rows, and the pull request's counts. Only a review record has findings; a
   `task_todo` finding opens one to-do of `todo_task` (origin `review`), or opens the done to-do it names again; with
-  no `todo_task` it opens none, and a `todo_task` of another organization is `not_found`. `core_pull.open_blockers` becomes the merge blockers of the review records of runs 1
-  and 2 at the pull request's current head when the record is of that head, `core_pull.todos_left` grows by the
-  to-dos it opened; since the pull request's row is held before the record is written, a second record of the pull
-  request waits and then reads the first. Lock order as every writer of `hub.task` and `hub.core_pull`: the task's
+  no `todo_task` it opens none, and a `todo_task` of another organization is `not_found`.
+  `core_pull.open_blockers` becomes the merge blockers of the review records of runs 1 and 2 at the pull request's
+  current head when the record is of that head, `core_pull.todos_left` grows by the to-dos it opened; since the pull
+  request's row is held before the record is written, a second record of the pull request waits and then reads the
+  first. Lock order as every writer of `hub.task` and `hub.core_pull`: the task's
   row, then the pull request's row. The row of `hub.core_review` with the record as its source and the review columns
   of `hub.core_pull` are written by the part that records reviews, in its own transaction around this call.
 - `add_todo`, `finish_todo`, `drop_todo`, `reopen_todo`: a to-do of a task of an organization, both named by the
