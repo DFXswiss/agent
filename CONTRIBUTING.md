@@ -572,7 +572,12 @@ Every row of `KNOWN_OVER` names its entry and the evidence of a run that showed 
 The light test `tests/platform/test_volume_known_over.py` fails unless the entry is a violation entry `Vn.md` of the inventory, the route file of that method and route marks it `violation Vn`, and the entry names the evidence's head; only a person removes a row, after a re-measurement shows the call holding.
 A failure of the hub's measurement itself (`Timings.failures`) fails the test.
 It builds millions of rows and needs the machine alone, so it is heavy and runs only where `-m` names it: by hand with `make platform-volume`, never in a shard, a `timing` part or `make platform-ci` (`tests/platform/conftest.py`, `deselect_volume`).
-No workflow runs it yet; until one does, a person runs it before a merge that changes a call of its table.
+The workflow `platform-hub-volume.yml` runs `make platform-volume` by hand on GitHub's hosted runner: `gh workflow run platform-hub-volume.yml -f ref=<branch, tag or commit>` (Actions -> platform-hub-volume -> Run workflow), only by `workflow_dispatch`, never on a pull request, a push or a schedule.
+It starts PostgreSQL 16 as `platform-web-e2e.yml` does and keeps the JSON reports (`AGENT_HUB_VOLUME_REPORT` and `AGENT_HUB_V39_REPORT`) as the artifact `hub-volume-report`, also when a test fails.
+A second dispatch from the same branch cancels a run of it that is still going (its concurrency group is the workflow and the branch, as the start rule demands).
+The job runs at most 360 minutes, the limit of GitHub's hosted runner, which may end a full run before every test file of `tests/platform/hub/volume` finished.
+What it is not: a hosted runner is shared with other work, so a red run of it names the code or the machine, and it is not the dedicated runner ADR-1191 section 7 asks for.
+A person runs the test, with `make platform-volume` or this workflow, before a merge that changes a call of its table.
 
 ## Heavy test suites (manual start only)
 
@@ -820,6 +825,11 @@ Title: the first eight characters of the session id, then ` - `, then the title.
 
 Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines.
 `EN:` comes first, `DE:` is optional; each label stands alone on its own line, once, also for a single sentence.
+
+Page line: while the switch `pull_page_link` (`src/agent_hub/features.json`) is on, the first line of the text may be the address of the pull request's page on the platform alone (`https://<host>/github/<owner>/<repo>/pull/<number>`).
+That line stands before the summary and counts for no limit; the summary and the sections are judged on the rest of the text ([ADR-702](docs/platform/adr/702-pull-request-text-sections.md), amendment of 2026-12-23).
+With the switch off the line is judged like any other.
+The platform writes the line itself while the switch is on; a session never writes it.
 
 Required sections: `Production impact` and `Depends on`, visible after the summary in every pull request that is not Markdown-only, each once and at most six sentences or lines.
 The check accepts exactly these headings, in either order: `Production impact`, and `Depends on` or `Depends on / conflicts with`; as a Markdown heading (`## Production impact`), in bold, or as the name followed by `:` and its text.

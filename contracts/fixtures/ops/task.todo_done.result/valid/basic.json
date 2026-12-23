@@ -1,0 +1,25 @@
+{
+  "todo": {
+    "id": "0193f1a0-0000-7000-8000-000000000202",
+    "task_id": "0193f1a0-0000-7000-8000-000000000201",
+    "position": 1,
+    "origin": "session",
+    "record_id": null,
+    "finding_position": null,
+    "pull": null,
+    "session_id": "0193f1a0-0000-7000-8000-000000000203",
+    "created_by": null,
+    "created_at": "2026-12-23T10:00:00.000Z",
+    "state": "done",
+    "state_at": "2026-12-23T11:00:00.000Z",
+    "done": {
+      "repo": "example-org/example-repo",
+      "number": 42,
+      "head_sha": "0123456789abcdef0123456789abcdef01234567",
+      "session_id": "0193f1a0-0000-7000-8000-000000000203",
+      "by": null
+    },
+    "dropped_by": null
+  },
+  "open_todos": 0
+}

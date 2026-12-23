@@ -141,6 +141,11 @@
       "reason": "Reusable Linux-only platform guest tests (root, real kernel); triggered only by workflow_call from a run of platform-runner.yml (by hand, or on the newest staging head by the release suites a person starts, ADR-1065 sections 9 and 11) and by manual workflow_dispatch, never by a pull_request event (ADR-863)."
     },
     {
+      "workflow": ".github/workflows/platform-hub-volume.yml",
+      "job": "volume",
+      "reason": "The hub calls at a volume like production's (make platform-volume, ADR-1191 section 7) on GitHub's hosted runner with its JSON report as an artifact; runs only on an explicit manual start (workflow_dispatch) of a ref a person names, never on a pull request, a label, a push, a comment or a schedule (ADR-889); a shared runner, not the dedicated runner ADR-1191 section 7 asks for; not part of the author report."
+    },
+    {
       "workflow": ".github/workflows/platform-pr-check.yml",
       "job": "check",
       "reason": "The required check of every pull request (.github/pr-guard.json): a light check of seconds that the gate dispatches once a Review 1 comment names the head (a draft also needs the label ci) and that every push to develop, staging and main runs, whose result on the head's commit is the release pull request's (ADR-902, ADR-957); checks that the JSON configuration files parse and lets the lifecycle mark a pull request ready on light CI alone; not part of the author report."

@@ -209,6 +209,14 @@
         "local": true
       }
     },
+    "pull_page_link": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "pull_supervision": {
       "environments": {
         "dev": false,
@@ -503,6 +511,38 @@
         "stg": false,
         "prd": false,
         "local": false
+      }
+    },
+    "work_through": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "github_mirror_checks_model": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "ci_start_action": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "guest_hub_link": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
       }
     }
   }

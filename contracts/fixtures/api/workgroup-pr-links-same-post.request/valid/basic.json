@@ -1,0 +1,12 @@
+{
+  "places": [
+    {
+      "epoch": 1,
+      "tag": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    {
+      "epoch": 2,
+      "tag": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"
+    }
+  ]
+}

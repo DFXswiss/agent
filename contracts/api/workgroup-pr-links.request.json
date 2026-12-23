@@ -15,7 +15,7 @@
       "$ref": "../common.json#/$defs/q_limit_list"
     },
     "state": {
-      "description": "open: only the links the hub keeps as open (no outcome, no kept state merged or closed); obligation: only the links whose merge left an obligation open (ADR-1153: merged, review or fix pending); absent: every link",
+      "description": "open: only the links the hub keeps as open (no outcome, no kept state merged or closed; without task the counted link of each pull request only, contracts/changes/PR-LINK-SAME.md); obligation: only the links whose merge left an obligation open (ADR-1153: merged, review or fix pending); absent: every link",
       "type": "string",
       "enum": [
         "open",

@@ -4190,7 +4190,7 @@ covers that.
   - Verdict: stays
   - Kind: policy-check
   - Where: `src/agent_guest/control_routes/hooks.py` `pre_tool_use` (206-215), `_ask` (152); `src/agent_guest/policy.py` `question_text` (201)
-  - Decides: that a main session's `AskUserQuestion` is denied and turned into an operation request; a subagent's call is only denied.
+  - Decides: that a main session's `AskUserQuestion` is denied and turned into an operation request; a subagent's call is only denied, and so is the call of a main session whose start held the hub's question rule (ADR-2194: the rule is the hub's, `agent_guest.questions`).
   - Package: -
 - ID: GU-08
   - Risk: low
@@ -4421,7 +4421,10 @@ covers that.
   - Verdict: stays
   - Kind: fallback, choose
   - Where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (146-173); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328); `src/agent_runner/sessions/lifetime.py` `limits`, `LIFETIME`
+    For the model rule also: `src/agent_runner/subagents/guest_features.py` `holds_change` (801-809); `src/agent_runner/sessions/start.py` `known_model` (196-221), `model_body` (224-252).
   - Decides: which form of a request or answer the guest of a VM gets, by the guest version of the VM's golden (for example a request once more without the sender line, an answer without newer fields, no hand-over while working, the former limits of the hosted orchestrator's start for a guest without `ORCHESTRATOR-LIFETIME`).
+    By the hub's rule `decisions.model_guest_changes` (decisions/CLI-355.md decision 9, amendment of 2026-12-23) it also decides a visible failure for a required or bound model the program of the VM's golden does not know - a role model is bound with the session's first order - or a start without `--model` for such a model that is an unbound preference.
+    That failure never counts against a restored checkpoint (`sessions.failure.model_step`).
   - Package: -
 - ID: SE-14
   - Risk: low
@@ -4878,6 +4881,9 @@ covers that.
   - Items: GU-22
 - Module: `src/agent_guest/driver.py`
   - Items: GU-01, GU-02
+- Module: `src/agent_guest/early_stop.py`
+  - Items: none - applies the hub's early-stop rule - its patterns and its numbers `closing_sentences` and `question_sentences` - to the last instruction of a person and a turn's final text without the lines `Open for a person: ...` and `Other work worth doing: ...` and names only the rule's version and the kind (#2194).
+    It holds no policy value of its own: only the physical bounds of what it reads (`PROMPT_MAX`, `SENTENCES_MAX`, and `moved_target.TEXT_MAX` and `SENTENCE_MAX`).
 - Module: `src/agent_guest/fault.py`
   - Items: GU-29
 - Module: `src/agent_guest/files.py`
@@ -5028,6 +5034,8 @@ covers that.
   - Items: GU-03, GU-06
 - Module: `src/agent_guest/prompts.py`
   - Items: GU-18
+- Module: `src/agent_guest/questions.py`
+  - Items: none - applies the hub's question rule of a session's start to `AskUserQuestion` (refused while the start held one) and holds the refusal sentences; which reasons count the hub names (ADR-2194, ADR-820 D-820-5)
 - Module: `src/agent_guest/registry.py`
   - Items: none - module discovery only
 - Module: `src/agent_guest/relay.py`
@@ -5076,6 +5084,8 @@ covers that.
   - Items: EC-01, EC-02
 - Module: `src/agent_guest/transcript.py`
   - Items: AG-04, GU-26
+- Module: `src/agent_guest/turn_rules.py`
+  - Items: none - applies the hub's moved-target and early-stop rules at an accepted prompt and at a successful turn end, the same for the first program's hooks and the piped programs' worker, on the piped path only for a session whose start carried the early-stop rule (#2194, ADR-820 D-820-5)
 - Module: `src/agent_guest/vmsize.py`
   - Items: none - checks the cores a tool call names against the package catalogue (rule E-84)
 - Module: `src/agent_guest/waiting.py`
@@ -6262,10 +6272,18 @@ covers that.
   - Items: MI-44
 - Module: `src/agent_runner/rules/__init__.py`
   - Items: none - empty file
+- Module: `src/agent_runner/rules/early_stop.py`
+  - Items: none - carries the hub's early-stop rule of the version the device state names to the guests (#2194)
 - Module: `src/agent_runner/rules/moved_target.py`
   - Items: none - carries the hub's moved-target rule of the version the device state names to the guests (ADR-1316 P9b)
+- Module: `src/agent_runner/rules/op_prechecks.py`
+  - Items: none - registers the pre-check of the hub's question rule (ADR-2194)
+- Module: `src/agent_runner/rules/questions.py`
+  - Items: none - carries the hub's question rule of the device state to the guests, records what each start handed once the guest accepted it (`runner.session_question_rule`) and refuses a question of a session whose start handed the rule when its reason is none of that rule's; the list is the hub's, the device holds none (ADR-2194, ADR-820 D-820-5)
 - Module: `src/agent_runner/rules/session_request.py`
   - Items: MI-30, MI-34
+- Module: `src/agent_runner/rules/session_state.py`
+  - Items: none - registers the observer that makes the question rule of a start effective once the guest accepted the start (ADR-2194)
 - Module: `src/agent_runner/runplace/__init__.py`
   - Items: none - the package of placed test runs (ADR-1776)
     Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-guest-link.response.json",
+  "title": "POST /v1/device/guest-links response",
+  "description": "ML-06, first part: the new link with its single-use enrollment code (32 random bytes, b64u; the hub keeps only its SHA-256), the time the code ends (minutes after the link was made, D-2020-9) and the hub's address the guest signs in at; the device hands the code to the VM once and keeps nothing of it",
+  "type": "object",
+  "properties": {
+    "link": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "code": {
+      "$ref": "../common.json#/$defs/b64u_32"
+    },
+    "expires_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "hub": {
+      "type": "string",
+      "description": "the hub's origin, scheme://host[:port] (AGENT_HUB_PUBLIC_URL)",
+      "pattern": "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$",
+      "maxLength": 256
+    }
+  },
+  "required": ["link", "code", "expires_at", "hub"],
+  "additionalProperties": false
+}

@@ -1,6 +1,8 @@
 """The storage of the records of a pull request and the to-dos of a task (docs/platform/pull-request-records.md,
-migration `20261223134000_pull_records`), shared by the parts that build on it. No route, operation or job calls it
-yet: each part calls it behind its switch (`pull_records`, `task_todos`, `finding_classes`, `records_decide`).
+migration `20261223134000_pull_records`), shared by the parts that build on it. Each part calls it behind its switch
+(`pull_records`, `task_todos`, `finding_classes`, `records_decide`): the to-do list of `task_todos` through
+`agent_hub.records.todos`; the review records of `review.verdict` (`agent_hub.operations.review_records`) and the
+record routes (`agent_hub.records.routes`) behind `pull_records`.
 
 Every function is one bounded statement, or a fixed number of statements in one transaction (a savepoint when the
 caller holds a transaction already), each served by an index of the migration; a refusal raises `HubError` before
@@ -26,7 +28,26 @@ Writes
   request's row is held before the record is written, a second record of the pull request waits and then reads the
   first. Lock order as every writer of `hub.task` and `hub.core_pull`: the task's
   row, then the pull request's row. The row of `hub.core_review` with the record as its source and the review columns
-  of `hub.core_pull` are written by the part that records reviews, in its own transaction around this call.
+  of `hub.core_pull` are written by `decide_review` while the switch `records_decide` is on.
+- `decide_review` (switch `records_decide`, docs/platform/pull-request-records.md, "What follows a record instead of a
+  comment"): the review record `insert_record` just stored decides, in the caller's transaction right after that call,
+  which holds the pull request's row already - only in a repository whose Ready, CI and merge the hub decides, a
+  listed coordinated one (`COORDINATED`). It writes the row of `hub.core_review` with the record as its source
+  (`INSERT_REVIEW`, one statement; a second call for the record writes nothing, `core_review_record`), the review
+  columns of `hub.core_pull` from the review rows the hub keeps (`agent_hub.pulls.records.write_reviews`), and, for a
+  Review 1 record without a merge blocker, records the dispatch of the head's light checks as an intent of the hub's
+  flow (while `hub_pr_orchestration` is on), which the job `prflow.live` sends: planned before the review row is
+  written, on the assessment of the head as the planner's own transitions take it, so nothing is dispatched while it
+  holds the pull request or its light checks are not `missing` (`agent_hub.prflow.jobs.plan_record`), and recorded
+  after (`record_planned`). It
+  neither assesses nor queues the stored decision: the job `evaluation.decide` assesses every open pull request of a
+  listed coordinated repository in every cycle, without a selection, so its next cycle recomputes the decision with
+  Review 1 and Review 2 of the review columns (`agent_hub.automerge.review_columns`). The record's row of
+  `hub.core_review` moves the pull request's `changed_at` (trigger `core_review_changed`), as a parsed review comment
+  does, which only makes the kept facts of the head stale until the reader builds them again
+  (`agent_hub.automerge.hubfacts.fresh`); until then the decision names the missing facts (fail closed). A fixed
+  number of statements, each by a key or one index range; no GitHub call and no stored decision in the caller's
+  transaction. The caller sends the frame `pulls` after its commit when the answer says `changed`.
 - `add_todo`, `finish_todo`, `drop_todo`, `reopen_todo`: a to-do of a task of an organization, both named by the
   caller and read by key (`not_found` for another), and the task's count, in one transaction, the task's row before
   the to-do's: `add_todo` four statements (the task's organization, its count, its next position, the to-do),
@@ -34,22 +55,35 @@ Writes
   for another, the count, the to-do), `drop_todo` three (the to-do's task and organization, the count, the to-do),
   `reopen_todo` four (the to-do's task and organization, the task's organization, the count, the to-do); a transition
   from another state is `conflict` (reason `todo_state`), and opening one again respects `MAX_OPEN_TODOS`.
+  `add_todo` takes the to-do's ID from its caller when it names one (`todo_id`: the operation of a session's
+  `task.todo_add`, or the ID a person's client chose for the sealed text); an ID that exists already is `conflict`
+  (reason `todo_exists`) and nothing is written.
 
 Reads (`PAGE` rows a page, keyset pagination)
 - `record` by its ID; `records_of_pull` newest first; `head_records` the review record of each run and the newest
   record of every other kind at a head (one statement, each row the first of a range of `pull_record_head`);
   `findings` of a record (at most `MAX_FINDINGS`); `todos_of_task` by position; `todos_of_pull` the to-dos a pull
-  request left, newest first. Every read names the organization and answers only its rows. The ranges' indexes do
-  not name the organization, so every read but `record` first reads the organization of the row that owns the range
-  by its key (the repository for the ranges of a pull request, the task for its to-dos, the record for its findings)
-  and reads no range for another organization: two statements, an empty answer in one.
+  request left, newest first; `todo` one to-do by its ID; `open_todos` the kept count of a task (its primary key, no
+  read counts rows); `pull_of` a pull request of a listed core repository by `owner/name` and number, with its head
+  and counts (two rows by key). Every read names the organization and answers only its rows. The ranges' indexes do
+  not name the organization, so every read of a range first reads the organization of the row that owns the range by
+  its key (the repository for the ranges of a pull request, the task for its to-dos, the record for its findings) and
+  reads no range for another organization: two statements, an empty answer in one.
+
+Records in addition (switch `pull_records`; the review comment decides, whatever `records_decide` says)
+- `review_recorded`: the review record of a run at a head, one probe of `pull_record_review`.
+- `compare_with_comment`, `compare_with_record`: a review record and the review comment of the same head and run are
+  compared where the second of them arrives - the record in the registration that stores it, the comment in the
+  reader's write of it - and the pull request's row counts whether they agreed (`agrees`, `count_agreement`,
+  `core_pull.record_agreed` and `record_differed` of migration `20261223190000_pull_record_agreement`): one probe and
+  one update by key.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, LiteralString
 from uuid import UUID
@@ -146,8 +180,9 @@ of `pull_record_review`, read in this statement's snapshot, taken after the lock
 INSERT_TODO: LiteralString = (
     "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, session_id, created_by, created_at,"
     " state, state_at) VALUES (%(id)s, %(org)s, %(wg)s, %(task)s, %(position)s, %(origin)s, %(session)s, %(by)s,"
-    " %(now)s, 'open', %(now)s) RETURNING " + TODO_COLUMNS
+    " %(now)s, 'open', %(now)s) ON CONFLICT (id) DO NOTHING RETURNING " + TODO_COLUMNS
 )
+"""The new to-do; nothing for an ID that exists already (primary key), which the caller refuses (`todo_exists`)."""
 FINISH: LiteralString = (
     "UPDATE hub.task_todo_item SET state = 'done', state_at = %(now)s, done_repo_id = %(repo)s,"
     " done_number = %(number)s, done_head_sha = %(head)s, done_session_id = %(session)s, done_by = %(by)s"
@@ -162,6 +197,23 @@ REOPEN: LiteralString = (
     " done_head_sha = NULL, done_session_id = NULL, done_by = NULL, dropped_by = NULL"
     " WHERE id = %(todo)s AND state IN ('done', 'dropped') RETURNING " + TODO_COLUMNS
 )
+
+INSERT_REVIEW: LiteralString = (
+    "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, model,"
+    " model_read, author, at, read_at, blocks_merge) SELECT %(id)s, p.org_id, p.repo_id, p.number, %(record)s,"
+    " %(run)s, %(head)s, %(result)s, %(defects)s, %(model)s, true, p.author, %(at)s, %(now)s, %(blocks)s"
+    " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s AND p.org_id = %(org)s"
+    " ON CONFLICT (record_id) WHERE record_id IS NOT NULL DO NOTHING RETURNING id"
+)
+"""The row of `hub.core_review` of a review record (`decide_review`; key `core_pull_repo_id_number_key`, unique index
+`core_review_record`): its result is the record's merge blockers - `defects` with their count, else `no_defect` -, the
+model of Review 2 when every lane names the same one, `blocks_merge` of Review 2 exactly when it has a merge blocker,
+and the pull request's author as the author, so every reader that counts the author's review comments counts it."""
+COORDINATED: LiteralString = (
+    "SELECT 1 FROM hub.core_repo WHERE id = %s AND org_id = %s AND unlisted_at IS NULL AND coordinated"
+)
+"""The record's repository is one whose Ready, CI and merge the hub decides: listed and coordinated, the scope of the
+flow (`agent_hub.prflow.store`) and of the stored decision (`agent_hub.evaluation.decide`); primary key."""
 
 RECORD: LiteralString = "SELECT " + RECORD_COLUMNS + " FROM hub.pull_record WHERE id = %s AND org_id = %s"
 RECORDS_OF_PULL: LiteralString = (
@@ -200,6 +252,37 @@ TODOS_OF_PULL_BEFORE: LiteralString = (
 )
 """A page of the to-dos a pull request left, newest first (`task_todo_item_pull`, read backwards; the to-dos of one
 record take ascending IDs in the order of their findings)."""
+TODO: LiteralString = "SELECT " + TODO_COLUMNS + " FROM hub.task_todo_item WHERE id = %s AND org_id = %s"
+"""One to-do of the organization by its ID (primary key)."""
+OPEN_TODOS: LiteralString = "SELECT open_todos FROM hub.task WHERE id = %s AND org_id = %s"
+"""The kept count of open to-dos of a task of the organization (primary key): no read counts rows."""
+REVIEW_RECORDED: LiteralString = (
+    "SELECT blockers, todos, models FROM hub.pull_record WHERE repo_id = %s AND number = %s AND head_sha = %s"
+    " AND run = %s AND kind = 'review'"
+)
+"""The review record of a run at a head, if any (`pull_record_review`, one probe): the check of a new review record
+and the comparison of a newly read review comment with it."""
+COMMENT_REVIEW: LiteralString = (
+    "SELECT result, defects, model FROM hub.core_review WHERE repo_id = %s AND number = %s AND head_sha = %s"
+    " AND run = %s AND comment_id IS NOT NULL ORDER BY at DESC, id DESC LIMIT 1"
+)
+"""The newest review comment of a run at a head the reader keeps (`core_review_number`: the review rows of one pull
+request, a few per pull request), compared with a new review record."""
+AGREEMENT: LiteralString = (
+    "UPDATE hub.core_pull SET record_agreed = record_agreed + %(agreed)s,"
+    " record_differed = record_differed + %(differed)s WHERE repo_id = %(repo)s AND number = %(number)s"
+)
+"""The counts of the comparisons of review records with the review comments of the same head and run (key
+`core_pull_repo_id_number_key`; migration `20261223190000_pull_record_agreement`)."""
+PULL_OF: LiteralString = (
+    "SELECT p.repo_id, p.head_sha, p.open_blockers, p.todos_left, p.contained_open_todos, p.record_agreed,"
+    " p.record_differed FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
+    " WHERE r.org_id = %s AND r.full_name = %s AND r.unlisted_at IS NULL AND r.coordinated AND p.number = %s"
+)
+"""A pull request of a listed core repository of the organization, by `owner/name` in lower case and number, with its
+head and the counts of its records: two rows by key (`core_repo_listed_name`, `core_pull_repo_id_number_key`), the
+same pull requests the route `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` answers
+(`agent_hub.pulls.read.PULL`)."""
 
 
 # ---------------------------------------------------------------------------------------------------------- shapes
@@ -409,6 +492,13 @@ def _new_id(at: datetime) -> UUID:
 # ---------------------------------------------------------------------------------------------------------- writes
 
 
+def check(new: NewRecord) -> None:
+    """The clear facts of `new` against the closed lists and limits, as `insert_record` checks them first
+    (`params_invalid` with the reason); for a caller that decides before it writes (`agent_hub.operations.
+    review_records`)."""
+    _check(new)
+
+
 def _check(new: NewRecord) -> None:
     """The clear facts of `new` against the closed lists and limits (`params_invalid` with the reason)."""
     if new.kind not in lists.RECORD_KINDS:
@@ -606,10 +696,12 @@ def add_todo(
     now: datetime,
     session: UUID | None = None,
     by: UUID | None = None,
+    todo_id: UUID | None = None,
 ) -> Todo:
     """A new open to-do at the end of the list of the task of the organization (`order`, `person` with `by`, `session`
     with `session`; a `review` to-do comes only from `insert_record`); a task of another organization is
-    `not_found`."""
+    `not_found`. `todo_id` is the to-do's ID when the caller names one (module docstring), an ID that exists already is
+    `conflict` (reason `todo_exists`)."""
     if origin not in lists.TODO_ORIGINS or origin == "review":
         raise _refuse("params_invalid", "origin")
     if (origin == "person" and by is None) or (origin == "session" and session is None):
@@ -620,7 +712,7 @@ def add_todo(
         row = connection.execute(
             INSERT_TODO,
             {
-                "id": _new_id(now),
+                "id": _new_id(now) if todo_id is None else todo_id,
                 "org": org,
                 "wg": wg,
                 "task": task,
@@ -631,6 +723,8 @@ def add_todo(
                 "now": now,
             },
         ).fetchone()
+        if row is None:
+            raise _refuse("conflict", "todo_exists")
     return _todo(row)
 
 
@@ -701,6 +795,69 @@ def reopen_todo(connection: Any, org: UUID, task: UUID, todo: UUID, *, now: date
     return _todo(row)
 
 
+@dataclass(frozen=True)
+class Decided:
+    """What `decide_review` did: whether it wrote the review row, whether the review columns of the pull request changed
+    (the caller sends the frame `pulls` after its commit), and what became of the dispatch of the light checks
+    (`prflow.jobs.on_record`; `off` while the switch is off, `outside` for a repository the hub does not coordinate)."""
+
+    written: bool
+    changed: bool
+    dispatch: str
+
+
+def decide_review(connection: Any, stored: Stored, *, switches: Any, now: datetime) -> Decided:
+    """The review record `stored` decides (module docstring, `decide_review`); `switches` are the hub's features. Run in
+    the transaction of `insert_record` (a savepoint when the caller holds one) after it; a record of another kind, a
+    record of a repository the hub does not coordinate (`COORDINATED`) or a call while `records_decide` is off writes
+    nothing."""
+    from agent_hub.features import RECORDS_DECIDE  # noqa: PLC0415
+    from agent_hub.prflow import jobs as flow  # noqa: PLC0415 - the flow imports the coordinator and the merge queue
+    from agent_hub.pulls import records as kept  # noqa: PLC0415
+
+    record = stored.record
+    if record.kind != "review" or record.counts is None or not switches.enabled(RECORDS_DECIDE):
+        return Decided(False, False, "off")
+    if connection.execute(COORDINATED, (record.repo, record.org)).fetchone() is None:
+        return Decided(False, False, "outside")
+    blockers = record.counts["merge_blocker"]
+    run = int(record.run or 0)
+    models = set(record.models or ())
+    clean_review1 = run == 1 and blockers == 0
+    with connection.transaction():
+        # planned on the facts of the head as they are before the record's review row makes them stale
+        planned = (
+            flow.plan_record(connection, record.repo, record.number, record.head, switches=switches, now=now)
+            if clean_review1
+            else None
+        )
+        row = connection.execute(
+            INSERT_REVIEW,
+            {
+                "id": _new_id(now),
+                "record": record.id,
+                "run": run,
+                "head": record.head,
+                "result": "defects" if blockers else "no_defect",
+                "defects": blockers,
+                "model": next(iter(models)) if run == 2 and len(models) == 1 else None,
+                "at": record.at,
+                "now": now,
+                "blocks": (blockers > 0) if run == 2 else None,
+                "repo": record.repo,
+                "number": record.number,
+                "org": record.org,
+            },
+        ).fetchone()
+        if row is None:
+            return Decided(False, False, "known")
+        changed = kept.write_reviews(connection, record.repo, record.number, now)
+        dispatch = "not_clean"
+        if planned is not None:
+            dispatch = flow.record_planned(connection, planned, switches=switches, now=now)
+    return Decided(True, changed, dispatch)
+
+
 # ----------------------------------------------------------------------------------------------------------- reads
 
 
@@ -757,6 +914,121 @@ def findings(connection: Any, org: UUID, record_id: UUID) -> list[FindingRow]:
     return [_finding(row) for row in rows]
 
 
+@dataclass(frozen=True)
+class Counts:
+    """The counts of the records of a pull request (`hub.core_pull`): merge blockers at the head, to-dos left, open
+    to-dos of the contained tasks, and the comparisons of review records with the review comments of the same head and
+    run that agreed and that differed (`agrees`)."""
+
+    open_blockers: int
+    todos_left: int
+    contained_open_todos: int
+    agreed: int
+    differed: int
+
+    def api(self) -> dict[str, Any]:
+        """The counts in an answer of the Agent API (docs/platform/pull-request-records.md, "Shapes")."""
+        return {
+            "open_blockers": self.open_blockers,
+            "todos_left": self.todos_left,
+            "contained_open_todos": self.contained_open_todos,
+            "agreement": {"agreed": self.agreed, "differed": self.differed},
+        }
+
+
+@dataclass(frozen=True)
+class PullOf:
+    """A pull request the record routes read (`pull_of`): its repository's row, its head and its counts."""
+
+    repo: UUID
+    head: str
+    counts: Counts
+
+
+def pull_of(connection: Any, org: UUID, full_name: str, number: int) -> PullOf | None:
+    """The pull request `number` of the listed core repository `full_name` (`owner/name` in lower case) of the
+    organization with its head and counts (`PULL_OF`), None for an unknown one."""
+    row = connection.execute(PULL_OF, (org, full_name, number)).fetchone()
+    if row is None:
+        return None
+    return PullOf(row[0], row[1], Counts(*(int(value) for value in row[2:])))
+
+
+def pull_extension(connection: Any, org: UUID, full_name: str, number: int, *, head: str) -> dict[str, Any]:
+    """The fields `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` adds while `pull_records` is on: `counts` and
+    `head_records`, the review record of each run and the newest record of every other kind at `head` (`pull_of`,
+    `head_records`: three rows by key and one statement of at most seven rows). `head` is the head the route's own
+    read returned (`head_sha` of its answer), never the head `pull_of` reads again: a push that moves the head between
+    the two statements (each reads the rows committed when it starts) would otherwise answer the records of the new
+    head beside the old head. The stored decision (`hub.core_pull_decision`) is not served: serving it is the change
+    of its own that ADR-1869 names. `not_found` for an unknown pull request, as the route's own read answers it."""
+    pull = pull_of(connection, org, full_name, number)
+    if pull is None:
+        raise HubError("not_found")
+    found = head_records(connection, org, pull.repo, number, head)
+    # the merge blockers at the answer's head: those of its review records, so a kept count of an older head
+    # (the column is written only for a record at the current head) is never served
+    blockers = sum((item.counts or {}).get("merge_blocker", 0) for item in found if item.kind == "review")
+    counts = replace(pull.counts, open_blockers=blockers)
+    return {"counts": counts.api(), "head_records": [item.api() for item in found]}
+
+
+ReviewFacts = tuple[int, int, tuple[str, ...]]
+"""The facts of a review record a comment is compared with: merge blockers, to-dos and the model of each lane."""
+CommentFacts = tuple[str, int | None, str | None]
+"""The facts of a review comment a record is compared with: its result, defects and model (`hub.core_review`)."""
+
+
+def review_recorded(connection: Any, repo: UUID, number: int, head: str, run: int) -> ReviewFacts | None:
+    """The review record of `run` at `head` of a pull request (`REVIEW_RECORDED`), None without one."""
+    row = connection.execute(REVIEW_RECORDED, (repo, number, head, run)).fetchone()
+    return None if row is None else (int(row[0]), int(row[1]), tuple(row[2]))
+
+
+def agrees(comment: CommentFacts, record: ReviewFacts, run: int) -> bool:
+    """A review comment and the review record of the same head and run say the same: the comment is valid, its defects
+    are the record's merge blockers and to-dos (a hint is no defect), and a Review 2 comment names a model, which is the
+    model of every lane of the record: a Review 2 comment whose model the reader could not read agrees with none."""
+    result, defects, model = comment
+    blockers, todos, models = record
+    if result == "invalid" or defects is None or int(defects) != blockers + todos:
+        return False
+    return run != 2 or (model is not None and set(models) == {model})
+
+
+def count_agreement(connection: Any, repo: UUID, number: int, *, agreed: bool) -> None:
+    """Count one comparison of a review record with a review comment on the pull request's row (`AGREEMENT`)."""
+    connection.execute(AGREEMENT, {"agreed": int(agreed), "differed": int(not agreed), "repo": repo, "number": number})
+
+
+def compare_with_comment(
+    connection: Any, repo: UUID, number: int, head: str, *, run: int, record: ReviewFacts
+) -> bool | None:
+    """Compare a new review record with the newest review comment of its head and run the reader keeps and count it
+    (`agrees`, `count_agreement`); None, counting nothing, while no such comment is read yet: the reader compares it
+    when it arrives (`compare_with_record`)."""
+    row = connection.execute(COMMENT_REVIEW, (repo, number, head, run)).fetchone()
+    if row is None:
+        return None
+    agreed = agrees((str(row[0]), None if row[1] is None else int(row[1]), row[2]), record, run)
+    count_agreement(connection, repo, number, agreed=agreed)
+    return agreed
+
+
+def compare_with_record(
+    connection: Any, repo: UUID, number: int, head: str, *, run: int, comment: CommentFacts
+) -> bool | None:
+    """Compare a review comment the reader reads for the first time with the review record of its head and run and
+    count it (`agrees`, `count_agreement`); None, counting nothing, without such a record: the record is compared when
+    it arrives (`compare_with_comment`)."""
+    record = review_recorded(connection, repo, number, head, run)
+    if record is None:
+        return None
+    agreed = agrees(comment, record, run)
+    count_agreement(connection, repo, number, agreed=agreed)
+    return agreed
+
+
 def todos_of_task(connection: Any, org: UUID, task: UUID, after: int = 0) -> Page:
     """A page of the to-dos of a task of the organization by position; `after` is the `next` of the page before (a
     position). A task of another organization is an empty page, read by its key alone."""
@@ -780,3 +1052,17 @@ def todos_of_pull(connection: Any, org: UUID, repo: UUID, number: int, before: U
         rows = connection.execute(TODOS_OF_PULL_BEFORE, {**params, "id": before}).fetchall()
     found = [_todo(row) for row in rows[: lists.PAGE]]
     return Page(found, found[-1].id if len(rows) > lists.PAGE else None)
+
+
+def todo(connection: Any, org: UUID, todo_id: UUID) -> Todo | None:
+    """The to-do `todo_id` of the organization (primary key), None for an unknown one or one of another
+    organization."""
+    row = connection.execute(TODO, (todo_id, org)).fetchone()
+    return None if row is None else _todo(row)
+
+
+def open_todos(connection: Any, org: UUID, task: UUID) -> int | None:
+    """The kept count of open to-dos of the task of the organization (primary key), None for an unknown task or one of
+    another organization."""
+    row = connection.execute(OPEN_TODOS, (task, org)).fetchone()
+    return None if row is None else int(row[0])

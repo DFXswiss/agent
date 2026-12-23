@@ -61,6 +61,12 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   end that names `moved_target` - the version of the hub's rule the final text matched in the guest - also becomes the
   outbox audit `session.target_moved {rule, at}` (`target_moved`); the runner only carries it, never the text, and
   the hub decides and answers (`agent_hub.movedtarget`).
+- The early-stop check (#2194): a `session.state idle` of a main session's normal turn end that names `early_stop
+  {rule, cause}` - the version of the hub's rule the final text matched in the guest and the kind of the early stop -
+  also becomes the outbox audit `session.stopped_early {rule, cause, at, turn}` (`stopped_early`); the runner only
+  carries it, never the text, and the hub decides and continues the session (`agent_hub.earlystop`). `turn` is the
+  number of the turn that ended: every `prompt_accepted` of a main session counts one more turn in the runner's store
+  (`records.turn_began`, `runner.session_turn`), and the hub's continuation carries the number back (#2310).
 
 A record whose body cannot be turned into an item (`JournalRecordInvalid`, a draft refused by the seal checks) is
 skipped with a fact line; the cursor moves on, so one bad record never blocks the journal. Not so a `session.state`
@@ -91,6 +97,10 @@ CONTEXT_FACT = "session.context_fact"
 """The outbox audit action of the facts of a conversation that no longer fits (module docstring)."""
 TARGET_MOVED = "session.target_moved"
 """The outbox audit action of a turn end whose final text matched the hub's moved-target rule (module docstring)."""
+STOPPED_EARLY = "session.stopped_early"
+"""The outbox audit action of a turn end whose final text matched the hub's early-stop rule (module docstring)."""
+EARLY_CAUSES = frozenset({"question", "announced", "open"})
+"""The kinds of an early stop the guest's contract names (`contracts/guest/journal/record.json`)."""
 OVERFLOW = "overflow"
 TURN_FAILED = "turn_failed"
 TURN_FINISHED = "turn_finished"
@@ -206,6 +216,29 @@ async def target_moved(journal: Any, conn: AsyncConnection[Any], session: LocalS
     await _audit(journal, conn, session, action=TARGET_MOVED, result="ok", detail=detail)
 
 
+async def stopped_early(
+    journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord, at: str
+) -> None:
+    """The outbox audit `session.stopped_early {rule, cause, at, turn}` of a main session whose guest found that the
+    final text of the turn ended early (module docstring; #2194): the rule's version and the kind the guest named
+    (`early_stop`), `at` the device time of the `idle` transition of that very turn end, enqueued before it in the same
+    transaction, which the hub binds the case to, and `turn` the number of the turn that ended
+    (`records.turn_of`, #2310), which the hub's continuation carries back - never the text. Nothing for a subagent, a
+    failed turn, a turn the store counted none of, or a record without a usable `early_stop`; the hub decides whether
+    the session is continued (`agent_hub.earlystop`)."""
+    early = record.body.get("early_stop")
+    if session.depth != 0 or record.body.get("stop_error") is not None or not isinstance(early, Mapping):
+        return
+    version, cause = early.get("rule"), early.get("cause")
+    if type(version) is not int or version < 1 or cause not in EARLY_CAUSES:
+        return  # the guest's contract names a positive version and a known kind; the hub checks the rest
+    turn = await records.turn_of(conn, session.id)
+    if turn < 1:
+        return  # no turn began on this store (a store wiped since): nothing names the turn the hub would answer
+    detail: dict[str, object] = {"rule": version, "cause": cause, "at": at, "turn": turn}
+    await _audit(journal, conn, session, action=STOPPED_EARLY, result="ok", detail=detail)
+
+
 # -- session.state ---------------------------------------------------------------------------------------------------
 
 
@@ -265,11 +298,15 @@ async def session_state(journal: Any, conn: AsyncConnection[Any], record: Journa
     kept = deferred.mark(conn)
     try:
         async with conn.transaction():
-            await _apply_state(journal, conn, session, record)
+            # transitions carry the device time (05-runner.md section 6.1), never the guest's clock; the early stop of
+            # the turn names the same time, so the hub binds it to exactly this turn's end (#2194)
+            at = str(journal.env.at())
+            await _apply_state(journal, conn, session, record, at)
             if record.body.get("state") == "idle" and session.state != "idle":  # a turn's end, not an ID update
                 ended = TURN_FINISHED if record.body.get("stop_error") is None else TURN_FAILED
                 await context_fact(journal, conn, session, ended, record)
                 await target_moved(journal, conn, session, record)
+                await stopped_early(journal, conn, session, record, at)
     except ValueError as exc:
         deferred.forget(conn, kept)  # the outbox items of the refused report go with its savepoint
         journal.env.log(
@@ -360,10 +397,10 @@ UNREADABLE = "guest_unreachable"
 form the runner understands (`15-prerequisites.md`)."""
 
 
-async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord) -> None:
+async def _apply_state(
+    journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord, at: str
+) -> None:
     state, reason, claude_id = _state_fields(record)
-    # transitions carry the device time (05-runner.md section 6.1), never the guest's clock
-    at = str(journal.env.at())
     fields: dict[str, object] = {}
     if claude_id is not None and claude_id != session.claude_session_id:
         fields["claude_session_id"] = claude_id
@@ -384,6 +421,8 @@ async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalS
             reason = kind or reason
             if session.depth == 0:
                 await _turn_began(journal, conn, session, record.body.get("prompt_id"), kind)
+                # every accepted prompt is a new turn, also typed text and a platform prompt (#2310)
+                await records.turn_began(conn, session.id)
         elif session.depth == 0 and target in TURN_ENDS:
             # the turn ended: it is never cut (ADR-631 section 6), only the next one that begins
             moves_of(journal.env.context).turns.pop(session.id, None)
