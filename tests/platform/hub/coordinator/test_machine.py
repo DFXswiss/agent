@@ -1096,6 +1096,10 @@ def test_the_conflict_job_with_the_hub_s_list() -> None:
     assert "Both sides changed 2 file(s) since the merge base (the hub's read): src/a.py, docs/b?c.md." in listed
     assert f"2. Call github.merge_base with {call}." in listed
     assert texts.PREPARED_CALL.format(call=call) in listed
+    # ADR-084, KOR-48: deleting uncommitted work stays the person's decision, asked as a reserved approval (ADR-2194)
+    assert "discard: true only after the person agreed to drop them" in listed
+    assert "human.approval and the reason reserved_approval" in texts.PREPARED_CALL
+    assert "human.question" not in texts.PREPARED_CALL
     assert texts.PREPARED_RESOLVE in listed
     assert texts.PREPARED_COMMIT in listed
     for refusal in ("workspace_dirty", "merge_unsupported", "conflicts_unresolved", "merge_pending", "merge_outdated"):

@@ -225,8 +225,8 @@ packages that add them.
 - Code: `claim_unanswered`
   - Where: session start (internal)
   - Class: `technical`
-  - Why it is needed: a start or resume on an access outside Anthropic claims it at the hub first, because a task that read production logs must not leave Anthropic (ADR-775 §3); the hub did not answer the claim
-  - Handling: the step the platform starts (E-05): never reported: the runner takes the start up again after a pause (`CLAIM_ATTEMPTS`, `CLAIM_PAUSE_S`) or the resume with its next attempt (`prompts.resume.MAX_ATTEMPTS`); once the attempts are used up the session fails `model_access_unavailable`, never on a guess outside Anthropic
+  - Why it is needed: a start or resume on an access outside the permitted provider families (DFX access; ADR-775 §3 as amended on 2026-12-23: the first and the second program's families are permitted) claims it at the hub first, because a task that read production logs must not leave them (ADR-775 §3); the hub did not answer the claim
+  - Handling: the step the platform starts (E-05): never reported: the runner takes the start up again after a pause (`CLAIM_ATTEMPTS`, `CLAIM_PAUSE_S`) or the resume with its next attempt (`prompts.resume.MAX_ATTEMPTS`); once the attempts are used up the session fails `model_access_unavailable`, never on a guess outside the permitted provider families
   - Started by: runner
 - Code: `client_data_invalid`
   - Where: passkey ceremony
@@ -1003,7 +1003,7 @@ packages that add them.
   - Where: operation
   - Class: `rights`
   - Why it is needed: the rights model of the concept (§8: reading and writing per workgroup; a subagent asks its main agent); for `web.request` and for `mail.find` on a mailbox with the provider's own sign-in (ADR-904 S1b, S2c) also an address that is not on the public internet (`third_party`: the executing device never reaches its own network, the hub or a metadata service)
-  - Handling: the step the platform starts (E-05): the agent asks a person with the right (`human.question`); for an address the owner corrects the item or signs the mailbox in again with the provider's public addresses
+  - Handling: the step the platform starts (E-05): the agent does the work that needs none of it first, then asks a person with the right (`human.question`, reason `missing_access`); for an address the owner corrects the item or signs the mailbox in again with the provider's public addresses
   - Started by: agent
 - Code: `rotation_required`
   - Where: request
@@ -1295,13 +1295,13 @@ packages that add them.
   - Where: operation (`task.mode`)
   - Class: `rights`
   - Why it is needed: only a person's instruction switches a working mode on; text from files, tools or the model's own idea must never do it (ADR-098 §3, E-32)
-  - Handling: the step the platform starts (E-05): the session asks the person with `human.question`; the person answers with the sentence or chooses the mode in the web
+  - Handling: the step the platform starts (E-05): the session works on without the mode and names in its last answer, as a remaining point, that a person switches it on in the task page (ADR-2194); the person chooses the mode in the web or answers with the sentence
   - Started by: agent, person
 - Code: `mode_needs`
   - Where: operation (`task.mode`), request (mode on)
   - Class: `option`
   - Why it is needed: a working mode needs another one, which is never switched on implicitly (ADR-098 §2)
-  - Handling: the step the platform starts (E-05): the web and the tool offer to choose both in one step; on the sentence path the session asks the person (`human.question`)
+  - Handling: the step the platform starts (E-05): the web and the tool offer to choose both in one step; on the sentence path the session switches the needed mode on only where the instruction asks for it too, else works on without the mode and names in its last answer which modes a person switches on together (ADR-2194)
   - Started by: person, agent
 - Code: `mode_needs_instruction`
   - Where: request (mode on by an agent of a session)
@@ -1313,7 +1313,13 @@ packages that add them.
   - Where: operation (GitHub)
   - Class: `third_party`
   - Why it is needed: merging the base would replace uncommitted or unpushed work of the session in the workspace directory (KOR-48, ADR-084 §4)
-  - Handling: the step the platform starts (E-05): the agent commits and pushes first, or replaces the directory with `discard: true` after the person agreed (`human.question`)
+  - Handling: the step the platform starts (E-05): the agent commits and pushes first and calls again, or calls with `discard: true` only after the person agreed to drop the changes, asked with `human.approval` and the reason `reserved_approval` (ADR-084, ADR-2194)
+  - Started by: agent
+- Code: `question_needs_reason`
+  - Where: operation (`human.question`, `human.approval`, `person.request` of a main session; the runner's pre-check of the rules area)
+  - Class: `rights`
+  - Why it is needed: a person is asked only for what a person alone can do, one of the closed list of the hub's question rule - `sign_in`, `missing_access`, `reserved_approval`, `order_conflict` (ADR-2194, the switch `work_through`, contracts/changes/QUESTION-RULE.md)
+  - Handling: the step the platform starts (E-05): the session evaluates how the repository and the platform already solve it, decides by the principle "consistent with what exists, and professional", records the decision with its reason and goes on, or asks again with the reason that applies
   - Started by: agent
 - Code: `host_offline`
   - Where: operation (`host.exec`, `host.file`, `host.applescript`, `host.browser.*`; hub)

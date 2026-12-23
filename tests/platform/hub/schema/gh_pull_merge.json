@@ -19,15 +19,15 @@
   "notes": {
     "columns": [
       "GitHub's answer whether a pull request can be merged, per head commit and base tip, and its comparison with the",
-      "pull reader's answer (ADR-2032 S6, migration 20261223115756_github_mirror_merge_reads)"
+      "pull reader's answer (ADR-2032 S6, migration 20261223172403_github_mirror_merge_reads)"
     ],
     "primary_key": [
       "one answer per GitHub repository, pull request, head commit and base tip (ADR-2032 S6,",
-      "migration 20261223115756_github_mirror_merge_reads)"
+      "migration 20261223172403_github_mirror_merge_reads)"
     ],
     "writer": [
       "a merge state read is queued, answered and closed, an answer kept once and compared once, a count added to, a",
-      "position moved; nothing is deleted (E-66, ADR-2032 S6, migration 20261223115756_github_mirror_merge_reads)"
+      "position moved; nothing is deleted (E-66, ADR-2032 S6, migration 20261223172403_github_mirror_merge_reads)"
     ]
   }
 }

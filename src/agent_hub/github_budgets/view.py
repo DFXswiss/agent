@@ -23,6 +23,11 @@ below the floor of its lane; a write never waits.
   the rate does not foresee (a burst of writes, the operations held to a reset): `WRITE_RESERVE_SHARE` (15 %) of the
   limit at the start of the window, falling with the time left to `WRITE_RESERVE_END_SHARE` (5 %) at the reset. Reads
   never use it, so writes never meet GitHub's 0.
+- `fair`: the read floor plus what the reads need until the reset at their measured rate, times
+  `FAIR_DEMAND_FACTOR` (ADR-1051 addendum of 2026-12-23). Below it a session that spent more than its even part of
+  the window waits (the fair share, `agent_runner.github.quota.Budget.hold`); above it the reads' own demand until the
+  reset is covered, so no session waits for another one. It is never below `read` and equals it while no read was
+  measured; it falls with the time left like the read floor.
 - `background`: the read floor plus what the reads need until the reset at their measured rate, at least
   `BACKGROUND_SHARE` (40 %) of the limit. Background work (the conflict watch, the outcome reads) only uses what the
   steps a person waits for leave over in the window, and it is paced: once what it counted in the window reached
@@ -72,6 +77,12 @@ BACKGROUND_PACE_SHARE = 0.25
 """Background work spends at most this share of the limit per window, paced over the window (`floors`): on
 2026-12-22 it took 1 852 and 2 679 requests within five minutes at the turn of a window, before the reads held to the
 reset got theirs."""
+FAIR_DEMAND_FACTOR = 1.25
+"""The reads' demand until the reset that the `fair` floor keeps (`floors`), as a multiple of their measured rate. The
+rate is measured over the last hour (`RATE_S`) and counts only the reads that were sent: a read the scheduler held is
+no demand of the rate until it goes. In the hour from 11:00 UTC on 2026-12-23 (DFX App installation, `core`, 7 850)
+365 reads were held next to about 2 300 sent, about 16 % on top of the rate; a quarter (575 on 2 300) covers that and
+leaves about 9 % of the rate (about 210 an hour) for a burst."""
 HELD_S = 900.0
 """The time over which holds are shown and alarmed."""
 BUCKET_S = 60.0
@@ -166,20 +177,23 @@ def floors(
     *,
     background_spent: int | None = None,
 ) -> dict[str, int]:
-    """The floors of the read and the background lane (module docstring). `background_spent` is what background work
-    counted in this window so far, the minute the window turned in counted in full: once it reached its paced share
-    (`BACKGROUND_PACE_SHARE` of the limit times the part of the window that has passed, at least a minute's),
-    background waits (its floor is the limit) until the window has passed further, so it never takes the budget at the
-    turn of a window before the reads held to the reset."""
+    """The floors of the read and the background lane and the floor of the fair share (`fair`; module docstring).
+    `background_spent` is what background work counted in this window so far, the minute the window turned in counted
+    in full: once it reached its paced share (`BACKGROUND_PACE_SHARE` of the limit times the part of the window that
+    has passed, at least a minute's), background waits (its floor is the limit) until the window has passed further, so
+    it never takes the budget at the turn of a window before the reads held to the reset. Arithmetic only: no
+    statement."""
     left = min(max(reset - now, 0.0) / HOUR_S, 1.0)
     margin = WRITE_RESERVE_END_SHARE + (WRITE_RESERVE_SHARE - WRITE_RESERVE_END_SHARE) * left
     read = math.ceil(limit * margin) + math.ceil(rates.get("write", 0.0) * left)
-    background = max(math.ceil(limit * BACKGROUND_SHARE), read + math.ceil(rates.get("read", 0.0) * left))
+    reads = rates.get("read", 0.0) * left
+    fair = read + math.ceil(reads * FAIR_DEMAND_FACTOR)
+    background = max(math.ceil(limit * BACKGROUND_SHARE), read + math.ceil(reads))
     if background_spent is not None:
         passed = max(1.0 - left, BUCKET_S / HOUR_S)
         if background_spent >= math.ceil(limit * BACKGROUND_PACE_SHARE * passed):
             background = max(background, limit)
-    return {"read": read, "background": background}
+    return {"read": read, "fair": fair, "background": background}
 
 
 def low(limit: int, remaining: int, reset: float, now: float) -> bool:

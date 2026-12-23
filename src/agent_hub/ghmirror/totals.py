@@ -52,10 +52,10 @@ NAMES_MAX = 60
 OTHER = "other"
 OUTCOMES = ("projected", "skipped", "failed", "unreadable")
 """The outcomes of a delivery, counted by the name of its event or action."""
-ROWS_MAX = len(OUTCOMES) * (NAMES_MAX + 1) + 4 + 2 * 7 + 2 * 8 + 5 * 5
-"""Rows `hub.gh_total` holds at most: the names of the four outcomes with `OTHER`, the ties of four tables, the
-differences found of two subjects by seven causes, the rows of `hub.gh_compare` by two subjects and eight causes and the
-open reasons of five kinds by five causes."""
+ROWS_MAX = len(OUTCOMES) * (NAMES_MAX + 1) + 7 + 2 * 7 + 2 * 8 + 8 * 5
+"""Rows `hub.gh_total` holds at most: the names of the four outcomes with `OTHER`, the ties of seven tables (S4 adds
+three), the differences found of two subjects by seven causes, the rows of `hub.gh_compare` by two subjects and eight
+causes and the open reasons of eight kinds (S4 adds three) by five causes."""
 PAGE = 5_000
 """Rows one statement of the check reads."""
 

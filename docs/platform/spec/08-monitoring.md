@@ -419,6 +419,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Source of the counters and gauges of the mirror (amended on 2026-12-23, #2110): the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`), moved in the same statement as the rows of `hub.gh_count`, `hub.gh_compare` and `hub.gh_sync_reason` they total, so the textfile and `GET /v1/platform/github-mirror` read at most `totals.ROWS_MAX` rows and count none of those rows.
     An outcome of `agent_hub_github_mirror_deliveries_total` names at most `totals.NAMES_MAX` events or actions; every further one is counted under the name `other`.
     `agent-hub ghmirror totals` checks the totals against their rows (runbook `hub-operation.md`).
+    Since ADR-2032 S4 the ties also name S4's three tables and the open reasons its three kinds (`check_run`, `status`, `workflow_run`).
 - Metric: `agent_hub_github_mirror_merge_events_total` (the synchronizer's read by event of the merge state, ADR-2032 S6, `agent_hub.ghmirror.merges`: pushes walked and pull requests queued, queries sent and each read's outcome, each comparison's cause; only while the switch `github_mirror_reads` is on)
   - Type: counter
   - Labels: `kind` (`push`, `read`, `compare`), `name` (the closed set `merges.NAMES`)
