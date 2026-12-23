@@ -96,7 +96,8 @@ def _bound(desk: Desk, **params: str) -> tuple[bool, str | None]:
 def test_full_reason_names_the_bound_that_is_reached(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     """`full_reason` names which bound refuses a new rule, organization-wide also on a topic's answer: null while
     neither is reached, `live` at `LIVE_MAX` rules not archived (archiving one frees a place), `stored` at `STORED_MAX`
-    rules in all (archiving frees none) - `stored` also when both are reached, since archiving cannot help then."""
+    rules in all (archiving frees none) - `stored` also when both are reached, since archiving cannot help then; the
+    refusal of a new rule names the same bound with its limit and usage (`detail.quota`)."""
     estate, other = topic(desk), topic(desk)
     monkeypatch.setattr(store, "LIVE_MAX", 2)
     monkeypatch.setattr(store, "STORED_MAX", 4)
@@ -109,17 +110,27 @@ def test_full_reason_names_the_bound_that_is_reached(desk: Desk, monkeypatch: py
     _archive(desk, first)
     assert _bound(desk) == (False, None)
     rule(desk, spec("task_created", DONE))
-    # two live, three stored: the live bound alone
+    # two live, three stored: the live bound alone, and the refusal names it
     assert _bound(desk) == (True, "live")
+    assert _refused(desk, estate) == {"scope": "object", "limit": 2, "used": 2}
     _archive(desk, str(_list(desk)["rules"][0]["rule_id"]))
     rule(desk, spec("task_created", DONE))
-    # two live and four stored: both reached - the stored bound, which archiving cannot free
+    # two live and four stored: both reached - the stored bound, which archiving cannot free, in the list and in the
+    # refusal of a new rule alike
     assert _bound(desk) == _bound(desk, topic=estate) == (True, "stored")
+    assert _refused(desk, estate) == {"scope": "object", "limit": 4, "used": 4}
     _archive(desk, str(_list(desk)["rules"][0]["rule_id"]))
     # one live rule of two, four stored: the stored bound alone
     assert _bound(desk) == _bound(desk, topic=estate) == (True, "stored")
-    refused = save(desk, spec("task_created", DONE, topic=estate))
-    assert (refused.status_code, refused.json()["error"]) == (413, "quota_exceeded"), refused.text
+    assert _refused(desk, estate) == {"scope": "object", "limit": 4, "used": 4}
+
+
+def _refused(desk: Desk, topic_id: str) -> Any:
+    """The quota a new rule is refused with: `413 quota_exceeded` and its `detail.quota`."""
+    refused = save(desk, spec("task_created", DONE, topic=topic_id))
+    body = refused.json()
+    assert (refused.status_code, body["error"]) == (413, "quota_exceeded"), refused.text
+    return body["detail"]["quota"]
 
 
 class _Interleaved:
