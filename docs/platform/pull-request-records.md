@@ -36,7 +36,8 @@ The reason for the second part is that reviews hold pull requests today which im
 - Besides reviews, these records are posted as comments today: the local CI report, the visual review, the release record, the coordinator's closing comment, the lists of findings a session posts, notices that a pull request waits or is blocked, and, in repositories that run the guard workflow, the guard's own records.
 
 Measured on the production hub on 2026-12-22 ([GitHub request inventory](github-request-inventory.md), section 0): the sessions of the platform's main workgroup made 28 comment operations in the measured hour; section 6.1 reckons each at about 6 GitHub requests.
-In the hour 11:43 to 12:43 UTC the hub received 65 `issue_comment` deliveries, all of its deliveries of that event and not only those of the main workgroup, and its reader answers each with a read of the pull request.
+In the hour 11:43 to 12:43 UTC the hub received 65 `issue_comment` deliveries across all workgroups.
+A delivery for a pull request queues a read of that pull request; pending reads of the same pull request are coalesced.
 
 ## Principles
 
