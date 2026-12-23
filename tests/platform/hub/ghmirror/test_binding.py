@@ -11,27 +11,33 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Repo
 from agent_hub.ghmirror import cli, compare
+from agent_hub.webhooks import deliveries
 from agent_hub.webhooks import store as webhooks
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.ghmirror.support import (
     ORG_HOOK,
     Connection,
     Sent,
+    counts,
     deliver,
     double,
     one,
     project_all,
     pull,
+    review_text,
 )
+from tests.platform.hub.ghmirror.test_compare import causes, core_pull, core_repo, core_review, walk
 
 NOW = FIXED_NOW
 OWNER = "invented-org"
 FORGER = "forger"
+SECOND = review_text("second-no-defect.txt")
+FIRST = review_text("first-no-defect.txt")
 
 
 def forged(changed: int = 0) -> Repo:
@@ -52,8 +58,29 @@ OPEN = (
 )
 
 
+EVERY_REASON = (
+    "SELECT kind, object_id, repository_id, owner, cause, seq, closed_seq FROM hub.gh_sync_reason ORDER BY seq, kind"
+)
+
+
 def rows(writer: Connection, table: str, columns: str) -> list[tuple[object, ...]]:
     return [tuple(row) for row in writer.execute(ROWS.format(table=table, columns=columns)).fetchall()]
+
+
+def reviewed(repo: Repo, action: str, at: int, text: str) -> Sent:
+    """Comment 41 on pull request 12 by the reviewer holding the A38 review `text`."""
+    return Sent("issue_comment", gh.issue_comment(repo, 12, action, at, comment=41, body=text, user="reviewer"))
+
+
+def stored_as(writer: Connection, sent: Sent, owner: str | None) -> int:
+    """Store `sent` under `owner` whatever owner its payload names (`support.stored` takes the payload's); its `seq`."""
+    body = json.dumps(sent.payload, separators=(",", ":")).encode("utf-8")
+    repository = None if owner is None else deliveries.repo_of(sent.payload)
+    action, digest = deliveries.action_of(sent.payload), webhooks.body_digest(body)
+    raw = webhooks.Raw(str(uuid.uuid4()), sent.hook, sent.event, action, owner, repository, {}, body, digest)
+    seq = webhooks.store_raw(writer, raw, NOW)
+    assert seq is not None
+    return seq
 
 
 def test_another_owner_s_hook_writes_rows_of_its_own_and_never_the_owner_s(writer: Connection) -> None:
@@ -146,7 +173,84 @@ def test_the_rebuild_binds_every_row_again_to_its_delivery_s_owner(writer: Conne
     assert writer.execute(OPEN).fetchall() == reasons  # the moved reason neither doubled nor lost
 
 
+def test_a_rebuild_replays_a_delivery_without_an_owner_as_nothing(writer: Connection) -> None:
+    """The replay's arm of a readable delivery without an owner (`projector._project`): it writes no row, records no
+    second reason and counts nothing, and no row of any owner changes."""
+    first = deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(12), "opened", 2000))], NOW)[0].seq
+    edited = Sent("pull_request", gh.pull_request(double(), pull(12, draft=True), "edited", 3000))
+    ownerless = stored_as(writer, edited, None)
+    assert [(step.outcome, step.name) for step in project_all(writer, NOW)] == [("failed", "pull_request")]
+    tables = {"gh_repo": "id, as_of", "gh_pull": "id, draft, as_of", "gh_pull_event": "pull_id, action"}
+    before = {table: rows(writer, table, columns) for table, columns in tables.items()}
+    assert before["gh_pull"] == [(OWNER, 1212, False, datetime.fromtimestamp(2000, UTC))]
+    reasons = writer.execute(EVERY_REASON).fetchall()
+    assert reasons == [("delivery", None, 7, None, "owner", ownerless, ownerless)]  # recorded closed, at its delivery
+    counted = counts(writer)
+    later = NOW + timedelta(minutes=1)
+    with writer.transaction():
+        cli.request_rebuild(writer, later)
+    steps = [(step.seq, step.outcome) for step in project_all(writer, later) if step.outcome != "rebuild"]
+    assert steps == [(first, "replayed"), (ownerless, "replayed")]
+    assert {table: rows(writer, table, columns) for table, columns in tables.items()} == before
+    assert writer.execute(EVERY_REASON).fetchall() == reasons
+    assert counts(writer) == counted
+
+
 def test_the_comparison_reads_only_the_rows_of_the_owner_its_repository_names(
+    writer: Connection, owner: Connection
+) -> None:
+    """Two owners hold rows of the same IDs of repository, pull request and comment under the same repository name;
+    each owner's reads and writes touch only its own rows, and the comparison reads the rows of the owner the name
+    names. The other owner's rows are stored as a delivery under an owner its payload does not name, which the route
+    never stores (`deliveries.owner_of`): the comparison must not rest on that."""
+    deliver(
+        writer,
+        [
+            Sent("pull_request", gh.pull_request(double(), pull(12), "opened", 5000)),
+            reviewed(double(), "created", 3700, SECOND),
+        ],
+        NOW,
+    )
+    tables = {
+        "gh_repo": "id, full_name, as_of",
+        "gh_pull": "id, repository_id, draft, labels, as_of",
+        "gh_comment": "id, repository_id, text_digest, as_of",
+        "gh_a38_review": "id, run, as_of",
+    }
+    before = {table: rows(writer, table, columns) for table, columns in tables.items()}
+    # older facts of the same IDs under the other owner: two of one time for the pull request and for the comment (ties)
+    for sent in (
+        Sent("pull_request", gh.pull_request(owned(9000), pull(12, draft=True, labels=["a"]), "labeled", 4000)),
+        Sent("pull_request", gh.pull_request(owned(9000), pull(12, draft=True, labels=["b"]), "labeled", 4000)),
+        reviewed(owned(9000), "edited", 3600, FIRST),
+        reviewed(owned(9000), "edited", 3600, SECOND),
+    ):
+        stored_as(writer, sent, FORGER)
+    assert [step.outcome for step in project_all(writer, NOW)] == ["projected"] * 4
+    after = {table: rows(writer, table, columns) for table, columns in tables.items()}
+    # the owner's rows stay as they were: every FIND and WRITE of the other owner's deliveries keyed by its own owner;
+    # an unbound FIND would have found the owner's newer row and skipped the other owner's facts
+    assert {table: [row for row in found if row[0] == OWNER] for table, found in after.items()} == before
+    keys = {"gh_repo": 7, "gh_pull": 1212, "gh_comment": 41, "gh_a38_review": 41}
+    assert {table: [row[:2] for row in found] for table, found in after.items()} == {
+        table: [(FORGER, key), (OWNER, key)] for table, key in keys.items()
+    }
+    assert [row[2] for row in after["gh_repo"]] == ["invented-org/mirror", "invented-org/mirror"]
+    held = writer.execute(OPEN).fetchall()
+    assert ("pull", 1212, FORGER, "tie") in held
+    assert ("comment", 41, FORGER, "tie") in held
+    assert not [reason for reason in held if reason[2] == OWNER and reason[3] == "tie"]
+    repo = core_repo(owner, "invented-org/mirror")
+    behind = core_pull(owner, repo, 12, 6000, draft=True)
+    review = core_review(owner, repo, 41, model="another-model")
+    assert (walk(writer, "pull"), walk(writer, "review")) == (1, 1)
+    # the owner's rows: its pull request is older than the reader's and differs in draft alone, and its record differs
+    # in the model alone, with no tie of the owner's; the other owner's rows would read as ties of other fields, and
+    # both of them beside the owner's would give a row twice, which `compare.WRITE` refuses
+    assert causes(writer) == {behind: ("mirror_behind", ["draft"]), review: ("projection", ["model"])}
+
+
+def test_a_repository_only_another_owner_s_hook_named_is_unknown_to_the_comparison(
     writer: Connection, owner: Connection
 ) -> None:
     deliver(writer, [Sent("pull_request", gh.pull_request(forged(), pull(12), "opened", 2000))], NOW)

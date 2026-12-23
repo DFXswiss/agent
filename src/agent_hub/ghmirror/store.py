@@ -31,8 +31,10 @@ nothing, and a different digest is a tie: the larger digest is kept, so every or
 row, and the object gets the reason `tie` in `hub.gh_sync_reason`, which a newer fact closes (the synchronizer of later
 packages reads such an object once).
 
-The rule holds whatever hook brought a fact: the newest fact by GitHub's time wins, so every order of the deliveries
-ends in the same rows - a transfer, a rename, a deletion through an `app` hook alone and a restore among them.
+The rule holds whatever hook of the owner brought a fact: within the rows of one owner the newest fact by GitHub's
+time wins, so every order of the deliveries ends in the same rows - a rename under the same login, a deletion through
+an `app` hook alone and a restore among them. A transfer or a rename that arrives under another owner's login writes a
+row of that owner beside the former owner's, and the older of the two gets the reason `moved` ("The binding" below).
 
 **The time guard** (`_refusal`): a fact whose `as_of` lies more than `FUTURE_MARGIN` after its delivery's
 `received_at` would block its row against every true fact, so it writes no row and its object gets the reason
@@ -134,8 +136,8 @@ WRITE_PULL = (
     "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
     " head_ref, head_sha, head_repository_id, base_ref, base_sha, label_ids, labels, created_at, closed_at, merged_at,"
     " merged_by, merge_sha, auto_merge, declared_class, declared_switches, text_seq, text_digest, fact_digest, seq,"
-    " as_of, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-    " %s, %s, %s, %s, %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id, owner) DO UPDATE SET repository_id ="
+    " as_of, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+    " %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id, owner) DO UPDATE SET repository_id ="
     " EXCLUDED.repository_id, number = EXCLUDED.number, state = EXCLUDED.state, merged = EXCLUDED.merged, draft ="
     " EXCLUDED.draft, author_id = EXCLUDED.author_id, author_login = EXCLUDED.author_login, head_ref ="
     " EXCLUDED.head_ref, head_sha = EXCLUDED.head_sha, head_repository_id = EXCLUDED.head_repository_id, base_ref ="

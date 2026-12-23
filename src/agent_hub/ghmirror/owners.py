@@ -68,7 +68,7 @@ def _open(connection: Any, owner: str) -> OwnerMap | None:
     return OwnerMap(UUID(str(found[0])), UUID(str(found[1])), found[2], found[3])
 
 
-def _audit(connection: Any, action: str, user: UUID, mapping: OwnerMap, owner: str, now: datetime) -> None:
+def _audit(connection: Any, action: str, user: UUID, mapping: OwnerMap, *, owner: str, now: datetime) -> None:
     append_audit(
         connection,
         AuditRow(
@@ -93,7 +93,7 @@ def request(connection: Any, org: UUID, owner: str, user: UUID, now: datetime) -
         if connection.execute(INSERT, (made, owner, org, user, now)).fetchone() is None:
             raise HubError("conflict")  # another request of the owner committed in the meantime
         found = OwnerMap(made, org, now, None)
-        _audit(connection, "github_owner.request", user, found, owner, now)
+        _audit(connection, "github_owner.request", user, found, owner=owner, now=now)
     elif found.org_id != org:
         raise HubError("conflict")
     return found.answer(owner)
@@ -108,7 +108,7 @@ def confirm(connection: Any, owner: str, user: UUID, now: datetime) -> dict[str,
     if found.confirmed_at is None:
         connection.execute(CONFIRM, (user, now, found.id))
         found = OwnerMap(found.id, found.org_id, found.requested_at, now)
-        _audit(connection, "github_owner.confirm", user, found, owner, now)
+        _audit(connection, "github_owner.confirm", user, found, owner=owner, now=now)
     return found.answer(owner)
 
 
@@ -119,5 +119,5 @@ def end(connection: Any, org: UUID, owner: str, user: UUID, now: datetime) -> di
     if found is None or found.org_id != org:
         raise HubError("not_found")
     connection.execute(END, (user, now, found.id))
-    _audit(connection, "github_owner.end", user, found, owner, now)
+    _audit(connection, "github_owner.end", user, found, owner=owner, now=now)
     return {**found.answer(owner), "ended": True}

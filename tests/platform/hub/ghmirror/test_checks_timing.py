@@ -111,12 +111,14 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
         (NOW, NOW, worst, OWNER, WORST_CLOSED),
     )
     # a record of a delivery that named no owner holds for every owner; one of another owner never for the owner
-    for sha, login in ((MATCH_SHA, None), (OTHER_SHA, OTHER)):
+    # `login` is a `str` from the loops above: the records' owner, which may be None, has a name of its own
+    records: tuple[tuple[str, str | None], ...] = ((MATCH_SHA, None), (OTHER_SHA, OTHER))
+    for sha, recorded_by in records:
         owner.execute(
             "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, seq, opened_at, closed_at,"
             " closed_seq, head_sha, owner) VALUES (gen_random_uuid(), 'delivery', NULL, 1, 'field_missing', 3, %s, %s,"
             " 3, %s, %s)",
-            (NOW, NOW, sha, login),
+            (NOW, NOW, sha, recorded_by),
         )
     for shape, sha in enumerate(ROLLUP.values()):
         first, suite = 20_000_000 + shape * 1_000_000, 90_000_001 + shape
@@ -269,6 +271,13 @@ def _consumer(writer: psycopg.Connection[Any], repository_id: int, sha: str, lab
     _each_call(f"ci.head_checks {label}", checks)
 
 
+def _unheld_of(writer: psycopg.Connection[Any], params: tuple[int, str, str]) -> object:
+    """The one value `ci.UNHELD` answers for `params` (repository, commit, owner)."""
+    row = writer.execute(ci.UNHELD, params).fetchone()
+    assert row is not None
+    return row[0]
+
+
 def _unheld(writer: psycopg.Connection[Any]) -> None:
     """`ci.UNHELD` on the worst commit, whose thousands of closed reasons of other kinds the partial index leaves out,
     on the commit its one record of kind `delivery` without an owner names, and on the commit only another owner's
@@ -281,9 +290,9 @@ def _unheld(writer: psycopg.Connection[Any]) -> None:
     }
     for label, (params, held) in cases.items():
         _uses(writer, ci.UNHELD, params, "gh_sync_reason_head")
-        assert writer.execute(ci.UNHELD, params).fetchone()[0] is held
+        assert _unheld_of(writer, params) is held
         _each_call(f"ci.UNHELD {label}", functools.partial(_fetch, writer, ci.UNHELD, params))
-    assert writer.execute(ci.UNHELD, (1, OTHER_SHA, OTHER)).fetchone()[0] is True
+    assert _unheld_of(writer, (1, OTHER_SHA, OTHER)) is True
     newest = writer.execute(ci.WORKFLOW_RUNS, (1, f"{WORST:040x}", OWNER, ci.MAX_ROWS + 1)).fetchall()
     assert len(newest) == ci.MAX_ROWS + 1
     assert {row[1] for row in newest} == {WORST_ATTEMPTS}
