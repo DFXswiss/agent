@@ -243,9 +243,9 @@ func (c *Client) Call(ctx context.Context, method, target string, body any, into
 }
 
 // Fetch writes the body of a GET of an image address to out, at most limit bytes, within timeout (ADR-2020 section 3
-// point 1, D-2020-8). The address comes from the hub's signed start order (`$defs/image` address): https only, no
-// user information, the host taken from the address; the request is signed with the device key like a request to the
-// hub (agent-request-v1 with that host's line), no proxy is used and no redirect is followed. The bytes are not
+// point 1, D-2020-8). The address comes from the hub's signed start order (`$defs/start_image` address): https only,
+// no user information, the host taken from the address; the request is signed with the device key like a request to
+// the hub (agent-request-v1 with that host's line), no proxy is used and no redirect is followed. The bytes are not
 // signed: the caller checks their size and SHA-256 before use. The hub itself serves no image.
 func (c *Client) Fetch(ctx context.Context, address string, out io.Writer, limit int64, timeout time.Duration) (int64, error) {
 	parsed, err := url.Parse(address)

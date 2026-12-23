@@ -4,7 +4,9 @@ package host
 
 import "syscall"
 
-func sysctlBytes(name string, unit int) ([]byte, error) { return readPadded(syscall.Sysctl, name, unit) }
+func sysctlBytes(name string, unit int) ([]byte, error) {
+	return readPadded(syscall.Sysctl, name, unit)
+}
 
 func sysctlInt(name string) (uint64, error) {
 	raw, err := sysctlBytes(name, 4)

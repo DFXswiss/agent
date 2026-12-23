@@ -66,9 +66,10 @@ var (
 	maxImageBytes = int64(1) << 40
 )
 
-// AddressPattern is the image address of the contract (#2231, ML-05: `$defs/image` address): https and 1 to 2,040
-// printable ASCII characters without a space, at most 2,048 characters in all. RE2 bounds a repetition at 1,000, so
-// validAddress checks it by hand (tests/platform/launcher/test_order_vectors.py compares this text with the contract).
+// AddressPattern is the image address of the contract (#2231, ML-05: `$defs/start_image` address, only a start
+// order's image has one): https and 1 to 2,040 printable ASCII characters without a space, at most 2,048 characters in
+// all. RE2 bounds a repetition at 1,000, so validAddress checks it by hand
+// (tests/platform/launcher/test_order_vectors.py compares this text with the contract).
 const AddressPattern = "^https://[!-~]{1,2040}$"
 
 const (

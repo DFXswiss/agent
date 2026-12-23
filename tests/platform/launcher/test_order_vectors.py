@@ -5,9 +5,9 @@
 launcher accepts each and refuses each change of it. This test rebuilds the vectors with the hub's code and compares
 them with the committed file, and checks that the hub's contract admits each order of a known kind, so a change of the
 hub's signing or of the contract that the launcher does not follow fails here. The vector `start_with_address` names the
-image's address, which pull request #2231 (ML-05) adds to `$defs/image` of the contract: its admission holds once #2231
-is merged, the merge order of this change. `python3 -I tests/platform/launcher/test_order_vectors.py` writes the file
-anew.
+image's address, which pull request #2231 (ML-05) adds to a start order's image only (`$defs/start_image` of the
+contract, the hub's model `StartImage`; a report's image stays `$defs/image`): its admission holds once #2231 is merged,
+the merge order of this change. `python3 -I tests/platform/launcher/test_order_vectors.py` writes the file anew.
 """
 
 from __future__ import annotations
@@ -111,8 +111,16 @@ def _checked(kind: str, spec: dict[str, Any], boot: bytes | None) -> dict[str, A
 
 
 def hub_knows_the_address() -> bool:
-    """Whether the hub's contract has the image's address (#2231, ML-05, adds it to `models.Image`)."""
-    return "address" in models.Image.model_fields
+    """Whether the hub's contract has the address of a start order's image (#2231, ML-05, adds `models.StartImage`)."""
+    start_image = getattr(models, "StartImage", None)
+    return start_image is not None and "address" in start_image.model_fields
+
+
+def test_the_hub_and_the_contract_are_in_the_same_state() -> None:
+    """The hub's model and contracts/launcher/objects.json both have the address, or neither has it yet."""
+    assert hub_knows_the_address() == (_contract_address_pattern() is not None)
+    # the report's image has no address in either state
+    assert "address" not in models.Image.model_fields
 
 
 def test_the_hubs_contract_admits_every_order_of_a_known_kind() -> None:
@@ -130,16 +138,20 @@ def test_the_hubs_contract_admits_every_order_of_a_known_kind() -> None:
 
 
 ADDRESS_PATTERN = "^https://[!-~]{1,2040}$"
-"""The image address of the contract (`$defs/image` `address`, #2231): https and at most 2,048 characters."""
+"""The image address of the contract (`$defs/start_image` `address`, #2231): https and at most 2,048 characters."""
 _GO_PATTERN = re.compile(r'^const AddressPattern = "([^"]+)"$', re.M)
 
 
 def _contract_address_pattern() -> str | None:
-    """The pattern of `$defs/image.address` of contracts/launcher/objects.json, None while the field is not there."""
-    image = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]["image"]
-    address = image.get("properties", {}).get("address")
-    if address is None:
+    """The pattern of `$defs/start_image.address` of contracts/launcher/objects.json, None while #2231 has not added the
+    definition."""
+    definitions = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]
+    # the report's image keeps no address in either state
+    assert "address" not in definitions["image"]["properties"]
+    start_image = definitions.get("start_image")
+    if start_image is None:
         return None
+    address = start_image["properties"]["address"]
     found: list[str] = []
 
     def walk(node: object) -> None:

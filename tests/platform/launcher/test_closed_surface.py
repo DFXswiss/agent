@@ -71,6 +71,36 @@ def test_the_report_and_the_result_are_the_contracts() -> None:
     assert '"launcher-result/v1"' in agent
 
 
+def test_a_start_orders_image_and_a_reports_image_are_each_their_definition() -> None:
+    """#2231 (ML-05) gives a start order's image its own definition with the optional address (`$defs/start_image`); a
+    report's image stays `$defs/image`. Before #2231 a start order's image is `$defs/image`, and the launcher already
+    reads the address #2231 adds; in both states each image of the launcher matches its own definition."""
+    defs = contract()
+    reference = defs["start_params"]["properties"]["image"]["$ref"]
+    name = reference.removeprefix("#/$defs/")
+    assert name in {"image", "start_image"}, reference
+    start = defs[name]
+    orders = go_files()["internal/orders/orders.go"]
+    order_image = tags(orders, "Image")
+    accepted = re.search(r"addressKeys\s*=\s*\[\]string\{([^}]*)\}", orders)
+    plain = re.search(r"imageKeys\s*=\s*\[\]string\{([^}]*)\}", orders)
+    assert accepted
+    assert plain
+    # the report's image: digest and size only, before and after #2231
+    report_image = tags(go_files()["internal/report/report.go"], "Image")
+    assert report_image == {"sha256", "size_bytes"}
+    assert set(defs["image"]["required"]) == set(defs["image"]["properties"]) == report_image
+    assert set(re.findall(r'"(\w+)"', plain.group(1))) == report_image
+    if name == "start_image":
+        assert set(start["properties"]) == order_image
+        assert set(start["required"]) == report_image
+        assert start["additionalProperties"] is False
+    else:
+        # before #2231: the address is the one field #2231 adds
+        assert set(start["properties"]) | {"address"} == order_image
+    assert set(re.findall(r'"(\w+)"', accepted.group(1))) == order_image == {"sha256", "size_bytes", "address"}
+
+
 def test_the_network_is_one_of_the_closed_list_loaded_at_the_installation() -> None:
     config = go_files()["internal/config/config.go"]
     template = go_files()["internal/lima/template.go"]
