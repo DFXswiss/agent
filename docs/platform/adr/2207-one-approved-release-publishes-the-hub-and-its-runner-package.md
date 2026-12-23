@@ -70,8 +70,12 @@ The check needs no secret, and a device verifies the same signature again with t
 
 - `release_keys.py` may list the keys of several holders; each holder builds, signs and publishes alone, and any listed key is enough.
 - A device trusts a newly listed key only once it runs a release that lists it.
-  Either a release signed with a key the device already trusts brings the new key along, or the device's owner installs a release that lists it once by hand (the package downloaded from the hub, its digest compared with the feed, `installer -pkg`).
-  The second way needs no other key holder.
+  Either a release signed with a key the device already trusts brings the new key along, or the device's owner installs a release that lists it once by hand.
+  The second way needs no other key holder, but it needs a trust root of ADR-074 section 2 the device does not get from the hub: the feed comes from the hub and is signed with the key the device does not trust yet, so its digest alone proves nothing.
+  The owner therefore installs the package only after one of these holds on the device itself:
+  - Apple's check of the download way: `pkgutil --check-signature` names the Developer ID Installer of the DFX team (`DFX AG (Y4QBY6387T)`) and `spctl --assess --type install` accepts the notarised package;
+  - or the new key's fingerprint, compared with its holder outside the platform, verifies the feed's signature, and the package's digest is the feed's.
+  Then `installer -pkg`.
 - Removing a key from the list revokes it for every device that runs a release without it (ADR-074 section 1).
 
 ### 6. Who does what
