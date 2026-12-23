@@ -103,6 +103,7 @@ device, since no device reads it (the device routes serve an organization only i
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -554,14 +555,43 @@ async def put_org_kas(context: Context, principal: CurrentPrincipal, org: str, b
     return {"version": change.version}
 
 
+_VERSION = re.compile(r"[1-9][0-9]{0,15}")
+
+
+def _named_record(record_id: str | None, version: str | None) -> tuple[UUID, int]:
+    """The query of `DELETE /v1/orgs/{org}/kas`: the ID and version of the record the client showed, both required
+    (`400 request_invalid` otherwise, also for a client from before that names none)."""
+    if record_id is None or version is None or re.fullmatch(UUID7, record_id) is None:
+        raise HubError("request_invalid")
+    if _VERSION.fullmatch(version) is None or int(version) > MAX_SAFE_INTEGER:
+        raise HubError("request_invalid")
+    return UUID(record_id), int(version)
+
+
 @router.delete("/v1/orgs/{org}/kas", auth="browser", right="org:admin", feature=ORG_KAS)
-async def delete_org_kas(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
-    """Remove the organization's KAS login (`orgkas.delete`)."""
+async def delete_org_kas(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    record_id: str | None = None,
+    version: str | None = None,
+) -> dict[str, Any]:
+    """Remove the organization's KAS login the client showed, named by its ID and version (`orgkas.delete`)."""
     user, found, now = user_id(principal), _org_kas(context, org), context.clock()
+    named, shown = _named_record(record_id, version)
     removed_by = records.Author(id=user, kind="user", sig_public=b"")
 
     def work(connection: Any) -> list[Notification]:
-        orgkas.delete(connection, org=found, user=user, actor=removed_by, now=now, session=session_paired(principal))
+        orgkas.delete(
+            connection,
+            org=found,
+            user=user,
+            actor=removed_by,
+            record_id=named,
+            version=shown,
+            now=now,
+            session=session_paired(principal),
+        )
         return account_change(connection, user, "credential_changed", now, target=orgkas.KIND)
 
     await publish_rows_async(context, await _in_transaction(context, work))

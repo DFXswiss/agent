@@ -77,6 +77,21 @@ def _put(caller: Actor, studio: Studio, record: Json, expected: int) -> httpx.Re
     return caller.browser.put(_url(studio), json={"record": record, "expected_version": expected})
 
 
+def _named(studio: Studio) -> tuple[str, int]:
+    """The ID and version of the organization's stored `kas` record, as a client that shows it names them (an ID no
+    record has and version 1 without one)."""
+    rows = studio.rows(
+        "SELECT id, version FROM hub.credential WHERE owner_id = %s AND kind = 'kas' AND owner_kind = 'org'", studio.org
+    )
+    return (str(rows[0][0]), int(rows[0][1])) if rows else (uuid7(), 1)
+
+
+def _delete(caller: Actor, studio: Studio, named: tuple[str, int] | None = None) -> httpx.Response:
+    """`DELETE /v1/orgs/{org}/kas` of the record `named` (default: the stored one, `_named`)."""
+    record_id, version = _named(studio) if named is None else named
+    return caller.browser.delete(_url(studio, f"?record_id={record_id}&version={version}"))
+
+
 STORED_BODY = _body("-v1")
 """The body of the organization's `kas` record of `_stored` (version 1): a rotation carries it unchanged."""
 
@@ -168,9 +183,9 @@ def test_every_admin_reads_and_changes_the_organizations_kas_login(desk: Any) ->
     assert (served.status_code, served.json()) == (200, {"record": program})
     assert device.get(f"/v1/device/credentials/{studio.org}/kas").status_code == 404
     # the second admin removes it
-    assert second.browser.delete(_url(studio)).status_code == 200
+    assert _delete(second, studio).status_code == 200
     assert admin.browser.get(_url(studio)).status_code == 404
-    assert second.browser.delete(_url(studio)).status_code == 404
+    assert _delete(second, studio).status_code == 404
     [deleted] = studio.audit("credential.delete")
     assert (str(deleted[1]), deleted[5]) == (second.id, {"kind": KAS, "version": 2, "owner_kind": "org"})
 
@@ -220,7 +235,7 @@ def test_nobody_but_an_active_admin_gets_anything(desk: Any) -> None:
     for person in (scene.reader, former, scene.stranger):
         assert person.browser.get(_url(studio)).status_code == 404
         assert _put(person, studio, _org_record(studio, record_id, 2, person), 1).status_code == 404
-        assert person.browser.delete(_url(studio)).status_code == 404
+        assert _delete(person, studio).status_code == 404
         assert _reveal(person, studio, 1, record_id).status_code == 404
         moved = _org_record(studio, uuid7(), 2, person)
         assert person.browser.post(
@@ -269,7 +284,7 @@ def test_a_reveal_names_the_record_the_client_opened(desk: Any) -> None:
     admin = studio.scene.admin
     _first_key(studio)
     opened = _stored(studio)
-    assert admin.browser.delete(_url(studio)).status_code == 200
+    assert _delete(admin, studio).status_code == 200
     again = _stored(studio)
     refused = _reveal(admin, studio, 1, opened)
     assert (refused.status_code, refused.json()) == (409, {"error": "version_conflict", "detail": {"expected": 1}})
@@ -277,10 +292,42 @@ def test_a_reveal_names_the_record_the_client_opened(desk: Any) -> None:
     assert _reveal(admin, studio, 1, again).status_code == 200
     assert [row[4] for row in studio.audit("credential.reveal")] == [again]
     # an active admin's report of a login that is gone: the missing record, not the 404 rule
-    assert admin.browser.delete(_url(studio)).status_code == 200
+    assert _delete(admin, studio).status_code == 200
     gone = _reveal(admin, studio, 1, again)
     assert (gone.status_code, gone.json()) == (404, {"error": "not_found"})
     assert len(studio.audit("credential.reveal")) == 1
+
+
+def test_a_delete_removes_only_the_record_the_client_showed(desk: Any) -> None:
+    """An admin confirmed deleting the login it was shown (version 1): another admin stored version 2 meanwhile, or
+    deleted it and stored a new record of version 1; both are `409 version_conflict` with the stored version, and
+    nothing is deleted or audited. A delete that names neither the record nor its version (a client from before) is
+    `400 request_invalid`; the record shown is deleted."""
+    studio = Studio(desk)
+    admin, second = studio.scene.admin, studio.promote(studio.scene.writer)
+    _first_key(studio, second)
+    shown = (_stored(studio), 1)
+    assert _put(second, studio, _org_record(studio, shown[0], 2, second), 1).status_code == 200
+    stale = _delete(admin, studio, shown)
+    assert (stale.status_code, stale.json()) == (409, {"error": "version_conflict", "detail": {"expected": 2}})
+    assert _delete(second, studio).status_code == 200
+    anew = (_stored(studio), 1)
+    replaced = _delete(admin, studio, (shown[0], 1))
+    assert (replaced.status_code, replaced.json()) == (409, {"error": "version_conflict", "detail": {"expected": 1}})
+    assert _named(studio) == anew
+    assert len(studio.audit("credential.delete")) == 1
+    named = f"?record_id={anew[0]}"
+    for query in ("", named, "?version=1", "?record_id=x&version=1", f"{named}&version=0", f"{named}&version=x"):
+        # sent as a client that breaks the contract would send it
+        malformed = admin.browser.delete(_url(studio, query), extensions={"contract": False})
+        assert (malformed.status_code, malformed.json()["error"]) == (400, "request_invalid"), query
+    too_large = admin.browser.delete(_url(studio, f"{named}&version=9007199254740992"), extensions={"contract": False})
+    assert too_large.status_code == 400
+    assert _named(studio) == anew
+    assert _delete(admin, studio, anew).status_code == 200
+    [first, last] = studio.audit("credential.delete")
+    assert (str(last[1]), last[4], last[5]) == (admin.id, anew[0], {"kind": KAS, "version": 1, "owner_kind": "org"})
+    assert str(first[1]) == second.id
 
 
 HUMAN_ONLY = {"error": "forbidden", "detail": {"reason": "human_only"}}
@@ -324,7 +371,7 @@ def test_an_agent_paired_to_a_session_never_gets_or_changes_the_kas_login(desk: 
     refused = [
         session.browser.get(_url(studio)),
         _put(session, studio, _org_record(studio, record_id, 2, session), 1),
-        session.browser.delete(_url(studio)),
+        _delete(session, studio),
         _reveal(session, studio, 1, record_id),
         session.browser.post(
             _url(studio, "/move"), json={"record": _org_record(studio, record_id, 2, session), "expected_version": 1}
@@ -345,7 +392,7 @@ def test_an_agent_paired_to_a_session_never_gets_or_changes_the_kas_login(desk: 
     member = _in_session(studio, _member_agent(desk, scene.reader))
     for response in (
         member.browser.get(_url(studio)),
-        member.browser.delete(_url(studio)),
+        _delete(member, studio),
         _reveal(member, studio, 1, record_id),
         member.browser.get(path),
         _rotate_as(studio, member, 3, readers, []),
@@ -646,12 +693,12 @@ def test_a_write_that_waited_for_the_demotion_of_its_admin_is_refused(desk: Any,
     _first_key(studio, second)
     record_id = _stored(studio)
     if write == "move":
-        assert second.browser.delete(_url(studio)).status_code == 200
+        assert _delete(second, studio).status_code == 200
         record_id = _own(studio, second)["header"]["id"]
     before = (_owners(studio), studio.audit("credential.put"), studio.audit("credential.delete"))
     requests: dict[str, Callable[[], httpx.Response]] = {
         "put": lambda: _put(second, studio, _org_record(studio, record_id, 2, second), 1),
-        "delete": lambda: second.browser.delete(_url(studio)),
+        "delete": lambda: _delete(second, studio),
         "move": lambda: second.browser.post(
             _url(studio, "/move"),
             json={"record": _org_record(studio, record_id, 2, second, body=OWN_BODY), "expected_version": 1},
@@ -720,7 +767,7 @@ def test_the_password_never_reaches_the_hub_in_clear(desk: Any, caplog: pytest.L
     assert PASSWORD not in caplog.text
     audits = json.dumps(studio.rows("SELECT detail FROM hub.audit WHERE detail IS NOT NULL"), default=str)
     assert PASSWORD not in audits
-    assert admin.browser.delete(_url(studio)).status_code == 200
+    assert _delete(admin, studio).status_code == 200
 
 
 @pytest.mark.parametrize("switches", [without("org_kas")], ids=["org-kas-off"])
@@ -733,7 +780,7 @@ def test_switched_off_none_of_it_exists(desk: Any) -> None:
     record = _org_record(studio, uuid7(), 1, admin)
     assert _put(admin, studio, record, 0).status_code == 404
     assert admin.browser.get(_url(studio)).status_code == 404
-    assert admin.browser.delete(_url(studio)).status_code == 404
+    assert _delete(admin, studio).status_code == 404
     assert _reveal(admin, studio, 1).status_code == 404
     assert admin.browser.post(_url(studio, "/move"), json={"record": record, "expected_version": 1}).status_code == 404
     writer = studio.scene.writer

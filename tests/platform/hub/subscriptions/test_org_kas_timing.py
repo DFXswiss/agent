@@ -10,7 +10,8 @@ read: the figure is an estimate above production's.
 Each route is measured through the hub's application from the request to the last byte of its answer (`slowest`, every
 single call of `TRIES`); a write that cannot be repeated with the same body is measured once per call (`slowest_once`):
 `TRIES` new versions, `TRIES` moves of an admin's own record from before, each followed by the removal of the
-organization's record, and `ROTATIONS` rotations of the organization's key with the `kas` record and the 200
+organization's record (named by its ID and version; a removal of an older version, `409 version_conflict`, is
+repeated), and `ROTATIONS` rotations of the organization's key with the `kas` record and the 200
 subscriptions sealed again. The paths the KAS login adds to existing routes are measured as well: a user's
 `PUT /v1/me/credentials/kas` refused with `org_owned`, a device's read of the organization's `kas` record (`404`), and
 every refusal of an admin's agent paired to a platform session (`403 human_only` on each route of the KAS login and on
@@ -37,7 +38,15 @@ from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.subscriptions import test_org_owned as first_program
-from tests.platform.hub.subscriptions.test_org_kas import KAS, _body, _in_session, _org_record, _url, demote
+from tests.platform.hub.subscriptions.test_org_kas import (
+    KAS,
+    _body,
+    _delete,
+    _in_session,
+    _org_record,
+    _url,
+    demote,
+)
 from tests.platform.hub.subscriptions.test_org_owned import _key_epoch
 from tests.platform.hub.subscriptions.test_org_owned_timing import _seed, slowest_once
 from tests.platform.hub.subscriptions.test_org_program_subscription_timing import _OTHER_RECORDS, _at_hub
@@ -85,7 +94,8 @@ def _moves(studio: Studio) -> dict[str, float]:
         own = _own(studio, admin)
         body = {"record": _org_record(studio, own["header"]["id"], 2, admin), "expected_version": 1}
         moved = max(moved, slowest_once(lambda b=body: status(admin.browser.post(_url(studio, "/move"), json=b), 200)))
-        removed = max(removed, slowest_once(lambda: status(admin.browser.delete(_url(studio)), 200)))
+        named = (own["header"]["id"], 2)
+        removed = max(removed, slowest_once(lambda n=named: status(_delete(admin, studio, n), 200)))
     return {"POST /v1/orgs/{org}/kas/move": moved, "DELETE /v1/orgs/{org}/kas": removed}
 
 
@@ -139,7 +149,9 @@ def _session_refusals(session: Actor, studio: Studio, record_id: str, version: i
         "PUT /v1/orgs/{org}/kas (session: 403)": slowest(
             lambda: status(session.browser.put(_url(studio), json=record), 403)
         ),
-        "DELETE /v1/orgs/{org}/kas (session: 403)": slowest(lambda: status(session.browser.delete(_url(studio)), 403)),
+        "DELETE /v1/orgs/{org}/kas (session: 403)": slowest(
+            lambda: status(_delete(session, studio, (record_id, version)), 403)
+        ),
         "POST /v1/orgs/{org}/kas/reveal (session: 403)": slowest(
             lambda: status(
                 session.browser.post(_url(studio, "/reveal"), json={"record_id": record_id, "version": version}), 403
@@ -252,7 +264,11 @@ def test_the_routes_of_the_organizations_kas_login_answer_within_100_ms(
     )
     figures.update(_other_kas_paths(studio))
     figures.update(_session_refusals(session, studio, record_id, 1 + TRIES + ROTATIONS))
-    status(admin.browser.delete(_url(studio)), 200)
+    # a delete of a version the client showed before the stored one: refused, nothing changes, so it is repeated
+    figures["DELETE /v1/orgs/{org}/kas (409 version_conflict)"] = slowest(
+        lambda: status(_delete(admin, studio, (record_id, 1)), 409)
+    )
+    status(_delete(admin, studio), 200)
     figures.update(_moves(studio))
     figures.update(_rotate_first(studio, monkeypatch, at_hub, company))
     figures.update(_at_hub(at_hub))

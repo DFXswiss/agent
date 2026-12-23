@@ -15,7 +15,10 @@ unknown or malformed organization get `404 not_found`, the rule of ADR-1892 (`ri
   `expected_version` + 1, `409 version_conflict` with `detail.expected`, an idempotent repeat of the stored bytes, an
   update keeps the record ID). An organization without a credential key yet gets one from an admin's rotation first
   (`POST /v1/orgs/{org}/credentials/rotate` with no record), as for its subscriptions.
-- `delete(...)`: an active admin removes it (`404 not_found` without one).
+- `delete(...)`: an active admin removes it, named by the ID and version its client showed (the query of `DELETE
+  /v1/orgs/{org}/kas`): another record or version is `409 version_conflict` with `detail.expected`, nothing deleted
+  or audited (`404 not_found` without one). The hub never reads the reservation of a takeover inside the sealed body;
+  the clients refuse to delete a record a takeover holds.
 - `reveal(...)`: an active admin's client reports that it shows the password to the person (the client opens the
   record itself; the hub never sees the value). The hub writes the audit row `credential.reveal` without the value; the
   client shows the password only after this answered. The ID and version of the opened record must be the stored
@@ -221,20 +224,29 @@ def put(
 
 
 def delete(
-    connection: Connection, *, org: UUID, user: UUID, actor: records.Author, now: datetime, session: bool = False
+    connection: Connection,
+    *,
+    org: UUID,
+    user: UUID,
+    actor: records.Author,
+    record_id: UUID,
+    version: int,
+    now: datetime,
+    session: bool = False,
 ) -> records.Change:
-    """Remove the organization's record (module docstring)."""
+    """Remove the organization's record `record_id` of `version`, the one the admin's client showed (module
+    docstring): compared with the stored record under the organization's lock, so another record or version - stored,
+    replaced or deleted and stored anew meanwhile - is `409 version_conflict` with the stored version, and nothing is
+    deleted or audited."""
     admit(connection, org=org, user=user, session=session)
     _locked_admin(connection, org, user)
-    row = connection.execute(
-        "DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s AND owner_kind = 'org' AND is_primary"
-        " RETURNING id, version",
-        (org, KIND),
-    ).fetchone()
-    if row is None:
+    found = stored(connection, org, lock=True)
+    if found is None:
         raise HubError("not_found")
-    version = int(row[1])
-    _audit(connection, "credential.delete", actor, now, record_id=row[0], version=version, owner_kind="org", org=org)
+    if record_id != found.id or version != found.version:
+        raise HubError("version_conflict", detail={"expected": found.version})
+    connection.execute("DELETE FROM hub.credential WHERE id = %s", (found.id,))
+    _audit(connection, "credential.delete", actor, now, record_id=found.id, version=version, owner_kind="org", org=org)
     return records.Change(version=version, devices=())
 
 
