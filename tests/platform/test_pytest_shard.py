@@ -308,6 +308,44 @@ def test_the_renewal_refuses_seconds_counted_twice(
     assert shard.load_seconds(tmp_path / "seconds") == {}
 
 
+@pytest.mark.parametrize(
+    "reports",
+    [
+        # one report of a split file, the other pieces missing
+        ({"shard": "1/4", "files": {"test_big.py": 0.2, "test_a.py": 3.0}, "split": {"test_big.py": [1, 2, 3]}},),
+        # a subset: the shards 1 and 4 reported, shard 2 and 3 of the pieces [1, 2, 3] did not
+        (
+            {"shard": "1/4", "files": {"test_big.py": 0.2}, "split": {"test_big.py": [1, 2, 3]}},
+            {"shard": "4/4", "files": {"test_a.py": 3.0}},
+        ),
+        (
+            {"shard": "1/4", "files": {"test_big.py": 0.2}, "split": {"test_big.py": [1, 2, 3]}},
+            {"shard": "3/4", "files": {"test_big.py": 0.2, "test_a.py": 3.0}, "split": {"test_big.py": [1, 2, 3]}},
+        ),
+    ],
+)
+def test_a_split_file_with_a_missing_piece_keeps_its_seconds(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], reports: tuple[dict[str, object], ...]
+) -> None:
+    """A split file counts only when the reports of exactly the shards of its pieces name it: from a subset its sum is
+    a fraction of the file (0.2 of 0.6 here), which the next plan would deal out whole. It keeps its entry of the table,
+    as a file no report names does, the output names it, and the other files of the reports are written."""
+    table = tmp_path / "seconds"
+    shard.write_seconds(table, {"test_big.py": 400.0, "test_a.py": 1.0})
+    assert _renew(tmp_path, *reports) == 0
+    out, err = capsys.readouterr()
+    assert "test_big.py: not every shard of its pieces reported it" in err
+    assert "1 test files written" in out
+    assert shard.load_seconds(table) == {"test_big.py": 400.0, "test_a.py": 3.0}
+    # with the reports of all its pieces it is renewed
+    complete = [
+        {"shard": f"{index}/4", "files": {"test_big.py": 0.2}, "split": {"test_big.py": [1, 2, 3]}}
+        for index in (1, 2, 3)
+    ]
+    assert _renew(tmp_path, *complete) == 0
+    assert shard.load_seconds(table) == {"test_big.py": 0.6, "test_a.py": 3.0}
+
+
 def test_the_report_names_the_pieces_of_its_split_files(tmp_path: Path) -> None:
     path = tmp_path / "times.json"
     report = shard.Report(str(path), "2/4", {"tests/test_a.py": [2, 3], "tests/test_c.py": [1, 4]})

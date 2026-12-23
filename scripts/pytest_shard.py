@@ -368,12 +368,16 @@ def _report_meta(path: Path) -> tuple[tuple[int, int] | None, dict[str, list[int
     return shard, {name: list(shards) for name, shards in split.items()}
 
 
-def _renewed(reports: list[Path]) -> dict[str, float]:
-    """The seconds per test file of `reports` (`main`). A file one report names takes its seconds. Several reports may
-    name a file only as the pieces of one split file of one plan: every report names a shard of the same count, each
-    shard once, each of them names the file with the same pieces (`split`) and holds one of them; they add up. Every
-    other file several reports name is refused, in any order: a whole file of two shards or of two plans (counts that
-    differ), and a file a report without a shard (the jobs `timing` and `realhub`) names beside any other report."""
+def _renewed(reports: list[Path]) -> tuple[dict[str, float], list[str]]:
+    """The seconds per test file of `reports` (`main`), and the split files left out because a piece's report is
+    missing. A whole file one report names takes its seconds. Several reports may name a file only as the pieces of one
+    split file of one plan: every report names a shard of the same count, each shard once, each of them names the file
+    with the same pieces (`split`) and holds one of them; they add up. Every other file several reports name is
+    refused, in any order: a whole file of two shards or of two plans (counts that differ), and a file a report without
+    a shard (the jobs `timing` and `realhub`) names beside any other report. A split file counts only when the reports
+    of exactly the shards of its pieces name it: from fewer (a shard that was cancelled or whose report never uploaded)
+    its sum is a fraction of the file, which would deal it out whole and too long in the next plan, so it is left out
+    and keeps its entry of the table, as a file no report names does (`main`)."""
     seen: set[tuple[int, int]] = set()
     counts: set[int] = set()
     named: dict[str, list[tuple[Path, tuple[int, int] | None, list[int] | None, float]]] = {}
@@ -390,24 +394,30 @@ def _renewed(reports: list[Path]) -> dict[str, float]:
         for name, seconds in measured.items():
             named.setdefault(name, []).append((report, shard, split.get(name), seconds))
     files: dict[str, float] = {}
-    for name, entries in named.items():
-        if len(entries) > 1:
-            paths = [str(entry[0]) for entry in entries]
-            if any(entry[1] is None for entry in entries):
-                raise ShardError(f"{name}: a report without a shard and another report name it: {paths}")
-            pieces = entries[0][2]
-            if pieces is None or any(entry[2] != pieces for entry in entries):
-                raise ShardError(f"{name}: several reports name it, not as the pieces of one split file: {paths}")
-            if any(entry[1] is not None and entry[1][0] not in pieces for entry in entries):
+    incomplete: list[str] = []
+    for name, entries in sorted(named.items()):
+        paths = [str(entry[0]) for entry in entries]
+        if len(entries) > 1 and any(entry[1] is None for entry in entries):
+            raise ShardError(f"{name}: a report without a shard and another report name it: {paths}")
+        pieces = entries[0][2]
+        if len(entries) > 1 and (pieces is None or any(entry[2] != pieces for entry in entries)):
+            raise ShardError(f"{name}: several reports name it, not as the pieces of one split file: {paths}")
+        if pieces is not None:
+            reported = {entry[1][0] for entry in entries if entry[1] is not None}
+            if not reported <= set(pieces):
                 raise ShardError(f"{name}: a report of a shard that holds no piece of it names it: {paths}")
+            if reported != set(pieces):
+                incomplete.append(name)
+                continue
         files[name] = round(sum(entry[3] for entry in entries), 1)
-    return files
+    return files, incomplete
 
 
 def main(argv: list[str]) -> int:
     """`pytest_shard.py <table directory> <report>...`: renew the table from the reports of the shards of a run; the
     pieces of one split file of one plan add up, and every other file several reports name is refused (`_renewed`); a
-    test file no report names keeps its file."""
+    test file no report names keeps its file, and so does a split file the report of a piece's shard is missing for,
+    which the output names."""
     if len(argv) < 2:
         print("usage: pytest_shard.py <table directory> <report>...", file=sys.stderr)
         return 2
@@ -416,11 +426,13 @@ def main(argv: list[str]) -> int:
         print(f"{table}: no table directory", file=sys.stderr)
         return 2
     try:
-        files = _renewed(reports)
+        files, incomplete = _renewed(reports)
         write_seconds(table, files)
     except ShardError as error:
         print(error, file=sys.stderr)
         return 1
+    for name in incomplete:
+        print(f"{name}: not every shard of its pieces reported it; its seconds stay as they were", file=sys.stderr)
     print(f"{len(files)} test files written to {table}")
     return 0
 
