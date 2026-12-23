@@ -117,8 +117,8 @@ describe('a refusal that follows the page while it settles', () => {
     expect(observers[0]!.on).toBe(false);
   });
 
-  it('stops following when the person uses the keyboard or touches, and when the refusal goes', () => {
-    for (const kind of ['keydown', 'touchmove']) {
+  it('stops following when the person scrolls the wheel, uses the keyboard or touches, and when the refusal goes', () => {
+    for (const kind of ['wheel', 'keydown', 'touchmove']) {
       const { unmount } = show();
       const entry = observers.at(-1)!;
       window.dispatchEvent(new Event(kind));
@@ -129,6 +129,34 @@ describe('a refusal that follows the page while it settles', () => {
     const entry = observers.at(-1)!;
     unmount();
     expect(entry.on).toBe(false);
+  });
+
+  it("removes its listeners of the person's scrolling, after SETTLE_MS and when the refusal goes", () => {
+    const kinds = ['wheel', 'touchmove', 'keydown'];
+    const added = vi.spyOn(window, 'addEventListener');
+    const removed = vi.spyOn(window, 'removeEventListener');
+    const listened = () => added.mock.calls.filter(([kind]) => kinds.includes(kind));
+    const ended = () => removed.mock.calls.filter(([kind]) => kinds.includes(kind));
+    try {
+      vi.useFakeTimers();
+      const settling = show();
+      expect(listened().map(([kind, , capture]) => [kind, capture])).toEqual(kinds.map((kind) => [kind, true]));
+      expect(ended()).toEqual([]);
+      act(() => vi.advanceTimersByTime(SETTLE_MS));
+      // the same listener of each kind, with the capture it was added with
+      expect(ended()).toEqual(listened());
+      settling.unmount();
+      added.mockClear();
+      removed.mockClear();
+      const going = show();
+      expect(listened()).toHaveLength(kinds.length);
+      expect(ended()).toEqual([]);
+      going.unmount();
+      expect(ended()).toEqual(listened());
+    } finally {
+      added.mockRestore();
+      removed.mockRestore();
+    }
   });
 
   it('neither scrolls nor observes while no move is refused', () => {
