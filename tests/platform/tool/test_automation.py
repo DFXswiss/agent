@@ -328,9 +328,10 @@ def test_a_switch_sends_the_switch_alone_with_its_version(monkeypatch: pytest.Mo
     ]
     for version in (0, 2**31):
         nothing: Any = Hub({})
-        assert _refused(lambda nothing=nothing, version=version: automation.rule_switch(
-            nothing, ORG, RULE, enabled=True, expected_version=version
-        )) == ("invalid_argument", "expected_version")  # fmt: skip
+        refused = _refused(
+            functools.partial(automation.rule_switch, nothing, ORG, RULE, enabled=True, expected_version=version)
+        )
+        assert refused == ("invalid_argument", "expected_version")
         assert nothing.calls == []
 
 

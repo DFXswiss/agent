@@ -13,6 +13,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.automation import catalog, store
+from agent_hub.boards.store import lock_config as config_lock
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from tests.platform.hub.automation.support import capture, ok, rule, run, runs, save, spec, task_row
@@ -135,7 +136,7 @@ def test_a_switch_and_a_save_of_one_version_at_once(desk: Desk, monkeypatch: pyt
     until the other waits for it, then writes version 2; the other finds version 2 and is refused. Exactly one is
     written, the other leaves nothing behind - no audit row, no change of the row."""
     admin, org = UUID(desk.scene.admin.id), UUID(desk.org)
-    original = store.lock_config
+    original = config_lock
 
     def waiting() -> bool:
         found = desk.rows(
