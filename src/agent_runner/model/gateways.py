@@ -387,7 +387,7 @@ async def taken(
         return session
     # with an order only the ordered access is provisioned (`ordered_target`): `stamp` is the target of this order
     assert order.kind == stamp.access
-    label, key = str(order.label), ordered.key_of(env, wanted, order)
+    label, key = ordered.label_of(wanted, order), ordered.key_of(env, wanted, order)
     if await access.stored_access(env, session) != (label, key):
         # the program the session runs, as its start keeps it (`ordered.provide`): kept once, never replaced, so a
         # renewal never leaves the row without one (`loki.reads.task_outside` counts none as outside)
@@ -405,6 +405,10 @@ async def taken(
 async def _ordered_entry(env: SessionEnv, session: LocalSession, wanted: Any, order: orders.Order) -> Target | None:
     """`ordered_target` of an order of the session's kind; `ordered.Refused` when the runner's own check fails."""
     known = provisions(env.context).stamps.get(session.id)
+    if order.source == orders.SHARED and await family_of_session(env, session) != provision.CLAUDE:
+        # the organization's subscription of a further program's family is opened only by a central executor's relay
+        # (ADR-1882 as amended on 2026-12-21, KONZEPT E-95; `relay_target`), never on this device's direct path
+        raise ordered.Refused(orders.ORDER_INVALID)
     if order.label != orders.OPERATOR:
         if await operator.bound(env.context, session.id) is None:
             return None

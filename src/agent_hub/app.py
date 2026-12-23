@@ -57,6 +57,7 @@ from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
 from agent_hub.orgs import logs as org_logs
 from agent_hub.registry import JOBS, KEY_RESOLVERS, ROUTERS, RegistryError, concat_sequences, discover, merge_mappings
+from agent_hub.runplace import store as runplace_store
 from agent_hub.scheduler import load as scheduler_load
 from agent_hub.sessions import rows as session_rows
 from agent_hub.stream.service import StreamService
@@ -184,6 +185,14 @@ def _merging_stopped(*, installed: bool) -> None:
     merging_policy.set_hand_over(False)
 
 
+def _context_started(app: FastAPI, context: HubContext) -> None:
+    """The app's context is in place; placed runs (ADR-1776): this app has served nothing yet, so a lease counts only
+    one whole lease after its first request of placed runs, and the hub's own downtime never ends a target's attempt
+    (`runplace_store`)."""
+    app.state.hub = context
+    runplace_store.started()
+
+
 def create_app(
     config: HubConfig,
     *,
@@ -229,7 +238,7 @@ def create_app(
             # the one App's tokens are in place before the merge assessment and before any job (ADR-1759 section 7)
             github_tokens=dfx_tokens.install(config, active),
         )
-        app.state.hub = context
+        _context_started(app, context)
         runner = JobRunner(job_list, context)
         try:
             # the whole platform log is verified here, before the hub serves, not in the first request (ADR-1300)
