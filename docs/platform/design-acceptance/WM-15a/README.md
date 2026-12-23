@@ -37,8 +37,9 @@ the story the rule moved, not a part of this package.
   the rule acts with the person's rights (section 8, "A rule acts with the rights of the person who last saved it").
 - `03-rule` - the page of the rule, scrolled to its runs: the facts in words below the name and description - what it
   applies to, its state, when, only if, then, who saved it last -, and the run on the story with its handle and title as
-  the link, its outcome "Done" and its time (section 8, "Every run is recorded"); an admin's actions "Name and
-  description", "Switch off" and "Archive" at the head.
+  the link, its outcome "Done" and its time (section 8, "Every run is recorded"); on the desktop an admin's actions
+  "Name and description", "Switch off" and "Archive" at the head, which the phone's picture has scrolled past (picture
+  04 shows them on the phone).
 - `04-rule-name` - "Name and description of the rule" in the one dialog, with the new name typed and the description
   kept.
 - `05-runs-all` - the full list of the rule's runs on the tasks of the workgroup in the sub-page shell with its search,
