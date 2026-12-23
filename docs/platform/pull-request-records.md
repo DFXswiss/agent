@@ -535,8 +535,8 @@ Every switch stays off until the one activation turns them on together; no step 
   In the same step every device that waits for Review 1 reads the record from the hub, because nothing falls back to a comment after the activation.
 - The end of the comments: no step and no switch of its own; it follows `records_decide` for every coordinated repository at once (section "What follows a record instead of a comment").
   With `records_decide` on, the comments of the subsection "When the comments end" are neither asked for nor posted nor needed; with it off, everything stays as today.
-- The start of checks as a platform action and the link line, both before the activation.
-  Before the activation the hub offers the start of the comment command `/agent-ci run <head sha> [<check> ...]` as a platform action for a member with write rights, the same in the web, a local agent and the hosted orchestrator.
+- The start of checks as a platform action and the link line, both built before the activation.
+  From the activation on the hub offers the start of the comment command `/agent-ci run <head sha> [<check> ...]` as a platform action for a member with write rights, the same in the web, a local agent and the hosted orchestrator.
   The action does what the command does: it names the current head of an open pull request and optionally checks, light or heavy; without names it starts every heavy check of the base's definition.
   Within one run of the controller it starts a check that already has a run on the head only when that run ended `error`.
   After a restart of the controller it starts a heavy check again whatever its earlier end, and a light check only after `error`.
