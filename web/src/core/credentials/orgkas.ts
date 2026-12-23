@@ -48,7 +48,16 @@ import { meOrgs } from '../account/session';
 import { adminOrgIds } from '../subscriptions/orgs';
 import { featureOn } from '../work/features';
 import { ensureOrgKey, ORG_KEY_MISSING, type OrgKey, orgKasAuthorKey, orgKeys } from './orgkeys';
-import { fetchRecord, isKasBody, type KasBody, listCredentials, listOwnKeys, openRecord, sealRecord } from './records';
+import {
+  fetchRecord,
+  isKasBody,
+  type KasBody,
+  type KasTakeover,
+  listCredentials,
+  listOwnKeys,
+  openRecord,
+  sealRecord,
+} from './records';
 
 export const ORG_KAS = 'org_kas';
 const KIND = 'kas';
@@ -56,6 +65,8 @@ const KIND = 'kas';
 export const KAS_EXISTS = 'kas_exists';
 export { ORG_KEY_MISSING, ORG_READERS_UNKNOWN } from './orgkeys';
 const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);
+/** A delete while a takeover of the agent tool holds the login (`KasTakeoverRunning`). */
+export const KAS_TAKEOVER_RUNNING = 'kas_takeover_running';
 
 function refuse(code: string): never {
   throw new RequestError(code);
@@ -106,7 +117,15 @@ export type OrgKas =
       readonly version: number;
       readonly updatedAt: string;
     }
-  | { readonly status: 'unverifiable'; readonly org: string; readonly code: string; readonly updatedAt: string };
+  | {
+      readonly status: 'unverifiable';
+      readonly org: string;
+      readonly code: string;
+      readonly updatedAt: string;
+      // the ID and version its header names, which a delete names (the hub compares both)
+      readonly recordId: string;
+      readonly version: number;
+    };
 
 /** The answer of `GET /v1/orgs/{org}/kas`: the sealed record and the time of its last change. */
 interface Fetched {
@@ -170,7 +189,7 @@ export async function loadOrgKas(context: RequestsContext, org: string): Promise
       updatedAt,
     };
   } catch (error) {
-    return { status: 'unverifiable', org, code: requestErrorCode(error), updatedAt };
+    return { status: 'unverifiable', org, code: requestErrorCode(error), updatedAt, ...named(found) };
   }
 }
 
@@ -269,19 +288,63 @@ export async function putOrgKas(context: RequestsContext, org: string, body: Kas
   }
 }
 
-/** `DELETE /v1/orgs/{org}/kas` (`404` counts as done). */
-export async function deleteOrgKas(context: RequestsContext, org: string): Promise<void> {
-  try {
-    await context.client.request('DELETE', `/v1/orgs/${encodeURIComponent(org)}/kas`);
-  } catch (error) {
-    if (!(error instanceof HubError) || error.code !== 'not_found') throw error;
-  }
-}
-
-/** The record a page shows (`loadOrgKas`): a reveal is bound to it. */
+/** The record a page shows (`loadOrgKas`): a reveal and a delete are bound to it. */
 export interface ShownKas {
   readonly recordId: string;
   readonly version: number;
+}
+
+/** The ID and version a fetched record's header names, as the hub stored them (it compares both). */
+function named(found: Fetched): ShownKas {
+  const header = isRecord(found.record.header) ? found.record.header : {};
+  return {
+    recordId: typeof header.id === 'string' ? header.id : '',
+    version: typeof header.version === 'number' ? header.version : 0,
+  };
+}
+
+/** A delete refused because a takeover of the agent tool holds the login until `until` (`contracts/credentials/kas.json`
+ *  `takeover`; the tool's `kas_takeover_running`). */
+export class KasTakeoverRunning extends RequestError {
+  readonly until: string;
+
+  constructor(until: string) {
+    super(KAS_TAKEOVER_RUNNING);
+    this.until = until;
+  }
+}
+
+/** The reservation of a running takeover in a record while its `until` lies ahead, null without one; a record that does
+ *  not open here shows none (the takeover's reservation cannot be read). */
+async function liveTakeover(context: RequestsContext, org: string, found: Fetched): Promise<KasTakeover | null> {
+  let body: KasBody;
+  try {
+    body = (await openOrgKas(context, org, found.record, await orgKeys(context, org))).body;
+  } catch (error) {
+    if (error instanceof HubError) throw error;
+    return null;
+  }
+  const held = body.takeover;
+  return held !== undefined && Date.parse(held.until) > context.now() ? held : null;
+}
+
+/** `DELETE /v1/orgs/{org}/kas` of the record the page shows (`shown`), by its ID and version: another record or version
+ *  stored meanwhile is `version_conflict` before anything is sent (and the hub compares both once more under the
+ *  organization's lock), a record a takeover of the agent tool holds is refused (`KasTakeoverRunning`), and a record
+ *  that is gone already counts as done. */
+export async function deleteOrgKas(context: RequestsContext, org: string, shown: ShownKas): Promise<void> {
+  const found = await fetchOrgKas(context, org);
+  if (found === null) return;
+  const stored = named(found);
+  if (stored.recordId !== shown.recordId || stored.version !== shown.version) refuse('version_conflict');
+  const held = await liveTakeover(context, org, found);
+  if (held !== null) throw new KasTakeoverRunning(held.until);
+  const query = `record_id=${encodeURIComponent(stored.recordId)}&version=${stored.version}`;
+  try {
+    await context.client.request('DELETE', `/v1/orgs/${encodeURIComponent(org)}/kas?${query}`);
+  } catch (error) {
+    if (!(error instanceof HubError) || error.code !== 'not_found') throw error;
+  }
 }
 
 /** The password of the organization's KAS login, returned only after the hub recorded its reveal (module comment).

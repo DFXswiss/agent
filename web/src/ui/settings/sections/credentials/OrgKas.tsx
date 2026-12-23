@@ -16,6 +16,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react
 import {
   deleteOrgKas,
   KAS_EXISTS,
+  KasTakeoverRunning,
   kasAdminOrgs,
   kasMoveTargets,
   type KasMoveTargets,
@@ -108,6 +109,12 @@ interface Revealed extends ShownKas {
 function belongsTo(value: Revealed | null, shown: ShownKas | null): string | null {
   if (value === null || shown === null) return null;
   return value.recordId === shown.recordId && value.version === shown.version ? value.password : null;
+}
+
+/** A failed delete: its code, and the time a takeover of the agent tool ends at the latest (`KasTakeoverRunning`). */
+interface DeleteFailure {
+  readonly code: string;
+  readonly until: string | null;
 }
 
 type Load =
@@ -220,9 +227,10 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
   // revealed value carries the ID and version of the record it was asked for
   const revealing = useReveal<Revealed>({ hideAfterMs: REVEAL_MS, whileVisible: true });
   const revealFailure = revealing.failure;
-  const [deleting, setDeleting] = useState(false);
+  // the record the delete dialog was opened for: the delete names it, never one stored meanwhile
+  const [deleting, setDeleting] = useState<ShownKas | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteFailure, setDeleteFailure] = useState<string | null>(null);
+  const [deleteFailure, setDeleteFailure] = useState<DeleteFailure | null>(null);
   const reload = useCallback(() => setOwn((value) => value + 1), []);
   useEffect(() => {
     let current = true;
@@ -240,6 +248,8 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
   // on the card always belong to one record
   const shown = found?.status === 'stored' ? { recordId: found.recordId, version: found.version } : null;
   const shownKey = shown === null ? (found?.status ?? load.kind) : `${shown.recordId}:${shown.version}`;
+  // the record a delete names: the stored one, or one that does not open here by the ID and version its header names
+  const named = found === null || found.status === 'none' ? null : { recordId: found.recordId, version: found.version };
   // the password only beside the record it was asked for: a value of another record or version is excluded in this
   // very render, so no committed render shows it (or offers its copy) beside a replacement (`belongsTo`)
   const revealed = belongsTo(revealing.value, shown);
@@ -260,16 +270,20 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
     });
     if (outcome === 'failed') reload();
   };
-  const confirmDelete = async () => {
+  // the delete names the record the card shows: one stored meanwhile is `version_conflict` (the card reads it again),
+  // and one a takeover of the agent tool holds is refused with the time the takeover ends at the latest
+  const confirmDelete = async (record: ShownKas) => {
     setDeleteBusy(true);
     setDeleteFailure(null);
     try {
-      await deleteOrgKas(app.tasks, org);
-      setDeleting(false);
+      await deleteOrgKas(app.tasks, org, record);
+      setDeleting(null);
       setSaved(false);
       reload();
     } catch (error) {
-      setDeleteFailure(requestErrorCode(error));
+      const until = error instanceof KasTakeoverRunning ? error.until : null;
+      setDeleteFailure({ code: requestErrorCode(error), until });
+      if (requestErrorCode(error) === 'version_conflict') reload();
     } finally {
       setDeleteBusy(false);
     }
@@ -292,7 +306,7 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
     onSelect: () => {
       revealing.hide();
       setDeleteFailure(null);
-      setDeleting(true);
+      setDeleting(named);
     },
   };
   // the primary action: "Reveal password" (or "Hide password" while it is shown) of a stored login, else the edit
@@ -407,24 +421,33 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
           onClose={() => setEditing(false)}
         />
       )}
-      {deleting && (
+      {deleting !== null && (
         <Dialog
           title={t('credentials.orgkas.delete.title')}
           testId="orgkas.delete.dialog"
           busy={deleteBusy}
-          onClose={() => setDeleting(false)}
+          onClose={() => setDeleting(null)}
         >
           <p>{t('credentials.orgkas.delete.body')}</p>
           {deleteFailure !== null && (
-            <p role="alert" data-testid="orgkas.delete.failed" data-code={deleteFailure}>
-              {t('credentials.delete.failed', { reason: reason(deleteFailure) })}
+            <p role="alert" data-testid="orgkas.delete.failed" data-code={deleteFailure.code}>
+              {deleteFailure.until === null ? (
+                t('credentials.delete.failed', { reason: failure(deleteFailure.code) })
+              ) : (
+                <TimeSentence
+                  text={(time) => t('credentials.orgkas.delete.running', { time })}
+                  at={Date.parse(deleteFailure.until)}
+                  now={now}
+                  testId="orgkas.delete.running"
+                />
+              )}
             </p>
           )}
           <DialogActions>
             <button
               type="button"
               className={BUTTON}
-              onClick={() => setDeleting(false)}
+              onClick={() => setDeleting(null)}
               disabled={deleteBusy}
               data-testid="orgkas.delete.cancel"
             >
@@ -433,7 +456,7 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
             <button
               type="button"
               className="min-h-11 rounded bg-red-700 px-4 font-semibold text-white"
-              onClick={() => void confirmDelete()}
+              onClick={() => void confirmDelete(deleting)}
               disabled={deleteBusy}
               data-testid="orgkas.delete.confirm"
             >
@@ -459,10 +482,12 @@ interface OrgItem {
   readonly choose: () => void;
 }
 
-/** A row of the overview or the full list: the organization with what its open card reads with. */
+/** A row of the overview or the full list: the organization with what its open card reads with, and whether it is the
+ *  user's only organization (its card is shown directly, without a control to open or close it). */
 interface OrgRow extends OrgItem {
   readonly round: number;
   readonly now: number;
+  readonly alone: boolean;
 }
 
 /** Each of `orgs` with its name as the store's directories hold it (`selectDirectory`, '' while it is not known), in
@@ -491,10 +516,18 @@ const orgText = (item: OrgItem): string => (item.own ? `${item.name} ${item.priv
 export const KAS_ALL_PATH = '/subscriptions/access/kas';
 
 /** One organization of the overview or the full list: a compact row with its name that opens its card - which reads its
- *  record only while it is open - and closes it again. */
+ *  record only while it is open - and closes it again. The user's only organization is its card alone: it is always
+ *  open, so a control to open or close it would do nothing. */
 function OrgKasRow({ item }: { readonly item: OrgRow }) {
   const { t } = useI18n();
   const label = useOrgLabel(item.org, item.own);
+  if (item.alone) {
+    return (
+      <div className="flex min-w-0 flex-col gap-2" data-testid="orgkas.row" data-org={item.org} data-open="true">
+        <OrgKasCard org={item.org} round={item.round} now={item.now} />
+      </div>
+    );
+  }
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="orgkas.row" data-org={item.org} data-open={item.chosen}>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -515,7 +548,8 @@ function OrgKasRow({ item }: { readonly item: OrgRow }) {
 }
 
 /** The rows of the organizations whose KAS login the user manages: each with its name for the search and whether its
- *  card is open; the only organization's card is open from the start (a row to open would be one click for nothing). */
+ *  card is open; the only organization's card is shown directly, without a control (a row to open would be one click
+ *  for nothing, and "Close" could not close the only card). */
 function useOrgRows(round: number, now: number): readonly OrgRow[] {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -531,6 +565,7 @@ function useOrgRows(round: number, now: number): readonly OrgRow[] {
       name,
       privateWord: t('orgs.private'),
       chosen: names.length === 1 || opened.has(org),
+      alone: names.length === 1,
       disabled: false,
       choose: () =>
         setOpened((before) => {

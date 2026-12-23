@@ -33,6 +33,8 @@ interface Stored {
 export class OrgKasHub {
   stored: Stored | null = null;
   readonly reveals: number[] = [];
+  /** The version of every record a delete removed. */
+  readonly deletes: number[] = [];
   /** The organization's current credential key epoch (0: none yet). */
   orgEpoch = 1;
   readonly rotations: { epoch: number; wraps: Record<string, unknown>[]; records: unknown[] }[] = [];
@@ -63,8 +65,17 @@ export class OrgKasHub {
     return { version: current + 1 };
   }
 
-  delete(): unknown {
+  /** `DELETE /v1/orgs/{org}/kas?record_id=…&version=…`: the record the client showed, by ID and version
+   *  (`orgkas.delete` of the hub; both required). */
+  delete(target: string): unknown {
+    const query = new URLSearchParams(target.split('?')[1] ?? '');
+    const recordId = query.get('record_id');
+    const version = query.get('version');
+    if (recordId === null || version === null) throw new HubError('request_invalid', 400);
     if (this.stored === null) throw new HubError('not_found', 404);
+    if (recordId !== this.header(this.stored.record).id || version !== String(this.stored.version))
+      throw new HubError('version_conflict', 409, { expected: this.stored.version });
+    this.deletes.push(this.stored.version);
     this.stored = null;
     return {};
   }
@@ -136,7 +147,7 @@ export async function kasWorld(options: { member?: boolean; on?: boolean; noKey?
   const base = `/v1/orgs/${t.org}/kas`;
   t.client.on(`GET ${base}`, () => kas.get());
   t.client.on(`PUT ${base}`, (body) => kas.put(body as never));
-  t.client.on(`DELETE ${base}`, () => kas.delete());
+  t.client.on(`DELETE ${base}`, (_body, target) => kas.delete(target));
   t.client.on(`POST ${base}/reveal`, (body) => kas.reveal(body as never));
   t.client.on(`POST ${base}/move`, (body) => kas.move(body as never));
   t.client.on('GET /v1/me/credentials/kas', () => {

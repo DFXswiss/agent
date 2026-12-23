@@ -169,6 +169,7 @@ describe("the organization's KAS login", () => {
     fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
     expect(await screen.findByTestId('orgkas.none')).toBeInTheDocument();
     expect(w.kas.stored).toBeNull();
+    expect(w.kas.deletes).toEqual([1]);
     expect(w.t.client.of(`DELETE /v1/orgs/${w.t.org}/kas`)).toHaveLength(1);
   });
 });
@@ -599,6 +600,51 @@ describe('every state of the card and the move', () => {
     fireEvent.keyDown(screen.getByTestId('orgkas.delete.dialog'), { key: 'Escape' });
     expect(screen.queryByTestId('orgkas.delete.dialog')).toBeNull();
     expect(w.kas.stored).not.toBeNull();
+  });
+
+  it('deletes only the version the dialog was opened for, never one another admin stored meanwhile', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    show(w);
+    expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent('version 1');
+    fireEvent.click(await menuAction('delete'));
+    await seedOrgKas(w, OTHER_KAS, { version: 2 }); // another admin replaced it while the dialog was open
+    // and the card read it (a live reconnect): the dialog still deletes the version it was opened for
+    act(() => connectionFrames.hello!(w.t.store));
+    await waitFor(() => expect(screen.getByTestId('orgkas.stored')).toHaveTextContent('version 2'));
+    fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
+    const failed = await screen.findByTestId('orgkas.delete.failed');
+    expect(failed).toHaveAttribute('data-code', 'version_conflict');
+    expect(failed).toHaveTextContent('another admin changed the KAS login');
+    expect(w.kas.deletes).toEqual([]);
+    expect(w.t.client.of(`DELETE /v1/orgs/${w.t.org}/kas`)).toEqual([]);
+    // the card reads the record again and shows the replacement
+    expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent('version 2');
+  });
+
+  it('never deletes a login a takeover of the agent tool holds, and says until when', async () => {
+    const w = await kasWorld();
+    const until = new Date(w.t.context.now() + 600_000).toISOString();
+    await seedOrgKas(w, { ...KAS, takeover: { by: w.cara.id, run: '0190f000-0000-7000-8000-0000000000e1', until } });
+    show(w);
+    fireEvent.click(await menuAction('delete'));
+    fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
+    const failed = await screen.findByTestId('orgkas.delete.failed');
+    expect(failed).toHaveAttribute('data-code', 'kas_takeover_running');
+    expect(failed).toHaveTextContent('taking subscription mailboxes over with this KAS login right now');
+    expect(screen.getByTestId('orgkas.delete.running')).toBeInTheDocument();
+    expect(w.t.client.of(`DELETE /v1/orgs/${w.t.org}/kas`)).toEqual([]);
+    expect(w.kas.stored).not.toBeNull();
+  });
+
+  it("shows the only organization's card directly, with no control that would not close it", async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    show(w);
+    expect(await screen.findByTestId('orgkas.stored')).toBeInTheDocument();
+    expect(screen.getByTestId('orgkas.row')).toHaveAttribute('data-open', 'true');
+    expect(screen.queryByTestId(`orgkas.open.${w.t.org}`)).toBeNull();
+    expect(screen.queryByText('Close')).toBeNull();
   });
 
   it('names a concurrent change and any other failure of the move, and lets the choice be changed', async () => {

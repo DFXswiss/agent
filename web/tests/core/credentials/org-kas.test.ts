@@ -10,6 +10,7 @@ import {
   deleteOrgKas,
   KAS_EXISTS,
   kasAdminOrgs,
+  KasTakeoverRunning,
   loadOrgKas,
   moveKasToOrg,
   ORG_KEY_MISSING,
@@ -60,9 +61,10 @@ async function failure(promise: Promise<unknown>): Promise<unknown> {
 
 const UPDATED = '2026-12-23T08:00:00.000Z';
 
-describe('every answer form of the hub and every refusal', () => {
-  const base = (w: KasWorld) => `/v1/orgs/${w.t.org}/kas`;
+/** The path of the organization's KAS login. */
+const base = (w: KasWorld) => `/v1/orgs/${w.t.org}/kas`;
 
+describe('every answer form of the hub and every refusal', () => {
   it('refuses a device as the author, assigned now and after its removal', async () => {
     const w = await kasWorld();
     expect(orgAuthorKey(w.t.store, w.t.org, w.t.device.id)).not.toBeNull(); // a current reader of the key
@@ -112,6 +114,9 @@ describe('every answer form of the hub and every refusal', () => {
       org: w.t.org,
       code: 'header_invalid',
       updatedAt: UPDATED,
+      // a header without an ID or version names none: a delete of it is the hub's `400`
+      recordId: '',
+      version: 0,
     });
     w.t.client.on(`GET ${base(w)}`, () => w.kas.get());
     // an epoch above every one the admin holds is a key it lacks (ADR-1892, open questions)
@@ -216,10 +221,12 @@ describe('every answer form of the hub and every refusal', () => {
 
   it('passes a refusal of the delete other than not_found on', async () => {
     const w = await kasWorld();
+    await seedOrgKas(w);
     w.t.client.on(`DELETE ${base(w)}`, () => {
       throw new HubError('forbidden', 403);
     });
-    expect(requestErrorCode(await failure(deleteOrgKas(w.t.context, w.t.org)))).toBe('forbidden');
+    const shown = { recordId: ORG_RECORD_ID, version: 1 };
+    expect(requestErrorCode(await failure(deleteOrgKas(w.t.context, w.t.org, shown)))).toBe('forbidden');
   });
 
   it('reveals nothing without a record', async () => {
@@ -370,13 +377,69 @@ describe("an admin and the organization's KAS login", () => {
     expect(JSON.stringify(shown)).not.toContain(KAS.login);
   });
 
-  it('deletes it, and a missing one counts as deleted', async () => {
+  it('deletes the record it shows by ID and version, and a missing one counts as deleted', async () => {
     const w = await kasWorld();
     await seedOrgKas(w);
-    await deleteOrgKas(w.t.context, w.t.org);
+    const shown = { recordId: ORG_RECORD_ID, version: 1 };
+    await deleteOrgKas(w.t.context, w.t.org, shown);
+    expect(w.kas.deletes).toEqual([1]);
     expect(w.kas.stored).toBeNull();
-    await deleteOrgKas(w.t.context, w.t.org);
+    const [sent] = w.t.client.of(`DELETE ${base(w)}`);
+    expect(sent!.target).toBe(`${base(w)}?record_id=${ORG_RECORD_ID}&version=1`);
+    await deleteOrgKas(w.t.context, w.t.org, shown);
+    expect(w.t.client.of(`DELETE ${base(w)}`)).toHaveLength(1); // nothing to delete: nothing sent
     expect(await loadOrgKas(w.t.context, w.t.org)).toEqual({ status: 'none', org: w.t.org });
+  });
+
+  it('never deletes a record stored after the one it shows', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    const shown = await loadOrgKas(w.t.context, w.t.org);
+    if (shown.status !== 'stored') throw new Error('not stored');
+    // another admin stored version 2 meanwhile, then another deleted it and stored a new record of version 1
+    await seedOrgKas(w, OTHER_KAS, { version: 2 });
+    expect(requestErrorCode(await failure(deleteOrgKas(w.t.context, w.t.org, shown)))).toBe('version_conflict');
+    await seedOrgKas(w, OTHER_KAS, { id: '0190f000-0000-7000-8000-0000000000d9' });
+    expect(requestErrorCode(await failure(deleteOrgKas(w.t.context, w.t.org, shown)))).toBe('version_conflict');
+    // refused before anything was sent; the hub compares both once more (`409` of its own)
+    expect(w.t.client.of(`DELETE ${base(w)}`)).toEqual([]);
+    expect(w.kas.stored).not.toBeNull();
+    const stale = new URLSearchParams({ record_id: ORG_RECORD_ID, version: '1' });
+    const refused = await failure(w.t.client.request('DELETE', `${base(w)}?${stale.toString()}`));
+    expect(refused).toMatchObject({ code: 'version_conflict', detail: { expected: 1 } });
+  });
+
+  it('never deletes a record a takeover of the agent tool holds, and deletes one that does not open here', async () => {
+    const w = await kasWorld();
+    const now = w.t.context.now();
+    const until = new Date(now + 600_000).toISOString();
+    const live = { by: w.cara.id, run: '0190f000-0000-7000-8000-0000000000e1', until };
+    await seedOrgKas(w, { ...KAS, takeover: live });
+    const shown = { recordId: ORG_RECORD_ID, version: 1 };
+    const error = await failure(deleteOrgKas(w.t.context, w.t.org, shown));
+    expect(error).toBeInstanceOf(KasTakeoverRunning);
+    expect([requestErrorCode(error), (error as KasTakeoverRunning).until]).toEqual(['kas_takeover_running', until]);
+    expect(w.t.client.of(`DELETE ${base(w)}`)).toEqual([]);
+    // one that ran out holds nothing
+    await seedOrgKas(w, { ...KAS, takeover: { ...live, until: new Date(now - 1000).toISOString() } }, { version: 2 });
+    await deleteOrgKas(w.t.context, w.t.org, { ...shown, version: 2 });
+    // a record that does not open here: by the ID and version its header names (its reservation cannot be read)
+    await seedOrgKas(w, KAS, { key: Secret.random(), version: 3 });
+    const unverifiable = await loadOrgKas(w.t.context, w.t.org);
+    expect(unverifiable).toMatchObject({ status: 'unverifiable', recordId: ORG_RECORD_ID, version: 3 });
+    await deleteOrgKas(w.t.context, w.t.org, { ...shown, version: 3 });
+    expect(w.kas.deletes).toEqual([2, 3]);
+  });
+
+  it('stops at a failure of the key read instead of deleting a record whose reservation it cannot see', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    w.t.client.on('GET /v1/wraps', () => {
+      throw new HubError('unavailable', 503);
+    });
+    const error = await failure(deleteOrgKas(w.t.context, w.t.org, { recordId: ORG_RECORD_ID, version: 1 }));
+    expect(requestErrorCode(error)).toBe('unavailable');
+    expect(w.t.client.of(`DELETE ${base(w)}`)).toEqual([]);
   });
 });
 
