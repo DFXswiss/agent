@@ -409,7 +409,7 @@ export function HomeSituationScreen() {
                 <SubscriptionRequests rows={asking.slice(0, REQUESTS_LIMIT)} asking={named} now={now} />
               </>
             ),
-            // both lead the list: it says nothing waits only while neither waits
+            // both lead the list: once both were read, it says nothing waits only while neither waits
             leading: requests + deploys,
           })}
         />

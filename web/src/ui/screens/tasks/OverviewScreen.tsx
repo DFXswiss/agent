@@ -931,7 +931,7 @@ export function OverviewScreen() {
           query={search}
           // "Waiting for me" starts with the open deploy requests that wait for the reader (ADR-849 section 7), which
           // the hub counts in it
-          // and stands for them, so the list says nothing waits only while neither waits
+          // and stands for them, so once they were read the list says nothing waits only while neither waits
           {...(situation === MINE && {
             lead: (
               <DeployApprovalList
