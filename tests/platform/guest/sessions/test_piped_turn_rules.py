@@ -91,14 +91,22 @@ class TurnsLauncher(FakeLauncher):
 
 
 def started(
-    manager: sessions.SessionManager, texts: list[str | None], instruction: str, *, moved: object = None
+    manager: sessions.SessionManager,
+    texts: list[str | None],
+    instruction: str,
+    *,
+    moved: object = None,
+    early: bool = True,
 ) -> TurnsLauncher:
-    """A main session of the second program started with the hub's early-stop rule (and `moved`, the moved-target
-    rule) and a person's first instruction; its turns answer `texts` in order."""
+    """A main session of the second program started with the hub's early-stop rule (without it when not `early`: the
+    switch `work_through` off) and `moved`, the moved-target rule, and a person's first instruction; its turns answer
+    `texts` in order."""
     launcher = TurnsLauncher(texts=texts)
     enable(manager, launcher)
     first = {"prompt_id": FIRST, "text": instruction, "speaker": SPEAKER}
-    rules: dict[str, Any] = {"early_stop_rule": RULE, **({} if moved is None else {"moved_target_rule": moved})}
+    rules: dict[str, Any] = {"early_stop_rule": RULE} if early else {}
+    if moved is not None:
+        rules["moved_target_rule"] = moved
     manager.create(codex_request(initial_prompt=first, **rules))
     assert manager.start(SESSION) is True
     return launcher
@@ -158,4 +166,17 @@ def test_a_piped_turn_that_matches_the_moved_target_rule_gets_that_answer_alone(
     started(manager, [EXCUSE + " Shall I wait?"], "Fix it.", moved=MOVED)
     wait_for(lambda: len(idles(context)) == 1)
     assert idles(context) == [{"state": "idle", "moved_target": moved_rule.VERSION}]
+    manager.stop(SESSION)
+
+
+def test_with_the_switch_off_a_piped_turn_ends_as_before_also_for_the_moved_target_rule(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    """The switch `work_through` off (or an older hub or runner): the start carries no early-stop rule, so the piped
+    path reads no final text at all - a text the moved-target rule would match gets no answer, as before #2194."""
+    started(manager, [EXCUSE + " Shall I wait?", QUESTION], "Fix it.", moved=MOVED, early=False)
+    wait_for(lambda: len(idles(context)) == 1)
+    prompted(manager, context, "Fix the bug and open a pull request.", SPEAKER)
+    wait_for(lambda: len(idles(context)) == 2)
+    assert idles(context) == [{"state": "idle"}, {"state": "idle"}]
     manager.stop(SESSION)

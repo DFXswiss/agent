@@ -9,6 +9,8 @@ accepts its prompt and ends its turn itself.
   (`agent_guest.moved_target`, ADR-1316 D-5) and, when that rule did not match, against the early-stop rule: the
   version of the moved-target rule the text matches, and the early stop it ends with (`{rule, cause}`). A failed or
   interrupted turn is no such turn end, and a subagent reports to its main agent: both get neither.
+- `piped_turn_ended`: `turn_ended` on the piped programs' path, only for a session whose start carried the early-stop
+  rule; without it (the switch `work_through` off, an older hub or runner) that path reads no final text, as before.
 
 Either rule that cannot be applied changes nothing about the prompt or the turn's end: the failure is written to the
 control process's error output, and the turn ends as any other. Nothing of either text is kept or journaled.
@@ -79,3 +81,16 @@ def turn_ended(
     rule matched gets that answer alone (ADR-497); only another one can be an early stop."""
     matched = moved(meta, final_text)
     return matched, (early(context, meta, session_id, final_text) if matched is None else None)
+
+
+def piped_turn_ended(
+    context: Any, meta: Mapping[str, Any], session_id: str, final_text: str | None
+) -> tuple[int | None, dict[str, Any] | None]:
+    """`turn_ended` for the piped programs' worker, only for a session whose start carried the hub's early-stop rule
+    (the switch `work_through` on, a hub, runner and guest with #2194): before #2194 the worker read no final text, so
+    with the switch off, an older hub or an older runner its turn ends stay exactly as they were - also no answer of
+    the moved-target rule, which has no switch of its own. The first program's hooks read the moved-target rule as
+    before, whatever the switch."""
+    if early_stop.rule_of(meta) is None:
+        return None, None
+    return turn_ended(context, meta, session_id, final_text)

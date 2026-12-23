@@ -5077,7 +5077,7 @@ covers that.
 - Module: `src/agent_guest/transcript.py`
   - Items: AG-04, GU-26
 - Module: `src/agent_guest/turn_rules.py`
-  - Items: none - applies the hub's moved-target and early-stop rules at an accepted prompt and at a successful turn end, the same for the first program's hooks and the piped programs' worker (#2194, ADR-820 D-820-5)
+  - Items: none - applies the hub's moved-target and early-stop rules at an accepted prompt and at a successful turn end, the same for the first program's hooks and the piped programs' worker, on the piped path only for a session whose start carried the early-stop rule (#2194, ADR-820 D-820-5)
 - Module: `src/agent_guest/vmsize.py`
   - Items: none - checks the cores a tool call names against the package catalogue (rule E-84)
 - Module: `src/agent_guest/waiting.py`

@@ -1436,9 +1436,11 @@ class SessionManager:
         if result.failure is not None:
             self._codex_idle(session_id)  # an interrupted turn: no final text to read
             return
-        # a successful turn's final text against the hub's rules, as the first program's `Stop` reads it (#2194)
+        # a successful turn's final text against the hub's rules, as the first program's `Stop` reads it, only for a
+        # session whose start carried the early-stop rule: without it the turn ends as before #2194
         final = _final_text(result)
-        self._codex_idle(session_id, *turn_rules.turn_ended(self.context, self._meta(session_id), session_id, final))
+        meta = self._meta(session_id)
+        self._codex_idle(session_id, *turn_rules.piped_turn_ended(self.context, meta, session_id, final))
 
     def _hand_over(self, session_id: str, prompt: tuple[str, str], running: _CodexRunning) -> None:
         """(Under the lock.) A registered prompt that the stopped worker ``running`` had taken but did not run: in
