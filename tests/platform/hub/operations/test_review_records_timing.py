@@ -4,11 +4,15 @@ every Agent API endpoint, ADR-1191 section 6; docs/platform/pull-request-records
 The registration of a `review.verdict` with `review_record` adds the statements of check H3f
 (`agent_hub.operations.review_records`): the repository by its name (`REPO`), the pull request's row held with the link
 of the session's task (`PULL_HELD`), the probe of a review record of the run at the head (`store.review_recorded`), and
-for an accepted one the record, its findings and the pull request's counts (`store.insert_record`), the comparison with
-the review comment of the head (`store.compare_with_comment`, `AGREEMENT`); nothing else, whatever `records_decide`
-says, so one state of the switches is measured (the test hub's own, every feature on). A repetition answers what its
-registration decided, read with the audit row the repetition reads anyway (no statement of its own); the same verdict
-under a new operation ID is the dedupe slot's `duplicate`.
+for an accepted one the record, its findings and the pull request's counts (`store.insert_record`), the decision of the
+record while `records_decide` is on (`store.decide_review`: the repository's scope `COORDINATED`, the record's row of
+`hub.core_review` `INSERT_REVIEW`, and `agent_hub.pulls.records.write_reviews` - the pull request's row `PULL`, the
+repository `REPO`, the review rows of the head's records `HEAD_REVIEWS`, their counts `RECORD_COUNTS`, the update of
+the review columns `WRITE` and its change rows `CHANGE`), and the comparison with the review comment of the head
+(`store.compare_with_comment`, `AGREEMENT`). The state measured is the test hub's own, every feature on, so
+`records_decide` is on and every accepted record decides; off, the registration runs a subset of these statements. A
+repetition answers what its registration decided, read with the audit row the repetition reads anyway (no statement of
+its own); the same verdict under a new operation ID is the dedupe slot's `duplicate`.
 
 The volume: `REPOS` coordinated core repositories of `PULLS` pull requests each, every pull request with `LINKS` links
 of tasks, `HEADS` heads of two review records (both runs, three findings each) and two review comments each; and the
@@ -17,8 +21,9 @@ session's task.
 
 Measured, `ROUNDS` times, each on a new head of the measured pull request whose Review 1 comment the reader already
 keeps: an accepted record, its repetition, the same verdict under a new operation ID (`duplicate`), a second record of
-the same run and head (`review_recorded`), the repetition of that refusal, a record of an earlier head (`stale_head`)
-and one of a pull request the hub keeps no row of (`not_kept`, accepted without a record) - every single request
+the same run and head (`review_recorded`), the repetition of that refusal, an accepted clean Review 2 of the head, which
+writes the Review 2 columns (defect 8 of Review 2 of #2293), a record of an earlier head (`stale_head`) and one of a
+pull request the hub keeps no row of (`not_kept`, accepted without a record) - every single request
 through the hub app from the client's call to its answer, and at the hub (`agent_hub.http.timing`): every request and
 every statement of the route must hold the bound, no percentile and no second round (ADR-1191 section 2). The test
 prints the figures of the hub call inventory. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING,
@@ -33,6 +38,7 @@ import psycopg
 import pytest
 
 from agent_hub.http import timing
+from agent_hub.pulls import store as pull_store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_review_records import (
@@ -112,6 +118,7 @@ CASES = (
     "duplicate",
     "review_recorded",
     "review_recorded repeated",
+    "review 2 accepted",
     "stale_head",
     "not_kept",
 )
@@ -152,6 +159,7 @@ def _round(owner: psycopg.Connection[Any], ops: Ops, repo: Any, round_: int) -> 
 def test_every_registration_of_a_review_record_stays_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(pull_store, "review2_model", lambda repo, base: None)  # the policy names no model here
     task, session = ops.session()
     repo = _seed(owner, ops, task)
     quiet(migrated_db, *SEEDED)
@@ -171,9 +179,21 @@ def test_every_registration_of_a_review_record_stays_below_100_ms(
     agreed = owner.execute(
         "SELECT record_agreed, record_differed FROM hub.core_pull WHERE repo_id = %s AND number = 7", (repo,)
     ).fetchone()
-    # one record per round and the warm-up's, each compared with the round's comment, which agrees
-    assert stored == (ROUNDS + 1,)
+    decided = owner.execute(
+        "SELECT count(*) FROM hub.core_review WHERE repo_id = %s AND number = 7 AND record_id IS NOT NULL", (repo,)
+    ).fetchone()
+    columns = owner.execute(
+        "SELECT review1_result, review1_head_sha, review2_result, review2_head_sha FROM hub.core_pull"
+        " WHERE repo_id = %s AND number = 7",
+        (repo,),
+    ).fetchone()
+    # two records per round (Review 1 and Review 2) and the warm-up's; each Review 1 is compared with the round's
+    # comment, which agrees; with `records_decide` each record wrote its review row and the review columns
+    assert stored == (2 * ROUNDS + 1,)
     assert agreed == (ROUNDS + 1, 0)
+    assert decided == (2 * ROUNDS + 1,)
+    last = _head(ROUNDS - 1)
+    assert columns == ("defects", last, "no_defect", last)
     _report(figures, took)
 
 
@@ -197,6 +217,7 @@ def _measured_round(ops: Ops, session: str, round_: int) -> dict[str, float]:
         ("duplicate", verdict(ops, session, head_sha=head, dedupe=f"round-{round_}"), DUPLICATE),
         ("review_recorded", second, refused("review_recorded")),
         ("review_recorded repeated", second, (*refused("review_recorded")[:3], True)),
+        ("review 2 accepted", verdict(ops, session, head_sha=head, run=2, findings=[]), ACCEPTED),
         ("stale_head", verdict(ops, session, head_sha=_head(ROUNDS + 1), run=2), refused("stale_head")),
         ("not_kept", verdict(ops, session, number=8, head_sha=head), stored_none("not_kept")),
     ]
