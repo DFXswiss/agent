@@ -113,7 +113,7 @@ No request to GitHub:
 | `ci/repos.py` | configuration only |
 | `central/buildseams.py`, `central/archive.py` | the archive channel between devices |
 | `central/minted.py`, `central/renewals.py`, `central/session.py` | hub routes |
-| `workvm/public_ci.py` | reads the task's operation records and sends nothing |
+| `workvm/full_suite.py` | reads the task's operation records and sends nothing |
 | `vaultuse/web.py` | one HTTPS request to the origin a vault item names, a session operation |
 | `reviews/*` | SQL on the runner store |
 | `relay/*` | the model relay; `relay/secrets.py` only holds the `github_app` record |

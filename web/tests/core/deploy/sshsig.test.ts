@@ -160,7 +160,129 @@ describe('deploy approval passkey format', () => {
     expect(await codeOf(() => sshsig.skKeyBlob(point, application))).toBe('header_invalid');
   });
 
+  it('verifies the shared vector and a fresh wrapped assertion as the page counts them, by the key inside', async () => {
+    expect(await sshsig.verifyApproval(VECTOR.armored, TEXT, VECTOR.origin)).toBe(VECTOR.fingerprint);
+    const key = await authenticator();
+    const armored = await sshsig.wrapAssertion(key.approval, (await key.assert()).assertion);
+    expect(await sshsig.verifyApproval(armored, TEXT, ORIGIN)).toBe(
+      await sshsig.fingerprint(sshsig.skKeyBlob(key.point, RP)),
+    );
+    // another text, another origin
+    expect(await codeOf(() => sshsig.verifyWebauthn(armored, utf8('another text\n'), ORIGIN))).toBe(
+      'signature_invalid',
+    );
+    expect(await codeOf(() => sshsig.verifyWebauthn(armored, TEXT, 'https://example.org'))).toBe('signature_invalid');
+  });
+
   it('refuses a signed-data blob without a namespace', async () => {
     expect(await codeOf(() => sshsig.signedData(TEXT, ''))).toBe('header_invalid');
+  });
+});
+
+/** An SSH wire string. */
+function str(data: Uint8Array | string): Uint8Array {
+  const raw = typeof data === 'string' ? utf8(data) : data;
+  const n = raw.length;
+  return concat(new Uint8Array([(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]), raw);
+}
+
+/** An armored SSHSIG of `keyBlob` in `namespace` around the inner signature `inner`. */
+function armor(keyBlob: Uint8Array, namespace: string, inner: Uint8Array): string {
+  const blob = concat(utf8('SSHSIG'), new Uint8Array([0, 0, 0, 1]), str(keyBlob), str(namespace), str(''));
+  const text = sshsig.b64(concat(blob, str('sha512'), str(inner)));
+  return `-----BEGIN SSH SIGNATURE-----\n${text}\n-----END SSH SIGNATURE-----\n`;
+}
+
+describe('a wrapped passkey approval the page counts', () => {
+  const point = concat(new Uint8Array([4]), new Uint8Array(64).fill(1));
+  interface Crafted {
+    keyBlob: Uint8Array;
+    namespace: string;
+    type: string;
+    r: Uint8Array;
+    s: Uint8Array;
+    flags: number;
+    origin: string;
+    tail: string;
+    extensions: Uint8Array;
+  }
+  /** A wrapped approval over TEXT whose every part but the P-256 signature is right, with `changes`. */
+  async function crafted(changes: Partial<Crafted> = {}): Promise<string> {
+    const made: Crafted = {
+      keyBlob: sshsig.skKeyBlob(point, RP),
+      namespace: sshsig.NS_PRD,
+      type: sshsig.WEBAUTHN_SK,
+      r: new Uint8Array([1]),
+      s: new Uint8Array([1]),
+      flags: 0x05,
+      origin: ORIGIN,
+      tail: '}',
+      extensions: new Uint8Array(0),
+      ...changes,
+    };
+    const clientData = concat(sshsig.clientDataPrefix(await sshsig.signedData(TEXT), ORIGIN), utf8(made.tail));
+    const inner = concat(
+      str(made.type),
+      str(concat(str(made.r), str(made.s))),
+      new Uint8Array([made.flags, 0, 0, 0, 1]),
+      str(made.origin),
+      str(clientData),
+      str(made.extensions),
+    );
+    return armor(made.keyBlob, made.namespace, inner);
+  }
+
+  it.each<[string, Partial<Crafted>]>([
+    ['a P-256 signature that does not verify', {}],
+    ['another key type', { keyBlob: str('ssh-rsa') }],
+    ['another namespace', { namespace: 'dfx-deploy-status' }],
+    ['another inner type', { type: sshsig.SK_ECDSA }],
+    ['no presence', { flags: 0x04 }],
+    ['no verification', { flags: 0x01 }],
+    ['attested data', { flags: 0x45 }],
+    ['extension data', { flags: 0x85 }],
+    ['another origin in the signature', { origin: 'https://example.org' }],
+    ['extensions', { extensions: new Uint8Array([0]) }],
+    ['a client data that is no JSON', { tail: ',x' }],
+    ['cross origin', { tail: ',"crossOrigin":true}' }],
+  ])('refuses %s', async (_name, changes) => {
+    expect(await codeOf(async () => sshsig.verifyWebauthn(await crafted(changes), TEXT, ORIGIN))).toBe(
+      'signature_invalid',
+    );
+  });
+
+  it('refuses an origin outside the form', async () => {
+    const armored = await crafted();
+    for (const origin of [`${ORIGIN}"`, `${ORIGIN}ä`]) {
+      expect(await codeOf(() => sshsig.verifyWebauthn(armored, TEXT, origin))).toBe('signature_invalid');
+    }
+  });
+
+  it.each([
+    ['an empty scalar', new Uint8Array(0)],
+    ['a negative scalar', new Uint8Array([0x80])],
+    ['a scalar of 34 bytes', new Uint8Array(34)],
+    ['a scalar of 33 bytes without a leading zero', new Uint8Array(33).fill(1)],
+  ])('refuses %s', async (_name, r) => {
+    expect(await codeOf(async () => sshsig.verifyWebauthn(await crafted({ r }), TEXT, ORIGIN))).toBe('header_invalid');
+    expect(await codeOf(async () => sshsig.verifyWebauthn(await crafted({ s: r }), TEXT, ORIGIN))).toBe(
+      'header_invalid',
+    );
+  });
+
+  it('counts neither a key that is no passkey or Ed25519 key, nor an Ed25519 key of another form or namespace', async () => {
+    const ed = sshsig.ed25519KeyBlob(new Uint8Array(32).fill(3));
+    const inner = concat(str(sshsig.SSH_ED25519), str(new Uint8Array(64)));
+    // a passkey key blob whose point is no uncompressed point is no passkey key either
+    const badPasskey = concat(str(sshsig.SK_ECDSA), str('nistp256'), str(new Uint8Array(65)), str(RP));
+    for (const armored of [
+      armor(str('ssh-rsa'), sshsig.NS_PRD, inner),
+      armor(badPasskey, sshsig.NS_PRD, inner),
+      armor(concat(str(sshsig.SSH_ED25519), str(new Uint8Array(31))), sshsig.NS_PRD, inner),
+      armor(ed, sshsig.NS_STATUS, inner),
+      armor(ed, sshsig.NS_PRD, inner),
+    ]) {
+      expect(await codeOf(() => sshsig.verifyApproval(armored, TEXT, ORIGIN))).toBe('signature_invalid');
+    }
   });
 });

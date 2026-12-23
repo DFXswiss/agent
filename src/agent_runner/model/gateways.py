@@ -35,9 +35,11 @@ A session's gateway holds the credential it was provisioned with at the start (`
   family than its access or a model of the other family (a session served across families before the binding
   existed), fails with `model_not_allowed` (with its `session.status` event) and its guest session is stopped, so it
   never stays idle swallowing prompts; a new prompt starts a new session of the task.
-- Renewal and withdrawal of one session run under one lock (`Provisions.lock`) and a withdrawn session is never
-  renewed again, so a renewal that decrypted the old record before the purge cannot put it back afterwards (until a
-  resume provisioned its order anew, `model.ordered.attempt`).
+- Renewal and withdrawal of one session run under one lock (`Provisions.lock`, `session_lock`) and a withdrawn
+  session is never renewed again, so a renewal that decrypted the old record before the purge cannot put it back
+  afterwards (until a resume provisioned its order anew, `model.ordered.attempt`). A purge decides each session under
+  its lock on the provisioning installed then, and a purge listener inside one session's renewal takes no other
+  session's lock (`on_purge`, `Provisions.later`).
 - **Lost credential** (`credential_missing`, AUD-01 A-04): the gateway's credential lives in the memory of the guest's
   API process, so a restart of `agent-guest-api` loses it and the gateway answers `503` with the journal record
   `guest.error credential_missing`. The journal handler (`sessions/journal.py`) calls `credential_missing`: the
@@ -99,7 +101,10 @@ platform key, never a secret.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+import contextvars
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -411,9 +416,13 @@ async def _ordered_entry(env: SessionEnv, session: LocalSession, wanted: Any, or
         found = await ordered.provide(env, wanted, order, start=False)
         return found.stamp, None if known == found.stamp else found.credential
     if order.label != orders.OPERATOR:
-        if await operator.bound(env.context, session.id) is None:
+        # the gateway holds a credential of another owner (the organization's record of a further family): a move to
+        # the owner's own record is a change of the installed owner, never a renewal of the same owner's record
+        foreign = known is not None and known.operator is None and known.owner_id != (session.owner_id or "")
+        if not foreign and await operator.bound(env.context, session.id) is None:
             return None
-        # from a subscription of the organization to the owner's own record: opened as a start opens it
+        # from a subscription of the organization to the owner's own record: opened as a start opens it, and refused
+        # (`ordered.Refused`, the old credential withdrawn) when it does not open - the gateway keeps nothing
         found = await ordered.provide(env, wanted, order, start=False)
         await operator.unbind(env.context, session.id)
         return found.stamp, found.credential
@@ -466,7 +475,9 @@ async def owner_target(
     if found is None:
         return None
     known = provisions(env.context).stamps.get(session.id)
-    if known is not None and known.version == found[0]:
+    # the same version of the owner's own record: a gateway that holds the organization's record of the family
+    # (`ordered._program_org`, the stamp names the organization) is provisioned anew, whatever the versions
+    if known is not None and known.version == found[0] and known.owner_id == owner and known.operator is None:
         return known, None
     return await _opened_target(env, session, wanted, family)
 
@@ -579,10 +590,30 @@ async def put(env: SessionEnv, session: LocalSession, body: Mapping[str, Any]) -
     return True
 
 
+_HELD: ContextVar[frozenset[str]] = ContextVar("gateways_held", default=frozenset())
+"""The sessions whose lock (`Provisions.lock`) the current task holds (`session_lock`)."""
+
+
+@asynccontextmanager
+async def session_lock(context: Any, session_id: str) -> AsyncIterator[None]:
+    """The one lock of a session's renewal, reprovisioning and withdrawal (`Provisions.lock`), never acquired twice by
+    one task: a purge listener that runs inside a renewal of the same session (`cache.purge` of a record the renewal
+    fetched) decides under the lock the renewal holds instead of waiting for itself."""
+    if session_id in _HELD.get():
+        yield
+        return
+    async with provisions(context).lock(session_id):
+        token = _HELD.set(_HELD.get() | {session_id})
+        try:
+            yield
+        finally:
+            _HELD.reset(token)
+
+
 async def withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
     """Take the access away from a running session (module docstring); serialized with its renewal."""
     found = provisions(env.context)
-    async with found.lock(session.id):
+    async with session_lock(env.context, session.id):
         found.withdrawn.add(session.id)
         await _withdraw(env, session, cause)
 
@@ -669,18 +700,20 @@ async def _ended_misbound(env: SessionEnv, session: LocalSession) -> bool:
 async def check_binding(env: SessionEnv, session: LocalSession) -> None:
     """`_ended_misbound` for a session that holds no credential now (`suspended`), under its lock."""
     found = provisions(env.context)
-    async with found.lock(session.id):
+    async with session_lock(env.context, session.id):
         if session.id not in found.withdrawn:
             await _ended_misbound(env, session)
 
 
 async def refresh(env: SessionEnv, session: LocalSession) -> None:
     found = provisions(env.context)
-    async with found.lock(session.id):
+    async with session_lock(env.context, session.id):
         if session.id in found.withdrawn or await _ended_misbound(env, session):
             return
         read = read_order(env, session)
         wanted = await target(env, session, read)
+        if session.id in found.withdrawn:
+            return  # a purge of the record `target` fetched withdrew it meanwhile (`on_purge` under this lock)
         if wanted is None or (isinstance(wanted, str) and wanted in WITHDRAWALS):
             found.withdrawn.add(session.id)
             await _withdraw(env, session, "credential_deleted" if wanted is None else str(wanted))
@@ -741,22 +774,95 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
             _line(env, f"refresh_failed session_id={session.id} error={type(exc).__name__}")
 
 
+def holder_of(context: Any, session: LocalSession) -> str | None:
+    """The owner of the credential the gateway of `session` holds on this device (`on_purge`): the owner its installed
+    provisioning names (`Stamp.owner_id`: the owner's own record, or the organization for the organization's record of
+    a further family, `ordered._program_org`); None for one of the organization's pool (`Stamp.operator`, the binding's
+    own rule). Without a stamp (nothing provisioned in this daemon yet) and for a provisioning in the relay form (its
+    stamp names the session's owner whatever the relay opens, `Stamp.grant`) the session's owner, the rule before."""
+    stamp = None if context is None else provisions(context).stamps.get(session.id)
+    if stamp is None or stamp.grant is not None:
+        return session.owner_id
+    if stamp.operator is not None:
+        return None
+    return stamp.owner_id
+
+
 async def on_purge(context: Any, owner: str, credential_kind: str) -> None:
-    """Listener of the credential cache: a deleted owner credential is withdrawn from that owner's sessions of its
-    family (a deleted `openai_subscription` from the second program's sessions on `subscription`, never from the first
-    program's)."""
+    """Listener of the credential cache: a deleted credential is withdrawn from the sessions of its family whose
+    gateway holds it (`holder_of`: the owner's own record, or an organization's record of a further family - a deleted
+    `openai_subscription` from the second program's sessions on `subscription`, never from the first program's). A
+    member's session on the organization's record keeps it when the member deletes an own login, and a purge of the
+    organization's record withdraws it from the sessions that hold it, whatever their owner.
+
+    Each session is decided under its own lock (`_purge_one`): a renewal that switches the gateway between the owner's
+    own record and the organization's one - or a subagent's access between its kinds - runs to its end first, so a
+    purge of the record it leaves never withdraws the record it installed, and a purge of the record it installs is
+    decided on the stamp it stored. The cache deleted the record before it calls this listener, so a session with no
+    renewal in flight whose gateway holds no credential of `owner` can never come to hold it, and is not waited for.
+    The listener may run inside the renewal of one session (a fetch of its `target` purged the record): that session
+    is decided under the lock its renewal holds, and no other session's lock is taken while it is held - each other
+    session is left to a task of its own (`Provisions.later`), which takes that session's lock alone once it is free
+    and decides it the same way, so no purge is lost and no two renewals wait for each other."""
     found = provision.family_of_kind(credential_kind)
     service = running_service(context)
     if found is None or service is None:
         return
-    family, kind = found
+    held, inside = provisions(context), _HELD.get()
     for session in await live_sessions(service.env, set(service.tasks)):
-        if session.owner_id != owner or session.model_access != kind:
+        own = session.id in inside
+        if not own and not held.lock(session.id).locked() and holder_of(context, session) != owner:
             continue
-        if await family_of_session(service.env, session) != family:
+        if inside and not own:
+            _later(context, service.env, session, owner, found)
             continue
+        await _purge_one(context, service.env, session, owner, found)
+
+
+def _later(context: Any, env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str]) -> None:
+    """The purge of `session`, left by a listener that holds another session's lock, to a task of its own - started
+    in a fresh context, so it does not inherit the listener's held locks (`_HELD`) and takes `session`'s lock itself."""
+    held = provisions(context)
+    loop = asyncio.get_running_loop()
+    task = loop.create_task(_purge_one(context, env, session, owner, found), context=contextvars.Context())
+    held.later.add(task)
+
+    def done(finished: asyncio.Task[None]) -> None:
+        held.later.discard(finished)
+        if not finished.cancelled() and finished.exception() is not None:
+            _line(env, f"purge_failed session_id={session.id} error={type(finished.exception()).__name__}")
+
+    task.add_done_callback(done)
+
+
+async def _purge_one(context: Any, env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str]) -> None:
+    """Withdraw the purged credential of `owner` from `session` under its lock (`on_purge`), when its gateway holds it
+    now: the holder and the access kind are read from the provisioning installed at this moment (`holder_of`,
+    `Stamp.access`; without a stamp the session's stored row, which a renewal of another kind in place updates,
+    `taken`), the family and the binding after them, and the withdrawal names that access."""
+    family, kind = found
+    held = provisions(context)
+    async with session_lock(context, session.id):
+        if session.id in held.withdrawn or holder_of(context, session) != owner:
+            return
+        current = await _access_now(env, session)
+        if current != kind or await family_of_session(env, session) != family:
+            return
         if await operator.bound(context, session.id) is None:
-            await withdraw(service.env, session, "credential_deleted")
+            held.withdrawn.add(session.id)
+            now = session if session.model_access == current else replace(session, model_access=current)
+            await _withdraw(env, now, "credential_deleted")
+
+
+async def _access_now(env: SessionEnv, session: LocalSession) -> str | None:
+    """The access kind the gateway of `session` runs on now (the caller holds its lock): its installed stamp's, else
+    the session's stored row's (None once the row is gone)."""
+    stamp = provisions(env.context).stamps.get(session.id)
+    if stamp is not None:
+        return stamp.access
+    async with env.transaction() as conn:
+        row = await records.get(conn, session.id)
+    return None if row is None else row.model_access
 
 
 def subscribe(context: Any) -> None:
@@ -851,7 +957,7 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
     alone."""
     service = running_service(env.context)
     found = provisions(env.context)
-    async with found.lock(session_id):
+    async with session_lock(env.context, session_id):
         if service is not None and session_id in service.tasks:
             return
         async with env.transaction() as conn:

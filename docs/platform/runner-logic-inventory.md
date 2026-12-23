@@ -78,12 +78,12 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
-| high | 141 | 14 | 4 | 159 |
-| medium | 196 | 26 | 13 | 235 |
-| low | 93 | 23 | 89 | 205 |
-| total | 430 | 63 | 106 | 599 |
+| high | 139 | 16 | 4 | 159 |
+| medium | 193 | 29 | 13 | 235 |
+| low | 92 | 24 | 89 | 205 |
+| total | 424 | 69 | 106 | 599 |
 
-599 items in 970 modules; 468 modules decide nothing (their line in the module table names why).
+599 items in 974 modules; 474 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 They were counted again on 2026-12-22, when VM-58 (the device-wide bound of the runner's running processes in `spawner.py`, a line that had said "none - process start mechanics") was added: 958 module lines, one for each module of the device, of which 460 name no item.
 They were counted again on 2026-12-22 after the module line of `src/agent_runner/github/attribution.py` (#1767, it names no item) came in: 959 module lines, of which 461 name no item.
@@ -95,6 +95,7 @@ They were counted again on 2026-12-22 by #1939 after its merge of develop at 6ed
 On 2026-12-23 the item GB-50 (the daemon's bound of a hold below its own GitHub budget floors, `OWN_FLOOR_RECHECK_S`, which #2108 added and the inventory had missed) was added with the verdict "moves" to WP-30; its line numbers refer to a6bc5da, and the module line of `src/agent_runner/github/quota.py` names it.
 The figures were counted again from the summary and the module table at the head of #2145 after its merge of develop 2afa54e, which had brought in an item and module lines no count above included: 599 items, 970 module lines, of which 468 name no item.
 The new item is WV-51 (low, stays, #1776); the ten new module lines are `src/agent_runner/runplace/__init__.py`, `reconcile.py`, `seal.py`, `source.py`, `stream.py`, `target.py` and `wiring.py` (#1776), `src/agent_runner/ci/placed.py` and `src/agent_runner/ci/reconcile.py` (#2098) and `src/agent_runner/metrics/guestdisk.py` (#1865), seven of which name no item.
+They were counted again on 2026-12-23 by #2265, which removed GA-10 and WV-38 with the refusal of test runs for public repositories: 599 items, 974 module lines, of which 474 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -259,7 +260,7 @@ are their own tasks already and only referenced here.
 - Package: [WP-27](runner-logic-inventory/work-packages.md)
   - Title: GitHub workspace transfers: commit, checkout, merge preparation, push and rebase under one rule set
   - Items: 36
-  - Depends on: WP-00, WP-26, WP-28, WP-29, ADR-538 P4, ADR-538 P7 (GA-10)
+  - Depends on: WP-00, WP-26, WP-28, WP-29, ADR-538 P4
   - State: planned
 - Package: [WP-28](runner-logic-inventory/work-packages.md)
   - Title: Branch keeper, conflict watch, moved-target check, outcomes and pull-request links run centrally
@@ -461,6 +462,7 @@ covers that.
   - Kind: schedule, rank, admit, choose, threshold
   - Where: `src/agent_runner/contexts/outcomes.py` `WORK` (66), `due` (120), `_read` (142), `_links` (210), `_store_answer` (251), `round` (308); `src/agent_runner/contexts/tasks.py` `loop` (72)
   - Decides: which pull requests are read at GitHub and when (every 5 min, each at most every 15 min, 20 per round, oldest check first, never while a session of the task works here), with whose identity and whether that person may still act, and when a task's reports end.
+    Since 2026-12-23 (#2262) a due pull request whose state the hub served with `served_until` is not read until that time; the hub decides it (`served_outcome`).
   - Package: WP-28
 - ID: CT-38
   - Risk: high
@@ -513,7 +515,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: choose, fallback, local-state, policy-check
-  - Where: `src/agent_runner/model/access.py` `ClaimUnanswered` (133), `CLAIM_UNANSWERED` (141), `anthropic` (563), `logs_read` (569), `kept` (582), `_claimed` (591), `refusal`, `resolve`; `src/agent_runner/model/policy.py` `logs_read` (119); `src/agent_runner/loki/reads.py` `READ_STATES` (34), `task_read` (40); `src/agent_runner/loki/claims.py` `needed` (34), `claim` (39)
+  - Where: `src/agent_runner/model/access.py` `ClaimUnanswered` (133), `CLAIM_UNANSWERED` (141), `logs_permitted` (563), `logs_read` (569), `kept` (582), `_claimed` (591), `refusal`, `resolve`; `src/agent_runner/model/policy.py` `logs_read` (119); `src/agent_runner/loki/reads.py` `READ_STATES` (34), `task_read` (40); `src/agent_runner/loki/claims.py` `needed` (34), `claim` (39)
   - Decides: that once the task has read logs (the hub's `logs_read` mark, or a `loki.query` of the task executing or succeeded on this device) the walk leaves out the `platform` step for every start, resume and fallback; that a session left with no other step waits, ends as a subagent with `LOGS`, or fails `model_quota_exhausted` or `model_access_unavailable`;
     and that while the hub sends `outside_claims` a platform step is first claimed with the outbox position, a `read` answer skipping it and an unanswered claim aborting the walk.
   - Package: WP-21
@@ -598,9 +600,9 @@ covers that.
   - Package: WP-26
 - ID: GA-10
   - Risk: high
-  - Verdict: moves
+  - Verdict: removed
   - Kind: measure-decide, local-state
-  - Where: `src/agent_runner/github/checkout.py` `check` (67-86); `src/agent_runner/github/bundle.py` `check` (86-87); `src/agent_runner/github/merge_base.py` `check` (363-366)
+  - Where: removed on 2026-12-23 by #2265 (ADR-552, addendum) with the refusal of test runs for public repositories; was: `src/agent_runner/github/checkout.py` `check` (67-86); `src/agent_runner/github/bundle.py` `check` (86-87); `src/agent_runner/github/merge_base.py` `check` (363-366)
   - Decides: records in the operation's pre-check data whether a repository is public; `workvm/public_ci.py` (other group) later refuses `test.run` and `agent a38 run` from this local record.
   - Package: WP-27
 - ID: GA-12
@@ -1381,9 +1383,9 @@ covers that.
   - Package: WP-14
 - ID: WV-38
   - Risk: high
-  - Verdict: moves
+  - Verdict: removed
   - Kind: policy-check, admit
-  - Where: `src/agent_runner/workvm/public_ci.py` `decide` (231), `visibility` (217), `is_a38_run` (183), `concerned` (168); `op_prechecks.py` `run_check` (19); `manager.py` `WorkVms._public_a38` (4182), `WorkVms._test_vm_only` (4201)
+  - Where: removed on 2026-12-23 by #2265 (ADR-552, addendum) with the refusal of test runs for public repositories; was: `src/agent_runner/workvm/public_ci.py` `decide` (231), `visibility` (217), `is_a38_run` (183), `concerned` (168); `op_prechecks.py` `run_check` (19); `manager.py` `WorkVms._public_a38` (4182), `WorkVms._test_vm_only` (4201)
   - Decides: refuses `test.run` (`repo_not_allowed`) and `workvm_exec` of `agent a38 run` for a public repository.
     Since ADR-1594 the same answer also lets a `workvm_exec` of a test program the hub's `test_rule` names run in the development VM for a public repository, which `test.run` refuses (one decision, two uses; it moves with this item).
   - Package: WP-19
@@ -1391,7 +1393,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, admit
-  - Where: `src/agent_runner/workvm/full_suite.py` `refusal` (125), `reviewed` (85), `bundle_heads` (70), `targets` (110), `is_full_suite` (65); `op_prechecks.py` `run_check` (26); `manager.py` `WorkVms._public_a38` (4182)
+  - Where: `src/agent_runner/workvm/full_suite.py` `refusal` (125), `reviewed` (85), `bundle_heads` (70), `targets` (110), `is_full_suite` (65); `op_prechecks.py` `run_check` (26); `manager.py` `WorkVms._full_suite_hold` (4182)
   - Decides: refuses `agent a38 run` / `agent a38 job` until a defect-free Review 1 comment of the bundle's head was posted "in any task of this runner".
   - Package: WP-19
 - ID: WV-40
@@ -3960,8 +3962,8 @@ covers that.
   - Risk: low
   - Verdict: removed
   - Kind: admit, policy-check, local-state
-  - Where: `src/agent_runner/loki/access.py` `ANTHROPIC_ACCESS` (27), `anthropic` (39), `check` (44); `src/agent_runner/loki/op_prechecks.py` `loki_check` (18); `src/agent_runner/loki/executors.py` `query` (57-61); `src/agent_runner/loki/reads.py` `RESUMING` (36), `task_outside` (49)
-  - Decides: `rights_denied` before registration and again before relaying, unless the session runs on `api_key` or `subscription` and no non-final session of the task on this device runs outside Anthropic, on an unknown access, or is resuming.
+  - Where: `src/agent_runner/loki/access.py` `PERMITTED_ACCESS` (34), `permitted` (48), `check` (54); `src/agent_runner/loki/op_prechecks.py` `loki_check` (18); `src/agent_runner/loki/executors.py` `query` (57-61); `src/agent_runner/loki/reads.py` `RESUMING` (43), `task_outside` (56)
+  - Decides: `rights_denied` before registration and again before relaying, unless the session runs on `api_key` or `subscription` and no non-final session of the task on this device runs outside the permitted provider families (the first and, since the amendment of ADR-775 section 3 of 2026-12-23, the second program's family on their own kinds), on an unknown access, or is resuming.
   - Package: WP-31
 - ID: EB-05
   - Risk: low
@@ -5500,9 +5502,9 @@ covers that.
 - Module: `src/agent_runner/github/budgets.py`
   - Items: none - reports the GitHub budgets the device measured to the hub and keeps the view and floors the hub answers (ADR-1051; the hub decides)
 - Module: `src/agent_runner/github/bundle.py`
-  - Items: GA-09, GA-10
+  - Items: GA-09
 - Module: `src/agent_runner/github/checkout.py`
-  - Items: GA-09, GA-10, GA-11
+  - Items: GA-09, GA-11
 - Module: `src/agent_runner/github/client.py`
   - Items: DW-02, GA-12, GA-13, GA-14, GA-15
 - Module: `src/agent_runner/github/comments.py`
@@ -6618,6 +6620,8 @@ covers that.
   - Items: none - cryptography and transport
 - Module: `src/agent_runner/workvm/__init__.py`
   - Items: none - empty file
+- Module: `src/agent_runner/workvm/a38_command.py`
+  - Items: none - reads a shell line for an A38 run; the hold it serves is WV-39 in `full_suite.py`
 - Module: `src/agent_runner/workvm/accounts.py`
   - Items: WV-29
 - Module: `src/agent_runner/workvm/billing_vms.py`
@@ -6655,11 +6659,9 @@ covers that.
     A placed run's target applies it to the run's VM and refuses its attempt `decision_missing` (`agent_runner.runplace.target`, ADR-1776).
     Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
 - Module: `src/agent_runner/workvm/manager.py`
-  - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-38, WV-39, WV-42, WV-43, WV-44, WV-47
+  - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-39, WV-42, WV-43, WV-44, WV-47
 - Module: `src/agent_runner/workvm/op_prechecks.py`
-  - Items: WV-38, WV-39
-- Module: `src/agent_runner/workvm/public_ci.py`
-  - Items: WV-38
+  - Items: WV-39
 - Module: `src/agent_runner/workvm/reconcile.py`
   - Items: WV-17, WV-24
 - Module: `src/agent_runner/workvm/records.py`
