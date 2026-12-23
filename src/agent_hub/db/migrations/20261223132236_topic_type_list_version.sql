@@ -13,7 +13,12 @@
 --   during a rollout (ADR-906 section 12, invariant 6), a repair by hand - counts it, so a list changed by a writer that
 --   knows no version still moves the version a later check compares with. A save that changes no entry writes no row
 --   and so counts nothing (`put_topic_types` returns early for the stored list).
--- - The rows of the lists stored before this migration are counted once here (version 1).
+-- - The rows of the lists stored before this migration are counted once here (version 1), AFTER the trigger exists:
+--   `CREATE TRIGGER` takes `SHARE ROW EXCLUSIVE` on `hub.topic_type`, so it waits for every open transaction that
+--   writes the table (the previous hub code during a rollout, within the runner's `lock_timeout`) and holds every new
+--   writer of it until the migration run's transaction commits - one grouped read of `hub.topic_type` and the grants
+--   of this file, then the migrations after it in the same run. The count then sees every list committed before
+--   the lock, and every later write is counted by the trigger; `ON CONFLICT DO NOTHING` never counts a list twice.
 --
 -- Nothing is deleted (E-66): `hub.topic_type` keeps every entry, and a counter row only ever grows. The writer of a
 -- list holds the organization's configuration lock and the list's rows `FOR UPDATE` before it reads the version, so two
@@ -26,9 +31,6 @@ CREATE TABLE hub.topic_type_list (
   xact     bigint  NOT NULL
 );
 CREATE INDEX topic_type_list_org ON hub.topic_type_list (org_id, topic_id DESC);
-
-INSERT INTO hub.topic_type_list (topic_id, org_id, version, xact)
-  SELECT topic_id, min(org_id::text)::uuid, 1, txid_current() FROM hub.topic_type GROUP BY topic_id;
 
 CREATE FUNCTION hub.topic_type_list_version() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -43,6 +45,10 @@ $$;
 REVOKE ALL ON FUNCTION hub.topic_type_list_version() FROM PUBLIC;
 CREATE TRIGGER topic_type_list_version AFTER INSERT OR UPDATE ON hub.topic_type
   FOR EACH ROW EXECUTE FUNCTION hub.topic_type_list_version();
+
+INSERT INTO hub.topic_type_list (topic_id, org_id, version, xact)
+  SELECT topic_id, min(org_id::text)::uuid, 1, txid_current() FROM hub.topic_type GROUP BY topic_id
+  ON CONFLICT (topic_id) DO NOTHING;
 
 REVOKE ALL ON hub.topic_type_list FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.topic_type_list TO {writer};
