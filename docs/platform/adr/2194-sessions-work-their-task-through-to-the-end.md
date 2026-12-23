@@ -153,6 +153,7 @@ the rule's version and the kind, the hub decides from its own state and continue
      That German verb counts only when it is no auxiliary, modal or verb of perception, opinion or need (`_DE_AUXILIARY`) and no verb that asks for an answer.
      A request form counts as work when any of its coordinated verbs asks for work.
      In German, where the verb comes last, a request with a verb that asks for an answer followed by "und" or "sowie" counts as work even when the coordinated part asks for an answer as well.
+     Inside a request form, a part joined with "and", "plus" or "also" counts as work unless it opens with a word that asks for none, so an answer request that joins two nouns or adjectives ("the difference between merge and rebase") is read as work - the cheap direction.
      A request for work worded as another kind of question (for example in the third person or the passive: "Is someone going to fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued.
      This is the one place where the rule leans to answer-only, because every question would otherwise count as work.
    - Outside a question, a clause asks for work unless its opening word is known to ask for none (a question word, an auxiliary, a pronoun, an article, a negation, or a verb of answer, review, plan or stop), and another sentence that asks for work makes the whole instruction one of work.

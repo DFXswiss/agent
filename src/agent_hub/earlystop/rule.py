@@ -46,7 +46,10 @@ Which way the detection leans. The rule reads phrases, not meaning, so it errs; 
   That German verb counts only when it is no auxiliary, modal or verb of perception, opinion or need (`_DE_AUXILIARY`)
   and no verb that asks for an answer. A request form counts as work when any of its coordinated verbs asks for work;
   in German, where the verb comes last, a request with a verb that asks for an answer followed by "und" or "sowie"
-  counts as work even when the coordinated part asks for an answer as well. A request
+  counts as work even when the coordinated part asks for an answer as well. Inside a request form, a part joined with
+  "and", "plus" or "also" counts as work unless it opens with a word that asks for none, so an answer request that
+  joins two nouns or adjectives ("the difference between merge and rebase") is read as work - the cheap direction. A
+  request
   for work worded as another kind of question (for example in the third person or the passive: "Is someone going to
   fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued -
   this is the one place where the rule leans to answer-only, because every question would otherwise count as work.

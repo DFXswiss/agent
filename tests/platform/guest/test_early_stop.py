@@ -374,6 +374,11 @@ def test_a_finished_turn_is_no_early_stop(text: str) -> None:
         ("Kannst du mir erklären, warum der Build fehlschlägt und was zu tun ist?", False),
         ("Can you tell me why it fails and what to do?", True),
         ("Could you explain the bug?", True),
+        # ... the stated limit: two nouns or adjectives joined inside an answer request read as work (the cheap
+        # direction)
+        ("Can you tell me the difference between merge and rebase?", False),
+        ("Could you explain the pros and cons?", False),
+        ("Can you list the open and closed pull requests?", False),
     ],
 )
 def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:
