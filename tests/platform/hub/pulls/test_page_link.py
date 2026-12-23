@@ -3,7 +3,8 @@ page first in the text of a pull request opened or edited on GitHub itself, on a
 rows of `hub.core_repo` and the stored deliveries rows of `hub.github_delivery_raw`; only the GitHub writer is a double.
 The text comes from the delivery, never from a read; one write when the line is not first, none when it is; the job's
 own echo is never noted, so a person's edit that crossed its write is brought back, also one whose text carries the
-line already (a crossing update is never lost); the settling counts from the
+line already (a crossing update is never lost, its window measured with GitHub's `updated_at`, also across a start of
+the process); the settling counts from the
 moment of noting; a start of the process and a note left out for the bound are covered by the sweep of the stored
 deliveries; nothing while the switch `pull_page_link` is off; the write path of the coordination executor with the
 operation `pull.text`, which sends exactly the field `body`."""
@@ -14,7 +15,7 @@ import contextlib
 import hashlib
 import json
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -78,10 +79,15 @@ def payload(
     number: int = 12,
     name: str = TYPED,
     sender: str = "a-person",
+    updated: datetime | None = NOW,
 ) -> dict[str, Any]:
+    """A `pull_request` delivery as GitHub sends it; `updated` is the pull request's `updated_at` (GitHub's time)."""
+    pull: dict[str, Any] = {"number": number, "body": body}
+    if updated is not None:
+        pull["updated_at"] = updated.isoformat().replace("+00:00", "Z")
     return {
         "action": action,
-        "pull_request": {"number": number, "body": body},
+        "pull_request": pull,
         "repository": {"full_name": name},
         "sender": {"login": sender},
     }
@@ -531,7 +537,7 @@ class Source:
         if self.error is not None and self.at == "request":
             raise self.error
         self.sent.append((method, path, json))
-        return SimpleNamespace(status=self.status)
+        return SimpleNamespace(status=self.status, data={"number": 12, "updated_at": "2026-11-21T12:00:01Z"})
 
 
 @pytest.mark.parametrize(
@@ -551,7 +557,10 @@ class Source:
 )
 def test_the_text_writer_sends_one_patch_of_the_body(source: Source | None, outcome: str) -> None:
     text_writer = page_link.TextWriter(source=lambda: source)  # type: ignore[arg-type,return-value]
-    assert text_writer.text(Target(repo=REPO, number=12, org=ORG), "x") == outcome
+    answer, updated = text_writer.text(Target(repo=REPO, number=12, org=ORG), "x")
+    assert answer == outcome
+    # GitHub's `updated_at` of the write, as its answer names it: the start of the window of a crossing update
+    assert updated == (datetime(2026, 11, 21, 12, 0, 1, tzinfo=UTC) if outcome == machine.DONE_WRITE else None)
     if outcome == machine.DONE_WRITE and source is not None:
         assert source.sent == [("PATCH", f"/repos/{REPO}/pulls/12", {"body": "x"})]
 
@@ -691,13 +700,25 @@ def test_the_newer_statement_scans_at_most_its_limit_whatever_the_table_holds(wr
     """Finding 1 of Review 1 of #2319: the limit bounds the rows scanned, not only the rows that match - 200 stored
     rows newer than the note that the job never notes, a check of 20 reads 20 rows of the primary key and no more."""
     many(writer, 1, 200)
-    params = {"seq": 1, "repo": REPO, "kinds": page_link.noted_kinds(), "limit": 20}
+    params = {"seq": 1, "repo": REPO, "number": "12", "kinds": page_link.noted_kinds(), "limit": 20}
     assert [(index, read <= 20) for index, read in scans(writer, page_link.NEWER, params)] == [
         ("github_delivery_raw_pkey", True)
     ]
     rows = writer.execute(page_link.NEWER, params).fetchall()
     assert [seq for seq, _ in rows] == list(range(2, 22))
     assert all(body is None for _, body in rows)
+
+
+def test_the_newer_statement_returns_a_text_only_for_the_same_pull_request(writer: Connection) -> None:
+    """Review 1 of #2319 at d9cd89e1: `NEWER` returns the body only of a row of the same pull request number, never of
+    another pull request of the repository - also not of one whose number starts with the same digits."""
+    stored(writer, 1, payload(), NOW)
+    stored(writer, 2, payload("edited", number=13), NOW)
+    stored(writer, 3, payload("edited", number=120), NOW)
+    stored(writer, 4, payload("edited", number=12), NOW)
+    params = {"seq": 1, "repo": REPO, "number": "12", "kinds": page_link.noted_kinds(), "limit": 20}
+    rows = writer.execute(page_link.NEWER, params).fetchall()
+    assert [(seq, body is not None) for seq, body in rows] == [(2, False), (3, False), (4, True)]
 
 
 def test_an_unchecked_note_over_rows_of_other_repositories_goes_on_from_the_last_row_read(
@@ -884,24 +905,35 @@ def test_only_a_decision_drops_a_note() -> None:
 # ------------------------------------------------------------------------------------------------- Review 1 of 2b8e6fd
 
 
+WRITE = NOW + timedelta(seconds=2)
+"""GitHub's `updated_at` of the job's first write in the crossing tests, as GitHub answers the write."""
+
+
 class GitHub(Writer):
-    """The writer double that also keeps the text GitHub holds for pull request 12: each write replaces it."""
+    """The writer double that also keeps the text GitHub holds for pull request 12: each write replaces it, and GitHub
+    answers it with `at`, its `updated_at` of the pull request."""
 
-    def __init__(self, body: str) -> None:
+    def __init__(self, body: str, at: datetime = WRITE) -> None:
         super().__init__()
+        self.body, self.at = body, at
+
+    def text(self, target: Target, body: str) -> tuple[str, datetime | None]:  # type: ignore[override]
+        outcome = super().text(target, body)
+        if outcome != machine.DONE_WRITE:
+            return outcome, None
         self.body = body
-
-    def text(self, target: Target, body: str) -> str:
-        self.body = body
-        return super().text(target, body)
+        return outcome, self.at
 
 
-def crossed(writer: Connection, pool: Pool, update: str, order: str) -> tuple[page_link.Pending, GitHub, str]:
+def crossed(
+    writer: Connection, pool: Pool, update: str, order: str, noted_at: datetime = LATER
+) -> tuple[page_link.Pending, GitHub, str]:
     """The job writes the line into an opened text (seq 5) while an update with the text `update` crosses its write.
-    `order` names what reached GitHub first: `update` (the job's write overwrote it, GitHub holds the job's text) or
-    `job` (the update came after the write, GitHub holds the update). The update's delivery and the echo of the job's
-    write are stored in the order GitHub sent them, and the update is noted; the echo is not. Answers the pending set,
-    the GitHub double and the job's first text."""
+    `order` names what reached GitHub first: `update` (the job's write overwrote it, GitHub holds the job's text; the
+    update's `updated_at` is a second before the write's, `WRITE`) or `job` (the update came after the write, GitHub
+    holds the update; a second after it). The update's delivery and the echo of the job's write (`updated_at` `WRITE`)
+    are stored in the order GitHub sent them, and the update is noted at `noted_at` - however late the relay hands it
+    on; the echo is not noted. Answers the pending set, the GitHub double and the job's first text."""
     repo(writer)
     pending, github = fresh(), GitHub("EN:\nOne.")
     stored(writer, 5, payload(), NOW)
@@ -913,12 +945,12 @@ def crossed(writer: Connection, pool: Pool, update: str, order: str) -> tuple[pa
     assert first_text == f"{LINE}\n\nEN:\nOne."
     if order == "job":
         github.body = update  # the update reaches GitHub after the job's write
-    edit = payload("edited", update)
-    echo = payload("edited", first_text, sender=page_link.own_login())
+    edit = payload("edited", update, updated=WRITE + timedelta(seconds=-1 if order == "update" else 1))
+    echo = payload("edited", first_text, sender=page_link.own_login(), updated=WRITE)
     sent = [(7, edit), (8, echo)] if order == "update" else [(7, echo), (8, edit)]
     for seq, delivery in sent:
         stored(writer, seq, delivery, LATER)
-        assert pending.note("pull_request", delivery, seq, LATER) is (delivery is edit)
+        assert pending.note("pull_request", delivery, seq, noted_at) is (delivery is edit)
     assert pending.echoes == 1
     return pending, github, first_text
 
@@ -981,9 +1013,10 @@ def test_a_crossing_write_that_reached_nothing_is_tried_again_with_the_crossing_
     assert github.body == update
 
 
-def noted_edit(body: str, seq: int, at: datetime) -> page_link.Noted:
-    """The noted form of a person's `edited` delivery of pull request 12 with the text `body`."""
-    found = page_link.noted_of("pull_request", payload("edited", body), seq, at)
+def noted_edit(body: str, seq: int, at: datetime, updated: datetime = WRITE) -> page_link.Noted:
+    """The noted form of a person's `edited` delivery of pull request 12 with the text `body`, noted at `at`, with
+    GitHub's `updated_at` `updated`."""
+    found = page_link.noted_of("pull_request", payload("edited", body, updated=updated), seq, at)
     assert found is not None
     return found
 
@@ -1002,20 +1035,77 @@ def test_a_note_of_a_pull_request_the_job_never_wrote_is_judged_as_before(writer
 def test_a_later_edit_with_the_line_first_is_no_crossing_update_and_costs_no_write(
     writer: Connection, pool: Pool
 ) -> None:
-    """The window of a crossing update (`CROSSING_MAX_SECONDS`): a person's edit noted later than that after the job's
-    write, with the line first, is `present` and costs no write; noted within the window it would be a crossing
-    update."""
+    """Review 1 of #2319 at d9cd89e1: the window of a crossing update (`CROSSING_MAX_SECONDS`) is measured with GitHub's
+    times. A person's edit with the line first whose `updated_at` lies later than the window after GitHub's
+    `updated_at` of the job's write is `present` and costs no write, also when the relay notes it at once; within the
+    window, before or after the write, it would be a crossing update."""
     repo(writer)
-    pending, double = fresh(), Writer()
+    pending, double = fresh(), GitHub("EN:\nOne.")
     pending.note("pull_request", payload(), 5, NOW)
-    assert run(pool, pending, double) == {page_link.WRITTEN: 1}  # the job's write, at LATER
+    assert run(pool, pending, double) == {page_link.WRITTEN: 1}  # GitHub answers the write with `WRITE`
     text = f"{LINE}\n\nEN:\nEdited later."
-    later = LATER + timedelta(seconds=page_link.CROSSING_MAX_SECONDS + 1)
-    assert not pending.crossing(noted_edit(text, 9, later))
-    assert pending.crossing(noted_edit(text, 9, LATER + timedelta(seconds=page_link.CROSSING_MAX_SECONDS)))
-    assert pending.note("pull_request", payload("edited", text), 9, later)
-    assert run(pool, pending, double, later + timedelta(seconds=page_link.SETTLE_SECONDS)) == {page_link.PRESENT: 1}
+    window = timedelta(seconds=page_link.CROSSING_MAX_SECONDS)
+    outside = WRITE + window + timedelta(seconds=1)
+    assert not pending.crossing(noted_edit(text, 9, LATER, outside))
+    assert not pending.crossing(noted_edit(text, 9, LATER, WRITE - window - timedelta(seconds=1)))
+    assert pending.crossing(noted_edit(text, 9, LATER, WRITE + window))
+    assert pending.crossing(noted_edit(text, 9, LATER, WRITE - window))
+    assert pending.note("pull_request", payload("edited", text, updated=outside), 9, LATER)  # the relay is prompt
+    assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS)) == {page_link.PRESENT: 1}
     assert len(double.texts) == 1
+
+
+@pytest.mark.parametrize("order", ["update", "job"])
+def test_a_crossing_update_the_relay_hands_on_late_is_still_written_once(
+    writer: Connection, pool: Pool, order: str
+) -> None:
+    """Review 1 of #2319 at d9cd89e1: the relay notes the crossing update's delivery later than `CROSSING_MAX_SECONDS`
+    after the job's write, but its `updated_at` lies within the window of GitHub's `updated_at` of the write: it is a
+    crossing update, written once with the person's text, and nothing more is written."""
+    update = f"{LINE}\n\nEN:\nThe person's text, with the line."
+    late = LATER + timedelta(seconds=page_link.CROSSING_MAX_SECONDS + 60)
+    pending, github, _ = crossed(writer, pool, update, order, noted_at=late)
+    settled = late + timedelta(seconds=page_link.SETTLE_SECONDS)
+    assert run(pool, pending, github, settled) == {page_link.WRITTEN: 1}
+    assert [body for _, body in github.texts][1:] == [update]
+    assert github.body == update
+    assert run(pool, pending, github, settled + timedelta(seconds=page_link.SETTLE_SECONDS + 1)) == {}
+    assert len(github.texts) == 2
+
+
+@pytest.mark.parametrize("via", ["sweep", "relay"])
+@pytest.mark.parametrize("order", ["update", "job"])
+def test_a_restart_between_the_write_and_the_crossing_update_still_writes_it_once(
+    writer: Connection, pool: Pool, monkeypatch: pytest.MonkeyPatch, order: str, via: str
+) -> None:
+    """Review 1 of #2319 at d9cd89e1: the hub process starts again between the job's write and the judgement of the
+    update that crossed it, whose text carries the line. The new process knows no written text; the App's stored
+    `edited` delivery of the pull request stands for the job's write, with its text and its `updated_at`
+    (`Pending.noting`, `adopted`), so the crossing update is written once. `via`: the start sweep notes the update, or
+    the relay notes it before the sweep - one row a pass - has read the App's delivery; the note then waits
+    (`unchecked`) until the sweep read the rows stored before it, or the check of a newer delivery reads it."""
+    update = f"{LINE}\n\nEN:\nThe person's text, with the line."
+    crossed(writer, pool, update, order)  # the first process: written, the update stored and noted, then it stops
+    github = GitHub(f"{LINE}\n\nEN:\nOne." if order == "update" else update)
+    restarted = page_link.Pending()  # a new process: nothing noted, nothing written known
+    restarted.switch(True)
+    start = LATER + timedelta(seconds=page_link.SETTLE_SECONDS)
+    outcomes: dict[str, int] = {}
+    if via == "relay":
+        monkeypatch.setattr(page_link, "SWEEP_PAGE", 1)
+        monkeypatch.setattr(page_link, "SWEEP_PAGES", 1)
+        edit_seq = 7 if order == "update" else 8
+        edit = payload("edited", update, updated=WRITE + timedelta(seconds=-1 if order == "update" else 1))
+        assert restarted.note("pull_request", edit, edit_seq, start - timedelta(seconds=page_link.SETTLE_SECONDS))
+    for step in range(6):
+        found = run(pool, restarted, github, start + timedelta(seconds=step * (page_link.SETTLE_SECONDS + 1)))
+        for name, count in found.items():
+            outcomes[name] = outcomes.get(name, 0) + count
+    assert [body for _, body in github.texts] == [update]  # once, the person's text as it is
+    assert github.body == update
+    assert outcomes[page_link.WRITTEN] == 1
+    assert page_link.PRESENT not in outcomes
+    assert restarted.adopted == 1
 
 
 def test_switched_off_everything_is_as_before(writer: Connection, pool: Pool) -> None:

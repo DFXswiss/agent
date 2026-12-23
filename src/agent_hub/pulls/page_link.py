@@ -19,16 +19,28 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   delivery of the App - a session's creation or change through a company App - is noted as any other.
 - **No crossing update lost.** GitHub's API has no conditional update of a pull request's text, so an update of a
   person or a session that reaches GitHub right before the job's write is overwritten by it, also one whose text
-  already carries the line. Its delivery is no echo and is noted. When the job wrote a text for that pull request in
-  this process, the note was noted within `CROSSING_MAX_SECONDS` of that write, and the noted text is none of the
-  texts it wrote (`Pending.crossing`), it writes the noted text with
-  the line first (`put_first`) once, also when the line is first already, and GitHub's answer to that one write is the
-  outcome; the job decides it from the note alone, never from a fact the hub stored about the pull request. When the
-  update reached GitHub after the job's write instead, the same text is written again, which changes nothing. The
-  echo of the first write that arrives after that write is still left out (`WRITTEN_PER_PULL_MAX`), so it never
-  writes the older text back. A note whose pull request the job did not write in this process, or noted further from
-  the write than `CROSSING_MAX_SECONDS` - a person's later edit with the line first -, is judged as before and costs no
-  write; a crossing update a relay hands on later than that is judged as before as well.
+  already carries the line. Its delivery is no echo and is noted. The window is measured with GitHub's own times,
+  never with the moment the relay noted the delivery: the job keeps with each text it wrote the `updated_at` of the
+  pull request GitHub answered its `PATCH` with (`Written`, `Pending.answered`), and a noted delivery whose
+  `pull_request.updated_at` lies within `CROSSING_MAX_SECONDS` of it - after it, or before it for the other order of
+  arrival - and whose text is none of the texts it wrote is a crossing update (`Pending.crossing`), however late a
+  relay hands it on. The job then writes the noted text with the line first (`put_first`) once, also when the line is
+  first already, and GitHub's answer to that one write is the outcome. When the update reached GitHub after the job's
+  write instead, the same text is written again, which changes nothing. The echo of the first write that arrives
+  after that write is still left out (`WRITTEN_PER_PULL_MAX`), so it never writes the older text back. A delivery
+  whose `updated_at` lies further from the write - a person's later edit with the line first - is judged as before
+  and costs no write.
+- **Across a start.** The texts the job wrote live in memory. When it knows none for a pull request - after a start
+  of the hub process or a switch turned on -, the App's own stored `edited` delivery of that pull request (`sender`
+  the App, as the echo check knows it, `Noted.from_app`) stands for the job's write, with its text and its
+  `updated_at` (`Pending.noting`, counted as `adopted`): the sweep reads it from the rows its bounded statement reads
+  anyway, and the check of a newer delivery reads it from the rows of `NEWER` (`Pending.is_echo` with the note it
+  checks), which also runs, for a pull request whose write this process does not know, before a text with the line
+  first is taken as present; such a text waits (`unchecked`) while the sweep after the start has not read the
+  deliveries stored before it (`Pending.swept_to`). So a person's edit that crossed a write before the start is
+  written once afterwards. A
+  session's write through the App within the window may be taken for the job's: at worst one more write of the same
+  text with the line first, which changes nothing.
 - **Settled first.** A noted delivery is taken only `SETTLE_SECONDS` after it was noted (not after GitHub sent it, so
   a relay that lags hands a burst on without judging it at once), and a later delivery of the same pull request - the
   runner's own second write of a creation, or a person's next edit - replaces it before it is judged, so the job
@@ -63,7 +75,8 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   note left out - is judged on its own. So neither a sweep that reads its window oldest first, nor a relay that lags,
   nor a note left out for the bound ever lets the job write a text older than a delivery the hub already stored for
   that pull request. The check scans at most `NEWER_LIMIT` stored rows of any repository, in the order of the primary
-  key; when they do not tell, it writes nothing yet (`unchecked`):
+  key, and returns a text only for a row of the same repository and pull request number (the payload's `"number"`);
+  when they do not tell, it writes nothing yet (`unchecked`):
   the note stays with the `seq` of the last row read, and the next pass goes on from there until the check is settled
   (`Pending.recheck`, `Noted.checked`).
 - **One definition.** The rows the job notes are one set: a `pull_request` delivery of the actions `opened` or
@@ -92,9 +105,11 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   `unchecked` stays by `Pending.recheck`; `waiting` counts the notes of a pass that judged nothing. Each pull
   request's outcome is logged (`pulls.page_link repo= pr= outcome=`). An update that crossed the job's write is
   overwritten for the moment; its own delivery, noted after the write, brings it back with the line first in the job's
-  next pass after it settled (`SETTLE_SECONDS` plus at most `INTERVAL_SECONDS`, "No crossing update lost"). The texts
-  the job wrote are kept in memory only: a switch turned off, or a start of the hub process, between a write and the
-  judgement of an update that crossed it leaves that update as GitHub holds it.
+  next pass after it settled (`SETTLE_SECONDS` plus at most `INTERVAL_SECONDS`, "No crossing update lost"). What
+  remains: an update that crossed the job's write but whose `updated_at` lies further from the `updated_at` of the
+  write than `CROSSING_MAX_SECONDS` stays as GitHub holds it, and so does one after a start whose write's own
+  delivery the hub did not store, or that the sweep no longer reaches (`SWEEP_WINDOW`); a switch turned off forgets
+  the written texts, and the next switch-on takes them from the stored deliveries as after a start.
 
 No Agent API request waits for any of it; the job stores nothing (no table, E-66 holds trivially), and the text of a
 pull request is held in memory only until the job decided it.
@@ -134,10 +149,10 @@ WRITTEN_PER_PULL_MAX = 4
 """The texts of the job's own writes `PENDING` keeps per pull request, the oldest given up first: a crossing write
 (`Pending.crossing`) follows the first write within seconds, and the echo of the first may arrive after it."""
 CROSSING_MAX_SECONDS = 120.0
-"""How far from the job's own write a note may have been noted to count as an update that crossed it
-(`Pending.crossing`): a crossing update reaches GitHub within moments of the write and is noted as soon as the relay
-hands its delivery on, within seconds; a person's later edit whose line is first already is no crossing update and
-costs no write."""
+"""How far GitHub's `updated_at` of a delivery may lie from GitHub's `updated_at` of the job's own write to count as
+an update that crossed it (`Pending.crossing`), measured with GitHub's times and never with the moment the relay noted
+the delivery: a crossing update reaches GitHub within moments of the write, however late the relay hands it on; a
+person's later edit whose line is first already is no crossing update and costs no write."""
 JUDGED_MAX = 10000
 """The pull requests whose judged delivery `PENDING` remembers (`Pending.due`), the oldest given up first: a sweep
 never notes again a delivery the job judged already."""
@@ -188,13 +203,17 @@ SUPERSEDED, UNCHECKED = "superseded", "unchecked"
 """The outcomes of a note the job does not write because the hub stored a newer delivery of its pull request
 (`SUPERSEDED`), or could not tell within `NEWER_LIMIT` rows (`UNCHECKED`) (module docstring, "Never an older text")."""
 NEWER = (
-    f"SELECT r.seq, CASE WHEN r.repository = %(repo)s AND {NOTED_ROWS} THEN r.body END {NOTED_FROM}"
-    " WHERE r.seq > %(seq)s ORDER BY r.seq LIMIT %(limit)s"
+    f"SELECT r.seq, CASE WHEN r.repository = %(repo)s AND {NOTED_ROWS} THEN CASE WHEN encode(r.body, 'escape')"
+    " ~ ('\"number\":[[:space:]]*' || %(number)s::text || '[^0-9]') THEN r.body END END"
+    f" {NOTED_FROM} WHERE r.seq > %(seq)s ORDER BY r.seq LIMIT %(limit)s"
 )
 """The stored deliveries newer than a note, or than the last row an earlier check read (`seq`): a range of the primary
 key `github_delivery_raw_pkey`, read in its order and cut by `LIMIT`, so it scans at most `NEWER_LIMIT` rows of any
 repository, each joined to its hook by the hook's primary key; only a row the job notes (`NOTED_ROWS`) of the
-repository carries its body (`newer`), every other row only its `seq`."""
+repository whose payload names the pull request's number (`"number"`, the payload's own and the pull request's;
+`number` the number as text) carries its body (`newer`), every other row only its `seq`. The number is matched in the
+stored bytes only for the rows of the repository the job notes, never parsed; a row of another pull request that
+names the number elsewhere returns its body, and `newer` leaves it out by the pull request it names."""
 NEWER_LIMIT = 500
 """The rows `NEWER` scans in one check, of any repository; when they do not tell, the note is kept `UNCHECKED` with the
 `seq` of the last row read, and the next pass goes on from there (`Pending.recheck`)."""
@@ -243,17 +262,40 @@ class Noted:
     """The `seq` up to which an earlier check found no newer delivery of the pull request (`newer`, `UNCHECKED`)."""
     tries: int = 0
     """How often the job judged the note without deciding it (`KEPT`, `Pending.keep`)."""
-    since: datetime | None = field(default=None, compare=False)
-    """The moment the delivery was noted; `at` moves with each wait of `Pending.keep`, `since` stays
-    (`Pending.crossing`)."""
-
-    @property
-    def noted_at(self) -> datetime:
-        return self.at if self.since is None else self.since
+    updated: datetime | None = field(default=None, compare=False)
+    """GitHub's `pull_request.updated_at` of the delivery: the moment GitHub says the pull request changed, however late
+    the relay hands the delivery on (`Pending.crossing`); None without a readable one."""
 
     @property
     def key(self) -> tuple[str, int]:
         return self.repo.lower(), self.number
+
+    @property
+    def from_app(self) -> bool:
+        """An `edited` delivery DFX Agent's App sent (`own_login`): the job's own write or a session's change through
+        the App."""
+        return self.action == "edited" and self.sender is not None and self.sender.lower() == own_login().lower()
+
+
+def github_time(value: object) -> datetime | None:
+    """A time as GitHub writes it (`2026-12-23T17:00:00Z`), with its zone; None for anything else."""
+    if not isinstance(value, str):
+        return None
+    try:
+        found = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return found if found.tzinfo is not None else None
+
+
+@dataclass
+class Written:
+    """A text the job wrote for a pull request (`Pending.wrote`) and GitHub's `updated_at` of that write: from GitHub's
+    answer to the write, else from its echo (`Pending._echo`), or - for an `edited` delivery of the App the job takes
+    for its own write after a start (`Pending.noting`) - from that delivery; None while GitHub named none."""
+
+    text: str
+    updated: datetime | None = None
 
 
 def noted_of(event: str, payload: Mapping[str, Any], seq: int, at: datetime) -> Noted | None:
@@ -271,7 +313,9 @@ def noted_of(event: str, payload: Mapping[str, Any], seq: int, at: datetime) -> 
         return None
     if body is not None and not isinstance(body, str):
         return None
-    return Noted(name, number, body or "", seq, at, login if isinstance(login, str) else None, str(action), since=at)
+    sender_login = login if isinstance(login, str) else None
+    updated = github_time(pull.get("updated_at")) if isinstance(pull, Mapping) else None
+    return Noted(name, number, body or "", seq, at, sender_login, str(action), updated=updated)
 
 
 class Pending:
@@ -281,12 +325,14 @@ class Pending:
     def __init__(self, limit: int = PENDING_MAX) -> None:
         self._lock = threading.Lock()
         self._noted: dict[tuple[str, int], Noted] = {}
-        self._written: dict[tuple[str, int], list[tuple[str, datetime]]] = {}
+        self._written: dict[tuple[str, int], list[Written]] = {}
         self._judged: dict[tuple[str, int], int] = {}
         self._limit = limit
         self.on = False
         self.left_out = 0
         self.echoes = 0
+        self.adopted = 0
+        """The `edited` deliveries of the App taken for the job's own write (`noting`)."""
         self.started = False
         """The first sweep after the start of the process was set (`sweep_from`, `WINDOW`)."""
         self.sweep_from: int | None = None
@@ -320,7 +366,10 @@ class Pending:
         noted or judged with a higher `seq` already; `LEFT_OUT` for the bound). One left out for the bound is counted
         (logged with its arrival `received`) and due for a sweep from its `seq`: a sweep under way goes back to it when
         its `seq` is not past the sweep's position, and reads up to it when it is past the sweep's end
-        (`sweep_until`)."""
+        (`sweep_until`). An `edited` delivery of the App for a pull request the job wrote nothing for in this process
+        (after a start or a switch-on) is taken for the job's own write (module docstring, "No crossing update lost"):
+        its text and GitHub's `updated_at` are kept as written (`adopted`); while a note of the pull request waits, the
+        delivery is not noted, so it never replaces that note, else it is noted as any other."""
         if not self.on:
             return OFF
         found = noted_of(event, payload, seq, now)
@@ -331,6 +380,11 @@ class Pending:
                 self.echoes += 1
                 return NOT_WANTED
             kept = self._noted.get(found.key)
+            if found.from_app and found.key not in self._written:
+                self._keep_written(found.key, Written(found.body, found.updated))
+                self.adopted += 1
+                if kept is not None:
+                    return NOT_WANTED
             if (kept is not None and kept.seq >= found.seq) or self._judged.get(found.key, 0) >= found.seq:
                 return NOT_WANTED
             if kept is None and len(self._noted) >= self._limit:
@@ -355,30 +409,69 @@ class Pending:
         """The delivery is the echo of the job's own write (module docstring): an `edited` delivery of DFX Agent's App
         with exactly a text the job wrote for that pull request. The kept texts stay (at most `WRITTEN_PER_PULL_MAX` of
         at most `WRITTEN_MAX` pull requests), so the check of a newer delivery leaves the same echo out (`newer`), and
-        the late echo of a first write is no crossing update of the crossing write after it. The caller holds the
-        lock."""
-        if found.action != "edited" or found.sender is None or found.sender.lower() != own_login().lower():
+        the late echo of a first write is no crossing update of the crossing write after it. An echo names GitHub's
+        `updated_at` of the write, which a write without a readable answer takes from it. The caller holds the lock."""
+        if not found.from_app:
             return False
-        return any(text == found.body for text, _ in self._written.get(found.key, ()))
+        for written in self._written.get(found.key, ()):
+            if written.text == found.body:
+                if written.updated is None:
+                    written.updated = found.updated
+                return True
+        return False
 
-    def is_echo(self, found: Noted) -> bool:
-        """`_echo` for a caller without the lock (`newer`)."""
+    def is_echo(self, found: Noted, against: Noted | None = None) -> bool:
+        """`_echo` for a caller without the lock (`newer`). With `against`, the note `newer` checks: an `edited`
+        delivery of the App for a pull request the job wrote nothing for in this process, whose `updated_at` lies within
+        `CROSSING_MAX_SECONDS` of the note's, is taken for the job's own write as `noting` takes it (`adopted`), so the
+        note is judged as an update that may have crossed it."""
         with self._lock:
-            return self._echo(found)
+            if self._echo(found):
+                return True
+            if (
+                against is None
+                or not found.from_app
+                or found.key in self._written
+                or found.updated is None
+                or against.updated is None
+                or abs(found.updated - against.updated) > timedelta(seconds=CROSSING_MAX_SECONDS)
+            ):
+                return False
+            self._keep_written(found.key, Written(found.body, found.updated))
+            self.adopted += 1
+            return True
+
+    def wrote_before(self, noted: Noted) -> bool:
+        """The job knows a text written for the pull request of `noted` in this process (`Written`)."""
+        with self._lock:
+            return noted.key in self._written
+
+    def swept_to(self, noted: Noted) -> bool:
+        """No sweep under way still has to read a stored delivery older than `noted` (`sweep`): the App's own write of
+        its pull request stored before it - after a start or a switch-on - is then known (`noting`, `adopted`)."""
+        with self._lock:
+            if self.sweep_from is None or self.sweep_from >= noted.seq:
+                return True
+            return self.position is not None and self.position >= noted.seq - 1
 
     def crossing(self, noted: Noted) -> bool:
         """The note may be a crossing update (module docstring, "No crossing update lost"): the job wrote a text for its
-        pull request in this process, the note was noted within `CROSSING_MAX_SECONDS` of such a write
-        (`Noted.noted_at`, which a wait of `keep` leaves as it was), and the note is no echo (`noting` never notes one)
-        and carries another text. Such a text may have reached GitHub before the job's write, which then overwrote it,
-        so the job writes it once with the line first, also when it carries the line; GitHub's answer to that write is
-        the note's outcome."""
+        pull request (`Written`), GitHub's `updated_at` of the note lies within `CROSSING_MAX_SECONDS` before or after
+        GitHub's `updated_at` of such a write - times GitHub gives, so a relay that hands the delivery on late changes
+        nothing -, and the note is no echo (`noting` never notes one) and carries another text. Such a text may have
+        reached GitHub before the job's write, which then overwrote it, so the job writes it once with the line first,
+        also when it carries the line; GitHub's answer to that write is the note's outcome. Without a time of GitHub on
+        either side the note is no crossing update."""
+        if noted.updated is None:
+            return False
         window = timedelta(seconds=CROSSING_MAX_SECONDS)
         with self._lock:
             kept = self._written.get(noted.key, [])
-            if any(text == noted.body for text, _ in kept):
+            if any(written.text == noted.body for written in kept):
                 return False
-            return any(abs(noted.noted_at - at) <= window for _, at in kept)
+            return any(
+                written.updated is not None and abs(noted.updated - written.updated) <= window for written in kept
+            )
 
     def recheck(self, noted: Noted, checked: int) -> None:
         """Keep a note `UNCHECKED` up to the row `checked` for the next pass (`newer`), unless a newer delivery of its
@@ -401,15 +494,29 @@ class Pending:
                 self._noted[noted.key] = replace(noted, tries=noted.tries + 1, at=at)
         return True
 
-    def wrote(self, noted: Noted, text: str, at: datetime) -> None:
-        """Keep the text the job writes at `at` for the pull request of `noted`, right before the write
-        (`Pending._echo`, `Pending.crossing`), after the texts it wrote for it before, at most
-        `WRITTEN_PER_PULL_MAX`."""
+    def _keep_written(self, key: tuple[str, int], written: Written) -> None:
+        """Keep `written` after the texts written before for the pull request `key`, at most `WRITTEN_PER_PULL_MAX` of
+        at most `WRITTEN_MAX` pull requests. The caller holds the lock."""
+        texts = [*self._written.pop(key, []), written][-WRITTEN_PER_PULL_MAX:]
+        if len(self._written) >= WRITTEN_MAX:
+            del self._written[next(iter(self._written))]
+        self._written[key] = texts
+
+    def wrote(self, noted: Noted, text: str) -> None:
+        """Keep the text the job writes for the pull request of `noted`, right before the write (`Pending._echo`,
+        `Pending.crossing`); GitHub's `updated_at` follows with its answer (`answered`) or its echo."""
         with self._lock:
-            texts = [*self._written.pop(noted.key, []), (text, at)][-WRITTEN_PER_PULL_MAX:]
-            if len(self._written) >= WRITTEN_MAX:
-                del self._written[next(iter(self._written))]
-            self._written[noted.key] = texts
+            self._keep_written(noted.key, Written(text))
+
+    def answered(self, noted: Noted, text: str, updated: datetime | None) -> None:
+        """GitHub's `updated_at` of the job's write of `text`, as GitHub answered the write."""
+        if updated is None:
+            return
+        with self._lock:
+            for written in reversed(self._written.get(noted.key, [])):
+                if written.text == text:
+                    written.updated = updated
+                    return
 
     def forget(self, noted: Noted, text: str) -> None:
         """Give up the kept text of a write that did not happen (the newest one with that text); the texts of the
@@ -417,7 +524,7 @@ class Pending:
         with self._lock:
             texts = self._written.get(noted.key, [])
             for index in range(len(texts) - 1, -1, -1):
-                if texts[index][0] == text:
+                if texts[index].text == text:
                     del texts[index]
                     break
             if not texts:
@@ -544,28 +651,30 @@ def put_first(body: str | None, line: str) -> str:
 class TextWriter(Coordination):
     """The coordination executor's writer (`Coordination`) with the one write of this job (module docstring)."""
 
-    def text(self, target: Target, body: str) -> str:
+    def text(self, target: Target, body: str) -> tuple[str, datetime | None]:
         """`PATCH /repos/{repo}/pulls/{number} {body}` through the provider's role `coordinator` and operation
-        `pull.text`: `machine.DONE_WRITE` for GitHub's `200`; `refused:http_<status>` for GitHub's refusal of the write;
+        `pull.text`, and GitHub's `updated_at` of the pull request its answer names (None without one):
+        `machine.DONE_WRITE` for GitHub's `200`; `refused:http_<status>` for GitHub's refusal of the write;
         `unclear:<code>` when the request was sent without a usable answer (`SENT`, a `5xx`); `held:<code>` when
         nothing reached GitHub - no provider, the token or the provider's own checks and rate guard refused - or
         GitHub's rate limit wrote nothing (`RATE_LIMITED`, `held:http_429`, `held:http_403`)."""
         provider = self._source()
         if provider is None:
-            return _code(HELD, "no_provider")
+            return _code(HELD, "no_provider"), None
         try:
             client = provider.role("coordinator").client(OPERATION, target.repo, tenant=target.org)
         except DfxAppError as error:
-            return _code(HELD, error.code)
+            return _code(HELD, error.code), None
         try:
             answer = client.request("PATCH", f"/repos/{target.repo}/pulls/{target.number}", json={"body": body})
         except DfxAppError as error:
             if error.code == RATE_LIMITED:
-                return _code(HELD, f"http_{error.status}")
-            return _code("unclear" if error.code in SENT else HELD, error.code)
+                return _code(HELD, f"http_{error.status}"), None
+            return _code("unclear" if error.code in SENT else HELD, error.code), None
         if answer.status == 200:
-            return machine.DONE_WRITE
-        return _code("unclear" if answer.status >= 500 else "refused", f"http_{answer.status}")
+            data = getattr(answer, "data", None)
+            return machine.DONE_WRITE, github_time(data.get("updated_at")) if isinstance(data, Mapping) else None
+        return _code("unclear" if answer.status >= 500 else "refused", f"http_{answer.status}"), None
 
 
 WRITER: list[Any] = [TextWriter()]
@@ -613,13 +722,19 @@ def newer(pool: Any, noted: Noted, pending: Pending | None = None) -> tuple[str 
     (`Noted.checked`)."""
     keeper = PENDING if pending is None else pending
     after = noted.seq if noted.checked is None else noted.checked
-    params = {"seq": after, "repo": noted.repo.lower(), "kinds": noted_kinds(), "limit": NEWER_LIMIT}
+    params = {
+        "seq": after,
+        "repo": noted.repo.lower(),
+        "number": str(noted.number),
+        "kinds": noted_kinds(),
+        "limit": NEWER_LIMIT,
+    }
     with transaction(pool) as connection:
         rows = connection.execute(NEWER, params).fetchall()
     for seq, body in rows:
         found = None if body is None else _payload(bytes(body))  # no body: a row the job does not note
         later = None if found is None else noted_of("pull_request", found, int(seq), noted.at)
-        if later is not None and later.key == noted.key and not keeper.is_echo(later):
+        if later is not None and later.key == noted.key and not keeper.is_echo(later, noted):
             return SUPERSEDED, int(seq)
         after = int(seq)
     return (UNCHECKED if len(rows) >= NEWER_LIMIT else None), after
@@ -629,27 +744,39 @@ def judge(
     pool: Any, noted: Noted, writer: Any, origin: str, pending: Pending | None = None, now: datetime | None = None
 ) -> str:
     """The outcome of one noted pull request (module docstring); the text it writes is kept in `pending` right before
-    the write with the moment of the pass `now` (the note's `at` without one), so its echo is known (`Pending.wrote`).
-    A text with the line first is written only when it may be a
-    crossing update of the job's own write (`Pending.crossing`), from the note itself and never from a fact the hub
-    stored. Right before a write, a newer stored delivery of the pull request makes it `SUPERSEDED` (`newer`): the job
-    never writes a text older than one the hub stored."""
+    the write, and GitHub's `updated_at` of its answer with it, so its echo and a crossing update are known
+    (`Pending.wrote`, `Pending.answered`). A text with the line first is written only when it may be a crossing update
+    of the job's own write (`Pending.crossing`, by GitHub's times). Right before a write, and before a text with the
+    line first is taken as present while this process knows no write of the pull request, a newer stored delivery of
+    the pull request makes it `SUPERSEDED` (`newer`), and the App's own stored write among those rows is taken as the
+    job's write (`Pending.is_echo`): the job never writes a text older than one the hub stored. `now` is the moment
+    of the pass; the outcome does not depend on it."""
+    del now  # the window is measured with GitHub's times, never with the relay's or the pass's
     target = _target(pool, noted, writer)
     if isinstance(target, str):
         return target
     line = prefix(origin, target.repo) + str(noted.number)
     keeper = PENDING if pending is None else pending
     if first(noted.body, line) and not keeper.crossing(noted):
-        return PRESENT
+        if keeper.wrote_before(noted):
+            return PRESENT
+        if not keeper.swept_to(noted):  # the App's write stored before the note is not read yet: the sweep reads it
+            keeper.recheck(noted, noted.seq if noted.checked is None else noted.checked)
+            return UNCHECKED
     later, checked = newer(pool, noted, keeper)
     if later == UNCHECKED:
         keeper.recheck(noted, checked)  # the next pass goes on from the last row read
     if later is not None:
         return later  # a newer delivery is noted by the relay or a sweep and judged on its own
+    if first(noted.body, line) and not keeper.crossing(noted):
+        return PRESENT
     text = put_first(noted.body, line)
-    keeper.wrote(noted, text, noted.at if now is None else now)
-    outcome = str(writer.text(target, text))
-    if outcome != machine.DONE_WRITE and not outcome.startswith("unclear:"):
+    keeper.wrote(noted, text)
+    answer = writer.text(target, text)
+    outcome, updated = (str(answer[0]), answer[1]) if isinstance(answer, tuple) else (str(answer), None)
+    if outcome == machine.DONE_WRITE:
+        keeper.answered(noted, text, updated)
+    elif not outcome.startswith("unclear:"):
         keeper.forget(noted, text)  # nothing was written: no echo comes
     return WRITTEN if outcome == machine.DONE_WRITE else outcome
 

@@ -74,6 +74,8 @@ https://agent.dfx.swiss/github/DFXswiss/agent/pull/2029
 - A pull request a person opened on GitHub directly gets the line by a job the hub starts when the `opened` delivery arrives.
 - A change of the text on GitHub itself gets the line back by a job the hub starts when the `edited` delivery arrives; it writes only when the line is not first.
 - That job must not lose a crossing update: when an update of a session or a person whose text already carries the line crosses the job's own write, the newer text stays on GitHub, never the job's older one.
+  An update crosses the write when GitHub's own time of the update (the delivery's `updated_at`) lies within a short, fixed window before or after GitHub's time of the job's write (the `updated_at` GitHub answers the write with); the moment the hub notes the delivery does not count.
+  What remains open is named below ("How the hub's job works").
 - The rule for pull request texts ([pull request text sections](adr/702-pull-request-text-sections.md), `CONTRIBUTING.md` "Pull request text") is amended: the line stands before the summary and counts for no limit.
   Both copies of the rule, the device's and the hub's, change together, and their parity test covers the line.
 - The cost is one more write per created pull request; the measured hour had 14 creations.
@@ -90,9 +92,12 @@ How the hub's job works (pull request #2319, `agent_hub.pulls.page_link`, behind
 
 - The job takes the text from the `opened` or `edited` delivery the relay hands to the pull reader, never from a read, and waits a few seconds after noting it so that a newer delivery of the same pull request replaces the older one.
 - It writes only when the line is not first, through the hub's coordination writer with the operation `pull.text`, which sends nothing but the text, outside every request of the Agent API.
-- Right before a write it looks for a newer stored delivery of the pull request; with one it writes nothing and judges the newer one.
+- Right before a write it looks for a newer stored delivery of the same pull request; with one it writes nothing and judges the newer one.
 - The echo of its own write is never noted.
-- A crossing update is not lost: a noted delivery that is no echo and whose text is none of the texts the job wrote for that pull request is written once with the line first, also when it carries the line already.
+- A crossing update is not lost: a noted delivery that is no echo, whose text is none of the texts the job wrote for that pull request and whose `updated_at` lies within the window of GitHub's `updated_at` of such a write is written once with the line first, also when it carries the line already, however late the hub notes it.
+- The texts the job wrote live in its memory; after a start of the hub or a switch-on, the App's own stored `edited` delivery of the pull request stands for the job's write, with its text and its `updated_at`, read from the rows the job's bounded statements read anyway.
+  A session's write through the App within the window may be taken for the job's; that costs at most one more write of the same text.
+- What remains: an update whose `updated_at` lies outside the window stays as GitHub holds it, and so does one after a start whose crossed write's own delivery the hub did not store or no longer sweeps.
 
 ### What a record is
 
@@ -446,8 +451,10 @@ Each step is complete in itself and behind its own switch.
   The link line comes in two steps.
   First the runner's write and the rule for pull request texts (pull request #2279).
   Then the hub's job for pull requests opened or edited on GitHub (pull request #2319, `agent_hub.pulls.page_link`), which follows in this step after #2279 was merged.
-  It carries the fix its review named: when a noted delivery is not the job's own echo and its text differs from the texts the job wrote for that pull request, the job writes that text with the line first (`put_first`) once, and GitHub's answer to that write is the outcome.
-  Its test is "crossing text already carries the line": a crossing update whose text already carries the line is not lost.
+  It carries the fix its review named: when a noted delivery is not the job's own echo, its text differs from the texts the job wrote for that pull request and its `updated_at` lies within the window of GitHub's `updated_at` of such a write, the job writes that text with the line first (`put_first`) once, and GitHub's answer to that write is the outcome.
+  After a start of the hub the App's own stored delivery of the pull request stands for the job's write.
+  Its tests are "crossing text already carries the line", a crossing update the relay hands on late, a later edit outside the window that costs no write, and a start between the write and the crossing update.
+  What remains is named in "How the hub's job works": an update outside the window, and after a start a write whose delivery the hub did not store or no longer sweeps.
   Its figures at production's volume are open ([F-PR2319](hub-call-inventory/F-PR2319.md)), and the switch `pull_page_link` stays off until they are recorded.
 - The other kinds of record follow the review, one kind at a time.
 - All other repositories, after the core repositories: the hub keeps repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request` and `github.push`.
