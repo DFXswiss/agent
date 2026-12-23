@@ -216,16 +216,26 @@ def list_rules(
     found = [row[6:] for row in rows if row[6] is not None]
     page = found[:limit]
     more = len(found) > limit
+    bound = _bound(live, stored)
     return {
         "rules": [rule_json(row) for row in page],
         "next_before": str(page[-1][0]) if more else None,
         # `live`: the scope's rules that are not archived, the total of its list of live rules - counted here, so a
         # reader never adds the two figures up (ADR-906 invariant 7)
         "figures": {"enabled": enabled, "disabled": disabled, "archived": archived_count, "live": scope_live},
-        "full": live >= LIVE_MAX or stored >= STORED_MAX,
-        # which bound refuses a new rule: `stored` before `live`, since archiving a rule frees no place among all
-        "full_reason": "stored" if stored >= STORED_MAX else "live" if live >= LIVE_MAX else None,
+        "full": bound is not None,
+        "full_reason": bound[0] if bound is not None else None,
     }
+
+
+def _bound(live: int, stored: int) -> tuple[str, int, int] | None:
+    """The bound that refuses a new rule, as its name, limit and usage - the one decision of `full_reason` and of
+    `_quota`: `stored` before `live`, since archiving a rule frees no place among all; null while neither is reached."""
+    if stored >= STORED_MAX:
+        return "stored", STORED_MAX, stored
+    if live >= LIVE_MAX:
+        return "live", LIVE_MAX, live
+    return None
 
 
 def get_rule(connection: Connection, user: UUID, org: UUID, rule: UUID) -> dict[str, Any]:
@@ -247,7 +257,8 @@ def _check_names(connection: Connection, org: UUID, topic: UUID | None, spec: ca
 
 
 def _quota(connection: Connection, org: UUID) -> None:
-    """`LIVE_MAX` and `STORED_MAX` for a new rule (module docstring)."""
+    """`LIVE_MAX` and `STORED_MAX` for a new rule (module docstring): refused with the bound `_bound` names, the same
+    the list names as `full_reason`."""
     live, stored = cast(
         tuple[int, int],
         connection.execute(
@@ -256,9 +267,10 @@ def _quota(connection: Connection, org: UUID) -> None:
             (org, STORED_MAX + 1),
         ).fetchone(),
     )
-    for scope_used, limit in ((live, LIVE_MAX), (stored, STORED_MAX)):
-        if scope_used >= limit:
-            raise HubError("quota_exceeded", detail={"quota": {"scope": "object", "limit": limit, "used": scope_used}})
+    bound = _bound(live, stored)
+    if bound is not None:
+        _reason, limit, used = bound
+        raise HubError("quota_exceeded", detail={"quota": {"scope": "object", "limit": limit, "used": used}})
 
 
 def put_rule(
