@@ -830,6 +830,38 @@ describe('the page of a rule', () => {
     ]);
   });
 
+  it('says both estimates with their seconds, zero and whole minutes and hours, in the reader language', async () => {
+    const values = [1, 90, 0, 60, 3600, 3661, 9000, 36_000_000];
+    const actions = values.map((value, index) => ({
+      kind: 'field',
+      field: index % 2 === 0 ? 'estimate_seconds' : 'remaining_seconds',
+      value,
+    }));
+    const said = {
+      en: ['1 s', '1 min 30 s', '0 min', '1 min', '1 h', '1 h 1 min 1 s', '2 h 30 min', '10,000 h'],
+      de: ['1 Sek.', '1 Min. 30 Sek.', '0 Min.', '1 Min.', '1 Std.', '1 Std. 1 Min. 1 Sek.', '2 Std. 30 Min.', '10.000 Std.'],
+    } as const;
+    const field = {
+      en: ['Original estimate', 'Remaining estimate'],
+      de: ['Ursprüngliche Schätzung', 'Verbleibende Schätzung'],
+    } as const;
+    for (const locale of ['en', 'de'] as const) {
+      const t = await world({ member: true });
+      hub(t, { one: rule(t, RULE, { actions }) });
+      mount(t, rulePage(t), locale);
+      await ready('automation.rule.page');
+      const items = within(screen.getByTestId('automation.rule.actions')).getAllByRole('listitem');
+      expect(items.map((item) => item.textContent)).toEqual(
+        said[locale].map((words, index) =>
+          locale === 'en'
+            ? `Set the field "${field.en[index % 2]}" to "${words}".`
+            : `Das Feld "${field.de[index % 2]}" auf "${words}" setzen.`,
+        ),
+      );
+      cleanup();
+    }
+  });
+
   it('says a rule without a condition, one whose actor is nobody, and a locked name', async () => {
     const t = await world({ member: true });
     hub(t);
