@@ -155,7 +155,17 @@ from agent_runner.github import (
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import orders, policy
-from agent_runner.operations import checks, contentfree, drain, failures, records, register, results, rules
+from agent_runner.operations import (
+    checks,
+    contentfree,
+    drain,
+    failures,
+    records,
+    register,
+    results,
+    review_record,
+    rules,
+)
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
     NEEDS_PRECHECK,
@@ -984,6 +994,7 @@ class Pipeline:
                         dispatch_facts=dispatch_facts.hub_takes_facts(self.env.desired),
                         merge_targets=merge_release.hub_takes_target(self.env.desired),
                         ready_targets=ready_target.hub_takes(self.env.desired),
+                        review_records=review_record.hub_takes(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
@@ -1171,6 +1182,9 @@ class Pipeline:
         elif (decision.state, code, op.type) == ("rejected", "rights_denied", ready_target.TYPE):
             # the hub's check H3e (WP-29b of ADR-1932): its only rejection of this type with that code, by its reason
             text = ready_target.message(decision.ready_refused)
+        elif decision.record_refused is not None and op.type == review_record.TYPE:
+            # the hub's check H3f (pull request records): the review record it refused, by its reason
+            text = review_record.message(decision.record_refused)
         else:
             text = hub_reason(op.type, decision.state, code, needs=decision.outdated_needs)
         return {"code": code, "message": text}

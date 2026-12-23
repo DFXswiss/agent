@@ -317,24 +317,45 @@ def listed_repos(connection: Any, full_name: str) -> list[Repo]:
     """The listed core repositories in effect named `full_name` (one per organization that lists it;
     `agent_hub.github_access.IN_EFFECT`: a delivery of a repository a save of the overview setting removed is no
     longer handed to the reader, also before the job `pulls.sync_overview` unlists it)."""
-    rows = connection.execute(
-        "SELECT r.id, r.org_id, r.default_branch,"
-        " COALESCE(array_agg(b.name) FILTER (WHERE b.unlisted_at IS NULL AND b.name IS NOT NULL), '{}'),"
-        " r.one_review_authors"
-        " FROM hub.core_repo r LEFT JOIN hub.core_branch b ON b.repo_id = r.id"
-        " WHERE r.full_name = %s AND r.unlisted_at IS NULL AND " + IN_EFFECT + " GROUP BY r.id ORDER BY r.id",
-        (full_name,),
-    ).fetchall()
-    return [
-        Repo(
-            row_id,
-            org_id,
-            derive.counting_base(names, default_branch),
-            frozenset(names),
-            None if authors is None else frozenset(login.lower() for login in authors),
-        )
-        for row_id, org_id, default_branch, names, authors in rows
-    ]
+    where = " WHERE r.full_name = %s AND r.unlisted_at IS NULL AND " + IN_EFFECT
+    rows = connection.execute(_REPO_SELECT + where + " GROUP BY r.id ORDER BY r.id", (full_name,)).fetchall()
+    return [_repo(*row) for row in rows]
+
+
+_REPO_SELECT = (
+    "SELECT r.id, r.org_id, r.default_branch,"
+    " COALESCE(array_agg(b.name) FILTER (WHERE b.unlisted_at IS NULL AND b.name IS NOT NULL), '{}'),"
+    " r.one_review_authors"
+    " FROM hub.core_repo r LEFT JOIN hub.core_branch b ON b.repo_id = r.id"
+)
+
+
+def _repo(
+    row_id: UUID, org_id: UUID, default_branch: str | None, names: Sequence[str], authors: Sequence[str] | None
+) -> Repo:
+    return Repo(
+        row_id,
+        org_id,
+        derive.counting_base(names, default_branch),
+        frozenset(names),
+        None if authors is None else frozenset(login.lower() for login in authors),
+    )
+
+
+def listed_repo(connection: Any, repo_id: UUID) -> Repo | None:
+    """The listed core repository in effect with the row `repo_id`, as `listed_repos` reads one by its name (its row
+    by key and its branches by `core_branch`'s repository); None for another. The review record of the switch
+    `records_decide` writes the review columns with it (`agent_hub.operations.review_records`)."""
+    where = " WHERE r.id = %s AND r.unlisted_at IS NULL AND " + IN_EFFECT
+    row = connection.execute(_REPO_SELECT + where + " GROUP BY r.id", (repo_id,)).fetchone()
+    return None if row is None else _repo(*row)
+
+
+def pull_row(connection: Any, repo: Repo, number: int) -> dict[str, Any] | None:
+    """The row of the pull request `number` of `repo` in the columns `PULL_COLUMNS`, held for the update (key), None
+    without one."""
+    found = _pulls(connection, repo, "number = %s", (number,))
+    return found[0] if found else None
 
 
 def _pulls(connection: Any, repo: Repo, where: str, params: Sequence[object]) -> list[dict[str, Any]]:

@@ -12652,6 +12652,233 @@
         "merge_request"
       ],
       "additionalProperties": false
+    },
+    "pull_record": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "review",
+            "local_ci",
+            "visual_review",
+            "release",
+            "closing",
+            "notice"
+          ]
+        },
+        "head_sha": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "task_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "review": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "run": {
+                  "type": "integer",
+                  "enum": [
+                    1,
+                    2
+                  ]
+                },
+                "passes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5
+                },
+                "models": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 8,
+                  "items": {
+                    "$ref": "../common.json#/$defs/model_id"
+                  }
+                },
+                "counts": {
+                  "type": "object",
+                  "properties": {
+                    "merge_blocker": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "task_todo": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "hint": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "merge_blocker",
+                    "task_todo",
+                    "hint"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "run",
+                "passes",
+                "models",
+                "counts"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "number",
+        "kind",
+        "head_sha",
+        "session_id",
+        "task_id",
+        "at",
+        "review"
+      ],
+      "additionalProperties": false,
+      "description": "a record of a pull request in an answer (docs/platform/pull-request-records.md, Shapes): its clear half; session_id is null for a record of the hub, review null for every kind but review"
+    },
+    "pull_finding": {
+      "type": "object",
+      "properties": {
+        "record_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "class": {
+          "type": "string",
+          "enum": [
+            "merge_blocker",
+            "task_todo",
+            "hint"
+          ]
+        },
+        "harm": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "build",
+                "regression",
+                "security",
+                "data",
+                "money",
+                "rule",
+                "false_rule"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "todo_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "record_id",
+        "position",
+        "class",
+        "harm",
+        "todo_id"
+      ],
+      "additionalProperties": false,
+      "description": "a finding of a review record in an answer (docs/platform/pull-request-records.md, Shapes): harm only for a merge blocker, todo_id the to-do it opened"
+    },
+    "pull_record_counts": {
+      "type": "object",
+      "properties": {
+        "open_blockers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "todos_left": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "contained_open_todos": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "agreement": {
+          "type": "object",
+          "properties": {
+            "agreed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "differed": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "agreed",
+            "differed"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "open_blockers",
+        "todos_left",
+        "contained_open_todos",
+        "agreement"
+      ],
+      "additionalProperties": false,
+      "description": "the counts of the records of a pull request (hub.core_pull): merge blockers at the head, to-dos left, open to-dos of the tasks a release contains, and the comparisons of a review record with the review comment of the same head and run that agreed and that differed"
     }
   }
 }

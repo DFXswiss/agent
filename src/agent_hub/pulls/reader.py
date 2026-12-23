@@ -65,7 +65,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from agent_hub import github_access
+from agent_hub import features, github_access
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import core_repos, derive, frames, metrics, rules, store
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
@@ -427,7 +427,12 @@ class Reader:
         assert pull is not None
         whole = replace(pull, comments=tuple(comments), checks=tuple(checks), comments_cursor=None, checks_cursor=None)
         entry = self.entries.get(repo.key)
-        context_of = store.Context(frozenset(() if entry is None else entry.heavy_suites), self._waiver(repo))
+        context_of = store.Context(
+            frozenset(() if entry is None else entry.heavy_suites),
+            self._waiver(repo),
+            # pull request records: a review comment new to the hub is compared with the record of its run and head
+            records=getattr(context.config, "features", features.OFF).enabled(features.PULL_RECORDS),
+        )
         with transaction(context.pool) as connection:
             written = store.write_pull(
                 connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now

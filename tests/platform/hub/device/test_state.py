@@ -46,8 +46,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # `merge_release` (5); ADR-538 section 4b point 1: the hand-over of a registration (6); ADR-1145 as amended
         # 2026-12-19: the model of a Review 2 in `review_once` (7); ADR-1905: `merge_target` in a registration of
         # `github.merge`, answered with the hub's own merge request (8); WP-29b of ADR-1932: `ready_target` in a
-        # registration of `github.update_pull_request`, decided and written by the hub (9)
-        "api": 9,
+        # registration of `github.update_pull_request`, decided and written by the hub (9); pull request records:
+        # `review_record` in a registration of `review.verdict` (10)
+        "api": 10,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -147,7 +148,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 9,
+        "api": 10,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,

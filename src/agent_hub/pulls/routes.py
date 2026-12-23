@@ -34,6 +34,10 @@ its pointer; a malformed path value, an unknown organization, a non-member or an
 `404 not_found`. Each read route, the ignore list included (label `ignores`), observes the time of its read in
 `agent_hub.pulls.metrics.READ_SECONDS`.
 
+While the switch `pull_records` is on, the answer of one pull request also holds the counts of its records and its
+records at the head (`counts`, `head_records`, `agent_hub.records.store.pull_extension`, read in the same
+transaction); off, the answer is the one before. The routes of the records themselves are `agent_hub.records.routes`.
+
 Each read is the caller's: the pull requests the caller ignores (ADR-1035 amendment 1, `agent_hub.pulls.ignores`) are
 left out (`ignored=0`, the default) or listed alone (`ignored=1`) - in the list and the feed; the summary leaves them
 out of its counts and names how many it left out.
@@ -65,6 +69,7 @@ from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
 from agent_hub.pulls import every, frames, history, ignores, overview, read, sync
 from agent_hub.pulls.metrics import READ_SECONDS
+from agent_hub.records import store as records_store
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -489,10 +494,15 @@ async def get_pull(
     if int(number) > NUMBER_MAX:
         raise HubError("not_found")
     full_name, wanted = f"{owner}/{name}".lower(), int(number)
-    return await _read(
-        context,
-        principal,
-        org,
-        "pull",
-        lambda connection, org_id, user: read.pull(connection, org_id, user, full_name, wanted),
-    )
+    records = context.config.features.enabled(features.PULL_RECORDS)
+
+    def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
+        found = read.pull(connection, org_id, user, full_name, wanted)
+        # pull request records: the counts and the records at the head, only while the switch is on
+        return found | records_store.pull_extension(connection, org_id, full_name, wanted) if records else found
+
+    return await _read(context, principal, org, "pull", work)
+
+
+read_route = _read
+"""The read of a route of the core pull requests (`_read`) for the record routes of `agent_hub.records.routes`."""

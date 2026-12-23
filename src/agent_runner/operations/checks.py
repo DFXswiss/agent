@@ -249,8 +249,46 @@ def _findings(value: object) -> bool:
     )
 
 
+FINDING_CLASSES = frozenset({"merge_blocker", "task_todo", "hint"})
+FINDING_HARMS = frozenset({"build", "regression", "security", "data", "money", "rule", "false_rule"})
+RECORD_FINDINGS = 100
+"""`contracts/ops/objects.json#/$defs/review_record` (pull request records): the form of the findings; the hub refuses
+more than 50 with its own reason (`findings_limit`), as every other rule of a record (check H3f)."""
+
+
+def _finding(item: object) -> bool:
+    return (
+        isinstance(item, dict)
+        and "class" in item
+        and set(item) <= {"class", "harm", "reopens"}
+        and item["class"] in FINDING_CLASSES
+        and ("harm" not in item or item["harm"] in FINDING_HARMS)
+        and ("reopens" not in item or UUID(item["reopens"]))
+    )
+
+
+def _record(value: object) -> bool:
+    """`review.verdict` `record` (`contracts/ops/objects.json#/$defs/review_record`): run, complete passes, the model
+    number of each lane and the findings in their order."""
+    return (
+        isinstance(value, dict)
+        and set(value) == {"run", "passes", "models", "findings"}
+        and type(value["run"]) is int
+        and value["run"] in (1, 2)
+        and type(value["passes"]) is int
+        and 1 <= value["passes"] <= 5
+        and isinstance(value["models"], list)
+        and 1 <= len(value["models"]) <= 8
+        and all(MODEL(model) for model in value["models"])
+        and isinstance(value["findings"], list)
+        and len(value["findings"]) <= RECORD_FINDINGS
+        and all(_finding(item) for item in value["findings"])
+    )
+
+
 EVIDENCE: Rule = _evidence
 FINDINGS: Rule = _findings
+RECORD: Rule = _record
 TOOL: Rule = lambda value: isinstance(value, str) and _TOOL_RE.fullmatch(value) is not None  # noqa: E731
 RUN_ID: Rule = lambda value: isinstance(value, str) and _RUN_ID_RE.fullmatch(value) is not None  # noqa: E731
 UUID: Rule = lambda value: isinstance(value, str) and _UUID_RE.fullmatch(value) is not None  # noqa: E731
@@ -447,6 +485,7 @@ TYPES: Mapping[str, TypeRules] = {
             "outcome": _one_of("passed", "rejected"),
             "summary": _text(1, 4000),
             "evidence": EVIDENCE,
+            "record": RECORD,
         },
         ("repo", "number", "head_sha", "outcome", "summary"),
     ),
