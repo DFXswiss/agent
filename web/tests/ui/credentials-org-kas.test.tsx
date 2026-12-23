@@ -42,6 +42,14 @@ const show = (w: KasWorld) => mount(w.t, [{ path: '/settings', element: <Credent
 
 const page = (): string => document.body.innerHTML;
 
+/** An action of the card's menu (`ActionGroup`, ADR-796 C13: "Replace" in it, "Delete" apart in red): opens it first. */
+async function menuAction(id: 'edit' | 'delete'): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByTestId('orgkas.actions.more'));
+  const found = screen.getByTestId(`orgkas.${id}`);
+  expect(found).toHaveAttribute('data-destructive', String(id === 'delete'));
+  return found;
+}
+
 describe("the organization's KAS login", () => {
   it('lets an admin store it, showing the login and never the password', async () => {
     const w = await kasWorld();
@@ -143,7 +151,7 @@ describe("the organization's KAS login", () => {
     const w = await kasWorld();
     await seedOrgKas(w);
     show(w);
-    fireEvent.click(await screen.findByTestId('orgkas.delete'));
+    fireEvent.click(await menuAction('delete'));
     expect(w.kas.stored).not.toBeNull();
     fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
     expect(await screen.findByTestId('orgkas.none')).toBeInTheDocument();
@@ -403,13 +411,13 @@ describe('a reveal that is still on its way', () => {
     const reveal = delayedReveal(w);
     show(w);
     fireEvent.click(await screen.findByTestId('orgkas.reveal'));
-    fireEvent.click(screen.getByTestId('orgkas.edit'));
+    fireEvent.click(await menuAction('edit'));
     await reveal.refuse();
     expect(screen.queryByTestId('orgkas.reveal-failed')).toBeNull();
     fireEvent.click(screen.getByTestId('orgkas.form.cancel'));
     const again = delayedReveal(w);
     fireEvent.click(screen.getByTestId('orgkas.reveal'));
-    fireEvent.click(screen.getByTestId('orgkas.edit'));
+    fireEvent.click(await menuAction('edit'));
     await again.answer();
     expect(screen.queryByTestId('orgkas.password')).toBeNull();
     expect(page()).not.toContain(KAS.password);
@@ -421,7 +429,7 @@ describe('a reveal that is still on its way', () => {
     const reveal = delayedReveal(w);
     show(w);
     fireEvent.click(await screen.findByTestId('orgkas.reveal'));
-    fireEvent.click(screen.getByTestId('orgkas.delete'));
+    fireEvent.click(await menuAction('delete'));
     await reveal.answer();
     expect(screen.queryByTestId('orgkas.password')).toBeNull();
     expect(page()).not.toContain(KAS.password);
@@ -486,7 +494,7 @@ describe('every state of the card and the move', () => {
     const w = await kasWorld();
     await seedOrgKas(w);
     show(w);
-    fireEvent.click(await screen.findByTestId('orgkas.edit'));
+    fireEvent.click(await menuAction('edit'));
     expect(screen.getByTestId('orgkas.form.save')).toHaveTextContent('Replace KAS login');
     for (const code of ['version_conflict', 'epoch_stale']) {
       w.t.client.on(`PUT /v1/orgs/${w.t.org}/kas`, () => {
@@ -507,13 +515,13 @@ describe('every state of the card and the move', () => {
       throw new HubError('forbidden', 403);
     });
     show(w);
-    fireEvent.click(await screen.findByTestId('orgkas.delete'));
+    fireEvent.click(await menuAction('delete'));
     fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
     expect(await screen.findByTestId('orgkas.delete.failed')).toHaveAttribute('data-code', 'forbidden');
     fireEvent.click(screen.getByTestId('orgkas.delete.cancel'));
     expect(screen.queryByTestId('orgkas.delete.dialog')).toBeNull();
     // Escape closes it as well
-    fireEvent.click(screen.getByTestId('orgkas.delete'));
+    fireEvent.click(await menuAction('delete'));
     fireEvent.keyDown(screen.getByTestId('orgkas.delete.dialog'), { key: 'Escape' });
     expect(screen.queryByTestId('orgkas.delete.dialog')).toBeNull();
     expect(w.kas.stored).not.toBeNull();

@@ -161,6 +161,12 @@ const VIEWS: Readonly<Record<string, string>> = {
   // the owner decision of 2026-12-14: the second agent program's subscription login, a record under CK in the section
   // "Credentials" like the first program's
   ProgramSubscription: 'src/ui/settings/sections/credentials/index.tsx',
+  // ADR-418 as amended on 2026-12-23: the KAS login of each organization the user is an active admin of (its card,
+  // `OrgKasCard`), only in the section "Credentials", below the list
+  OrgKasLogins: 'src/ui/settings/sections/credentials/index.tsx',
+  // ADR-418 as amended on 2026-12-23: the notice and the move of the user's own KAS login from before, only in its row
+  // of the credentials list
+  KasMove: 'src/ui/settings/sections/credentials/CredentialList.tsx',
   // a task's monitor (ADR-940 P4): its block on the task's tab "Details"; the monitors of the user on the page
   // "Monitors" and its full list (their rows, `MonitorRow`, are rendered by these two pages of one module only); the
   // task list shows at most the chip with the state word

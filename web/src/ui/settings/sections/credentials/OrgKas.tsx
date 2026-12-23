@@ -29,6 +29,7 @@ import {
 import { isKasBody } from '../../../../core/credentials/records';
 import { relativeTime } from '../../../../core/calm/time';
 import { requestErrorCode } from '../../../../core/requests/client';
+import { type Action, ActionGroup } from '../../../calm/ActionGroup';
 import { CopyButton } from '../../../calm/CopyButton';
 import { COPIED_MS } from '../../../calm/NameWithId';
 import { orgEntry } from '../../../../core/store/slices/orgs';
@@ -267,7 +268,7 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
       reload();
     }
   };
-  const remove = async () => {
+  const confirmDelete = async () => {
     setDeleteBusy(true);
     setDeleteFailure(null);
     try {
@@ -282,6 +283,40 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
     }
   };
   const found = load.kind === 'ready' ? load.found : null;
+  // "Store" without a login, "Replace" with one; both end a reveal first
+  const edit: Action = {
+    id: 'edit',
+    label: found?.status === 'none' ? t('credentials.orgkas.set') : t('credentials.orgkas.replace'),
+    testId: 'orgkas.edit',
+    onSelect: () => {
+      revealing.hide();
+      setSaved(false);
+      setEditing(true);
+    },
+  };
+  const startDelete: Action = {
+    id: 'delete',
+    label: t('credentials.list.delete'),
+    testId: 'orgkas.delete',
+    onSelect: () => {
+      revealing.hide();
+      setDeleteFailure(null);
+      setDeleting(true);
+    },
+  };
+  // the primary action: "Reveal password" (or "Hide password" while it is shown) of a stored login, else the edit
+  const primaryAction = (shown: OrgKas): Action => {
+    if (shown.status !== 'stored') return edit;
+    if (revealed !== null)
+      return { id: 'hide', label: t('credentials.orgkas.hide'), testId: 'orgkas.hide', onSelect: revealing.hide };
+    return {
+      id: 'reveal',
+      label: t('credentials.orgkas.reveal'),
+      testId: 'orgkas.reveal',
+      disabled: revealing.pending,
+      onSelect: () => void reveal(),
+    };
+  };
   const time = (at: string) => relativeTime(Date.parse(at), { locale, timeZone, now });
   return (
     <section
@@ -342,50 +377,14 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
         </p>
       )}
       {found !== null && !editing && (
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className={found.status === 'none' ? PRIMARY : BUTTON}
-            onClick={() => {
-              revealing.hide();
-              setSaved(false);
-              setEditing(true);
-            }}
-            data-testid="orgkas.edit"
-          >
-            {found.status === 'none' ? t('credentials.orgkas.set') : t('credentials.orgkas.replace')}
-          </button>
-          {found.status === 'stored' &&
-            (revealed === null ? (
-              <button
-                type="button"
-                className={BUTTON}
-                disabled={revealing.pending}
-                onClick={() => void reveal()}
-                data-testid="orgkas.reveal"
-              >
-                {t('credentials.orgkas.reveal')}
-              </button>
-            ) : (
-              <button type="button" className={BUTTON} onClick={revealing.hide} data-testid="orgkas.hide">
-                {t('credentials.orgkas.hide')}
-              </button>
-            ))}
-          {found.status !== 'none' && (
-            <button
-              type="button"
-              className={BUTTON}
-              onClick={() => {
-                revealing.hide();
-                setDeleteFailure(null);
-                setDeleting(true);
-              }}
-              data-testid="orgkas.delete"
-            >
-              {t('credentials.list.delete')}
-            </button>
-          )}
-        </div>
+        // the card's actions (ADR-796 C13): one primary action, "Replace" in the menu, "Delete" apart in red
+        <ActionGroup
+          primary={primaryAction(found)}
+          more={found.status === 'stored' ? [edit] : []}
+          destructive={found.status === 'none' ? [] : [startDelete]}
+          label={t('credentials.orgkas.actions')}
+          testId="orgkas.actions"
+        />
       )}
       {editing && found !== null && (
         <KasForm
@@ -425,7 +424,7 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
             <button
               type="button"
               className="min-h-11 rounded bg-red-700 px-4 font-semibold text-white"
-              onClick={() => void remove()}
+              onClick={() => void confirmDelete()}
               disabled={deleteBusy}
               data-testid="orgkas.delete.confirm"
             >
@@ -457,7 +456,8 @@ function useOrgLabel(org: string, own: boolean): string {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const verified = useStore((state) => orgEntry(state.orgs, org).log !== null, app.store);
-  const name = useDirectory(org, verified).orgName ?? org.slice(0, 8);
+  // never an ID as visible text (ADR-796 C9): an organization without a verified name yet is named by its kind
+  const name = useDirectory(org, verified).orgName ?? t('orgs.unnamed');
   return own ? `${name} (${t('orgs.private')})` : name;
 }
 

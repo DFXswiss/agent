@@ -209,7 +209,6 @@ export function CredentialList({
                   <SubscriptionOrigin summary={entry.summary} now={now} />
                 )}
                 {entry.summary?.kind === 'openai_subscription' && <ProgramExpiry summary={entry.summary} now={now} />}
-                {entry.kind === 'kas' && entry.status === 'verified' && kasOrgOwned && <KasMove onMoved={onMoved} />}
                 {entry.status === 'unverifiable' && (
                   <span
                     role="alert"
@@ -244,6 +243,12 @@ export function CredentialList({
                 >
                   {t('credentials.list.delete')}
                 </button>
+              )}
+              {entry.kind === 'kas' && entry.status === 'verified' && kasOrgOwned && (
+                // the move of a KAS login from before, a block of its own below the row and its "Delete" (ADR-796 C13)
+                <div className="basis-full border-t border-gray-200 pt-2">
+                  <KasMove onMoved={onMoved} />
+                </div>
               )}
             </li>
           );
