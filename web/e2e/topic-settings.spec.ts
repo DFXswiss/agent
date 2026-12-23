@@ -165,10 +165,11 @@ test('the settings of a topic: the workflow, the prefix, the types offered, hidd
     'The tasks of this topic are named PAY-1, PAY-2 and so on.',
   );
 
-  // "Type 01" hidden: the topic's own list starts, stored at the hub
-  const own = page.getByTestId('topicconfig.types.list.item').filter({ hasText: 'Type 01' });
+  // "Type 05" hidden (the own types follow the built-in ones, the newest first): the topic's own list starts, stored at
+  // the hub
+  const own = page.getByTestId('topicconfig.types.list.item').filter({ hasText: 'Type 05' });
   await choose(own, 'topicconfig.type.hide');
-  await expect(page.getByTestId('topicconfig.notice')).toHaveText('Type 01 is hidden. Tasks that hold it keep it.');
+  await expect(page.getByTestId('topicconfig.notice')).toHaveText('Type 05 is hidden. Tasks that hold it keep it.');
   await expect(page.getByTestId('topicconfig.types.intro')).toContainText('in this order');
   const stored = (await seed.user.request('GET', `/v1/orgs/${seed.org}/topics/${seed.topic}/types`)) as {
     topic: { listed: boolean; hidden: number };
