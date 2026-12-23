@@ -606,6 +606,8 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     CANCEL_FILE: CANCEL_TRIGGER_SET,
     CANCEL_NOTHING: {"workflow_call": {}},
     "platform-guest-linux.yml": {"workflow_call": {}, "workflow_dispatch": {}},
+    # the volume run of the hub: by hand only, with the ref it measures; no heavy suite of the release suites
+    "platform-hub-volume.yml": {"workflow_dispatch": {"inputs": ["ref"]}},
     "platform-pr-check.yml": LIGHT_TRIGGER_SET | {"merge_group": QUEUE_TRIGGER},
     "platform-release-source.yml": {
         "pull_request": {"branches": ["staging", "main"], "types": RELEASE_SOURCE_TYPES},

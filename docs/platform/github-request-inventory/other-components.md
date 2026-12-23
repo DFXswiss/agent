@@ -126,7 +126,7 @@ Files of `deploy/` and `e2e/`:
 Workflows:
 
 - `agent-core-dev.yaml`, `agent-core-prd.yaml`, `auto-release-pr.yaml`, `ci-after-review-1.yml`, `platform-release-gate.yml`, `platform-release-suites.yml`, `platform-pr-check.yml`, `platform-release-source.yml`: `gh` or `git` in a `run` step (rows X-201 to X-231 and X-239 to X-241).
-- `platform-guest-linux.yml`, `platform-runner.yml`, `platform-static.yml`, `platform-web-e2e.yml`, `platform-web.yml`, `test.yml`: only `actions/checkout` and the artifact and cache actions (row X-232).
+- `platform-guest-linux.yml`, `platform-hub-volume.yml`, `platform-runner.yml`, `platform-static.yml`, `platform-web-e2e.yml`, `platform-web.yml`, `test.yml`: only `actions/checkout` and the artifact and cache actions (row X-232).
 - `ci-cancel.yml`, `ci-cancel-nothing.yml`: no step that calls GitHub.
 - No workflow uses `actions/github-script`, an App token action or `curl` to `api.github.com`.
 
@@ -485,7 +485,7 @@ Polling loops in workflow steps:
 
 - `platform-release-gate.yml`, `wait_for_older`: every 3 seconds (`POLL_SECONDS`) it lists the queued and the running gate runs and their jobs (rows X-215 and X-216), then the newer runs (`check_superseded`), for at most 30 seconds on a `pull_request` event and 120 seconds otherwise (`ORDER_WAIT_SECONDS`).
 - `platform-release-gate.yml`, `gh`: a transient failure of a read is retried after 1 second times the attempt number (`RETRY_SECONDS`).
-- `platform-web-e2e.yml`, "Start PostgreSQL 16": a loop with `sleep 1` that waits for the local database and sends nothing to GitHub.
+- `platform-web-e2e.yml` and `platform-hub-volume.yml`, "Start PostgreSQL 16": a loop with `sleep 1` that waits for the local database and sends nothing to GitHub.
 - `ci-after-review-1.yml` and `auto-release-pr.yaml` have no loop over time.
 
 Timers and loops outside workflows:
