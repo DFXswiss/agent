@@ -56,8 +56,8 @@ request's page without its number while its switch `pull_page_link` is on (PR-22
 12: the hub takes `review_record` in a registration of `review.verdict` and, while its switch `pull_records` is on,
 stores the review record or refuses it with its reason (docs/platform/pull-request-records.md,
 `agent_hub.operations.review_records`); 13: the hub takes `notice_record` in a registration of `github.update_issue`
-and `github.update_pull_request` and, while its switch `pull_records` is on, stores the session's notice record or
-refuses it with its reason (`agent_hub.operations.notice_records`)."""
+and `github.update_pull_request` and, while its switches `pull_records` and `pull_records_notice` are on, stores the
+session's notice record or refuses it with its reason (`agent_hub.operations.notice_records`)."""
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:

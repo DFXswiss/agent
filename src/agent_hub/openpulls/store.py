@@ -64,11 +64,11 @@ Each order is audited `pr.unattended {pull_id, number, step}` on the task, with 
 row of the pull request).
 
 **Records** (docs/platform/pull-request-records.md, "Closing and notice records"; `agent_hub.records.hub_records`).
-While the switch `pull_records` is on (`step`'s `records`), each order and each count `waits` also writes the hub's
-`notice` record of the head in its transaction, one statement: code `told`, `started`, `gave_up` or
-`waits_for_person` (with the login of the label when it has a login's form), and `review2_model` for an order that
-names one (`NOTICE_CODES`). A pull request without a responsible task (`no_task`) gets no record, since a record
-belongs to a workgroup. Rule 1 still reads the label, which stays the person-wait's mark on the pull request.
+While the switches `pull_records` and `pull_records_notice` are on (`step`'s `records`), each order and each count
+`waits` also writes the hub's `notice` record of the head in its transaction, one statement: code `told`, `started`,
+`gave_up` or `waits_for_person` (with the login of the label when it has a login's form), and `review2_model` for an
+order that names one (`NOTICE_CODES`). A pull request without a responsible task (`no_task`) gets no record, since a
+record belongs to a workgroup. Rule 1 still reads the label, which stays the person-wait's mark on the pull request.
 
 **Review 2 of another model** (ADR-1882 decision 8, amendment of 2026-12-21; `review2_due`). A head whose Review 2 was
 run with another model than the one the hub decides for its base now is refused at the merge, but a task that finished

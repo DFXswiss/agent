@@ -471,7 +471,7 @@
         },
         "notice_record": {
           "type": "object",
-          "description": "for a github.update_issue or github.update_pull_request that passed the local checks and whose parameters name a notice, only to a hub with limits.api >= 13 (docs/platform/pull-request-records.md, \"Closing and notice records\", check H3h): the clear facts of the session's notice beside the sealed parameters - repo (owner/name), number, whether the update closes the pull request, and the GitHub login a waits-for:<login> label of the update names (null without one); the hub stores the notice record of the head it keeps. While the hub's switch pull_records is off it ignores the field",
+          "description": "for a github.update_issue or github.update_pull_request that passed the local checks and whose parameters name a notice, only to a hub with limits.api >= 13 (docs/platform/pull-request-records.md, \"Closing and notice records\", check H3h): the clear facts of the session's notice beside the sealed parameters - repo (owner/name), number, whether the update closes the pull request, and the GitHub login a waits-for:<login> label of the update names (null without one); the hub stores the notice record of the head it keeps. While the hub's switch pull_records or pull_records_notice is off it ignores the field",
           "properties": {
             "repo": {
               "type": "string",

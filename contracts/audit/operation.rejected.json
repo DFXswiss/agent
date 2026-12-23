@@ -84,7 +84,7 @@
         "notice_facts",
         "not_worker"
       ],
-      "description": "github.update_issue or github.update_pull_request rejected params_invalid by check H3h while the hub's switch pull_records is on (docs/platform/pull-request-records.md): the reason; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
+      "description": "github.update_issue or github.update_pull_request rejected params_invalid by check H3h while the hub's switches pull_records and pull_records_notice are on (docs/platform/pull-request-records.md): the reason; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
     }
   },
   "required": [

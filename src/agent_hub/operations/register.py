@@ -1254,7 +1254,8 @@ def _device_facts(
         session=parent.id,
         now=now,
     )
-    if recorded is None:  # H3h, a session's notice record (`notice_records.decide_for`), only with `pull_records`
+    # H3h, a session's notice record (`notice_records.decide_for`), only with `pull_records` and `pull_records_notice`
+    if recorded is None:
         recorded = notice_records.decide_for(
             connection,
             decided.type,

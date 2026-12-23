@@ -297,7 +297,7 @@
           ]
         },
         "notice_record": {
-          "description": "github.update_issue and github.update_pull_request (docs/platform/pull-request-records.md, \"Closing and notice records\"), only to a registration that named notice_record while the hub's switch pull_records is on, also on a repetition: accepted - the hub stored the session's notice record of the head it keeps in the transaction that accepted the registration; refused - the update is accepted, but the hub stored no record, because the repository is no listed coordinated core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept)",
+          "description": "github.update_issue and github.update_pull_request (docs/platform/pull-request-records.md, \"Closing and notice records\"), only to a registration that named notice_record while the hub's switches pull_records and pull_records_notice are on, also on a repetition: accepted - the hub stored the session's notice record of the head it keeps in the transaction that accepted the registration; refused - the update is accepted, but the hub stored no record, because the repository is no listed coordinated core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept)",
           "oneOf": [
             {
               "type": "object",
@@ -560,7 +560,7 @@
         },
         "notice_record": {
           "type": "object",
-          "description": "github.update_issue or github.update_pull_request rejected params_invalid by check H3h (docs/platform/pull-request-records.md), also on a repetition: the reason, so the session reads notice_record=<reason> - notice_facts (the facts name neither a close nor a person to wait for) or not_worker (the session's task has no link of the pull request); nothing was stored",
+          "description": "github.update_issue or github.update_pull_request rejected params_invalid by check H3h while the hub's switches pull_records and pull_records_notice are on (docs/platform/pull-request-records.md), also on a repetition: the reason, so the session reads notice_record=<reason> - notice_facts (the facts name neither a close nor a person to wait for) or not_worker (the session's task has no link of the pull request); nothing was stored",
           "properties": {
             "refused": {
               "type": "string",

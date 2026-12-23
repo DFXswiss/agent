@@ -1,5 +1,5 @@
 """A session's notice record (docs/platform/pull-request-records.md, "Closing and notice records"; check H3h of
-`agent_hub.operations.register`), behind the switch `pull_records`.
+`agent_hub.operations.register`), behind the switches `pull_records` and `pull_records_notice` (`hub_records.level`).
 
 The parameters of `github.update_issue` and `github.update_pull_request` are sealed for the hub. A session that closes a
 pull request (`state` closed) or records a person-wait (a label `waits-for:<login>`) names its reason in the optional
@@ -8,9 +8,9 @@ parameter `notice`; its runner names the clear facts beside the sealed parameter
 `owner/name`, the number, whether the update closes the pull request and the login of the label. The hub never reads
 the sealed parameters, so the notice's text stays the session's sealed half.
 
-While `pull_records` is off the hub ignores the field. While it is on, `decide` checks it after the local checks, in
-this order, before anything is written (ADR-1191: one statement by key or one bounded index range each, no call to
-GitHub), with the statements of `review_records`:
+While `pull_records` or `pull_records_notice` is off the hub ignores the field. While both are on, `decide` checks it
+after the local checks, in this order, before anything is written (ADR-1191: one statement by key or one bounded index
+range each, no call to GitHub), with the statements of `review_records`:
 
 - the repository is no listed, coordinated core repository of the task's organization (`review_records.REPO`):
   `not_core`;
@@ -93,7 +93,8 @@ def decide(
     now: datetime,
 ) -> review_records.Decision:
     """The decision of check H3h (module docstring) on the facts of a registration of a type of `TYPES` while
-    `pull_records` is on (`decide_for`). An accepted one carries the record it stores (`Decision.notice`)."""
+    `pull_records` and `pull_records_notice` are on (`decide_for`). An accepted one carries the record it stores
+    (`Decision.notice`)."""
     repo = connection.execute(review_records.REPO, {"org": org, "repo": facts.repo}).fetchone()
     if repo is None:
         return review_records.Decision(reason="not_core", field=FIELD)

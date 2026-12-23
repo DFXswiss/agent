@@ -2,7 +2,7 @@
 
 The concept is [pull request records](../../docs/platform/pull-request-records.md), section "Closing and notice records".
 
-Additive contract change (ADR-027 section 3) behind the feature switches `pull_records`, `pull_records_closing`, `pull_records_notice` and `records_decide` (`src/agent_hub/features.json`, all off).
+Additive contract change (ADR-027 section 3) behind the feature switches `pull_records`, `pull_records_closing`, `pull_records_notice` and `records_decide` (`src/agent_hub/features.json`).
 While `pull_records` or the switch of a kind is off the hub stores no record of that kind, ignores the new field of the notice, and every existing answer and text stays as it was.
 
 ## Added
