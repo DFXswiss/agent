@@ -24,7 +24,16 @@ the test asserts that each of them ran.
 Measured: the device state of the device at the hub (`HubTime`, ADR-1191 section 2: the first request cold, then
 `TRIES` more) and every statement of those requests by the hub's own timing (`agent_hub.http.timing.TIMINGS`, per
 statement shape of the route: this scene's runs and runs over 100 ms; the slowest is the process's, so a figure per
-scene comes from a run of that scene alone). The statement budget of the test run
+scene comes from a run of that scene alone).
+
+A third scene, `subagents` (V1, the cold first request after #2162): `original` with the history of tasks that ran
+subagents. The other sessions of each listed task started three hours before the listed main session (`_EARLIER`),
+and the newest earlier main session of the task ran `CHILDREN` subagents in between, each ended (`_CHILDREN`). The
+device state reads of each task its overflowed sessions, its newest earlier main session (`resume_from`, the previous
+start of the offer) and its main sessions for the prompt routing. Through `session_task` each of these reads visited
+every subagent of the task too, about 66,000 rows of `hub.session` per request. The partial indexes
+`session_overflowed` and `session_main_task` and `prompts.routing_of`, which reads no main session of a task without a
+prompt since its start, read none of them. The statement budget of the test run
 (`tests/platform/hub/statement_budget.py`) fails the test on any statement over 100 ms as well. Printed: every figure.
 The bound holds for every single request and statement, the cold one included; nothing is retried, averaged or
 skipped."""
@@ -41,7 +50,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, V7, HubTime, _estate
+from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, V7, HubTime, _copied, _estate
 from tests.platform.hub.tasks.support import Desk
 
 BOUND = 0.1
@@ -158,6 +167,45 @@ OFFER_STATEMENTS = (
 """The starts of the statements of `start_failures.offered_many` (pinned, newest, sessions, failures, previous starts):
 the measurement asserts that each of them ran."""
 
+CHILDREN = 100
+"""The ended subagents of the newest earlier main session of each listed task (scene `subagents`)."""
+_EARLIER = """
+UPDATE hub.session s SET created_at = s.created_at - interval '3 hours'
+FROM (SELECT DISTINCT task_id FROM hub.session
+  WHERE device_id = %(device)s AND depth = 0 AND state NOT IN ('stopped', 'failed')) l
+WHERE s.task_id = l.task_id AND NOT (s.device_id = %(device)s AND s.state NOT IN ('stopped', 'failed'))
+"""
+"""Scene `subagents`: the other sessions of the listed tasks started three hours before the listed main sessions, in
+their order (the estate gives every session the same time)."""
+_CHILDREN = """
+INSERT INTO hub.session (<columns>)
+SELECT <values>
+FROM (SELECT DISTINCT ON (l.task_id) p.* FROM hub.session l JOIN hub.session p ON p.task_id = l.task_id
+    AND p.depth = 0 AND (p.created_at, p.id) < (l.created_at, l.id)
+  WHERE l.device_id = %(device)s AND l.depth = 0 AND l.state NOT IN ('stopped', 'failed')
+  ORDER BY l.task_id, p.created_at DESC, p.id DESC) x, generate_series(1, %(children)s) i
+"""
+"""Scene `subagents`: `CHILDREN` subagents of the newest earlier main session of each listed task, created between it
+and the listed one and ended two and a half hours ago, on the other device."""
+_CHILD_VALUES = {
+    "id": V7,
+    "depth": "1",
+    "parent_session_id": "x.id",
+    "agent_path": "i::text",
+    "device_id": "%(other_device)s::uuid",
+    "vm_id": "NULL",
+    "state": "'stopped'",
+    "state_reason": "NULL",
+    "created_at": "x.created_at + make_interval(mins => 30, secs => i)",
+    "ended_at": "x.created_at + make_interval(mins => 31, secs => i)",
+    "first_working_at": "x.created_at + make_interval(mins => 30, secs => i)",
+    "restore_object": "NULL",
+    "failover_of": "NULL",
+    "moved_from": "NULL",
+    "retry_of": "NULL",
+}
+SUBAGENT_TABLES = ("hub.session",)
+
 
 def _checkpoints(owner: psycopg.Connection[Any], desk: Desk) -> None:
     """The checkpoints, pins and failed starts of `_CHECKPOINTS` to `_FAILURES` (seeded after the fixture of #1872)."""
@@ -166,6 +214,16 @@ def _checkpoints(owner: psycopg.Connection[Any], desk: Desk) -> None:
         for statement in (_CHECKPOINTS, _PINS, _OWNERS, *_FAILURES):
             owner.execute(statement, values)
     owner.execute("ANALYZE " + ", ".join(CHECKPOINT_TABLES))
+
+
+def _subagents(owner: psycopg.Connection[Any], desk: Desk) -> int:
+    """Scene `subagents` (`_EARLIER`, `_CHILDREN`, seeded after the checkpoints); the number of subagents added."""
+    values = {"device": desk.scene.device.id, "other_device": desk.scene.other_device.id, "children": CHILDREN}
+    with owner.transaction():
+        owner.execute(_EARLIER, values)
+        added = owner.execute(_copied(owner, _CHILDREN, "session", _CHILD_VALUES), values).rowcount
+    owner.execute("ANALYZE " + ", ".join(SUBAGENT_TABLES))
+    return added
 
 
 def _offers(sessions: list[dict[str, Any]]) -> dict[str, int]:
@@ -214,7 +272,7 @@ def _route_statements() -> dict[str, tuple[int, int, float]]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
-@pytest.mark.parametrize("scene", ["original", "device_600"])
+@pytest.mark.parametrize("scene", ["original", "device_600", "subagents"])
 def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_100_ms(  # noqa: PLR0917
     world: World,
     fleet: Fleet,
@@ -227,6 +285,7 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
     _estate(desk, owner)
     _vms(owner, desk, elsewhere=scene == "device_600")
     _checkpoints(owner, desk)
+    subagents = _subagents(owner, desk) if scene == "subagents" else 0
     quiet(migrated_db, *dict.fromkeys((*SEEDED, *TABLES, *CHECKPOINT_TABLES)))
     hub = desk.hub
     listed = desk.rows(
@@ -254,7 +313,7 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
         for shape, (count, over, largest) in _route_statements().items()
     }
     lines = [
-        f"{scene}: {listed} sessions listed for the measured device",
+        f"{scene}: {listed} sessions listed for the measured device, {subagents} ended subagents added",
         f"{scene} device state at the hub: slowest {max(hub_time.seconds) * 1000:.1f} ms,"
         f" cold {hub_time.seconds[0] * 1000:.1f} ms, {sum(value > BOUND for value in hub_time.seconds)} over 100 ms,"
         f" every request ms {[round(value * 1000, 1) for value in hub_time.seconds]}",
@@ -275,5 +334,6 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
         start for start in OFFER_STATEMENTS for shape, (count, _, _) in statements.items() if count and start in shape
     }
     assert ran == set(OFFER_STATEMENTS), "\n".join(lines)
+    assert (subagents > 0) == (scene == "subagents"), subagents
     statements_over = sum(over for _, over, _ in statements.values())
     assert (max(hub_time.seconds) <= BOUND, statements_over) == (True, 0), "\n".join(lines)
