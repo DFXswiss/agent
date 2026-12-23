@@ -15,8 +15,8 @@ const PROTECTED = [
   // spelling of the first segment, as the router matches it without case
   /^\/github\//i,
   // the approval page of a production deploy request (ADR-849 section 7): signed in, and only the unlocked browser
-  // opens the target with the workgroup key
-  /^\/deploy\//,
+  // opens the target with the workgroup key; every spelling of the first segment, as the router matches it without case
+  /^\/deploy\//i,
 ];
 
 export function needsUnlock(pathname: string): boolean {

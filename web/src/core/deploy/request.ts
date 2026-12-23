@@ -9,6 +9,7 @@
 // `rejected <request> <reason>`, `failed <request>`), which say what the device counted against its own list.
 import { sha256 } from '../crypto/subtle';
 import { toHex, utf8 } from '../encoding/bytes';
+import { checkTime as checkWindow, type TextRefused } from '../release/releaseText';
 
 export const VERSION_LINE = 'dfx-deploy-approval-v1';
 export const STATUS_LINE = 'dfx-deploy-status-v1';
@@ -16,8 +17,6 @@ export const STATUS_LINE = 'dfx-deploy-status-v1';
 const ENVIRONMENTS: Readonly<Record<string, string>> = { dev: 'develop', stg: 'staging', prd: 'main' };
 const MAX_REQUEST_BYTES = 1024;
 const MAX_STATUS_BYTES = 16384;
-const MAX_VALIDITY_MS = 24 * 3_600_000;
-const MAX_SKEW_MS = 5 * 60_000;
 const SHA = /^[0-9a-f]{40}$/;
 const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
 const TARGET = /^[a-z0-9][a-z0-9.-]{0,62}(\/[a-z0-9@][a-z0-9.@-]{0,62}){1,3}$/;
@@ -180,13 +179,16 @@ export async function parseRequest(text: string): Promise<DeployRequest> {
   };
 }
 
-/** `check_time` at `now` (Unix ms): not-after after issued, at most 24 hours, issued at most 5 minutes ahead, not
- *  expired. */
+/** `check_time` at `now` (Unix ms): the gate's one time window, shared with the release request
+ *  (`release/releaseText.ts` `checkTime`: not-after after issued, at most 24 hours, issued at most 5 minutes ahead, not
+ *  expired), its refusal as this request's. */
 export function checkTime(request: Pick<DeployRequest, 'issued' | 'notAfter'>, now: number): void {
-  if (request.notAfter < request.issued) refuse('not_after_before_issued');
-  if (request.notAfter - request.issued > MAX_VALIDITY_MS) refuse('too_long');
-  if (request.issued - now > MAX_SKEW_MS) refuse('issued_in_future');
-  if (now > request.notAfter) refuse('expired');
+  try {
+    checkWindow(request, now);
+  } catch (caught) {
+    // its four reasons are reasons of this request as well
+    refuse((caught as TextRefused).reason as RequestReason);
+  }
 }
 
 /** The compare `base...commit` on GitHub, or null for a first deploy (base `none`). */
