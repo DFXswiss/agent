@@ -7,6 +7,7 @@ and account names are listed only as SHA-256 digests: this repository is public 
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import ipaddress
 import itertools
@@ -117,6 +118,13 @@ FORBIDDEN_IPV6_NETS = (ipaddress.IPv6Network("fc" + "00::/7"), ipaddress.IPv6Net
 IPV6_RE = re.compile(r"(?<![\w:.])([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})(?![\w:])")
 
 
+@functools.lru_cache(maxsize=1 << 20)
+def is_internal_name(candidate: str) -> bool:
+    """Whether the digest of `candidate` is listed. The files repeat most words, so each answer is kept; the cache is
+    bounded, and an evicted answer is only computed again."""
+    return hashlib.sha256(candidate.encode()).hexdigest()[:32] in FORBIDDEN_NAME_DIGESTS
+
+
 def name_findings(text: str) -> list[str]:
     """Internal names by digest: each word, and each two neighbouring words written together (a name spelled with a
     blank, as in a concept quotation, KOR-38)."""
@@ -124,7 +132,7 @@ def name_findings(text: str) -> list[str]:
     words = re.findall(r"[a-z0-9]+", text.lower())
     for token in set(words) | {first + second for first, second in itertools.pairwise(words)}:
         for candidate in {token, token.rstrip("0123456789")}:
-            if hashlib.sha256(candidate.encode()).hexdigest()[:32] in FORBIDDEN_NAME_DIGESTS:
+            if is_internal_name(candidate):
                 found.append(f"internal name (digest of {candidate[:2]}…)")
     return found
 
