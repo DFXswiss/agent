@@ -1918,6 +1918,12 @@ class Estate:
                 " model_id, created_at) VALUES (%s, 'codex-app-server', 'openai', 'api_key', 'gpt-5.2-codex', %s)",
                 (self.session, now),
             ),
+            (
+                # a fallback of the task's Review 2 to the base's model (ADR-1882 amendment of 2026-12-23)
+                "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
+                " VALUES (%s, %s, 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2', 'quota', %s)",
+                (new_id(), self.task, now),
+            ),
             *self._deploy(now),
             (
                 "UPDATE hub.task SET placement_device_id = %s, placement_vm_id = 'vm-0000000a' WHERE id = %s",
