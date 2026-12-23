@@ -33,6 +33,8 @@
     matching its manifest; missing pipeline or VM; revoked token and unusable credential (`github_not_connected`);
     snapshot missing or altered at execution; every way an export can differ from its manifest (17 cases);
   - commit: the parent's tree and files come from that one listing of the parent commit, its tree the answer's `sha` (ADR-2032);
+  - commit: that `sha` counts only when the listed entries make it, every subtree as listed (`gitobj.listing_root`), else `upstream_error` before anything is written, also for an empty commit;
+  - E2E-21 (also run by E2E-09 and E2E-32) and LIVE-02 compare their exact sequences without the repository's own read `GET /repos/{r}`, which a pre-check sends only when the kept answer is no longer fresh (ADR-798), and count those reads apart, at most one per pre-check;
   - push: new branch (`POST …/git/refs`), fast-forward (`GET …/compare/{head}...{sha}` then `PATCH` with
     `force:false`), identical branch (no write), backwards and diverged (`non_fast_forward`), a commit of no
     `github.commit` of the task (`not_found`), protected branch; lost races on create and update settled by reading the

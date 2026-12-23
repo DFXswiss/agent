@@ -132,43 +132,41 @@ function chainScenario(repo: string, branch: string, existing: string, number: n
   };
 }
 
-/** The chain's REST calls at the bridge (method, path pattern, status), E2E-21's sequence at the real GitHub. */
+/** The chain's REST calls at the bridge (method, path pattern, status), E2E-21's sequence at the real GitHub, without
+ * the repository's own reads (`repoRead`). */
 function expectedSequence(repo: string, branch: string, number: number) {
   const r = repo.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
   const b = (name: string) => name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
   const sha = '[0-9a-f]{40}';
   return [
     ['GET', '^/user/installations$', 403],
-    ['GET', `^/repos/${r}$`, 200],
     ['GET', `^/repos/${r}/commits/[^/]+$`, 200],
     ['GET', `^/repos/${r}/tarball/${sha}$`, 302],
     ['GET', `^/${r}/legacy\\.tar\\.gz/.+$`, 200],
-    ['GET', `^/repos/${r}$`, 200],
     ['GET', `^/repos/${r}/git/ref/heads/main$`, 200],
     ['POST', `^/repos/${r}/git/refs$`, 422],
-    ['GET', `^/repos/${r}$`, 200],
     ['GET', `^/repos/${r}/git/ref/heads/main$`, 200],
     ['POST', `^/repos/${r}/git/refs$`, 201],
-    ['GET', `^/repos/${r}$`, 200],
     ['GET', `^/repos/${r}/git/ref/heads/${b(branch)}$`, 200],
     ['GET', `^/repos/${r}/git/trees/${sha}$`, 200],
     ['POST', `^/repos/${r}/git/trees$`, 201], // LIVE02.md is a short text: inline, no blob of its own (ADR-798)
     ['POST', `^/repos/${r}/git/commits$`, 201],
-    ['GET', `^/repos/${r}$`, 200],
     ['GET', `^/repos/${r}/git/ref/heads/${b(branch)}$`, 200],
     ['GET', `^/repos/${r}/compare/.+$`, 200],
     ['PATCH', `^/repos/${r}/git/refs/heads/${b(branch)}$`, 200],
-    ['GET', `^/repos/${r}$`, 200],
     ['GET', `^/repos/${r}/pulls$`, 200],
     ['POST', `^/repos/${r}/pulls$`, 201],
-    ['GET', `^/repos/${r}$`, 200],
     ['POST', `^/repos/${r}/issues/${number}/comments$`, 201],
-    ['GET', `^/repos/${r}$`, 200],
     ['GET', `^/repos/${r}/pulls/${number}$`, 200],
     ['GET', `^/repos/${r}/pulls/${number}/files$`, 200],
     ['GET', `^/repos/${r}/issues/${number}/comments$`, 200],
   ].map(([method, pattern, status]) => ({ method, pattern: new RegExp(pattern as string, 'i'), status }));
 }
+
+/** The repository's own read: the device sends it only when its kept answer is no longer fresh (ADR-798), so the
+ * sequence leaves it out and counts it apart, at most once per pre-check (every operation but the listing). */
+const repoRead = (repo: string, call: { method: string; path: string }) =>
+  call.method === 'GET' && call.path.toLowerCase() === `/repos/${repo.toLowerCase()}`;
 
 test.describe.configure({ mode: 'serial' });
 
@@ -244,10 +242,12 @@ test('@LIVE-02 @R-9.2 @R-9.3 @R-9.6 @R-11.8 @R-P.6 @live @needs-vm the GitHub op
     await expect.poll(async () => (await orchestrator.doubleState('model')).ok, { timeout: 60_000 }).toBe(true);
 
     // The REST sequence at the real GitHub (through the bridge), E2E-21's with the refused list and the real 422.
-    const calls = (await bridgeJournal(orchestrator))
+    const all = (await bridgeJournal(orchestrator))
       .slice(from)
       .filter((call) => call.upstream === 'github' || call.upstream === 'codeload');
-    results.rest = calls.map((call) => `${call.method} ${call.status} ${call.upstream}`);
+    results.rest = all.map((call) => `${call.method} ${call.status} ${call.upstream}`);
+    const calls = all.filter((call) => !repoRead(repo, call));
+    expect(all.length - calls.length, 'repository reads').toBeLessThanOrEqual(TYPES.length - 1);
     const expected = expectedSequence(repo, branch, number);
     expect(calls.length, JSON.stringify(results.rest)).toBe(expected.length);
     expected.forEach((want, index) => {

@@ -21,6 +21,7 @@ import {
   operationStates,
   repository,
   seedGitHub,
+  withoutRepoReads,
   worldOf,
 } from '../fixtures/github.ts';
 import {
@@ -61,45 +62,42 @@ const TYPES = [
   'github.comment',
   'github.get_pull_request',
 ];
-/** The REST calls of the chain at the double (pre-checks and executors of 05-runner.md section 12.1), in order. */
+/** The REST calls of the chain at the double (pre-checks and executors of 05-runner.md section 12.1), in order, without
+ * the repository's own reads (`REPO_READ`): each pre-check reads the repository's access only when its kept answer is
+ * no longer fresh (ADR-798), so those reads are counted apart. */
 const REST_SEQUENCE = [
   // list_repositories
   'GET /user/installations',
   'GET /user/installations/{installation_id}/repositories',
   // checkout: pre-check (access, default branch, ref), executor (tarball, codeload)
-  'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/commits/{ref}',
   'GET /repos/{owner}/{repo}/tarball/{ref}',
   'GET /codeload/{owner}/{repo}/legacy.tar.gz/{ref}',
   // create_branch
-  'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
   'POST /repos/{owner}/{repo}/git/refs',
   // commit: pre-check (access, parent, the parent commit's tree in one listing, ADR-2032), executor (tree, commit);
   // the one changed file is a short UTF-8 text, which goes inline into the tree with no blob of its own (ADR-798)
-  'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
   'GET /repos/{owner}/{repo}/git/trees/{tree}',
   'POST /repos/{owner}/{repo}/git/trees',
   'POST /repos/{owner}/{repo}/git/commits',
   // push: pre-check (access), executor (head, compare, fast-forward update)
-  'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
   'GET /repos/{owner}/{repo}/compare/{basehead}',
   'PATCH /repos/{owner}/{repo}/git/refs/{ref}',
   // create_pull_request: pre-check (access), executor (open pull requests of head/base, create)
-  'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/pulls',
   'POST /repos/{owner}/{repo}/pulls',
   // comment
-  'GET /repos/{owner}/{repo}',
   'POST /repos/{owner}/{repo}/issues/{number}/comments',
   // get_pull_request
-  'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/pulls/{number}',
   'GET /repos/{owner}/{repo}/pulls/{number}/files',
   'GET /repos/{owner}/{repo}/issues/{number}/comments',
 ];
+/** The pre-checks that read the repository's access: every operation of the chain but `list_repositories`. */
+const REPO_READERS = TYPES.length - 1;
 
 /** The audit position before this spec: the shared platform device may carry audits of earlier specs. */
 const auditHead = async (orchestrator: Orchestrator): Promise<number> =>
@@ -151,8 +149,11 @@ test('@E2E-21 @R-6.3 @R-9.2 @R-9.3 @R-9.5 @R-10.11 @R-11.1 @R-11.8 @R-11.9 @R-14
   await expect.poll(async () => (await orchestrator.doubleState('model')).ok, { timeout: 60_000 }).toBe(true);
   const [session] = await mainSessions(orchestrator, task);
 
-  // The double received exactly the chain's REST calls; the repository holds branch, commit, draft PR and comment.
-  expect(await githubRoutes(orchestrator, connectCalls)).toEqual(REST_SEQUENCE);
+  // The double received exactly the chain's REST calls, the repository's own reads counted apart (at most one per
+  // pre-check); the repository holds branch, commit, draft PR and comment.
+  const chain = withoutRepoReads(await githubRoutes(orchestrator, connectCalls));
+  expect(chain.routes).toEqual(REST_SEQUENCE);
+  expect(chain.repoReads).toBeLessThanOrEqual(REPO_READERS);
   const repo = await githubRepo(orchestrator, REPO);
   const pulls = repo.pulls.map((pull) => [pull.number, pull.state, pull.draft, pull.head, pull.base]);
   expect(pulls).toEqual([[1, 'open', true, 'e2e21/notes', 'main']]);

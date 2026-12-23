@@ -14,6 +14,7 @@ import {
   operationStates,
   repository,
   seedGitHub,
+  withoutRepoReads,
   worldOf,
 } from './github.ts';
 import type { Orchestrator } from './orchestrator.ts';
@@ -105,32 +106,27 @@ export const GITHUB_TYPES = [
   'github.get_pull_request',
 ] as const;
 
-/** The REST calls of the chain at the double, in order (the pre-checks and executors of 05-runner.md section 12.1). */
+/** The REST calls of the chain at the double, in order (the pre-checks and executors of 05-runner.md section 12.1),
+ * without the repository's own reads (`REPO_READ`, counted apart: a pre-check sends one only when the kept answer is no
+ * longer fresh, ADR-798). */
 export const GITHUB_REST_SEQUENCE = [
   'GET /user/installations',
   'GET /user/installations/{installation_id}/repositories',
-  'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/commits/{ref}',
   'GET /repos/{owner}/{repo}/tarball/{ref}',
   'GET /codeload/{owner}/{repo}/legacy.tar.gz/{ref}',
-  'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
   'POST /repos/{owner}/{repo}/git/refs',
-  'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
   'GET /repos/{owner}/{repo}/git/trees/{tree}',
   'POST /repos/{owner}/{repo}/git/trees', // the one short text inline, no blob of its own (ADR-798)
   'POST /repos/{owner}/{repo}/git/commits',
-  'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
   'GET /repos/{owner}/{repo}/compare/{basehead}',
   'PATCH /repos/{owner}/{repo}/git/refs/{ref}',
-  'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/pulls',
   'POST /repos/{owner}/{repo}/pulls',
-  'GET /repos/{owner}/{repo}',
   'POST /repos/{owner}/{repo}/issues/{number}/comments',
-  'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/pulls/{number}',
   'GET /repos/{owner}/{repo}/pulls/{number}/files',
   'GET /repos/{owner}/{repo}/issues/{number}/comments',
@@ -178,7 +174,9 @@ export async function githubChain(
   await expect.poll(async () => (await orchestrator.doubleState('model')).ok, { timeout: 60_000 }).toBe(true);
   const [session] = await mainSessions(orchestrator, task);
 
-  expect(await githubRoutes(orchestrator, connectCalls)).toEqual(GITHUB_REST_SEQUENCE);
+  const routes = withoutRepoReads(await githubRoutes(orchestrator, connectCalls));
+  expect(routes.routes).toEqual(GITHUB_REST_SEQUENCE);
+  expect(routes.repoReads).toBeLessThanOrEqual(GITHUB_TYPES.length - 1); // at most one per pre-check that reads it
   const repo = await githubRepo(orchestrator, chain.repo);
   const pulls = repo.pulls.map((pull) => [pull.number, pull.state, pull.draft, pull.head, pull.base]);
   expect(pulls).toEqual([[1, 'open', true, chain.branch, 'main']]);

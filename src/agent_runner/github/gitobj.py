@@ -19,6 +19,7 @@ repository (the parent, the commit of a checkout). The empty tree differs per fo
 
 `build_tree(files)` builds the root tree SHA of a flat mapping `path -> (mode, sha)` of leaf entries (the form of a
 recursive tree listing of the Git Data API, `flatten(listing)`), `trees(files)` every tree SHA by directory path.
+`listing_root(listing, fmt)` is the root tree SHA such a listing describes with its subtrees as listed.
 """
 
 from __future__ import annotations
@@ -177,3 +178,32 @@ def flatten(listing: Iterable[object], fmt: str | None = None) -> dict[str, tupl
             raise ValueError("duplicate tree path")
         found[path] = (mode, sha)
     return found
+
+
+def listing_root(listing: Iterable[object], fmt: str) -> str:
+    """The root tree ID a complete recursive tree listing (member `tree`, not truncated) describes, from its entries as
+    listed: every subtree with its listed ID, also one without entries, which `flatten` and `build_tree` leave out.
+    The ID of each listed subtree must be the ID of its listed entries. What `flatten` refuses, a path listed twice, an
+    entry whose directory is not listed and a subtree of another ID are a `ValueError`."""
+    items = list(listing)
+    leaves = flatten(items, fmt)
+    subtrees: dict[str, str] = {}
+    for item in items:
+        if isinstance(item, dict) and item.get("type") == "tree":
+            path = _listing_path(item.get("path"))
+            if path in subtrees or path in leaves:
+                raise ValueError("duplicate tree path")
+            subtrees[path] = str(item.get("sha"))
+    children: dict[str, list[tuple[str, str, str]]] = {"": []}
+    children.update({path: [] for path in subtrees})
+    entries = [(path, mode, sha) for path, (mode, sha) in leaves.items()]
+    entries += [(path, TREE_MODE, sha) for path, sha in subtrees.items()]
+    for path, mode, sha in entries:
+        directory, _, name = path.rpartition("/")
+        if directory not in children:
+            raise ValueError("tree entry outside a listed tree")
+        children[directory].append((mode, name, sha))
+    for directory, found in children.items():
+        if directory and tree_sha(found, fmt) != subtrees[directory]:
+            raise ValueError("tree sha of a subtree")
+    return tree_sha(children[""], fmt)

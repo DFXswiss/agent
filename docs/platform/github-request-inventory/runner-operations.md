@@ -334,7 +334,7 @@ Notes:
     So `commit._parent_files`, `merge_base.tree_files` and the tip of `github.rebase` send one request per commit and cache key where they sent two.
     The answer is kept like every answer of an object named by its SHA (`quota.immutable`), so a second read of the same commit on the same daemon and key sends nothing, as before.
     An answer whose `sha` is the commit's own ID or of another object format names no tree and is `upstream_error`; nothing is written on it.
-    `github.commit` decides `no_changes` and `allow_empty` by comparing the tree it computed from the files with the answer's `sha`; when that comparison and the comparison of the files disagree, the answer is `upstream_error` as well (#2342).
+    `github.commit` takes the answer's `sha` as the parent's tree only when the listed entries make that tree, every subtree as listed (`gitobj.listing_root`); another tree is `upstream_error` as well, so an empty commit keeps exactly the parent's tree (#2342).
 21. 2026-12-23 (ADR-2032, #2299), always: `github.get_pull_request` asks GitHub for the pull request once per operation (R-026 or R-027), also while GitHub computes `mergeable`.
     A `mergeable` still unknown is answered `null` and is never read again in the same operation; the waits of 1 s and 2 s end for this operation, and the conflict watch keeps them (B-003 of the background part).
 
@@ -533,8 +533,8 @@ Counts that depend on data are per page or per item, as the code says.
   - Executor: R-093 per 100, a fact read.
 - `github.rebase`
   - Pre-check: the identity, R-011, the fork route, R-089 twice.
-  - Executor: R-094, R-103 once and twice per commit, R-104 as needed, R-086 and R-087 per commit, R-097 per commit, R-089, [R-078], R-098, R-092 per commit.
-  - Fact reads: R-089 (tips).
+  - Executor: R-094, R-103 once per commit (tip, merge base, each replayed commit), for an App R-089 and [R-096] (the recovery of an earlier attempt), R-104 as needed, R-087 per commit (twice after a refused or different inline tree), [R-086] for a merged content that is no inline text or after such a refusal, R-097 per commit not recovered, R-089, [R-078], R-098, R-092 per commit.
+  - Fact reads: R-089 (tips, for an App also the recovery's read of the branch), [R-096] (an App's recovery).
   - Content reads: R-094, R-103, R-104, all cached.
 - `github.merge_base`
   - Pre-check: R-011, the fork route, R-099, R-100, R-101, [R-103, R-102 once or twice].
@@ -624,7 +624,7 @@ Every write of this part, with the reads it does before and after itself:
 - R-076, create a branch: before R-075, [R-077, R-078]; after R-089 only on a retry that finds the branch.
 - R-086, R-087, R-088, the blobs, the tree and the commit: before R-083, R-085; after none that is counted (note 12).
 - R-091, create or move a ref: before R-089, [R-090]; after [R-089 to settle] and R-092 per brought commit that R-090 did not list (none after a move of up to 250 commits).
-- R-097 and R-098, the replayed commits and the forced move: before R-089 twice, R-094, R-103, R-104, [R-096], R-089, [R-078]; after [R-089 to settle] and R-092 per commit.
+- R-097 and R-098, the replayed commits and the forced move: before R-089 twice, R-094, R-103, [R-089 and R-096, an App's recovery], R-104, [R-086], R-087, R-089, [R-078]; after [R-089 to settle] and R-092 per commit.
 - R-105, a hidden blob: before R-099 to R-104; after none.
 - R-124, re-run: before R-011, R-118, R-123, R-118; after none.
 - R-129, dispatch a workflow: before R-125, R-127, R-128, R-126; after R-118.

@@ -57,6 +57,16 @@ export async function githubRoutes(orchestrator: Orchestrator, from = 0): Promis
   return (await githubJournal(orchestrator)).slice(from).map((call) => call.route ?? `${call.method} ${call.path}`);
 }
 
+/** The repository's own read: the device gives a kept answer of it again while it is fresh (ADR-798, `quota.fresh_for`;
+ * a write of content leaves it fresh), so whether a later pre-check sends it depends on the time since the last one. */
+export const REPO_READ = 'GET /repos/{owner}/{repo}';
+
+/** `routes` without the repository's own reads (`REPO_READ`), and how many of those there were. */
+export function withoutRepoReads(routes: readonly string[]): { routes: string[]; repoReads: number } {
+  const kept = routes.filter((route) => route !== REPO_READ);
+  return { routes: kept, repoReads: routes.length - kept.length };
+}
+
 /** Refs, issues, pull requests and comments of a repository as the double holds them. */
 export const githubRepo = (orchestrator: Orchestrator, repo: string) =>
   control<{

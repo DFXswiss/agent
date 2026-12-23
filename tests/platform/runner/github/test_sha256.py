@@ -203,9 +203,10 @@ class TreeAnswers:
 def test_a_listing_of_another_object_format_is_an_invalid_answer() -> None:
     """The tree and every entry of a commit's listing have the commit's format; anything else is GitHub's fault
     (`upstream_error`), never a conflict of the person's content."""
-    head, tree = "c" * 64, "d" * 64
+    head = "c" * 64
     blob = gitobj.blob_sha(b"x\n", gitobj.SHA256)
     good = [{"path": "a", "mode": "100644", "type": "blob", "sha": blob}]
+    tree = gitobj.build_tree({"a": ("100644", blob)}, gitobj.SHA256)  # the tree the entries make (`listing_root`)
     client: Any = TreeAnswers(tree, good)
     assert asyncio.run(merge_base.tree_files(client, REPO, head)) == {"a": ("100644", blob)}
     assert asyncio.run(commit._parent_files(client, REPO, head)) == (tree, {"a": ("100644", blob)})
@@ -223,6 +224,13 @@ def test_a_listing_of_another_object_format_is_an_invalid_answer() -> None:
         asyncio.run(merge_base.tree_files(client, REPO, "c" * 40, sha256))
     with pytest.raises(GitHubError, match="invalid_response"):
         asyncio.run(commit._parent_files(client, REPO, "c" * 40, sha256))
+    # Review 2 of #2313: the parent's tree is the one its listed entries make, an explicit empty subtree included
+    empty = {"path": "e", "mode": "040000", "type": "tree", "sha": gitobj.EMPTY_TREES[sha256]}
+    kept = gitobj.tree_sha([("100644", "a", blob), (gitobj.TREE_MODE, "e", empty["sha"])], sha256)
+    with_empty: Any = TreeAnswers(kept, [*good, empty])
+    assert asyncio.run(commit._parent_files(with_empty, REPO, head)) == (kept, {"a": ("100644", blob)})
+    with pytest.raises(GitHubError, match="invalid_response"):  # a tree of the same format the entries do not make
+        asyncio.run(commit._parent_files(cast(Any, TreeAnswers(kept, good)), REPO, head))
 
 
 class BlobStore:

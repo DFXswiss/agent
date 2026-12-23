@@ -526,9 +526,9 @@ def test_a_listing_whose_sha_names_another_tree_writes_nothing(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allow_empty: bool
 ) -> None:
     """Review 2 of #2313: a listing whose `sha` names another existing tree of the same format than its files make
-    passes `merge_base.commit_tree`. A commit without a changed file compares the tree it would write with that `sha`;
-    they differ, so the answer is `upstream_error` and nothing is posted - no empty commit on the other tree
-    (`allow_empty`) and no `no_changes` decided on files alone."""
+    passes `merge_base.commit_tree`. `commit._parent_files` requires the tree the listed entries make
+    (`gitobj.listing_root`), so the answer is `upstream_error` and nothing is posted - no empty commit on the other
+    tree (`allow_empty`) and no `no_changes` decided on a tree the listing does not describe."""
     github = start_github(world=world())
     other = repo(github).objects.commit(repo(github).refs["refs/heads/topic"]).tree
     real = merge_base.commit_tree

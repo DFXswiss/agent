@@ -119,6 +119,46 @@ def test_flatten_refuses_duplicate_paths() -> None:
         gitobj.flatten([entry, entry])
 
 
+A_TREE, A_B_TREE, AB_TREE = (
+    "870941e54c71027eaf467f8379f98f33f0239a3e",
+    "7b0c5d2afa30e0b524990e5c6f6a5bc4dd63a09a",
+    "7cafae9f1b71ea42ad1c9db8ef5969f9b4a9f11a",
+)
+LISTING = [
+    *({"path": path, "mode": mode, "type": "blob", "sha": sha} for path, (mode, sha) in FILES.items()),
+    {"path": "a", "mode": "040000", "type": "tree", "sha": A_TREE},
+    {"path": "a/b", "mode": "040000", "type": "tree", "sha": A_B_TREE},
+    {"path": "a-b", "mode": "040000", "type": "tree", "sha": AB_TREE},
+]
+EMPTY_SUBTREE = {"path": "e", "mode": "040000", "type": "tree", "sha": gitobj.EMPTY_TREE}
+
+
+def test_listing_root_is_the_tree_the_listed_entries_make() -> None:
+    """Review 2 of #2313: the root of a recursive listing from its entries as listed is git's root for `FILES`; a
+    listed subtree without entries stays in it, which `build_tree` of the leaves leaves out."""
+    assert gitobj.listing_root(LISTING, gitobj.SHA1) == ROOT_TREE
+    root = [(mode, path, sha) for path, (mode, sha) in FILES.items() if "/" not in path]
+    root += [(gitobj.TREE_MODE, "a", A_TREE), (gitobj.TREE_MODE, "a-b", AB_TREE)]
+    assert gitobj.tree_sha(root) == ROOT_TREE
+    kept = gitobj.tree_sha([*root, (gitobj.TREE_MODE, "e", gitobj.EMPTY_TREE)])
+    assert gitobj.listing_root([*LISTING, EMPTY_SUBTREE], gitobj.SHA1) == kept != ROOT_TREE
+
+
+@pytest.mark.parametrize(
+    ("listing", "reason"),
+    [
+        ([*LISTING[:-3], {**LISTING[-3], "sha": "1" * 40}, *LISTING[-2:]], "subtree"),  # a subtree of another ID
+        ([*LISTING, {**EMPTY_SUBTREE, "sha": A_TREE}], "subtree"),  # a subtree without entries that is not empty
+        ([*LISTING[:-2], LISTING[-1]], "outside"),  # `a/b/c.txt` without its tree `a/b`
+        ([*LISTING, {**EMPTY_SUBTREE, "path": "hello"}], "duplicate"),  # a path that is a file and a tree
+        ([*LISTING, LISTING[-1]], "duplicate"),  # a tree listed twice
+    ],
+)
+def test_listing_root_refuses_a_listing_that_makes_no_consistent_tree(listing: list[object], reason: str) -> None:
+    with pytest.raises(ValueError, match=reason):
+        gitobj.listing_root(listing, gitobj.SHA1)
+
+
 # -- SHA-256 repositories (`git init --object-format=sha256`; the values are git's for the same content) -----------
 
 HELLO_256 = "2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4"
