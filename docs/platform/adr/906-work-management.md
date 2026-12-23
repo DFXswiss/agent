@@ -3811,7 +3811,7 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `HUB_RANGE_FIELDS`, `hubRange`, `hubRangeClauses` and `withTableQuery` (`web/src/core/tasks/table.ts:324`, `:331`, `:339`, `:359`)
 - Added: `TREE_TEXT_MAX`, `TREE_DEPTH_MAX`, `TREE_LEAVES_MAX`, `measure`, `joined`, `hubRangesFit` and `leftToHub` (`web/src/core/tasks/table.ts:364`, `:365`, `:366`, `:369`, `:382`, `:399`, `:408`)
   - For: the ranges sent only within the bounds of a hub tree, else kept in the browser, and a range of a day the hub does not take narrowing nothing
-- Changed: `OverviewScreen` (`web/src/ui/screens/tasks/OverviewScreen.tsx:256`), its list key, whether the ranges are sent and the browser's filters (lines 391, 393 and 400 of the file), and `TableView` (`web/src/ui/screens/tasks/TableView.tsx:1024`), its browser's filters (lines 1040 to 1053) and the mark of a range (line 722): a range the hub applies is filtered there no more
+- Changed: `OverviewScreen` (`web/src/ui/screens/tasks/OverviewScreen.tsx:257`), its list key, whether the ranges are sent and the browser's filters (lines 392, 394 and 401 of the file), and `TableView` (`web/src/ui/screens/tasks/TableView.tsx:1024`), its browser's filters (lines 1040 to 1056) and the mark of a range (line 722): a range the hub applies is filtered there no more
 
 **Reused and added by WM-19b** (pull request #2182; places as on its branch).
 
