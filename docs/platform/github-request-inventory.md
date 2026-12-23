@@ -815,6 +815,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
   Its comparison is "the installation's repositories against the 300-second read": the answers the scope's read gives anyway are compared by repository ID, with no request added.
   A difference counts only when two answers at least 120 seconds apart show it, so no settling-free count decides.
   A clean day is a UTC day on which `agent_hub_github_installation_differences_total` rose by nothing while comparisons ran.
+  In production the App's webhook moves to an `app` hook only once the hub hands that hook's deliveries on (#2205, S5b's lift of `APP_HOOK_HANDOFF`), so S5a has real deliveries there only after that move, and only days after it count as clean days.
   An installation that sent no `created` since the hook, or whose set a change of the selection made unknown (cap 19), is seeded from that read; this is the cap's "one read of the installation's repositories at that event", taken from the read the hub makes anyway.
   An installation's row follows GitHub's `installation.updated_at`; its repositories and its account's login follow the order of arrival, since their payload carries no time, and a pair out of order shows as a difference until the next read.
   Remaining part S5b: the binding of an `app` hook's installations from `gh_installation` instead of `hub.github_app.installation_id`, compared first, then the lift of `APP_HOOK_HANDOFF`.
