@@ -240,6 +240,8 @@ Amended on 2026-12-23 (decision O-3, section 10): the permissions of the App are
 Amended on 2026-12-23 (#2299): `github.get_pull_request` asks GitHub for the pull request once per operation, with the brief query or with REST.
 A `mergeable` GitHub still computes is answered `null` (unknown) and is not read again in the same operation; a session reads it again with a later operation, and `null` never counts as free of conflicts.
 This removes the device's repeated read of this operation (R-026, R-027 of [runner-operations.md](../github-request-inventory/runner-operations.md)); it replaces no read by the mirror, so section 3.7 does not apply to it.
+Amended (#2326): the conflict watch names a covered link whose title and text the hub asks for to its round's `BackgroundPulls` query (ADR-809 section 3), so that read of the pull request and its base tip comes from the round's one query per repository and key instead of `GET /repos/{r}/pulls/{n}` and `GET /repos/{r}/git/ref/heads/{base}`.
+An answer whose merge state GitHub has not settled, or whose author is neither a user nor a bot, is read with REST as before (note 16 of [runner-background.md](../github-request-inventory/runner-background.md)); it replaces no read by the mirror, so section 3.7 does not apply to it.
 
 ## 10. Open decisions of the owner
 

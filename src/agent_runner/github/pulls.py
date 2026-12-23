@@ -164,12 +164,15 @@ def _header(pull: dict[str, Any]) -> tuple[dict[str, Any], bool, bool]:
     return found, cut_title, cut_body
 
 
-async def read_pull(client: GitHubClient, repo: str, number: int, *, settled: bool = True) -> dict[str, Any]:
+async def read_pull(
+    client: GitHubClient, repo: str, number: int, *, settled: bool = True, text: bool = False
+) -> dict[str, Any]:
     """`GET /repos/{repo}/pulls/{number}`, read again while the pull request is open and `mergeable` is null
     (`REREAD_DELAYS`); the last answer. In a background round the answer of the round's GraphQL query when it has one
     (`pullbatch.pull`, ADR-809 section 3). `settled` False: one read, `mergeable` neither read again nor waited for -
-    the caller does not use it, or passes a null on as unknown (`get_pull_request`, module docstring)."""
-    batched = await pullbatch.pull(client, repo, number, settled=settled, delays=REREAD_DELAYS)
+    the caller does not use it, or passes a null on as unknown (`get_pull_request`, module docstring). `text`: the
+    caller judges the title and text, so the round's answer is taken only as `pullbatch.pull` gives it for that."""
+    batched = await pullbatch.pull(client, repo, number, settled=settled, delays=REREAD_DELAYS, text=text)
     if batched is not None:
         return batched
     path = f"/repos/{repo}/pulls/{number}"

@@ -141,9 +141,9 @@ The identity of a row is named by a letter.
 
 | ID | File | Function | API | Endpoint or query | Trigger | Frequency rule | Class | Answer used for | Freshness needed |
 |---|---|---|---|---|---|---|---|---|---|
-| B-001 | src/agent_runner/github/pullbatch.py | `Batch._ask` | GraphQL | `query BackgroundPulls` with the fields of note 1 | watch tick, first read of a repository in a round | 1 batch per tick x repositories x keys x ceil(pulls/50) (2 before P9a) | background, `keeper`, graphql, T | state, head, base and both branch tips for the watch | one tick of 120 s, early after `push` or `pull_request` |
+| B-001 | src/agent_runner/github/pullbatch.py | `Batch._ask` | GraphQL | `query BackgroundPulls` with the fields of note 1 | watch tick, first read of a repository in a round | 1 batch per tick x repositories x keys x ceil(pulls/50) (2 before P9a) | background, `keeper`, graphql, T | state, head, base, both branch tips, title and text | one tick of 120 s, early after `push` or `pull_request` |
 | B-002 | src/agent_runner/github/pullbatch.py | `Batch._settle` | GraphQL | `BackgroundPulls` again for open pulls with `mergeable` UNKNOWN | watch round, after B-001 | up to 2 more per repository and key, after 1 s and 2 s | background, `keeper`, graphql, T | `mergeable` for the watch's conflict state | settled value of the current base tip |
-| B-003 | src/agent_runner/github/pulls.py | `read_pull` | REST | `GET {r}/pulls/{n}` | watch tick, REST fallback of B-001 (note 2) | per pull per round, 1 to 3 reads when `settled` | background, `keeper`, core, T | open, merged, head, base, `mergeable` | one tick |
+| B-003 | src/agent_runner/github/pulls.py | `read_pull` | REST | `GET {r}/pulls/{n}` | watch tick, REST fallback of B-001 (notes 2 and 16) | per pull per round, 1 to 3 reads when `settled` | background, `keeper`, core, T | open, merged, head, base, `mergeable` | one tick |
 | B-004 | src/agent_runner/github/merge_base.py | `_tip` | REST | `GET {r}/git/ref/heads/{branch}` | watch tick, base tip of a conflict of an uncovered link (`watch._github_round`), REST fallback of `pullbatch.ref` | at most 1 per such link and round, none when batched | background, `keeper`, core, T | the base tip the conflict is told on | one tick, `304` while unchanged (not counted) |
 | B-005 | src/agent_runner/github/merge_base.py | `_merge_base` | REST | `GET {r}/compare/{base_tip}...{head}` | removed with the keeper (ADR-1316 P9a); was `keeper.read`, when a tip moved | per candidate per move of base or head | background, `keeper`, core, T | the merge base, so whether the branch is up to date | per base tip and head, immutable per SHA pair |
 | B-006 | src/agent_runner/github/merge_base.py | `tree_files` | REST | `GET {r}/git/commits/{sha}` | removed with the keeper (ADR-1316 P9a); was `keeper.act`, `keeper.compute`, `keeper.recall`, `watch._paths` | 3 commits per candidate that left the quiet path | background, `keeper`, core, T | the tree of head, base tip and merge base for the 3-way merge | immutable per SHA |
@@ -261,6 +261,12 @@ Notes:
     Whether the hub still orders `ready` and `dispatch` in production was not measured.
 15. 2026-12-22 (#2069): `AppGitHub.light_workflows` reads `.github/pr-guard.json` without `ref`, so GitHub answers the file of the default branch; the `GET {r}` that named the default branch before is gone.
     That read changed with every push and was counted on almost every poll; the file's read stays conditional (`304` while unchanged), so B-067 is one request per read instead of two.
+16. ADR-2032 (#2326): `watch.run_once` names to its batch every link it reads at GitHub and every covered link whose title and text the hub asks for, unless the hub names it merged or closed (`watch._batched`).
+    The read of such a covered link's pull request (`watch._hub_text`, `pulls.read_pull` with `text`) is answered from B-001 only when GitHub had settled `mergeable` for it and its author is a user or a bot (`pullbatch.pull`, `pullbatch.AUTHORS`).
+    Otherwise it is B-003, one `GET {r}/pulls/{n}` as before: while the merge state is `UNKNOWN`, GraphQL answers a new head's `changedFiles` as 0, and `pullbatch.rest` names every other author kind a `User`.
+    The base tip of that judgement (`merge_base._tip` in `watch._text_round`) comes from B-001 whenever the query names the base branch, else from B-004.
+    The text is the `body` the query answers, taken as it is, with an empty one given as `null` as `GET {r}/pulls/{n}` gives it (`pullbatch.rest`).
+    A due covered link sends no query of its own: it joins its repository's query of the round and key, 50 pulls per query (`MAX_PULLS`), and the asks again of B-002 include it while its `mergeable` is unknown and another read of that repository and key uses `mergeable`.
 
 ## 3. Timers and constants
 
@@ -343,6 +349,7 @@ Per tick of `github_pr_watch`, in this order:
 
 1. The watch (`watch.run_once`) runs for every link the hub assigns plus up to 200 local links.
    - A link the hub's reader covers is read nowhere: its state is the hub's (ADR-1316 P3), and GitHub is read only for its title and text while the hub asks (`watch._hub_text`).
+     - That read comes from the round's `BackgroundPulls` query (B-001) when GitHub had settled `mergeable` and the author is a user or a bot, else with REST (B-003), and its base tip from the query where it names the base (note 16).
    - For the other links it sends one `BackgroundPulls` query per repository, cache key and 50 pulls (B-001), and up to two more while `mergeable` is unknown (B-002).
    - With the batch answered, a clean link costs no `core` request.
    - A base whose tip moved costs up to 4 `contents` reads per base and key (B-019), and a pull whose text key changed costs its files (B-020).
@@ -365,7 +372,7 @@ T is 30 at `TICK_S` alone and at most 240 with events.
 
 | Rows | Formula per hour |
 |---|---|
-| B-001 | T x R x K x ceil(P/50) GraphQL points, P the links the hub's reader does not cover (T x 2 x ... until ADR-1316 P9a) |
+| B-001 | T x R x K x ceil(P/50) points, P the uncovered and the due covered links (T x 2 x ... until P9a, note 16) |
 | B-002 | up to 2 x R x K per tick with unknown `mergeable` |
 | B-003, B-004 | 0 while the batch answers, else T x P x (1 to 3) and T x (conflicting uncovered links) x 1 |
 | B-005 to B-018 | 0 since ADR-1316 P9a (the keeper's compare, merge, migration reads and writes) |
@@ -456,7 +463,7 @@ The packages are those of [runner-coordination-inventory.md](../runner-coordinat
 
 | Rows | Package | What the document says |
 |---|---|---|
-| B-001, B-002 (`pullbatch.py`) | P9 | listed with P9; the watch's reads of uncovered links use them |
+| B-001, B-002 (`pullbatch.py`) | P9 | listed with P9; the watch's reads of uncovered links and of due texts of covered ones use them |
 | B-003, B-004 (`pulls.py`, `merge_base.py`) | none by module | counted as `execution:session`, reached through P3 |
 | B-005 to B-018 (`keeper.py`, `keeper_migrations.py` and the session helpers they called) | P9a, done | the background use left with the keeper (#1965); the session commits (D-4) |
 | the watch's callers of B-001 to B-004 in `watch.py` | P3 | the state comes from the hub's reader of ADR-1137 |

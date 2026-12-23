@@ -30,7 +30,21 @@ import httpx
 import pytest
 
 from agent_doubles.github.repos import CheckRun, CommitStatus, Repo
-from agent_runner.github import app, commit, events, gitobj, merge, merge_base, ops, pullbatch, pulls, quota, watch
+from agent_runner.github import (
+    app,
+    commit,
+    events,
+    gitobj,
+    merge,
+    merge_base,
+    ops,
+    pull_text,
+    pullbatch,
+    pulls,
+    quota,
+    text_rules,
+    watch,
+)
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubSettings, RateGate
 from agent_runner.operations.extensions import CheckFailed
 
@@ -610,6 +624,134 @@ def test_a_read_that_does_not_use_mergeable_reads_once(start_github: Any) -> Non
         ]
 
     run(main)
+
+
+TEXTS: dict[str, str | None] = {
+    "lf": "EN:\nThe change.\n\n<details>\nMore.\n</details>\n",
+    "crlf": "EN:\r\nThe change.\r\n\r\n<details>\r\nMore.\r\n</details>\r\n",
+    "null": None,
+    "non_ascii": "EN:\nÄnderung für naïve Leser, ✓ 日本語\n",
+    "trailing": "EN:\nThe change.   \n\t\n",
+}
+"""The texts of the parity of the text read: a text GitHub keeps empty is `null` over REST and `""` over GraphQL, which
+`pullbatch.rest` gives as `null` (`test_the_author_kind_and_an_empty_text_of_a_node`)."""
+_RULE = text_rules.repo_rule(
+    (Path(__file__).resolve().parents[4] / "CONTRIBUTING.md").read_text("utf-8"), "CONTRIBUTING.md of o/r at develop"
+)
+assert _RULE is not None
+RULE: text_rules.Rule = _RULE
+
+
+def texts_world(texts: list[str | None]) -> dict[str, Any]:
+    """`app_world` with one pull request per text (#2 onwards), each with that text."""
+    data = app_world(tasks=len(texts))
+    for spec, text in zip(data["repositories"][0]["pulls"][-len(texts) :], texts, strict=True):
+        spec["body"] = text
+    return data
+
+
+def judged_of(pull: dict[str, Any]) -> list[text_rules.Broken]:
+    """The judgement of the pull request's title and text under the repository's rule, from what the answer says."""
+    many = pull_text.over_ceiling(pull.get("changed_files"))
+    facts = pull_text.Facts(RULE, False, pull_text.release_of(pull, REPO), many)
+    return pull_text.judged(pull, facts)
+
+
+def test_the_text_the_query_gives_is_the_text_rest_gives(start_github: Any) -> None:
+    """ADR-2032: what the watch's judgement of a title and text reads of a pull request (`watch._text_round`) is the
+    same through REST and through the round's query (`pullbatch.pull` with `text`): the title, the text with its line
+    endings, an empty one as null, non-ASCII and trailing white space, the author's kind, the changed files, the head,
+    the base and its tip - so the text key and the judgement are the same, and the query answers it alone."""
+    github = start_github(world=texts_world(list(TEXTS.values())))
+    settings = settings_of(github)
+    numbers = range(2, 2 + len(TEXTS))
+
+    async def main() -> None:
+        async with settings.client(TOKEN, "account:101") as client:
+            rest = [await pulls.read_pull(client, REPO, n, settled=False) for n in numbers]  # GitHub computes them
+            rest_tip = await merge_base._tip(client, REPO, "main")
+        github.double.journal.clear()
+        with pullbatch.running(batch_of(*numbers)):
+            async with settings.client(TOKEN, "account:101") as client:
+                batched = [await pulls.read_pull(client, REPO, n, settled=False, text=True) for n in numbers]
+                batched_tip = await merge_base._tip(client, REPO, "main")
+        assert github.paths() == ["POST /graphql"]
+        assert batched_tip == rest_tip
+        fields = ("title", "body", "changed_files")
+        for name, by_rest, by_query in zip(TEXTS, rest, batched, strict=True):
+            assert {key: by_query[key] for key in fields} == {key: by_rest[key] for key in fields}, name
+            assert by_query["user"]["type"] == by_rest["user"]["type"], name
+            assert by_query["head"]["sha"] == by_rest["head"]["sha"], name
+            assert by_query["base"]["ref"] == by_rest["base"]["ref"], name
+            assert watch._text_key(by_query, "rule") == watch._text_key(by_rest, "rule"), name
+            assert watch._text_key(by_query, "") == watch._text_key(by_rest, "")
+            assert judged_of(by_query) == judged_of(by_rest), name
+        assert [pull["body"] for pull in batched] == list(TEXTS.values())  # every text as it is, CRLF kept
+
+    run(main)
+
+
+def test_a_text_read_takes_no_answer_github_had_not_settled(start_github: Any) -> None:
+    """GraphQL answers a new head's `changedFiles` as 0 while its merge state is `UNKNOWN` (ADR-1417 addendum): such an
+    answer of the round's query is not taken for the text (`pullbatch.pull` with `text`), which reads REST as before and
+    gets its real count; a read that is not for the text takes the query's answer as before."""
+    github = start_github(world=app_world(tasks=1))
+    settings = settings_of(github)
+
+    async def main() -> None:
+        with pullbatch.running(batch_of(2)) as round_:
+            async with settings.client(TOKEN, "account:101") as client:
+                facts = await round_.facts(client, REPO)
+                assert facts is not None
+                facts.settled[2] = False  # as GitHub answers while it computes
+                facts.pulls[2]["changed_files"] = 0
+                github.double.journal.clear()
+                for_text = await pulls.read_pull(client, REPO, 2, settled=False, text=True)
+                other = await pulls.read_pull(client, REPO, 2, settled=False)
+        assert for_text["changed_files"] == 1  # task-0 changes t0.md
+        assert other["changed_files"] == 0
+        assert github.paths() == [f"GET /repos/{REPO}/pulls/2"]
+
+    run(main)
+
+
+@pytest.mark.parametrize("kind", ["Mannequin", "Organization", None])
+def test_a_text_read_takes_no_answer_of_another_author_kind(start_github: Any, kind: str | None) -> None:
+    """`pullbatch.rest` names every author kind but `Bot` a `User`; REST names it as it is: a text read takes the
+    query's answer only for a user or a bot (`pullbatch.AUTHORS`), so another kind, or no author, is read with REST as
+    before and keys the text as before."""
+    github = start_github(world=app_world(tasks=1))
+    settings = settings_of(github)
+
+    async def main() -> None:
+        async with settings.client(TOKEN, "account:101") as client:
+            before = await pulls.read_pull(client, REPO, 2, settled=False)
+        with pullbatch.running(batch_of(2)) as round_:
+            async with settings.client(TOKEN, "account:101") as client:
+                facts = await round_.facts(client, REPO)
+                assert facts is not None
+                assert facts.settled[2]
+                assert facts.kinds[2] == "User"
+                facts.kinds[2] = kind
+                github.double.journal.clear()
+                read = await pulls.read_pull(client, REPO, 2, settled=False, text=True)
+        assert github.paths() == [f"GET /repos/{REPO}/pulls/2"]
+        assert watch._text_key(read, "") == watch._text_key(before, "")
+
+    run(main)
+
+
+def test_the_author_kind_and_an_empty_text_of_a_node() -> None:
+    assert pullbatch.kind_of(node(author={"__typename": "Bot"})) == "Bot"
+    assert pullbatch.kind_of(node(author={"__typename": "Mannequin"})) == "Mannequin"
+    assert pullbatch.kind_of(node(author={"__typename": 1})) is None
+    assert pullbatch.kind_of(node(author=None)) is None
+    assert pullbatch.kind_of(node()) is None
+    assert pullbatch.kind_of(None) is None
+    for text in ("", None):
+        found = pullbatch.rest(REPO, node(title="T", body=text, author={"__typename": "User"}))
+        assert found is not None
+        assert found[0]["body"] is None  # `GET /pulls/{n}` gives an empty text as null
 
 
 def test_a_round_of_the_watch_reads_a_settled_pull_request_from_the_query(
