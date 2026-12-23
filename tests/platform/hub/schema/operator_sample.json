@@ -19,7 +19,7 @@
     ],
     "indexes": [
       "(stored_at, device_id, label, bucket): what a pass of the job subscriptions.prepare_courses has not seen",
-      "(20261222130258_subscription_course)"
+      "(20261223001407_subscription_course_indexes, built concurrently)"
     ]
   }
 }

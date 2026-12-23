@@ -57,6 +57,7 @@ sample stored before holds `usable` there. Its figure is 0 % free under both sta
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -113,9 +114,14 @@ row per bucket, so the newest bucket of a step holds its newest measurement; cho
 joined through the primary key."""
 OWN_SAMPLES = RECORD_SAMPLES.replace("{which}", "p.owner_id = %(user)s")
 SHARED_SAMPLES = RECORD_SAMPLES.replace("{which}", "p.credential_id = ANY(%(ids)s::uuid[])")
-PIECE_SAMPLES = RECORD_SAMPLES.replace("{which}", "p.credential_id = ANY(%(ids)s::uuid[])")
-"""The samples of the records `ids` of every kind (the job that prepares the course reads a piece of a span with it,
-`record_rows`)."""
+PIECE_SAMPLES = RECORD_SAMPLES.replace(
+    "FROM hub.subscription_sample p WHERE {which}",
+    "FROM unnest(%(ids)s::uuid[], %(owners)s::uuid[]) w(id, owner) JOIN hub.subscription_sample p"
+    " ON p.credential_id = w.id AND p.owner_id = w.owner WHERE true",
+)
+"""The samples of the records `ids` of every kind, each only those stored under its owner of `owners` (as
+`OWN_SAMPLES` reads the caller's, `p.owner_id = %(user)s`): the job that prepares the course reads a piece of a span
+with it (`record_rows`)."""
 CURRENT_FILES = (
     "SELECT q.device_id, e.value->>'name' AS label FROM hub.operator_quota q CROSS JOIN LATERAL"
     f" jsonb_array_elements(q.snapshot) e WHERE q.device_id IN ({OPERATOR_DEVICES.replace('%s', '%(org)s')})"
@@ -173,8 +179,18 @@ OWN_BEFORE_FAMILIES = RECORD_BEFORE.replace(
 """The same with the owner's own subscription logins of the further programs' families: each branch on its own partial
 index, never a read of the whole table."""
 SHARED_BEFORE = RECORD_BEFORE.replace("{records}", FIRST_RECORDS.replace("{which}", "r.id = ANY(%(ids)s::uuid[])"))
-PIECE_BEFORE = RECORD_BEFORE.replace("{records}", "SELECT DISTINCT unnest(%(ids)s::uuid[]) AS id")
-"""Per record of `ids`, of any kind, its newest sample before the span (`record_rows`)."""
+PIECE_BEFORE = (
+    "SELECT c.id, b.at, b.reading, b.state, b.fable_state FROM"
+    " (SELECT DISTINCT w.id, w.owner FROM unnest(%(ids)s::uuid[], %(owners)s::uuid[]) w(id, owner)) c"
+    " CROSS JOIN LATERAL (SELECT s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s"
+    " WHERE s.credential_id = c.id AND s.bucket <= %(since)s AND s.at < %(since)s"
+    " AND (s.owner_id = c.owner OR (s.bucket <= %(origin)s AND s.at < %(origin)s))"
+    " ORDER BY s.bucket DESC LIMIT 1) b ORDER BY c.id"
+)
+"""Per record of `ids`, of any kind, its newest sample before the span (`record_rows`): one stored under its owner of
+`owners`, or one from before `origin` (the start of the prepared window) whoever stored it - so the window starts with
+the newest sample before it, as `OWN_BEFORE` gave the request, and inside it only the owner's samples count, as
+`OWN_SAMPLES` read them."""
 OPERATOR_BEFORE = (
     f"SELECT DISTINCT ON (f.label) f.label, b.at, b.entry FROM ({CURRENT_FILES}) f"
     " CROSS JOIN LATERAL (SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = f.device_id"
@@ -373,12 +389,17 @@ def operator_label_rows(connection: Connection, org: UUID, labels: list[str], qu
     return [row for statement in (LABEL_BEFORE, LABEL_SAMPLES) for row in connection.execute(statement, params)]
 
 
-def record_rows(connection: Connection, ids: list[UUID], query: Query) -> list[tuple[Any, ...]]:
-    """The rows of the records `ids` of any kind in the span (`(record, at, reading, state, fable_state)`, the newest
-    sample of each before the span first, then the newest of each step, oldest first), as `own_rows` and `shared_rows`
-    give them: the read of one piece of a span of the job that prepares the course (`agent_hub.subscriptions.prepared`,
-    which keeps the pieces and the number of records small enough for 100 ms per statement), never of a request."""
-    params = _params(query, ids=ids)
+def record_rows(
+    connection: Connection, owners: Mapping[UUID, UUID], query: Query, origin: datetime
+) -> list[tuple[Any, ...]]:
+    """The rows of the records of `owners` (record -> its owner) of any kind in the span (`(record, at, reading, state,
+    fable_state)`, the newest sample of each before the span first, then the newest of each step, oldest first), as
+    `own_rows` gives them to the owner: only the samples stored under the record's owner, and before the span one from
+    before `origin` whoever stored it (`PIECE_BEFORE`). The read of one piece of a span of the job that prepares the
+    course (`agent_hub.subscriptions.prepared`, which keeps the pieces and the number of records small enough for 100 ms
+    per statement, `origin` the start of its window), never of a request."""
+    ids = list(owners)
+    params = _params(query, ids=ids, owners=[owners[record] for record in ids], origin=origin)
     return [row for statement in (PIECE_BEFORE, PIECE_SAMPLES) for row in connection.execute(statement, params)]
 
 

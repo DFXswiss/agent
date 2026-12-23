@@ -12,9 +12,11 @@
 -- (`f:<user>:<label>`) - and step (300, 1800, 7200 or 21600 s), over the longest range of the step and two steps before it:
 -- `since` the start of its first step, `prepared_at` the time of its last preparation, and per step one byte `codes`
 -- (0 no sample, 1 a sample, 2 a fresh measurement) and one double per variant in `general` and `fable` (NaN: no
--- figure). `scope` of a token file's series: the fingerprint of the (organization, device) pairs that list the file for
--- the operator at its preparation (null for a record's series); a pass whose scope differs computes the series again
--- over its whole window, since no sample marks such a change. Replaced by the next pass, derived from the samples, which
+-- figure). `scope`: what the series was computed for - of a record's series the record's owner at its preparation (it
+-- holds only the samples stored under that owner, as the request read them before), of a token file's series the
+-- fingerprint of the (organization, device) pairs that list the file for the operator at its preparation; a pass whose
+-- scope differs computes the series again over its whole window, since no sample marks such a change, and a request
+-- reads no series of another scope. Replaced by the next pass, derived from the samples, which
 -- stay (rule E-66: `agent_hub.storage.history.EXEMPT`, class 3c, as `task_attention`); in no export.
 --
 -- `subscription_course_pass`: one row: the hub's time of the last pass, the database's time it began (`seen_at`, the
@@ -26,7 +28,10 @@
 -- reads only what was stored since the last one, page by page along the index of `stored_at` and the primary key (a
 -- bounded read per statement, also after passes that failed for a long time). The existing rows read `-infinity` (a
 -- constant default, no rewrite of the table): the first pass prepares every series anyway, and a pass never reads them
--- as new. Additive: an older hub never writes or reads it, and its insert takes the default `now()`.
+-- as new. Additive: an older hub never writes or reads it, and its insert takes the default `now()`. The two indexes of
+-- `stored_at` are built by the next migration, `20261223001407_subscription_course_indexes`, without a transaction and
+-- concurrently: built here they held the lock of `ALTER TABLE` on both tables for the whole build (4,504 ms at 2.88
+-- million samples on one core), blocking every writer of a sample.
 
 CREATE TABLE hub.subscription_course_series (
   series       text        NOT NULL CHECK (series ~ '^(r|f):'),
@@ -36,7 +41,7 @@ CREATE TABLE hub.subscription_course_series (
   codes        bytea       NOT NULL,
   general      bytea       NOT NULL CHECK (octet_length(general) = 8 * octet_length(codes)),
   fable        bytea       NOT NULL CHECK (octet_length(fable) = 8 * octet_length(codes)),
-  scope        text        CHECK ((scope IS NULL) = (series LIKE 'r:%')),
+  scope        text        NOT NULL,
   PRIMARY KEY (series, step)
 );
 
@@ -52,8 +57,6 @@ ALTER TABLE hub.subscription_sample ADD COLUMN stored_at timestamptz NOT NULL DE
 ALTER TABLE hub.subscription_sample ALTER COLUMN stored_at SET DEFAULT now();
 ALTER TABLE hub.operator_sample ADD COLUMN stored_at timestamptz NOT NULL DEFAULT '-infinity';
 ALTER TABLE hub.operator_sample ALTER COLUMN stored_at SET DEFAULT now();
-CREATE INDEX subscription_sample_stored ON hub.subscription_sample (stored_at, credential_id, bucket);
-CREATE INDEX operator_sample_stored ON hub.operator_sample (stored_at, device_id, label, bucket);
 
 REVOKE ALL ON hub.subscription_course_series, hub.subscription_course_pass FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.subscription_course_series, hub.subscription_course_pass TO {writer};

@@ -12,14 +12,27 @@ the figure per variant). Such a part depends only on the series' own samples (`_
 than its verdict), so it is the same for every caller whose row shows the series. The job
 `subscriptions.prepare_courses` (`agent_hub.subscriptions.prepared`) keeps them up to date.
 
+**The scope of a series** (column `scope`): what its samples are. A record's series holds only the samples stored under
+the record's owner at its preparation (`record_scope`; `subscription_sample.owner_id`), as the request read the caller's
+own samples before (`history.OWN_SAMPLES`, `p.owner_id = %(user)s`): a sample stored while the record had another owner
+(an organization's transfer, `agent_hub.subscriptions.orgowned`, moves the record, not its samples) never enters the
+course; the newest sample before the window counts whoever stored it, as the request's newest sample before its span
+(`history.OWN_BEFORE`). A token file's series holds the samples of the devices of the operator's granted organizations
+that list the file (`file_scope`). Neither change marks a sample, so the job computes a series whose scope changed
+again over its whole window, and a request reads a series only of the scope it expects - the caller for its own
+records, the owner for a subscription of another owner, the file's scope now for a token file -, else the row has no
+part until the series is computed again.
+
 **What a request computes** (`read`, then `summary.course_values` in `summary.compute`): the caller's rows as before,
 each row's parts from its series - a record named like a token file its granted organizations list now (`names` of the
 request) takes the file's part in a step in which the record has no sample of its own, as `summary.sources` does - and
 per line the mean of its rows' figures in the order of the rows, as the request computed it before. A step the series
 does not hold yet has no sample. `prepared_at` of the answer is the oldest preparation of the series it used: steps
 after it are those of then; a course that used no series (none of its rows had a sample) has the time of the last pass
-that prepared every series with samples (`filled`), and none before the first such pass. The request reads exactly the
-series of its rows and of the token files listed now, by their keys, never a file series by its prefix (a label no
+that prepared every series with samples (`filled`). Before the first such pass (`filled` None, right after the release)
+every value of the course is null and the answer has no `prepared_at`: a pass that ran out of its budget leaves series
+unprepared, and a course of the prepared ones only would be a partial one stamped as prepared. The request reads exactly
+the series of its rows and of the token files listed now, by their keys, never a file series by its prefix (a label no
 longer listed, or one of a user who lost the role `operator`, stays stored and is never read).
 
 **The grid** (`STEPS`, `window`): the four steps of the ranges of the web (`HISTORY_RANGES` of
@@ -35,8 +48,9 @@ their clock is less than a step behind the hub's (the second lead step).
 
 from __future__ import annotations
 
+import hashlib
 from array import array
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -56,7 +70,7 @@ LEAD_STEPS = 2
 clock is up to a step behind the hub's (module docstring, "The grid")."""
 
 READ = (
-    "SELECT series, since, prepared_at, codes, general, fable FROM hub.subscription_course_series"
+    "SELECT series, since, prepared_at, codes, general, fable, scope FROM hub.subscription_course_series"
     " WHERE step = %s AND series = ANY(%s)"
 )
 FILLED = "SELECT filled_at FROM hub.subscription_course_pass WHERE id = 1"
@@ -64,13 +78,31 @@ FILLED = "SELECT filled_at FROM hub.subscription_course_pass WHERE id = 1"
 
 
 def record_series(record: str) -> str:
-    """The series of a subscription record: its samples, whoever is shown them."""
+    """The series of a subscription record: the samples stored under its owner (`record_scope`), whoever is shown
+    them."""
     return f"r:{record}"
 
 
 def file_series(user: UUID | str, label: str) -> str:
     """The series of a token file as `user` is shown it (the newest read of the user's granted organizations)."""
     return f"f:{user}:{label}"
+
+
+def record_scope(owner: UUID | str) -> str:
+    """The scope of a record's series (module docstring): the owner whose samples it holds."""
+    return str(owner)
+
+
+def file_scope(orgs: Sequence[UUID | str], devices: Mapping[str, Mapping[str, Sequence[str]]], label: str) -> str:
+    """The scope of a token file's series as an operator is shown it (module docstring): a fingerprint of the
+    (organization, device) pairs of the operator's granted organizations `orgs` whose devices list `label` now
+    (`devices`: per organization `history.file_devices`), the only samples `history.operator_label_rows` reads. A device
+    that drops or adds the file, a device of the organization added or removed, or an organization granted or no longer
+    granted changes it without any new sample."""
+    pairs = sorted(
+        f"{org}/{device}" for org in {str(org) for org in orgs} for device in devices.get(org, {}).get(label, ())
+    )
+    return hashlib.sha256("\n".join(pairs).encode()).hexdigest()
 
 
 def window(step: int, now: datetime) -> history.Query:
@@ -101,12 +133,22 @@ class Series:
     general: array[float]
     fable: array[float]
     """Per step from `since` on: its code (`summary.NO_SAMPLE`, `SAMPLED`, `FRESH`) and its figures (NaN: none)."""
+    scope: str = ""
+    """What its samples are (module docstring, `record_scope`, `file_scope`)."""
 
 
 def decoded(row: tuple[Any, ...]) -> tuple[str, Series]:
     """A stored series (`READ`) by its key."""
-    series, since, prepared_at, codes, general, fable = row
-    return str(series), Series(since, prepared_at, bytes(codes), array("d", bytes(general)), array("d", bytes(fable)))
+    series, since, prepared_at, codes, general, fable, scope = row
+    return str(series), Series(
+        since, prepared_at, bytes(codes), array("d", bytes(general)), array("d", bytes(fable)), str(scope)
+    )
+
+
+def of_scope(series: Series | None, scope: str) -> Series | None:
+    """`series` when it was computed for `scope`, else None: a series of another scope is not the row's course
+    (module docstring)."""
+    return series if series is not None and series.scope == scope else None
 
 
 def checked(span: history.Query, now: datetime) -> None:

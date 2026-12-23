@@ -1691,14 +1691,15 @@ board).
   - Notes: also the samples of an owner's own `openai_subscription` login, under that record, written after each `quota.family` (`history.record_family_reading`, 05-runner.md §10.6) with the states of a further subscription and the limit of `own:<family>:<owner>`
 - Table: `subscription_course_series`
   - Columns: (`series` `r:<record>` or `f:<user>:<label>`, `step` CHECK in 300, 1800, 7200, 21600) PK, `since`, `prepared_at`, `codes` bytea (one byte per step: 0 no sample, 1 a sample, 2 a fresh measurement), `general` and `fable` bytea (one double per step, NaN: no figure), `scope`
-  - Notes: `scope` only of a token file's series: the fingerprint of the organizations and devices that list the file for the operator at its preparation;
-    a series whose `scope` differs from the pass's is computed again over its whole window (a device that drops or adds the file, an organization granted or no longer granted: no sample marks it)
+  - Notes: `scope` of a record's series: the record's owner at its preparation, whose samples alone it holds (`subscription_sample.owner_id`, as the request read the caller's own samples before); of a token file's series: the fingerprint of the organizations and devices that list the file for the operator at its preparation;
+    a series whose `scope` differs from the pass's is computed again over its whole window, and a request reads no series of another scope (a transfer of the record, a device that drops or adds the file, an organization granted or no longer granted: no sample marks it)
+  - Notes: the indexes (`stored_at`, `credential_id`, `bucket`) of `subscription_sample` and (`stored_at`, `device_id`, `label`, `bucket`) of `operator_sample` are built concurrently, outside a transaction (hub migration 20261223001407_subscription_course_indexes)
   - Notes: each record's and token file's part in the course of "net free" per step of the web, kept by the job `subscriptions.prepare_courses` from `subscription_sample` and `operator_sample` (ADR-1191 §4, hub migration 20261222130258_subscription_course);
     `GET /v1/me/subscriptions/summary` computes the lines from the parts of its rows; replaced by the next pass without a copy (derived, `agent_hub.storage.history.EXEMPT` class 3c) and in no export
 - Table: `subscription_course_pass`
   - Columns: `id` PK (= 1), `prepared_at`, `seen_at` (the database's time the pass began), `discovered` bool, `filled_at` (null before the first pass that prepared every series with samples)
   - Notes: the position of the job `subscriptions.prepare_courses`; with `stored_at` of `subscription_sample` and `operator_sample` (the existing rows `-infinity`) a pass reads only the samples stored since;
-    `filled_at` is the time of a course none of whose rows has a series
+    `filled_at` is the time of a course none of whose rows has a series; while it is null every value of a course is null
 - Table: `operator_sample`
   - Columns: (`device_id`, `label`, `bucket`) PK, `at` (`bucket <= at`), `entry` jsonb; index (`bucket`)
   - Notes: the same per token file of a platform device: its snapshot entry with its windows at its read, from which the course of `GET /v1/me/subscriptions/summary` computes its entry of `GET /v1/orgs/{org}/quotas` then and after each later reset (an entry stored before as that computed entry is read back by `fable_floor`) (SUB-HISTORY, hub migration 0062_subscription_history);

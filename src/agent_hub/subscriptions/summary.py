@@ -99,7 +99,7 @@ import re
 import threading
 from bisect import bisect_left
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from math import isnan, nan
@@ -1582,13 +1582,16 @@ def variant(
 class PreparedCourse:
     """The prepared series of a request's course (`agent_hub.subscriptions.courses.read`), the key of the series of
     each row that verifies, in the order of the rows (`series_key`), and the series of the token files the request's
-    granted organizations list now by the key of their name (`name_key`, the fold of `sources`), and the time of the
-    last pass that prepared every series with samples (`courses.filled`)."""
+    granted organizations list now by the key of their name (`name_key`, the fold of `sources`), the time of the last
+    pass that prepared every series with samples (`courses.filled`), and per series key the scope the request expects
+    of it (`scopes`: the owner of a record, the token file's scope now; module docstring of
+    `agent_hub.subscriptions.courses`)."""
 
     series: dict[str, courses.Series]
     keys: list[str]
     files: dict[str, str]
     filled_at: datetime | None = None
+    scopes: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1646,16 +1649,25 @@ def prepared_steps(
     preparation of the series used (None without one). A record named like a token file the request's granted
     organizations list now takes the file's part where it has no sample of its own; a record with a reading of its own
     whose series is not prepared yet has no part at all, never the file's (it would take the file's figures over its
-    own samples). A step a series does not hold has no sample."""
+    own samples). A step a series does not hold has no sample, and a series of another scope than the request expects
+    (`PreparedCourse.scopes`: a record that changed its owner, a token file whose devices changed, since its
+    preparation) is none until the job computes it again. Before the first pass that prepared every series with samples
+    (`filled_at` None) no row has a part: the course would be a partial one."""
     series = prepared.series
     count = -(-int((span.until - span.since).total_seconds()) // span.step)
+    if prepared.filled_at is None:
+        return [prepared_columns(None, span, count) for _row in rows], None
     found: list[Columns] = []
     times: list[datetime] = []
+
+    def expected(key: str) -> courses.Series | None:
+        return courses.of_scope(series.get(key), prepared.scopes.get(key, ""))
+
     for row, key in zip(rows, prepared.keys, strict=True):
-        own = series.get(key)
+        own = expected(key)
         named = None
         if row.source != "operator" and row.name is not None and row.name in prepared.files:
-            named = series.get(prepared.files[row.name])
+            named = expected(prepared.files[row.name])
         if own is None and row.reading is not None and not row.by_file:
             named = None  # its own samples are not prepared yet: not prepared, never the file's figures
         times.extend(source.prepared_at for source in (own, named) if source is not None)
@@ -1734,13 +1746,25 @@ def read(
     rows = found.rows
     if query.span is None:
         return Inputs(rows)
-    keys = [series_key(row, user) for row in rows if not unverifiable(row)]
+    countable = [row for row in rows if not unverifiable(row)]
+    keys = [series_key(row, user) for row in countable]
+    # the scope each series must have (`agent_hub.subscriptions.courses`): a record's owner - the caller's for its own
+    # records, the owner's for a subscription of another owner -, a token file's devices that list it now
+    owners = {str(shared.id): str(shared.owner) for shared in found.usable}
+    devices = {str(org): history.file_devices(connection, org) for org in found.orgs} if found.labels else {}
+    scopes: dict[str, str] = {}
+    for row, key in zip(countable, keys, strict=True):
+        if row.source == "operator":
+            scopes[key] = courses.file_scope(found.orgs, devices, row.key.removeprefix("operator:"))
+        else:
+            scopes[key] = courses.record_scope(owners.get(row.key, str(user)) if row.source == "shared" else user)
     # the token files of the fold: those the granted organizations list now, the first of a name (`sources`)
     files: dict[str, str] = {}
     for label in found.labels:
-        files.setdefault(name_key(label), courses.file_series(user, label))
+        key = files.setdefault(name_key(label), courses.file_series(user, label))
+        scopes.setdefault(key, courses.file_scope(found.orgs, devices, label))
     series = courses.read(connection, [*keys, *files.values()], query.span)
-    return Inputs(rows, prepared=PreparedCourse(series, keys, files, courses.filled(connection)))
+    return Inputs(rows, prepared=PreparedCourse(series, keys, files, courses.filled(connection), scopes))
 
 
 def owner_keys(rows: Sequence[Row]) -> list[str]:

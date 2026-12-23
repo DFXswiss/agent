@@ -225,9 +225,115 @@ def test_a_piece_of_the_records_gives_the_rows_of_the_owners_read(keys: Keys) ->
     user, records, query = _records(keys)
     span = history.checked(query["since"], query["until"], query["step"], keys.hub.clock())
     with keys.hub.pool.connection() as connection:
-        assert history.record_rows(connection, sorted(UUID(record) for record in records), span) == history.own_rows(
+        owners = {UUID(record): UUID(user) for record in sorted(records)}
+        assert history.record_rows(connection, owners, span, span.since) == history.own_rows(
             connection, UUID(user), span
         )
+
+
+def _foreign_samples(keys: Keys, record: str, minutes: tuple[int, ...]) -> UUID:
+    """Samples of `record` stored under another owner (as a transfer of the record leaves them,
+    `agent_hub.subscriptions.orgowned` moves the record, not its samples), `minutes` before now, each the newest of its
+    step, at 90 % used; that owner."""
+    meter = keys.bill.meter
+    other = UUID(new_id())
+    sample = keys.rows(
+        "SELECT reading, state, fable_state FROM hub.subscription_sample WHERE credential_id = %s"
+        " ORDER BY bucket DESC LIMIT 1",
+        record,
+    )[0]
+    for back in minutes:
+        bucket = bucket_start(keys.hub.clock()) - timedelta(minutes=back)
+        meter.execute(
+            "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            record,
+            other,
+            bucket,
+            bucket + timedelta(seconds=30),
+            Jsonb({**sample[0], "windows": [window("five_hour", 90, meter.time(3600))]}),
+            Jsonb(sample[1]),
+            Jsonb(sample[2]),
+        )
+    return other
+
+
+def test_samples_of_another_owner_never_enter_the_callers_course(keys: Keys) -> None:
+    """A record's samples stored under another owner (`subscription_sample.owner_id`) are not counted, as the request
+    read only the caller's own samples before (`history.OWN_SAMPLES`): the course equals the one computed from them,
+    and differs from the one that counted the other owner's."""
+    user, records, query = _records(keys)
+    _foreign_samples(keys, records[0], (40, 30, 20))
+    run_pass(keys.hub)
+    expected = _computed(keys, user, query)
+    answer = _course(keys, query)
+    for fable, key in ((False, "general"), (True, "fable")):
+        assert _without_time(answer[key]["history"]) == expected[fable]
+    # the same span with every sample of the record, whoever stored it: another course
+    now = keys.hub.clock()
+    span = history.checked(query["since"], query["until"], query["step"], now)
+    with keys.hub.pool.connection() as connection:
+        platform = platform_state(connection, keys.hub.config.platform_root_key)
+        found = summary.course_rows(connection, UUID(user), summary.Query({}, None), platform, now)
+        every = history.shared_rows(connection, [UUID(record) for record in records], span)
+    course = summary.course_of(summary.Inputs(found.rows, every, []), span) or summary.Course({}, {})
+    at = summary.ms_of(now)
+    counted = summary.course_charts(course, found.rows, summary.lines_of(found.rows, at), span, at)
+    assert counted[False] != expected[False]
+
+
+def test_a_record_series_of_another_owner_is_not_read_until_it_is_computed_again(keys: Keys) -> None:
+    """A record's series stored for another owner (the record changed its owner since the pass, no sample marks it):
+    the request reads no part of it, and the next pass computes it again over its whole window."""
+    user, records, query = _records(keys)
+    run_pass(keys.hub)
+    keys.execute(
+        "UPDATE hub.subscription_course_series SET scope = %s WHERE series = %s",
+        new_id(),
+        courses.record_series(records[0]),
+    )
+    columns, _prepared = _columns(keys, user, query, {})
+    assert set(columns[records[0]].codes) == {summary.NO_SAMPLE}
+    assert set(columns[records[1]].codes) != {summary.NO_SAMPLE}
+    keys.hub.clock.advance(300)
+    again = run_pass(keys.hub)
+    assert (again.filled, again.left) == (len(courses.STEPS), 0)
+    assert _without_time(_course(keys, query)["general"]["history"]) == _computed(keys, user, query)[False]
+
+
+def test_before_the_first_complete_pass_every_value_is_null(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first pass after the release runs out of its budget after the first record's series: until a pass prepared
+    every series with samples (`filled_at`), the course has every value null and no `prepared_at` (the tool's
+    `not_prepared`), never a partial course stamped as prepared."""
+    user, records, query = _records(keys)
+    fill = prepared._record_steps
+
+    def once(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        found = fill(*args, **kwargs)
+        monkeypatch.setattr(prepared, "BUDGET_SECONDS", -1.0)  # the budget is used up after this batch
+        return found
+
+    monkeypatch.setattr(prepared, "batch_size", lambda _seconds: 1)
+    monkeypatch.setattr(prepared, "_record_steps", once)
+    first = run_pass(keys.hub)
+    assert first.filled == 1
+    assert first.left > 0
+    assert keys.rows("SELECT discovered, filled_at FROM hub.subscription_course_pass") == [(False, None)]
+    assert keys.rows(
+        "SELECT count(*) FROM hub.subscription_course_series WHERE series = %s AND step = 300",
+        courses.record_series(records[0]),
+    ) == [(1,)]
+    answer = _course(keys, query)
+    for key in ("general", "fable"):
+        found = answer[key]["history"]
+        assert "prepared_at" not in found
+        assert all(value is None for line in found["lines"] for value in line["values"])
+        assert subsummary._not_prepared(found)
+    monkeypatch.undo()
+    run_pass(keys.hub)
+    answer = _course(keys, query)
+    assert answer["general"]["history"]["prepared_at"] == format_time(keys.hub.clock())
+    assert _without_time(answer["general"]["history"]) == _computed(keys, user, query)[False]
 
 
 @pytest.mark.parametrize(
@@ -476,6 +582,28 @@ def test_a_token_file_is_computed_again_when_a_device_drops_it(keys: Keys) -> No
     _same_course(keys, writer.id, query)
 
 
+def test_a_token_file_whose_devices_changed_has_no_part_until_it_is_computed_again(keys: Keys) -> None:
+    """A device drops seat-b after the pass: until the next pass computes seat-b's series again, the request reads no
+    part of the series of the former scope (it holds the dropped device's read), while Seat-A keeps its own."""
+    writer = keys.bill.meter.scene.writer
+    query = fixed_scene(keys)
+    _operator(keys, writer.id)
+    names = dict(item.split(":", 1) for item in query["names"].split(","))
+    device, _snapshot = _second_device(keys)
+    run_pass(keys.hub)
+    columns, _found = _columns(keys, writer.id, query, names)
+    assert set(columns["operator:seat-b"].codes) != {summary.NO_SAMPLE}
+    _lists(keys, device, [])
+    columns, _found = _columns(keys, writer.id, query, names)
+    assert set(columns["operator:seat-b"].codes) == {summary.NO_SAMPLE}
+    assert set(columns[NAMED].codes) != {summary.NO_SAMPLE}  # Seat-A's scope did not change
+    keys.hub.clock.advance(300)
+    run_pass(keys.hub)
+    columns, _found = _columns(keys, writer.id, query, names)
+    assert set(columns["operator:seat-b"].codes) != {summary.NO_SAMPLE}
+    _same_course(keys, writer.id, query)
+
+
 def test_a_token_file_is_computed_again_when_a_device_lists_it(keys: Keys) -> None:
     """A device with an older read of seat-b lists no file at the first pass; then it lists seat-b again without any
     new sample. The next pass fills seat-b's series of every step again with that device's read: the course equals the
@@ -562,8 +690,8 @@ def test_an_older_pass_never_replaces_a_newer_series(keys: Keys) -> None:
     older = courses.encode(bytes([summary.SAMPLED]) * count, [10.0] * count, [10.0] * count)
     key = courses.record_series(new_id())
     with keys.hub.pool.connection() as connection, connection.transaction():
-        connection.execute(prepared.STORE, (key, 300, window.since, now, *newer, None))
-        connection.execute(prepared.STORE, (key, 300, window.since, now - timedelta(minutes=5), *older, None))
+        connection.execute(prepared.STORE, (key, 300, window.since, now, *newer, "owner"))
+        connection.execute(prepared.STORE, (key, 300, window.since, now - timedelta(minutes=5), *older, "owner"))
         stored = courses.read(connection, [key], history.Query(window.since, window.until, 300))[key]
     assert (stored.prepared_at, stored.codes[0], stored.general[0]) == (now, summary.FRESH, 70.0)
 

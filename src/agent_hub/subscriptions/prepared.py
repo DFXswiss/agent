@@ -9,11 +9,13 @@ sample was stored since the last pass for an earlier step (`stored_at` of `hub.s
 missed; page by page along `stored_at`, `DIRTY_PAGE` rows per statement, however long the passes failed before): the
 steps before stay as they were prepared. So a pass reads the samples of a few minutes, not of 90 days.
 
-**Scope of a token file.** A token file's series reads the samples of the devices of the operator's granted
-organizations that list the file now; which those are changes without any new sample (a device drops or adds the file,
-a device is added or removed, an organization is granted or no longer granted). Each file series keeps the fingerprint
-of that scope (`file_scope`, column `scope`); a pass that finds another one computes the series again over its whole
-window, as a first fill.
+**Scope.** A record's series reads only the samples stored under the record's owner (`history.record_rows`, as the
+request read the caller's own samples before); a token file's series the samples of the devices of the operator's
+granted organizations that list the file now. Both change without any new sample (a transfer of the record to another
+owner; a device drops or adds the file, a device is added or removed, an organization is granted or no longer granted).
+Each series keeps its scope (`courses.record_scope`, `courses.file_scope`, column `scope`); a pass that finds another
+one computes the series again over its whole window, as a first fill, and a request reads no series of another scope
+(`agent_hub.subscriptions.courses`).
 
 **First fill.** A series without a preparation (a record whose first sample came, every record with samples at the
 first pass after the release, `SAMPLED`) is computed over the whole span of its step in pieces of at most
@@ -23,14 +25,13 @@ by the next passes (`discovered` of the pass row stays false until every series 
 sample until then.
 
 **The parts** are those of the request before (`agent_hub.subscriptions.summary.series_steps` over the samples as
-`history.record_rows` and `history.operator_rows` give them): a record's series from its samples, whoever owns it;
+`history.record_rows` and `history.operator_rows` give them): a record's series from the samples stored under its owner;
 the token files per operator from the granted organizations (`summary.operator_file_rows`). Reads run in a transaction
 of their own per piece, the computation after it, and each batch of series is written in a short transaction.
 """
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import time
 from collections.abc import Iterator
@@ -124,10 +125,9 @@ SAMPLED = (
 record with samples, never a read of the credentials without any (`_discovered`)."""
 PAGE = 2000
 """The rows of one page of `KNOWN` and `SAMPLED`."""
-SERIES = (
-    "SELECT series, since, prepared_at, codes, general, fable FROM hub.subscription_course_series"
-    " WHERE step = %s AND series = ANY(%s)"
-)
+SERIES = courses.READ
+OWNERS = "SELECT id, owner_id FROM hub.credential WHERE id = ANY(%s::uuid[])"
+"""The owners of a page of records (`_owners`), through the primary key: the scope of their series."""
 STORE = (
     "INSERT INTO hub.subscription_course_series (series, step, since, prepared_at, codes, general, fable, scope)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (series, step) DO UPDATE SET since = EXCLUDED.since,"
@@ -203,13 +203,18 @@ def batch_size(seconds: float) -> int:
     return max(1, min(BATCH, int(RECORD_SECONDS // piece)))
 
 
-def _record_steps(context: Any, ids: list[str], span: history.Query, now: int) -> dict[str, _Parts]:
-    """The parts of the records `ids` in `span`, piece by piece."""
+def _record_steps(
+    context: Any, owners: dict[str, str], span: history.Query, now: int, origin: datetime
+) -> dict[str, _Parts]:
+    """The parts of the records of `owners` (record -> owner) in `span`, piece by piece, of the samples stored under
+    the owner (`history.record_rows`; `origin` the start of the window)."""
+    ids = list(owners)
     found = {record: _parts() for record in ids}
     rows = [_plain(record) for record in ids]
+    by_id = {UUID(record): UUID(owners[record]) for record in ids}
     for piece in pieces(span.since, span.until, span.step):
         with transaction(context.pool) as connection:
-            read = history.record_rows(connection, [UUID(record) for record in ids], piece)
+            read = history.record_rows(connection, by_id, piece, origin)
         course = summary.course_of(summary.Inputs(rows, read, []), piece) or summary.Course({}, {})
         for record, columns in zip(ids, summary.series_steps(course, rows, piece, now), strict=True):
             found[record].add(columns)
@@ -261,7 +266,7 @@ def _write(
     context: Any,
     window: history.Query,
     now: datetime,
-    computed: dict[str, tuple[datetime, _Parts, str | None]],
+    computed: dict[str, tuple[datetime, _Parts, str]],
 ) -> None:
     """Store the series `computed` (`key -> (start, steps from start, scope)`) of `window`, merged with what they
     held."""
@@ -279,24 +284,14 @@ def _write(
                 cursor.executemany(STORE, values)
 
 
-Known = tuple[datetime, datetime, str | None]
-"""A prepared series: its start, its preparation and its scope (`file_scope`; None for a record's series)."""
+Known = tuple[datetime, datetime, str]
+"""A prepared series: its start, its preparation and its scope (`courses.record_scope`, `courses.file_scope`)."""
+file_scope = courses.file_scope
 
 
-def file_scope(orgs: list[UUID], devices: dict[str, dict[str, tuple[str, ...]]], label: str) -> str:
-    """The scope of a token file's series as an operator is shown it: a fingerprint of the (organization, device) pairs
-    of the operator's granted organizations `orgs` whose devices list `label` now (`history.file_devices`), the only
-    samples `history.operator_label_rows` reads. A device that drops or adds the file, a device of the organization
-    added or removed, or an organization granted or no longer granted changes it without any new sample."""
-    pairs = sorted(
-        f"{org}/{device}" for org in {str(org) for org in orgs} for device in devices.get(org, {}).get(label, ())
-    )
-    return hashlib.sha256("\n".join(pairs).encode()).hexdigest()
-
-
-def _start(known: Known | None, dirty: datetime | None, window: history.Query, scope: str | None = None) -> datetime:
+def _start(known: Known | None, dirty: datetime | None, window: history.Query, scope: str) -> datetime:
     """Where a series is computed again: the window's start without a preparation inside it or with another scope
-    (`file_scope`), else the step that held its last preparation or, earlier, the step of a sample stored since."""
+    (module docstring), else the step that held its last preparation or, earlier, the step of a sample stored since."""
     if known is None or known[1] < window.since or known[2] != scope:
         return window.since
     start = _step_start(known[1], window.step)
@@ -316,6 +311,17 @@ def _discovered(context: Any) -> list[str]:
         if len(page) < PAGE:
             return found
         after = page[-1]
+
+
+def _owners(context: Any, records: list[str]) -> dict[str, str]:
+    """The owner of every record of `records` now, `PAGE` records per statement (`OWNERS`); a record that is gone is
+    missing."""
+    found: dict[str, str] = {}
+    for first in range(0, len(records), PAGE):
+        with transaction(context.pool) as connection:
+            page = connection.execute(OWNERS, (records[first : first + PAGE],)).fetchall()
+        found.update({str(record): str(owner) for record, owner in page})
+    return found
 
 
 def _page(context: Any, statement: str, params: dict[str, Any]) -> list[tuple[Any, ...]]:
@@ -352,7 +358,7 @@ def _known(connection: Any) -> dict[tuple[str, int], Known]:
     after: tuple[str, int] = ("", 0)
     while True:
         page = connection.execute(KNOWN, {"series": after[0], "step": after[1], "page": PAGE}).fetchall()
-        found.update({(str(row[0]), int(row[1])): (row[2], row[3], row[4]) for row in page})
+        found.update({(str(row[0]), int(row[1])): (row[2], row[3], str(row[4])) for row in page})
         if len(page) < PAGE:
             return found
         after = (str(page[-1][0]), int(page[-1][1]))
@@ -372,14 +378,22 @@ class _Scope:
     """An organization's samples of a piece and a few token files, read once per pass for every operator shown them."""
 
 
-def _advance_records(context: Any, scope: _Scope, records: dict[str, datetime | None], window: history.Query) -> None:
-    """The records' series of one step (`records`: each with the earliest bucket stored since the last pass): the
-    advance first, by the start they share, then the first fills while the budget lasts."""
+def _advance_records(
+    context: Any,
+    scope: _Scope,
+    records: dict[str, datetime | None],
+    owners: dict[str, str],
+    window: history.Query,
+) -> None:
+    """The records' series of one step (`records`: each with the earliest bucket stored since the last pass; `owners`:
+    each record's owner now, the scope of its series): the advance first, by the start they share, then the first fills
+    (also of a series whose record changed its owner) while the budget lasts."""
     at = summary.ms_of(scope.now)
     by_start: dict[datetime, list[str]] = {}
     for record in sorted(records):
         known = scope.known.get((courses.record_series(record), window.step))
-        by_start.setdefault(_start(known, records[record], window), []).append(record)
+        start = _start(known, records[record], window, courses.record_scope(owners[record]))
+        by_start.setdefault(start, []).append(record)
     # the shortest spans first; a span longer than a piece (a first fill, a backlog, a late old sample) under the budget
     for start in sorted(by_start, key=lambda moment: -moment.timestamp()):
         group = by_start[start]
@@ -392,9 +406,10 @@ def _advance_records(context: Any, scope: _Scope, records: dict[str, datetime | 
                 break
             batch = group[first : first + size]
             span = history.Query(start, window.until, window.step)
-            computed: dict[str, tuple[datetime, _Parts, str | None]] = {
-                courses.record_series(record): (start, parts, None)
-                for record, parts in _record_steps(context, batch, span, at).items()
+            mine = {record: owners[record] for record in batch}
+            computed: dict[str, tuple[datetime, _Parts, str]] = {
+                courses.record_series(record): (start, parts, courses.record_scope(mine[record]))
+                for record, parts in _record_steps(context, mine, span, at, window.since).items()
             }
             _write(context, window, scope.now, computed)
             if fill:
@@ -441,7 +456,7 @@ def _advance_files(
                 break
             batch = group[first : first + size]
             span = history.Query(start, window.until, window.step)
-            computed: dict[str, tuple[datetime, _Parts, str | None]] = {
+            computed: dict[str, tuple[datetime, _Parts, str]] = {
                 courses.file_series(user, label): (start, parts, scopes[label])
                 for label, parts in _file_steps(context, scope, rows, batch, span, longest=longest).items()
             }
@@ -472,10 +487,12 @@ def prepare_courses(context: Any) -> Pass:
     records = {key[0][2:] for key in known if key[0].startswith("r:")} | set(dirty)
     if not discovered:
         records |= set(_discovered(context))
+    owners = _owners(context, sorted(records))
+    records &= set(owners)  # a record that is gone has no row to show its series
     scope = _Scope(began, now, known, done, devices)
     for step in courses.STEPS:
         window = courses.window(step, now)
-        _advance_records(context, scope, {record: dirty.get(record) for record in records}, window)
+        _advance_records(context, scope, {record: dirty.get(record) for record in records}, owners, window)
         for user, rows in files.items():
             _advance_files(context, scope, user, rows, dirty=dirty_files, window=window)
     with transaction(context.pool) as connection:
