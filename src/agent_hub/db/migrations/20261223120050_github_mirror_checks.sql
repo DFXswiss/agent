@@ -21,8 +21,9 @@
 --   is a new run with a new ID;
 -- - `gh_status`: one row per status; GitHub gives every new status a new ID and never changes one, so a row is written
 --   once and the newest status of a context is the one with the highest ID;
--- - `gh_workflow_run`: one row per run, the attempt, then the rank, then `as_of` (`updated_at`), as GitHub's list of a
---   commit's runs shows each run at its newest attempt.
+-- - `gh_workflow_run`: one row per run and attempt, so the check suite and workflow file of every attempt stay; within a
+--   row the rank, then `as_of` (`updated_at`); a consumer reads each run at its newest attempt, as GitHub's list of a
+--   commit's runs shows it.
 --
 -- All three are of the class `projection` (`agent_hub.storage.history`), rebuilt from `hub.github_delivery_raw` by the
 -- projector itself (`agent_hub.ghmirror.rebuild`, which empties them too); nothing else deletes a row. The kinds of
@@ -66,7 +67,7 @@ CREATE TABLE hub.gh_status (
 CREATE INDEX gh_status_sha ON hub.gh_status (repository_id, sha, id);
 
 CREATE TABLE hub.gh_workflow_run (
-  id              bigint      PRIMARY KEY CHECK (id > 0),
+  id              bigint      NOT NULL CHECK (id > 0),
   repository_id   bigint      NOT NULL CHECK (repository_id > 0),
   head_sha        text        NOT NULL CHECK (head_sha ~ '^([0-9a-f]{40}|[0-9a-f]{64})$'),
   attempt         integer     NOT NULL CHECK (attempt > 0),
@@ -83,17 +84,21 @@ CREATE TABLE hub.gh_workflow_run (
   as_of           timestamptz NOT NULL,
   written_at      timestamptz NOT NULL,
   source          text        NOT NULL CHECK (source IN ('delivery', 'import', 'read')),
-  CHECK ((source = 'delivery') = (seq IS NOT NULL))
+  CHECK ((source = 'delivery') = (seq IS NOT NULL)),
+  PRIMARY KEY (id, attempt)
 );
-CREATE INDEX gh_workflow_run_head ON hub.gh_workflow_run (repository_id, head_sha, id);
--- the workflow run of a check run's suite (`agent_hub.ghmirror.ci.RUNS`), newest first
+-- a commit's runs newest first, each run's attempts newest first (`agent_hub.ghmirror.ci.WORKFLOW_RUNS`)
+CREATE INDEX gh_workflow_run_head ON hub.gh_workflow_run (repository_id, head_sha, id, attempt);
+-- the workflow run of a check run's suite, of whichever attempt it was (`agent_hub.ghmirror.ci.RUNS`)
 CREATE INDEX gh_workflow_run_suite ON hub.gh_workflow_run (repository_id, head_sha, check_suite_id, id);
 
 -- the commit a reason of a delivery of S4's events names where its payload names one, also when its object ID cannot be
 -- read (`agent_hub.ghmirror.store.Subject.head_sha`): the reason makes that commit `unknown` for a consumer
 -- (`agent_hub.ghmirror.ci.UNHELD`); NULL for every other reason, also every row of S3a
 ALTER TABLE hub.gh_sync_reason ADD COLUMN head_sha text CHECK (head_sha ~ '^([0-9a-f]{40}|[0-9a-f]{64})$');
-CREATE INDEX gh_sync_reason_head ON hub.gh_sync_reason (repository_id, head_sha) WHERE head_sha IS NOT NULL;
+-- the reasons that keep a commit `unknown`, the predicate written as `agent_hub.ghmirror.ci.UNHELD` writes it
+CREATE INDEX gh_sync_reason_head ON hub.gh_sync_reason (repository_id, head_sha)
+  WHERE head_sha IS NOT NULL AND (closed_at IS NULL OR kind = 'delivery');
 ALTER TABLE hub.gh_sync_reason DROP CONSTRAINT gh_sync_reason_kind_check;
 ALTER TABLE hub.gh_sync_reason ADD CONSTRAINT gh_sync_reason_kind_check CHECK (kind IN ('delivery', 'repository', 'pull',
   'label', 'comment', 'check_run', 'status', 'workflow_run'));
@@ -102,6 +107,10 @@ ALTER TABLE hub.gh_sync_reason ADD CONSTRAINT gh_sync_reason_kind_check CHECK (k
 -- the switch is on, so the deliveries stored before count as not projected until a rebuild with the switch on
 ALTER TABLE hub.gh_position ADD COLUMN checks_since bigint CHECK (checks_since >= 0);
 ALTER TABLE hub.gh_position ADD COLUMN checks_through bigint CHECK (checks_through > 0);
+-- whether the last rebuild's clearing emptied S4's tables (it does so only with the switch on, `rebuild.CLEARED`): a
+-- replay from position 0 starts the range at 0 only with this mark; true before any rebuild, when position 0 means that
+-- the projector has taken no delivery yet
+ALTER TABLE hub.gh_position ADD COLUMN checks_cleared boolean NOT NULL DEFAULT true;
 ALTER TABLE hub.gh_position DROP CONSTRAINT gh_position_clear_table_check;
 ALTER TABLE hub.gh_position ADD CONSTRAINT gh_position_clear_table_check CHECK (clear_table IN ('gh_a38_review',
   'gh_comment', 'gh_label', 'gh_pull', 'gh_repo', 'gh_check_run', 'gh_status', 'gh_workflow_run'));

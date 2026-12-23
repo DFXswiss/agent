@@ -18,8 +18,9 @@ requests it names and its creation time. Texts are no facts: a run's output, a s
 GitHub adds later has no rank: the payload is refused as `field_missing` with the field `<object>.status`.
 
 **The order key** (`Fact.order`, compared before the digest; `agent_hub.ghmirror.checkstore.decide`): a check run its
-rank, then `as_of` (`completed_at`, else `started_at`, else its suite's `updated_at`); a workflow run its attempt, its
-rank, then `as_of` (`updated_at`). A status is written once: GitHub never changes a status, a new one has a new ID.
+rank, then `as_of` (`completed_at`, else `started_at`, else its suite's `updated_at`); a workflow run, one row per run
+and attempt, its rank, then `as_of` (`updated_at`). A status is written once: GitHub never changes a status, a new one
+has a new ID.
 """
 
 from __future__ import annotations
@@ -119,7 +120,7 @@ class WorkflowRunFact:
 
     @property
     def order(self) -> tuple[Any, ...]:
-        return (self.attempt, RANK[self.status], self.as_of)
+        return (RANK[self.status], self.as_of)
 
 
 Fact = CheckRunFact | StatusFact | WorkflowRunFact

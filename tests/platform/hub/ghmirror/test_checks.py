@@ -10,7 +10,7 @@ missing or not current, never green) are each checked."""
 from __future__ import annotations
 
 import itertools
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -34,15 +34,21 @@ REPOSITORY = {
         "name": "Mirror",
         "full_name": "Invented-Org/Mirror",
         "owner": {"login": "Invented-Org", "id": 70, "type": "Organization"},
-        "updated_at": "2026-12-01T00:00:00Z",
+        "updated_at": "2026-11-01T00:00:00Z",
     },
     "organization": {"login": "Invented-Org", "id": 70},
     "sender": {"login": "dev-one", "id": 5, "type": "User"},
 }
+BASE = NOW.replace(microsecond=0) - timedelta(hours=1)
+"""The time of minute 0 of the payloads, an hour before their arrival (`NOW`), so no fact lies in the future."""
+
+
+def when(minute: int) -> datetime:
+    return BASE + timedelta(minutes=minute)
 
 
 def at(minute: int) -> str:
-    return (datetime(2026, 12, 23, 10, 0, tzinfo=UTC) + timedelta(minutes=minute)).isoformat().replace("+00:00", "Z")
+    return when(minute).isoformat().replace("+00:00", "Z")
 
 
 def run(
@@ -158,7 +164,7 @@ MIRROR = {
     "gh_status": "SELECT id, repository_id, sha, context, state, creator_login, as_of, source FROM hub.gh_status"
     " ORDER BY id",
     "gh_workflow_run": "SELECT id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status, conclusion,"
-    " pull_numbers, created_at, fact_digest, as_of, source FROM hub.gh_workflow_run ORDER BY id",
+    " pull_numbers, created_at, fact_digest, as_of, source FROM hub.gh_workflow_run ORDER BY id, attempt",
     "open_reasons": "SELECT kind, object_id, repository_id, cause, detail FROM hub.gh_sync_reason"
     " WHERE closed_at IS NULL ORDER BY kind, object_id, cause",
 }
@@ -208,7 +214,7 @@ def test_a_head_s_life_ends_in_its_rows(writer: Connection) -> None:
         (71, "agent/hub", "success", "hub[bot]"),
     ]
     assert [row[3:10] for row in rows["gh_workflow_run"]] == [
-        (1, ".github/workflows/ci.yml", 501, "completed", "success", [12], datetime(2026, 12, 23, 10, 0, tzinfo=UTC))
+        (1, ".github/workflows/ci.yml", 501, "completed", "success", [12], when(0))
     ]
     assert rows["open_reasons"] == []
 
@@ -239,17 +245,37 @@ def test_a_run_s_rank_never_goes_back(writer: Connection, older: dict[str, Any],
             assert one(writer, "SELECT status FROM hub.gh_check_run WHERE id = 1") == (older["check_run"]["status"],)
 
 
-def test_a_re_run_is_a_new_attempt_that_replaces_the_earlier_one(writer: Connection) -> None:
-    sent = [
-        Sent("workflow_run", workflow_run(1, "completed", 3, conclusion="failure")),
-        Sent("workflow_run", workflow_run(2, "requested", 4)),
-        Sent("workflow_run", workflow_run(2, "completed", 6, conclusion="success")),
+@pytest.mark.parametrize("kept", [True, False], ids=["suite_kept", "suite_per_attempt"])
+def test_a_re_run_keeps_each_attempt_and_its_actions_runs_count(writer: Connection, kept: bool) -> None:
+    """A re-run is a new attempt of the same workflow run: the mirror keeps a row per attempt, so the Actions check run
+    of attempt 1 and that of attempt 2 both find their workflow file, whether GitHub keeps the check suite across the
+    attempts or gives each attempt a new one; the consumer reads the run at its newest attempt, and the head is the
+    failure of attempt 1 and then the success of attempt 2, never `unknown`."""
+    suites = (500, 500) if kept else (501, 502)
+    first = [
+        Sent("workflow_run", workflow_run(1, "completed", 3, conclusion="failure", suite=suites[0])),
+        Sent("check_run", run(10, "completed", 3, conclusion="failure", name="build", suite=suites[0], app=ACTIONS)),
     ]
-    for order in itertools.permutations(sent):
-        rows = in_order(writer, list(order))
-        assert [(row[3], row[5], row[6], row[7]) for row in rows["gh_workflow_run"]] == [
-            (2, 502, "completed", "success")
-        ]
+    second = [
+        Sent("workflow_run", workflow_run(2, "requested", 4, suite=suites[1])),
+        Sent("workflow_run", workflow_run(2, "completed", 6, conclusion="success", suite=suites[1])),
+        Sent("check_run", run(11, "completed", 6, conclusion="success", name="build", suite=suites[1], app=ACTIONS)),
+    ]
+    expected = in_order(writer, first + second)
+    assert [(row[3], row[5], row[6], row[7]) for row in expected["gh_workflow_run"]] == [
+        (1, suites[0], "completed", "failure"),
+        (2, suites[1], "completed", "success"),
+    ]
+    for order in itertools.permutations(first + second):
+        assert in_order(writer, list(order)) == expected
+    with writer.transaction(force_rollback=True):
+        deliver(writer, first)
+        found = head(writer)
+        assert (found.state, found.counts) == ("failure", {"failure": 1})
+        deliver(writer, second)
+        found = head(writer)
+        assert (found.state, found.counts) == ("success", {"success": 1})
+        assert [(item.attempt, item.conclusion) for item in found.workflow_runs] == [(2, "success")]
 
 
 def test_a_fork_s_check_names_no_pull_request_and_is_read_by_its_head(writer: Connection) -> None:
@@ -353,7 +379,7 @@ def test_a_consumer_reads_the_checks_of_a_head(writer: Connection) -> None:
         found = head(writer)
         # the newest run of each App and name and the newest status of each context: lint, the re-run of test, agent/hub
         assert (found.state, found.counts, found.reasons) == ("success", {"success": 3}, ())
-        assert found.as_of == datetime(2026, 12, 23, 10, 6, tzinfo=UTC)
+        assert found.as_of == when(6)
         assert [item.id for item in found.runs] == [3, 2, 1]
         assert [(item.id, item.state, item.creator_login) for item in found.statuses] == [
             (71, "success", "hub[bot]"),
@@ -544,6 +570,87 @@ def test_a_rebuild_with_the_switch_off_leaves_s4_s_tables_as_they_are(
     assert not cleared & {"gh_check_run", "gh_status", "gh_workflow_run"}
     assert mirror(writer) == before
     assert head(writer, enabled=False).reasons == ("switch_off",)
+
+
+def test_a_nameless_delivery_stored_with_the_switch_off_keeps_its_commit_unknown_after_a_rebuild_with_it_on(
+    writer: Connection,
+) -> None:
+    """A delivery of S4 whose object ID cannot be read, taken with the switch off (skipped, no record), gets its record
+    of kind `delivery` with its commit in the replay of a rebuild with the switch on, so the head is `unknown`; a second
+    rebuild records it no second time."""
+    nameless = run(1, "completed", 2, conclusion="failure")
+    nameless["check_run"] = {key: value for key, value in nameless["check_run"].items() if key != "id"}
+    records = "SELECT count(*) FROM hub.gh_sync_reason WHERE kind = 'delivery' AND head_sha = %s"
+    with writer.transaction(force_rollback=True):
+        for item in (Sent("check_run", nameless), Sent("check_run", run(2, "completed", 3, conclusion="success"))):
+            stored(writer, item, NOW)
+        while projector.project_one(writer, NOW) is not None:  # the switch off
+            pass
+        assert one(writer, records, HEAD) == (0,)
+        for _ in range(2):
+            cli.request_rebuild(writer, NOW)
+            project_all(writer)
+            assert one(writer, records, HEAD) == (1,)
+            found = head(writer)
+            assert (found.state, found.reasons) == ("unknown", ("unsettled",))
+
+
+def _rebuild(writer: Connection, *, clearing: list[bool], replay: bool) -> None:
+    """A rebuild whose start and clearing steps run with the switch as `clearing` names step by step (the last value
+    for every further step) and whose replay runs with the switch `replay`."""
+    cli.request_rebuild(writer, NOW)
+    taken = 0
+    while True:
+        step = projector.project_one(writer, NOW, checks_on=clearing[min(taken, len(clearing) - 1)])
+        taken += 1
+        if step is None or step.name == "cleared":
+            break
+    while projector.project_one(writer, NOW, checks_on=replay) is not None:
+        pass
+
+
+@pytest.mark.parametrize(
+    ("clearing", "reason"),
+    [
+        ([False], "not_projected"),  # cleared with the switch off, replayed with it on
+        # the start, the repository and the run cleared with the switch on, then it goes off amid the statuses
+        ([True, True, True, True, False], "not_projected"),
+    ],
+    ids=["cleared_off_replayed_on", "off_partway_through_the_clearing"],
+)
+def test_a_replay_after_a_clearing_that_did_not_empty_s4_s_tables_is_not_projected(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, clearing: list[bool], reason: str
+) -> None:
+    """A replay from position 0 starts the range at 0 only when the clearing emptied S4's tables (`checks_cleared`):
+    else rows an earlier pass wrote stay beside the replayed ones, so the replay's range counts as not projected and
+    the head is `unknown`, until a rebuild with the switch on throughout."""
+    monkeypatch.setattr(rebuild, "BATCH", 1)
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("check_run", run(1, "completed", 2, conclusion="success"))])
+        deliver(writer, [Sent("status", status(70, "success", 2)), Sent("status", status(71, "success", 3))])
+        _rebuild(writer, clearing=clearing, replay=True)
+        found = head(writer)
+        assert (found.state, found.reasons) == ("unknown", (reason,))
+        _rebuild(writer, clearing=[True], replay=True)  # a rebuild with the switch on throughout covers the range
+        assert head(writer).state == "success"
+
+
+def test_two_copies_of_a_status_end_in_the_same_state_in_either_order(writer: Connection) -> None:
+    """A status is written once: a copy that arrives more than five minutes before the status's own time is refused
+    (`future`) only while the mirror does not hold the status; once held, a copy is nothing whenever it arrived."""
+    late = NOW + timedelta(minutes=30)
+    payload = status(70, "success", 5)
+    early_now = BASE - timedelta(hours=1)  # the status's time (minute 5) lies an hour after this arrival
+    open_reasons = "SELECT count(*) FROM hub.gh_sync_reason WHERE closed_at IS NULL"
+    ends = []
+    for order in ((early_now, late), (late, early_now)):
+        with writer.transaction(force_rollback=True):
+            for received in order:
+                deliver(writer, [Sent("status", payload)], received)
+            found = head(writer, now=max(order))
+            ends.append((mirror(writer)["gh_status"], one(writer, open_reasons), found.state, found.reasons))
+    assert ends[0] == ends[1]
+    assert ends[0][1:] == ((0,), "success", ())
 
 
 @pytest.mark.parametrize("table", ["gh_check_run", "gh_status", "gh_workflow_run"])

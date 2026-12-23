@@ -5,11 +5,13 @@ plan section 4.1, hub migration `20261223120050_github_mirror_checks`).
 transaction, through the step of `agent_hub.ghmirror.store.apply` (its delivery, time, reasons and replay), each
 statement by GitHub's identifier through a primary key (`STATEMENTS`):
 
-- a check run and a workflow run: the stored row's order key and digest (`FIND_*`, `FOR UPDATE`), the decision
+- a check run (by its ID) and a workflow run (by its ID and attempt, one row per attempt): the stored row's order key
+  and digest (`FIND_*`, `FOR UPDATE`), the decision
   (`decide`: no row, a later order key replaces it, an earlier one changes nothing; at the same order key the same
   digest is the same fact - a second hook's copy - and a different one is a tie, kept as the larger digest with the
   reason `tie`, as S3a decides), the write (`WRITE_*`) and the reasons (`store._Step.settle`);
-- a status: written once (`ADD_STATUS`, a second copy is nothing), since GitHub never changes a status.
+- a status: written once, since GitHub never changes a status: a status already held (`FIND_STATUS`) ends the step
+  before any check of its time, so a second copy is nothing whenever it arrived; else `ADD_STATUS`.
 
 A fact whose time lies more than five minutes after its delivery's arrival writes nothing and gets the reason `future`
 (`store._guarded`). Every reason of S4's kinds names the fact's commit (`store.Subject.head_sha`, column
@@ -34,24 +36,29 @@ RUN_COLUMNS = tuple(item.name for item in fields(CheckRunFact) if item.name != "
 WORKFLOW_RUN_COLUMNS = tuple(item.name for item in fields(WorkflowRunFact) if item.name != "as_of")
 
 
-def _upsert(table: str, columns: Sequence[str]) -> str:
+def _upsert(table: str, columns: Sequence[str], key: Sequence[str] = ("id",)) -> str:
     names = [*columns, "fact_digest", "seq", "as_of", "written_at"]
-    updated = ", ".join(f"{name} = EXCLUDED.{name}" for name in [*names, "source"] if name != "id")
+    updated = ", ".join(f"{name} = EXCLUDED.{name}" for name in [*names, "source"] if name not in key)
     return (
         f"INSERT INTO hub.{table} ({', '.join(names)}, source) VALUES ({', '.join(['%s'] * len(names))}, 'delivery')"
-        f" ON CONFLICT (id) DO UPDATE SET {updated}"
+        f" ON CONFLICT ({', '.join(key)}) DO UPDATE SET {updated}"
     )
 
 
 FIND_RUN = "SELECT status, as_of, fact_digest FROM hub.gh_check_run WHERE id = %s FOR UPDATE"
 WRITE_RUN = _upsert("gh_check_run", RUN_COLUMNS)
-FIND_WORKFLOW_RUN = "SELECT attempt, status, as_of, fact_digest FROM hub.gh_workflow_run WHERE id = %s FOR UPDATE"
-WRITE_WORKFLOW_RUN = _upsert("gh_workflow_run", WORKFLOW_RUN_COLUMNS)
+FIND_WORKFLOW_RUN = (
+    "SELECT status, as_of, fact_digest FROM hub.gh_workflow_run WHERE id = %s AND attempt = %s FOR UPDATE"
+)
+WRITE_WORKFLOW_RUN = _upsert("gh_workflow_run", WORKFLOW_RUN_COLUMNS, ("id", "attempt"))
+"""One row per run and attempt, so each attempt keeps its check suite and workflow file (`ci.RUNS` finds the workflow
+of a check run of any attempt by its suite)."""
+FIND_STATUS = "SELECT 1 FROM hub.gh_status WHERE id = %s"
 ADD_STATUS = (
     "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at, source)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id) DO NOTHING"
 )
-STATEMENTS = (FIND_RUN, WRITE_RUN, FIND_WORKFLOW_RUN, WRITE_WORKFLOW_RUN, ADD_STATUS)
+STATEMENTS = (FIND_RUN, WRITE_RUN, FIND_WORKFLOW_RUN, WRITE_WORKFLOW_RUN, FIND_STATUS, ADD_STATUS)
 """Every statement of S4's writes beside `store.STATEMENTS`; `tests/platform/hub/ghmirror/test_checks_timing.py`
 times each."""
 
@@ -104,13 +111,17 @@ def _run(step: _Step, fact: CheckRunFact) -> None:
 
 
 def _workflow_run(step: _Step, fact: WorkflowRunFact) -> None:
-    row = step.connection.execute(FIND_WORKFLOW_RUN, (fact.id,)).fetchone()
-    found = None if row is None else ((int(row[0]), RANK.get(str(row[1]), -1), row[2]), bytes(row[3]))
+    row = step.connection.execute(FIND_WORKFLOW_RUN, (fact.id, fact.attempt)).fetchone()
+    found = None if row is None else ((RANK.get(str(row[0]), -1), row[1]), bytes(row[2]))
     _write(step, "workflow_run", fact, found, WRITE_WORKFLOW_RUN)
 
 
 def _status(step: _Step, fact: StatusFact) -> None:
+    """A status is written once: a copy of a status already held writes nothing and is not judged by its time, so two
+    copies with different `received_at` end in the same state in either order."""
     subject = Subject("status", fact.id, fact.repository_id, fact.sha)
+    if step.connection.execute(FIND_STATUS, (fact.id,)).fetchone() is not None:
+        return
     if not _guarded(step, subject, INSERT, fact.as_of):
         return
     step.connection.execute(

@@ -2,8 +2,8 @@
 
 `head_checks(connection, repository_id, head_sha, now, enabled=...)` answers one `HeadChecks` in five statements, each
 by a primary key or an index: the projector's state (`POSITION`), the commit's check runs with the workflow file of
-each run's check suite (`RUNS`), its statuses (`STATUSES`), whether an open reason of S4's kinds names the commit
-(`UNHELD`), and its workflow runs (`WORKFLOW_RUNS`); each list newest first. The
+each run's check suite (`RUNS`), its statuses (`STATUSES`), whether a reason that holds names the commit (`UNHELD`),
+and its workflow runs, each at its newest attempt (`WORKFLOW_RUNS`); each list newest first. The
 rows are what the hub's readers read of a head today: the check runs with their name, App, suite, status and
 conclusion, the statuses with their context, state and the account that posted them, the workflow runs with their file,
 check suite, status, conclusion and the pull requests they name.
@@ -74,11 +74,13 @@ RUNS = (
     "SELECT r.id, r.app_id, r.app_slug, r.name, r.suite_id, r.status, r.conclusion, r.as_of, "
     + _OPEN.format(kind="check_run", alias="r")
     + ", (SELECT COALESCE(w.workflow_file, '') FROM hub.gh_workflow_run w WHERE w.repository_id = r.repository_id"
-    " AND w.head_sha = r.head_sha AND w.check_suite_id = r.suite_id ORDER BY w.id DESC LIMIT 1)"
+    " AND w.head_sha = r.head_sha AND w.check_suite_id = r.suite_id ORDER BY w.id DESC, w.attempt DESC LIMIT 1)"
     " FROM hub.gh_check_run r WHERE r.repository_id = %s AND r.head_sha = %s ORDER BY r.id DESC LIMIT %s"
 )
 """The commit's runs; the last column is the workflow file of the run's suite, `''` for a held workflow run without a
-file and NULL when the mirror holds no workflow run of the suite."""
+file and NULL when the mirror holds no workflow run of the suite. The mirror keeps a row per attempt of a workflow run
+(`gh_workflow_run`), so the suite of every attempt is found, whether GitHub keeps the suite across a re-run's attempts
+or gives each attempt a new one."""
 STATUSES = (
     "SELECT t.id, t.context, t.state, t.creator_login, t.as_of, "
     + _OPEN.format(kind="status", alias="t")
@@ -86,17 +88,21 @@ STATUSES = (
 )
 UNHELD = (
     "SELECT EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.repository_id = %s AND s.head_sha = %s"
-    " AND (s.closed_at IS NULL OR s.kind = 'delivery'))"
+    " AND s.head_sha IS NOT NULL AND (s.closed_at IS NULL OR s.kind = 'delivery'))"
 )
 """Whether a reason that names the commit (`gh_sync_reason.head_sha`, set only for S4's events) holds: an open reason
-of a check run, a status or a workflow run, or the closed record of a delivery whose object ID could not be read, which
-nothing closes for good; by the partial index `gh_sync_reason_head` of the reasons that name a commit."""
+of a check run, a status or a workflow run, or the record of a delivery whose object ID could not be read (kind
+`delivery`), which nothing closes and which holds for good. The predicate is written as the partial index
+`gh_sync_reason_head` writes it, so the read touches only the rows of that index for the commit, never the closed
+reasons of other kinds."""
 ACTIONS_SLUG = "github-actions"
 """The App of GitHub Actions, whose check suites always belong to a workflow run (module docstring)."""
 WORKFLOW_RUNS = (
-    "SELECT w.id, w.attempt, w.workflow_file, w.check_suite_id, w.status, w.conclusion, w.pull_numbers, w.created_at"
-    " FROM hub.gh_workflow_run w WHERE w.repository_id = %s AND w.head_sha = %s ORDER BY w.id DESC LIMIT %s"
+    "SELECT DISTINCT ON (w.id) w.id, w.attempt, w.workflow_file, w.check_suite_id, w.status, w.conclusion,"
+    " w.pull_numbers, w.created_at FROM hub.gh_workflow_run w WHERE w.repository_id = %s AND w.head_sha = %s"
+    " ORDER BY w.id DESC, w.attempt DESC LIMIT %s"
 )
+"""The commit's workflow runs, each at its newest attempt (one row per run, as GitHub's list of a commit's runs)."""
 STATEMENTS = (POSITION, RUNS, STATUSES, UNHELD, WORKFLOW_RUNS)
 """`tests/platform/hub/ghmirror/test_checks_timing.py` times each."""
 

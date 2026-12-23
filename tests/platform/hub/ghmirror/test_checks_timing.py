@@ -6,11 +6,14 @@ peak hour had 2 654 `check_run` and 2 134 `workflow_run` deliveries (plan sectio
 `RUNS_PER_HEAD` check runs each (75 peak hours of runs), `STATUSES_PER_HEAD` statuses per head and a workflow run per
 head, and `REASONS` reasons of S4's kinds in repository 1, every tenth open, each naming one of the commits; and the
 worst case the consumer reads, one commit (`WORST`) of repository 1, the repository whose reasons the index of the
-reasons by repository and commit holds, with ten times `ci.MAX_ROWS` check runs and statuses and thousands of workflow
-runs, of which the consumer's reads take only `ci.MAX_ROWS + 1` each, newest first by the head indexes. Measured: every
-statement of `checkstore.STATEMENTS`, the projector's `ADVANCE_CHECKS`, the consumer's `ci.STATEMENTS` and
-`ci.head_checks` on an ordinary and on the worst commit, and S4's batches of `rebuild.CLEAR`, each call, never an
-average; the plan of each reads by its index or key and no table whole but `hub.gh_total`."""
+reasons by repository and commit holds, with ten times `ci.MAX_ROWS` check runs and statuses, thousands of workflow
+runs of two attempts each and thousands of closed reasons of other kinds than `delivery` naming it, of which the
+consumer's reads take only `ci.MAX_ROWS + 1` each (the workflow runs at their newest attempt), newest first by the head
+indexes, and none of the closed reasons; and one commit (`MATCH_SHA`) that a record of kind `delivery` names. Measured:
+every statement of `checkstore.STATEMENTS`, the projector's `ADVANCE_CHECKS` and `RECORDED`, the consumer's
+`ci.STATEMENTS` and `ci.head_checks` on an ordinary and on the worst commit, `ci.UNHELD` on the worst and the matching
+commit, and S4's batches of `rebuild.CLEAR`, each call, never an average; the plan of each reads by its index or key and
+no table whole but `hub.gh_total`."""
 
 from __future__ import annotations
 
@@ -82,10 +85,21 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
     )
     owner.execute(
         "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,"
-        " conclusion, pull_numbers, fact_digest, seq, as_of, written_at, source) SELECT 10000000 + n, 1, %s, 1,"
-        " 'ci-' || n || '.yml', n, 'completed', 'success', '{}', sha256(n::text::bytea), 1, %s, %s, 'delivery'"
+        " conclusion, pull_numbers, fact_digest, seq, as_of, written_at, source) SELECT 10000000 + n, 1, %s, a,"
+        " 'ci-' || n || '.yml', n * 10 + a, 'completed', 'success', '{}', sha256((n * 10 + a)::text::bytea), 1, %s,"
+        " %s, 'delivery' FROM generate_series(1, %s) n, generate_series(1, %s) a",
+        (worst, NOW, NOW, WORST_FLOWS, WORST_ATTEMPTS),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, seq, opened_at, closed_at,"
+        " closed_seq, head_sha) SELECT gen_random_uuid(), 'check_run', 10000000 + n, 1, 'tie', 1, %s, %s, 2, %s"
         " FROM generate_series(1, %s) n",
-        (worst, NOW, NOW, WORST_FLOWS),
+        (NOW, NOW, worst, WORST_CLOSED),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, seq, opened_at, closed_at,"
+        " closed_seq, head_sha) VALUES (gen_random_uuid(), 'delivery', NULL, 1, 'field_missing', 3, %s, %s, 3, %s)",
+        (NOW, NOW, MATCH_SHA),
     )
     owner.execute("ANALYZE " + ", ".join(S4_TABLES))
 
@@ -94,10 +108,15 @@ MIDDLE = HEADS // 2
 MIDDLE_SHA = f"{MIDDLE:040x}"
 MIDDLE_REPO = (MIDDLE - 1) % REPOS + 1
 WORST = HEADS + 1
-"""The commit of the worst case of repository 1: `WORST_ROWS` runs and statuses and `WORST_FLOWS` workflow runs, as a
-cron workflow on a default branch's head gathers them (about 96 workflow runs a day)."""
+"""The commit of the worst case of repository 1: `WORST_ROWS` runs and statuses and `WORST_FLOWS` workflow runs of
+`WORST_ATTEMPTS` attempts each, as a cron workflow on a default branch's head gathers them (about 96 workflow runs a
+day), and `WORST_CLOSED` closed reasons of other kinds than `delivery` naming it, which `ci.UNHELD` must not read."""
 WORST_ROWS = 10 * ci.MAX_ROWS
 WORST_FLOWS = 5_000
+WORST_ATTEMPTS = 2
+WORST_CLOSED = 5_000
+MATCH_SHA = f"{HEADS + 2:040x}"
+"""A commit of repository 1 named by one record of kind `delivery`: the case in which `ci.UNHELD` finds its reason."""
 
 
 @pytest.mark.timing
@@ -110,6 +129,7 @@ def test_every_statement_of_s4_stays_within_100_ms(
     _store(writer)
     _consumer(writer, MIDDLE_REPO, MIDDLE_SHA, "middle")
     _consumer(writer, 1, f"{WORST:040x}", "worst")
+    _unheld(writer)
     _clear(writer)
     for label, slowest in sorted(SLOWEST.items(), key=lambda item: -item[1]):
         print(f"slowest {slowest:6.1f} ms  {label}")
@@ -126,7 +146,8 @@ def _store(writer: psycopg.Connection[Any]) -> None:
     run_id, digest, later = MIDDLE * 100 + 1, b"\x01" * 32, NOW + timedelta(days=1)
     finds: dict[str, tuple[Any, str]] = {
         checkstore.FIND_RUN: ((run_id,), "gh_check_run_pkey"),
-        checkstore.FIND_WORKFLOW_RUN: ((MIDDLE,), "gh_workflow_run_pkey"),
+        checkstore.FIND_WORKFLOW_RUN: ((MIDDLE, 1), "gh_workflow_run_pkey"),
+        checkstore.FIND_STATUS: ((MIDDLE * 10 + 1,), "gh_status_pkey"),
     }
     for statement, (params, index) in finds.items():
         _uses(writer, statement, params, index)
@@ -148,7 +169,14 @@ def _store(writer: psycopg.Connection[Any]) -> None:
     assert set(checkstore.STATEMENTS) == set(finds) | set(writes)
     advance = {"seq": RAW - 50, "now": NOW}
     _uses(writer, projector.ADVANCE_CHECKS, advance, "gh_position_pkey")
+    recorded = {"worst": (1, f"{WORST:040x}", 3), "match": (1, MATCH_SHA, 3)}
+    for params in recorded.values():
+        _uses(writer, projector.RECORDED, params, "gh_sync_reason_head")
+    assert writer.execute(projector.RECORDED, recorded["match"]).fetchone() is not None
+    assert writer.execute(projector.RECORDED, recorded["worst"]).fetchone() is None
     with writer.transaction(force_rollback=True):
+        for label, params in recorded.items():
+            _each_call(f"projector.RECORDED {label}", functools.partial(_fetch, writer, projector.RECORDED, params))
         for statement, (params, _) in finds.items():
             _each_call(statement[:40], functools.partial(_fetch, writer, statement, params))
         for statement, params in writes.items():
@@ -175,6 +203,19 @@ def _consumer(writer: psycopg.Connection[Any], repository_id: int, sha: str, lab
         _each_call(f"{label} {statement[:40]}", functools.partial(_fetch, writer, statement, params))
     checks = functools.partial(ci.head_checks, writer, repository_id, sha, NOW, enabled=True)
     _each_call(f"{label} ci.head_checks", checks)
+
+
+def _unheld(writer: psycopg.Connection[Any]) -> None:
+    """`ci.UNHELD` on the worst commit, whose thousands of closed reasons of other kinds the partial index leaves out,
+    and on the commit its one record of kind `delivery` names; and the newest attempt of each workflow run."""
+    cases = {"worst": ((1, f"{WORST:040x}"), False), "match": ((1, MATCH_SHA), True)}
+    for label, (params, held) in cases.items():
+        _uses(writer, ci.UNHELD, params, "gh_sync_reason_head")
+        assert writer.execute(ci.UNHELD, params).fetchone()[0] is held
+        _each_call(f"ci.UNHELD {label}", functools.partial(_fetch, writer, ci.UNHELD, params))
+    newest = writer.execute(ci.WORKFLOW_RUNS, (1, f"{WORST:040x}", ci.MAX_ROWS + 1)).fetchall()
+    assert len(newest) == ci.MAX_ROWS + 1
+    assert {row[1] for row in newest} == {WORST_ATTEMPTS}
 
 
 def _clear(writer: psycopg.Connection[Any]) -> None:

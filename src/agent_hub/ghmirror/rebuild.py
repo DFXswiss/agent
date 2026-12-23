@@ -102,18 +102,21 @@ REQUEST = (
 START = (
     "UPDATE hub.gh_position SET clearing = true, clear_table = 'gh_a38_review', cleared_through = 0,"
     " replay_until = GREATEST(COALESCE(replay_until, 0), seq), rebuild_requested_at = NULL, moved_at = %s,"
-    " checks_since = NULL, checks_through = NULL WHERE name = 'projector'"
+    " checks_since = NULL, checks_through = NULL, checks_cleared = false WHERE name = 'projector'"
 )
 """The start of a rebuild; it also ends the range S4's events were projected over (`projector.ADVANCE_CHECKS`), so the
-first step with the switch on after the position returned to 0 starts it again at 0 and any step with the switch off
-during the replay breaks it."""
+range starts at 0 again only when the clearing emptied S4's tables (`CLEARED`) and the first step after the position
+returned to 0 runs with the switch on, and any step with the switch off during the replay breaks it."""
 CLEARED_THROUGH = (
     "UPDATE hub.gh_position SET clear_table = %s, cleared_through = %s, moved_at = %s WHERE name = 'projector'"
 )
 CLEARED = (
     "UPDATE hub.gh_position SET clearing = false, clear_table = NULL, cleared_through = NULL, seq = 0,"
-    " replay_until = NULLIF(replay_until, 0), moved_at = %s WHERE name = 'projector'"
+    " replay_until = NULLIF(replay_until, 0), moved_at = %s, checks_cleared = %s WHERE name = 'projector'"
 )
+"""The end of the clearing; `checks_cleared` records whether it emptied S4's tables, which is so exactly when this
+step runs with the switch on: a step with it off skips S4's tables and ends here at once, and the clearing passes a
+table of S4 only once a step with the switch on found it empty (no delivery is projected while it clears)."""
 STATEMENTS = (*CLEAR.values(), REQUEST, START, CLEARED_THROUGH, CLEARED)
 """The statements of the rebuild beside the projector's; `tests/platform/hub/ghmirror/test_timing.py` times each."""
 
@@ -138,5 +141,5 @@ def clear_step(connection: Any, now: datetime, table: str, after: int, *, checks
             connection.execute(CLEARED_THROUGH, (name, last, now))
             return name
         after = 0
-    connection.execute(CLEARED, (now,))
+    connection.execute(CLEARED, (now, checks_on))
     return "cleared"

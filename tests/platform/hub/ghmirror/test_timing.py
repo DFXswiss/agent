@@ -565,8 +565,8 @@ def _rebuild(writer: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
         rebuild.CLEARED_THROUGH,
         rebuild.CLEARED,
     }
-    for statement in (rebuild.START, rebuild.CLEARED):
-        _uses(writer, statement, (NOW,), "gh_position_pkey")
+    _uses(writer, rebuild.START, (NOW,), "gh_position_pkey")
+    _uses(writer, rebuild.CLEARED, (NOW, True), "gh_position_pkey")
     _uses(writer, rebuild.CLEARED_THROUGH, ("gh_pull", 7, NOW), "gh_position_pkey")
     for table, statement in rebuild.CLEAR.items():
         _uses(writer, statement, (0, rebuild.BATCH), f"{table}_pkey")
@@ -574,7 +574,7 @@ def _rebuild(writer: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
         _each_call("rebuild.REQUEST", lambda: writer.execute(rebuild.REQUEST, (NOW,)).fetchone())
         _each_call("rebuild.START", lambda: writer.execute(rebuild.START, (NOW,)))
         _each_call("rebuild.CLEARED_THROUGH", lambda: writer.execute(rebuild.CLEARED_THROUGH, ("gh_pull", 7, NOW)))
-        _each_call("rebuild.CLEARED", lambda: writer.execute(rebuild.CLEARED, (NOW,)))
+        _each_call("rebuild.CLEARED", lambda: writer.execute(rebuild.CLEARED, (NOW, True)))
     writer.execute(rebuild.START, (NOW,))
     took: list[float] = []
     with migrated_db.connect(migrated_db.writer_role) as reader:

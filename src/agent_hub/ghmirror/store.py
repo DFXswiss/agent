@@ -280,7 +280,8 @@ def note_reason(
     """The reason of a delivery the projector could not apply: recorded closed for a delivery whose object cannot be
     read (`record_reason`), else opened for the object; when the object has an open one of the same cause from an
     earlier delivery, that one is superseded by one at this delivery (`SUPERSEDE`), so the open reason always names the
-    newest failing delivery. A replay calls it too for a delivery that fails again, never for kind `delivery`."""
+    newest failing delivery. A replay calls it too for a delivery that fails again, for kind `delivery` only where the
+    record names a commit no record of its delivery names yet (S4, `agent_hub.ghmirror.projector._failed`)."""
     if subject.kind == "delivery":
         record_reason(connection, subject, cause, seq, now, detail=detail)
         return

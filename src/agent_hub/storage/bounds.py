@@ -820,7 +820,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_status": ("latest", "one row per GitHub commit status, written once (ADR-2032 S4)"),
         "gh_workflow_run": (
             "latest",
-            "one row per GitHub Actions run at its newest attempt (ADR-2032 S4)",
+            "one row per GitHub Actions run and attempt, replaced by its newer fact (ADR-2032 S4)",
         ),
         "gh_pull_event": (
             "record",
