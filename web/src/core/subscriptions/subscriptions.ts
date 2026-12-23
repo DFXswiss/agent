@@ -51,6 +51,7 @@ import {
   type HubAddress,
   hubAddress,
   openAddressOf,
+  type OpenedAddress,
   ownProgramAddress,
   PROGRAM_KIND,
   type RowAddress,
@@ -353,6 +354,8 @@ export async function openSharedAddresses(
  * opened own records, by the address each names) and of the own login of the second program (opened from its stored
  * record when the list names one, one request) for every organization `own_addresses` of `list` names due or where the
  * stored one is another; each request only while `live()`.
+ * Each write names the version in the verified header of the record the load opened (`versions`, filled by
+ * `openSubscriptions`), never the `version` of `own_addresses`: the list and the records are read apart.
  * A verified record that names no address ends its stored ones; a record that did not open is written nothing.
  * `stale` when the hub refused a version a login replaced since the load: the page loads again.
  */
@@ -360,19 +363,24 @@ export async function syncOwnAddresses(
   context: RequestsContext,
   list: SubscriptionList,
   rows: readonly SubscriptionRow[],
+  versions: ReadonlyMap<string, number>,
   live: () => boolean,
 ): Promise<AddressesWritten> {
   const entries = addressEntries(isRecord(list.body) ? list.body.own_addresses : undefined);
   if (entries.length === 0) return { written: 0, stale: false };
-  const opened = new Map<string, string | null>();
+  const opened = new Map<string, OpenedAddress>();
   for (const row of rows) {
-    // a verified, opened own record: its address, or null when it names none (`shownEmail` checks it opened)
+    // a verified, opened own record: its version and its address, or null when it names none (`shownEmail` checks it
+    // opened); a row without the version of its opened record is never written
+    const version = versions.get(row.key);
+    if (version === undefined) continue;
     if (row.source === 'record' && row.code === null && row.status !== 'unverifiable' && !opening(row))
-      opened.set(row.key, shownEmail(row));
+      opened.set(row.key, { version, email: shownEmail(row) });
   }
   if (entries.some((entry) => entry.kind === PROGRAM_KIND) && live()) {
     const program = await ownProgramAddress(context);
-    if (program !== null && program !== 'unopened') opened.set(program.id, program.email);
+    if (program !== null && program !== 'unopened')
+      opened.set(program.id, { version: program.version, email: program.email });
   }
   const writes = await addressWrites(context.store.getState(), entries, opened);
   return writeAddresses(context, writes, live);
@@ -420,13 +428,14 @@ export function openedBody(body: unknown): Opened {
   };
 }
 
-/** Verifies and opens an own subscription record (module comment); `RequestError`/`CryptoError` with the code. */
+/** Verifies and opens an own subscription record (module comment), with the version of its verified header;
+ *  `RequestError`/`CryptoError` with the code. */
 export async function openSubscription(
   context: RequestsContext,
   id: string,
   answer: unknown,
   keys: readonly OwnKey[],
-): Promise<Opened> {
+): Promise<Opened & { readonly version: number }> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) throw new RequestError('unauthorized');
   const record = isRecord(answer) ? answer.record : null;
@@ -437,7 +446,8 @@ export async function openSubscription(
   const checked = await verifyCredential(record, sigKey);
   const key = keys.find((found) => found.epoch === checked.epoch);
   if (key === undefined) throw new RequestError('epoch_stale');
-  return openedBody(parseJson(await openCredential(key.key, record, sigKey)));
+  const opened = openedBody(parseJson(await openCredential(key.key, record, sigKey)));
+  return { ...opened, version: checked.version as number };
 }
 
 function recordRow(item: Listed, opened: Opened | null, code: string | null): SubscriptionRow {
@@ -728,8 +738,14 @@ export function listedRows(list: SubscriptionList): SubscriptionRow[] {
 
 /** Opens the records of `list` (module comment): the logs of the user's organizations, the own keys and every record
  *  are read side by side (the records at most `RECORD_READS` at once), then each record is verified and opened.
- *  Every load reads each record and the logs it needs from the hub again: nothing of an earlier load is reused. */
-export async function openSubscriptions(context: LoadContext, list: SubscriptionList): Promise<SubscriptionRow[]> {
+ *  Every load reads each record and the logs it needs from the hub again: nothing of an earlier load is reused.
+ *  `versions` receives the version in the verified header of every record that opened, by ID: the version the
+ *  owner's writes of its addresses name (`syncOwnAddresses`). */
+export async function openSubscriptions(
+  context: LoadContext,
+  list: SubscriptionList,
+  versions?: Map<string, number>,
+): Promise<SubscriptionRow[]> {
   const { listed, body } = list;
   const { userId, identity, profile } = context.store.getState().me;
   const own = meOrgs(profile).map((item) => item.org_id);
@@ -784,7 +800,9 @@ export async function openSubscriptions(context: LoadContext, list: Subscription
         return unloadedRow(item, requestErrorCode(error));
       }
       try {
-        return recordRow(item, await openSubscription(context, item.id, answer, opened), null);
+        const found = await openSubscription(context, item.id, answer, opened);
+        versions?.set(item.id, found.version);
+        return recordRow(item, found, null);
       } catch (failure) {
         const code = requestErrorCode(failure);
         // the record itself does not verify - unless only the session, the own keys or the logs were missing

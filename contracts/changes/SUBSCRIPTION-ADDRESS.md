@@ -52,6 +52,11 @@ It replaces the event kind `subscription.address` of the first amendment (sectio
   stores a cleared row, the form a login stores (no new reason, no migration).
 - The owner's upload of the primary record (`PUT /v1/me/credentials/{kind}`) clears the stored addresses when it names
   another account than the stored version, or none.
+- The owner's upload of a new version of the primary `openai_subscription` record, which names no account, clears the
+  stored addresses every time; a repeat of the stored bytes keeps them (Review 1 of pull request 2355).
+- The client's `version` is the one in the signed header of the record it opened, never `version` of
+  `own_subscription_address`, which the hub reads in another statement than the records (Review 1 of pull request
+  2355); the contract is unchanged.
 - An older client that sends no `version` is refused `400 request_invalid`; it never stores an address.
 - Fixtures `api/subscription-addresses.request/{valid/no-address,invalid/no-version,invalid/zero-version}.json`; the
   other fixtures of the request carry `version`.

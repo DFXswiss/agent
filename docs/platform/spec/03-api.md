@@ -3176,10 +3176,11 @@ The owner writes a person's own record for organizations the owner is an active 
 An organization that is no target, named twice, an epoch other than the organization's current one or a sealed text of another length `400 request_invalid` naming the item (`/addresses/<n>/...`).
 A login with a new account (`PUT /v1/device/subscriptions/{id}` with `request_id`) clears the stored addresses of the record in its transaction; renewals and re-seals keep them; every row keeps its author and time (`author_id`, `written_at`), and the table is append-only.
 A login stored through `PUT /v1/device/credentials/{owner}/{kind}` of a subscription kind with `request_id` clears them the same way.
-`version` is the record version the writer opened (`version` of its entry in `own_addresses` or `addresses`); another one than the stored record's is `409 version_conflict` with `detail.expected`, and the writer loads again.
+`version` is the version in the signed header of the record the writer opened, never `version` of its entry in `own_addresses` or `addresses` (read in another statement, it may be newer); another one than the stored record's is `409 version_conflict` with `detail.expected`, and the writer loads again.
 The hub takes the write under share locks of the named organizations' rows and of the record's row, so it never interleaves with a login, an upload or a change of an organization's members or epochs.
 `sealed` null ends the stored address of an organization (a cleared row, as a login stores): the writer's verified record names no address.
-The owner's upload of the primary record (`PUT /v1/me/credentials/claude_subscription`) clears them the same way when it names another account than the stored version, or none |
+The owner's upload of the primary record (`PUT /v1/me/credentials/claude_subscription`) clears them the same way when it names another account than the stored version, or none.
+The owner's upload of a new version of the second program's primary record (`PUT /v1/me/credentials/openai_subscription`), which names no account, clears them every time; a repeat of the stored bytes keeps them |
 | `GET /v1/orgs/{org}/subscriptions` **(ADR-1892, switch `org_subscriptions`)** | org:admin | → `{subscriptions:[subscription_row],program_records:[{kind,record}],rotation_due,owner_requests}`: its subscriptions as the own list has them, for every admin; `rotation_due`: a holder of the current epoch reads no more;
 `owner_requests {count,subscriptions}`: the ones waiting for an admin (the tile's rule).
 `program_records` (ADR-1882 as amended on 2026-12-21): the organization's primary `openai_subscription` record, at most one, sealed as stored, which an admin's client lists and seals again with every rotation of the organization's key.

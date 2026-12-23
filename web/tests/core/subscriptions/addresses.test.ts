@@ -135,16 +135,17 @@ describe('the address of a subscription sealed in its record', () => {
       refresh_token: 'refresh-not-real',
       expires_at: '2026-12-30T00:00:00.000Z',
     });
-    const id = (record.header as { id: string }).id;
+    const { id, version } = record.header as { id: string; version: number };
     t.client.on('GET /v1/me/credentials/openai_subscription', () => ({ record }));
     const found = await ownProgramAddress(t.context);
-    expect(found).toEqual({ id, email: 'own-gpt@example.com' });
+    // the version of the opened record's verified header: the version a write of its address names
+    expect(found).toEqual({ id, version, email: 'own-gpt@example.com' });
     expect(programAddress(found, id)).toEqual({ status: 'found', email: 'own-gpt@example.com' });
     // read again at the next call: nothing is kept
     await ownProgramAddress(t.context);
     expect(t.client.of('GET /v1/me/credentials/openai_subscription')).toHaveLength(2);
     // a token that names no address, a read that fails, no record
-    expect(programAddress({ id, email: null }, id)).toEqual({ status: 'missing', reason: 'program' });
+    expect(programAddress({ id, version, email: null }, id)).toEqual({ status: 'missing', reason: 'program' });
     t.client.on('GET /v1/me/credentials/openai_subscription', () => {
       throw new HubError('unavailable', 503);
     });
@@ -194,16 +195,53 @@ describe('the address of a subscription sealed in its record', () => {
       // a record that names no address and holds none stored: nothing to end
       { id: D, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org] },
     ]);
-    const opened = new Map<string, string | null>([
-      [A, 'same@example.com'],
-      [B, 'new@example.com'],
-      [C, 'seat@example.com'],
-      [D, null],
+    const opened = new Map([
+      [A, { version: 1, email: 'same@example.com' }],
+      [B, { version: 4, email: 'new@example.com' }],
+      [C, { version: 2, email: 'seat@example.com' }],
+      [D, { version: 1, email: null }],
     ]);
     expect(await addressWrites(t.store.getState(), entries, opened)).toEqual([
       { id: B, version: 4, email: 'new@example.com', orgs: [t.org] },
       { id: C, version: 2, email: 'seat@example.com', orgs: [t.org] },
     ]);
+  });
+
+  it('names the version of the record the writer opened, never the newer one of the list', async () => {
+    // Review 1 of #2355, finding 1: the list and the records are read apart, so a login may store version 4 in between;
+    // the answer then names version 4 next to the record of version 3 the writer opened. The write names 3, and the hub
+    // refuses it (`409 version_conflict`) instead of storing the former account's address under version 4
+    const t = await credWorld();
+    memberKey(t.store, t.org);
+    const entries = addressEntries([{ id: A, kind: 'claude_subscription', version: 4, sealed: [], due: [t.org] }]);
+    const writes = await addressWrites(
+      t.store.getState(),
+      entries,
+      new Map([[A, { version: 3, email: 'former@example.com' }]]),
+    );
+    expect(writes).toEqual([{ id: A, version: 3, email: 'former@example.com', orgs: [t.org] }]);
+    const sent: number[] = [];
+    t.client.on(`PUT /v1/subscriptions/${A}/addresses`, (body) => {
+      sent.push((body as { version: number }).version);
+      throw new HubError('version_conflict', 409);
+    });
+    expect(await writeAddresses(t.context, writes, () => true)).toEqual({ written: 0, stale: true });
+    expect(sent).toEqual([3]);
+  });
+
+  it('leaves out an organization whose verified log or key the browser no longer holds when it writes', async () => {
+    // `writeAddresses` reads the epochs and keys again: an organization whose log is gone since `addressWrites` (here
+    // one whose log the browser never held) is left out, and a write left without an organization sends nothing
+    const t = await credWorld();
+    const hub = addressesHub(t);
+    hub.take(A);
+    hub.take(B);
+    const writes = [
+      { id: A, version: 1, email: null, orgs: [OTHER_ORG] },
+      { id: B, version: 1, email: 'seat@example.com', orgs: [OTHER_ORG] },
+    ];
+    expect(await writeAddresses(t.context, writes, () => true)).toEqual(wrote(0));
+    expect(hub.puts).toEqual([]);
   });
 
   it('ends a stored address only for a verified record that names none, never for one that did not open', async () => {
@@ -219,7 +257,7 @@ describe('the address of a subscription sealed in its record', () => {
       { id: B, kind: 'claude_subscription', version: 2, sealed: [kept.sealed], due: [] },
     ]);
     // A opened and names no address; B did not open (not in the map)
-    const writes = await addressWrites(t.store.getState(), entries, new Map([[A, null]]));
+    const writes = await addressWrites(t.store.getState(), entries, new Map([[A, { version: 5, email: null }]]));
     expect(writes).toEqual([{ id: A, version: 5, email: null, orgs: [t.org] }]);
     const hub = addressesHub(t);
     hub.take(A);
@@ -305,14 +343,22 @@ describe('the address of a subscription sealed in its record', () => {
     hub.take(PERSON_REC);
     hub.take(programId);
     const list = await listSubscriptions(t.context);
-    expect(await syncOwnAddresses(t.context, list, [own(PERSON_REC, 'mine@example.com')], () => true)).toEqual(
-      wrote(2),
-    );
-    expect(hub.puts.map((put) => put.id)).toEqual([PERSON_REC, programId]);
+    const rows = [own(PERSON_REC, 'mine@example.com')];
+    // the versions of the records the load opened (`openSubscriptions`): each write names its record's
+    expect(await syncOwnAddresses(t.context, list, rows, new Map([[PERSON_REC, 2]]), () => true)).toEqual(wrote(2));
+    expect(hub.puts.map((put) => [put.id, put.version])).toEqual([
+      [PERSON_REC, 2],
+      [programId, (record.header as { version: number }).version],
+    ]);
+    // a row without the version of an opened record is never written
+    hub.puts.length = 0;
+    expect(await syncOwnAddresses(t.context, list, rows, new Map(), () => true)).toEqual(wrote(1));
+    expect(hub.puts.map((put) => put.id)).toEqual([programId]);
     // a list without entries writes nothing and reads no record
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
     const reads = t.client.of('GET /v1/me/credentials/openai_subscription').length;
-    expect(await syncOwnAddresses(t.context, await listSubscriptions(t.context), [], () => true)).toEqual(wrote(0));
+    const none = await listSubscriptions(t.context);
+    expect(await syncOwnAddresses(t.context, none, [], new Map(), () => true)).toEqual(wrote(0));
     expect(t.client.of('GET /v1/me/credentials/openai_subscription')).toHaveLength(reads);
   });
 
@@ -362,6 +408,29 @@ describe('the address of a subscription sealed in its record', () => {
       [D]: 'team@example.com',
       [PROGRAM_REC]: 'org-gpt@example.com',
     });
+  });
+
+  it("writes an organization's address under its opened record's version, not the answer's newer one", async () => {
+    // Review 1 of #2355, finding 1: the hub reads `addresses` and `records` of one answer in separate statements, so a
+    // login between them gives the records of version 1 next to `version` 2. Both writes - of a row the load opened (B)
+    // and of a record opened only for its address (D) - name version 1, and the hub refuses them
+    const { t, answer } = await orgWorld();
+    const newer = (id: string) => ({ id, kind: 'claude_subscription', version: 2, sealed: [], due: [t.org] });
+    t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({ ...answer, addresses: [newer(B), newer(D)] }));
+    memberKey(t.store, t.org);
+    const sent: [string, number][] = [];
+    for (const id of [B, D]) {
+      t.client.on(`PUT /v1/subscriptions/${id}/addresses`, (body) => {
+        sent.push([id, (body as { version: number }).version]);
+        throw new HubError('version_conflict', 409);
+      });
+    }
+    const found = await loadOrgSubscriptions(t.context, t.org);
+    expect(await syncOrgAddresses(t.context, found, () => true)).toEqual({ written: 0, stale: true });
+    expect(sent).toEqual([
+      [B, 1],
+      [D, 1],
+    ]);
   });
 
   it("rewrites an organization's address that opens to another one than its record, none due", async () => {

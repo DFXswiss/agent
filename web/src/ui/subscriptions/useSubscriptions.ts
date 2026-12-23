@@ -68,13 +68,15 @@ export function useSubscriptions(hold = false): SubscriptionsState {
   useEffect(() => {
     if (list === null || hold) return;
     let live = true;
-    openSubscriptions(app.tasks, list).then(
+    // the version in the verified header of every record this load opened: the version its address writes name
+    const versions = new Map<string, number>();
+    openSubscriptions(app.tasks, list, versions).then(
       (found) => {
         if (!live) return;
         // the addresses of the opened records for the members who may only use them (`syncOwnAddresses`, ADR-1892
         // section 6c): written in the background, only while this load is still the newest of the page; a write the
         // hub refused as stale (a login stored a newer version meanwhile) loads the page again
-        void syncOwnAddresses(app.tasks, list, found, () => live).then(
+        void syncOwnAddresses(app.tasks, list, found, versions, () => live).then(
           (done) => live && done.stale && reload(),
           () => undefined,
         );

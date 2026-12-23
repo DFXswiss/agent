@@ -25,6 +25,8 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
   request for every organization. Until then the row names the reason (`admins_login`, `owner_login`).
   The owner's own upload of the primary record (`PUT /v1/me/credentials/claude_subscription`) clears the same way when
   it names another account or none.
+  The owner's upload of a new version of the second program's record (`PUT /v1/me/credentials/openai_subscription`),
+  which names no account, clears them every time.
 - **Limit 2**: the operator's pool reaches organizations the operator is no member of; no writer of such an
   organization exists, so its rows stay without an address and name the reason (`outside`).
 - **Reads** (`annotate`, `own_addresses`): one statement each for every row of an answer (`CURRENT`, `MEMBERS`,

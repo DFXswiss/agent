@@ -450,18 +450,27 @@ def _plan(body: dict[str, Any]) -> dict[str, Any] | None:
     return {"type": body.get("subscription_type"), "tier": body.get("rate_limit_tier")}
 
 
-def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes], resigner: Resigner) -> dict[str, Any] | None:
+def _entry(
+    account: Account,
+    meta: dict[str, Any],
+    keys: dict[int, bytes],
+    resigner: Resigner,
+    versions: dict[str, int] | None = None,
+) -> dict[str, Any] | None:
+    """One own record of `list`; `versions` receives the version of its verified header when it opened."""
     answer = fetch(account, meta["id"])
     if answer is None:
         return None
     entry: dict[str, Any] = {"id": meta["id"], "primary": meta["primary"], **_reading(meta)}
     try:
-        _header, body = open_own(account, meta["id"], answer, keys)
+        header, body = open_own(account, meta["id"], answer, keys)
     except Unverifiable as error:
         # never usable, never offered to a session (ADR-082 section 9.14): no name, no use; the rotation of `CK` as
         # `next` only when it re-signs this record (a replaced agent of the user wrote it)
         hint = resigner.hint(answer.get("record")) if error.code == "author_not_writer" else {}
         return {**entry, "status": "unverifiable", "code": error.code, **hint}
+    if versions is not None:
+        versions[str(meta["id"])] = int(str(header["version"]))
     reading, need = meta.get("reading"), meta.get("need")
     unreadable = isinstance(reading, dict) and reading.get("unreadable") is True
     if isinstance(need, dict):
@@ -584,16 +593,22 @@ def _shared_groups(
     return groups
 
 
-def overview(account: Account, named: bool = True, addresses: dict[str, object] | None = None) -> dict[str, Any]:
+def overview(
+    account: Account,
+    named: bool = True,
+    addresses: dict[str, object] | None = None,
+    versions: dict[str, int] | None = None,
+) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last); the subscriptions of other owners the
     user's sessions may use apart, every one, under `shared` grouped by organization (`_shared_groups`, ADR-754).
     Without `named` the organizations and owners of `shared` are not read (the callers that need the own entries only:
     `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's `address` of
-    each shared row (`_shared_groups`)."""
+    each shared row (`_shared_groups`); `versions` the version of the verified header of every own record that opened
+    (`subaddresses.store` names it in each write)."""
     found, shared = listing(account)
     keys = account.cred_keys() if found else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
-    entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner)) is not None]
+    entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner, versions)) is not None]
     for entry in entries:
         # the one name of a subscription (owner order of 2026-12-23): its address, else why there is none
         entry.update(subaddresses.own_title(entry))

@@ -344,6 +344,40 @@ def test_an_owners_upload_of_another_account_clears_and_of_the_same_keeps(desk: 
     assert _reasons(studio, primary) == [("written",), ("login",), ("written",), ("login",)]
 
 
+def test_an_owners_upload_of_a_new_version_of_the_second_program_clears_its_addresses(desk: Any) -> None:
+    # Review 1 of #2355, finding 3: the owner's own upload of the second program's primary record
+    # (`PUT /v1/me/credentials/openai_subscription`) names no account (`account_ref`), so every newly stored version
+    # may hold another account and ends the stored addresses with the write; a repeat of the stored bytes keeps them
+    studio = Studio(desk)
+    owner = studio.scene.admin
+
+    def upload(version: int, record_id: str | None = None, *, repeat: Any = None) -> Any:
+        body = {"token": f"t-{version}", "refresh_token": "r", "account_id": f"acc-{version}", "kind": "oauth_login"}
+        record = repeat or desk.record(owner, "openai_subscription", version=version, body=body, record_id=record_id)
+        payload = {"record": record, "expected_version": record["header"]["version"] - 1}
+        response = owner.browser.put("/v1/me/credentials/openai_subscription", json=payload)
+        assert response.status_code == 200, response.text
+        return record
+
+    first = upload(1)
+    primary = str(first["header"]["id"])
+    _wrote(_write(owner, primary, _sealed(studio, primary, "own-gpt@example.com")))
+    assert _own_due(owner, primary) == []
+    second = upload(2, primary)
+    assert _reasons(studio, primary) == [("written",), ("login",)]
+    # the owner's client writes the address of the new version; a repeat of the stored bytes writes no version
+    _wrote(_write(owner, primary, _sealed(studio, primary, "other-gpt@example.com"), version=2))
+    upload(2, repeat=second)
+    assert _reasons(studio, primary) == [("written",), ("login",), ("written",)]
+
+
+def _own_due(owner: Any, record: str) -> list[str]:
+    """The organizations the owner's list names the address of `record` due in (`own_addresses`)."""
+    own = owner.browser.get("/v1/me/subscriptions").json()["own_addresses"]
+    [entry] = [item for item in own if item["id"] == record]
+    return list(entry["due"])
+
+
 def test_a_login_of_the_credentials_route_clears_the_addresses_and_a_renewal_keeps_them(desk: Any) -> None:
     # Limit 1 of ADR-1892 section 6c on the primary records (`PUT /v1/device/credentials/{owner}/{kind}`): the login a
     # device stores while answering a request clears the record's addresses in the transaction of its write, the

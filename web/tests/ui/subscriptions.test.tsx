@@ -15,7 +15,7 @@ import { ed25519KeyPair } from '../../src/core/crypto/keys';
 import { Secret } from '../../src/core/crypto/secret';
 import { buildPlatformEntries } from '../../src/core/log/entries';
 import { appendPlatform } from '../../src/core/log/platform';
-import { setPlatform } from '../../src/core/store/slices/orgs';
+import { addKeys, setPlatform } from '../../src/core/store/slices/orgs';
 import { KIND, OPERATOR_ROLE } from '../../src/core/subscriptions/subscriptions';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionsAllScreen, SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
@@ -54,7 +54,8 @@ import {
 import { actor, seed, T0 } from '../core/log/world';
 import { mount } from './chat-world';
 import { names } from './org-world';
-import { addresses, missingAddress, sealedAddress } from './addresses-world';
+import { addresses, memberKey, missingAddress, sealedAddress } from './addresses-world';
+import { epochKey, ORG as LOG_ORG } from '../../src/core/log/state';
 
 const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
 
@@ -2861,6 +2862,54 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
         .getAllByTestId('subscriptions.account')
         .map((found) => found.dataset.key),
     ).toEqual([id(2)]);
+  });
+});
+
+describe('the addresses of the own records for the members (ADR-1892 section 6c)', () => {
+  /** A page with one own record (version 1 sealed, the hub's `own_addresses` naming version 2 and the organization
+   *  due) and its figures. */
+  async function addressWorld() {
+    const t = await oneWorld({ ...SUBSCRIPTION, name: 'Team', use: POOL }, { measured_at: iso(FRESH) });
+    const own = { id: id(1), kind: KIND, version: 2, sealed: [], due: [t.org] };
+    t.client.on(LIST, () => ({ subscriptions: [item(1, { reading: measured() })], own_addresses: [own] }));
+    return t;
+  }
+
+  it('reads the list again when the hub refuses the write of an opened version a login replaced', async () => {
+    // Review 1 of #2355: the list names version 2 while the record the page opened is version 1 (a login stored the new
+    // one between the two reads); the write names 1, the hub refuses it, and the page reads its list again
+    const t = await addressWorld();
+    memberKey(t.store, t.org);
+    const sent: number[] = [];
+    let reads = 0;
+    t.client.on(`PUT /v1/subscriptions/${id(1)}/addresses`, async (body) => {
+      const { version } = body as { version: number };
+      sent.push(version);
+      if (version === 2) return { written: 1 };
+      // the login's version is the one the hub holds now
+      reads = t.client.of(LIST).length;
+      await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Team', use: POOL }, { version: 2 });
+      throw new HubError('version_conflict', 409);
+    });
+    mount(t, ALL, '/subscriptions/all');
+    await waitFor(() => expect(sent).toEqual([1, 2]));
+    // the second write follows a second read of the list, which the refusal started
+    expect(t.client.of(LIST).length).toBeGreaterThan(reads);
+    await opened();
+  });
+
+  it('keeps the page when a write fails before it reaches the hub, and reads nothing again', async () => {
+    const t = await addressWorld();
+    // a member key that cannot seal (of another length): sealing the address throws, the write is dropped quietly
+    const { epoch } = memberKey(t.store, t.org);
+    addKeys(t.store, t.org, new Map([[epochKey(LOG_ORG, t.org, epoch), Secret.of(new Uint8Array(5))]]));
+    mount(t, ALL, '/subscriptions/all');
+    toggle(await openedSection(), true);
+    expect(within(account(id(1))).getByTestId('subscriptions.account.title')).toHaveTextContent('claude@example.com');
+    const reads = t.client.of(LIST).length;
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(t.client.of(`PUT /v1/subscriptions/${id(1)}/addresses`)).toHaveLength(0);
+    expect(t.client.of(LIST)).toHaveLength(reads);
   });
 });
 

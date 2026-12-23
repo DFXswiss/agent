@@ -20,9 +20,10 @@
 //   hub names it due (missing, cleared by a login with a new account, sealed under an older epoch) or where the stored
 //   one opens to another address, one request per record (`PUT /v1/subscriptions/{id}/addresses`), each only while the
 //   load that read it is still the newest of its page (`live`).
-//   Each request names the record version the load read; a version the hub no longer holds is refused
-//   (`409 version_conflict`) and the page loads again. A verified record that names no address ends the stored ones
-//   (`sealed` null); a record that did not open is never written.
+//   Each request names the version in the signed header of the record the writer opened, never the version a list
+//   names beside it (that list and the record are read apart, so a login may store a new version in between); a version
+//   the hub no longer holds is refused (`409 version_conflict`) and the page loads again. A verified record that names
+//   no address ends the stored ones (`sealed` null); a record that did not open is never written.
 // - Limit 1: a login with a new account runs on a platform device that holds no member key; the hub clears the stored
 //   addresses with the record's write (`admins_login`, `owner_login`) and the next visit of the writer stores new ones.
 // - Limit 2: the operator's pool reaches organizations the operator is no member of; nobody can seal an address for
@@ -139,7 +140,8 @@ export async function openAddressOf(
 export interface AddressEntry {
   readonly id: string;
   readonly kind: string;
-  /** The record's version the hub stored when it answered: the version every write of this load names. */
+  /** The record's version the hub stored when it answered; a write names the version of the record it opened
+   *  (`OpenedAddress`), which may be older than this one. */
   readonly version: number;
   readonly sealed: readonly SealedAddress[];
   readonly due: readonly string[];
@@ -158,12 +160,19 @@ export function addressEntries(value: unknown): AddressEntry[] {
   });
 }
 
-/** What the writer opened of its records, by record ID: the address a verified record names, null when it names none.
- *  A record that did not open (a failed read, a record that does not verify) is not named: nothing of it is written. */
-export type OpenedAddresses = ReadonlyMap<string, string | null>;
+/** What the writer opened of one record: the version in its verified, signed header, and the address it names - null
+ *  when it names none. */
+export interface OpenedAddress {
+  readonly version: number;
+  readonly email: string | null;
+}
 
-/** The addresses of one record to write: the version the load read, the organizations, and the address its opened
- *  record names - null when it names none, which ends the stored ones. */
+/** What the writer opened of its records, by record ID (`OpenedAddress`). A record that did not open (a failed read, a
+ *  record that does not verify) is not named: nothing of it is written. */
+export type OpenedAddresses = ReadonlyMap<string, OpenedAddress>;
+
+/** The addresses of one record to write: the version of the record the writer opened, the organizations, and the
+ *  address that record names - null when it names none, which ends the stored ones. */
 export interface AddressWrite {
   readonly id: string;
   readonly version: number;
@@ -175,7 +184,9 @@ export interface AddressWrite {
  * What the writer's browser writes (module comment): for every entry whose record it opened (`opened`), the
  * organizations the hub names due and those whose stored address opens to another one or not at all - only those
  * whose current member key the browser holds. For a record that names no address, every organization that still holds
- * one, only those whose current epoch the browser knows from the verified log.
+ * one, only those whose current epoch the browser knows from the verified log. Each write names the version of the
+ * record it opened (`OpenedAddress`), never the entry's: a list whose `version` is newer than the record the writer
+ * opened makes the hub refuse the write (`409 version_conflict`) instead of storing the former account's address.
  */
 export async function addressWrites(
   state: StoreState,
@@ -184,9 +195,9 @@ export async function addressWrites(
 ): Promise<AddressWrite[]> {
   const writes: AddressWrite[] = [];
   for (const entry of entries) {
-    if (!opened.has(entry.id)) continue;
-    const found = opened.get(entry.id) ?? null;
-    const email = isAddress(found) ? found : null;
+    const found = opened.get(entry.id);
+    if (found === undefined) continue;
+    const email = isAddress(found.email) ? found.email : null;
     const orgs = new Set(email === null ? [] : entry.due);
     for (const item of entry.sealed) {
       if (email === null) {
@@ -197,7 +208,7 @@ export async function addressWrites(
       if (shown.status !== 'found' || shown.email !== email) orgs.add(item.orgId);
     }
     const writable = [...orgs].filter((org) => writableIn(state, org, email)).sort();
-    if (writable.length > 0) writes.push({ id: entry.id, version: entry.version, email, orgs: writable });
+    if (writable.length > 0) writes.push({ id: entry.id, version: found.version, email, orgs: writable });
   }
   return writes;
 }
@@ -229,9 +240,11 @@ export interface AddressesWritten {
   readonly stale: boolean;
 }
 
-/** Seals and stores `writes`, one request per record naming the version its load read, each only while `live()` (the
- *  load that read them is still the newest of its page and nobody signed out). A record whose write the hub refuses as
- *  stale (`409 version_conflict`) sets `stale`; another failure keeps its rows saying why, and the next load writes it
+/** Seals and stores `writes`, one request per record naming the version of the record its writer opened, each only
+ *  while `live()` (the load that read them is still the newest of its page and nobody signed out). The member keys
+ *  and epochs are read again here: an organization whose verified log or current key the browser no longer holds (a
+ *  log dropped since `addressWrites`) is left out of its write. A record whose write the hub refuses as stale
+ *  (`409 version_conflict`) sets `stale`; another failure keeps its rows saying why, and the next load writes it
  *  again. */
 export async function writeAddresses(
   context: Pick<RequestsContext, 'client' | 'store'>,
@@ -272,6 +285,8 @@ export async function writeAddresses(
 /** The owner's own login of the second program as its opened record names it. */
 export interface ProgramAddress {
   readonly id: string;
+  /** The version in the verified header of the opened record: the version a write of its address names. */
+  readonly version: number;
   /** The address its access token names (`tokenAddress`), null when it names none. */
   readonly email: string | null;
 }
@@ -286,7 +301,11 @@ export async function ownProgramAddress(context: RequestsContext): Promise<Progr
     const record = await fetchRecord(context, PROGRAM_KIND);
     if (record === null) return null;
     const opened = await openRecord(context, PROGRAM_KIND, record, await ownKeys(context, userId, identity));
-    return { id: String(opened.header.id), email: tokenAddress(isRecord(opened.body) ? opened.body.token : null) };
+    return {
+      id: String(opened.header.id),
+      version: opened.header.version as number,
+      email: tokenAddress(isRecord(opened.body) ? opened.body.token : null),
+    };
   } catch {
     return 'unopened';
   }
