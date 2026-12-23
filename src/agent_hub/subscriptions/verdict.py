@@ -73,8 +73,10 @@ from agent_hub.credentials.records import (
     identity_of,
 )
 from agent_hub.crypto import credential as credential_format
+from agent_hub.crypto import signed
 from agent_hub.crypto.encoding import b64u_decode
-from agent_hub.crypto.errors import CryptoError
+from agent_hub.crypto.errors import CryptoError, fail
+from agent_hub.crypto.keys import ed25519_verify
 from agent_hub.log.platform import PlatformState
 from agent_hub.log.wraps import cred_readers
 from agent_hub.orgs.logs import member_orgs, org_row, platform_state, verified_log
@@ -214,6 +216,21 @@ def _signed_digest(header_text: str, ct: bytes, sig: bytes, key: bytes) -> bytes
     return digest.digest()
 
 
+def verify_stored(header: object, ct: bytes, sig: bytes, key: bytes) -> dict[str, object]:
+    """`credential.verify_credential` of a stored record from its parsed header and its raw `ct` and `sig`: the checks
+    of `agent_hub.crypto.signed.verify` in its order - the header (`check_header`), the size, the signature - with the
+    same codes, without encoding `ct` and `sig` as base64url only for `verify` to decode them again (raw bytes always
+    give strict base64url text that decodes to them, so that check of `verify` cannot fail here). On the cold verdict
+    of an organization's 200 records, right after a restart before `warm`, the round trip was 11 % of the checks
+    (`tests/platform/hub/subscriptions/test_org_owned_timing.py`); `test_verdict.py` holds both to the same answers.
+    Kept here, not in the reference crypto, which `agent_runner.crypto` copies unchanged."""
+    checked = credential_format.check_header(header)
+    if len(ct) > credential_format.MAX_CT_BYTES:
+        fail("size_exceeded")
+    ed25519_verify(key, sig, signed.signature_text(credential_format.FORMAT, checked, ct))
+    return checked
+
+
 def _signed_epoch(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Any:
     """The epoch the header of a stored record names when its signature verifies under `key`, else None (step 3 of
     the module docstring). Kept by the digest of the exact stored bytes and the key (`_signed_digest`, the last
@@ -226,13 +243,9 @@ def _signed_epoch(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Any:
         if found in _SIGNED:
             _SIGNED.move_to_end(found)
             return _SIGNED[found]
-    # the stored raw bytes, checked as `verify_credential` checks the API form of the record (`record_json`) without
-    # encoding `ct` and `sig` as base64url only to decode them again: on a cold verdict of an organization's 200 records
-    # (after a restart, before `warm`) that round trip was about a quarter of the checks' time
-    # (`tests/platform/hub/subscriptions/test_org_owned_timing.py`, `test_verdict.py` for the same answers)
     header = json.loads(header_text)
     try:
-        epoch = credential_format.verify_stored_credential(header, ct, sig, key).get("epoch")
+        epoch = verify_stored(header, ct, sig, key).get("epoch")
     except CryptoError:
         epoch = None
     with _SIGNED_LOCK:

@@ -242,13 +242,13 @@ def test_a_stored_header_that_does_not_name_the_record_or_a_writer_is_unverifiab
 def _counted_checks(monkeypatch: Any) -> list[int]:
     """Counts the signature checks the verdict really runs (the ones `verdict._signed_epoch` did not keep)."""
     checks: list[int] = []
-    real = credential_format.verify_stored_credential
+    real = verdict.verify_stored
 
     def counted(header: Any, ct: bytes, sig: bytes, key: bytes) -> Any:
         checks.append(1)
         return real(header, ct, sig, key)
 
-    monkeypatch.setattr(credential_format, "verify_stored_credential", counted)
+    monkeypatch.setattr(verdict, "verify_stored", counted)
     return checks
 
 
@@ -298,7 +298,7 @@ def test_different_bytes_miss_the_kept_check_and_the_kept_checks_stay_bounded(de
     assert verdict._signed_digest("ab", b"c", b"s", key) != verdict._signed_digest("a", b"bc", b"s", key)
     assert verdict._signed_digest("a", b"b", b"cs", key) != verdict._signed_digest("a", b"bc", b"s", key)
     monkeypatch.setattr(verdict, "SIGNED_KEPT", 2)
-    monkeypatch.setattr(credential_format, "verify_stored_credential", lambda _header, _ct, _sig, _key: {"epoch": 1})
+    monkeypatch.setattr(verdict, "verify_stored", lambda _header, _ct, _sig, _key: {"epoch": 1})
     for index in range(4):
         verdict._signed_epoch(json.dumps({"n": index}), b"ct", b"sig", key)
     assert len(verdict._SIGNED) <= 2
@@ -314,7 +314,7 @@ def _outcome(check: Any) -> Any:
 
 
 def test_the_check_of_the_stored_bytes_answers_as_the_check_of_the_api_form(desk: Desk) -> None:
-    """`credential.verify_stored_credential` (the raw stored `ct` and `sig`, which `verdict._signed_epoch` checks since
+    """`verdict.verify_stored` (the raw stored `ct` and `sig`, which `verdict._signed_epoch` checks since
     the endpoint-4 repair of release suites run 51277376431) gives exactly the answer of `verify_credential` over the
     record's API form (`records.record_json`) - the checked header or the same refusal - for a good record and for each
     way a stored record can be wrong; so every verdict stays as it was."""
@@ -344,7 +344,7 @@ def test_the_check_of_the_stored_bytes_answers_as_the_check_of_the_api_form(desk
     for case in cases:
         text = case[0]
         api = _outcome(lambda c=case: credential_format.verify_credential(record_json(*c[:3]), c[3]))
-        stored = _outcome(lambda c=case: credential_format.verify_stored_credential(json.loads(c[0]), *c[1:]))
+        stored = _outcome(lambda c=case: verdict.verify_stored(json.loads(c[0]), *c[1:]))
         assert stored == api, (text, stored, api)
         answers.append(api)
     assert answers[0] == sealed["header"]
