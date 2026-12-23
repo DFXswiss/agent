@@ -19,6 +19,7 @@ import secrets
 import time
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -175,7 +176,7 @@ def test_a_login_with_a_new_account_clears_the_stored_addresses(desk: Any) -> No
     item = _sealed(studio, ours)
     assert _write(scene.admin, ours, item).status_code == 200
     with studio.hub.pool.connection() as connection, connection.transaction():
-        addresses.clear_for_login(connection, ours, studio.hub.clock())
+        addresses.clear_for_login(connection, UUID(ours), studio.hub.clock())
     assert _shared(scene.reader, ours) == {"sealed": None, "missing": "admins_login"}
     listed = scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions?records=sealed")
     assert listed.status_code == 200, listed.text
@@ -183,7 +184,7 @@ def test_a_login_with_a_new_account_clears_the_stored_addresses(desk: Any) -> No
     assert (due["sealed"], due["due"]) == ([], [studio.org])
     # a second clear appends nothing: only a sealed address is cleared
     with studio.hub.pool.connection() as connection, connection.transaction():
-        addresses.clear_for_login(connection, ours, studio.hub.clock())
+        addresses.clear_for_login(connection, UUID(ours), studio.hub.clock())
     assert studio.rows("SELECT count(*) FROM hub.subscription_address WHERE record_id = %s", ours) == [(2,)]
     # the admin's next visit writes the new one; it is the current one again
     item = _sealed(studio, ours, "new@example.com")
@@ -239,7 +240,7 @@ def test_the_reasons_without_an_address(desk: Any) -> None:
     assert all(item["sealed"] is None for item in found)
     assert _write(scene.admin, mine, _sealed(studio, mine)).status_code == 200
     with studio.hub.pool.connection() as connection, connection.transaction():
-        addresses.clear_for_login(connection, mine, studio.hub.clock())
+        addresses.clear_for_login(connection, UUID(mine), studio.hub.clock())
         [cleared] = addresses.annotate(connection, [addresses.Wanted(mine, person, (studio.org,))])
     assert cleared == {"sealed": None, "missing": "owner_login"}
 
@@ -357,7 +358,7 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
     for rid in ids[:TRIES]:
         with studio.hub.pool.connection() as connection, connection.transaction():
             started = time.perf_counter()
-            addresses.clear_for_login(connection, rid, studio.hub.clock())
+            addresses.clear_for_login(connection, UUID(rid), studio.hub.clock())
             seconds = time.perf_counter() - started
         figures["clear_for_login"] = max(figures.get("clear_for_login", 0.0), seconds)
     report(figures)

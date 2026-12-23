@@ -215,8 +215,10 @@ class World:
 
     # -- the client the gate holds ------------------------------------------------------------------------------------
 
-    def _get(self, path: str, query: dict[str, list[str]]) -> Any:  # noqa: PLR0911 - one answer per route
+    def _get(self, path: str, query: dict[str, list[str]]) -> Any:
         prefix = f"/repos/{REPO}"
+        if path == prefix:  # the repository, as a round reads its rule (`approval_gate.rule_of`)
+            return {"full_name": REPO, "default_branch": "develop"}
         if path == f"{prefix}/pulls/{NUMBER}":
             return self.pull()
         if path == f"{prefix}/git/ref/heads/develop":
@@ -224,24 +226,29 @@ class World:
         if path.startswith(f"{prefix}/compare/"):
             earlier, later = path.rsplit("/", 1)[1].split("...")
             return self.compare(earlier, later)
+        files = (f"{prefix}/contents/", f"{prefix}/git/trees/")
+        if path.startswith(files) or (path.startswith(f"{prefix}/commits/") and path.count("/") == 5):
+            return self._get_git(prefix, path, query)
+        return self._get_other(prefix, path)
+
+    def _get_git(self, prefix: str, path: str, query: dict[str, list[str]]) -> Any:
+        """A file, a tree or a commit at a ref of the fake repository; None for an unknown ref or path."""
         if path.startswith(f"{prefix}/contents/"):
             ref = (query.get("ref") or [""])[0]
             ref = self.tip if ref == "develop" else ref
             content = self.files_at(ref).get(unquote(path.split("/contents/", 1)[1])) if ref in self.parents else None
-            if content is None:
-                return None
-            return {"type": "file", "encoding": "base64", "content": base64.b64encode(content).decode()}
+            encoded = None if content is None else base64.b64encode(content).decode()
+            return None if encoded is None else {"type": "file", "encoding": "base64", "content": encoded}
         if path.startswith(f"{prefix}/git/trees/"):
             sha = path.rsplit("/", 1)[1]
-            if sha not in self.parents:
-                return None
-            return {"tree": [{"path": name, "type": "blob"} for name in self.files_at(sha)], "truncated": False}
-        if path.startswith(f"{prefix}/commits/") and path.count("/") == 5:
-            ref = path.rsplit("/", 1)[1]
-            sha = self.tip if ref == "develop" else ref
-            if sha not in self.parents:
-                return None
-            return {"sha": sha, "commit": {"committer": {"date": COMMITTED}}}
+            tree = [{"path": name, "type": "blob"} for name in self.files_at(sha)] if sha in self.parents else None
+            return None if tree is None else {"tree": tree, "truncated": False}
+        ref = path.rsplit("/", 1)[1]
+        sha = self.tip if ref == "develop" else ref
+        return {"sha": sha, "commit": {"committer": {"date": COMMITTED}}} if sha in self.parents else None
+
+    def _get_other(self, prefix: str, path: str) -> Any:
+        """The status, a collaborator's permission and the patterns variable; None for every other route."""
         if path == f"{prefix}/commits/{self.head}/status":
             return {"sha": self.head, "statuses": [], "total_count": 0}
         if path.startswith(f"{prefix}/collaborators/"):
@@ -436,11 +443,13 @@ def meeting_a38(*, report_base: str = RECORDED) -> World:
     return world
 
 
-def judged(world: World, policy: approval_policy.Policy = POLICY) -> tuple[str, str]:
-    """The gate's whole judgment of the pull request (`judge`, as a round runs it) and the check run it published."""
+def judged(world: World, policy: approval_policy.Policy = POLICY, *, classes: bool = False) -> tuple[str, str]:
+    """The gate's whole judgment of the pull request (`judge`, as a round runs it) and the check run it published;
+    `classes`: the hub's switch `finding_classes` (ADR-2294), named only while it is on, as a round names it."""
     world.calls.clear()  # a new daemon state and a new count of requests for every judgment
     gate = approval_gate.Gate(clock=lambda: 100.0)
-    asyncio.run(approval_gate.judge(world, gate, policy, RULE, repo=REPO, number=NUMBER))  # type: ignore[arg-type]
+    named: dict[str, Any] = {"classes": True} if classes else {}
+    asyncio.run(approval_gate.judge(world, gate, policy, RULE, repo=REPO, number=NUMBER, **named))  # type: ignore[arg-type]
     return world.verdict()
 
 

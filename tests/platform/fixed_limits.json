@@ -3161,7 +3161,17 @@
    "/oneOf/0/properties/visual_comment/properties/number/maximum": "integer",
    "/oneOf/0/properties/visual_record/properties/defects/maximum": "answer",
    "/oneOf/0/properties/visual_record/properties/files/maximum": "answer",
-   "/oneOf/0/properties/visual_record/properties/number/maximum": "integer"
+   "/oneOf/0/properties/visual_record/properties/number/maximum": "integer",
+   "/$defs/review_once_count/properties/defects/anyOf/0/maximum": "integer",
+   "/$defs/review_once_count/properties/merge_blockers/anyOf/0/maximum": "integer",
+   "/$defs/review_once_count/properties/posted/anyOf/0/maxItems": "answer",
+   "/$defs/review_once_flag/properties/defects/anyOf/0/maximum": "integer",
+   "/$defs/review_once_flag/properties/posted/anyOf/0/maxItems": "answer",
+   "/$defs/review_posted_count/properties/comment_id/maximum": "integer",
+   "/$defs/review_posted_count/properties/defects/anyOf/0/maximum": "integer",
+   "/$defs/review_posted_count/properties/merge_blockers/anyOf/0/maximum": "integer",
+   "/$defs/review_posted_flag/properties/comment_id/maximum": "integer",
+   "/$defs/review_posted_flag/properties/defects/anyOf/0/maximum": "integer"
   },
   "contracts/api/device-operations.response.json": {
    "/oneOf/0/properties/mac_booking/oneOf/0/properties/minimum_hours/maximum": "setting",

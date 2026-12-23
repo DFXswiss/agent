@@ -421,8 +421,7 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     )
     assert "sealed" not in str(listed)  # the sealed address is opened, never shown
     assert (second["label"], second["use"]) == (f"shared-{pooled[-8:]}", {"pool": True, "orgs": []})
-    assert (second["week_percent"], second["state"]["usable"]) == (70.0, True)
-    assert "device_id" not in second
+    assert (second["week_percent"], second["state"]["usable"], "device_id" in second) == (70.0, True, False)
     assert (second["mine"]["five_hour"]["tokens"], second["mine"]["five_hour"]["estimated_percent"]) == (4000, 20.0)
     assert len(second["tasks"]) == 1
     assert (third["measured_at"], third["state"], third["tasks"]) == (None, None, [])

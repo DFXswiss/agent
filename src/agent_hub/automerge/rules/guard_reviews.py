@@ -390,11 +390,13 @@ async def guard_reviews(
     guard_user_id: int,
     model: str | None,
     fallback: str | None = None,
+    classes: bool = False,
 ) -> GuardReviews:
     """The review facts of `head` (`automerge.guard_sync` after the pull request was read; module docstring): the
     comments of the pull request, its file list (`markdown_only`) and GitHub's answers through `get`; `fallback` the
     model a Review 2 may name instead of `model` for a pull request whose task fell back (ADR-1882 amendment of
-    2026-12-23). A failure of the copied code fails closed (`GuardReviews()`); only `RateLimited` is raised."""
+    2026-12-23); `classes` the switch `finding_classes` (ADR-2294: a v2 block counts `merge_blockers` in place of
+    `blocks_merge`). A failure of the copied code fails closed (`GuardReviews()`); only `RateLimited` is raised."""
     try:
         rules_bound = await review_rules_bound(get, repo, snap.base_sha)
         committed_at = await head_committed_at(get, repo, head)
@@ -423,6 +425,7 @@ async def guard_reviews(
             "covered_at": covered,
             "ancestry_unavailable": unread,
             "stale_heads": stale,
+            "classes": classes,
         }
         first, _reasons = select_review_comment(comments, **args)
         status, second = _second_run_selection(comments, **args)
