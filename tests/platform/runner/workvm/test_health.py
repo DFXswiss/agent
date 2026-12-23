@@ -4,6 +4,7 @@ teardown of a silent VM does not wait for calls that time out."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -11,12 +12,15 @@ from typing import Any
 import pytest
 
 from agent_runner.store.migrate import migrate
+from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.workvm import manager, service
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import LIVE_ASK_SECONDS, UNRESPONSIVE_SECONDS, GuestState, WorkVms
 from agent_runner.workvm.records import WorkVm
 
-from .kit import World, session
+from .kit import TASK_B, World, session
+
+SECOND_SESSION = "0193000a-0000-7000-8000-0000000000b2"
 
 
 @pytest.fixture
@@ -292,16 +296,13 @@ def test_a_restarted_runner_asks_no_new_link_for_a_vm_that_holds_one(world: Worl
     assert _asks(world, vm_id) == ["list"]  # asked itself once, then answered through the hub
 
 
-def test_without_a_link_or_the_hubs_state_every_vm_is_asked_as_before(world: World) -> None:
+def test_without_the_hubs_state_every_vm_is_asked_as_before_and_no_link_is_asked_for(world: World) -> None:
     async def body(vms: WorkVms) -> str:
         async def unread() -> dict[str, GuestState]:
             raise RuntimeError("hub unreachable")
 
-        async def broken(vm: WorkVm) -> bytes | None:
-            raise RuntimeError("hub unreachable")
-
-        vms.deps.guest_links = lambda: True
-        vms.deps.guest_states, vms.deps.guest_link = unread, broken
+        _linking(vms, {}, [])
+        vms.deps.guest_states = unread
         vm = await vms.obtain(session(), scope="task", cpus=4)
         world.shell_calls.clear()
         await vms.health_pass()
@@ -310,9 +311,67 @@ def test_without_a_link_or_the_hubs_state_every_vm_is_asked_as_before(world: Wor
 
     vm_id = world.run(body)
     assert _asks(world, vm_id) == ["list", "list"]
-    assert world.guest_codes == []
-    assert sum("runner.workvm guest_link_unread" in line for line in world.logs) == 1  # asked for once per VM
+    assert world.guest_codes == []  # a pass whose read failed asks for no link
     assert sum("runner.workvm guest_states_unread" in line for line in world.logs) == 2
+
+
+def test_a_refused_link_is_asked_for_again_in_the_next_pass(world: World) -> None:
+    """Fix 1 of Review 1, fourth pass: a `429` while the hub makes another link of the device (or any other refusal
+    or failure) leaves the VM unlinked, and the next pass asks again - once per pass - and then hands the code."""
+    answers: list[Any] = [HubRefusal(429, "rate_limited"), HubTransportError("hub_unreachable"), GRANT]
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> str:
+        async def guest_link(vm: WorkVm) -> bytes | None:
+            asked.append(vm.id)
+            answer = answers.pop(0)
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
+
+        _linking(vms, {})
+        vms.deps.guest_link = guest_link
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        for _ in range(4):
+            await vms.health_pass()
+        return vm.id
+
+    vm_id = world.run(body)
+    assert asked == [vm_id] * 3  # once per pass until the hub gave the link, then never again
+    assert _asks(world, vm_id) == ["list", "list", "guestlink.link", "list"]
+    assert world.guest_codes == [(vm_id, GRANT)]
+    assert sum("runner.workvm guest_link_unread" in line for line in world.logs) == 2
+
+
+def test_the_links_of_one_pass_are_asked_for_one_after_the_other(world: World) -> None:
+    """Fix 1 of Review 1, fourth pass: the hub makes a device's links in turn, so the runner never asks for two at
+    once - two new VMs of one pass each get their link in the same pass."""
+    in_flight: list[int] = [0]
+    widest: list[int] = [0]
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> tuple[str, str]:
+        async def guest_link(vm: WorkVm) -> bytes | None:
+            in_flight[0] += 1
+            widest[0] = max(widest[0], in_flight[0])
+            await asyncio.sleep(0.01)  # really yields, so a concurrent ask would overlap
+            asked.append(vm.id)
+            in_flight[0] -= 1
+            return GRANT
+
+        _linking(vms, {})
+        vms.deps.guest_link = guest_link
+        first = await vms.obtain(session(), scope="task", cpus=4)
+        second = await vms.obtain(session(SECOND_SESSION, task_id=TASK_B), scope="task", cpus=4)
+        world.shell_calls.clear()
+        await vms.health_pass()
+        return first.id, second.id
+
+    first, second = world.run(body)
+    assert widest == [1]
+    assert sorted(asked) == sorted([first, second])
+    assert sorted(vm for vm, _code in world.guest_codes) == sorted([first, second])
 
 
 def test_no_route_is_called_unless_the_device_state_names_the_links(world: World) -> None:

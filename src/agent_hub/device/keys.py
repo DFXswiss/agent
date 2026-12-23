@@ -35,6 +35,16 @@ PENDING = "pending_certification"
 REVOKED_STATES = frozenset({"decertified", "removed"})
 
 
+RESOLVE = (
+    "SELECT d.state, d.sig_pub, p.disabled_at IS NOT NULL, d.kind,"
+    " d.kind = 'org' AND NOT EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = d.owner_org"
+    " AND m.principal_id = d.id AND m.removed_seq IS NULL)"
+    " FROM hub.device d JOIN hub.principal p ON p.id = d.id WHERE d.id = %s"
+)
+"""The one statement of the key lookup of every device request (`resolve_device`); `d.kind` is read in it for
+the device state's section `guest_links` (ML-06), so that section needs no statement of its own."""
+
+
 def key_id_of(device_id: UUID | str) -> str:
     """The key ID of a device: `device.` and the UUID without dashes."""
     return DEVICE_PREFIX + UUID(str(device_id)).hex
@@ -45,13 +55,7 @@ def resolve_device(context: KeyContext, key_id: str) -> ResolvedKey | None:
     device_id = UUID(hex=key_id[len(DEVICE_PREFIX) :])
     signals.bind(context)
     with context.pool.connection() as connection:
-        row = connection.execute(
-            "SELECT d.state, d.sig_pub, p.disabled_at IS NOT NULL, d.kind,"
-            " d.kind = 'org' AND NOT EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = d.owner_org"
-            " AND m.principal_id = d.id AND m.removed_seq IS NULL)"
-            " FROM hub.device d JOIN hub.principal p ON p.id = d.id WHERE d.id = %s",
-            (device_id,),
-        ).fetchone()
+        row = connection.execute(RESOLVE, (device_id,)).fetchone()
     if row is None:
         return None
     state, sig_pub, disabled, kind, left_org = row

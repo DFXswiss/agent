@@ -720,8 +720,8 @@ class Deps:
     """Raises the alarm of a work VM that has not answered for `UNRESPONSIVE_SECONDS` (VM, seconds; HOT-45)."""
     guest_links: Callable[[], bool] = field(default_factory=lambda: _no_guest_links)
     """Whether the hub's device state names `guest_links` (ML-06, the switch `guest_hub_link`,
-    `service.guest_links_named`): only then does the health pass call `guest_link` and `guest_states`; absent (the
-    switch off, an organization's own device, an older hub) the device calls neither route. Default: no."""
+    `service.guest_links_named`): only then does the device call `guest_link`, `guest_states` and `guest_end`;
+    absent (the switch off, an organization's own device, an older hub) it calls none of them. Default: no."""
     guest_link: Callable[[WorkVm], Awaitable[bytes | None]] = field(default_factory=lambda: _no_guest_link)
     """The hub's link of the VM's guest (`POST /v1/device/guest-links`, ML-06): the stdin of `jobs.link_argv`, the
     single-use code and the hub's address the device hands to the VM once and keeps nothing of (`service.HubLink`);
@@ -4037,15 +4037,19 @@ class WorkVms:
         none extends it (`unheard`). VMs no longer running are forgotten.
 
         The guest's own link to the hub (ML-06, first part), only while the hub's device state names `guest_links`
-        (`Deps.guest_links`; else neither route is called and nothing changes): a VM whose link the hub reads `live`
-        (its guest reported within the hub's bound and its job helper answered, `Deps.guest_states`) answered
+        (`Deps.guest_links`; else no guest link route is called and nothing changes): a VM whose link the hub reads
+        `live` (its guest reported within the hub's bound and its job helper answered, `Deps.guest_states`) answered
         through the hub, and this pass starts no process for it - until `LIVE_ASK_SECONDS` after the VM last
         answered an ask itself, when it is asked as before; a failed ask counts as before and the VM is asked at every
         pass until it answers. Every other VM is asked as before. The first time a running VM is asked, the hub is
-        asked for its link once (`Deps.guest_link`) - never while the hub names an enrolled link of the VM (it holds
-        one, also after a restart of the runner); when it gives one, that one ask is `jobs.link_argv` with the code on
-        stdin instead of `list`: the VM's guest signs in and starts its reports, and the answer of its job helper is
-        the answer of the ask. Without a link (an older hub or image, no answer) nothing else changes."""
+        asked for its link (`Deps.guest_link`) - never while the hub names an enrolled link of the VM (it holds one,
+        also after a restart of the runner), and not in a pass whose read of the hub's state failed. The links of one
+        pass are asked for one after the other before the VMs are asked, as the hub makes a device's links one at a
+        time; a VM whose link the hub gave or has no route for (`404`) is not asked for one again, and one whose ask
+        was refused or failed (a `429` while another link is made, a transport failure) is asked for one in the next
+        pass again - once per pass. When the hub gives a link, the VM's one ask of the pass is `jobs.link_argv` with
+        the code on stdin instead of `list`: the VM's guest signs in and starts its reports, and the answer of its job
+        helper is the answer of the ask. Without a link (an older hub or image, no answer) nothing else changes."""
         running = await records.live(self.deps.db, "running")
         live = {vm.id for vm in running}
         for gone in set(self.silent) - live:
@@ -4055,7 +4059,22 @@ class WorkVms:
         for gone in set(self.asked) - live:
             del self.asked[gone]
         linking = self.deps.guest_links()
-        states = await self._guest_states() if running and linking else {}
+        read = await self._guest_states() if running and linking else None
+        states: Mapping[str, GuestState] = read or {}
+        grants: dict[str, bytes] = {}
+        # one after the other, as the hub makes a device's links in turn; none in a pass whose read failed
+        for vm in running if read is not None else ():
+            found = states.get(vm.id)
+            if vm.id in self.linked:
+                continue
+            if found is not None and found.enrolled:
+                self.linked.add(vm.id)
+                continue
+            answered, stdin = await self._guest_link(vm)
+            if answered:
+                self.linked.add(vm.id)
+            if stdin is not None:
+                grants[vm.id] = stdin
 
         async def probe(vm: WorkVm) -> None:
             found = states.get(vm.id)
@@ -4068,13 +4087,8 @@ class WorkVms:
             ):
                 self.heard(vm)
                 return
-            argv, stdin = jobs.list_argv(), None
-            if linking and vm.id not in self.linked:
-                self.linked.add(vm.id)
-                if found is None or not found.enrolled:
-                    stdin = await self._guest_link(vm)
-                if stdin is not None:
-                    argv = jobs.link_argv()
+            stdin = grants.get(vm.id)
+            argv = jobs.list_argv() if stdin is None else jobs.link_argv()
             result = await self.deps.shell_for(vm)(argv, stdin=stdin, timeout=HEALTH_TIMEOUT, limit=jobs.LIST_LIMIT)
             if result.returncode == 0:
                 self.asked[vm.id] = self.deps.now()
@@ -4099,26 +4113,27 @@ class WorkVms:
         except Exception as error:  # the deletion stands; the hub's age bound ends the link
             self.deps.log(f"runner.workvm guest_end_unsent workvm_id={vm.id} {describe(error)}")
 
-    async def _guest_states(self) -> Mapping[str, GuestState]:
-        """The hub's state of the device's guest links (`Deps.guest_states`); a read that fails is logged and names
-        none, so every VM is asked itself as before."""
+    async def _guest_states(self) -> Mapping[str, GuestState] | None:
+        """The hub's state of the device's guest links (`Deps.guest_states`); None for a read that failed, logged:
+        every VM is then asked itself as before, and no link is asked for in that pass."""
         try:
             return await self.deps.guest_states()
         except Exception as error:  # the hub's state only spares asks: without it every VM is asked
             self.deps.log(f"runner.workvm guest_states_unread {describe(error)}")
-            return {}
+            return None
 
-    async def _guest_link(self, vm: WorkVm) -> bytes | None:
-        """The stdin of the VM's guest link from the hub (`Deps.guest_link`), logged once; None without one (a failure
-        is logged and leaves the VM to be asked as before)."""
+    async def _guest_link(self, vm: WorkVm) -> tuple[bool, bytes | None]:
+        """Whether the hub answered the ask for the VM's guest link (`Deps.guest_link`) and the stdin of the link it
+        gave, logged; a refusal or failure is logged and answers `(False, None)`, so the VM is asked as before and the
+        next pass asks for its link again."""
         try:
             found = await self.deps.guest_link(vm)
-        except Exception as error:  # without a link the VM is asked as before
+        except Exception as error:  # without a link the VM is asked as before, and the next pass asks again
             self.deps.log(f"runner.workvm guest_link_unread workvm_id={vm.id} {describe(error)}")
-            return None
+            return False, None
         if found is not None:
             self.deps.log(f"runner.workvm guest_link workvm_id={vm.id}")
-        return found
+        return True, found
 
     async def _boundary_holds(self) -> bool:
         holds = self.deps.boundary_holds or self.deps.boundary_ok

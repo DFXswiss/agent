@@ -34,7 +34,7 @@ The guest of a work VM speaks to the hub itself instead of being asked by its de
 
 Each request is one short transaction of at most three statements, each one probe of an index (the primary key,
 `guest_link_enroll`, `guest_link_made` or `guest_link_seen`); no statement waits for the global audit lock, and the
-write log's rows of the three `POST` routes take the way of `agent_hub.audit.readwait.GUEST_LINK_ROUTES`. The hub
+write log's rows of the four `POST` routes take the way of `agent_hub.audit.readwait.GUEST_LINK_ROUTES`. The hub
 stores no content of a VM (rule E-67): no log, no command, no output, only the figures of the report. No row is ever
 deleted (E-66).
 """

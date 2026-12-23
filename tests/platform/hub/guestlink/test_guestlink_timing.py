@@ -1,4 +1,4 @@
-"""U-HUB-guestlink (timing, ML-06 first part, rule E-87, ADR-1191): the four routes of the guest's own link answer each
+"""U-HUB-guestlink (timing, ML-06 first part, rule E-87, ADR-1191): the five routes of the guest's own link answer each
 call within 100 ms in the hub's process, on a real PostgreSQL, at the volume below, and so does each of their
 statements.
 

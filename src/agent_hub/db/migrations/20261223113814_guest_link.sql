@@ -26,7 +26,7 @@
 -- are read by `guest_link_vm`. The history keeps the enrollment and the end.
 --
 -- No request waits for the global audit lock (ADR-1191): the routes write no audit row of their own (their record is
--- this table, `agent_hub.audit.generic_routes`), and the write log's first rows of the three `POST` routes are
+-- this table, `agent_hub.audit.generic_routes`), and the write log's first rows of the four `POST` routes are
 -- appended at once while the lock is free, else stored in `hub.audit_read_wait` to wait for their place
 -- (`readwait.GUEST_LINK_ROUTES`), and so does the end route's. The check of that table admits them here: exactly the
 -- check of 20261222222426_work_placement (ML-18) plus these four routes, added NOT VALID like the earlier widenings (it
