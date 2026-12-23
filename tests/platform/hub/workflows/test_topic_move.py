@@ -372,6 +372,47 @@ def test_another_organization_that_names_the_same_topic_reads_and_retries_no_mov
     assert _held(desk, tasks) == [own[0]] * 2
 
 
+def _statements(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every statement the hub sends from now on through `Connection.execute`."""
+    sent: list[str] = []
+    execute = psycopg.Connection.execute
+
+    def counted(self: psycopg.Connection[Any], query: Any, *args: Any, **kwargs: Any) -> Any:
+        sent.append(str(query))
+        return execute(self, query, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg.Connection, "execute", counted)
+    return sent
+
+
+def test_the_check_of_every_workgroup_does_not_grow_with_the_workgroups(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whether a caller reads every workgroup of the organization (`reads_every_workgroup`) is one bounded check that
+    stops at the first workgroup the caller does not read: the move's read and the topic's read of a member who reads
+    one workgroup send as many statements with twelve workgroups as with two, and so do an admin's (before, every
+    workgroup the member does not read cost an access lookup and a lookup of the support release - about 800
+    statements at 400 workgroups)."""
+    subject = _changed(desk, count=1)[0]
+    second_wg(desk)
+
+    def sent_by(actor: Any) -> tuple[int, int, Any, Any]:
+        statements = _statements(monkeypatch)
+        read = _read(desk, subject, actor)["move"]
+        reading = len(statements)
+        work = _work(desk, subject, actor)["move_state"]
+        monkeypatch.undo()
+        return reading, len(statements) - reading, read is None, work
+
+    actors = (desk.scene.reader, desk.scene.admin)
+    few = [sent_by(actor) for actor in actors]
+    for _ in range(10):
+        second_wg(desk)
+    many = [sent_by(actor) for actor in actors]
+    assert few == many
+    assert [found[2:] for found in few] == [(True, None), (False, "running")]
+
+
 def _work(desk: Desk, subject: str, actor: Any) -> Json:
     response = actor.browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/work")
     assert response.status_code == 200, response.text

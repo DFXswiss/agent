@@ -12,9 +12,11 @@ import pytest
 from agent_hub.orgs import rights
 from agent_hub.support import notify, projections, store
 from agent_hub.support import routes as support_routes
+from agent_hub.workflows import moves
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.support.conftest import Roots
 from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.workitems.support import second_wg
 
 Json = dict[str, Any]
 
@@ -307,6 +309,36 @@ def test_the_release_list_is_capped(desk: Desk, roots: Roots, world: Any, monkey
     assert release(desk, desk.scene.admin, "read", [person]).status_code == 200
     monkeypatch.setattr(support_routes, "RELEASES_MAX", 0)
     assert person.browser.get("/v1/support/releases").json() == {"releases": [], "truncated": True}
+
+
+def test_a_member_reads_every_workgroup_through_the_release_and_it_is_noticed_once(desk: Desk, roots: Roots) -> None:
+    """The check of the move's read (`agent_hub.workflows.moves.reads_every_workgroup`, invariant 2 of ADR-906) answers
+    as `can(wg:read)` per workgroup: a member who reads one workgroup by own access reads every workgroup only once the
+    other one is released to support and the member is a support person; the first access under that release is
+    recorded and noticed once, however often the check runs; a release taken back ends it."""
+    scene = desk.scene
+    hidden = second_wg(desk)
+    org, reader = uuid.UUID(desk.org), uuid.UUID(scene.reader.id)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not moves.reads_every_workgroup(connection, reader, org)
+    roots.support(scene.reader)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not moves.reads_every_workgroup(connection, reader, org)
+    draft = scene.draft
+    draft.add("support_grant", scene.admin, wg=hidden, access="read")
+    info = draft.event(scene.admin, "support.info", scope="wg", scope_id=hidden, epoch=1, wg=hidden)
+    response = draft.post(scene.admin, draft.wraps(scene.admin, "wg", hidden, 1, [scene.reader]), [info])
+    assert response.status_code == 200, response.text
+    for _ in range(2):
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            assert moves.reads_every_workgroup(connection, reader, org)
+    assert desk.rows("SELECT wg_id FROM hub.support_access WHERE user_id = %s", scene.reader.id) == [
+        (uuid.UUID(hidden),)
+    ]
+    assert [(ref,) for ref, _wg in kinds(desk, scene.admin, "support.access")] == [(scene.reader.id,)]
+    roots.leave(scene.reader)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not moves.reads_every_workgroup(connection, reader, org)
 
 
 def test_a_reader_member_that_is_support_writes_under_the_release(desk: Desk, roots: Roots) -> None:
