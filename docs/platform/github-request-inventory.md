@@ -352,7 +352,7 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
   That is about 650 write methods an hour in the measured hour, each family tested many times a minute at no cost.
   Amended on 2026-12-23: S1b (#2177) measures signal 4 for the hub's own writes, in comparison only (section 8, S1); a session's write is not measured, since the hub cannot know its object.
 - An owner on which the platform writes nothing has no echo, and a hook kind whose list the hub may not read has no signal 1 (decision O-3); the anchor at 60 seconds is the bound for both.
-  Amended on 2026-12-23: decision O-3 is yes; an owner's webhook has no signal 1 until S1c lists it with the permission "Webhooks".
+  Amended on 2026-12-23: decision O-3 is yes for the permissions of the App; an owner's webhook has no signal 1 while the exception from E-62 and KM-36 for its access stays open, until KONZEPT E-62 names it and S1c lists it.
 - A fact is current when its owner is healthy, its table is complete for its repository, its repository is in the anchor's scope (section 5.4) and the row has no open reason in `gh_sync_reason`.
 - A fact that is not current only because its repository is outside the anchor's scope carries that as a standing reason and starts no read of the synchronizer; its consumers, the sessions and the device's rounds, keep the reads of today.
 - Read your own write: a write registers the object and the version GitHub answered, and a read of that object is answered from the mirror only once the mirror holds that version; after 60 seconds without it the object gets a reason and is read once by the synchronizer.
@@ -405,7 +405,7 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
   An organization hook's `active` flag is read hourly, and the App hook has no such flag in GitHub's interface.
   That a deactivated hook lists nothing is an assumption no source states; S1 verifies it with the double and on the production hooks' lists.
   Where the hub may read both lists (O-3), the two hooks check each other: a delivery of an event and action both kinds bring that one hook's list holds and the other's does not, for more than 5 minutes, makes the owner unhealthy and raises the alarm.
-  Amended on 2026-12-23: decision O-3 is yes; the hub reads the lists of the owners' webhooks once S1c lists them.
+  Amended on 2026-12-23: decision O-3 is yes for the permissions of the App; the hub reads the lists of the owners' webhooks only once KONZEPT E-62 names the exception from E-62 and KM-36 for that access and S1c lists them.
   The echo of signal 4 does the same within 60 seconds and needs no list.
   Test: deactivate one hook in the double and expect the alarm from the other hook's list and from the first missing echo.
 - **The hook has a wrong secret.**
@@ -680,8 +680,8 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Hooks listed until O-3 is decided: only the webhook of a GitHub App the hub holds the key of, `app:<App ID>`, with that App's JWT (the reader App's through `github_access.AppHookDeliveries`, exit E3; "DFX Agent"'s through `DfxAppProvider.hook_page`, exit E2, under its rate guard).
   O-3 blocks the list of the owners' webhooks and the check of section 5.2 that two hooks of one owner make of each other; the one place a "yes" changes is `deliveryledger.sources.organization_hooks`, which holds none today, and the tables and the route take an `owner:` hook as they take an `app:` hook.
   The kinds are `app` and `owner` everywhere; the key's prefix is the kind, stated in one place, the docstring of `agent_hub.deliveryledger.sources`.
-  Amended on 2026-12-23: decision O-3 is yes (section 10), so the list and the redelivery of the owners' webhooks are no longer waiting for a decision.
-  They come with S1c, behind a switch of its own, once the permission "Webhooks" is set in the App's settings, accepted by the organization and verified; until then the two lines above describe the built state.
+  Amended on 2026-12-23: decision O-3 is yes for the permissions of the App (section 10), but the list and the redelivery of the owners' webhooks need the exception from E-62 and KM-36 for the access to the organization webhook, which stays open until KONZEPT E-62 names it.
+  Until then nothing that needs it is built, and the two lines above describe the built state; after it they come with S1c, behind a switch of its own, once the permission "Webhooks" is set in the App's settings, accepted by the organization and verified.
   An App the hub is configured for whose hook is not compared (a refused or unverified provider, an incomplete installation setting) is shown `not_compared` while the switch is on.
 - The late margin: a delivery GitHub lists up to `LATE_SECONDS` = 600 seconds after it sent it is compared - an assumption, not verified before the release.
   Each pass compares 60 seconds below the newest delivery of the last complete walk; the first walk of each 300 seconds of the hub's clock (a sweep) compares 930 seconds below it and at least 600 seconds below the newest delivery the last complete sweep covered (`swept_through`), so a walk that spans many passes leaves no late delivery behind.
@@ -940,6 +940,7 @@ The other decisions stay open and keep their state "until decided".
   Reason: without it only the App's own webhook is proven complete, and the six organization-only events have no proof.
   The other choice: the organization webhook stays a second path without a proof, and its six events are never current.
   Decided: yes, as recommended; the App "DFX Agent" gets the permissions of section 7, among them the organization permissions Members and Administration at read and Webhooks at write, and the hub's own executor sends the redelivery.
+  O-3 is decided for the permissions of the App; the exception from E-62 and KM-36 for the access to the organization webhook is not granted by that and stays open until KONZEPT E-62 names it, and until then nothing that needs it is built.
   ADR-1759, ADR-1937 and `key-model.md` carry dated lines of it; the App's owner sets the permissions in the App's settings, each organization's owner accepts them, and they are verified afterwards (section 7, step 4).
 - **O-4, the direct read of a session as the fallback.**
   Recommended: keep it until the comparison of S9 passed, then end it, as E-93 point 3 asks.

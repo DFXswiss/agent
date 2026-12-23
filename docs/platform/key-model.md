@@ -1421,8 +1421,9 @@ bearing on keys).
     For the webhook of "DFX Agent" it uses a JWT of the App key the hub holds under KM-36, a new use of that key that the catalogue of [ADR-1759](adr/1759-one-github-app-for-dfx-agent.md) does not list yet.
     For an organization webhook it needs the organization permission "Webhooks", a credential that would be a new exception to [E-62](KONZEPT.md#e-62) and KM-36, open for the owner (ADR-1937 section 7).
     No new key and no new key holder unless the owner grants that exception.
-    Amended on 2026-12-23: decision O-3 of [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) grants it: the permission "Webhooks" at write is a permission of the App "DFX Agent", whose key the hub already holds under KM-36, so no new key and no new key holder arise.
-  - Status: carried
+    Amended on 2026-12-23: decision O-3 of [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) gives the App "DFX Agent", whose key the hub holds under KM-36, the permission "Webhooks" at write.
+    The exception from E-62 and KM-36 for the access to the organization webhook is not granted by that and stays open until KONZEPT E-62 names it; until then nothing that needs it is built.
+  - Status: decision needed
   - Section: [§7](#7-what-the-hub-sees), KM-36
 - Concept: [E-95](KONZEPT.md#e-95)
   - Bearing on the key model: Only the central executor measures, renews and, among devices, reads the key of an organization's subscriptions: the device readers of an organization's `cred` scope become the central executors alone (KM-35 as amended on 2026-12-21).

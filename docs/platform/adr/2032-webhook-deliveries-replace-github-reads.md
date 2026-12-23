@@ -236,7 +236,7 @@ An `app` hook speaks only for an installation a public organization of the platf
 With S2 alone the deliveries of owners without a hook of their own are stored for S3's projector and import and feed no reader; S2's measurable effect is that the refusal reason `owner` disappears for bound installations.
 Amended on 2026-12-23 (#2177): S1b measures the echo of the hub's own writes in comparison only, behind the switch `github_write_echo`, in the hub process and without a statement ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
 The missing echoes of section 3's health are measured so for the hub's writes only: a session's write runs on a device with its parameters sealed, so the hub cannot know its object.
-Amended on 2026-12-23 (decision O-3, section 10): the organization webhooks no longer wait for a decision; their list and redelivery come with S1c behind a switch of its own, once the permissions are set in the App's settings, accepted by each organization and verified.
+Amended on 2026-12-23 (decision O-3, section 10): the permissions of the App are decided, but the list and the redelivery of the organization webhooks need the exception from E-62 and KM-36, which stays open until KONZEPT E-62 names it; S1c builds nothing that needs it before then.
 
 ## 10. Open decisions of the owner
 
@@ -250,7 +250,8 @@ The other decisions of this list stay open, and each keeps the state the plan's 
 - O-3: give the App the organization permissions the events and the list of an organization webhook need, among them "Webhooks" at write, and let the hub's own executor send the redelivery (recommended), or rely on the App's own webhook alone.
   It is a new exception to [E-62](../KONZEPT.md#e-62) and KM-36, as ADR-1937 section 4.7 says, and it changes the sentence of ADR-1759 that no operation asks for an organization permission.
   Decided: yes; the App "DFX Agent" gets the permissions of the plan's section 7, among them the organization permissions Members and Administration at read and Webhooks at write, and the hub's own executor sends the redelivery.
-  The exception to E-62 and KM-36 is granted with it; every capability that uses it stays behind its switch, and a replaced read is switched only after seven clean days of comparison (section 3.7).
+  O-3 is decided for the permissions of the App; the exception from E-62 and KM-36 for the access to the organization webhook is not granted by that and stays open until KONZEPT E-62 names it.
+  Until then nothing that needs that exception is built; every capability stays behind its switch, and a replaced read is switched only after seven clean days of comparison (section 3.7).
 - O-4: end the direct read of a session as the fallback once the comparison of S9 passed, as E-93 point 3 asks (recommended), or keep it as the fallback for good; for a repository outside the anchor's scope the direct read stays until the anchor is widened to it.
 - O-5: retire the webhook of the reader App of ADR-1137 once the App "DFX Agent" delivers every event (recommended).
 - O-6: a session under a person's account keeps its direct reads as an exception to E-93 (recommended until the mirror knows what an account may see), or such a session reads no fact at all.
