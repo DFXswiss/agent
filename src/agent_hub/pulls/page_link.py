@@ -20,12 +20,15 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
 - **No crossing update lost.** GitHub's API has no conditional update of a pull request's text, so an update of a
   person or a session that reaches GitHub right before the job's write is overwritten by it, also one whose text
   already carries the line. Its delivery is no echo and is noted. When the job wrote a text for that pull request in
-  this process and the noted text is none of the texts it wrote (`Pending.crossing`), it writes the noted text with
+  this process, the note was noted within `CROSSING_MAX_SECONDS` of that write, and the noted text is none of the
+  texts it wrote (`Pending.crossing`), it writes the noted text with
   the line first (`put_first`) once, also when the line is first already, and GitHub's answer to that one write is the
   outcome; the job decides it from the note alone, never from a fact the hub stored about the pull request. When the
   update reached GitHub after the job's write instead, the same text is written again, which changes nothing. The
   echo of the first write that arrives after that write is still left out (`WRITTEN_PER_PULL_MAX`), so it never
-  writes the older text back. A note whose pull request the job did not write in this process is judged as before.
+  writes the older text back. A note whose pull request the job did not write in this process, or noted further from
+  the write than `CROSSING_MAX_SECONDS` - a person's later edit with the line first -, is judged as before and costs no
+  write; a crossing update a relay hands on later than that is judged as before as well.
 - **Settled first.** A noted delivery is taken only `SETTLE_SECONDS` after it was noted (not after GitHub sent it, so
   a relay that lags hands a burst on without judging it at once), and a later delivery of the same pull request - the
   runner's own second write of a creation, or a person's next edit - replaces it before it is judged, so the job
@@ -33,11 +36,14 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
 - **Durable without a table of its own.** The hub keeps every delivery (`hub.github_delivery_raw`, E-66): after a
   start of the hub process, and after a note was left out for the bound `PENDING_MAX` (counted in `left_out` and logged
   `pulls.page_link left_out`), the job sweeps the stored `opened` and `edited` deliveries of the pull requests again
-  (`sweep`, `SWEEP`): from `SWEEP_WINDOW` before the start, or from the arrival of the earliest delivery left out, up
-  to the moment the sweep began, in pages of `SWEEP_PAGE` by the index `github_delivery_raw_received`, at most
-  `SWEEP_PAGES` pages a pass, and only while `PENDING` has room. It never goes past a row it could not note for the
-  switch or the bound (`Pending.noting`), and goes on in the next pass from where it stopped; a note left out after
-  the sweep began extends its end (`sweep_until`), so the sweep ends only when nothing was left out after it began.
+  (`sweep`, `SWEEP`): after a start from the first delivery that arrived in the `SWEEP_WINDOW` before it to the newest
+  one stored then (`WINDOW`, one row of the index `github_delivery_raw_received` and one of the primary key), after a
+  note left out from the `seq` of the earliest delivery left out to the latest one, by `seq` in pages of at most
+  `SWEEP_PAGE` rows of the primary key - every stored delivery counts, so a statement scans no more rows whatever the
+  table holds -, at most `SWEEP_PAGES` pages a pass, and only while `PENDING` has room. It never goes past a row it
+  could not note for the switch or the bound (`Pending.noting`), and goes on in the next pass from the last `seq` it
+  read; a note left out after the sweep began extends its end (`sweep_until`), so the sweep ends only when nothing was
+  left out after it began.
   The job switches `PENDING` on itself in every pass while the switch is on, so the start sweep also runs before the
   relay's first pass. A delivery the job judged already in this process is never noted again (the newest
   judged `seq` of each pull request, at most `JUDGED_MAX`). A pull request opened while the hub was stopped longer than
@@ -56,7 +62,8 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   one, it writes nothing (`superseded`), and that newer delivery - noted by the relay, by a sweep or by the sweep of a
   note left out - is judged on its own. So neither a sweep that reads its window oldest first, nor a relay that lags,
   nor a note left out for the bound ever lets the job write a text older than a delivery the hub already stored for
-  that pull request. When `NEWER_LIMIT` newer rows of the repository do not tell, it writes nothing yet (`unchecked`):
+  that pull request. The check scans at most `NEWER_LIMIT` stored rows of any repository, in the order of the primary
+  key; when they do not tell, it writes nothing yet (`unchecked`):
   the note stays with the `seq` of the last row read, and the next pass goes on from there until the check is settled
   (`Pending.recheck`, `Noted.checked`).
 - **One definition.** The rows the job notes are one set: a `pull_request` delivery of the actions `opened` or
@@ -101,7 +108,7 @@ import logging
 import re
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -126,13 +133,19 @@ WRITTEN_MAX = 1000
 WRITTEN_PER_PULL_MAX = 4
 """The texts of the job's own writes `PENDING` keeps per pull request, the oldest given up first: a crossing write
 (`Pending.crossing`) follows the first write within seconds, and the echo of the first may arrive after it."""
+CROSSING_MAX_SECONDS = 120.0
+"""How far from the job's own write a note may have been noted to count as an update that crossed it
+(`Pending.crossing`): a crossing update reaches GitHub within moments of the write and is noted as soon as the relay
+hands its delivery on, within seconds; a person's later edit whose line is first already is no crossing update and
+costs no write."""
 JUDGED_MAX = 10000
 """The pull requests whose judged delivery `PENDING` remembers (`Pending.due`), the oldest given up first: a sweep
 never notes again a delivery the job judged already."""
 SWEEP_WINDOW = timedelta(hours=1)
 """How far before the start of the hub process the first sweep reaches back (module docstring, "Durable")."""
 SWEEP_PAGE = 50
-"""The stored deliveries one statement of a sweep reads at most."""
+"""The stored deliveries one statement of a sweep reads at most, of any kind: the rows the statement scans, not only
+the ones it notes."""
 SWEEP_PAGES = 4
 """The statements of a sweep one pass runs at most."""
 ACTIONS = frozenset({"opened", "edited"})
@@ -152,29 +165,39 @@ NOTED_ROWS = (
 """The one definition of the stored deliveries the job notes, in SQL (module docstring, "One definition"): a
 `pull_request` delivery of the actions `ACTIONS` from a hook whose deliveries the relay hands to the pull reader
 (`noted_kinds`); `SWEEP` and `NEWER` read exactly these rows, and `noted_of`, `Pending.is_echo` and `noted_kinds` are
-the same definition in Python."""
-SWEEP = (
-    f"SELECT r.seq, r.body, r.received_at {NOTED_FROM}"
-    " WHERE r.received_at >= %(start)s AND r.received_at <= %(until)s AND (r.received_at, r.seq) > (%(at)s, %(seq)s)"
-    f" AND {NOTED_ROWS} ORDER BY r.received_at, r.seq LIMIT %(limit)s"
+the same definition in Python. It filters no row of a statement: it only says which rows carry their body (`CASE`), so
+the `LIMIT` of each statement bounds the rows it scans."""
+WINDOW = (
+    "SELECT (SELECT r.seq FROM hub.github_delivery_raw r WHERE r.received_at >= %(start)s ORDER BY r.received_at"
+    " LIMIT 1), (SELECT max(r.seq) FROM hub.github_delivery_raw r)"
 )
-"""One page of the stored `opened` and `edited` deliveries after a position (arrival, `seq`), in a window of arrival:
-a range of the index `github_delivery_raw_received` and the hook's primary key; the hooks whose deliveries the relay
-hands to the pull reader (`kinds`, as `webhooks.relay._hand_on` decides it)."""
+"""The window of the sweep after a start of the process (module docstring, "Durable"): the `seq` of the first delivery
+that arrived at or after `start` (the first entry of the index `github_delivery_raw_received` from `start`) and the
+newest `seq` (the last entry of the primary key `github_delivery_raw_pkey`); one row each, whatever the table holds."""
+SWEEP = (
+    f"SELECT r.seq, CASE WHEN {NOTED_ROWS} THEN r.body END {NOTED_FROM}"
+    " WHERE r.seq > %(after)s AND r.seq <= %(until)s ORDER BY r.seq LIMIT %(limit)s"
+)
+"""One page of the stored deliveries after a position (`after`, the last `seq` the sweep read) up to the sweep's end
+(`until`): a range of the primary key `github_delivery_raw_pkey`, read in its order and cut by `LIMIT`, so it scans at
+most `limit` rows (at most `SWEEP_PAGE`), each joined to its hook by the hook's primary key; only a row the job notes
+(`NOTED_ROWS`, the hooks of `kinds`, as `webhooks.relay._hand_on` decides them) carries its body, every other row only
+its `seq`, which moves the position on."""
 PRESENT, WRITTEN, NOT_COORDINATED, NO_WRITER = "present", "written", "not_coordinated", "no_writer"
 SUPERSEDED, UNCHECKED = "superseded", "unchecked"
 """The outcomes of a note the job does not write because the hub stored a newer delivery of its pull request
 (`SUPERSEDED`), or could not tell within `NEWER_LIMIT` rows (`UNCHECKED`) (module docstring, "Never an older text")."""
 NEWER = (
-    f"SELECT r.seq, r.body {NOTED_FROM} WHERE r.seq > %(seq)s AND r.repository = %(repo)s AND {NOTED_ROWS}"
-    " ORDER BY r.seq LIMIT %(limit)s"
+    f"SELECT r.seq, CASE WHEN r.repository = %(repo)s AND {NOTED_ROWS} THEN r.body END {NOTED_FROM}"
+    " WHERE r.seq > %(seq)s ORDER BY r.seq LIMIT %(limit)s"
 )
-"""The stored deliveries the job notes (`NOTED_ROWS`) of the repository newer than a note, or than the last row an
-earlier check read (`seq`): a range of the primary key `github_delivery_raw_pkey`, the hook's primary key, filtered by
-repository; only the rows that match carry their body (`newer`)."""
+"""The stored deliveries newer than a note, or than the last row an earlier check read (`seq`): a range of the primary
+key `github_delivery_raw_pkey`, read in its order and cut by `LIMIT`, so it scans at most `NEWER_LIMIT` rows of any
+repository, each joined to its hook by the hook's primary key; only a row the job notes (`NOTED_ROWS`) of the
+repository carries its body (`newer`), every other row only its `seq`."""
 NEWER_LIMIT = 500
-"""The rows `NEWER` reads in one check; when they do not tell, the note is kept `UNCHECKED` with the `seq` of the last
-row read, and the next pass goes on from there (`Pending.recheck`)."""
+"""The rows `NEWER` scans in one check, of any repository; when they do not tell, the note is kept `UNCHECKED` with the
+`seq` of the last row read, and the next pass goes on from there (`Pending.recheck`)."""
 WAITING, HELD, FAILED, GIVEN_UP = "waiting", "held", "failed", "given_up"
 """`WAITING`: the notes a pass left in `PENDING` unjudged because the writer is not ready or does not know yet which
 repositories it reaches (`ready`); `held:<code>`: the writer sent nothing to GitHub, or GitHub's rate limit wrote
@@ -220,6 +243,13 @@ class Noted:
     """The `seq` up to which an earlier check found no newer delivery of the pull request (`newer`, `UNCHECKED`)."""
     tries: int = 0
     """How often the job judged the note without deciding it (`KEPT`, `Pending.keep`)."""
+    since: datetime | None = field(default=None, compare=False)
+    """The moment the delivery was noted; `at` moves with each wait of `Pending.keep`, `since` stays
+    (`Pending.crossing`)."""
+
+    @property
+    def noted_at(self) -> datetime:
+        return self.at if self.since is None else self.since
 
     @property
     def key(self) -> tuple[str, int]:
@@ -241,7 +271,7 @@ def noted_of(event: str, payload: Mapping[str, Any], seq: int, at: datetime) -> 
         return None
     if body is not None and not isinstance(body, str):
         return None
-    return Noted(name, number, body or "", seq, at, login if isinstance(login, str) else None, str(action))
+    return Noted(name, number, body or "", seq, at, login if isinstance(login, str) else None, str(action), since=at)
 
 
 class Pending:
@@ -251,19 +281,20 @@ class Pending:
     def __init__(self, limit: int = PENDING_MAX) -> None:
         self._lock = threading.Lock()
         self._noted: dict[tuple[str, int], Noted] = {}
-        self._written: dict[tuple[str, int], list[str]] = {}
+        self._written: dict[tuple[str, int], list[tuple[str, datetime]]] = {}
         self._judged: dict[tuple[str, int], int] = {}
         self._limit = limit
         self.on = False
         self.left_out = 0
         self.echoes = 0
         self.started = False
-        """The first sweep after the start of the process was set (`sweep_from`)."""
-        self.sweep_from: datetime | None = None
-        """The arrival the sweep reads from; None while no sweep is due."""
-        self.sweep_until: datetime | None = None
-        self.position: tuple[datetime, int] | None = None
-        """Where the sweep under way goes on: the arrival and `seq` of the last stored delivery it noted."""
+        """The first sweep after the start of the process was set (`sweep_from`, `WINDOW`)."""
+        self.sweep_from: int | None = None
+        """The lowest `seq` the sweep reads; None while no sweep is due."""
+        self.sweep_until: int | None = None
+        """The highest `seq` the sweep reads."""
+        self.position: int | None = None
+        """Where the sweep under way goes on: the `seq` of the last stored delivery it read; None: from `sweep_from`."""
 
     def switch(self, on: bool) -> None:
         """The switch of this pass: off drops every noted delivery, every kept own text and every due sweep."""
@@ -287,8 +318,9 @@ class Pending:
         """Note a delivery at `now` while the switch is on, and why it was or was not (`NOTED`; `OFF` while the switch
         is off; `NOT_WANTED` for another delivery or one out of form, the echo of the job's own write, or a pull request
         noted or judged with a higher `seq` already; `LEFT_OUT` for the bound). One left out for the bound is counted
-        and due for a sweep from its arrival `received`: a sweep under way goes back to it when it arrived before the
-        sweep's position, and reads up to it when it arrived after the sweep's end (`sweep_until`)."""
+        (logged with its arrival `received`) and due for a sweep from its `seq`: a sweep under way goes back to it when
+        its `seq` is not past the sweep's position, and reads up to it when it is past the sweep's end
+        (`sweep_until`)."""
         if not self.on:
             return OFF
         found = noted_of(event, payload, seq, now)
@@ -303,13 +335,18 @@ class Pending:
                 return NOT_WANTED
             if kept is None and len(self._noted) >= self._limit:
                 self.left_out += 1
-                arrived = received or now
-                self.sweep_from = arrived if self.sweep_from is None else min(self.sweep_from, arrived)
-                if self.position is not None and arrived < self.position[0]:
-                    self.position = None  # the sweep under way goes back to the earlier arrival
-                elif self.position is not None and self.sweep_until is not None and arrived > self.sweep_until:
-                    self.sweep_until = arrived  # the sweep under way reads up to it before it ends
-                LOG.warning("pulls.page_link left_out repo=%s pr=%d (%d noted)", found.repo, found.number, self._limit)
+                self.sweep_from = seq if self.sweep_from is None else min(self.sweep_from, seq)
+                self.sweep_until = seq if self.sweep_until is None else max(self.sweep_until, seq)
+                if self.position is not None and seq <= self.position:
+                    self.position = None  # the sweep under way goes back to the earlier delivery
+                LOG.warning(
+                    "pulls.page_link left_out repo=%s pr=%d seq=%d received=%s (%d noted)",
+                    found.repo,
+                    found.number,
+                    seq,
+                    (received or now).isoformat(),
+                    self._limit,
+                )
                 return LEFT_OUT
             self._noted[found.key] = found
         return NOTED
@@ -322,7 +359,7 @@ class Pending:
         lock."""
         if found.action != "edited" or found.sender is None or found.sender.lower() != own_login().lower():
             return False
-        return found.body in self._written.get(found.key, ())
+        return any(text == found.body for text, _ in self._written.get(found.key, ()))
 
     def is_echo(self, found: Noted) -> bool:
         """`_echo` for a caller without the lock (`newer`)."""
@@ -331,12 +368,17 @@ class Pending:
 
     def crossing(self, noted: Noted) -> bool:
         """The note may be a crossing update (module docstring, "No crossing update lost"): the job wrote a text for its
-        pull request in this process, and the note is no echo of it (`noting` never notes one) and carries another text.
-        Such a text may have reached GitHub before the job's write, which then overwrote it, so the job writes it once
-        with the line first, also when it carries the line; GitHub's answer to that write is the note's outcome."""
+        pull request in this process, the note was noted within `CROSSING_MAX_SECONDS` of such a write
+        (`Noted.noted_at`, which a wait of `keep` leaves as it was), and the note is no echo (`noting` never notes one)
+        and carries another text. Such a text may have reached GitHub before the job's write, which then overwrote it,
+        so the job writes it once with the line first, also when it carries the line; GitHub's answer to that write is
+        the note's outcome."""
+        window = timedelta(seconds=CROSSING_MAX_SECONDS)
         with self._lock:
-            kept = self._written.get(noted.key)
-            return kept is not None and noted.body not in kept
+            kept = self._written.get(noted.key, [])
+            if any(text == noted.body for text, _ in kept):
+                return False
+            return any(abs(noted.noted_at - at) <= window for _, at in kept)
 
     def recheck(self, noted: Noted, checked: int) -> None:
         """Keep a note `UNCHECKED` up to the row `checked` for the next pass (`newer`), unless a newer delivery of its
@@ -359,24 +401,27 @@ class Pending:
                 self._noted[noted.key] = replace(noted, tries=noted.tries + 1, at=at)
         return True
 
-    def wrote(self, noted: Noted, text: str) -> None:
-        """Keep the text the job writes for the pull request of `noted`, right before the write (`Pending._echo`,
-        `Pending.crossing`), after the texts it wrote for it before, at most `WRITTEN_PER_PULL_MAX`."""
+    def wrote(self, noted: Noted, text: str, at: datetime) -> None:
+        """Keep the text the job writes at `at` for the pull request of `noted`, right before the write
+        (`Pending._echo`, `Pending.crossing`), after the texts it wrote for it before, at most
+        `WRITTEN_PER_PULL_MAX`."""
         with self._lock:
-            texts = [*self._written.pop(noted.key, []), text][-WRITTEN_PER_PULL_MAX:]
+            texts = [*self._written.pop(noted.key, []), (text, at)][-WRITTEN_PER_PULL_MAX:]
             if len(self._written) >= WRITTEN_MAX:
                 del self._written[next(iter(self._written))]
             self._written[noted.key] = texts
 
     def forget(self, noted: Noted, text: str) -> None:
-        """Give up the kept text of a write that did not happen; the texts of the writes before it stay."""
+        """Give up the kept text of a write that did not happen (the newest one with that text); the texts of the
+        writes before it stay."""
         with self._lock:
-            texts = self._written.get(noted.key)
-            if texts is None or text not in texts:
-                return
-            del texts[len(texts) - 1 - texts[::-1].index(text)]
+            texts = self._written.get(noted.key, [])
+            for index in range(len(texts) - 1, -1, -1):
+                if texts[index][0] == text:
+                    del texts[index]
+                    break
             if not texts:
-                del self._written[noted.key]
+                self._written.pop(noted.key, None)
 
     def due(self, now: datetime, limit: int = LIMIT) -> list[Noted]:
         """Take the noted deliveries noted at least `SETTLE_SECONDS` before `now`, oldest first, at most `limit`."""
@@ -424,55 +469,54 @@ def _payload(body: bytes) -> dict[str, Any] | None:
 
 def sweep(pool: Any, now: datetime, pending: Pending) -> int:
     """Note the stored `opened` and `edited` deliveries again (module docstring, "Durable"), at most `SWEEP_PAGES`
-    statements of `SWEEP_PAGE` rows, only while `pending` has room; the deliveries noted. The first call after the start
-    of the process sets the sweep of `SWEEP_WINDOW`; a sweep ends when a page comes back short."""
+    statements of at most `SWEEP_PAGE` rows each, only while `pending` has room; the deliveries noted. The first call
+    after the start of the process reads the window of `SWEEP_WINDOW` (`WINDOW`: from the first delivery that arrived in
+    it to the newest one); a sweep ends when it read its last `seq` (`sweep_until`) or a page comes back short."""
     with pending._lock:
-        if not pending.started:
-            pending.started = True
-            start = now - SWEEP_WINDOW
-            pending.sweep_from = start if pending.sweep_from is None else min(pending.sweep_from, start)
-        if pending.sweep_from is None:
-            return 0
-        if pending.position is None:
-            pending.sweep_until = now
-            pending.position = (pending.sweep_from, 0)
-        start, until, position = pending.sweep_from, pending.sweep_until, pending.position
+        starting = not pending.started
+        pending.started = True
+    if starting:
+        with transaction(pool) as connection:
+            first_seq, top = connection.execute(WINDOW, {"start": now - SWEEP_WINDOW}).fetchone()
+        if first_seq is not None and top is not None:
+            with pending._lock:
+                low, high = int(first_seq), int(top)
+                pending.sweep_from = low if pending.sweep_from is None else min(pending.sweep_from, low)
+                pending.sweep_until = high if pending.sweep_until is None else max(pending.sweep_until, high)
+                if pending.position is not None and low <= pending.position:
+                    pending.position = None
     noted = 0
     for _ in range(SWEEP_PAGES):
         with pending._lock:
-            until = pending.sweep_until or until  # a left-out note after the sweep began extends it
+            if pending.sweep_from is None or pending.sweep_until is None:
+                return noted
+            begun = (pending.sweep_from, pending.position)
+            after = pending.sweep_from - 1 if pending.position is None else pending.position
+            until = pending.sweep_until
         room = pending.room()
         if room <= 0:
             return noted
         limit = min(SWEEP_PAGE, room)
-        params: dict[str, Any] = {
-            "start": start,
-            "until": until,
-            "at": position[0],
-            "seq": position[1],
-            "kinds": noted_kinds(),
-            "limit": limit,
-        }
+        params: dict[str, Any] = {"after": after, "until": until, "kinds": noted_kinds(), "limit": limit}
         with transaction(pool) as connection:
             rows = connection.execute(SWEEP, params).fetchall()
-        stopped = False
-        for seq, body, received in rows:
-            found = _payload(bytes(body))
-            reason = (
-                NOT_WANTED if found is None else pending.noting("pull_request", found, int(seq), now, received=received)
-            )
+        stopped, last = False, after
+        for seq, body in rows:
+            found = None if body is None else _payload(bytes(body))  # no body: a row the job does not note
+            reason = NOT_WANTED if found is None else pending.noting("pull_request", found, int(seq), now)
             if reason in (OFF, LEFT_OUT):
                 stopped = True  # never past a row it could not note: the next pass reads it again
                 break
             noted += reason == NOTED
-            position = (received, int(seq))
+            last = int(seq)
         with pending._lock:
-            if pending.position is not None:  # None: a left-out note sent the sweep back to an earlier arrival
-                pending.position = position
-            done = not stopped and len(rows) < limit  # a short page: the window is read to its end
-            if done and pending.position == position and (pending.sweep_from, pending.sweep_until) == (start, until):
+            if (pending.sweep_from, pending.position) != begun:
+                continue  # a left-out note sent the sweep back to an earlier delivery: it reads from there
+            pending.position = last
+            done = not stopped and (len(rows) < limit or last >= until)
+            if done and pending.sweep_until == until:  # a later left-out note extends the end: read on to it
                 pending.sweep_from, pending.sweep_until, pending.position = None, None, None
-        if stopped or len(rows) < limit:
+        if stopped or done:
             return noted
     return noted
 
@@ -573,7 +617,7 @@ def newer(pool: Any, noted: Noted, pending: Pending | None = None) -> tuple[str 
     with transaction(pool) as connection:
         rows = connection.execute(NEWER, params).fetchall()
     for seq, body in rows:
-        found = _payload(bytes(body))
+        found = None if body is None else _payload(bytes(body))  # no body: a row the job does not note
         later = None if found is None else noted_of("pull_request", found, int(seq), noted.at)
         if later is not None and later.key == noted.key and not keeper.is_echo(later):
             return SUPERSEDED, int(seq)
@@ -581,9 +625,12 @@ def newer(pool: Any, noted: Noted, pending: Pending | None = None) -> tuple[str 
     return (UNCHECKED if len(rows) >= NEWER_LIMIT else None), after
 
 
-def judge(pool: Any, noted: Noted, writer: Any, origin: str, pending: Pending | None = None) -> str:
+def judge(
+    pool: Any, noted: Noted, writer: Any, origin: str, pending: Pending | None = None, now: datetime | None = None
+) -> str:
     """The outcome of one noted pull request (module docstring); the text it writes is kept in `pending` right before
-    the write, so its echo is known (`Pending.wrote`). A text with the line first is written only when it may be a
+    the write with the moment of the pass `now` (the note's `at` without one), so its echo is known (`Pending.wrote`).
+    A text with the line first is written only when it may be a
     crossing update of the job's own write (`Pending.crossing`), from the note itself and never from a fact the hub
     stored. Right before a write, a newer stored delivery of the pull request makes it `SUPERSEDED` (`newer`): the job
     never writes a text older than one the hub stored."""
@@ -600,7 +647,7 @@ def judge(pool: Any, noted: Noted, writer: Any, origin: str, pending: Pending | 
     if later is not None:
         return later  # a newer delivery is noted by the relay or a sweep and judged on its own
     text = put_first(noted.body, line)
-    keeper.wrote(noted, text)
+    keeper.wrote(noted, text, noted.at if now is None else now)
     outcome = str(writer.text(target, text))
     if outcome != machine.DONE_WRITE and not outcome.startswith("unclear:"):
         keeper.forget(noted, text)  # nothing was written: no echo comes
@@ -628,7 +675,7 @@ def run_pass(
         return counted
     for noted in found.due(now):
         try:
-            outcome = judge(pool, noted, writer, origin, found)
+            outcome = judge(pool, noted, writer, origin, found, now)
         except Exception:  # one pull request's failure is logged and never stops the others
             LOG.exception("pulls.page_link repo=%s pr=%d failed", noted.repo, noted.number)
             outcome = FAILED

@@ -137,6 +137,7 @@
    "ORGS_MAX": "page"
   },
   "src/agent_hub/pulls/page_link.py": {
+   "CROSSING_MAX_SECONDS": "time",
    "JUDGED_MAX": "answer",
    "LIMIT": "page",
    "NEWER_LIMIT": "page",

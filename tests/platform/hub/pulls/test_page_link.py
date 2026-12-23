@@ -338,7 +338,7 @@ def test_a_note_left_out_for_the_bound_is_counted_and_noted_again_by_the_sweep(w
     pending.started = True
     assert pending.note("pull_request", payload(number=31), 31, NOW, received=received)
     assert not pending.note("pull_request", payload(number=32), 32, NOW, received=received)
-    assert (pending.left_out, pending.sweep_from) == (1, received)
+    assert (pending.left_out, pending.sweep_from, pending.sweep_until) == (1, 32, 32)
     # the sweep waits while there is no room, then notes the left-out pull request without leaving one out itself
     assert run(pool, pending, double, NOW) == {}
     assert run(pool, pending, double, LATER) == {page_link.WRITTEN: 1}
@@ -348,18 +348,57 @@ def test_a_note_left_out_for_the_bound_is_counted_and_noted_again_by_the_sweep(w
     assert sorted(target.number for target, _ in double.texts) == [31, 32]
 
 
-def test_the_sweep_statement_reads_by_the_index_of_the_arrival(writer: Connection) -> None:
-    params = {
-        "start": NOW - page_link.SWEEP_WINDOW,
-        "until": NOW,
-        "at": NOW - page_link.SWEEP_WINDOW,
-        "seq": 0,
-        "kinds": ["owner"],
-        "limit": page_link.SWEEP_PAGE,
-    }
+def scans(writer: Connection, sql: str, params: Any) -> list[tuple[str, int]]:
+    """The scans of `hub.github_delivery_raw` in the executed plan of `sql` (`EXPLAIN ANALYZE`): the index each reads
+    and the rows it read - the rows it returned and the rows a filter removed, times its loops."""
     writer.execute("SET enable_seqscan = off")
-    plan = json.dumps(writer.execute("EXPLAIN (FORMAT JSON) " + page_link.SWEEP, params).fetchone())
-    assert "github_delivery_raw_received" in plan
+    row = writer.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + sql, params).fetchone()
+    assert row is not None
+    plan = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+    found: list[tuple[str, int]] = []
+
+    def walk(node: dict[str, Any]) -> None:
+        if node.get("Relation Name") == "github_delivery_raw":
+            read = (int(node["Actual Rows"]) + int(node.get("Rows Removed by Filter", 0))) * int(node["Actual Loops"])
+            found.append((str(node.get("Index Name", node["Node Type"])), read))
+        for child in node.get("Plans", []):
+            walk(child)
+
+    walk(plan[0]["Plan"])
+    return found
+
+
+def many(writer: Connection, after: int, count: int) -> None:
+    """`count` stored deliveries after `after` the job never notes (another event), as a busy hub stores them."""
+    for seq in range(after + 1, after + count + 1):
+        stored(writer, seq, payload(number=seq), NOW, event="issues")
+
+
+def test_the_sweep_statement_scans_at_most_its_page_whatever_the_table_holds(writer: Connection) -> None:
+    """Finding 1 of Review 1 of #2319: the page bounds the rows scanned, not only the rows noted - 200 stored rows
+    the job never notes, a page of 20 reads 20 rows of the primary key and no more."""
+    many(writer, 200, 200)
+    params = {"after": 200, "until": 400, "kinds": ["owner"], "limit": 20}
+    assert [(index, read <= 20) for index, read in scans(writer, page_link.SWEEP, params)] == [
+        ("github_delivery_raw_pkey", True)
+    ]
+    rows = writer.execute(page_link.SWEEP, params).fetchall()
+    assert [seq for seq, _ in rows] == list(range(201, 221))
+    assert all(body is None for _, body in rows)  # none the job notes: no body is fetched
+
+
+def test_the_window_statement_reads_one_row_of_each_index(writer: Connection) -> None:
+    many(writer, 0, 100)
+    found = scans(writer, page_link.WINDOW, {"start": NOW - page_link.SWEEP_WINDOW})
+    assert sorted(found) == [("github_delivery_raw_pkey", 1), ("github_delivery_raw_received", 1)]
+    row = writer.execute(page_link.WINDOW, {"start": NOW - page_link.SWEEP_WINDOW}).fetchone()
+    assert row is not None
+    assert row[1] == 100
+    assert 1 <= row[0] <= 100  # a delivery of the window (they arrived at the same moment here)
+
+
+def test_the_coordinated_statement_reads_by_the_listed_name(writer: Connection) -> None:
+    writer.execute("SET enable_seqscan = off")
     plan = json.dumps(writer.execute("EXPLAIN (FORMAT JSON) " + page_link.COORDINATED, ([ORG], TYPED)).fetchone())
     assert "core_repo_listed_name" in plan
 
@@ -570,10 +609,10 @@ def test_a_sweep_never_goes_past_a_row_it_could_not_note(writer: Connection, poo
     pending = page_link.Pending()
     pending.switch(True)
     pending.started = True
-    pending.sweep_from = NOW - timedelta(minutes=10)
+    pending.sweep_from, pending.sweep_until = 60, 61
     pending.on = False  # switched off between the read and the note
     assert page_link.sweep(pool, NOW, pending) == 0
-    assert pending.position == (NOW - timedelta(minutes=10), 0)
+    assert pending.position == 59  # the rows before it only: row 61 is read again
     assert pending.sweep_from is not None
     pending.on = True
     assert page_link.sweep(pool, NOW, pending) == 1
@@ -588,11 +627,11 @@ def test_a_note_left_out_while_a_paused_sweep_waits_for_room_is_noted_afterwards
     pending.switch(True)
     assert pending.note("pull_request", payload(number=41), 41, NOW, received=NOW - timedelta(minutes=1))
     assert run(pool, pending, double, NOW) == {}  # the start sweep begins and waits for room
-    assert pending.sweep_until == NOW
+    assert (pending.sweep_from, pending.sweep_until) == (41, 41)  # the window: the newest stored delivery then
     arrived = NOW + timedelta(seconds=5)
     stored(writer, 42, payload(number=42), arrived)
     assert not pending.note("pull_request", payload(number=42), 42, arrived, received=arrived)
-    assert (pending.left_out, pending.sweep_until) == (1, arrived)  # the sweep under way reads up to it
+    assert (pending.left_out, pending.sweep_until) == (1, 42)  # the sweep under way reads up to it
     assert run(pool, pending, double, LATER) == {page_link.WRITTEN: 1}
     assert run(pool, pending, double, LATER + timedelta(seconds=1)).get("swept") == 1
     assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS + 2))[page_link.WRITTEN] == 1
@@ -648,11 +687,33 @@ def test_a_live_note_older_than_a_stored_delivery_the_relay_has_not_handed_on_ye
     assert double.texts[0][1] == f"{LINE}\n\nEN:\nNew."
 
 
-def test_the_newer_statement_reads_by_the_primary_key(writer: Connection) -> None:
-    writer.execute("SET enable_seqscan = off")
-    params = {"seq": 1, "repo": REPO, "kinds": page_link.noted_kinds(), "limit": page_link.NEWER_LIMIT}
-    plan = json.dumps(writer.execute("EXPLAIN (FORMAT JSON) " + page_link.NEWER, params).fetchone())
-    assert "github_delivery_raw_pkey" in plan
+def test_the_newer_statement_scans_at_most_its_limit_whatever_the_table_holds(writer: Connection) -> None:
+    """Finding 1 of Review 1 of #2319: the limit bounds the rows scanned, not only the rows that match - 200 stored
+    rows newer than the note that the job never notes, a check of 20 reads 20 rows of the primary key and no more."""
+    many(writer, 1, 200)
+    params = {"seq": 1, "repo": REPO, "kinds": page_link.noted_kinds(), "limit": 20}
+    assert [(index, read <= 20) for index, read in scans(writer, page_link.NEWER, params)] == [
+        ("github_delivery_raw_pkey", True)
+    ]
+    rows = writer.execute(page_link.NEWER, params).fetchall()
+    assert [seq for seq, _ in rows] == list(range(2, 22))
+    assert all(body is None for _, body in rows)
+
+
+def test_an_unchecked_note_over_rows_of_other_repositories_goes_on_from_the_last_row_read(
+    writer: Connection, pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rows the job never notes count for the limit of the check: past it the note stays `unchecked` with the last row
+    read, and the next check goes on from there until it reaches the end."""
+    monkeypatch.setattr(page_link, "NEWER_LIMIT", 3)
+    repo(writer)
+    stored(writer, 300, payload(), NOW)
+    many(writer, 300, 4)
+    pending, double = fresh(), Writer()
+    pending.note("pull_request", payload(), 300, NOW)
+    assert run(pool, pending, double) == {page_link.UNCHECKED: 1}
+    assert run(pool, pending, double, LATER + timedelta(seconds=1)) == {page_link.WRITTEN: 1}
+    assert len(double.texts) == 1
 
 
 # ------------------------------------------------------------------------------------------------- Review 1 of fc5147b
@@ -936,6 +997,25 @@ def test_a_note_of_a_pull_request_the_job_never_wrote_is_judged_as_before(writer
     assert not pending.crossing(noted_edit(text, 6, NOW))
     assert run(pool, pending, double) == {page_link.PRESENT: 1}
     assert double.texts == []
+
+
+def test_a_later_edit_with_the_line_first_is_no_crossing_update_and_costs_no_write(
+    writer: Connection, pool: Pool
+) -> None:
+    """The window of a crossing update (`CROSSING_MAX_SECONDS`): a person's edit noted later than that after the job's
+    write, with the line first, is `present` and costs no write; noted within the window it would be a crossing
+    update."""
+    repo(writer)
+    pending, double = fresh(), Writer()
+    pending.note("pull_request", payload(), 5, NOW)
+    assert run(pool, pending, double) == {page_link.WRITTEN: 1}  # the job's write, at LATER
+    text = f"{LINE}\n\nEN:\nEdited later."
+    later = LATER + timedelta(seconds=page_link.CROSSING_MAX_SECONDS + 1)
+    assert not pending.crossing(noted_edit(text, 9, later))
+    assert pending.crossing(noted_edit(text, 9, LATER + timedelta(seconds=page_link.CROSSING_MAX_SECONDS)))
+    assert pending.note("pull_request", payload("edited", text), 9, later)
+    assert run(pool, pending, double, later + timedelta(seconds=page_link.SETTLE_SECONDS)) == {page_link.PRESENT: 1}
+    assert len(double.texts) == 1
 
 
 def test_switched_off_everything_is_as_before(writer: Connection, pool: Pool) -> None:
