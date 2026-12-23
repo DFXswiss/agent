@@ -26,7 +26,7 @@
 CREATE TABLE hub.review_isolated (
   id                uuid        PRIMARY KEY,
   org_id            uuid        NOT NULL REFERENCES hub.org (id),
-  wg_id             uuid        NOT NULL REFERENCES hub.wg (id),
+  wg_id             uuid        NOT NULL,  -- no foreign key: the org log's projection rebuilds hub.wg
   parent_task_id    uuid        NOT NULL REFERENCES hub.task (id),
   parent_session_id uuid        NOT NULL REFERENCES hub.session (id),
   repo_id           uuid        NOT NULL REFERENCES hub.core_repo (id),
@@ -39,7 +39,7 @@ CREATE TABLE hub.review_isolated (
   state             text        NOT NULL CHECK (state IN ('ordered', 'started', 'refused', 'ended')),
   refusal           text        NULL CHECK (refusal IN ('credential_missing', 'no_device')),
   access            text        NULL CHECK (access IN ('org', 'owner', 'consent')),
-  access_person     uuid        NULL REFERENCES hub.app_user (id),
+  access_person     uuid        NULL REFERENCES hub.principal (id),
   task_id           uuid        NULL REFERENCES hub.task (id),
   outcome           text        NULL CHECK (outcome IN ('posted', 'head_moved', 'session_ended', 'pull_closed')),
   ordered_at        timestamptz NOT NULL,
@@ -70,10 +70,13 @@ CREATE INDEX review_isolated_prompt ON hub.review_isolated (task_id) WHERE state
 REVOKE ALL ON hub.review_isolated FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.review_isolated TO {writer};
 
+CREATE TRIGGER review_isolated_history AFTER UPDATE OR DELETE ON hub.review_isolated
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'id', '', '', '');
+
 CREATE TABLE hub.review_consent (
   id         uuid        PRIMARY KEY,
   org_id     uuid        NOT NULL REFERENCES hub.org (id),
-  user_id    uuid        NOT NULL REFERENCES hub.app_user (id),
+  user_id    uuid        NOT NULL REFERENCES hub.principal (id),
   family     text        NOT NULL CHECK (family IN ('openai')),
   given_at   timestamptz NOT NULL,
   revoked_at timestamptz NULL,
@@ -87,3 +90,6 @@ CREATE INDEX review_consent_org ON hub.review_consent (org_id, family, given_at)
 
 REVOKE ALL ON hub.review_consent FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.review_consent TO {writer};
+
+CREATE TRIGGER review_consent_history AFTER UPDATE OR DELETE ON hub.review_consent
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'id', '', '', '');

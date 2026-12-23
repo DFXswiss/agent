@@ -661,6 +661,9 @@ ADR1316_P9B_AUDIT = "session.moved_target session.target_moved"
 ADR1517_AUDIT = "pr.unattended"
 """The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
 delivered (ADR-1517, contracts/changes/ADR-1517.md)."""
+REVIEW_ISOLATED_AUDIT = "pr.review_isolated org.review_consent"
+"""The hub ordered, started, refused or ended an isolated review of Review 2, and a person gave or revoked the consent
+it runs on (ADR-1882 amendment of 2026-12-23, contracts/changes/REVIEW-ISOLATED.md)."""
 ADR1776_AUDIT = "run_stream.connect run_stream.close"
 """contracts/changes/ADR-1776.md: the stream of a placed run (rule E-92)."""
 ADR1759_AUDIT = "github.installation"

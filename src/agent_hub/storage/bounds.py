@@ -590,6 +590,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " head and reason it blocked (ADR-1088)",
         ),
         "pr_fix_state": ("entity", "one per pull request the hub decided auto-fix of (ADR-1088)"),
+        "review_isolated": (
+            "record",
+            "at most one per pull request, head and model whose Review 2 a task could not start itself (ADR-1882"
+            " amendment of 2026-12-23); a new head starts a new one",
+        ),
+        "review_consent": (
+            "record",
+            "per person, organization and family at most one standing consent; each revocation keeps its row, a new"
+            " consent is a new row (ADR-1882 amendment of 2026-12-23)",
+        ),
         "core_pull_order": (
             "record",
             "per pull request and head the guard of open pull requests leaves unattended at most one notice or start"

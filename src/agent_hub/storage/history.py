@@ -698,6 +698,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "pr_fix": (Kept(ORG, ("id",), bumped=("checked_at",)),),
         # the orders of the guard of open pull requests (ADR-1517, 20261217203000_core_pull_orders): delivered once
         "core_pull_order": (Kept(ORG, ("id",)),),
+        # the isolated review tasks of Review 2 and the consents they run on (ADR-1882 amendment of 2026-12-23,
+        # 20261223113000_review_isolated): decided by the job, revoked by the person, never deleted
+        "review_isolated": (Kept(ORG, ("id",)),),
+        "review_consent": (Kept(ORG, ("id",)),),
         # the intents of the shadow of the hub's pull request orchestration (ADR-1661, 20261218175158_pr_flow_intent):
         # the writer only inserts; a change of the owner is kept
         "core_pull_intent": (Kept(ORG, ("id",)),),

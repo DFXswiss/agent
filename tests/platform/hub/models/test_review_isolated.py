@@ -34,8 +34,8 @@ from tests.platform.hub.models.test_review_child import ASTRA, CODEX, CODEX_RUNT
 from tests.platform.hub.models.test_review_child_org import _org_record
 from tests.platform.hub.orgs.support import new_id
 
-REPO = "DFXswiss/agent"
-"""A repository the shipped policy serves (`policy.Loaded.serves`)."""
+REPO = "dfxswiss/agent"
+"""A repository the shipped policy serves (`policy.Loaded.serves`), as the hub keeps its name (lower case)."""
 HEAD = "b" * 40
 NUMBER = 77
 KIND = "openai_subscription"
@@ -292,7 +292,8 @@ def test_the_isolated_task_gets_only_the_pull_request(keys: Keys, monkeypatch: p
     with keys.hub.pool.connection() as connection:
 
         def out(kind: str, **fields: Any) -> bool:
-            request = SimpleNamespace(type=kind, review_once=None, child_model=None, child_profile=None, **fields)
+            named = {"review_once": None, "child_model": None, "child_profile": None, **fields}
+            request = SimpleNamespace(type=kind, **named)
             return store.out_of_scope(connection, main, request)
 
         second = SimpleNamespace(review=True, run="second", head=HEAD, model=ASTRA)

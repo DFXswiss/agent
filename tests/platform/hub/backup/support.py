@@ -570,6 +570,20 @@ class Estate:
                 (new_id(), org, core_repo, "1" * 40, self.task, self.session, now, now, new_id()),
             ),
             (
+                # an isolated review of that pull request's head, refused for now (ADR-1882 amendment of 2026-12-23)
+                "INSERT INTO hub.review_isolated (id, org_id, wg_id, parent_task_id, parent_session_id, repo_id,"
+                " number, head_sha, base, model_id, agent_program, reason, state, refusal, ordered_at, decided_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, 7, %s, 'develop', 'gpt-6.3-astra', 'codex-app-server', 'logs_read',"
+                " 'refused', 'credential_missing', %s, %s)",
+                (new_id(), org, wg, self.task, self.session, core_repo, "b" * 40, now, now),
+            ),
+            (
+                # the writer's revoked consent to the isolated review tasks of the org (ADR-1882 amendment)
+                "INSERT INTO hub.review_consent (id, org_id, user_id, family, given_at, revoked_at)"
+                " VALUES (%s, %s, %s, 'openai', %s, %s)",
+                (new_id(), org, writer.id, now, now),
+            ),
+            (
                 # an intent the shadow of the hub's pull request orchestration recorded for it (ADR-1661)
                 "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
                 " recorded_at) VALUES (%s, %s, %s, 7, %s, 'status', %s, 'shadow', '{\"explanation\": \"waiting\"}',"
