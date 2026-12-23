@@ -124,8 +124,9 @@ test('a query is led to the query field of the task overview, by keyboard, its t
   await expect(option).toBeVisible();
   await picture(page, info, '01-query', option);
   // the header evaluates no query: no task list or count was asked for it (ADR-1191: no hub call in a new shape; the
-  // names it reads are the sealed events of the organization the query field of the overview reads as well)
-  expect(sent.filter((url) => /\/v1\/.*\/tasks(\/counts)?\?/.test(url))).toEqual([]);
+  // names it reads are the sealed events of the organization the query field of the overview reads as well); the
+  // counters of the page itself ("waiting", the person's open tasks) may be read meanwhile and name no topic
+  expect(sent.filter((url) => /\/v1\/.*\/tasks(\/counts)?\?/.test(url) && /"field":"topic"/.test(url))).toEqual([]);
   await expect(option).toBeVisible();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(new RegExp(`/o/${seed.org}/tasks#query=topic`));
