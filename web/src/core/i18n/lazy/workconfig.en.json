@@ -17,6 +17,7 @@
   "types.loading": "Loading the issue types …",
   "types.failed": "The issue types could not be read: {reason}",
   "types.stale": "The issue types could not be read again: {reason}. The list shows the last read.",
+  "types.full": "The organization has {count} live own types, as many as the platform allows. Archive one to add another.",
   "types.readonly": "Only an admin of the organization changes the issue types.",
   "types.level": "Level: {level}",
   "types.color": "Colour: {color}",

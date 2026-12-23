@@ -17,6 +17,7 @@
   "types.loading": "Die Task-Typen werden geladen …",
   "types.failed": "Die Task-Typen konnten nicht gelesen werden: {reason}",
   "types.stale": "Die Task-Typen konnten nicht erneut gelesen werden: {reason}. Die Liste zeigt den letzten Stand.",
+  "types.full": "Die Organisation hat {count} aktive eigene Typen, so viele wie die Plattform erlaubt. Archiviere einen, um einen weiteren hinzuzufügen.",
   "types.readonly": "Nur ein Admin der Organisation ändert die Task-Typen.",
   "types.level": "Ebene: {level}",
   "types.color": "Farbe: {color}",

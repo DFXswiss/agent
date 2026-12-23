@@ -36,6 +36,7 @@ export const CONFIG_ROWS_MAX = 100;
 /** The live bounds the hub keeps (`agent_hub.workflows.store`, `agent_hub.workitems.store`): a save beyond them is
  *  refused with `413 quota_exceeded`, which the page says. */
 export const RESOLUTIONS_LIVE_MAX = 20;
+export const TYPES_LIVE_MAX = 50;
 
 /** The highest position the hub takes (`org-resolution-put.request.json`). */
 export const POSITION_MAX = 9999;

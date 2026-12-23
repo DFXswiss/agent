@@ -22,6 +22,7 @@ import {
   type OwnTypeRow,
   putIssueType,
   readIssueTypes,
+  TYPES_LIVE_MAX,
   writeConfigName,
 } from '../../../core/work/config';
 import { TYPE_KIND } from '../../../core/work/names';
@@ -410,12 +411,14 @@ export function IssueTypesScreen() {
   const live = all.filter((item) => !item.row.archived);
   const archived = all.length - live.length;
   const value = page.read.value;
+  // the hub's live bound: a new type would be refused, so the page says it instead of offering one
+  const full = live.length >= TYPES_LIVE_MAX;
   const head = (
     <PageHead
       title={t('workconfig.types.title')}
       testId="workconfig.types.head"
       tools={
-        page.admin && page.scope === 'readable' ? (
+        page.admin && page.scope === 'readable' && value !== null && !full ? (
           <button type="button" className={PRIMARY} onClick={openNew} data-testid="workconfig.types.new">
             {t('workconfig.types.new')}
           </button>
@@ -483,6 +486,11 @@ export function IssueTypesScreen() {
                 />
               )}
             </Overview>
+            {page.admin && full && (
+              <p className="text-sm text-theme-text-body" data-testid="workconfig.types.full">
+                {t('workconfig.types.full', { count: TYPES_LIVE_MAX })}
+              </p>
+            )}
           </section>
           {!page.admin && (
             <p className="text-sm text-theme-text-body" data-testid="workconfig.types.readonly">
