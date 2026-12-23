@@ -178,9 +178,7 @@ def _named(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {entry["id"]: entry for entry in entries}
 
 
-def _titled(
-    by_id: dict[str, dict[str, Any]], titles: dict[str, dict[str, Any]] | None
-) -> dict[str, dict[str, Any]]:
+def _titled(by_id: dict[str, dict[str, Any]], titles: dict[str, dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
     """The entries with the naming of `titles` (`naming_of`): its title, and its reason or none."""
     for key, naming in (titles or {}).items():
         entry = {name: value for name, value in by_id.get(key, {}).items() if name != "address_missing"}

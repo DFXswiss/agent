@@ -438,7 +438,9 @@ async def put_subscription_addresses(
     Appends one row per changed address in one statement."""
     user, record_id, now = user_id(principal), _path(id), context.clock()
     items = [(item.org_id, item.epoch, item.sealed) for item in body.addresses]
-    written = await _in_transaction(context, lambda c: addresses.write(c, record_id, user, body.version, items, now))
+    written = await _in_transaction(
+        context, lambda c: addresses.write(c, record_id, user, body.version, items, now=now)
+    )
     return written.body()
 
 

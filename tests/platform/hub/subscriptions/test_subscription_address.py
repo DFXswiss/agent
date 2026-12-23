@@ -285,23 +285,24 @@ def test_a_write_waits_for_a_login_and_for_an_append_to_the_organizations_log(de
         "SELECT 1 FROM hub.credential WHERE id = %s FOR UPDATE": ours,
         "SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE": studio.org,
     }
+
+    def waiting_write() -> None:
+        with studio.hub.pool.connection() as connection, connection.transaction():
+            connection.execute("SET LOCAL lock_timeout = '200ms'")
+            addresses.write(
+                connection,
+                UUID(ours),
+                UUID(str(scene.admin.id)),
+                1,
+                [(item["org_id"], item["epoch"], item["sealed"])],
+                now=studio.hub.clock(),
+            )
+
     for statement, target in held.items():
         with owner.transaction():
             owner.execute(statement, (target,))
-            with (
-                pytest.raises(psycopg.errors.LockNotAvailable),
-                studio.hub.pool.connection() as connection,
-                connection.transaction(),
-            ):
-                connection.execute("SET LOCAL lock_timeout = '200ms'")
-                addresses.write(
-                    connection,
-                    UUID(ours),
-                    UUID(str(scene.admin.id)),
-                    1,
-                    [(item["org_id"], item["epoch"], item["sealed"])],
-                    studio.hub.clock(),
-                )
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                waiting_write()
     assert _reasons(studio, ours) == []
     _wrote(_write(scene.admin, ours, item))
 

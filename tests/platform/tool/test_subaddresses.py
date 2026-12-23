@@ -335,9 +335,7 @@ def test_a_stale_or_refused_record_is_reported_and_the_others_are_written(monkey
     ]
 
 
-@pytest.mark.parametrize(
-    "count", [subaddresses.MAX_WRITE, subaddresses.MAX_WRITE + 1, 2 * subaddresses.MAX_WRITE + 1]
-)
+@pytest.mark.parametrize("count", [subaddresses.MAX_WRITE, subaddresses.MAX_WRITE + 1, 2 * subaddresses.MAX_WRITE + 1])
 def test_a_record_due_in_many_organizations_is_written_in_requests_of_at_most_fifty(
     monkeypatch: pytest.MonkeyPatch, count: int
 ) -> None:
