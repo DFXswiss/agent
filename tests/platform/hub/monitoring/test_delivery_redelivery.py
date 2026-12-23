@@ -6,11 +6,12 @@ reading its list through `DoubleSource`) with the redelivery switched on (`Scene
 redelivery`, steps 1 to 6): the plan's "never comes" closed within 90 seconds of the listing; the ask counted before
 its request and an answer never recorded made visible; the bounds per pass and per estimated rolling hour of an
 identity, and that estimate's worst case in a real 60 minutes; a gap's asks spread over GitHub's three days; the
-answers that are the hook's (a rate limit, a refusal, GitHub's own failure) holding the hook instead of spending the gap's asks; a request without an answer; a request the source did
-not send; the webhook's address; the App's budget; a wrong secret asked only after the secret works again, and again
-after a second wrong secret; a gap of S1a's version; an unfinished walk and a pending import, which ask nothing; a
-failure of the step that never stops the comparison; the lease; the deadline; the route, the textfile and the job's
-switch. The statements' own conditions are pinned against the database at the end (`askstore`).
+answers that are the hook's (a rate limit, a refusal, GitHub's own failure) holding the hook instead of spending the
+gap's asks; a request without an answer; a request the source did not send; the webhook's address; the App's budget; a
+wrong secret asked only after the secret works again, and again after a second wrong secret; a gap of S1a's version; an
+unfinished walk and a pending import, which ask nothing; a failure of the step that never stops the comparison; the
+lease; the deadline; the route, the textfile and the job's switch. The statements' own conditions are pinned against
+the database at the end (`askstore`).
 """
 
 from __future__ import annotations
