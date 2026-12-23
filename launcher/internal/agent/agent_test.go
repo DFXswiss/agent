@@ -36,9 +36,11 @@ const (
 )
 
 // limactlDouble keeps instance directories like the pinned Lima (its VZ layout: one file `disk`, no `diffdisk` and
-// `basedisk`): create copies the template, start writes the pid of a living
-// stand-in of the host agent, which leads a process group of its own like Lima's (the runner ends what a call leaves in
-// its own group), stop ends it, delete removes the directory. Every call is appended to calls.
+// `basedisk`): create copies the template, start starts a living stand-in of the host agent, stop ends it, delete
+// removes the directory. Every call is appended to calls. Like Lima's host agent, which limactl starts in a process
+// group of its own (Setpgid before its exec) and waits for, the stand-in leaves the call's group before start returns:
+// it writes its pid only after setpgrp, and start returns once the pid is there, so the runner's end of what a call
+// leaves in its own group never reaches it.
 const limactlDouble = `#!/bin/sh
 echo "$*" >> "$LIMA_HOME/../calls"
 cmd="$2"
@@ -46,7 +48,11 @@ case "$cmd" in
 create) name="${3#--name=}"; [ "$name" = vm-0000fa11 ] && { echo "FATA[0000] the disk is full" >&2; exit 3; }
   mkdir -p "$LIMA_HOME/$name"; cp "$4" "$LIMA_HOME/$name/lima.yaml"; echo disk > "$LIMA_HOME/$name/disk"
   if [ "$name" = vm-0000dead ]; then mkdir -p "$LIMA_HOME/$name/agent-order"; fi ;;
-start) perl -e 'setpgrp(0, 0); exec @ARGV' sleep 60 >/dev/null 2>&1 & echo $! > "$LIMA_HOME/$3/ha.pid" ;;
+start) pid="$LIMA_HOME/$3/ha.pid"; rm -f "$pid"
+  perl -e 'setpgrp(0, 0) or die; my $p = shift; open(my $f, ">", "$p.new") or die; print $f "$$\n"; close $f;
+    rename("$p.new", $p) or die; exec @ARGV' "$pid" sleep 60 >/dev/null 2>&1 &
+  n=0; while [ ! -s "$pid" ] && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n + 1)); done
+  [ -s "$pid" ] || { echo "the host agent did not start" >&2; exit 1; } ;;
 stop) kill "$(cat "$LIMA_HOME/$3/ha.pid")"; rm -f "$LIMA_HOME/$3/ha.pid" ;;
 delete) case "$4" in vm-000051*) sleep 1 ;; esac
   [ -f "$LIMA_HOME/$4/ha.pid" ] && kill "$(cat "$LIMA_HOME/$4/ha.pid")"; rm -rf "$LIMA_HOME/$4" ;;

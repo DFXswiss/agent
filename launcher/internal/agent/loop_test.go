@@ -172,19 +172,32 @@ func TestAResultARefusalShowsNothingAboutWaitsAcrossARestart(t *testing.T) {
 	}
 }
 
-// A refusal that shows nothing about a result puts it behind the other waiting results, so it never holds them back.
+// A refusal that shows nothing about a result puts it behind the other waiting results, so it never holds them back:
+// with one result more than a round posts, every posted one is refused and goes behind, in its order, the one the
+// round did not reach, which comes first in the next round.
 func TestAResultARefusalShowsNothingAboutGoesBehindTheOthers(t *testing.T) {
 	w := newWorld(t)
-	first, second := "0193002d-0000-7000-8000-000000000804", "0193002d-0000-7000-8000-000000000805"
-	w.agent.record(first, done())
-	w.agent.record(second, done())
+	ids := make([]string, MaxResultsPerRound+1)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("0193002d-0000-7000-8000-%012d", 804+i)
+		w.agent.record(ids[i], done())
+	}
 	w.agent.Hub = refusingWith{&hub.Refusal{Status: 401, Code: "nonce_replayed"}}
 	w.agent.Round(context.Background())
 	w.agent.mu.Lock()
-	behind := w.agent.outbox[first].place > w.agent.outbox[second].place
+	places := make([]uint64, len(ids))
+	for i, id := range ids {
+		places[i] = w.agent.outbox[id].place
+	}
 	w.agent.mu.Unlock()
-	if !behind {
-		t.Fatal("the first refused result kept its place before the second")
+	unreached := places[len(ids)-1]
+	for i := range len(ids) - 1 {
+		if places[i] <= unreached {
+			t.Fatalf("the refused result %d kept its place before the one the round did not reach: %v", i, places)
+		}
+		if i > 0 && places[i] <= places[i-1] {
+			t.Fatalf("the refused results changed their order among themselves: %v", places)
+		}
 	}
 }
 
