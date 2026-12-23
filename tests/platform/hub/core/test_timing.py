@@ -946,6 +946,9 @@ def test_statements_of_a_job_are_attributed_to_it(hub_pool: ConnectionPool[Any],
 
 HOLD_SECONDS = 2.0
 """How long the passes of `test_a_request_gets_a_thread_while_every_job_thread_is_busy` hold their threads."""
+THREADS = 3
+"""The general threads of the requests and the threads of the job runner in that test: one fixed number for both, so
+the test is the same on a host of any number of cores (`default_workers` and `job_workers` follow the host)."""
 
 
 def test_a_request_gets_a_thread_while_every_job_thread_is_busy(
@@ -955,13 +958,14 @@ def test_a_request_gets_a_thread_while_every_job_thread_is_busy(
     lines: pytest.LogCaptureFixture,
     slow_bound: None,
 ) -> None:
-    """Inventory F-PR2196, ADR-1191 section 3: the hub's loop runs on a `TimedExecutor` as served (`agent_hub.cli`),
-    and as many passes of jobs as it has general threads hold their thread for `HOLD_SECONDS`. A request still gets a
-    thread at once and answers while they hold. Before, the passes ran on the requests' threads: the request waited
-    until the first pass ended. The statements of the passes still name their jobs."""
+    """Inventory F-PR2196, ADR-1191 section 3: the hub's loop runs on a `TimedExecutor` as served (`agent_hub.cli`)
+    with `THREADS` general threads, and `THREADS` passes of jobs on a runner of `THREADS` threads hold their thread for
+    `HOLD_SECONDS`. A request still gets a thread at once and answers while they hold. Before, the passes ran on the
+    requests' threads: they held every general thread and the request waited until the first pass ended. The
+    statements of the passes still name their jobs."""
     portal = timed.base.portal
     assert portal is not None
-    executor = timing.TimedExecutor(timing.default_workers())
+    executor = timing.TimedExecutor(THREADS)
     release = threading.Event()
     holding: list[threading.Thread] = []
 
@@ -971,8 +975,8 @@ def test_a_request_gets_a_thread_while_every_job_thread_is_busy(
         holding.append(threading.current_thread())
         release.wait(30)
 
-    jobs = [Job(f"test.hold.n{number}", 3600.0, hold) for number in range(executor.max_workers)]
-    runner = JobRunner(jobs, SimpleNamespace(pool=hub_pool))
+    jobs = [Job(f"test.hold.n{number}", 3600.0, hold) for number in range(THREADS)]
+    runner = JobRunner(jobs, SimpleNamespace(pool=hub_pool), workers=THREADS)
     passes: list[asyncio.Task[bool]] = []
 
     async def hold_every_thread() -> None:
@@ -988,19 +992,21 @@ def test_a_request_gets_a_thread_while_every_job_thread_is_busy(
         finally:
             await runner.stop()
 
-    portal.call(hold_every_thread)
     timer = threading.Timer(HOLD_SECONDS, release.set)
-    timer.start()
+    ended_passes: list[bool] = []
     try:
+        portal.call(hold_every_thread)
+        timer.start()
         assert len(holding) == len(jobs), "the passes never held their threads"
         busy_beside_the_passes = executor.busy  # the requests' threads the passes hold: none
         timing.configure(slow_seconds=1e-9)  # every request writes where its time went
         response = timed.anon.get(f"/v1/test/timing/item/{PATH_ID}")
         still_held = not release.is_set()
-    finally:
+    finally:  # also on a failed assertion: the passes end and the runner stops
         release.set()
         timer.cancel()
-    assert portal.call(ended) == [True] * len(jobs)
+        ended_passes = portal.call(ended)
+    assert ended_passes == [True] * len(jobs)
     assert response.status_code == 200
     assert busy_beside_the_passes == 0, "the passes held the requests' threads"
     assert still_held, "the request answered only after the passes ended"

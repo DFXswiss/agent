@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import os
 import threading
 import time
 from collections.abc import Iterator
@@ -20,7 +21,14 @@ from agent_hub.http.jobs import JOBS as HTTP_JOBS
 from agent_hub.http.jobs import purge_request_nonces
 from agent_hub.http.nonces import insert_nonce
 from agent_hub.jobs import Job, JobRunner, check_jobs
-from agent_hub.jobs.runner import OFFSET_MAX_SECONDS, THREAD_PREFIX, no_offsets, spread_offsets
+from agent_hub.jobs.runner import (
+    JOB_WORKERS_MAX,
+    OFFSET_MAX_SECONDS,
+    THREAD_PREFIX,
+    job_workers,
+    no_offsets,
+    spread_offsets,
+)
 from agent_hub.registry import JOBS, SIGNAL_SUBSCRIBERS, RegistryError, concat_sequences, discover
 from agent_hub.stream.publish import (
     Audience,
@@ -224,6 +232,122 @@ def test_a_failing_at_start_job_stops_the_start(caplog: pytest.LogCaptureFixture
     with pytest.raises(RuntimeError, match=r"job test\.broken failed at start"):
         asyncio.run(JobRunner([broken], None).prepare())
     assert "job test.broken failed" in caplog.text
+
+
+def test_a_cancelled_start_ends_at_once_and_its_thread_after_the_pass() -> None:
+    """A start cancelled while an `at_start` pass runs ends at once: `prepare` does not wait for the pass it leaves,
+    re-raises the cancellation and leaves the runner without threads; the pass's thread ends once its pass ended."""
+    release = threading.Event()
+    began: list[threading.Thread] = []
+
+    def blocked(_context: Any) -> None:
+        began.append(threading.current_thread())
+        release.wait(10)
+
+    runner = JobRunner([Job("test.start", 3600, blocked, at_start=True)], None)
+
+    async def scenario() -> float:
+        preparing = asyncio.create_task(runner.prepare())
+        deadline = time.monotonic() + 5
+        while not began and time.monotonic() < deadline:
+            await asyncio.sleep(0.005)
+        assert began, "the at-start pass never began"
+        started = time.monotonic()
+        preparing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await preparing
+        return time.monotonic() - started
+
+    try:
+        took = asyncio.run(scenario())
+        still_in_its_pass = alive(began)
+    finally:
+        release.set()
+    assert took < 1.0, "the cancelled start waited for its pass"
+    assert still_in_its_pass == [began[0].name]  # the start did not wait for it
+    assert runner._executor is None  # the runner keeps no threads
+    assert wait_until_gone(began) == []
+    assert {thread.name.startswith(THREAD_PREFIX) for thread in began} == {True}
+
+
+def test_a_runner_with_named_workers_runs_that_many_passes_at_once() -> None:
+    """`workers` names the runner's threads instead of `job_workers()`: with two, two of three blocked passes run and
+    the third waits for a thread."""
+    release = threading.Event()
+    began: list[threading.Thread] = []
+
+    def blocked(_context: Any) -> None:
+        began.append(threading.current_thread())
+        release.wait(10)
+
+    jobs = [Job(f"test.named.n{number}", 3600, blocked) for number in range(3)]
+    runner = JobRunner(jobs, None, workers=2)
+    assert runner.workers == 2
+    assert JobRunner(jobs, None).workers == job_workers()
+
+    async def scenario() -> tuple[int, list[bool]]:
+        passes = [asyncio.create_task(runner.run_once(job)) for job in jobs]
+        try:
+            deadline = time.monotonic() + 5
+            while len(began) < 2 and time.monotonic() < deadline:
+                await asyncio.sleep(0.005)
+            await asyncio.sleep(0.2)  # a third thread would have taken the third pass by now
+            at_once = len(began)
+        finally:
+            release.set()
+        done = list(await asyncio.gather(*passes))
+        await runner.stop()
+        return at_once, done
+
+    at_once, done = asyncio.run(scenario())
+    assert at_once == 2
+    assert done == [True, True, True]
+    assert len({thread.name for thread in began}) == 2
+    assert wait_until_gone(began) == []
+
+
+@pytest.mark.parametrize(("cpus", "workers"), [(1, 5), (4, JOB_WORKERS_MAX), (8, JOB_WORKERS_MAX), (None, 5)])
+def test_the_job_threads_of_a_host(monkeypatch: pytest.MonkeyPatch, cpus: int | None, workers: int) -> None:
+    """`job_workers()`: the threads of Python's default executor (`os.cpu_count() + 4`), at most `JOB_WORKERS_MAX`."""
+    monkeypatch.setattr(os, "cpu_count", lambda: cpus)
+    assert job_workers() == min(workers, JOB_WORKERS_MAX)
+
+
+def test_a_stop_beside_a_direct_pass_does_not_block_the_loop() -> None:
+    """`run_once` is called on its own too (tests, a caller of its own). A stop while such a pass is blocked returns
+    within its grace period and never joins the pass's thread on the event loop; the pass ends alone and the awaiting
+    caller gets its result. Before, `stop` found no loop and no pending task and joined the runner's threads on the
+    loop's thread, which blocked the loop until the pass ended."""
+    release = threading.Event()
+    began: list[threading.Thread] = []
+
+    def blocked(_context: Any) -> None:
+        began.append(threading.current_thread())
+        release.wait(10)
+
+    runner = JobRunner([], None)
+
+    async def scenario() -> tuple[float, bool]:
+        direct = asyncio.create_task(runner.run_once(Job("test.direct", 3600, blocked)))
+        deadline = time.monotonic() + 5
+        while not began and time.monotonic() < deadline:
+            await asyncio.sleep(0.005)
+        assert began, "the direct pass never began"
+        timer = threading.Timer(2.0, release.set)  # a joined stop would return only after this
+        timer.start()
+        try:
+            started = time.monotonic()
+            await runner.stop(grace_seconds=0.1)
+            took = time.monotonic() - started
+        finally:
+            release.set()
+            timer.cancel()
+        return took, await direct
+
+    took, done = asyncio.run(scenario())
+    assert took < 1.0, f"the stop blocked the loop for {took:.2f} s"
+    assert done is True
+    assert wait_until_gone(began) == []
 
 
 class PurgeContext:
