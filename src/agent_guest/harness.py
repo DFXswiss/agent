@@ -220,9 +220,9 @@ TOOLS: tuple[tuple[str, str, dict[str, Any]], ...] = (
     ("get_subagent_result", "the result of a subagent session you requested", {"session_id": "<session id>"}),
     (
         "workvm_exec",
-        "run a command as root in your work VM (workspace mirrored to /workspace first; the tests of a public "
-        "repository run on GitHub Actions)",
-        {"command": "npm ci && npm test", "wait_seconds": 30},
+        "run a command as root in your work VM (workspace mirrored to /workspace first; tests, lint and formatting "
+        "checks run with test.run)",
+        {"command": "npm ci && npm run build", "wait_seconds": 30},
     ),
     ("workvm_output", "follow the output of a running job", {"job_id": "j-0123456789ab", "wait_seconds": 30}),
     ("workvm_kill", "stop a job of your work VM", {"job_id": "j-0123456789ab"}),
