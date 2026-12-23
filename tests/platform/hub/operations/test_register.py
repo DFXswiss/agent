@@ -572,6 +572,9 @@ def test_no_pull_request_table(ops: Ops) -> None:
     # hold auto-fix of a conflict only for a pull request of ADR-1137's central state (`pull_id` of `hub.core_pull`,
     # named without a foreign key, migration `20261214082911_pr_auto_fix`, ADR-1088), so of a core repository;
     # `pr_link_pull` the repository and number of a tag in the clear (ADR-1316 D-2, `NAMED_PULLS`, ADR-014 amendment)
+    # `pr_link_outcome_compare` the hub's and the booked outcome of a link by its tag, `_day` counts per day and
+    # kind, `_cycle` one row of the comparing job (ADR-1316 P8, migration `20261223040233_pr_outcome_compare`): no
+    # repository, number, title or head of a pull request
     assert sorted(tables) == [
         ("milestone_pr",),
         ("pr_fix",),
@@ -581,6 +584,9 @@ def test_no_pull_request_table(ops: Ops) -> None:
         ("pr_link",),
         ("pr_link_auto_merge",),
         ("pr_link_notice",),
+        ("pr_link_outcome_compare",),
+        ("pr_link_outcome_compare_cycle",),
+        ("pr_link_outcome_compare_day",),
         ("pr_link_pull",),
         ("pr_link_watch",),
     ]

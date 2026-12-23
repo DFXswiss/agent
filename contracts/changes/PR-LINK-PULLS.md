@@ -72,8 +72,9 @@ No runner change: the runner names a pull request for every repository of the hu
 - It keeps each new answer of GitHub on the installation's repositories, and each failed ask, in
   `hub.installation_reach`.
 - It reads the state of the named pull requests of closed tasks' links without an outcome that no open task watches
-  and that are not known merged, in repositories the hub does not keep itself; an adopted link (an open task watches
-  it) stays the watching device's.
+  and that are not known merged, unless the hub's reader holds the pull request current (a `hub.core_pull` row of a
+  listed repository whose reader is `ok`; one that ended before the reader kept it is read here); an adopted link
+  (an open task watches it) stays the watching device's.
   It reads with the installation of the core organization bound to every repository it reaches
   (`github_access.linked_client_for`), only while its budget is `ok`.
   At most 5 repositories per pass, one GraphQL query of at most 50 pull requests each; a pull request is read again

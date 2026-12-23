@@ -434,8 +434,9 @@ def test_a_devices_name_stays_the_first(ops: Ops, core_org: CoreOrg) -> None:
 
 
 def test_a_core_repository_takes_the_readers_state(ops: Ops, core_org: CoreOrg) -> None:
-    """A named pull request of a repository the hub keeps itself is never read here: its state is the reader's, only
-    while the reader keeps the repository current."""
+    """A named pull request the hub's reader holds takes the reader's state while the reader keeps the repository
+    current; while it does not (Review 1 of 4760e198, finding 1), the hub reads it itself like any other, and so it
+    reads the one the reader holds no row of."""
     close(ops, scene(ops, core_org))
     repo_id, now = new_id(), at(ops)
     ops.desk.execute(
@@ -460,12 +461,42 @@ def test_a_core_repository_takes_the_readers_state(ops: Ops, core_org: CoreOrg) 
     )
     ops.desk.execute("UPDATE hub.core_pull SET state = 'merged', merged_at = read_at WHERE repo_id = %s", repo_id)
     github = GitHub()
-    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0  # the reader's read failed: no end
-    assert github.asked == []
+    github.answers = {544: ("OPEN", at(ops)), 614: ("CLOSED", at(ops))}
+    # the reader's read failed: its `merged` is no end, the hub reads both itself; 614 ended, 544 is open
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
+    assert github.asked == [(NAME, [544, 614])]
+    assert open_list(ops)[0] == [544]
+    # the reader is current again: its `merged` settles 544, which is not read again
     ops.desk.execute("UPDATE hub.core_repo SET read_error = NULL WHERE id = %s", repo_id)
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
-    assert github.asked == []
-    assert open_list(ops)[0] == [614]
+    assert len(github.asked) == 1
+    assert open_list(ops)[0] == []
+
+
+def test_a_core_repositorys_pull_request_the_reader_holds_no_row_of_is_read_by_the_hub(
+    ops: Ops, core_org: CoreOrg
+) -> None:
+    """Review 1 of 4760e198, finding 1: the reader keeps only the pull requests it saw open, so a closed task's named
+    pull request of a listed core repository that ended before has no `hub.core_pull` row; the hub reads it itself
+    (before, it was neither read nor settled and showed no cause), and a failed read shows its cause."""
+    close(ops, scene(ops, core_org))
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds)"
+        " VALUES (%s, %s, %s, %s, 'ok', 60)",
+        new_id(),
+        ops.scene.org,
+        NAME,
+        at(ops),
+    )
+    github = GitHub()
+    github.refusal = GitHubAppError("unavailable", 502)
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
+    assert github.asked == [(NAME, [544, 614])]
+    assert named(ops) == [(544, "device", None, "unavailable"), (614, "device", None, "unavailable")]
+    ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
+    github.refusal, github.answers = None, {544: ("MERGED", at(ops)), 614: ("CLOSED", at(ops))}
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 2
+    assert open_list(ops) == ([], NONE)
 
 
 def test_the_same_pull_request_named_in_two_organizations_ends_only_for_the_installations_own(

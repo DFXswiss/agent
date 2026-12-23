@@ -38,9 +38,11 @@ decides whether the pull request ended.
 
 **The state, read by the hub's synchronizer** (KONZEPT E-88, E-93: no device reads it, no device is asked):
 
-- A pull request of a repository the hub keeps itself (a listed row of `hub.core_repo` of the link's organization)
-  takes the reader's state (`hub.core_pull`, ADR-1137) - only while the reader keeps that repository current (the rule
-  of the watch's `_PULL_STATE`: no read error or failure, reader `ok`); it is never read here.
+- A pull request the hub's reader holds (a `hub.core_pull` row of a listed `hub.core_repo` of the link's organization)
+  takes the reader's state (ADR-1137) while the reader keeps that repository current (the rule of the watch's
+  `_PULL_STATE`: no read error or failure, reader `ok`); it is not read here then. The reader keeps only the pull
+  requests it saw open, so one of a core repository that ended before, or one whose reader is not current, is read
+  here like any other.
 - Every other one is read by this job (`read_pass`), only while it matters: its link has no outcome and belongs to a
   closed task that no open task watches (an adopted link is the watching device's, ADR-608: `watch.WATCHER`), it is
   not known merged (a stored `merged` whose newest read failed does not count, so it is read again), and the watch does
@@ -571,15 +573,18 @@ _DUE_ROW: LiteralString = (
     " WHERE {unwatched} AND (p.state IS DISTINCT FROM 'merged' OR p.read_error IS NOT NULL)"
     " AND (p.tried_at IS NULL OR p.tried_at <= CASE WHEN p.state = 'closed' AND p.read_error IS NULL"
     " THEN %(closed)s ELSE %(open)s END)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = p.org_id AND r.full_name = p.repo"
-    " AND r.unlisted_at IS NULL)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r JOIN hub.core_pull c ON c.repo_id = r.id AND c.number = p.number"
+    " WHERE r.org_id = p.org_id AND r.full_name = p.repo AND r.unlisted_at IS NULL AND r.read_error IS NULL"
+    " AND r.read_failure IS NULL AND r.reader = 'ok')"
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link_watch w WHERE w.wg_id = p.wg_id AND w.epoch = p.epoch"
     " AND w.tag = p.tag AND w.state = 'merged')"
 )
 """The due naming rows `p` (module docstring, "The state"): a pull request not known merged, or known merged by a
 state that does not count while its newest read failed (so such a row heals), of a closed task's link without an
-outcome that no open task watches (`{watcher}` and `{unwatched}`, `_sql`), in a repository without a listed core
-row, whose watch does not hold it `merged`; tried `RECHECK_OPEN_S` ago or never, a known `closed` one
+outcome that no open task watches (`{watcher}` and `{unwatched}`, `_sql`), whose number the hub's reader does not
+hold current (no `hub.core_pull` row of a listed repository whose reader is `ok` without a read error or failure -
+also a core repository's pull request that ended before the reader kept it, or while its reader is not current, is
+read here), whose watch does not hold it `merged`; tried `RECHECK_OPEN_S` ago or never, a known `closed` one
 `RECHECK_CLOSED_S` ago unless its newest read failed."""
 _DUE: LiteralString = (
     "SELECT p.repo, array_agg(DISTINCT p.number ORDER BY p.number)" + _DUE_ROW + " AND p.org_id = %(org)s"
@@ -798,21 +803,23 @@ def store_reads(
 
 _PULL: LiteralString = (
     " LEFT JOIN LATERAL (SELECT r.id, r.read_error, r.read_failure, r.reader FROM hub.core_repo r"
-    " WHERE r.org_id = {p}.org_id AND r.full_name = {p}.repo AND r.unlisted_at IS NULL LIMIT 1) {cr} ON true"
+    " WHERE r.org_id = {p}.org_id AND r.full_name = {p}.repo AND r.unlisted_at IS NULL AND r.read_error IS NULL"
+    " AND r.read_failure IS NULL AND r.reader = 'ok' LIMIT 1) {cr} ON true"
     " LEFT JOIN hub.core_pull {cp} ON {cp}.repo_id = {cr}.id AND {cp}.number = {p}.number"
     " LEFT JOIN hub.pr_link_watch {w} ON {w}.wg_id = {p}.wg_id AND {w}.epoch = {p}.epoch AND {w}.tag = {p}.tag"
 )
-"""The joins that give the state of the named pull request `p` (the reader's row `cp` of a listed repository `cr`)
-and the link's watch row `w`."""
+"""The joins that give the state of the named pull request `p` (the reader's row `cp`, only of a listed repository
+`cr` whose reader keeps it current: `ok`, no read error or failure) and the link's watch row `w`."""
 _STATE: LiteralString = (
-    "CASE WHEN {cr}.id IS NULL AND ({p}.read_error IS NULL OR {p}.state = 'open') THEN {p}.state"
-    " WHEN {cr}.id IS NOT NULL"
-    " AND {cr}.read_error IS NULL AND {cr}.read_failure IS NULL AND {cr}.reader = 'ok' THEN {cp}.state END"
+    "CASE WHEN {cp}.repo_id IS NOT NULL THEN {cp}.state"
+    " WHEN {p}.read_error IS NULL OR {p}.state = 'open' THEN {p}.state END"
 )
-"""The state of the named pull request: the hub's own read while its newest read did not fail (a stored state is no
-state once a read after it failed or was held: the pull request may have been reopened meanwhile), or the reader's for
-a repository the hub keeps current - the same rule for both. A stored `open` counts also after a failed read: it only
-opens a settled link again (`checking`), never ends one, so a failure never hides that newer answer."""
+"""The state of the named pull request: the reader's while it holds the pull request current (`_PULL`), else the
+hub's own read while its newest read did not fail (a stored state is no state once a read after it failed or was held:
+the pull request may have been reopened meanwhile) - so a core repository's pull request the reader does not hold (it
+ended before the reader kept it) or does not keep current is the hub's own read, like any other (`_DUE_ROW`). A stored
+`open` counts also after a failed read: it only opens a settled link again (`checking`), never ends one, so a failure
+never hides that newer answer."""
 _CHANGES: LiteralString = (
     "(({s}) IN ('merged', 'closed') AND {w}.state IS DISTINCT FROM ({s})) OR (({s}) = 'open' AND {w}.state = 'closed')"
 )
