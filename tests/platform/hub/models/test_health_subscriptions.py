@@ -4,17 +4,16 @@ scene of the organization's figure (`test_subscription_summary_org`), which hold
 
 - scope (owner decision of 2026-12-23): only the organization's own records count, so a member's record released to
   the organization's sessions by name or through the operator's pool and the operator's token files granted to it never
-  count, whatever they need, and neither does a member's private or primary record, a record of another tenant or one
-  that does not verify; the organization's own waiting record counts (`test_org_owned`, where the organization holds
-  its key);
+  count, whatever they need, and neither does a member's private or primary record or a record of another tenant;
+- in scope, in `test_org_owned` (where the organization holds its key): the organization's own waiting record counts,
+  its record that does not verify and its record whose need names no blocker do not, and the answer names no record;
 - healthy: nothing of the organization's own waits, the state is `ok`;
 - unavailable: no run, a failed run or an old state is unknown (the route answers `503 unavailable`);
-- the answer: counts and fixed words only, no record, owner, label or organization.
+- the answer: counts per cause and blocker and the oldest since.
 """
 
 from __future__ import annotations
 
-import json
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -95,8 +94,8 @@ def test_the_operators_pool_does_not_count_even_with_the_grant(keys: Keys) -> No
 
 
 def test_foreign_tenants_and_private_subscriptions_never_count(keys: Keys) -> None:
-    """A record released only to another organization, a member's private record and primary record, and a record
-    that does not verify never count, whatever they need."""
+    """Records of other owners never count, whatever they need: one released only to another organization, a
+    member's private record and primary record, and a member's record that does not verify."""
     found = _scene(keys)
     for name in ("elsewhere", "own", "primary", "forged"):
         _need(keys, found[name])
@@ -111,13 +110,6 @@ def test_another_organization_is_not_this_one(keys: Keys) -> None:
     with keys.hub.pool.connection() as connection:
         other = subscriptions.scope_waiting(connection, UUID("0193002d-0000-7000-8000-0000000000ff"), T0, None)
     assert other == []
-
-
-def test_a_need_without_a_blocker_and_no_need_are_ok(keys: Keys) -> None:
-    """A need the platform handles itself (no blocker) asks nobody; without a need nothing waits."""
-    found = _scene(keys, own=False)
-    _need(keys, found["unmeasured"], "token_expiring", None)
-    assert _body(keys, None) == OK_BODY
 
 
 # --- the answer ---
@@ -140,17 +132,6 @@ def test_the_body_counts_causes_and_the_oldest_since() -> None:
         ],
         "oldest_since": format_time(SINCE),
     }
-
-
-def test_the_answer_names_no_tenant_data(keys: Keys) -> None:
-    """Counts and the hub's fixed words only: no record ID, owner, label, device or organization."""
-    found = _scene(keys)
-    _need(keys, found["named"])
-    platform = _platform(keys, operators=(keys.bill.scene.admin.id,), granted=True)
-    text = json.dumps(_body(keys, platform))
-    scene = keys.bill.scene
-    for leak in (*found.values(), scene.reader.id, scene.admin.id, scene.writer.id, keys.org, keys.device.id, "max-0"):
-        assert leak not in text
 
 
 # --- the job and unavailable ---

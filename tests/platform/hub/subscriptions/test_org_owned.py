@@ -666,21 +666,30 @@ def test_the_health_check_counts_the_organizations_own_waiting_subscription(
 ) -> None:
     """The health check of the organization's subscriptions (`agent_hub.health.subscriptions`, owner decision of
     2026-12-23) counts the organization's own record that waits for a check for humans - the case its admins see in
-    `owner_requests` - also when no use releases it to the organization's sessions, and the job's next run after the
-    need is cleared is `ok` again."""
+    `owner_requests` - also when no use releases it to the organization's sessions. Of the organization's own records
+    one that does not verify (its stored signature forged) and one whose need names no blocker do not count; the answer
+    names no record, organization or device; and the job's next run after the need is cleared is `ok` again."""
     studio = _studio(desk)
     _first_key(studio)
-    record_id = _created(studio)
+    record_id, forged, handled = _created(studio), _created(studio), _created(studio)
+    studio.execute("UPDATE hub.credential SET sig = %s WHERE id = %s", bytes(64), forged)
     since = studio.hub.clock()
-    studio.execute(
-        "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
-        " VALUES (%s, %s, 'token_expired', 'human_check', %s, %s, %s)",
-        record_id,
-        studio.org,
-        since,
-        since,
-        studio.scene.device.id,
-    )
+    for record, cause, blocker in (
+        (record_id, "token_expired", "human_check"),
+        (forged, "token_expired", "human_check"),
+        (handled, "token_expiring", None),
+    ):
+        studio.execute(
+            "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            record,
+            studio.org,
+            cause,
+            blocker,
+            since,
+            since,
+            studio.scene.device.id,
+        )
     listed = studio.scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
     assert listed["owner_requests"]["subscriptions"] == [record_id]
     with studio.hub.pool.connection() as connection:
@@ -697,6 +706,9 @@ def test_the_health_check_counts_the_organizations_own_waiting_subscription(
     assert health_jobs.refresh_subscription_state(context) is True
     body = states.served(studio.org, studio.hub.clock()).state.body()
     assert (body["status"], body["waiting"], body["oldest_since"]) == ("waiting", 1, format_time(since))
+    text = json.dumps(body)
+    for leak in (record_id, forged, handled, studio.org, studio.scene.device.id, studio.scene.admin.id):
+        assert leak not in text
     studio.execute("DELETE FROM hub.subscription_need WHERE credential_id = %s", record_id)
     assert health_jobs.refresh_subscription_state(context) is True
     assert states.served(studio.org, studio.hub.clock()).state.body()["status"] == "ok"
