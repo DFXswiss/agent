@@ -1564,7 +1564,7 @@ def test_choosing_a_task_device_reruns_the_scheduler_for_waiting_children_only_w
 ) -> None:
     """`PUT /v1/tasks/{task}/placement` re-runs the scheduler for the task's workgroup inside the request: off, for
     every waiting session, the child attempts included, as before the switch, except the first children left from a
-    time it was on (`sweep` False: the background sweep ends them); on, for main sessions only
+    time it was on (`reschedule.FIRSTS_OUT`, `sweep` False: the background sweep ends them); on, for main sessions only
     (`agent_hub.scheduler.reschedule.MAINS`)."""
     task, _parent = ops.session()
     monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
@@ -1581,24 +1581,26 @@ def test_choosing_a_task_device_reruns_the_scheduler_for_waiting_children_only_w
 
 
 class _Counted:
-    """A connection of `reschedule` whose statements are written down (`_counted`); everything else is the
-    connection's."""
+    """A connection of `reschedule` whose statements are written down with the rows each returned (`_counted`);
+    everything else is the connection's."""
 
-    def __init__(self, connection: Any, sent: list[str]) -> None:
+    def __init__(self, connection: Any, sent: list[tuple[str, int]]) -> None:
         self._connection = connection
         self._sent = sent
 
     def execute(self, query: Any, *args: Any, **kwargs: Any) -> Any:
-        self._sent.append(str(query))
-        return self._connection.execute(query, *args, **kwargs)
+        found = self._connection.execute(query, *args, **kwargs)
+        self._sent.append((str(query), found.rowcount))
+        return found
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._connection, name)
 
 
-def _counted(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The statements `agent_hub.scheduler.reschedule.reschedule` sends from now on, in every transaction of its own."""
-    sent: list[str] = []
+def _counted(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
+    """The statements `agent_hub.scheduler.reschedule.reschedule` sends from now on, in every transaction of its own,
+    each with the number of rows it returned (psycopg's `rowcount` of a `SELECT`)."""
+    sent: list[tuple[str, int]] = []
 
     @contextmanager
     def counted(pool: Any) -> Iterator[Any]:
@@ -1639,15 +1641,15 @@ def _states(ops: Ops, children: list[str]) -> list[str]:
     return [str(row[0]) for row in rows]
 
 
-def test_with_the_switch_off_a_request_skips_every_leftover_and_the_sweep_ends_them_in_bounded_passes(
+def test_with_the_switch_off_a_request_reads_no_leftover_and_the_sweep_ends_them_in_bounded_passes(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1191 (second review of #2046, defect 4): with the switch off, the re-run inside
-    `PUT /v1/tasks/{task}/placement` (`children` True, `sweep` False) gives no first child left from a time the switch
-    was on a transaction of its own - it sends the same two statements (the waiting sessions, then
-    `child_retry.LEFTOVER_SQL`) for one leftover and for three, and every one still waits after it. The background
-    sweep ends them `stopped` with `child_retry.SWITCHED_OFF`, at most `LEFTOVERS_PER_PASS` per call (here 2), oldest
-    first; the rest at its next pass."""
+    """ADR-1191 (Review 2 of #2046, defect 1): with the switch off, the re-run inside `PUT /v1/tasks/{task}/placement`
+    (`children` True, `sweep` False) reads no first child left from a time the switch was on - its one statement
+    leaves them out in its SQL (`reschedule.FIRSTS_OUT`): the same statement returning the same number of rows for
+    one leftover and for three, and every one still waits after it. The background sweep reads at most
+    `LEFTOVERS_PER_PASS` of them per call (here 2, `child_retry.LEFTOVER_SQL` returns 2 rows of 3), oldest first, and
+    ends them `stopped` with `child_retry.SWITCHED_OFF`; the rest at its next pass."""
     parent = _leftover_parent(ops)
     children = _requested(ops, parent, 1, monkeypatch)
     hub, wg = ops.hub.app.state.hub, [UUID(ops.desk.wg)]
@@ -1655,7 +1657,7 @@ def test_with_the_switch_off_a_request_skips_every_leftover_and_the_sweep_ends_t
     sent = _counted(monkeypatch)
     scheduler_reschedule.reschedule(hub, wg, children=True, sweep=False)
     alone = list(sent)
-    assert len(alone) == 2, alone
+    assert len(alone) == 1, alone
     monkeypatch.setitem(load._bound, "child_anywhere", True)
     children += _requested(ops, parent, 2, monkeypatch)
     monkeypatch.setitem(load._bound, "child_anywhere", False)
@@ -1664,7 +1666,9 @@ def test_with_the_switch_off_a_request_skips_every_leftover_and_the_sweep_ends_t
     assert sent == alone
     assert _states(ops, children) == ["requested"] * 3
     monkeypatch.setattr(scheduler_reschedule, "LEFTOVERS_PER_PASS", 2)
+    sent.clear()
     jobs.sweep(hub)
+    assert [rows for query, rows in sent if query == child_retry.LEFTOVER_SQL] == [2], sent
     assert _states(ops, children) == ["stopped", "stopped", "requested"]
     jobs.sweep(hub)
     assert _states(ops, children) == ["stopped"] * 3

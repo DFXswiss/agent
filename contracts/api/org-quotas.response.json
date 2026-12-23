@@ -159,6 +159,28 @@
         "available"
       ],
       "additionalProperties": false
+    },
+    "admin_private": {
+      "type": "object",
+      "description": "ADR-1907: named only for the owner of an admin's private organization while the switch admin_private_accesses is on and the rule names organizations its owner is an active admin of; absent otherwise and from an older hub. state served: their accesses serve the private organization; withheld: its candidates exceed bound (the volume bound of ADR-1907 section 7), so it gets only its own accesses.",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "served",
+            "withheld"
+          ]
+        },
+        "bound": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "state",
+        "bound"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

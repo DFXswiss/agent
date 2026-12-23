@@ -20,19 +20,19 @@ Measured (each of `TRIES` calls on its own, the slowest held to the bound):
 - then with every device full (`_full_phase`, rule E-92: no device is named, the child waits): `device_for`, the
   registration of a waiting child, the sweep's read and filter of a waiting child (`child_retry.waiting`, then
   `child_retry.waiting_candidates`), the statement the sweep adds while the switch is off (`child_retry.leftovers`,
-  over the IDs of every waiting session), the parent's `remote_children` (`remote.listing`, whose statement then reads
-  the reason of a waiting child), the parent's `GET /v1/device/state` and `PUT /v1/tasks/{task}/placement`, which
-  re-runs the scheduler for the workgroup inside the request while `TRIES` children wait, with the switch on and then
-  rolled off (the children left waiting are skipped without a transaction, `reschedule._skipped`) - every one held to
-  the bound.
+  one batch of the oldest waiting first children), the parent's `remote_children` (`remote.listing`, whose statement
+  then reads the reason of a waiting child), the parent's `GET /v1/device/state` and `PUT /v1/tasks/{task}/placement`,
+  which re-runs the scheduler for the workgroup inside the request while `TRIES` children wait, with the switch on and
+  then rolled off (the read of the waiting sessions leaves the children out in its SQL, `reschedule.FIRSTS_OUT`) -
+  every one held to the bound.
 
 The test runs with the switch `child_anywhere` as the test feature file binds it (on). It also runs on the base of the
 pull request (`develop`), where `placement.order` and `child_retry.waiting` do not exist and it takes their former
 calls, so a run on each can compare the same scene; such a comparison is only as good as the runs that made it.
 Before the paths of a waiting child are measured, the test asserts that they run their waiting branch: on the head
 every registration of `_full_phase` made a first child without a device whose request lives, `child_retry.leftovers`
-finds each of them and the parent's listing names them; on the base, the expectation of `develop`, no child waits
-without a device and none is listed as a child elsewhere.
+finds a full batch of them and the parent's listing names them; on the base, the expectation of `develop`, no child
+waits without a device and none is listed as a child elsewhere.
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ import pytest
 
 from agent_hub.device.features import SUBAGENT_RETRY
 from agent_hub.operations import placement, remote
-from agent_hub.scheduler import load
+from agent_hub.scheduler import load, reschedule
 from agent_hub.sessions import child_retry
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from tests.platform.hub.conftest import HubDatabase
@@ -240,16 +240,14 @@ def _waiting_reads(ops: Ops, children: list[str], *, head: bool, figures: dict[s
 
         figures["child_retry.waiting + candidates (waiting child)"] = _slowest(candidates)
         if head:
-            # the one statement the sweep adds while the switch is off, over the IDs of every waiting session it read
-            rows = connection.execute(
-                "SELECT id FROM hub.session WHERE device_id IS NULL AND state = 'requested' AND wg_id = %s",
-                (ops.desk.wg,),
-            ).fetchall()
-            ids = [UUID(str(row[0])) for row in rows]
-            # it finds every waiting first child of the registrations above (none is measured on an empty result)
-            assert {UUID(child) for child in children} <= child_retry.leftovers(connection, ids), ids
-            figures[f"child_retry.leftovers ({len(ids)} sessions waiting)"] = _slowest(
-                lambda: child_retry.leftovers(connection, ids)
+            # the one statement the sweep adds while the switch is off: one batch of the oldest waiting first children
+            groups, limit = [UUID(ops.desk.wg)], reschedule.LEFTOVERS_PER_PASS
+            batch = child_retry.leftovers(connection, groups, limit)
+            # it finds a full batch of the waiting first children above (none is measured on an empty result)
+            assert {UUID(child) for child in children} >= {row[0] for row in batch}, batch
+            assert len(batch) == min(TRIES, limit), batch
+            figures[f"child_retry.leftovers ({len(batch)} of {TRIES} first children waiting)"] = _slowest(
+                lambda: child_retry.leftovers(connection, groups, limit)
             )
         listed = remote.listing(connection, UUID(ops.device.id), now)
         # the parent's device lists the waiting children on the head (children elsewhere); on the base they are on it
@@ -263,8 +261,8 @@ def _full_requests(
     ops: Ops, task: str, *, hub_time: HubTime, figures: dict[str, list[float]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The parent's `GET /v1/device/state` and `PUT /v1/tasks/{task}/placement` while the children wait, the latter
-    with the switch on and then rolled off (the children left waiting are skipped without a transaction, second review
-    of #2046, defect 4)."""
+    with the switch on and then rolled off (the read of the waiting sessions leaves the children out in its SQL,
+    `reschedule.FIRSTS_OUT`)."""
     state: list[float] = []
     for _ in range(TRIES):
         before = len(hub_time.seconds)

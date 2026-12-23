@@ -219,7 +219,7 @@ from agent_hub.device.features import (
 )
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
-from agent_hub.features import OFF, RECORDS_DECIDE, TASK_TODOS, Switches
+from agent_hub.features import FINDING_CLASSES, OFF, RECORDS_DECIDE, TASK_TODOS, Switches
 from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
 from agent_hub.macbooking import registration as mac_registration
@@ -837,7 +837,10 @@ def _type_refusal(connection: Connection, request: RegistrationRequest, device: 
     refused = labels.refusal(request.type, request.label_ci)
     if refused is None and request.type in reviews.REVIEW_TYPES:
         refused = reviews.refusal(
-            request.type, request.review_once, announced=announced(connection, device, REVIEW_ONCE)
+            request.type,
+            request.review_once,
+            announced=announced(connection, device, REVIEW_ONCE),
+            classes=features.enabled(FINDING_CLASSES),  # ADR-2294: the shape of the merge signal
         )
     return refused or releases.refusal(request.type, request.merge_release, request.merge_target)
 
@@ -1578,9 +1581,9 @@ def _answer_work(
         # H3e (WP-29b): the hub's own writer marks the draft ready (`agent_hub.prflow.ready`); the device writes nothing
         if readying.record(connection, decided.readied, decided.operation, now):
             outcome.body.update(readying.answer(request.type, request.ready_target))
-        # H3f: the review record, its findings and its comparison with the review comment of the head (the answer's
-        # field is `review_records.field` of the decision's outcome)
-        review_records.record(connection, decided.recorded)
+        # H3f: the review record, its findings, its comparison with the review comment of the head and, with
+        # `records_decide`, its review row and columns (the answer's field is `review_records.field` of the outcome)
+        review_records.record(connection, decided.recorded, switches=switches, now=now, effects=outcome.effects)
         # PR-2279: the page address the device puts first in the text (`agent_hub.operations.pullpage`)
         outcome.body.update(
             pullpage.answer(

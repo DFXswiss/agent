@@ -284,6 +284,15 @@ route `PUT /v1/github-identities/{id}/head-read-installation`, the verification 
 `dfx_app.verify` and its use by the job `centralbuilds.loop`. Off, the route does not exist, nothing of it is read or
 verified and every head read goes through the organization's chosen installation as before; a stored authorization
 stays stored and is used by nothing."""
+ADMIN_PRIVATE_ACCESSES = "admin_private_accesses"
+"""An admin's private organization uses the accesses of the organizations its owner is an active admin of (ADR-1907,
+`agent_hub.subscriptions.shared.admin_orgs`): a session of a private organization whose owner is its only active user
+member is placed on every subscription the one rule releases for those organizations, the operator's pool they are
+granted included, with the same limits and judged by the same figures of the hold by urgency; its use of such a record
+is kept in `hub.subscription_usage`; the private organization's own views (its quotas, its figure) follow; the device
+state names `subscriptions.admin_private` true, so the runner and the central relay admit such an order through their
+own verified logs (`agent_runner.model.hosted.admin_orgs`). Off, nothing of it applies: every statement runs as before,
+the device state does not name the field and the runner and the relay check as before. No route is behind it."""
 PULLS_ONE_PAGE = "pulls_one_page"
 """The one complete page "Pull Requests" of an organization (ADR-1516 section 9, the owner's order of 2026-12-21): in
 the web client `/o/:org/pulls` shows every view of the open pull requests and the workgroup pages lead there, and the
@@ -318,10 +327,11 @@ to the first usable eligible device with room in the one order of every candidat
 other with no preference and no fallback, and with none it waits without a device until the sweep places it
 (`agent_hub.scheduler.reschedule`) or its request is denied `workvm_unavailable` where no device could ever start it.
 Off, the parent's device keeps the child while it has room and is as little occupied as the best other, else another
-device with room takes it, else the parent's device, as before; no new child waits without a device, and the sweep
-looks up, among the waiting sessions it read, the first children without a device left from a time the switch was on
-(`agent_hub.sessions.child_retry.leftovers`, one statement while a session waits) and ends each `stopped` - with the
-reason `child_anywhere_off` while its request lives -, never placing it. The acceptance of
+device with room takes it, else the parent's device, as before; no new child waits without a device, no read of the
+waiting sessions takes a first child left without a device from a time the switch was on, and the background sweep
+reads at most a batch of them per pass, oldest first (`agent_hub.sessions.child_retry.leftovers`, one bounded
+statement), and ends each `stopped` - with the reason `child_anywhere_off` while its request lives -, never placing
+it. The acceptance of
 ADR-1774 section 6 on two devices is the condition for switching it on where it is off - #2036 reverted the change
 without a switch (#1845) because that acceptance had not run. No route is behind it."""
 COORDINATOR_DEFAULT = "coordinator_default"
@@ -423,8 +433,11 @@ condition of a finished task - an open to-do holds `task.complete` and the hub's
 finishes as before; nothing reads or writes the to-dos."""
 FINDING_CLASSES = "finding_classes"
 """The three classes of a finding and the harms of a merge blocker (docs/platform/pull-request-records.md, "Three
-classes of finding"): the prompts, `REVIEW.md`, the hub's writing of to-dos from a record and the changed merge
-condition. Nothing is behind the switch yet; off, the merge condition and the reviews are as before."""
+classes of finding"; ADR-2294): the review prompts of the coordinator's jobs and the record the hub posts
+(`agent_hub.coordinator.texts.CLASSES_PROMPT`), the to-dos of a review record for the task responsible for the pull
+request (`agent_hub.records.review.store_review`), and the merge condition of the executor's assessment and of the
+stored decision (rule `merge_blockers`: the pull request's count of open merge blockers is zero); `REVIEW.md` states
+both states. Off, the merge condition, the prompts and the records are as before."""
 RECORDS_DECIDE = "records_decide"
 """The record decides (docs/platform/pull-request-records.md, "Order of the work"). One line for the hub, as every
 switch; it acts per repository, only on a repository whose Ready, CI and merge the hub decides: a listed coordinated
@@ -521,6 +534,7 @@ FEATURES = (
     ORG_SUBSCRIPTIONS,
     FLEET_DEVICE_HARDWARE,
     HEAD_READ_INSTALLATION,
+    ADMIN_PRIVATE_ACCESSES,
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
     PULL_DECISION_READ,

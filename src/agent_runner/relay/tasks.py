@@ -26,7 +26,7 @@ from typing import Any
 from agent_runner.central import role
 from agent_runner.credentials import subscriptions
 from agent_runner.crypto.encoding import b64u_decode
-from agent_runner.model import operator
+from agent_runner.model import hosted, operator
 from agent_runner.registry import TaskSpec
 from agent_runner.relay import loop, resolver, secrets, server
 
@@ -84,6 +84,8 @@ def build(context: Any, env: Any, hub: Any) -> loop.Relay:
             platform_key=held.platform_key,
             # the runner's one rule from the verified platform state: a central executor has no token directory
             sealed=lambda owner, use, org: operator.sealed_use_allows(context, owner, use, org),
+            # ADR-1907: an admin's private organization, by this executor's verified logs and the hub's switch
+            served=lambda org, owner: hosted.private_served(context, org, owner),
         ),
         hub=hub,
         store=env,

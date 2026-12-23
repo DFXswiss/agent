@@ -114,8 +114,9 @@ def _put_task(context: HubContext, user: UUID, task_id: UUID, device: UUID | Non
     # while the switch `child_anywhere` is on (ML-17), main sessions only: the waiting children of the workgroup -
     # attempts and first children that wait without a device - are the job's and the signal thread's, never this
     # request's (ADR-1191 section 6; a device chosen for the task binds no child, rule E-78 point 6); off, as before,
-    # except the first children left from a time it was on: never placed or ended here, only by the background sweep
-    # (`sweep` False, `reschedule.LEFTOVERS_PER_PASS` per call), so their number adds no statement to this request.
+    # except the first children left from a time it was on: the read of the waiting sessions leaves them out in its SQL
+    # (`reschedule.FIRSTS_OUT`), and only the background sweep ends them (`sweep` False here), so their number adds no
+    # statement and no row to this request.
     # The switch as the app bound it (`load.child_anywhere`), the one the placement and the sweep read
     reschedule.reschedule(context, [wg], children=not load.child_anywhere(), sweep=False)
     with context.pool.connection() as connection:

@@ -61,8 +61,9 @@ Such a child is created only while the hub switch `child_anywhere` is on (`src/a
 does the sweep read every waiting child through `waiting` and `waiting_candidates`; while it is off, the sweep takes a
 waiting attempt through `candidates` and `parent_device` with the lookups of before the switch (`fitting` reads the
 bookings and features of all candidates at once, on and off). A first child left
-waiting from a time the switch was on (`leftovers`, one more statement per sweep while it is off) is then never placed:
-the sweep ends it `stopped`, as `orphaned` once its request ended, else with the reason `SWITCHED_OFF`.
+waiting from a time the switch was on is then never placed and read by no request: the sweep reads at most a batch of
+them per pass, oldest first (`leftovers`, one bounded statement while it is off), and ends each `stopped`, as
+`orphaned` once its request ended, else with the reason `SWITCHED_OFF`.
 """
 
 from __future__ import annotations
@@ -387,15 +388,19 @@ WAITING_SQL = (
 """A child's parent's device, whether it is an attempt, whether it took the subagent setting, whether its
 `subagent.request` still lives and its own program (a review child of ADR-1882) - one statement by primary keys
 (`waiting`), run for every waiting session while the hub switch `child_anywhere` is on, and while it is off only for
-a first child left from a time it was on (`LEFTOVER_SQL`)."""
+a first child left from a time it was on (`LEFTOVER_SQL`), which the sweep ends."""
 
 LEFTOVER_SQL = (
-    "SELECT id FROM hub.session WHERE id = ANY(%s::uuid[]) AND parent_session_id IS NOT NULL AND retry_of IS NULL"
+    "SELECT s.id, s.task_id FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    " WHERE s.device_id IS NULL AND s.state = 'requested' AND s.parent_session_id IS NOT NULL AND s.retry_of IS NULL"
+    " AND t.state <> 'closed' AND s.wg_id = ANY(%s::uuid[]) ORDER BY s.created_at, s.id LIMIT %s"
 )
-"""Of the waiting sessions the sweep read (`agent_hub.scheduler.reschedule`), the first children without a device
-(`leftovers`): only the hub switch `child_anywhere` creates such a child (`agent_hub.operations.placement.Waits`), so
-while it is off each one is left from a time it was on. One statement by primary keys over the IDs the sweep already
-holds, run only while the switch is off and only when a session waits; it finds nothing unless the switch was on."""
+"""The oldest first children without a device of the workgroups (`leftovers`), at most the limit: only the hub switch
+`child_anywhere` creates such a child (`agent_hub.operations.placement.Waits`), so while it is off each one is left
+from a time it was on. Read only by the background sweep (`agent_hub.scheduler.reschedule`) while the switch is off,
+in the order of the partial index `session_waiting_first` (`created_at`, `id` of the first children that wait without
+a device, hub migration `20261223212858_session_waiting_first`), which holds nothing else, so the statement stops after
+the limit and reads no other session."""
 
 SWITCHED_OFF = "child_anywhere_off"
 """The reason a first child left without a device ends with once the switch `child_anywhere` is off and its request
@@ -404,12 +409,11 @@ no child it did not request itself (`subagent_not_requested`, ADR-1774 gap V5 (a
 parent, and with the switch off nothing places a child after its registration but an attempt."""
 
 
-def leftovers(connection: Connection, session_ids: list[UUID]) -> set[UUID]:
-    """The first children without a device among `session_ids` (`LEFTOVER_SQL`); none for no ID, without a statement."""
-    if not session_ids:
-        return set()
-    rows = connection.execute(LEFTOVER_SQL, (session_ids,)).fetchall()
-    return {UUID(str(row[0])) for row in rows}
+def leftovers(connection: Connection, wg_ids: list[UUID], limit: int) -> list[tuple[UUID, UUID]]:
+    """The oldest `limit` first children without a device of the workgroups `wg_ids` whose task is not closed, as
+    (session, task), oldest first (`LEFTOVER_SQL`, one statement)."""
+    rows = connection.execute(LEFTOVER_SQL, (wg_ids, limit)).fetchall()
+    return [(UUID(str(row[0])), UUID(str(row[1]))) for row in rows]
 
 
 @dataclass(frozen=True)
