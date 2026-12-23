@@ -3257,6 +3257,8 @@ the feature `model.access_order`.
   the task on this device -, and is first claimed at the hub while it sends `outside_claims` (`ordered.outside`,
   `loki.claims`, ADR-775 §3: a refused claim is `logs_read`, an unanswered one tries the start again,
   `claim_unanswered`).
+  For a session of an admin's private organization the organizations it is served for are those of "Further
+  subscriptions" below (ADR-1907).
   A failed check provisions nothing, is
   reported once as the outbox item `access_refused {session_id, seq, reason}`, and no other access is taken in its
   place: the session takes the hub's next order for up to 90 s (the hub decides again at once, and with its job
@@ -3331,6 +3333,11 @@ What stays on the runner is execution, its own check, measurement and reporting:
   **sealed** `use` allows it as well (`orgs` names it, or `pool` while the owner holds the platform role `operator`
   and the organization may use the operator's files); a record without a token or a use, one that does not verify and
   one whose token expired are refused (`access_refused`).
+  While the device state names `subscriptions.admin_private`, a session of an admin's private organization is also
+  served for each organization of this device's verified logs where the private organization's only user is an
+  active admin (`model.hosted.admin_orgs`, ADR-1907).
+  The runner announces this as `model.admin_private`; the hub sends such an order only to a device that announced it
+  and, for a device of the central relay, only while every central executor of the relay announced it as well.
   A session whose entry is no longer released for its
   organization on this device (also when the device lost the owner's key eligibility, so its row is gone) never
   keeps its token: the access is withdrawn at once (ADR-788 §4), and what the session runs on next is the hub's
@@ -3503,6 +3510,10 @@ ordered ID, only while the executor holds the organization's credential key (els
 and never the owner's own); only the central executor's cache of that record follows the organization's change notice
 (`credentials.identities.refresh` with `cache.ORG_KINDS`, [KONZEPT E-95](../KONZEPT.md#e-95): no other device reads an organization's key),
 and the session keeps the label `subscription` (`model.ordered.label_of`).
+For a session of an admin's private organization, while the device state names `subscriptions.admin_private`, the
+record of an organization its owner is an active admin of by the opening device's verified logs serves as well, after
+the session's own organization's and opened the same way with that organization's credential key (ADR-1907).
+The direct form opens it the same way on the session's device (`model.ordered._program_org`, `_served_opened`).
 Otherwise the runner provisions the direct form:
 
 - **Records.**
@@ -3538,7 +3549,7 @@ Otherwise the runner provisions the direct form:
   `20261223180457_session_held_holder`, `model.access.keep_held`), as the pool's entry, or the owner with a further
   family's record, never a secret.
   Every delivery - the start's, the resume's, a renewal, a reprovisioning - writes ahead
-  (`model.access.before_delivery`): a delivery of the same holder leaves it, one while the guest provably holds
+  (`model.access.before_delivery`): a delivery of the same holder and kind leaves it, one while the guest provably holds
   nothing (empty, after a withdrawal it took) keeps the new holder, and every other change keeps none known (NULL) and
   drops the gateway's stamp until the guest confirms it; once the guest took it, its holder is kept.
   So a lost answer, a stop of the daemon or a store failure between the delivery and its record never leaves the former
@@ -3558,6 +3569,27 @@ Otherwise the runner provisions the direct form:
   An unknown holder (NULL: a session provisioned before this change) is withdrawn on a failed delivery as well, and a
   further family's session with it keeps its credential without an order until its next delivery - a one-time limit
   of the roll-out, which ends with the next delivery of each session.
+  A reprovisioning after `credential_missing` that cannot deliver now (`KEEP`) while the holder is not known withdraws
+  the access (`holder_unknown`, `model.gateways.reprovision`): a main session with an order is paused and its resume
+  provisions under the start protocol, any other session fails `model_access_unavailable`; so the unknown state always
+  ends - by a delivery or by that withdrawal (ADR-1882 amendment, Review 1 of #2334).
+  The row keeps the access kind with the holder in the same statement (`runner.session.held_access`, runner migration
+  `20261223201504_session_held_access`): a subagent's switch in place between `subscription` and `api_key` of the
+  same owner keeps the holder and writes no known kind ahead, so a purge decides such a subagent without a stamp on
+  both kinds of its gateway until the guest confirmed one (`model.gateways._kinds_now`).
+  A start or resume installs nothing before its guest confirms: the stamp it resolved is only proposed
+  (`model.access.Provisions.proposed`, `model.ordered._resolved`), published as installed once the delivery was
+  confirmed and its holder kept, and dropped on every other exit; without a proposed stamp nothing is sent and the start
+  fails `model_access_unavailable` (`sessions.start.Starter._provision`).
+  A binding to an entry of the organization's pool proves no delivery (an order writes it before its delivery):
+  without an order the renewal renews the entry the gateway holds - the confirmed stamp's or the one the row keeps -,
+  keeps an unknown holder of a bound session (`KEEP`), and never delivers the bound entry on a guess
+  (`model.gateways._installed_entry`); the bound entry is still tested first (`bound_target`), so an ended release
+  (`ENDED`) or a revoked approval of the operator's subscriptions withdraws that session, whichever holder the guest
+  holds; a purge decides on the installed holder alone, so a matching or unknown holder is
+  withdrawn despite a binding.
+  A withdrawal or a purge that waited for the session's lock reads the session's row again under it
+  (`model.gateways._current`): its credential and its stop reach the VM a resume moved the session to meanwhile.
   A resume whose session a withdrawal ended while the guest created its session (its login deleted meanwhile)
   delivers nothing: under the session's lock it checks the withdrawal first, stops the new guest session and keeps
   the cause `model_access_unavailable` (`prompts.resume.Resumer._withdrawn`).
@@ -5501,6 +5533,9 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   answer outside the contract is `upstream_error`; a hub that cannot be reached or answers `429`/`5xx` is
   `hub_unreachable`, retryable; any other refusal of the hub (`404` for an operation it does not know of this
   device's session, `400`, `403`) is `upstream_error` naming the hub's code, not retried.
+  The hub's own check of the task's sessions can see a session before the report that names its access arrives (the
+  reports go through the outbox, the query by its own request): that refusal is `rights_denied` with `retryable`
+  true, so the pipeline tries it again after `RETRY_DELAYS` as a new attempt.
   The release of the workgroup,
   the bounds, the record and the audit `loki.read` are the hub's (03-api.md section 6.1).
   Nothing of the result is
