@@ -17,7 +17,7 @@ import {
 } from '../../../src/core/records/api';
 import { blockersFirst, type Finding, HEAD_RECORDS, isTodo, leftBy } from '../../../src/core/records/model';
 import { OPERATION_PARAMS, TASK_TODO, TEXT_PAGES, todoValid } from '../../../src/core/records/sealed';
-import { putEvents } from '../../../src/core/store/slices/events';
+import { dropEvents, type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { type TaskWorld, taskWorld } from '../tasks/world';
 import findingsBasic from './contract/findings-basic.json';
 import pullDecision from './contract/pull-decision.json';
@@ -75,7 +75,8 @@ const FIXTURE_REF = { repo: 'dfxswiss/agent', number: 7 };
 /**
  * The workgroup's event pages, newest first: reading page `i` runs `steps[i]`, which puts its events into the store as
  * the reader enters what it verified, and names a further page unless it is the last (`bounded`: always a further one;
- * `failAt`: that read fails). Returns the count of reads so far.
+ * `failAt`: that read fails, and every page before it names a further one, so the failing read is reached). Returns the
+ * count of reads so far.
  */
 function pages(t: TaskWorld, steps: readonly (() => void)[], { bounded = false, failAt = -1 } = {}): () => number {
   let reads = 0;
@@ -84,8 +85,46 @@ function pages(t: TaskWorld, steps: readonly (() => void)[], { bounded = false, 
     reads += 1;
     if (index === failAt) throw new HubError('unavailable', 503);
     steps[index]?.();
-    const last = !bounded && index >= steps.length - 1;
+    const last = !bounded && index >= steps.length - 1 && index > failAt;
     return { events: [], next_before: last ? null : 900 - index, head: 0 };
+  });
+  return () => reads;
+}
+
+/** `entry` at the scope sequence `seq`, so that the pages below can name it. */
+const at = (entry: EventEntry, seq: number): EventEntry => ({ ...entry, scopeSeq: seq });
+
+/**
+ * The workgroup's event pages of `script`, newest first, which return their events as the hub does: reading page `i`
+ * puts its entries into the store, and the reader's entry of that page then evicts `evict[i]` from the store, as the
+ * bounded store does with its oldest events while it enters a page (`store/slices/events.ts`). The store starts empty
+ * of the scope (the entries were made in it before), and a further walk reads the same pages again. Returns the count
+ * of reads so far.
+ */
+function evicting(
+  t: TaskWorld,
+  script: readonly (readonly EventEntry[])[],
+  evict: Readonly<Record<number, readonly EventEntry[]>>,
+): () => number {
+  dropEvents(t.store, t.wg, () => true);
+  let reads = 0;
+  t.client.on(eventsRoute(t.wg), () => {
+    const index = reads % script.length;
+    reads += 1;
+    const entries = script[index]!;
+    putEvents(t.store, t.wg, entries);
+    const last = index === script.length - 1;
+    return {
+      events: entries.map((entry) => ({ scope_seq: entry.scopeSeq, received_at: null, event: entry.event })),
+      next_before: last ? null : Math.min(...entries.map((entry) => entry.scopeSeq)),
+      head: 0,
+    };
+  });
+  let entered = 0;
+  t.context.ingest.mockImplementation(async () => {
+    const gone = evict[entered % script.length] ?? [];
+    entered += 1;
+    dropEvents(t.store, t.wg, (entry) => gone.some((item) => item.scopeSeq === entry.scopeSeq));
   });
   return () => reads;
 }
@@ -110,7 +149,13 @@ describe('readPull', () => {
 
   it('takes the answer of the contract fixture with records and counts (#2293)', async () => {
     const t = await taskWorld();
-    t.client.on(`GET ${pullPath(t.org, FIXTURE_REF)}`, () => pullWithRecords);
+    // the copied fixture's pull request is 7 while its record names 2293, a record of another pull request that the
+    // client refuses (below); here the record is the fixture's with the number of the fixture's own pull request
+    const answer = {
+      ...pullWithRecords,
+      head_records: pullWithRecords.head_records.map((record) => ({ ...record, number: pullWithRecords.number })),
+    };
+    t.client.on(`GET ${pullPath(t.org, FIXTURE_REF)}`, () => answer);
     const view = await readPull(t.context, t.org, FIXTURE_REF);
     expect(view.served).toBe(true);
     expect(view.head.map((row) => row.record.kind)).toEqual(['review']);
@@ -118,6 +163,17 @@ describe('readPull', () => {
     // the workgroup of the record's task is unknown here: no text, and no event read
     expect(view.head[0]!.text).toBeNull();
     expect(t.client.calls).toHaveLength(1);
+  });
+
+  it('refuses the contract fixture as it is: its record names another pull request than the answer (#2293)', async () => {
+    const t = await taskWorld();
+    expect(pullWithRecords.head_records[0]!.number).not.toBe(pullWithRecords.number);
+    t.client.on(`GET ${pullPath(t.org, FIXTURE_REF)}`, () => pullWithRecords);
+    expect(await rejects(readPull(t.context, t.org, FIXTURE_REF))).toBe('unavailable');
+    // the same record under the pull request it names is not this answer either: the answer names 7
+    const RECORD_REF = { ...FIXTURE_REF, number: pullWithRecords.head_records[0]!.number };
+    t.client.on(`GET ${pullPath(t.org, RECORD_REF)}`, () => pullWithRecords);
+    expect(await rejects(readPull(t.context, t.org, RECORD_REF))).toBe('unavailable');
   });
 
   it('takes the stored decision of the contract fixture only while it is of the head (#2298)', async () => {
@@ -186,12 +242,39 @@ describe('readPull', () => {
     // an incomplete walk is not remembered as "no text"
     await readPull(t.context, t.org, REF, () => t.wg);
     expect(reads()).toBe(2 * TEXT_PAGES);
-    // a walk whose second page failed
+    // a walk whose second page failed: the first page names a further one, and its read fails
     const other = await taskWorld();
     const tried = pages(other, [() => putVerdict(other, 'Only one so far')], { failAt: 1 });
     other.client.on(`GET ${pullPath(other.org, REF)}`, () => pullAnswer({ head_records: [reviewRecord(R1, 1, {})] }));
     expect((await readPull(other.context, other.org, REF, () => other.wg)).head[0]!.text).toBeNull();
     expect(tried()).toBe(2);
+  });
+
+  it('decides from the events the walk took when the store evicted an older competing verdict since', async () => {
+    const t = await taskWorld();
+    const refused = at(putVerdict(t, 'Refused'), 400);
+    const accepted = at(putVerdict(t, 'Accepted'), 500);
+    const other = at(putVerdict(t, 'Second run', { run: 2 }), 100);
+    // both candidates on the first page; entering the second page evicts the older one, so the store holds one
+    const reads = evicting(t, [[refused, accepted], [other]], { 1: [refused] });
+    t.client.on(`GET ${pullPath(t.org, REF)}`, () => pullAnswer({ head_records: [reviewRecord(R1, 1, {})] }));
+    expect((await readPull(t.context, t.org, REF, () => t.wg)).head[0]!.text).toBeNull();
+    expect(reads()).toBe(2);
+    expect(t.store.getState().events[t.wg]!.entries.has(refused.scopeSeq)).toBe(false);
+  });
+
+  it('opens no summary when a competing verdict is evicted before the walk took it, and looks for it again', async () => {
+    const t = await taskWorld();
+    const accepted = at(putVerdict(t, 'Accepted'), 500);
+    const refused = at(putVerdict(t, 'Refused'), 100);
+    // the older candidate is evicted while its own page is entered: the walk cannot tell that it was unique
+    const reads = evicting(t, [[accepted], [refused]], { 1: [refused] });
+    t.client.on(`GET ${pullPath(t.org, REF)}`, () => pullAnswer({ head_records: [reviewRecord(R1, 1, {})] }));
+    expect((await readPull(t.context, t.org, REF, () => t.wg)).head[0]!.text).toBeNull();
+    expect(reads()).toBe(2);
+    // an uncertain walk is not remembered as "no text"
+    await readPull(t.context, t.org, REF, () => t.wg);
+    expect(reads()).toBe(4);
   });
 
   it('opens no summary when two verdicts of the same session, head and run compete (no operation in the record)', async () => {
@@ -485,6 +568,31 @@ describe('the to-dos of a task', () => {
     other.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([todoRow(TODO1, 1)], 1));
     expect((await readTaskTodos(other.context, other.org, other.wg, TASK, null)).rows[0]!.text).toBeNull();
     expect(read()).toBe(1);
+  });
+
+  it("opens no person's to-do text when the store evicted other words of its creator after the walk took them", async () => {
+    const t = await taskWorld();
+    const older = at(putTodoText(t, TODO1, 'Older words'), 400);
+    const newer = at(putTodoText(t, TODO1, 'Newer words'), 500);
+    const another = at(putTodoText(t, TODO2, 'Another to-do'), 100);
+    // entering the second page evicts the older event: the store alone would hold one text
+    const reads = evicting(t, [[older, newer], [another]], { 1: [older] });
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([todoRow(TODO1, 1), todoRow(TODO2, 2)], 2));
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null)).rows.map((row) => row.text)).toEqual([
+      null,
+      'Another to-do',
+    ]);
+    expect(reads()).toBe(2);
+  });
+
+  it("opens no person's to-do text when an event of the task is evicted before the walk took it", async () => {
+    const t = await taskWorld();
+    const newer = at(putTodoText(t, TODO1, 'Newer words'), 500);
+    const older = at(putTodoText(t, TODO1, 'Older words'), 100);
+    const reads = evicting(t, [[newer], [older]], { 1: [older] });
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([todoRow(TODO1, 1)], 1));
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null)).rows[0]!.text).toBeNull();
+    expect(reads()).toBe(2);
   });
 
   it("opens a session's to-do by its operation, and no person's to-do, after a walk that hit its bound or failed", async () => {

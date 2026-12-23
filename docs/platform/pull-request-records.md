@@ -417,7 +417,8 @@ What the web client decides for the page and for the list of a task (behind `pul
 - The task's list is the canonical view: its card shows the first ten, and its full list is the sub-page `/o/:org/t/:task/todos`; the page of a pull request shows the same compact list of each linked task with the to-dos that pull request left marked.
 - A page read that a write ended during is read again before it is applied, so neither the count nor an added to-do is lost.
 - The stored decision is offered anew when its verdict, blockers or time of assessment change, also without a new head or record.
-- A text read walks back at most three pages of the workgroup's events and stops once every wanted text is held; a text not found says that it cannot be opened here, and a record's text not found is not looked for again during the sign-in.
+- A text read walks back at most three pages of the workgroup's events and stops early only once every wanted text has an authoritative reference and is held; a text not found says that it cannot be opened here, and a record's text not found is not looked for again during the sign-in.
+  The browser's event store is bounded and evicts its oldest events first, so the walk keeps every event of its pages as it was read and decides from those; an event evicted before the walk took it leaves the walk incomplete, and nothing is opened that needs it.
 - The stored decision is shown only while its `on_head` is true.
 - The page marks the to-dos a pull request left by their pull request of origin, so it needs no read of `…/pulls/{owner}/{name}/{number}/todos`.
 - The earlier heads show the records by their clear facts and hold at most 200 records; older ones stay at the hub.

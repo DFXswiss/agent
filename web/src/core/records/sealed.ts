@@ -27,7 +27,9 @@
 //
 // Each read is one bounded walk back over newest-first pages (`TEXT_PAGES` pages of `PAGE_MAX` events at most). It is
 // complete when it reached the start of the query's events; only a complete walk tells that a text is unique or absent,
-// whatever the store already held. It ends early only when every wanted text has an authoritative reference and is in
+// whatever the store already held. The store is bounded and evicts its oldest events first, so the walk keeps each
+// event of its pages as the reader entered it and decides from those; an event evicted before it was taken leaves the
+// walk incomplete. It ends early only when every wanted text has an authoritative reference and is in
 // the store. A record that a complete walk left without one text is remembered for the sign-in (a later event only adds
 // candidates), so the page's next check reads no pages for it.
 import { bodyJson } from '../encoding/json';
@@ -121,25 +123,43 @@ export async function sealTodo(
   return sealEvent(found.key, header, bodyJson({ text }), identity.sig.privateKey);
 }
 
-/** The verified entries of `kind` of the workgroup `wg` in the store. */
-function verified(state: StoreState, wg: string, kind: string): EventEntry[] {
+/** The entries a walk took from its pages, by scope sequence (`walk`). */
+type Seen = Map<number, EventEntry>;
+
+/**
+ * The verified entries of `kinds` of the workgroup `wg`: those a walk took from its pages (`seen`, kept although the
+ * store may have evicted them since) and those the store holds now.
+ */
+function verified(
+  state: StoreState,
+  wg: string,
+  kinds: readonly string[],
+  seen: ReadonlyMap<number, EventEntry>,
+): EventEntry[] {
+  const all = new Map(seen);
   const scope = state.events[wg];
-  if (scope === undefined) return [];
-  return [...scope.entries.values()].filter((entry) => entry.status === 'verified' && entry.header!.kind === kind);
+  if (scope !== undefined) for (const [seq, entry] of scope.entries) all.set(seq, entry);
+  return [...all.values()].filter(
+    (entry) => entry.status === 'verified' && kinds.includes(entry.header!.kind as string),
+  );
 }
 
 /**
  * Reads newest-first pages of `query` of the workgroup `wg` into the event reader until the start of the query's events
  * is reached, `TEXT_PAGES` pages were read, or `enough` holds for the store - only a text with an authoritative
- * reference may end the walk early (module comment). True when the walk reached the start: only then does the store
- * hold every event of the query, and only then may the absence or the uniqueness of a candidate be told. An answer
- * after a sign-out enters nothing and ends the walk as incomplete; a failed read rejects.
+ * reference may end the walk early (module comment). Each returned event is taken into `seen` as the reader entered it,
+ * right after its page: the store is bounded and evicts its oldest events first (`store/slices/events.ts`), so a later
+ * page or live inflow may evict an older candidate before the texts are decided, and the walk keeps it. True when the
+ * walk reached the start with every returned event taken: only then may the absence or the uniqueness of a candidate
+ * be told. An event already evicted when its page was entered leaves the walk incomplete, as does an answer after a
+ * sign-out (it enters nothing); a failed read rejects, with what `seen` took so far.
  */
 async function walk(
   context: TextContext,
   org: string,
   wg: string,
   query: EventsQuery,
+  seen: Seen,
   enough: (state: StoreState) => boolean = () => false,
 ): Promise<boolean> {
   const generation = context.store.generation;
@@ -149,6 +169,13 @@ async function walk(
     if (context.store.generation !== generation) return false;
     await context.ingest(org, wg, read.events);
     if (context.store.generation !== generation) return false;
+    const entries = context.store.getState().events[wg]?.entries;
+    for (const event of read.events) {
+      const entry = entries?.get(event.scope_seq);
+      // evicted before it could be taken: a candidate may be missing, so nothing is decided from this walk
+      if (entry === undefined) return false;
+      seen.set(event.scope_seq, entry);
+    }
     if (read.nextBefore === null) return true;
     before = read.nextBefore;
   }
@@ -221,15 +248,17 @@ export async function readRecordTexts(
     const query = { kinds: [OPERATION_PARAMS], session, ...(task !== null && { task }) };
     // the record names no verdict, so a candidate in the store or on the first page proves nothing: the walk always
     // reads to the start of the session's events, and a walk that hit its bound or failed opens no text
+    const seen: Seen = new Map();
     let complete: boolean;
     try {
-      complete = await walk(context, org, wg, query);
+      complete = await walk(context, org, wg, query, seen);
     } catch {
       // the texts of this session stay unopened; the records are shown by their clear facts
       complete = false;
     }
     if (!complete) continue;
-    const entries = verified(context.store.getState(), wg, OPERATION_PARAMS);
+    // the candidates the walk took, also those the store evicted since, and those the store holds
+    const entries = verified(context.store.getState(), wg, [OPERATION_PARAMS], seen);
     for (const record of wanted) {
       const summary = summaryOf(entries, repo, record);
       // a later event only adds candidates: a record without one text after a complete walk never gets one
@@ -328,12 +357,15 @@ export async function readTodoTexts(
 ): Promise<Map<string, string>> {
   const wanted = new Map(todos.map((todo) => [todo.id, todo]));
   if (wanted.size === 0) return new Map();
-  const of = (state: StoreState) => [...verified(state, wg, TASK_TODO), ...verified(state, wg, OPERATION_PARAMS)];
+  const kinds = [TASK_TODO, OPERATION_PARAMS];
+  // the events the walk took, also those the store evicted since (`walk`), and those the store holds
+  const seen: Seen = new Map();
+  const of = (state: StoreState) => verified(state, wg, kinds, seen);
   const enough = (state: StoreState) =>
     todos.every(referenced) && todoTexts(of(state), task, wanted, false).size === wanted.size;
   let complete = false;
   try {
-    complete = await walk(context, org, wg, { kinds: [TASK_TODO, OPERATION_PARAMS], task }, enough);
+    complete = await walk(context, org, wg, { kinds, task }, seen, enough);
   } catch {
     // the texts without an authoritative reference stay unopened; the to-dos are shown by their clear facts
   }
