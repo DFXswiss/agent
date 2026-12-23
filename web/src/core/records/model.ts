@@ -35,9 +35,17 @@ export const PAGE = 50;
 export const MAX_FINDINGS = 50;
 export const MAX_LANES = 8;
 export const MAX_PASSES = 5;
-/** Records at the head in the answer of the pull request: one review record of each of the two runs and the newest of
- *  each of the five other kinds (`head_records`, `contracts/api/pull.response.json` `maxItems`). */
-export const HEAD_RECORDS = 7;
+/** Records at the head in the answer of the pull request: one review record of each of the two runs, one release record
+ *  of each of its two types and the newest of each of the four other kinds (`head_records`,
+ *  `contracts/api/pull.response.json` `maxItems`). */
+export const HEAD_RECORDS = 8;
+/** `hub.pull_record.release_type` and `.release_outcome` (kind `release`), and the most findings a release record
+ *  counts (`agent_hub.records.lists.MAX_RELEASE_FINDINGS`). */
+export const RELEASE_TYPES = ['release_review', 'security_review'] as const;
+export type ReleaseType = (typeof RELEASE_TYPES)[number];
+export const RELEASE_OUTCOMES = ['pass', 'fail'] as const;
+export type ReleaseOutcome = (typeof RELEASE_OUTCOMES)[number];
+export const MAX_RELEASE_FINDINGS = 1000;
 /** Blockers of a stored decision (the CHECK of `hub.core_pull_decision.blockers`). */
 export const MAX_BLOCKERS = 64;
 
@@ -61,6 +69,16 @@ export interface PullRecord {
   readonly at: string;
   /** Null for every kind but `review`. */
   readonly review: ReviewFacts | null;
+  /** Null for every kind but `release`; absent in an answer of a hub before it. */
+  readonly release?: ReleaseFacts | null;
+}
+
+/** The clear facts of a release record: its type, outcome, count of findings and the base branch the hub keeps. */
+export interface ReleaseFacts {
+  readonly type: ReleaseType;
+  readonly outcome: ReleaseOutcome;
+  readonly findings: number;
+  readonly base: string;
 }
 
 /** A finding in an answer ("Shapes"). */
@@ -151,10 +169,21 @@ function isReview(value: unknown): value is ReviewFacts {
   return isRecord(counts) && FINDING_CLASSES.every((name) => isCount(counts[name]));
 }
 
+function isRelease(value: unknown): value is ReleaseFacts {
+  if (!isRecord(value) || !among(RELEASE_TYPES, value.type) || !among(RELEASE_OUTCOMES, value.outcome)) return false;
+  if (!isCount(value.findings) || (value.findings as number) > MAX_RELEASE_FINDINGS) return false;
+  if (value.outcome === 'pass' && value.findings !== 0) return false;
+  return typeof value.base === 'string' && value.base.length > 0 && value.base.length <= 255;
+}
+
 export function isPullRecord(value: unknown): value is PullRecord {
   if (!isRecord(value) || !isUuid(value.id) || !isNumber(value.number) || !among(RECORD_KINDS, value.kind))
     return false;
   if (!isSha(value.head_sha) || !isId(value.session_id) || !isId(value.task_id) || !isTime(value.at)) return false;
+  // a hub before the release record names no `release`; a release record of a newer hub always names its facts
+  const release = value.release;
+  const named = release !== undefined && release !== null;
+  if (value.kind === 'release' ? release !== undefined && !isRelease(release) : named) return false;
   return value.kind === 'review' ? isReview(value.review) : value.review === null;
 }
 

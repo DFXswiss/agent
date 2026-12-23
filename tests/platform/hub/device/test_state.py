@@ -58,6 +58,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "release_bases": ["staging", "main"],
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
+        "release_record": True,  # the release record of a `github.comment`: `pull_records` of the tests' hub
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
@@ -164,6 +165,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "release_bases": ["staging", "main"],
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
+        "release_record": True,  # the release record of a `github.comment`: `pull_records` of the tests' hub
     }
 
 

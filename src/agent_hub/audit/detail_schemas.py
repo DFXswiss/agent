@@ -1935,6 +1935,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "null"},
             ],
             "review_record": [{"type": "string", "enum": ["accepted", "not_core", "not_kept"]}],
+            "release_record": [{"type": "string", "enum": ["accepted", "alone", "not_core", "not_kept"]}],
             "task_todo": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
             "task_todo_refused": [{"type": "boolean"}],
         },
@@ -2454,6 +2455,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "review_recorded",
                         "open_todos_limit",
                     ],
+                }
+            ],
+            "release_record": [
+                {
+                    "type": "string",
+                    "enum": ["release_facts", "not_release", "stale_head", "not_preparer", "release_recorded"],
                 }
             ],
         },

@@ -90,7 +90,11 @@ registration runs in one transaction:
      and answers that reason, storing nothing; an accepted one with a record stores it and its findings (step 5) and
      answers `review_record: {accepted: true}`. The audit row of the decision keeps what H3f decided (`review_record`),
      which a repetition answers. Off, the field is ignored and the registration is decided as before. Decided once
-     with H3e, refused after the dedupe slot (H5/H6), so a repeated verdict of the same tag is a `duplicate`;
+     with H3e, refused after the dedupe slot (H5/H6), so a repeated verdict of the same tag is a `duplicate`. The same
+     check decides the release record a `github.comment` names in `release_record` (`agent_hub.operations.
+     release_records`): refused with `params_invalid` and its reason, accepted with `release_record: {accepted: true,
+     post}` - `post` false while `records_decide` is on, then the device posts no comment - or with `{refused:
+     not_core|not_kept}` and the comment posted as before; its audit detail is `release_record`;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -237,6 +241,7 @@ from agent_hub.operations import (
     placement,
     pullpage,
     readying,
+    release_records,
     releases,
     remote,
     review_records,
@@ -275,11 +280,12 @@ GITHUB_PREFIX = "github."
 IDENTITY_FREE = frozenset({"github.request_connection", "github.list_identities"})
 """The `github.*` types that act with no identity (no backstop for them, H2a)."""
 REPLAY_AUDIT = (
-    "SELECT detail->>'local_check', detail->>'review_record', detail->>'task_todo', detail->>'task_todo_refused'"
-    " FROM hub.audit WHERE org_id = %s AND target_id = %s AND seq > 0 AND task_id = %s AND target_kind = 'operation'"
-    " ORDER BY (- seq) DESC LIMIT 1"
+    "SELECT detail->>'local_check', coalesce(detail->>'review_record', detail->>'release_record'),"
+    " detail->>'task_todo', detail->>'task_todo_refused' FROM hub.audit WHERE org_id = %s AND target_id = %s"
+    " AND seq > 0 AND task_id = %s AND target_kind = 'operation' ORDER BY (- seq) DESC LIMIT 1"
 )
-"""The first audit row of an operation, which keeps the `local_check` of its registration, its `review_record` and,
+"""The first audit row of an operation, which keeps the `local_check` of its registration, its `review_record` (or the
+`release_record` of a `github.comment`, `agent_hub.operations.release_records`; a row holds at most one of them) and,
 of a to-do operation, the digest of its clear field and whether its work was refused (`_replay`, #2328).
 
 The organization, the operation and `seq > 0` (true of every row) are the key and the predicate of the index
@@ -357,6 +363,9 @@ class RegistrationRequest(Strict):
     review_record: review_records.RecordFacts | None = None
     """For a `review.verdict` that passed the local checks, only from a runner toward a hub of `limits.api` 12: the
     clear facts of the review the session recorded (`agent_hub.operations.review_records`, H3f)."""
+    release_record: release_records.ReleaseFacts | None = None
+    """For a `github.comment` that passed the local checks, only toward a hub that publishes `limits.release_record`
+    true: the clear facts of the release record the session gave (`agent_hub.operations.release_records`, H3f)."""
     pull_page: pullpage.PullPageFacts | None = None
     """For a `github.create_pull_request` or a `github.update_pull_request` that changes the text and passed the local
     checks, only from a runner of PR-2279: the repository in plaintext, whose page address the hub answers while its
@@ -396,6 +405,8 @@ class RegistrationRequest(Strict):
             raise HubError("request_invalid", detail={"pointers": ["/ready_target"]})
         if self.review_record is not None and (self.local_check != "passed" or self.type != review_records.TYPE):
             raise HubError("request_invalid", detail={"pointers": ["/review_record"]})
+        if self.release_record is not None and (self.local_check != "passed" or self.type != release_records.TYPE):
+            raise HubError("request_invalid", detail={"pointers": ["/release_record"]})
         if self.pull_page is not None and (self.local_check != "passed" or self.type not in pullpage.TYPES):
             raise HubError("request_invalid", detail={"pointers": ["/pull_page"]})
         handed = (self.handover, self.boot_key, self.boot_sig)
@@ -723,7 +734,7 @@ def _replay(
         task_id=session.task_id,
     )
     # H3f: exactly what the registration decided, kept with its audit row (`review_records.outcome`)
-    body.update(readying.refused_field(readied) | review_records.field(audited[1]))
+    body.update(readying.refused_field(readied) | release_records.field_for(request.type, audited[1]))
     notices: list[Notification] = []
     if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
         # a link is never made twice: the repetition answers what the first registration answered
@@ -1240,6 +1251,16 @@ def _device_facts(
         task=task.id,
         session=parent.id,
         now=now,
+    ) or release_records.decide(  # a release record of a `github.comment`: the other kind H3f decides
+        connection,
+        decided.type,
+        decided.release_record,
+        switches=switches,
+        org=task.org_id,
+        wg=task.wg_id,
+        task=task.id,
+        session=parent.id,
+        now=now,
     )
     return announced, decided, readied, recorded
 
@@ -1248,11 +1269,12 @@ def _refused_fields(
     decision: tuple[str, str | None],
     dispatched: dispatch.Decision | None,
     readied: readying.Decision | None,
-    recorded: str | None,
+    recorded: dict[str, Any],
 ) -> dict[str, Any]:
     """The reasons the answer names: of a refusal of H4c and H3e with their code (`rights_denied`), and what H3f
-    decided (`recorded`, `review_records.outcome`: its field, also with an accepted verdict)."""
-    found = review_records.field(recorded)
+    decided (`recorded`, the field of `review_records.outcome` by `release_records.field_for`, also with an accepted
+    verdict or comment)."""
+    found = dict(recorded)
     if decision == ("rejected", dispatch.CODE):
         found.update(dispatch.refused_field(dispatched) | readying.refused_field(readied))
     return found
@@ -1699,7 +1721,9 @@ def _audit_decision(
         duplicate_of=duplicate_of,
         local_check=request.local_check,
         on_behalf_of=person,
-        review_record=review_record,
+        # H3f of a `github.comment` decides a release record, of a `review.verdict` a review record
+        review_record=None if request.type == release_records.TYPE else review_record,
+        release_record=review_record if request.type == release_records.TYPE else None,
         task_todo=todo_ops.fingerprint(request.type, request.task_todo) if state == "accepted" else None,
         task_todo_refused=todo_ops.refused(worked),
     )
@@ -1884,7 +1908,11 @@ def register(
         outcome.body,
     )
     _announce_executor(outcome, executor)
-    outcome.body.update(_refused_fields((state, error_code), dispatched, readied, record_outcome))
+    outcome.body.update(
+        _refused_fields(
+            (state, error_code), dispatched, readied, release_records.field_for(request.type, record_outcome)
+        )
+    )
     _answer_work(
         connection,
         outcome,

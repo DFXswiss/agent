@@ -77,6 +77,17 @@
         "open_todos_limit"
       ],
       "description": "review.verdict rejected params_invalid by check H3f while the hub's switch pull_records is on (docs/platform/pull-request-records.md): the reason; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
+    },
+    "release_record": {
+      "type": "string",
+      "enum": [
+        "release_facts",
+        "not_release",
+        "stale_head",
+        "not_preparer",
+        "release_recorded"
+      ],
+      "description": "github.comment rejected params_invalid by check H3f while the hub's switch pull_records is on (docs/platform/pull-request-records.md, kind release): the reason; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
     }
   },
   "required": [

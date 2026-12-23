@@ -1,0 +1,189 @@
+"""The release record of a `github.comment` (docs/platform/pull-request-records.md, "What a record is", kind `release`;
+check H3f of `agent_hub.operations.register`, beside the review record of `agent_hub.operations.review_records`).
+
+The session that prepared a release posts what it prepared - the release review of the release pull request's head or
+its security review - as a comment today. It records it by naming the parameter `release_record` of that
+`github.comment` (head, type, outcome, count of findings); its runner names those facts in clear beside the sealed
+parameters (`release_record` of the registration, `contracts/api/device-operations.request.json`), only toward a hub
+that publishes `limits.release_record` true, which it does while `pull_records` is on. The comment's text stays the
+sealed half: the parameters of the operation, which the hub never reads.
+
+The three states of the owner's decision of 2026-12-23 (one hard switch, no comparison):
+
+- `pull_records` off: the field is ignored (a runner does not even send it) and the comment is posted as before.
+- `pull_records` on, `records_decide` off: the hub stores the record and the comment is still posted
+  (`{accepted: true, post: true}`).
+- both on: the record alone counts (`{accepted: true, post: false}`): the device posts no comment and the operation's
+  result says so. The records people write by hand on GitHub and a repository's own release gate stay untouched.
+
+The checks, in this order, before anything is written (ADR-1191: one statement by key or one bounded probe each, no
+call to GitHub):
+
+- the repository is no listed, coordinated core repository of the task's organization (`review_records.REPO`):
+  `not_core`;
+- the facts break the closed lists and limits (`agent_hub.records.store.check`): `release_facts`;
+- the hub keeps no row of the pull request (`PULL`, key `core_pull_repo_id_number_key`): `not_kept`;
+- the pull request is no release pull request (`hub.core_pull.release`, its head branch is a release branch):
+  `not_release`;
+- the head is not the head the hub keeps for it: `stale_head`;
+- the session's task has no link of the pull request (`hub.core_pull_task`, any role): `not_preparer`;
+- a release record of the same type exists for the head (`store.release_recorded`, `pull_record_release`):
+  `release_recorded`.
+
+`not_core` and `not_kept` refuse nothing: the hub has nowhere to store the record, the comment is posted as before and
+the answer names the reason (`{refused}` with an accepted comment). Every other reason refuses the registration
+(`rejected` with `params_invalid`), after the dedupe slot, so the same comment repeated under a new operation ID is a
+`duplicate`. `PULL` holds the pull request's row to the end of the registration, after the task's row, as
+`review_records.PULL_HELD` does. The record's base is the base branch the hub keeps for the pull request, never one the
+session names.
+
+The decision is a `review_records.Decision`, so H3f refuses, stores and keeps it in one place: `accepted_as` is
+`ALONE` while `records_decide` is on. Its outcome is kept in the detail `release_record` of the registration's audit
+row (`agent_hub.operations.steps.audit_step`) and a repetition answers exactly that (`field_for`).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Annotated, Any
+from uuid import UUID
+
+import psycopg
+from pydantic import Field, StringConstraints
+
+from agent_hub.auth.fields import Strict
+from agent_hub.features import PULL_RECORDS, RECORDS_DECIDE, Switches
+from agent_hub.operations import review_records
+from agent_hub.records import lists, store
+
+Connection = psycopg.Connection[Any]
+TYPE = "github.comment"
+FIELD = "release_record"
+ALONE = "alone"
+"""`outcome` of a registration that stored its record while `records_decide` is on: the comment is not posted."""
+REASONS = (
+    "not_core",
+    "release_facts",
+    "not_kept",
+    "not_release",
+    "stale_head",
+    "not_preparer",
+    "release_recorded",
+)
+"""Every reason the check names (module docstring), in the order they are checked."""
+ACCEPTING = review_records.ACCEPTING
+"""The reasons that store no record and refuse nothing: the comment is posted (module docstring)."""
+
+PULL = (
+    "SELECT p.head_sha, p.release, p.base, EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.repo_id = p.repo_id"
+    " AND ct.number = p.number AND ct.task_id = %(task)s)"
+    " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s AND p.org_id = %(org)s"
+    " FOR NO KEY UPDATE OF p"
+)
+"""The kept head of the pull request, whether it is a release pull request, its base and whether the session's task
+has a link of it (key `core_pull_repo_id_number_key`, then the links by `core_pull_task_pull`), the row held to the end
+of the registration."""
+
+
+class ReleaseFacts(Strict):
+    """`release_record` of a registration of `github.comment` (module docstring)."""
+
+    repo: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$")]
+    number: Annotated[int, Field(ge=1, le=2**31 - 1)]
+    head_sha: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")]
+    type: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z_]{0,31}$")]
+    outcome: Annotated[str, StringConstraints(pattern=r"^[a-z]{1,8}$")]
+    findings: Annotated[int, Field(ge=0, le=lists.MAX_RELEASE_FINDINGS)]
+
+
+@dataclass(frozen=True)
+class _Scope:
+    """Whom the record is of: the organization, workgroup, task and session of the registration and its time."""
+
+    org: UUID
+    wg: UUID
+    task: UUID
+    session: UUID
+    now: datetime
+
+
+def taken(switches: Switches) -> bool:
+    """The hub decides release records (`pull_records` on); `limits.release_record` of the device state says so."""
+    return switches.enabled(PULL_RECORDS)
+
+
+def decide(
+    connection: Connection,
+    operation_type: str,
+    facts: ReleaseFacts | None,
+    *,
+    switches: Switches,
+    org: UUID,
+    wg: UUID,
+    task: UUID,
+    session: UUID,
+    now: datetime,
+) -> review_records.Decision | None:
+    """The decision on a release record (module docstring), None for every other type, for a registration without
+    `release_record` and while `pull_records` is off."""
+    if operation_type != TYPE or facts is None or not taken(switches):
+        return None
+    scope = _Scope(org=org, wg=wg, task=task, session=session, now=now)
+    found = _decide(connection, facts, scope)
+    if found.record is not None and switches.enabled(RECORDS_DECIDE):
+        return review_records.Decision(record=found.record, accepted_as=ALONE)
+    return found
+
+
+def _decide(connection: Connection, facts: ReleaseFacts, scope: _Scope) -> review_records.Decision:  # noqa: PLR0911
+    repo = connection.execute(review_records.REPO, {"org": scope.org, "repo": facts.repo}).fetchone()
+    if repo is None:
+        return review_records.Decision(reason="not_core")
+    params = {"org": scope.org, "repo": repo[0], "number": facts.number, "task": scope.task}
+    if not _valid(facts):
+        return review_records.Decision(reason="release_facts")
+    pull = connection.execute(PULL, params).fetchone()
+    if pull is None:
+        return review_records.Decision(reason="not_kept")
+    if not pull[1]:
+        return review_records.Decision(reason="not_release")
+    if pull[0] != facts.head_sha:
+        return review_records.Decision(reason="stale_head")
+    if not pull[3]:
+        return review_records.Decision(reason="not_preparer")
+    if store.release_recorded(connection, repo[0], facts.number, facts.head_sha, facts.type):
+        return review_records.Decision(reason="release_recorded")
+    new = store.NewRecord(
+        org=scope.org,
+        wg=scope.wg,
+        repo=repo[0],
+        number=facts.number,
+        kind="release",
+        head=facts.head_sha,
+        session=scope.session,
+        task=scope.task,
+        at=scope.now,
+        release=store.Release(facts.type, facts.outcome, facts.findings, str(pull[2])),
+    )
+    return review_records.Decision(record=new)
+
+
+def _valid(facts: ReleaseFacts) -> bool:
+    """The facts the session names within the closed lists and limits of the store (`store.release_valid`); the base
+    is the hub's own, which fits the store's bound as `hub.core_pull.base` does."""
+    return store.release_valid(store.Release(facts.type, facts.outcome, facts.findings, "-"))
+
+
+def field_for(operation_type: str, found: str | None) -> dict[str, Any]:
+    """The answer's field of an `outcome` of H3f for a registration of `operation_type`, of the registration and of
+    its repetition alike: for a `github.comment` `{"release_record": {"accepted": true, "post": <bool>}}` or
+    `{"release_record": {"refused": <reason>}}`, for every other type the review record's field
+    (`review_records.field`); empty for None."""
+    if operation_type != TYPE:
+        return review_records.field(found)
+    if found is None:
+        return {}
+    if found in (review_records.ACCEPTED, ALONE):
+        return {FIELD: {"accepted": True, "post": found == review_records.ACCEPTED}}
+    return {FIELD: {"refused": found}}

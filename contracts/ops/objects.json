@@ -430,12 +430,50 @@
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",
           "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        },
+        "release_record": {
+          "$ref": "#/$defs/release_record"
         }
       },
       "required": [
         "repo",
         "number",
         "body"
+      ],
+      "additionalProperties": false
+    },
+    "release_record": {
+      "type": "object",
+      "description": "github.comment (docs/platform/pull-request-records.md, kind release): the facts of the release review or security review the comment gives for the head of a release pull request; its runner names them in clear in the registration (release_record) and, while the hub's switch pull_records is on, the hub stores the release record or refuses the comment with its reason (release_record=<reason>); while records_decide is on as well, the record alone counts and the comment is not posted. The text stays sealed in the parameters. type release_review or security_review; outcome pass or fail; findings: how many findings it reports against the head, 0 to 1000, and 0 for a pass",
+      "properties": {
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "release_review",
+            "security_review"
+          ]
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "fail"
+          ]
+        },
+        "findings": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "head_sha",
+        "type",
+        "outcome",
+        "findings"
       ],
       "additionalProperties": false
     },
@@ -1118,11 +1156,83 @@
             "timings_ms"
           ],
           "additionalProperties": false
+        },
+        "release_record": {
+          "description": "only for a comment that named release_record, toward a hub whose switch pull_records is on (docs/platform/pull-request-records.md, kind release): accepted - the hub stored the release record, and posted says whether the comment was posted (false while records_decide is on: the record alone counts, and the result has no comment_id and no url); refused - it stored none (not_core: no listed core repository of the organization; not_kept: the hub keeps no row of the pull request), the comment was posted as without it, with the sentence release_record=<reason>: ...",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "accepted": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "posted": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "accepted",
+                "posted"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "refused": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                },
+                "message": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                }
+              },
+              "required": [
+                "refused",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       },
-      "required": [
-        "comment_id",
-        "url"
+      "anyOf": [
+        {
+          "required": [
+            "comment_id",
+            "url"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "release_record": {
+              "type": "object",
+              "properties": {
+                "accepted": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "posted": {
+                  "type": "boolean",
+                  "const": false
+                }
+              },
+              "required": [
+                "accepted",
+                "posted"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "release_record"
+          ],
+          "additionalProperties": false
+        }
       ],
       "additionalProperties": false
     },

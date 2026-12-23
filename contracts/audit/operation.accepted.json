@@ -73,6 +73,16 @@
       ],
       "description": "review.verdict with a review record while the hub's switch pull_records is on (docs/platform/pull-request-records.md, check H3f): accepted when the hub stored the record, else the reason it stored none (the verdict is accepted as without it); a repetition of the registration answers it; missing for every other registration"
     },
+    "release_record": {
+      "type": "string",
+      "enum": [
+        "accepted",
+        "alone",
+        "not_core",
+        "not_kept"
+      ],
+      "description": "github.comment with a release record while the hub's switch pull_records is on (docs/platform/pull-request-records.md, kind release, check H3f): accepted when the hub stored the record and the comment is still posted, alone when it stored it while records_decide is on and the comment is not posted, else the reason it stored none (the comment is posted as without it); a repetition of the registration answers it; missing for every other registration"
+    },
     "task_todo": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",

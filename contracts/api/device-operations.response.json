@@ -296,6 +296,44 @@
             }
           ]
         },
+        "release_record": {
+          "description": "github.comment (docs/platform/pull-request-records.md, kind release), only to a registration that named release_record while the hub's switch pull_records is on, also on a repetition: accepted - the hub stored the release record in the transaction that accepted the registration, and post says whether the device still posts the comment (true while records_decide is off; false while it is on: the record alone counts and the device posts nothing); refused - the comment is accepted and posted, but the hub stored no record, because the repository is no listed core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept)",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "accepted": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "post": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "accepted",
+                "post"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "refused": {
+                  "type": "string",
+                  "enum": [
+                    "not_core",
+                    "not_kept"
+                  ]
+                }
+              },
+              "required": [
+                "refused"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
         "pull_page": {
           "type": "object",
           "description": "github.create_pull_request and github.update_pull_request (PR-2279), only to a registration that named pull_page, while the hub's switch pull_page_link is on and the repository is a listed, coordinated repository of the task's organization: the address of the pull request page without its number (the hub's public address, /github/, the repository as the hub keeps it, /pull/). The device appends the pull request's number and puts that line first in the text it writes; absent: the device writes the text as before",
@@ -516,6 +554,26 @@
                 "not_reviewer",
                 "review_recorded",
                 "open_todos_limit"
+              ]
+            }
+          },
+          "required": [
+            "refused"
+          ],
+          "additionalProperties": false
+        },
+        "release_record": {
+          "type": "object",
+          "description": "github.comment rejected params_invalid by check H3f (docs/platform/pull-request-records.md, kind release), also on a repetition: the reason, so the session reads release_record=<reason> - release_facts (type or outcome outside the closed lists, or a pass that names findings), not_release (the pull request is no release pull request), stale_head (not the head the hub keeps), not_preparer (the session's task has no link of the pull request) or release_recorded (a release record of the same type exists for the head); nothing was stored and nothing was posted",
+          "properties": {
+            "refused": {
+              "type": "string",
+              "enum": [
+                "release_facts",
+                "not_release",
+                "stale_head",
+                "not_preparer",
+                "release_recorded"
               ]
             }
           },

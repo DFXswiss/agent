@@ -622,6 +622,48 @@
           ],
           "additionalProperties": false
         },
+        "release_record": {
+          "type": "object",
+          "description": "for a github.comment that passed the local checks and whose parameters name a release_record, only to a hub whose device state publishes limits.release_record exactly true (docs/platform/pull-request-records.md, kind release, check H3f): the clear facts of the release record beside the sealed parameters - repo (owner/name), number, head_sha, the type (release_review, security_review), the outcome (pass, fail) and the count of findings it reports against the head. The hub judges type and outcome against its closed lists itself (release_facts)",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+              "maxLength": 201
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "head_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "type": {
+              "type": "string",
+              "pattern": "^[a-z][a-z_]{0,31}$"
+            },
+            "outcome": {
+              "type": "string",
+              "pattern": "^[a-z]{1,8}$"
+            },
+            "findings": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          },
+          "required": [
+            "repo",
+            "number",
+            "head_sha",
+            "type",
+            "outcome",
+            "findings"
+          ],
+          "additionalProperties": false
+        },
         "pull_page": {
           "type": "object",
           "description": "for a github.create_pull_request, and a github.update_pull_request that changes body, that passed the local checks, only to a hub with limits.api >= 11 whose device state publishes limits.pull_page_link exactly true; with the switch off, absent or of any other value the registration names nothing of it (PR-2279, the link at the top of the pull request text of docs/platform/pull-request-records.md): the repository (owner/name) as the session named it, in plaintext because the hub never sees the parameters. The hub answers the address prefix of the pull request page (pull_page of the answer) while its switch pull_page_link is on and the repository is a listed, coordinated repository of the task's organization; absent: the hub answers nothing of it and the device writes the text as before",

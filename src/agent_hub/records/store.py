@@ -72,6 +72,9 @@ Reads (`PAGE` rows a page, keyset pagination)
 
 Records in addition (switch `pull_records`; the review comment decides, whatever `records_decide` says)
 - `review_recorded`: the review record of a run at a head, one probe of `pull_record_review`.
+- `release_recorded`: whether a release record of a type exists at a head, one probe of `pull_record_release` (the
+  release record of `agent_hub.operations.release_records`; `insert_record` stores it with `INSERT_RELEASE`, `conflict`
+  with the reason `release_recorded` for a second one of the type and head).
 - `compare_with_comment`, `compare_with_record`: a review record and the review comment of the same head and run are
   compared where the second of them arrives - the record in the registration that stores it, the comment in the
   reader's write of it - and the pull request's row counts whether they agreed (`agrees`, `count_agreement`,
@@ -96,10 +99,12 @@ from agent_hub.records import lists
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 """A model number of a lane, as `hub.core_review.model`."""
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+BASE_BYTES = 255
+"""The bytes of `hub.pull_record.release_base` at most, as `hub.core_pull.base`."""
 
 RECORD_COLUMNS: LiteralString = (
     "id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes, models, blockers, todos,"
-    " hints"
+    " hints, release_type, release_outcome, release_findings, release_base"
 )
 FINDING_COLUMNS: LiteralString = "record_id, position, class, harm, todo_id"
 TODO_COLUMNS: LiteralString = (
@@ -107,12 +112,20 @@ TODO_COLUMNS: LiteralString = (
     " state, state_at, done_repo_id, done_number, done_head_sha, done_session_id, done_by, dropped_by"
 )
 
-INSERT_RECORD: LiteralString = (
+_INSERT: LiteralString = (
     "INSERT INTO hub.pull_record (" + RECORD_COLUMNS + ") VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s,"
     " %(kind)s, %(head)s, %(session)s, %(task)s, %(at)s, %(run)s, %(passes)s, %(models)s, %(blockers)s, %(todos)s,"
-    " %(hints)s) ON CONFLICT (repo_id, number, head_sha, run) WHERE kind = 'review' DO NOTHING RETURNING id"
+    " %(hints)s, %(release_type)s, %(release_outcome)s, %(release_findings)s, %(release_base)s)"
+)
+INSERT_RECORD: LiteralString = (
+    _INSERT + " ON CONFLICT (repo_id, number, head_sha, run) WHERE kind = 'review' DO NOTHING RETURNING id"
 )
 """The record; nothing for a second review record of the run and head (`pull_record_review`)."""
+INSERT_RELEASE: LiteralString = (
+    _INSERT + " ON CONFLICT (repo_id, number, head_sha, release_type) WHERE kind = 'release' DO NOTHING RETURNING id"
+)
+"""A release record; nothing for a second release record of the type and head (`pull_record_release`, migration
+`20261223201500_pull_record_release`)."""
 COUNT_OPEN: LiteralString = (
     "UPDATE hub.task SET open_todos = open_todos + %(n)s WHERE id = %(task)s AND open_todos + %(n)s <= %(max)s"
     " RETURNING wg_id"
@@ -226,13 +239,20 @@ RECORDS_OF_PULL_BEFORE: LiteralString = (
 )
 """A page of the records of a pull request, newest first (`pull_record_by_pull`, read backwards)."""
 HEAD_RECORDS: LiteralString = (
-    "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[]) AS k(kind, run)"
+    "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[], %(types)s::text[]) AS k(kind, run, type)"
     " CROSS JOIN LATERAL (SELECT " + RECORD_COLUMNS + " FROM hub.pull_record p WHERE p.repo_id = %(repo)s"
     " AND p.number = %(number)s AND p.head_sha = %(head)s AND p.kind = k.kind AND (k.run = 0 OR p.run = k.run)"
-    " AND p.org_id = %(org)s ORDER BY p.at DESC, p.id DESC LIMIT 1) r"
+    " AND (k.type = '' OR p.release_type = k.type) AND p.org_id = %(org)s ORDER BY p.at DESC, p.id DESC LIMIT 1) r"
 )
-"""The review record of each run and the newest record of every other kind at a head: at most seven rows, each the
-first of a range of `pull_record_head` (a review range holds at most its two runs)."""
+"""The review record of each run, the release record of each type and the newest record of every other kind at a
+head: at most eight rows, each the first of a range of `pull_record_head` (a review range holds at most its two runs,
+a release range at most its two types)."""
+RELEASE_RECORDED: LiteralString = (
+    "SELECT 1 FROM hub.pull_record WHERE repo_id = %s AND number = %s AND head_sha = %s AND release_type = %s"
+    " AND kind = 'release'"
+)
+"""The release record of a type at a head, if any (`pull_record_release`, one probe): the check of a new release
+record (`agent_hub.operations.release_records`)."""
 FINDINGS: LiteralString = (
     "SELECT " + FINDING_COLUMNS + " FROM hub.pull_finding WHERE record_id = %s AND org_id = %s ORDER BY position"
     " LIMIT %s"
@@ -299,10 +319,25 @@ class Finding:
 
 
 @dataclass(frozen=True)
+class Release:
+    """The facts of a release record (`hub.pull_record.release_*`): its type, its outcome, the count of findings it
+    reports against the head and the base branch the hub kept for the release pull request."""
+
+    type: str
+    outcome: str
+    findings: int
+    base: str
+
+    def api(self) -> dict[str, Any]:
+        return {"type": self.type, "outcome": self.outcome, "findings": self.findings, "base": self.base}
+
+
+@dataclass(frozen=True)
 class NewRecord:
     """The clear half of a record (docs/platform/pull-request-records.md, "What a record is"); the facts of a review
-    (`run`, `passes`, `models`, `findings`) only for `review`. Its sealed half is the giver's event of the workgroup
-    with the record's ID as its reference."""
+    (`run`, `passes`, `models`, `findings`) only for `review`, those of a release (`release`) only for `release`. Its
+    sealed half is the giver's event of the workgroup with the record's ID as its reference (for a release record the
+    sealed parameters of the `github.comment` that gave it)."""
 
     org: UUID
     wg: UUID
@@ -317,6 +352,7 @@ class NewRecord:
     passes: int | None = None
     models: tuple[str, ...] = ()
     findings: tuple[Finding, ...] = ()
+    release: Release | None = None
 
 
 @dataclass(frozen=True)
@@ -337,6 +373,7 @@ class Record:
     passes: int | None
     models: tuple[str, ...] | None
     counts: dict[str, int] | None
+    release: Release | None = None
 
     def api(self) -> dict[str, Any]:
         """The record in an answer of the Agent API (docs/platform/pull-request-records.md, "Shapes")."""
@@ -352,6 +389,7 @@ class Record:
             "task_id": None if self.task is None else str(self.task),
             "at": format_time(self.at),
             "review": review,
+            "release": None if self.release is None else self.release.api(),
         }
 
 
@@ -470,6 +508,7 @@ def _record(row: Sequence[Any]) -> Record:
         passes=None if row[11] is None else int(row[11]),
         models=None if row[12] is None else tuple(row[12]),
         counts=counts,
+        release=None if row[16] is None else Release(row[16], row[17], int(row[18]), row[19]),
     )
 
 
@@ -507,6 +546,8 @@ def _check(new: NewRecord) -> None:
         raise _refuse("params_invalid", "pull")
     if (new.kind in lists.HUB_KINDS) != (new.session is None) or (new.session is not None and new.task is None):
         raise _refuse("params_invalid", "giver")
+    if (new.kind == "release") != (new.release is not None) or not release_valid(new.release):
+        raise _refuse("params_invalid", "release_facts")
     if new.kind != "review":
         if new.run is not None or new.passes is not None or new.models or new.findings:
             raise _refuse("params_invalid", "review_facts")
@@ -516,6 +557,20 @@ def _check(new: NewRecord) -> None:
     if not 1 <= len(new.models) <= lists.MAX_LANES or not all(MODEL_RE.fullmatch(model) for model in new.models):
         raise _refuse("params_invalid", "review_facts")
     _check_findings(new.findings)
+
+
+def release_valid(release: Release | None) -> bool:
+    """The facts of a release record within the closed lists and limits of migration
+    `20261223201500_pull_record_release` (a `pass` has no finding); True without facts."""
+    if release is None:
+        return True
+    return (
+        release.type in lists.RELEASE_TYPES
+        and release.outcome in lists.RELEASE_OUTCOMES
+        and 0 <= release.findings <= lists.MAX_RELEASE_FINDINGS
+        and (release.outcome != "pass" or release.findings == 0)
+        and 1 <= len(release.base.encode()) <= BASE_BYTES
+    )
 
 
 def _check_findings(found: Sequence[Finding]) -> None:
@@ -601,8 +656,9 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
             raise HubError("not_found")
         if reopened:  # only with a `todo_task` (checked above)
             _owned(connection, new.org, todo_task, reopened)
+        release = new.release
         inserted = connection.execute(
-            INSERT_RECORD,
+            INSERT_RECORD if release is None else INSERT_RELEASE,
             {
                 "id": record_id,
                 "org": new.org,
@@ -620,10 +676,14 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
                 "blockers": counts["merge_blocker"] if review else None,
                 "todos": counts["task_todo"] if review else None,
                 "hints": counts["hint"] if review else None,
+                "release_type": None if release is None else release.type,
+                "release_outcome": None if release is None else release.outcome,
+                "release_findings": None if release is None else release.findings,
+                "release_base": None if release is None else release.base,
             },
         ).fetchone()
         if inserted is None:
-            raise _refuse("conflict", "review_recorded")
+            raise _refuse("conflict", "review_recorded" if release is None else "release_recorded")
         if todo_task is not None and todo_findings:
             if reopened:
                 _reopen_done(connection, new.org, todo_task, reopened, new.at)
@@ -683,6 +743,7 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
         passes=new.passes,
         models=tuple(new.models) if review else None,
         counts=counts if review else None,
+        release=new.release,
     )
     return Stored(record, findings, [todo_of[i] for i in opening], reopened)
 
@@ -891,18 +952,43 @@ def records_of_pull(
 
 
 def head_records(connection: Any, org: UUID, repo: UUID, number: int, head: str) -> list[Record]:
-    """The review record of each run and the newest record of every other kind at `head` of a pull request of the
-    organization, in the order of `RECORD_KINDS` (Review 1 before Review 2); none for a repository of another
-    organization, read by its key alone."""
+    """The review record of each run, the release record of each type and the newest record of every other kind at
+    `head` of a pull request of the organization, in the order of `RECORD_KINDS` (Review 1 before Review 2, the types
+    of a release in the order of `RELEASE_TYPES`); none for a repository of another organization, read by its key
+    alone."""
     if not _owns(connection, REPO_ORG, repo, org):
         return []
-    kinds = [kind for kind in lists.RECORD_KINDS for _ in (lists.REVIEW_RUNS if kind == "review" else (0,))]
-    runs = [run for kind in lists.RECORD_KINDS for run in (lists.REVIEW_RUNS if kind == "review" else (0,))]
+    slots = [
+        (kind, run, kind_type)
+        for kind in lists.RECORD_KINDS
+        for run in (lists.REVIEW_RUNS if kind == "review" else (0,))
+        for kind_type in _types(kind)
+    ]
     rows = connection.execute(
-        HEAD_RECORDS, {"kinds": kinds, "runs": runs, "org": org, "repo": repo, "number": number, "head": head}
+        HEAD_RECORDS,
+        {
+            "kinds": [slot[0] for slot in slots],
+            "runs": [slot[1] for slot in slots],
+            "types": [slot[2] for slot in slots],
+            "org": org,
+            "repo": repo,
+            "number": number,
+            "head": head,
+        },
     ).fetchall()
     found = [_record(row) for row in rows]
-    return sorted(found, key=lambda item: (lists.RECORD_KINDS.index(item.kind), item.run or 0))
+    return sorted(found, key=_head_order)
+
+
+def _types(kind: str) -> tuple[str, ...]:
+    """The types of a kind `head_records` reads one record of each: those of a release, else one slot of any type."""
+    return lists.RELEASE_TYPES if kind == "release" else ("",)
+
+
+def _head_order(item: Record) -> tuple[int, int, int]:
+    """The order of `head_records`: by kind, then run, then type of a release."""
+    release = 0 if item.release is None else lists.RELEASE_TYPES.index(item.release.type)
+    return lists.RECORD_KINDS.index(item.kind), item.run or 0, release
 
 
 def findings(connection: Any, org: UUID, record_id: UUID) -> list[FindingRow]:
@@ -983,6 +1069,11 @@ def review_recorded(connection: Any, repo: UUID, number: int, head: str, run: in
     """The review record of `run` at `head` of a pull request (`REVIEW_RECORDED`), None without one."""
     row = connection.execute(REVIEW_RECORDED, (repo, number, head, run)).fetchone()
     return None if row is None else (int(row[0]), int(row[1]), tuple(row[2]))
+
+
+def release_recorded(connection: Any, repo: UUID, number: int, head: str, release_type: str) -> bool:
+    """Whether a release record of `release_type` exists at `head` of a pull request (`RELEASE_RECORDED`)."""
+    return connection.execute(RELEASE_RECORDED, (repo, number, head, release_type)).fetchone() is not None
 
 
 def agrees(comment: CommentFacts, record: ReviewFacts, run: int) -> bool:

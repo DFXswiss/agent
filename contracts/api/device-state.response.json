@@ -1478,6 +1478,10 @@
             "pull_page_link": {
               "type": "boolean",
               "description": "PR-2279: the hub's switch pull_page_link; the device's rule of pull request texts skips a first line that is the address of the pull request's page only while it is true. Absent (an older hub): off, the rule as before"
+            },
+            "release_record": {
+              "type": "boolean",
+              "description": "pull-request-records.md, kind release: the hub takes release_record in a registration of github.comment now, true exactly while its switch pull_records is on; a device names the facts of a release record only while it is true. Absent (an older hub) or false: the registration as before"
             }
           },
           "required": [

@@ -117,6 +117,7 @@ A record has two halves.
 
 - The clear half is a row of the hub: organization, workgroup, repository, number, kind, head, the session and task that gave it, the time, and the facts of its kind.
   For a review these are the run (1 or 2), the count of complete passes, the model of each lane, the counts of findings per class, and the auto-merge class it confirms.
+  For a release record they are the type, the outcome, the count of findings and the base branch (section "How a release is recorded").
 - The sealed half is an event of the workgroup with the text: the summary, each finding with its file and line, the prompt, the evidence.
   The row's ID is the reference of that event, as a milestone's checklist item is kept today ([milestones](adr/1049-milestones.md)).
 - Only a record a session gives has a sealed half, because the session authors the event.
@@ -172,6 +173,31 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
   The comment agrees when it is valid, its defects are the record's merge blockers and to-dos (a hint is no defect), and a Review 2 comment names a model that is the model of every lane; a Review 2 comment whose model the reader could not read agrees with no record.
   The two counters `record_agreed` and `record_differed` of `hub.core_pull` hold the result; the Agent API serves them as `counts.agreement`.
 - The to-do a finding finds not done (`reopens`) is carried in the registration but not stored by this step: opening and reopening to-dos from findings is the step of the switch `task_todos`, which passes them to `agent_hub.records.store.insert_record` at the place `agent_hub.operations.review_records.record` names.
+
+### How a release is recorded
+
+The kind `release` keeps what the platform's session prepared for a release pull request (`agent_hub.operations.release_records`, check H3f of the registration).
+
+- The session posts its release review or its security review of a release head as a comment today; that `github.comment` is extended by the clear half, and no second operation appears.
+  The session names the facts in the optional parameter `release_record` of the comment, and its runner names them in clear as `release_record` beside the sealed parameters, only toward a hub that publishes `limits.release_record` true.
+- The sealed half is the comment's text, the sealed parameters of the operation; the hub never reads it.
+- The clear facts are the head, the type, the outcome and the count of findings the review reports against the head.
+  The type is `release_review` or `security_review`, the outcome `pass` or `fail`, the count at most 1000, and a `pass` names no findings.
+  The base is the base branch the hub keeps for the pull request, never one the session names.
+- The suites are no type: people start them, and a repository's release gate reads their runs on GitHub.
+- An A38 review comment (`a38_review`) carries no release record; its runner names none for it, and it is posted as before.
+- "The session prepared the release" means: the session's task has a link of the pull request in `hub.core_pull_task`, in any role (`not_preparer` otherwise).
+- The pull request must be a release pull request, whose head branch is a release branch (`hub.core_pull.release`; `not_release` otherwise), of a listed, coordinated core repository of the task's organization.
+- The head must be the head the hub keeps (`stale_head`), and one release record of each type exists per head (`release_recorded`, the unique index `pull_record_release`).
+- Facts out of the closed lists or limits are refused with `release_facts`.
+- Where the hub keeps no row (`not_core`, `not_kept`), the comment is accepted and posted as without the facts, and the answer names the reason.
+- The same comment given again under a new operation ID is the `duplicate` of the first, because the hub decides the record after the dedupe slot.
+- The decision keeps what the check decided (the detail `release_record` of the decision's audit row), and a repetition answers exactly that.
+- The kind starts with `pull_records` itself and has no switch of its own, and it has no phase of comparison (decided by the owner on 2026-12-23).
+  With `pull_records` off nothing changes: the device names nothing and the comment is posted as before.
+  With `pull_records` on the hub stores the record and answers `post` true: the comment is still posted.
+  With `records_decide` on as well the record alone counts: the hub answers `post` false, the device posts no comment, and the operation's result says `posted` false.
+- The records people write by hand and a repository's own release gate stay untouched (section "What stays on GitHub").
 
 ### What follows a record instead of a comment
 
@@ -485,7 +511,7 @@ What the web client decides for the page and for the list of a task (behind `pul
 
 ## Shapes
 
-The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); the review record and its reads of the first step use them behind `pull_records`, and no other route or operation does yet.
+The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); the review record and its reads of the first step and the release record of a `github.comment` use them behind `pull_records`, and no other route or operation does yet.
 These are the shapes the parts that build on them share; each part adds its schema to `contracts/` with its route or operation.
 The built tables name a repository by its row of `hub.core_repo`, so they hold the core repositories only; the last step of the work changes that, and no index of them takes the name `hub.pull_record_pull`, which that step's table needs.
 
@@ -493,6 +519,7 @@ The built tables name a repository by its row of `hub.core_repo`, so they hold t
   Its counts per class follow from the findings; the hub computes them.
   The refusals name their reason: `review_recorded` for a second review record of a run and head, `findings_limit` above 50 findings, `harm_missing` for a merge blocker without its harm, `open_todos_limit` when the task would pass 200 open to-dos; nothing is stored then.
 - A record in an answer: `id`, `number`, `kind`, `head_sha`, `session_id` (null for a record of the hub), `task_id`, `at`, and `review` (null for every other kind) with `run`, `passes`, `models`, `counts` by class and the auto-merge class it confirms (null for none).
+  A release record adds `release` (null for every other kind) with `type`, `outcome`, `findings` and `base`; the head's records of a pull request are then at most eight.
 - A finding in an answer: `record_id`, `position`, `class`, `harm` (only for a merge blocker), `todo_id`.
 - A to-do in an answer: `id`, `task_id`, `position`, `origin`, `record_id` and `finding_position` of a review's to-do, `pull` (the pull request of origin), `session_id`, `created_by`, `created_at`, `state`, `state_at`, `done` (pull request, head, and the session or person that marked it; null unless done), `dropped_by`.
   The route names a repository by `owner/name`.

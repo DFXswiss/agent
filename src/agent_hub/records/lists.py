@@ -32,6 +32,14 @@ TODO_STATES: Final = ("open", "done", "dropped")
 """`hub.task_todo_item.state`: `done` names the pull request and head that did it, `dropped` the person who dropped
 it."""
 
+ReleaseType = Literal["release_review", "security_review"]
+RELEASE_TYPES: Final = ("release_review", "security_review")
+"""`hub.pull_record.release_type`: what a release record records (migration `20261223201500_pull_record_release`)."""
+RELEASE_OUTCOMES: Final = ("pass", "fail")
+"""`hub.pull_record.release_outcome`: a `pass` has no finding."""
+MAX_RELEASE_FINDINGS: Final = 1000
+"""`hub.pull_record.release_findings`: the count of findings a release record reports, 0 to this."""
+
 REVIEW_RUNS: Final = (1, 2)
 """`hub.pull_record.run` of a review record."""
 MAX_PASSES: Final = 5

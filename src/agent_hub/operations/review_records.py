@@ -173,10 +173,13 @@ class RecordFacts(Strict):
 
 @dataclass(frozen=True)
 class Decision:
-    """The hub's decision on one review record: the reason of a refusal, or the record an accepted one stores."""
+    """The hub's decision on one review record: the reason of a refusal, or the record an accepted one stores and the
+    outcome it keeps for it (`accepted_as`; a release record that alone counts keeps its own,
+    `agent_hub.operations.release_records`)."""
 
     reason: str | None = None
     record: store.NewRecord | None = None
+    accepted_as: str = ACCEPTED
 
 
 def taken(switches: Switches) -> bool:
@@ -253,7 +256,7 @@ def outcome(decision: Decision | None, *, state: str, refused: bool) -> str | No
         return decision.reason
     if state != "accepted":
         return None
-    return ACCEPTED if decision.record is not None else decision.reason
+    return decision.accepted_as if decision.record is not None else decision.reason
 
 
 def field(found: str | None) -> dict[str, Any]:
@@ -278,6 +281,8 @@ def record(connection: Connection, decision: Decision | None) -> None:
     # change is called here, with the stored record, in this transaction - it alone writes the row of `hub.core_review`
     # with the record as its source and the review columns of `hub.core_pull`. This change writes neither.
     found = stored.record
+    if found.kind != "review":
+        return  # a release record (`agent_hub.operations.release_records`) has no comment to compare with
     counts = found.counts or {}
     facts: store.ReviewFacts = (
         counts.get("merge_blocker", 0),

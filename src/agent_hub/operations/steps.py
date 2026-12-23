@@ -88,12 +88,14 @@ def audit_step(
     local_check: str | None = None,
     on_behalf_of: UUID | None = None,
     review_record: str | None = None,
+    release_record: str | None = None,
     task_todo: str | None = None,
     task_todo_refused: bool | None = None,
 ) -> None:
     """The audit row `operation.<state>` (module docstring); `review_record` is what check H3f decided for a
-    registration of `review.verdict` (`agent_hub.operations.review_records.outcome`), in the detail only when it
-    decided something; `task_todo`, the digest of an accepted to-do registration's clear field
+    registration of `review.verdict` (`agent_hub.operations.review_records.outcome`), `release_record` what it decided
+    for a `github.comment` (`agent_hub.operations.release_records`), each in the detail only when it decided something;
+    `task_todo`, the digest of an accepted to-do registration's clear field
     (`agent_hub.records.operations.fingerprint`), and `task_todo_refused`, whether the work of that registration was
     refused (`agent_hub.records.operations.refused`), each only where it is given."""
     append_audit(
@@ -118,6 +120,7 @@ def audit_step(
                 "local_check": local_check,
                 **identity_detail(operation.github_identity, operation.triggered_by),
                 **({} if review_record is None else {"review_record": review_record}),
+                **({} if release_record is None else {"release_record": release_record}),
                 **({} if task_todo is None else {"task_todo": task_todo}),
                 **({} if task_todo_refused is None else {"task_todo_refused": task_todo_refused}),
             },

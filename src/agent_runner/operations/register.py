@@ -80,6 +80,11 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   (`review_records`, `review_record.hub_takes`). The hub checks and stores the record itself (check H3f); it answers
   `{accepted: true}` (`Decision.review_record`) or the reason it stored none (`Decision.record_refused`): with a
   rejection the reason of its refusal, with an accepted verdict `not_core` or `not_kept`.
+- `release_record` (pull request records, kind `release`): for a `github.comment` that passed the local checks and names
+  the parameter `release_record`, its clear facts (`release_record.field`), only towards a hub that publishes
+  `limits.release_record` true (`release_records`, `release_record.hub_takes`). The hub checks and stores the record
+  itself (check H3f); it answers `{accepted: true, post}` or the reason it stored none (`Decision.release_record`),
+  which the pipeline keeps with the checks: with `post` false the executor posts no comment.
 - `pull_page` (PR-2279): for a `github.create_pull_request`, and a `github.update_pull_request` that changes `body`,
   that passed the local checks, the repository as the session named it (`github.pull_page.facts_of`), only towards a
   hub with `limits.api` 11 or more that publishes its switch `pull_page_link` on (`limits.pull_page_link` true;
@@ -121,7 +126,7 @@ from agent_runner.github import dispatch_facts as dispatch_pull
 from agent_runner.github import identity, label_ci, merge_release, pull_page, ready_target, review_once
 from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
-from agent_runner.operations import contentfree, records, review_record
+from agent_runner.operations import contentfree, records, release_record, review_record
 from agent_runner.operations.dedupe import WINDOWS, dedupe_slot
 from agent_runner.operations.extensions import CheckFailed, known_code
 from agent_runner.operations.records import Operation
@@ -229,6 +234,9 @@ class Decision:
     """The reason check H3f stored no review record (`review_record: {refused}`): with a rejection the reason of the
     refusal, with an accepted verdict `not_core` or `not_kept` (the review stays a comment); the session reads its
     sentence (`operations.review_record.message`)."""
+    release_record: dict[str, Any] | None = None
+    """`github.comment` with `release_record`: the hub's answer (`operations.release_record.parse`) - `{accepted, post}`
+    or `{refused}` with an accepted comment, `{refused}` with a rejection; None when it names none."""
     outdated_needs: str | None = None
     """A refusal `runner_outdated` (`agent_hub.compat`): the registration field the hub needs and this runner does not
     send (`runner_outdated: {needs}`), whose sentence the session reads (`failures.outdated_reason`)."""
@@ -332,6 +340,7 @@ async def build(
     review_records: bool = False,
     todo_facts: bool = False,
     page_facts: bool = False,
+    release_records: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
     `label_ci` (`github.label_ci.hub_takes_facts`); `review_facts`: the hub takes `review_once`
@@ -345,7 +354,8 @@ async def build(
     the hub takes `ready_target` (`github.ready_target.hub_takes`); `review_records`: the hub takes `review_record`
     (`operations.review_record.hub_takes`); `todo_facts`: the hub takes `task_todo` in a `task.complete`
     (`hub_takes_todos`); `page_facts`: the hub takes `pull_page` and publishes its switch `pull_page_link` on
-    (`github.pull_page.hub_takes`, PR-2279)."""
+    (`github.pull_page.hub_takes`, PR-2279); `release_records`: the hub takes `release_record`
+    (`operations.release_record.hub_takes`)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
     # file contents (`contentfree.params`, owner decision of 2026-12-12)
@@ -429,6 +439,7 @@ async def build(
             | dispatch_fields(op.type, params, noted, workgroup_key=key, epoch=epoch, enabled=dispatch_facts)
             | ready_field(op.type, noted, workgroup_key=key, epoch=epoch, enabled=ready_targets)
             | review_record.field(op.type, params, enabled=review_records)
+            | release_record.field(op.type, params, enabled=release_records)
             | todo_fields(op.type, params, complete=todo_facts)
             | page_field(op.type, params, enabled=page_facts)
         )
@@ -681,6 +692,7 @@ DECISION_FIELDS = frozenset(
         dispatch_pull.DATA,
         ready_target.DATA,
         review_record.DATA,
+        release_record.DATA,
         pull_page.DATA,
         OUTDATED,
     }
@@ -766,6 +778,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             ready_target=ready_target.parse(data.get(ready_target.DATA)),
             review_record=recorded,
             record_refused=unrecorded,
+            release_record=release_record.parse(data.get(release_record.DATA)),
             pull_page=pull_page.parse(data.get(pull_page.DATA)),
         )
     if state == "duplicate":
@@ -783,7 +796,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         )
     code = data.get("error_code")
     fields = {"state", "replayed", "error_code", dispatch_pull.DATA, ready_target.DATA, review_record.DATA, OUTDATED}
-    if set(data) - fields or not isinstance(code, str) or not CODE_RE.fullmatch(code):
+    if set(data) - fields - {release_record.DATA} or not isinstance(code, str) or not CODE_RE.fullmatch(code):
         raise ValueError("decision")
     refused = dispatch_pull.parse_refused(data.get(dispatch_pull.DATA))
     needs = parse_outdated(data.get(OUTDATED))
@@ -796,7 +809,13 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         outdated_needs=needs,
         ready_refused=ready_target.parse_refused(data.get(ready_target.DATA)),
         record_refused=review_record.parse_refused(data.get(review_record.DATA)),
+        release_record=_refusal(release_record.parse_refused(data.get(release_record.DATA))),
     )
+
+
+def _refusal(reason: str | None) -> dict[str, Any] | None:
+    """The kept form of a rejection's `release_record` (`{refused}`), None without one."""
+    return None if reason is None else {"refused": reason}
 
 
 class Registrar:

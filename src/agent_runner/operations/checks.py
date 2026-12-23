@@ -291,9 +291,33 @@ def _record(value: object) -> bool:
     )
 
 
+RELEASE_TYPES = frozenset({"release_review", "security_review"})
+RELEASE_OUTCOMES = frozenset({"pass", "fail"})
+RELEASE_FINDINGS = 1000
+"""`contracts/ops/objects.json#/$defs/release_record` (pull request records, kind `release`): the form of the facts;
+the hub refuses a pass that names findings with its own reason (`release_facts`, check H3f)."""
+
+
+def _release_record(value: object) -> bool:
+    """`github.comment` `release_record` (`contracts/ops/objects.json#/$defs/release_record`): the head, the type, the
+    outcome and the count of findings of the release review or security review the comment gives."""
+    return (
+        isinstance(value, dict)
+        and set(value) == {"head_sha", "type", "outcome", "findings"}
+        and SHA(value["head_sha"])
+        and isinstance(value["type"], str)
+        and value["type"] in RELEASE_TYPES
+        and isinstance(value["outcome"], str)
+        and value["outcome"] in RELEASE_OUTCOMES
+        and type(value["findings"]) is int
+        and 0 <= value["findings"] <= RELEASE_FINDINGS
+    )
+
+
 EVIDENCE: Rule = _evidence
 FINDINGS: Rule = _findings
 RECORD: Rule = _record
+RELEASE_RECORD: Rule = _release_record
 TOOL: Rule = lambda value: isinstance(value, str) and _TOOL_RE.fullmatch(value) is not None  # noqa: E731
 RUN_ID: Rule = lambda value: isinstance(value, str) and _RUN_ID_RE.fullmatch(value) is not None  # noqa: E731
 UUID: Rule = lambda value: isinstance(value, str) and _UUID_RE.fullmatch(value) is not None  # noqa: E731
@@ -540,6 +564,7 @@ TYPES: Mapping[str, TypeRules] = {
             "body": _text(1, rules.COMMENT_LIMITS["body_max_length"]),
             "a38_review": BOOL,  # FIX-02: posted only when the A38 guard would count it
             "github_identity": UUID,
+            "release_record": RELEASE_RECORD,  # pull request records, kind release (`operations.release_record`)
         },
         ("repo", "number", "body"),
     ),

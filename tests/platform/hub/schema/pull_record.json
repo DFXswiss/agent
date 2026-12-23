@@ -15,18 +15,26 @@
     ["models", "ARRAY"],
     ["blockers", "smallint"],
     ["todos", "smallint"],
-    ["hints", "smallint"]
+    ["hints", "smallint"],
+    ["release_type", "text"],
+    ["release_outcome", "text"],
+    ["release_findings", "smallint"],
+    ["release_base", "text"]
   ],
   "unique": [
-    "repo_id, number, head_sha, run"
+    "repo_id, number, head_sha, run",
+    "repo_id, number, head_sha, release_type"
   ],
   "indexes": [
     "(repo_id, number, head_sha, run) WHERE (kind = 'review'::text)",
     "(repo_id, number, head_sha, kind, at, id)",
-    "(repo_id, number, at, id)"
+    "(repo_id, number, at, id)",
+    "(repo_id, number, head_sha, release_type) WHERE (kind = 'release'::text)"
   ],
   "closed": [
-    ["kind", ["review", "local_ci", "visual_review", "release", "closing", "notice"]]
+    ["kind", ["review", "local_ci", "visual_review", "release", "closing", "notice"]],
+    ["release_type", ["release_review", "security_review"]],
+    ["release_outcome", ["pass", "fail"]]
   ],
   "plaintext_allowed": [
     "repo_id"
@@ -49,14 +57,20 @@
     "models": null,
     "blockers": null,
     "todos": null,
-    "hints": null
+    "hints": null,
+    "release_type": null,
+    "release_outcome": null,
+    "release_findings": null,
+    "release_base": null
   },
   "notes": {
     "columns": [
       "one record of the platform about a core pull request at one head, its clear half: the facts of a review (run,",
       "complete passes, the model number of each lane, the counts per class) only on a review record; the sealed half is",
       "an event of the workgroup whose reference is the row's ID (docs/platform/pull-request-records.md, migration",
-      "20261223134000_pull_records)"
+      "20261223134000_pull_records)",
+      "the facts of a release record (type, outcome, count of findings, base branch) only on a release record (migration",
+      "20261223201500_pull_record_release)"
     ],
     "plaintext_allowed": [
       "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137"

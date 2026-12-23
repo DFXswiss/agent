@@ -13,7 +13,8 @@
 //    each by its position, class, harm and to-do (a finding has no sealed words).
 // 3. The tasks that link the pull request, each with its to-do list (`TodoList`), the to-dos this pull request left
 //    marked.
-// 4. The other records of the head (the newest of each kind), with who gave it and when.
+// 4. The other records of the head (the newest of each kind; a release record of each type with its outcome, base and
+//    count of findings), with who gave it and when.
 // 5. The earlier heads, folded: on request the records of the pull request newest first, a page of 50 at a time up to
 //    `EARLIER_MAX`, without those of the current head, by their clear facts.
 //
@@ -637,13 +638,40 @@ const recordAttributes = (item: RecordItem) => ({
   'data-head': item.row.record.head_sha,
 });
 
-/** The words of a record's kind (a review with its run). */
+/** The words of a record's kind (a review with its run, a release record by its type). */
 function useKindLabel(): (row: RecordRow) => string {
   const { t } = useI18n();
-  return (row) =>
-    row.record.review === null
-      ? t(`records.kind.${row.record.kind}`)
-      : t('records.review.run', { run: String(row.record.review.run) });
+  return (row) => {
+    const { review, release } = row.record;
+    if (review !== null) return t('records.review.run', { run: String(review.run) });
+    return release ? t(`records.release.${release.type}`) : t(`records.kind.${row.record.kind}`);
+  };
+}
+
+/** The clear facts of a record that is no review: a release record's outcome, base and findings, else who gave it. */
+function OtherFacts({ row }: { readonly row: RecordRow }) {
+  const { t, locale } = useI18n();
+  const release = row.record.release;
+  if (!release)
+    return (
+      <span className="text-gray-600">
+        {t(row.record.session_id === null ? 'records.record.by.hub' : 'records.record.by.session')}
+      </span>
+    );
+  return (
+    <span
+      data-testid="records.record.release"
+      data-type={release.type}
+      data-outcome={release.outcome}
+      data-findings={release.findings}
+    >
+      {t('records.release.facts', {
+        outcome: t(`records.release.outcome.${release.outcome}`),
+        base: release.base,
+        count: formatNumber(release.findings, locale),
+      })}
+    </span>
+  );
 }
 
 function useRecordColumns(withHead: boolean): readonly Column<RecordItem>[] {
@@ -674,9 +702,7 @@ function useRecordColumns(withHead: boolean): readonly Column<RecordItem>[] {
       header: t('records.record.col.facts'),
       cell: ({ row }) =>
         row.record.review === null ? (
-          <span className="text-gray-600">
-            {t(row.record.session_id === null ? 'records.record.by.hub' : 'records.record.by.session')}
-          </span>
+          <OtherFacts row={row} />
         ) : (
           <span data-testid="records.record.counts">
             {t('records.review.counts', {

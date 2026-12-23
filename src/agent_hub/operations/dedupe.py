@@ -16,7 +16,8 @@ holds it - so the next operation of that tag takes it over: a `subagent.request`
 child for the task's chosen model, `agent_hub.operations.register._child_placement`), and a review comment rejected with
 `review_duplicate` because another operation holds its review claim (`agent_hub.operations.reviews.claim`, after the
 slot), a `review.verdict` whose review record check H3f refuses with `params_invalid`
-(`agent_hub.operations.review_records`, after the slot), and a hand-over the hub cannot route, `rejected` with
+(`agent_hub.operations.review_records`, after the slot), a `github.comment` whose release record H3f refuses the same
+way (`agent_hub.operations.release_records`), and a hand-over the hub cannot route, `rejected` with
 `params_lost` (`agent_hub.central.store.route_operation`, ADR-538 section 4b point 1). Tags of different epochs never
 match: a key rotation inside a window allows one duplicate (documented limitation of 04-crypto.md section 4.10).
 """

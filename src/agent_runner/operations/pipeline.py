@@ -163,6 +163,7 @@ from agent_runner.operations import (
     failures,
     records,
     register,
+    release_record,
     results,
     review_record,
     rules,
@@ -234,7 +235,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
     executor returns it), its booking order of a dedicated Mac (ADR-1106) and the
     tag of the task's pull request it matched for a `github.workflow_dispatch` (ADR-1259 section 3); the executor
     carries each out. Of a `review.verdict` whether the hub stored its review record (check H3f), which the verdict's
-    result names."""
+    result names; of a `github.comment` the hub's answer to its release record, by which the executor posts the comment
+    or not."""
     kept: dict[str, Any] = {}
     if decision.milestone is not None:
         kept[register.MILESTONE_ANSWER] = decision.milestone
@@ -253,6 +255,9 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
     if op.type == review_record.TYPE:
         # H3f: whether the hub stored the review record; the verdict's result names it (`review_record.result`)
         kept.update(review_record.kept(decision.review_record, decision.record_refused))
+    if op.type == release_record.TYPE:
+        # H3f: the hub's answer to a release record; with `post` false the executor posts no comment
+        kept.update(release_record.kept(decision.release_record))
     return kept
 
 
@@ -1006,6 +1011,7 @@ class Pipeline:
                         review_records=review_record.hub_takes(self.env.desired),
                         todo_facts=register.hub_takes_todos(self.env.desired),
                         page_facts=pull_page.hub_takes(self.env.desired),
+                        release_records=release_record.hub_takes(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
@@ -1196,6 +1202,9 @@ class Pipeline:
         elif decision.record_refused is not None and op.type == review_record.TYPE:
             # the hub's check H3f (pull request records): the review record it refused, by its reason
             text = review_record.message(decision.record_refused)
+        elif decision.release_record is not None and op.type == release_record.TYPE:
+            # the hub's check H3f (pull request records, kind release): the release record it refused, by its reason
+            text = release_record.message(str(decision.release_record.get("refused")))
         else:
             text = hub_reason(op.type, decision.state, code, needs=decision.outdated_needs)
         return {"code": code, "message": text}
