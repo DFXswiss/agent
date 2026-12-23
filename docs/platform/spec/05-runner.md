@@ -3334,7 +3334,8 @@ What stays on the runner is execution, its own check, measurement and reporting:
   Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds the further subscriptions alone; metrics,
   `doctor` and `operator_quota` show the token files only.
 - **Model** (`model.selection.choose_model`): the `model_id_pref` of the session's entry (a child's requested model -
-  its own `model_id` or the executor model the hub chose for a subagent of an orchestrator task at any depth whose
+  its own `model_id`, or the base's `review2_model` the hub put in its place, ADR-1882 amendment of 2026-12-23, or
+  the executor model the hub chose for a subagent of an orchestrator task at any depth whose
   request named no model, ADR-1012 §4 -, else the
   task's model, else for a
   child whose parent runs on another device its parent's model (§13, ADR-631 §7), else the owner's `model_id`) if the
@@ -3880,13 +3881,16 @@ what the runner does: it carries the order out and reports facts.
   decision (the former stand-ins of HOT-31 ended).
   `sessions[].model_required` (optional, default false; anything
   but a boolean fails the step) marks `model_id_pref` as a model a person chose - the session's requested model that
-  its request named, or a person's model of the task (`agent_hub.models.access.REQUIRED_MODEL`): the runner never
+  its request named, or a person's model of the task (`agent_hub.models.access.REQUIRED_MODEL`) - or the base's
+  `review2_model` the hub put in place of a request's preferred Review 2 model (ADR-1882 amendment of 2026-12-23),
+  which a child placed here then runs over its request's `model_id` (`subagents.remote.decided_model`): the runner never
   replaces it, and its check refuses an ordered access whose catalog does not serve it (`model_not_served`).
   A role
   model or an executor model the hub chose (ADR-1012 §4) is a preference: named as `model_id_pref` without
   `model_required`, like the owner's default.
   A subagent's own `model_id` is required the same way; the registration
-  names it to the hub (`child_model`).
+  names it to the hub (`child_model`), and the child runs the model the answer's `child_model` names - that one, or the
+  base's `review2_model` the hub put in its place (ADR-1882 amendment of 2026-12-23).
   A subagent that names none runs the task's model - required only when a person
   chose it; in an orchestrator task the executor model, a preference - and the hub decides its access for that model
   and names it

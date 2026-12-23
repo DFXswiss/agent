@@ -173,7 +173,9 @@ def _named_cpus(env: SessionEnv, session: LocalSession) -> int | None:
 
 
 def requested(desired: Desired, model: str) -> Desired:
-    """The child with the model its `subagent.request` named as a required model (HOT-31). The binding the hub lists
+    """The child of a `subagent.request` that named a `model_id` with `model`, the model the hub decided for it, as a
+    required model (HOT-31): the request's own, or the base's model of Review 2 the hub put in its place (ADR-1882
+    amendment of 2026-12-23; `child_model`, `subagents.remote.decided_model`). The binding the hub lists
     is dropped, also one to that very model: a child with a model of its own never takes its parent's binding (ADR-791
     section 2; the hub decides its access for that model and binds it to that model's family with its first order,
     `agent_hub.models.access.BOUND_FAMILY`, ADR-818 section 11). Its own binding stored on this device
