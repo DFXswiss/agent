@@ -2455,6 +2455,7 @@ agent-platform subscriptions transfer --org <org_id> --back --job <job_id>   # u
 agent-platform subscriptions transfer --org <org_id> --program --dry-run   # your own login of the second program
 agent-platform subscriptions transfer --org <org_id> --program   # move it to the organization, no new login
 agent-platform subscriptions org-rotate --org <org_id>           # a new key for the organization after an admin left
+agent-platform subscriptions addresses [--org <org_id>]          # store the subscriptions' addresses for the members
 agent-platform settings set --fallback on                        # own subscription used up: continue on DFX access
 agent-platform settings set --fallback-platform off              # the organization's subscriptions used up: wait instead
 agent-platform billing --org <org_id>                            # credit balance, prices, credit history, usage
