@@ -19,10 +19,12 @@
     `repo_not_accessible`, `upstream_error` pre-checks; `size_exceeded` (archive and re-packed tar); unsafe archives
     (`..`, absolute → `path_invalid`, garbage → `upstream_error`); guest unreachable (retried 3 times, retryable),
     ended session, odd answer; session without VM; scratch removed; sweep of old scratch directories;
-  - commit: exact sequence `GET /repos/{r}`, `GET …/git/ref/heads/{b}`,
-    `GET …/git/trees/{parent}?recursive=1`,
-    `POST …/git/blobs` per changed file, `POST …/git/trees`,
-    `POST …/git/commits`; no ref update; parent from the branch or from the session's checkout; GitHub's tree equals the
+  - commit: after a checkout whose answer of `GET /repos/{r}` is still kept, exact sequence `GET …/git/ref/heads/{b}`,
+    `GET …/git/trees/{parent}?recursive=1`, `POST …/git/trees` with every changed UTF-8 text without a NUL byte inline
+    (ADR-798), `POST …/git/commits`;
+    a file that is no such text or beyond the inline room is one `POST …/git/blobs` before the tree, each content once;
+    a tree GitHub refuses (not for a moment) or builds otherwise with inline texts is followed by one `POST …/git/blobs`
+    per inline content and a second `POST …/git/trees`; no ref update; parent from the branch or from the session's checkout; GitHub's tree equals the
     local one (the commit's files in the double are compared); executable bit and link kept; `paths`; deletions;
     dedupe tags equal for the same snapshot and different after a change; `tree_mismatch` (double fault, and a blob
     stored under another SHA); a retried `5xx` within one operation keeping the snapshot; `secret_detected` for every

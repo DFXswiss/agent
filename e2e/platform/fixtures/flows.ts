@@ -119,8 +119,7 @@ export const GITHUB_REST_SEQUENCE = [
   'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
   'GET /repos/{owner}/{repo}/git/trees/{tree}',
-  'POST /repos/{owner}/{repo}/git/blobs',
-  'POST /repos/{owner}/{repo}/git/trees',
+  'POST /repos/{owner}/{repo}/git/trees', // the one short text inline, no blob of its own (ADR-798)
   'POST /repos/{owner}/{repo}/git/commits',
   'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/git/ref/{ref}',

@@ -152,8 +152,7 @@ function expectedSequence(repo: string, branch: string, number: number) {
     ['GET', `^/repos/${r}$`, 200],
     ['GET', `^/repos/${r}/git/ref/heads/${b(branch)}$`, 200],
     ['GET', `^/repos/${r}/git/trees/${sha}$`, 200],
-    ['POST', `^/repos/${r}/git/blobs$`, 201],
-    ['POST', `^/repos/${r}/git/trees$`, 201],
+    ['POST', `^/repos/${r}/git/trees$`, 201], // LIVE02.md is a short text: inline, no blob of its own (ADR-798)
     ['POST', `^/repos/${r}/git/commits$`, 201],
     ['GET', `^/repos/${r}$`, 200],
     ['GET', `^/repos/${r}/git/ref/heads/${b(branch)}$`, 200],

@@ -75,11 +75,11 @@ const REST_SEQUENCE = [
   'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
   'POST /repos/{owner}/{repo}/git/refs',
-  // commit: pre-check (access, parent, the parent commit's tree in one listing, ADR-2032), executor (blob, tree, commit)
+  // commit: pre-check (access, parent, the parent commit's tree in one listing, ADR-2032), executor (tree, commit);
+  // the one changed file is a short UTF-8 text, which goes inline into the tree with no blob of its own (ADR-798)
   'GET /repos/{owner}/{repo}',
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
   'GET /repos/{owner}/{repo}/git/trees/{tree}',
-  'POST /repos/{owner}/{repo}/git/blobs',
   'POST /repos/{owner}/{repo}/git/trees',
   'POST /repos/{owner}/{repo}/git/commits',
   // push: pre-check (access), executor (head, compare, fast-forward update)
