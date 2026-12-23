@@ -1548,7 +1548,7 @@ groups:
             restarts the runner in a loop.
         data:
           - refId: A
-            relativeTimeRange: { from: 900, to: 0 }
+            relativeTimeRange: { from: 3600, to: 0 }
             datasourceUid: prometheus
             model:
               refId: A
