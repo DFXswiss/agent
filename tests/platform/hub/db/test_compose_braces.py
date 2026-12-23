@@ -71,6 +71,11 @@ OTHER_BRACES = {
     "20261222223012_core_pull_changed_files": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
     # the quantifiers of the mirror's checks (ADR-2032 S3a)
     "20261222201947_github_mirror": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
+    # the quantifier of an automation rule's trigger field (ADR-906), which no entry listed: the test failed on
+    # develop from 20261219174512_automation_rules on (found by ADR-2032 S3b, #2243)
+    "20261219174512_automation_rules": "'^[a-z][a-z0-9_]{0,62}$'",
+    # the quantifier of the owner a row of the mirror is bound to and of the owner mapping (ADR-2032 S3b)
+    "20261223114456_github_mirror_owner": "'^[a-z0-9][a-z0-9-]{0,38}$'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

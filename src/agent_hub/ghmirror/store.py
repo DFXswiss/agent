@@ -38,12 +38,17 @@ ends in the same rows - a transfer, a rename, a deletion through an `app` hook a
 `received_at` would block its row against every true fact, so it writes no row and its object gets the reason
 `future` instead; its event and labels are kept like every other delivery's.
 
-**The limit** (plan section 4.1, amendment of 2026-12-23; a precondition of the build - O-2 itself the owner decided yes
-on 2026-12-23): a delivery is authenticated by its hook's
-secret alone, so an owner who holds a hook's secret can send facts that name objects of another owner, and the mirror
-takes them like any other. Nothing may be served from the mirror before S3b binds each row to the owner whose hook may
-speak for it, or a read verifies it; until then the mirror is only compared, and the comparison shows such rows as
-differences.
+**The binding** (ADR-2032 S3b, plan section 4.1, amendment of 2026-12-23): a delivery is authenticated by its hook's
+secret alone, so an owner who holds a hook's secret can send facts that name objects of another owner. Every row is
+therefore bound to the GitHub owner whose hook spoke for the delivery that wrote it (`Delivery.owner`, the owner the
+webhook route stored with the delivery after it checked it against the hook, `hub.github_delivery_raw.owner`), and
+the owner is part of every key: each statement reads and writes only the rows of the delivery's owner, also the
+reasons (`gh_sync_reason.owner`) and the events. A fact one owner's hook sends about another owner's object so lands
+in a row of its own owner and never changes, ends or blocks the other's; the order rules above hold per owner.
+A repository a delivery inserts for its owner while another owner's row of the same ID exists (`OTHERS`) marks the
+older of the two rows with the reason `moved` (`MOVED`): a transfer, or a hook that names a foreign object - the hub
+cannot tell them apart without a read, so that row is no longer current until a newer fact of its own owner closes
+the reason or a read decides (S3c). A delivery whose owner is unknown writes nothing (`agent_hub.ghmirror.projector`).
 """
 
 from __future__ import annotations
@@ -77,11 +82,13 @@ class Found:
 
 @dataclass(frozen=True)
 class Delivery:
-    """The stored delivery whose facts are applied: its `seq` and its arrival (`received_at`, the rows'
-    `written_at`)."""
+    """The stored delivery whose facts are applied: its `seq`, its arrival (`received_at`, the rows' `written_at`) and
+    the GitHub owner whose hook spoke for it (`owner`, `hub.github_delivery_raw.owner`), to which every row it writes
+    is bound (module docstring, "The binding")."""
 
     seq: int
     received_at: datetime
+    owner: str
 
 
 def decide(found: Found | None, as_of: datetime | None, digest: bytes, deleted: bool, *, reopens: bool = False) -> str:
@@ -101,22 +108,29 @@ def decide(found: Found | None, as_of: datetime | None, digest: bytes, deleted: 
     return TIE_WRITTEN if digest > found.digest else TIE_KEPT
 
 
-FIND_REPO = "SELECT as_of, fact_digest, deleted FROM hub.gh_repo WHERE id = %s FOR UPDATE"
+FIND_REPO = "SELECT as_of, fact_digest, deleted FROM hub.gh_repo WHERE id = %s AND owner = %s FOR UPDATE"
 WRITE_REPO = (
-    "INSERT INTO hub.gh_repo (id, owner_id, owner_login, full_name, private, fork, archived, default_ref, deleted,"
-    " fact_digest, seq, as_of, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-    " 'delivery') ON CONFLICT (id) DO UPDATE SET owner_id = EXCLUDED.owner_id, owner_login = EXCLUDED.owner_login,"
-    " full_name = EXCLUDED.full_name, private = EXCLUDED.private, fork = EXCLUDED.fork, archived = EXCLUDED.archived,"
-    " default_ref = EXCLUDED.default_ref, deleted = EXCLUDED.deleted, fact_digest = EXCLUDED.fact_digest,"
-    " seq = EXCLUDED.seq, as_of = EXCLUDED.as_of, written_at = EXCLUDED.written_at, source = EXCLUDED.source"
+    "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
+    " deleted, fact_digest, seq, as_of, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+    " %s, 'delivery') ON CONFLICT (id, owner) DO UPDATE SET owner_id = EXCLUDED.owner_id, owner_login ="
+    " EXCLUDED.owner_login, full_name = EXCLUDED.full_name, private = EXCLUDED.private, fork = EXCLUDED.fork, archived ="
+    " EXCLUDED.archived, default_ref = EXCLUDED.default_ref, deleted = EXCLUDED.deleted, fact_digest ="
+    " EXCLUDED.fact_digest, seq = EXCLUDED.seq, as_of = EXCLUDED.as_of, written_at = EXCLUDED.written_at, source ="
+    " EXCLUDED.source"
 )
-FIND_PULL = "SELECT as_of, fact_digest, false FROM hub.gh_pull WHERE id = %s FOR UPDATE"
+OTHERS = "SELECT owner, as_of FROM hub.gh_repo WHERE id = %s AND owner <> %s ORDER BY owner LIMIT %s"
+"""The rows other owners hold of a repository a delivery inserts for its owner (module docstring, "The binding"), by
+the primary key (`id`, `owner`); at most `MOVED_MAX`."""
+MOVED_MAX = 8
+"""Other owners' rows of one repository ID `OTHERS` reads at most: each stands for a hook of its own; a further one is
+not marked (`moved`), which the comparison shows as a difference."""
+FIND_PULL = "SELECT as_of, fact_digest, false FROM hub.gh_pull WHERE id = %s AND owner = %s FOR UPDATE"
 WRITE_PULL = (
-    "INSERT INTO hub.gh_pull (id, repository_id, number, state, merged, draft, author_id, author_login, head_ref,"
+    "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login, head_ref,"
     " head_sha, head_repository_id, base_ref, base_sha, label_ids, labels, created_at, closed_at, merged_at, merged_by,"
     " merge_sha, auto_merge, declared_class, declared_switches, text_seq, text_digest, fact_digest, seq, as_of,"
     " written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-    " %s, %s, %s, %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id) DO UPDATE SET repository_id ="
+    " %s, %s, %s, %s, %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id, owner) DO UPDATE SET repository_id ="
     " EXCLUDED.repository_id, number = EXCLUDED.number, state = EXCLUDED.state, merged = EXCLUDED.merged, draft ="
     " EXCLUDED.draft, author_id = EXCLUDED.author_id, author_login = EXCLUDED.author_login, head_ref ="
     " EXCLUDED.head_ref, head_sha = EXCLUDED.head_sha, head_repository_id = EXCLUDED.head_repository_id, base_ref ="
@@ -128,37 +142,41 @@ WRITE_PULL = (
     " EXCLUDED.as_of, written_at = EXCLUDED.written_at, source = EXCLUDED.source"
 )
 ADD_EVENT = (
-    "INSERT INTO hub.gh_pull_event (id, pull_id, repository_id, number, action, at, actor_id, actor_login, detail,"
-    " seq, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'delivery')"
-    " ON CONFLICT (pull_id, action, at, actor_id, detail) DO NOTHING"
+    "INSERT INTO hub.gh_pull_event (id, pull_id, owner, repository_id, number, action, at, actor_id, actor_login,"
+    " detail, seq, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'delivery')"
+    " ON CONFLICT (pull_id, owner, action, at, actor_id, detail) DO NOTHING"
 )
 ADD_LABELS = (
-    "INSERT INTO hub.gh_label (id, repository_id, name, color, deleted, fact_digest, seq, written_at, source)"
-    " SELECT t.id, %s, t.name, t.color, false, t.digest, %s, %s, 'delivery'"
+    "INSERT INTO hub.gh_label (id, owner, repository_id, name, color, deleted, fact_digest, seq, written_at, source)"
+    " SELECT t.id, %s, %s, t.name, t.color, false, t.digest, %s, %s, 'delivery'"
     " FROM unnest(%s::bigint[], %s::text[], %s::text[], %s::bytea[]) AS t(id, name, color, digest)"
-    " ON CONFLICT (id) DO NOTHING"
+    " ON CONFLICT (id, owner) DO NOTHING"
 )
-FIND_LABEL = "SELECT NULL::timestamptz, fact_digest, deleted FROM hub.gh_label WHERE id = %s FOR UPDATE"
+FIND_LABEL = (
+    "SELECT NULL::timestamptz, fact_digest, deleted FROM hub.gh_label WHERE id = %s AND owner = %s FOR UPDATE"
+)
 WRITE_LABEL = (
-    "INSERT INTO hub.gh_label (id, repository_id, name, color, deleted, fact_digest, seq, written_at, source)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id) DO UPDATE SET repository_id ="
+    "INSERT INTO hub.gh_label (id, owner, repository_id, name, color, deleted, fact_digest, seq, written_at, source)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id, owner) DO UPDATE SET repository_id ="
     " EXCLUDED.repository_id, name = EXCLUDED.name, color = EXCLUDED.color, deleted = EXCLUDED.deleted, fact_digest ="
     " EXCLUDED.fact_digest, seq = EXCLUDED.seq, written_at = EXCLUDED.written_at, source = EXCLUDED.source"
 )
-FIND_COMMENT = "SELECT as_of, fact_digest, deleted FROM hub.gh_comment WHERE id = %s FOR UPDATE"
+FIND_COMMENT = "SELECT as_of, fact_digest, deleted FROM hub.gh_comment WHERE id = %s AND owner = %s FOR UPDATE"
 WRITE_COMMENT = (
-    "INSERT INTO hub.gh_comment (id, repository_id, number, target, author_id, author_login, created_at, deleted,"
-    " text_seq, text_digest, fact_digest, seq, as_of, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,"
-    " %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id) DO UPDATE SET repository_id = EXCLUDED.repository_id, number ="
+    "INSERT INTO hub.gh_comment (id, owner, repository_id, number, target, author_id, author_login, created_at,"
+    " deleted, text_seq, text_digest, fact_digest, seq, as_of, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s,"
+    " %s, %s, %s, %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id, owner) DO UPDATE SET repository_id ="
+    " EXCLUDED.repository_id, number ="
     " EXCLUDED.number, target = EXCLUDED.target, author_id = EXCLUDED.author_id, author_login ="
     " EXCLUDED.author_login, created_at = EXCLUDED.created_at, deleted = EXCLUDED.deleted, text_seq ="
     " EXCLUDED.text_seq, text_digest = EXCLUDED.text_digest, fact_digest = EXCLUDED.fact_digest, seq = EXCLUDED.seq,"
     " as_of = EXCLUDED.as_of, written_at = EXCLUDED.written_at, source = EXCLUDED.source"
 )
 WRITE_REVIEW = (
-    "INSERT INTO hub.gh_a38_review (id, repository_id, number, run, head_sha, outcome, defects, model, blocks_merge,"
-    " author_login, at, ended, seq, as_of, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-    " false, %s, %s, %s, 'delivery') ON CONFLICT (id) DO UPDATE SET repository_id = EXCLUDED.repository_id, number ="
+    "INSERT INTO hub.gh_a38_review (id, owner, repository_id, number, run, head_sha, outcome, defects, model,"
+    " blocks_merge, author_login, at, ended, seq, as_of, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s,"
+    " %s, %s, %s, %s, false, %s, %s, %s, 'delivery') ON CONFLICT (id, owner) DO UPDATE SET repository_id ="
+    " EXCLUDED.repository_id, number ="
     " EXCLUDED.number, run = EXCLUDED.run, head_sha = EXCLUDED.head_sha, outcome = EXCLUDED.outcome, defects ="
     " EXCLUDED.defects, model = EXCLUDED.model, blocks_merge = EXCLUDED.blocks_merge, author_login ="
     " EXCLUDED.author_login, at = EXCLUDED.at, ended = false, seq = EXCLUDED.seq, as_of = EXCLUDED.as_of, written_at ="
@@ -166,7 +184,7 @@ WRITE_REVIEW = (
 )
 END_REVIEW = (
     "UPDATE hub.gh_a38_review SET ended = true, seq = %s, as_of = %s, written_at = %s, source = 'delivery'"
-    " WHERE id = %s AND NOT ended"
+    " WHERE id = %s AND owner = %s AND NOT ended"
 )
 _MOVE_REASONS = (
     " INSERT INTO hub.gh_total (figure, label, name, count) SELECT 'reason', kind, cause, {sign}count(*) FROM {rows}"
@@ -176,27 +194,35 @@ _MOVE_REASONS = (
 or closed, in the same statement."""
 CLOSE = (
     "WITH c AS (UPDATE hub.gh_sync_reason SET closed_at = %s, closed_seq = %s"
-    " WHERE kind = %s AND object_id = %s AND closed_at IS NULL RETURNING kind, cause)"
+    " WHERE kind = %s AND object_id = %s AND owner = %s AND closed_at IS NULL RETURNING kind, cause)"
     + _MOVE_REASONS.format(sign="-", rows="c")
 )
 REPAIR = (
     "WITH c AS (UPDATE hub.gh_sync_reason SET closed_at = %s, closed_seq = %s"
-    " WHERE kind = %s AND object_id = %s AND closed_at IS NULL AND cause IN ('failed', 'field_missing') AND seq <= %s"
+    " WHERE kind = %s AND object_id = %s AND owner = %s AND closed_at IS NULL AND cause = ANY(%s) AND seq <= %s"
     " RETURNING kind, cause)" + _MOVE_REASONS.format(sign="-", rows="c")
 )
 """A replay's close of the `failed` and `field_missing` reasons of an object whose replayed delivery applied without
 error (`_Step.repair`): of that delivery and of earlier ones. A reason names the newest delivery that failed for its
 object and cause (`SUPERSEDE`), so a later delivery that still fails keeps its reason open, and the replay opens one for
-a delivery that fails again (`note_reason`)."""
+a delivery that fails again (`note_reason`). A repository's fact written as new or newer in the replay also closes its
+`moved` reasons up to its delivery, as `CLOSE` did when the delivery was first projected (`REPAIRED_BY_WRITE`)."""
+REPAIRED = ("failed", "field_missing")
+"""The causes a replayed delivery that applies without error closes for its object (`REPAIR`)."""
+REPAIRED_BY_WRITE = (*REPAIRED, "moved")
+"""... and when it writes the object's fact as new or newer: the `moved` reason a newer fact of the row's own owner
+closed at its first projection (`CLOSE`), so a replay ends in the open reasons the first projection left."""
 OPEN = (
-    "WITH o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING kind, cause)" + _MOVE_REASONS.format(sign="", rows="o")
+    "WITH o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, detail, seq,"
+    " opened_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING kind, cause)"
+    + _MOVE_REASONS.format(sign="", rows="o")
 )
 SUPERSEDE = (
     "WITH c AS (UPDATE hub.gh_sync_reason SET closed_at = %(now)s, closed_seq = %(seq)s WHERE kind = %(kind)s"
-    " AND object_id = %(object)s AND cause = %(cause)s AND closed_at IS NULL AND seq < %(seq)s RETURNING kind, cause),"
-    " o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at)"
-    " SELECT %(id)s, kind, %(object)s, %(repository)s, cause, %(detail)s, %(seq)s, %(now)s FROM c LIMIT 1"
+    " AND object_id = %(object)s AND owner = %(owner)s AND cause = %(cause)s AND closed_at IS NULL AND seq < %(seq)s"
+    " RETURNING kind, cause),"
+    " o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, detail, seq, opened_at)"
+    " SELECT %(id)s, kind, %(object)s, %(repository)s, %(owner)s, cause, %(detail)s, %(seq)s, %(now)s FROM c LIMIT 1"
     " RETURNING kind, cause) INSERT INTO hub.gh_total (figure, label, name, count) SELECT 'reason', kind, cause,"
     " sum(n) FROM (SELECT kind, cause, -1 AS n FROM c UNION ALL SELECT kind, cause, 1 FROM o) m GROUP BY kind, cause"
     " ON CONFLICT (figure, label, name) DO UPDATE SET count = hub.gh_total.count + EXCLUDED.count"
@@ -205,14 +231,28 @@ SUPERSEDE = (
 and one at its `seq` opened in its place, in one statement with the totals' move, so the open reason always names the
 newest failing delivery and a replay's `REPAIR` of an earlier one never closes it (`gh_sync_reason` keeps every row,
 closed once)."""
-FIND_OPEN = "SELECT cause FROM hub.gh_sync_reason WHERE kind = %s AND object_id = %s AND closed_at IS NULL"
-RECORD = (
-    "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at, closed_at,"
-    " closed_seq) VALUES (%s, 'delivery', %s, %s, %s, %s, %s, %s, %s, %s)"
+FIND_OPEN = (
+    "SELECT cause FROM hub.gh_sync_reason WHERE kind = %s AND object_id = %s AND owner = %s AND closed_at IS NULL"
 )
+RECORD = (
+    "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, detail, seq, opened_at,"
+    " closed_at, closed_seq) VALUES (%s, 'delivery', %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+)
+MOVED = (
+    "WITH o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, seq, opened_at)"
+    " SELECT t.id, 'repository', %(object)s, %(object)s, t.owner, 'moved', %(seq)s, %(now)s"
+    " FROM unnest(%(ids)s::uuid[], %(owners)s::text[]) AS t(id, owner) WHERE NOT EXISTS (SELECT 1 FROM"
+    " hub.gh_sync_reason s WHERE s.kind = 'repository' AND s.object_id = %(object)s AND s.owner = t.owner"
+    " AND s.cause = 'moved' AND s.closed_at IS NULL) RETURNING kind, cause)" + _MOVE_REASONS.format(sign="", rows="o")
+)
+"""The reason `moved` of the rows of a repository (module docstring, "The binding") that lost to a newer row of
+another owner, one per row and only when it has no open one, with the totals' move in the same statement; through
+the partial index `gh_sync_reason_open`."""
 STATEMENTS = (
     FIND_REPO,
     WRITE_REPO,
+    OTHERS,
+    MOVED,
     FIND_PULL,
     WRITE_PULL,
     ADD_EVENT,
@@ -235,19 +275,26 @@ STATEMENTS = (
 
 @dataclass(frozen=True)
 class Subject:
-    """The object a reason names: its kind, GitHub's identifier (None for a delivery) and its repository."""
+    """The object a reason names: its kind, GitHub's identifier (None for a delivery), its repository and the owner
+    whose row it is (module docstring, "The binding"; None for a delivery that names no owner)."""
 
     kind: str
     object_id: int | None = None
     repository_id: int | None = None
+    owner: str | None = None
+
+
+def _new_id(now: datetime) -> UUID:
+    return UUID(uuid7(int(now.timestamp() * 1000)))
 
 
 def open_reason(
     connection: Any, subject: Subject, cause: str, seq: int, now: datetime, *, detail: str | None = None
 ) -> None:
     """Record a reason of `hub.gh_sync_reason` (appended; closed once by a newer fact, `CLOSE`)."""
-    reason = UUID(uuid7(int(now.timestamp() * 1000)))
-    connection.execute(OPEN, (reason, subject.kind, subject.object_id, subject.repository_id, cause, detail, seq, now))
+    reason = _new_id(now)
+    found = (subject.kind, subject.object_id, subject.repository_id, subject.owner)
+    connection.execute(OPEN, (reason, *found, cause, detail, seq, now))
 
 
 def record_reason(
@@ -256,8 +303,10 @@ def record_reason(
     """Record the reason of a delivery whose object cannot be read (kind `delivery`): an event, closed as it is
     recorded, so it is in no gauge of open reasons and nothing closes it later; it is counted with the delivery's
     outcome in `hub.gh_count`."""
-    reason = UUID(uuid7(int(now.timestamp() * 1000)))
-    connection.execute(RECORD, (reason, subject.object_id, subject.repository_id, cause, detail, seq, now, now, seq))
+    connection.execute(
+        RECORD,
+        (_new_id(now), subject.object_id, subject.repository_id, subject.owner, cause, detail, seq, now, now, seq),
+    )
 
 
 def note_reason(
@@ -276,12 +325,13 @@ def note_reason(
         connection.execute(
             SUPERSEDE,
             {
-                "id": UUID(uuid7(int(now.timestamp() * 1000))),
+                "id": _new_id(now),
                 "now": now,
                 "seq": seq,
                 "kind": subject.kind,
                 "object": subject.object_id,
                 "repository": subject.repository_id,
+                "owner": subject.owner,
                 "cause": cause,
                 "detail": detail,
             },
@@ -295,8 +345,8 @@ class Applied:
     ties: list[str] = field(default_factory=list)
 
 
-def _row(connection: Any, statement: str, key: int) -> Found | None:
-    found = connection.execute(statement, (key,)).fetchone()
+def _row(connection: Any, statement: str, key: int, owner: str) -> Found | None:
+    found = connection.execute(statement, (key, owner)).fetchone()
     if found is None:
         return None
     return Found(found[0], bytes(found[1]), bool(found[2]))
@@ -308,7 +358,8 @@ TABLES = {"repository": "gh_repo", "pull": "gh_pull", "label": "gh_label", "comm
 
 def open_causes(connection: Any, subject: Subject) -> set[str]:
     """The causes of the open reasons of an object (`FIND_OPEN`, the partial index `gh_sync_reason_open`)."""
-    return {str(row[0]) for row in connection.execute(FIND_OPEN, (subject.kind, subject.object_id)).fetchall()}
+    found = connection.execute(FIND_OPEN, (subject.kind, subject.object_id, subject.owner)).fetchall()
+    return {str(row[0]) for row in found}
 
 
 @dataclass(frozen=True)
@@ -323,10 +374,16 @@ class _Step:
     """False for a rebuild's replay (`agent_hub.ghmirror.rebuild`): the rows and the event, no new reason of a tie or a
     time, no count; the reasons a failed first projection left closed when the delivery now applies (`repair`)."""
 
-    def repair(self, subject: Subject) -> None:
-        """A replay's close of the object's `failed` and `field_missing` reasons up to this delivery (`REPAIR`)."""
+    def subject(self, kind: str, object_id: int, repository_id: int) -> Subject:
+        """The object of a fact this delivery writes, in the rows of its owner (module docstring, "The binding")."""
+        return Subject(kind, object_id, repository_id, self.delivery.owner)
+
+    def repair(self, subject: Subject, causes: tuple[str, ...] = REPAIRED) -> None:
+        """A replay's close of the object's reasons of `causes` up to this delivery (`REPAIR`): the `failed` and
+        `field_missing` ones, and `moved` too when it writes the object's fact (`REPAIRED_BY_WRITE`)."""
         seq = self.delivery.seq
-        self.connection.execute(REPAIR, (self.now, seq, subject.kind, subject.object_id, seq))
+        found = (subject.kind, subject.object_id, subject.owner)
+        self.connection.execute(REPAIR, (self.now, seq, *found, list(causes), seq))
 
     def open_once(self, subject: Subject, cause: str, detail: str | None = None) -> bool:
         """Open a reason of `cause` unless the object has an open one; whether it opened one."""
@@ -343,13 +400,14 @@ class _Step:
         an open `tie` stays open, and so does a `failed` reason a tie's delivery did not cause."""
         if not self.record:
             if decision in (INSERT, REPLACE):
-                self.repair(subject)
+                self.repair(subject, REPAIRED_BY_WRITE)
             return
         if decision in TIES:
             if self.open_once(subject, "tie"):
                 self.applied.ties.append(TABLES[subject.kind])
         else:  # INSERT or REPLACE: a skipped fact never comes here (`_guarded`)
-            self.connection.execute(CLOSE, (self.now, self.delivery.seq, subject.kind, subject.object_id))
+            found = (subject.kind, subject.object_id, subject.owner)
+            self.connection.execute(CLOSE, (self.now, self.delivery.seq, *found))
 
 
 def _future(step: _Step, as_of: datetime) -> bool:
@@ -371,10 +429,32 @@ def _guarded(step: _Step, subject: Subject, decision: str, as_of: datetime | Non
     return True
 
 
+def _moved(step: _Step, repo: RepoFact) -> None:
+    """After a repository's first row of this delivery's owner (module docstring, "The binding"): the reason `moved`
+    of each other owner's row of the same ID whose fact is older, and of this row when another owner's is as new or
+    newer (`OTHERS`, `MOVED`); in a replay as well, where a row with an open one is not marked again."""
+    owner = step.delivery.owner
+    others = step.connection.execute(OTHERS, (repo.id, owner, MOVED_MAX)).fetchall()
+    if not others:
+        return
+    marked = [str(row[0]) for row in others if row[1] < repo.as_of]
+    if len(marked) < len(others):
+        marked.append(owner)
+    params = {
+        "object": repo.id,
+        "seq": step.delivery.seq,
+        "now": step.now,
+        "ids": [_new_id(step.now) for _ in marked],
+        "owners": marked,
+    }
+    step.connection.execute(MOVED, params)
+
+
 def _repo(step: _Step, repo: RepoFact) -> None:
     digest = fact_digest(repo)
-    decision = decide(_row(step.connection, FIND_REPO, repo.id), repo.as_of, digest, repo.deleted, reopens=True)
-    subject = Subject("repository", repo.id, repo.id)
+    found = _row(step.connection, FIND_REPO, repo.id, step.delivery.owner)
+    decision = decide(found, repo.as_of, digest, repo.deleted, reopens=True)
+    subject = step.subject("repository", repo.id, repo.id)
     if not _guarded(step, subject, decision, repo.as_of):
         return
     if decision in WRITES:
@@ -382,6 +462,7 @@ def _repo(step: _Step, repo: RepoFact) -> None:
             WRITE_REPO,
             (
                 repo.id,
+                step.delivery.owner,
                 repo.owner_id,
                 repo.owner_login,
                 repo.full_name,
@@ -397,12 +478,14 @@ def _repo(step: _Step, repo: RepoFact) -> None:
             ),
         )
     step.settle(subject, decision)
+    if decision == INSERT:
+        _moved(step, repo)
 
 
 def _pull(step: _Step, pull: PullFact) -> None:
     digest = fact_digest(pull)
-    decision = decide(_row(step.connection, FIND_PULL, pull.id), pull.as_of, digest, False)
-    subject = Subject("pull", pull.id, pull.repository_id)
+    decision = decide(_row(step.connection, FIND_PULL, pull.id, step.delivery.owner), pull.as_of, digest, False)
+    subject = step.subject("pull", pull.id, pull.repository_id)
     if not _guarded(step, subject, decision, pull.as_of):
         return
     seq = step.delivery.seq
@@ -411,6 +494,7 @@ def _pull(step: _Step, pull: PullFact) -> None:
             WRITE_PULL,
             (
                 pull.id,
+                step.delivery.owner,
                 pull.repository_id,
                 pull.number,
                 pull.state,
@@ -450,10 +534,11 @@ def _labels(step: _Step, labels: tuple[LabelFact, ...], *, created: bool = False
     on the label (`_Step.repair`), as it applies without error."""
     if created and not step.record:
         for entry in labels:
-            step.repair(Subject("label", entry.id, entry.repository_id))
+            step.repair(step.subject("label", entry.id, entry.repository_id))
     step.connection.execute(
         ADD_LABELS,
         (
+            step.delivery.owner,
             labels[0].repository_id,
             step.delivery.seq,
             step.delivery.received_at,
@@ -467,8 +552,8 @@ def _labels(step: _Step, labels: tuple[LabelFact, ...], *, created: bool = False
 
 def _label(step: _Step, entry: LabelFact) -> None:
     digest = fact_digest(entry)
-    decision = decide(_row(step.connection, FIND_LABEL, entry.id), None, digest, entry.deleted)
-    subject = Subject("label", entry.id, entry.repository_id)
+    decision = decide(_row(step.connection, FIND_LABEL, entry.id, step.delivery.owner), None, digest, entry.deleted)
+    subject = step.subject("label", entry.id, entry.repository_id)
     if not _guarded(step, subject, decision, None):
         return
     # a label has no time, so it knows no tie: a decision that is no skip writes (`decide`)
@@ -476,6 +561,7 @@ def _label(step: _Step, entry: LabelFact) -> None:
         WRITE_LABEL,
         (
             entry.id,
+            step.delivery.owner,
             entry.repository_id,
             entry.name,
             entry.color,
@@ -490,16 +576,18 @@ def _label(step: _Step, entry: LabelFact) -> None:
 
 def _comment(step: _Step, comment: CommentFact) -> None:
     digest = fact_digest(comment)
-    decision = decide(_row(step.connection, FIND_COMMENT, comment.id), comment.as_of, digest, comment.deleted)
-    subject = Subject("comment", comment.id, comment.repository_id)
+    found = _row(step.connection, FIND_COMMENT, comment.id, step.delivery.owner)
+    decision = decide(found, comment.as_of, digest, comment.deleted)
+    subject = step.subject("comment", comment.id, comment.repository_id)
     if not _guarded(step, subject, decision, comment.as_of):
         return
-    seq, written = step.delivery.seq, step.delivery.received_at
+    seq, written, owner = step.delivery.seq, step.delivery.received_at, step.delivery.owner
     if decision in WRITES:
         step.connection.execute(
             WRITE_COMMENT,
             (
                 comment.id,
+                owner,
                 comment.repository_id,
                 comment.number,
                 comment.target,
@@ -517,12 +605,13 @@ def _comment(step: _Step, comment: CommentFact) -> None:
         )
         review = comment.review
         if review is None:
-            step.connection.execute(END_REVIEW, (seq, comment.as_of, written, comment.id))
+            step.connection.execute(END_REVIEW, (seq, comment.as_of, written, comment.id, owner))
         else:
             step.connection.execute(
                 WRITE_REVIEW,
                 (
                     comment.id,
+                    owner,
                     comment.repository_id,
                     comment.number,
                     review.run,
@@ -562,8 +651,9 @@ def apply(connection: Any, found: Facts, delivery: Delivery, now: datetime, *, r
         connection.execute(
             ADD_EVENT,
             (
-                UUID(uuid7(int(now.timestamp() * 1000))),
+                _new_id(now),
                 event.pull_id,
+                delivery.owner,
                 event.repository_id,
                 event.number,
                 event.action,
