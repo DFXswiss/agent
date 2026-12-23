@@ -66,7 +66,7 @@ def test_a_task_changes_the_title_and_the_text_of_its_pull_request(store_dsn: st
             "Closes #17.\n\nTested on Safari.",
             "open",
         )
-        assert github.journal() == [f"GET {PULL}", f"PATCH {PULL}", f"GET {PULL}"]
+        assert github.journal() == [f"GET {PULL}", f"PATCH {PULL}"]  # the PATCH answers the result (ADR-2032 B)
         sent = [r for r in github.double.journal.records() if r["method"] == "PATCH"]
         assert [r["body"] for r in sent] == [{"title": "Fix the login", "body": "Closes #17.\n\nTested on Safari."}]
         # only the text: the title stays
@@ -83,14 +83,14 @@ def test_draft_and_ready_go_through_graphql_and_labels_through_the_issue(store_d
         drafted = await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "draft": True})
         assert drafted["draft"] is True
         assert pull_of(github)["draft"] is True
-        assert github.journal() == [f"GET {PULL}", "POST /graphql", f"GET {PULL}"]
+        assert github.journal() == [f"GET {PULL}", "POST /graphql"]  # the mutation answers the draft state
         sent = [r["body"] for r in github.double.journal.records() if r["path"] == "/graphql"]
         assert "convertPullRequestToDraft" in sent[0]["query"]
         assert set(sent[0]["variables"]) == {"id"}
         # the same state again sends no mutation
         start = len(github.journal())
         again = await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "draft": True})
-        assert (again["draft"], github.journal()[start:]) == (True, [f"GET {PULL}", f"GET {PULL}"])
+        assert (again["draft"], github.journal()[start:]) == (True, [f"GET {PULL}"])
         # `draft` false writes nothing (WP-29b of ADR-1932): without the hub's acceptance it is refused before any
         # write, with it the labels are written and the hub marks the draft ready itself - no mutation either way
         start = len(github.journal())
@@ -102,7 +102,7 @@ def test_draft_and_ready_go_through_graphql_and_labels_through_the_issue(store_d
         ready = await execute(env, "github.update_pull_request", asked, checked=accepted, data=MAY_LABEL)
         assert (ready["draft"], ready["labels"]) == (True, ["bug", "ui"])
         sent = github.journal()[start + 1 :]
-        assert sent == [f"GET {PULL}", f"PATCH /repos/{REPO}/issues/1", f"GET {PULL}"]
+        assert sent == [f"GET {PULL}", f"PATCH /repos/{REPO}/issues/1"]
         stored = pull_of(github)
         assert (stored["draft"], stored["labels"], stored["state"]) == (True, ["bug", "ui"], "open")
         cleared = await execute(
@@ -267,7 +267,6 @@ def test_through_the_pipeline_a_task_changes_title_and_text(store_dsn: str, gith
             *gate,
             f"GET {PULL}",
             f"PATCH {PULL}",
-            f"GET {PULL}",
         ]
         assert (pull_of(github)["title"], pull_of(github)["body"]) == ("Fix the login", "Closes #17.")
         # registered at the hub like every operation (audited there); no dedupe fields: setting values is idempotent

@@ -15,7 +15,8 @@ from typing import Any
 
 import pytest
 
-from agent_runner.github import comments, hubpull, pull_update, text_gate
+from agent_runner.github import a38, comments, hubpull, pull_update, text_gate
+from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
@@ -71,7 +72,7 @@ class Client:
 
     async def request(self, method: str, path: str, **_kw: Any) -> Any:
         self.calls.append(f"{method} {path}")
-        return SimpleNamespace(data=self.pull, status=200)
+        return SimpleNamespace(data=self.pull, status=200, headers={})
 
 
 # --- the shape -------------------------------------------------------------------------------------------------------
@@ -233,9 +234,60 @@ def test_an_update_without_fresh_facts_reads_github_as_before(
         params = {"repo": REPO, "number": 1, "title": "Fix the login"}
         result = await execute(env, "github.update_pull_request", params)
         assert result["title"] == "Fix the login"
-        assert github.journal() == [f"GET {PULL}", f"PATCH {PULL}", f"GET {PULL}"]
+        assert github.journal() == [f"GET {PULL}", f"PATCH {PULL}"]  # step 5 from the PATCH's answer, always
 
     with_env(store_dsn, github, body)
+
+
+# --- one read of the pull request per operation and phase, whatever the switch ----------------------------------
+
+
+def test_an_update_with_text_labels_and_draft_reads_the_pull_request_once(store_dsn: str, github: GitHub) -> None:
+    """The executor reads the pull request once (step 1) and builds the result from the writes' own answers: the text
+    `PATCH`, the issue `PATCH` of the labels and the mutation's draft state - no read after the writes. The hub's facts
+    play no part (`draft` is set, `pull_update.hub_may_answer`): this holds whatever the switch."""
+
+    async def body(env: Env) -> None:
+        params = {"repo": REPO, "number": 1, "title": "Fix the login", "labels": ["bug"], "draft": True}
+        result = await execute(env, "github.update_pull_request", params, data=MAY_LABEL)
+        assert (result["title"], result["labels"], result["draft"]) == ("Fix the login", ["bug"], True)
+        assert github.journal() == [f"GET {PULL}", f"PATCH {PULL}", f"PATCH /repos/{REPO}/issues/1", "POST /graphql"]
+
+    with_env(store_dsn, github, body)
+
+
+def test_the_pre_check_reads_the_pull_request_once_for_all_its_steps(store_dsn: str, github: GitHub) -> None:
+    """Within one pre-check the Ready target and the facts of the label `ci` take the same answer of the pull request
+    (`text_gate._SEEN`): one read, where each step read it before; a second pre-check reads it again."""
+
+    async def body(env: Env) -> None:
+        params = {"repo": REPO, "number": 1, "draft": False, "labels": ["ci"]}
+        await PRECHECKS["github.update_pull_request"](precheck_request(env, "github.update_pull_request", params))
+        assert github.journal().count(f"GET {PULL}") == 1
+        await PRECHECKS["github.update_pull_request"](precheck_request(env, "github.update_pull_request", params))
+        assert github.journal().count(f"GET {PULL}") == 2  # never shared between operations
+
+    with_env(store_dsn, github, body)
+
+
+def test_the_guard_s_read_is_handed_to_the_label_decision_of_the_same_comment() -> None:
+    """A Review 1 comment's executor reads the pull request once: the guard's check keeps GitHub's answer
+    (`a38.GuardApi.kept`), a repeated read of it within the check is answered from there, and the label decision
+    takes it (`Checked.pull`) instead of reading again."""
+    pull = {"draft": True, "state": "open", "labels": [], "head": {"sha": HEAD}}
+
+    async def main() -> tuple[bool, list[str]]:
+        client = Client(pull)
+        api = a38.GuardApi(client, asyncio.get_running_loop(), PULL)  # type: ignore[arg-type]
+        first = await asyncio.to_thread(api.request, "GET", PULL)
+        again = await asyncio.to_thread(api.request, "GET", PULL)
+        assert first == again == (200, pull, {})
+        assert api.kept is not None
+        handed = a38.Checked(checked().check, pull=api.kept[1])
+        wanted = await comments.label_wanted(client, REPO, 1, handed, review_body())  # type: ignore[arg-type]
+        return wanted, client.calls
+
+    assert asyncio.run(main()) == (True, [f"GET {PULL}"])
 
 
 # --- github.comment: the label `ci` before a defect-free Review 1 -----------------------------------------------
