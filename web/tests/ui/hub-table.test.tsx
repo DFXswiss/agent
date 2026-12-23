@@ -186,6 +186,20 @@ describe('the table with the hub ranges (WM-25a)', () => {
     );
   });
 
+  it('marks a day the hub does not take and sends no clause of it, so the list and the counters are read', async () => {
+    const t = await world(true);
+    mount(t);
+    await table();
+    fireEvent.change(screen.getByTestId('table.filter.activity.min'), { target: { value: '1800-01-01' } });
+    expect(await screen.findByTestId('table.filter.activity.invalid')).toHaveAttribute('data-problem', 'min');
+    expect(lastQuery(t)).toBeNull();
+    // the range narrows nothing: every row stays
+    expect(numbers()).toHaveLength(3);
+    fireEvent.change(screen.getByTestId('table.filter.activity.min'), { target: { value: '1900-01-01' } });
+    await waitFor(() => expect(lastQuery(t)).toEqual({ where: { field: 'updated', op: '>=', value: '1900-01-01' } }));
+    expect(screen.queryByTestId('table.filter.activity.invalid')).toBeNull();
+  });
+
   it('works as before while the hub has work management off', async () => {
     const t = await world(false);
     mount(t);
@@ -195,5 +209,9 @@ describe('the table with the hub ranges (WM-25a)', () => {
     fireEvent.change(screen.getByTestId('table.filter.number.min'), { target: { value: '2' } });
     await waitFor(() => expect(numbers()).toEqual([B, C]));
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).every((call) => !call.target.includes('query='))).toBe(true);
+    // a day of any year is taken as before: no mark
+    fireEvent.change(screen.getByTestId('table.filter.activity.max'), { target: { value: '9999-12-31' } });
+    await waitFor(() => expect(numbers()).toEqual([B, C]));
+    expect(screen.queryByTestId('table.filter.activity.invalid')).toBeNull();
   });
 });

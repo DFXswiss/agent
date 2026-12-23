@@ -6,13 +6,19 @@ import { countsTarget } from '../../../src/core/tasks/counts';
 import { withQuery } from '../../../src/core/tasks/filters';
 import { listTarget } from '../../../src/core/tasks/list';
 import {
+  checkRange,
   type ColumnFilter,
   HUB_RANGE_FIELDS,
   hubRange,
   hubRangeClauses,
+  hubRangesFit,
   withTableQuery,
 } from '../../../src/core/tasks/table';
+import { NO_VIEW_FILTERS, saveView, type ViewBody } from '../../../src/core/tasks/views';
+import { setSwitch } from '../work/fixtures';
+import { taskWorld } from './world';
 
+const DATE_FIELD = 'field:0190f000-0000-7000-8000-0000000000f1';
 const range = (column: string, min: string, max: string): ColumnFilter => ({ column, kind: 'range', min, max });
 
 describe('the hub ranges of the table', () => {
@@ -74,6 +80,84 @@ describe('the hub ranges of the table', () => {
       order: [{ field: 'number', dir: 'asc' }],
       where: { field: 'number', op: '>=', value: 2 },
     });
+  });
+
+  it('marks a day the hub does not take as a problem of its range while the switch is on, and sends no clause', () => {
+    // the hub's days are 1900-01-01 to 2999-12-31 (`agent_hub.tasks.days.DAY_MIN`, `DAY_MAX`)
+    expect(checkRange(range('created', '1900-01-01', '2999-12-31'), true)).toEqual({
+      bounds: ['1900-01-01', '2999-12-31', false],
+      problem: null,
+    });
+    expect(checkRange(range('activity', '1800-01-01', ''), true).problem).toBe('min');
+    expect(checkRange(range('created', '', '9999-12-31'), true).problem).toBe('max');
+    expect(checkRange(range('created', '1899-12-31', '3000-01-01'), true)).toEqual({ bounds: null, problem: 'min' });
+    // with the switch off nothing changes: the browser takes every calendar day, as before (invariant 11)
+    expect(checkRange(range('activity', '1800-01-01', ''), false)).toEqual({
+      bounds: ['1800-01-01', '', false],
+      problem: null,
+    });
+    expect(checkRange(range('created', '', '9999-12-31'))).toEqual({
+      bounds: ['', '9999-12-31', false],
+      problem: null,
+    });
+    // a date custom field stays the browser's range: its days are not the hub's
+    expect(checkRange(range(DATE_FIELD, '1800-01-01', ''), true).problem).toBeNull();
+    expect(
+      hubRangeClauses([
+        range('created', '', '9999-12-31'),
+        range('activity', '1800-01-01', '2026-12-20'),
+        range('number', '1', '9007199254740991'),
+      ]),
+    ).toEqual([
+      { field: 'number', op: '>=', value: 1 },
+      { field: 'number', op: '<=', value: 9007199254740991 },
+    ]);
+  });
+
+  it('keeps the ranges in the browser when joining them would break a bound of the hub tree', () => {
+    const leaf = (value: number) => ({ field: 'number', op: '!=', value });
+    const ranges = [range('number', '2', '')];
+    // 50 clauses at most (`MAX_LEAVES`)
+    const full = JSON.stringify({ where: { and: Array.from({ length: 50 }, (_, index) => leaf(index + 1)) } });
+    expect(hubRangesFit(full, ranges)).toBe(false);
+    expect(withTableQuery(full, ranges)).toBe(full);
+    const room = JSON.stringify({ where: { and: Array.from({ length: 49 }, (_, index) => leaf(index + 1)) } });
+    expect(hubRangesFit(room, ranges)).toBe(true);
+    // 8 levels at most (`MAX_DEPTH`): an OR at that depth gains a level under the AND
+    let deep: Record<string, unknown> = leaf(1);
+    for (let level = 1; level < 8; level += 1) deep = { or: [deep, leaf(level + 1)] };
+    const deepest = JSON.stringify({ where: deep });
+    expect(hubRangesFit(deepest, ranges)).toBe(false);
+    expect(withTableQuery(deepest, ranges)).toBe(deepest);
+    // 8192 characters at most (`MAX_TEXT`)
+    const long = JSON.stringify({ where: { field: 'title', op: '~', value: 'x'.repeat(8150) } });
+    expect(hubRangesFit(long, ranges)).toBe(false);
+    // no range to send fits always
+    expect(hubRangesFit(full, [range('number', '0', '')])).toBe(true);
+  });
+
+  it('refuses to save a view with a day the hub does not take while the switch is on, and saves it while off', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 2 }] }));
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    const view: ViewBody = {
+      name: 'Old',
+      shared: false,
+      mode: 'table',
+      filters: { ...NO_VIEW_FILTERS, ranges: [range('created', '1800-01-01', '')] },
+      columns: ['number', 'title'],
+      sort: null,
+      widths: {},
+      titles: {},
+      groupBy: null,
+      collapsed: [],
+    };
+    setSwitch(t.store, true);
+    await expect(saveView(t.context, t.org, view)).rejects.toMatchObject({ code: 'range_invalid' });
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    setSwitch(t.store, false);
+    await saveView(t.context, t.org, view);
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
   });
 
   it('sends the ranges to the list in its order of the latest activity and to the counters', () => {
