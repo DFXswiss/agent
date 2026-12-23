@@ -550,8 +550,11 @@ const VIEW_NAME =
 /** The one places a link may lead to from elsewhere, and the modules that may link there. */
 const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the approval page of a production deploy request (ADR-849 section 7): from the open request of a deploy target in
-  // the workgroup's settings
-  '/deploy/:target/:request': ['src/ui/release/DeployTargetsSection.tsx'],
+  // the workgroup's settings, and the way back from its sub-page /deploy/:target/:request/keys
+  '/deploy/:target/:request': [
+    'src/ui/release/DeployTargetsSection.tsx',
+    'src/ui/screens/deploy/DeployApprovalScreen.tsx',
+  ],
   '/subscriptions': [
     // the start page's "Needs a decision", and the sub-page of that situation while the start page of net free is on
     // (ADR-1189): "Show all {n} subscriptions that need you"
