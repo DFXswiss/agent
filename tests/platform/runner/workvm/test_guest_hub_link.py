@@ -119,11 +119,23 @@ def test_the_devices_forms_of_the_guest_link_answers_are_the_contracts() -> None
 
 
 def test_a_link_is_asked_for_with_the_vm_and_answered_as_the_stdin_of_the_ask() -> None:
+    """The stdin of the ask, and the end of the code's lifetime the hub named (Review 1 of #2336 at aa314625)."""
     hub = Hub(**{POST: GRANT})
     found = _run(_link(hub).guest_link(VM))
     assert hub.requests == [("POST", "/v1/device/guest-links", {"vm_kind": "work", "vm_id": VM.id})]
-    assert found == f'{{"hub":"https://agent.example.org","code":"{CODE}"}}'.encode("ascii")
-    assert json.loads(found) == {"hub": "https://agent.example.org", "code": CODE}  # nothing else reaches the VM
+    assert found.stdin == f'{{"hub":"https://agent.example.org","code":"{CODE}"}}'.encode("ascii")
+    assert json.loads(found.stdin) == {"hub": "https://agent.example.org", "code": CODE}  # nothing else reaches the VM
+    assert found.expires_at == datetime(2026, 12, 23, 12, 10, tzinfo=UTC)  # the hub's lifetime, none of the device
+
+
+def test_an_expiry_of_the_form_that_is_no_date_hands_the_vm_nothing() -> None:
+    """Review 1 of #2336 at aa314625: an `expires_at` of the time's form that names no date of the calendar is no
+    lifetime the device could keep, so it hands no code rather than choose one itself."""
+    answer = {**GRANT, "expires_at": "2026-02-31T12:10:00.000Z"}
+    assert service.guest_grant_valid(answer) is True
+    assert service.guest_grant_expiry(answer) is None
+    with pytest.raises(HubTransportError, match="guest_link_invalid"):
+        _run(_link(Hub(**{POST: answer})).guest_link(VM))
 
 
 def test_a_hub_without_the_route_gives_no_link_and_any_other_refusal_raises() -> None:
@@ -180,6 +192,7 @@ def test_a_link_answer_outside_its_form_raises_and_hands_the_vm_nothing(change: 
     with pytest.raises(HubTransportError, match="guest_link_invalid"):
         _run(_link(Hub(**{POST: answer})).guest_link(VM))
     assert service.guest_grant_valid(answer) is False
+    assert service.guest_grant_expiry(answer) is None
     assert service.guest_grant_valid(GRANT) is True
     assert service.guest_grant_valid([GRANT]) is False
 

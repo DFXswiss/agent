@@ -1,6 +1,7 @@
 """U-IMG-guestlink (ML-06, first part): the guest's own link to the hub in the work image
 (`images/workvm/files/usr/local/sbin/workvm-guestlink`) signs exactly what the hub checks, answers the device's ask like
-`workvm-job list` whatever its sign-in did, signs in once, reports in a loop that survives failures and ends when the
+`workvm-job list` whatever its sign-in did, signs in with each code the device hands it and replaces a kept link only
+after that sign-in succeeded, reports in a loop that survives failures and ends - removing the ended link - when the
 hub ended the link, and the image installs it with a unit that starts only in a VM that holds a link.
 
 The program is imported from its path and runs its real code: its key is made and used by the real `openssl`
@@ -40,6 +41,8 @@ PROGRAM = WORKVM / "files" / "usr" / "local" / "sbin" / "workvm-guestlink"
 UNIT = WORKVM / "files" / "etc" / "systemd" / "system" / "workvm-guestlink.service"
 CODE = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 LINK = "01930028-0000-7000-8000-0000000000e1"
+LINK_2 = "01930028-0000-7000-8000-0000000000e2"
+"""A newer link of the same VM: a later sign-in's."""
 HUB = "https://agent.example.org"
 OPENSSL = shutil.which("openssl")
 needs_openssl = pytest.mark.skipif(OPENSSL is None, reason="the work image's openssl is not installed here")
@@ -216,11 +219,34 @@ def test_the_ask_signs_in_with_a_real_key_starts_the_unit_and_answers_like_the_h
     kept = json.loads((guest.state / "link.json").read_text(encoding="utf-8"))
     assert kept == {"hub": HUB, "link": LINK, "report_s": 30}
     assert (guest.state / "key.pem").stat().st_mode & 0o077 == 0  # the key is the VM's root's alone
-    assert guest.started == [["systemctl", "start", "--no-block", "workvm-guestlink.service"]]
+    assert guest.started == [["systemctl", "restart", "--no-block", "workvm-guestlink.service"]]
     assert guest.executed == [[str(guest.helper), "list"]]
-    guest.ask(GRANT)  # a VM that holds a link signs in no more
-    assert len(guest.transport.requests) == 1
-    assert guest.executed == [[str(guest.helper), "list"]] * 2
+
+
+@needs_openssl
+def test_a_code_signs_in_also_with_a_kept_link_and_replaces_it_only_after_the_sign_in_succeeded(
+    guest: Guest, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review 1 of #2336 at aa314625, defect 1: the device hands a code only on the hub's word that the VM has no
+    enrolled link the hub still names, so a kept link does not stop the sign-in. A refused sign-in keeps the kept link
+    as it was and starts its reports; one that succeeds replaces it with the new link and restarts the reports with
+    it. Every sign-in uses the VM's one key."""
+    guest.ask(GRANT)
+    path = guest.state / "link.json"
+    kept = path.read_text(encoding="utf-8")
+    guest.transport.answers["/v1/guest/enroll"] = [refusal(404, "not_found")]
+    guest.ask(GRANT)  # the hub refuses: the kept link stays
+    assert path.read_text(encoding="utf-8") == kept
+    assert "workvm-guestlink: link_failed error=HTTPError" in capsys.readouterr().err
+    guest.transport.answers["/v1/guest/enroll"] = [{"link": LINK_2, "report_s": 30}]
+    guest.ask(GRANT)  # the hub takes it: the new link replaces the kept one
+    assert json.loads(path.read_text(encoding="utf-8")) == {"hub": HUB, "link": LINK_2, "report_s": 30}
+    unit = ["--no-block", "workvm-guestlink.service"]
+    assert guest.started == [["systemctl", action, *unit] for action in ("restart", "start", "restart")]
+    assert guest.executed == [[str(guest.helper), "list"]] * 3
+    sign_ins = guest.transport.bodies("/v1/guest/enroll")
+    assert len(sign_ins) == 3
+    assert len({body["public_key"] for body in sign_ins}) == 1
 
 
 @needs_openssl
@@ -425,6 +451,30 @@ def test_the_report_loop_survives_failures_and_ends_when_the_hub_ended_the_link(
     assert "report_failed error=JSONDecodeError" in errors
     assert "report_failed status=401" in errors
     assert errors.strip().endswith("workvm-guestlink: link_ended")
+    assert not (guest.state / "link.json").exists()  # the ended link is not kept
+
+
+@needs_openssl
+def test_an_ended_link_is_removed_and_one_a_newer_sign_in_wrote_stays(guest: Guest) -> None:
+    """Review 1 of #2336 at aa314625, defect 1: when the hub answers that the link ended, the loop removes `link.json`
+    while it still names that link, so the VM holds no ended link (its unit starts at no boot) and the next code signs
+    it in anew; a link a newer sign-in wrote while the last report was sent stays."""
+    path = guest.state / "link.json"
+    newer = json.dumps({"hub": HUB, "link": LINK_2, "report_s": 30})
+    guest.ask(GRANT)
+    guest.transport.answers["/v1/guest/health"] = [refusal(401, "key_revoked")]
+    guest.monkeypatch.setattr(guest.program.time, "sleep", lambda _seconds: None)
+    guest.program.cmd_report()
+    assert not path.exists()
+    guest.ask(GRANT)  # the next code signs the VM in anew
+    assert json.loads(path.read_text(encoding="utf-8"))["link"] == LINK
+
+    def signed_in_meanwhile(_timeout: float) -> None:
+        path.write_text(newer, encoding="utf-8")
+
+    guest.transport.on_request = signed_in_meanwhile
+    guest.program.cmd_report()  # the report of the old link is answered `key_revoked` after the newer link was written
+    assert path.read_text(encoding="utf-8") == newer
 
 
 @needs_openssl

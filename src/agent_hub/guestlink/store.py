@@ -32,9 +32,10 @@ The guest of a work VM speaks to the hub itself instead of being asked by its de
    VM last answered the device's own ask the device may take `live` as the VM's answer (`OWN_ASK_MAX_S`); after it the
    device asks the VM itself again, and it asks every other VM itself as before, so a link that fails never hides a VM
    that does not answer. Per work VM the answer names one link: its newest enrolled
-   one, else its newest one, so a code a restarted device asked for again and that is never used (a VM that holds a
-   link signs in no more) never hides the VM's live link; `enrolled` tells the device that the VM holds a link, and it
-   asks for no new one then.
+   one, else its newest one, so a code a device asked for and that is never used never hides the VM's live link;
+   `enrolled` tells the device that the VM holds a link, and it asks for no new one then. A VM it names no enrolled
+   link of gets a new code, also one whose guest keeps a link that ended or has not reported within `RECENT`; its
+   sign-in ends that old link (`_SUPERSEDE`).
 5. **End.** A link ends with its VM (D-2020-9): the device that deletes a work VM ends its live links (`end`,
    `POST /v1/device/guest-links/end`), a link that signs in ends every other live link of its VM (`_SUPERSEDE`), and a
    link older than `LINK_AGE_MAX` counts as ended. A report of an ended link is `401 key_revoked` and refreshes nothing;

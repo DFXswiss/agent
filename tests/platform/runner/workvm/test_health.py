@@ -5,7 +5,8 @@ teardown of a silent VM does not wait for calls that time out."""
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+import inspect
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -15,10 +16,10 @@ from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.workvm import manager, service, tasks
 from agent_runner.workvm.jobs import NO_GUEST_LINK, ShellResult
-from agent_runner.workvm.manager import UNRESPONSIVE_SECONDS, GuestState, WorkVms
+from agent_runner.workvm.manager import UNRESPONSIVE_SECONDS, GuestGrant, GuestState, WorkVms
 from agent_runner.workvm.records import WorkVm
 
-from .kit import TASK_B, World, session
+from .kit import START, TASK_B, World, session
 
 SECOND_SESSION = "0193000a-0000-7000-8000-0000000000b2"
 
@@ -178,7 +179,13 @@ class _Snapshot:
 # --- the guest's own link to the hub (ML-06, first part) ---------------------------------------------------------
 
 
-GRANT = b'{"hub":"https://agent.example.org","code":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}'
+STDIN = b'{"hub":"https://agent.example.org","code":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}'
+"""The stdin of the ask that carries the hub's code: the code and the hub's address."""
+CODE_LIFE = timedelta(minutes=10)
+"""The lifetime the hub names for a code in these tests' answers (`expires_at`; the hub's `store.ENROLL_TTL`); the
+runner has no such figure of its own."""
+GRANT = GuestGrant(stdin=STDIN, expires_at=START + CODE_LIFE)
+"""A code the hub gave at the tests' start (`kit.START`)."""
 OWN_ASK = 600
 """The `own_ask_max_s` the hub names in these tests' answers (the hub's `store.OWN_ASK_MAX_S`); the runner has no such
 figure of its own."""
@@ -189,19 +196,19 @@ def _asks(world: World, vm_id: str) -> list[str]:
 
 
 def _linking(world: World, vms: WorkVms, states: dict[str, GuestState], grants: list[str] | None = None) -> None:
-    """The hub's device state names `guest_links`; the hub answers `states` and a code for every link asked for, and,
-    as the hub does, names the link of a VM whose guest signed in with a code enrolled (`World.enrolled`), unless
-    `states` names that VM itself."""
+    """The hub's device state names `guest_links`; the hub answers `states` and a code for every link asked for, which
+    lives `CODE_LIFE` from the time it is given, and, as the hub does, names the link of a VM whose guest signed in with
+    a code enrolled (`World.enrolled`), unless `states` names that VM itself."""
 
     async def guest_states() -> dict[str, GuestState]:
         signed = {vm_id: GuestState(state="pending", enrolled=True, own_ask_max_s=OWN_ASK) for vm_id in world.enrolled}
         return {**signed, **states}
 
-    async def guest_link(vm: WorkVm) -> bytes | None:
+    async def guest_link(vm: WorkVm) -> GuestGrant | None:
         if grants is None:
             return None
         grants.append(vm.id)
-        return GRANT
+        return GuestGrant(stdin=STDIN, expires_at=world.now + CODE_LIFE)
 
     vms.deps.guest_links = lambda: True
     vms.deps.guest_states, vms.deps.guest_link = guest_states, guest_link
@@ -221,7 +228,7 @@ def test_the_first_ask_hands_the_hubs_code_to_the_vm_once(world: World) -> None:
     vm_id = world.run(body)
     assert asked == [vm_id]
     assert _asks(world, vm_id) == ["guestlink.link", "list", "list"]
-    assert world.guest_codes == [(vm_id, GRANT)]
+    assert world.guest_codes == [(vm_id, STDIN)]
     assert f"runner.workvm guest_link workvm_id={vm_id}" in world.logs
 
 
@@ -395,11 +402,15 @@ def test_without_the_hubs_state_every_vm_is_asked_as_before_and_no_link_is_asked
 def test_a_refused_link_is_asked_for_again_in_the_next_pass(world: World) -> None:
     """Fix 1 of Review 1, fourth pass: a `429` while the hub makes another link of the device (or any other refusal
     or failure) leaves the VM unlinked, and the next pass asks again - once per pass - and then hands the code."""
-    answers: list[bytes | Exception] = [HubRefusal(429, "rate_limited"), HubTransportError("hub_unreachable"), GRANT]
+    answers: list[GuestGrant | Exception] = [
+        HubRefusal(429, "rate_limited"),
+        HubTransportError("hub_unreachable"),
+        GRANT,
+    ]
     asked: list[str] = []
 
     async def body(vms: WorkVms) -> str:
-        async def guest_link(vm: WorkVm) -> bytes | None:
+        async def guest_link(vm: WorkVm) -> GuestGrant | None:
             asked.append(vm.id)
             answer = answers.pop(0)
             if isinstance(answer, Exception):
@@ -417,7 +428,7 @@ def test_a_refused_link_is_asked_for_again_in_the_next_pass(world: World) -> Non
     vm_id = world.run(body)
     assert asked == [vm_id] * 3  # once per pass until the hub gave the link, then never again
     assert _asks(world, vm_id) == ["list", "list", "guestlink.link", "list"]
-    assert world.guest_codes == [(vm_id, GRANT)]
+    assert world.guest_codes == [(vm_id, STDIN)]
     assert sum("runner.workvm guest_link_unread" in line for line in world.logs) == 2
 
 
@@ -429,7 +440,7 @@ def test_the_links_of_one_pass_are_asked_for_one_after_the_other(world: World) -
     asked: list[str] = []
 
     async def body(vms: WorkVms) -> tuple[str, str]:
-        async def guest_link(vm: WorkVm) -> bytes | None:
+        async def guest_link(vm: WorkVm) -> GuestGrant | None:
             in_flight[0] += 1
             widest[0] = max(widest[0], in_flight[0])
             await asyncio.sleep(0.01)  # really yields, so a concurrent ask would overlap
@@ -473,7 +484,7 @@ def test_a_hanging_hub_holds_up_no_vm_and_the_alarm_of_a_silent_vm_still_fires(
             events.append(("ask", vm_id))
 
     async def body(vms: WorkVms) -> tuple[str, str, float, list[int]]:
-        async def guest_link(vm: WorkVm) -> bytes | None:
+        async def guest_link(vm: WorkVm) -> GuestGrant | None:
             events.append(("link", vm.id))
             try:
                 await asyncio.sleep(3600)  # the hub never answers
@@ -568,7 +579,7 @@ def test_a_link_that_misses_the_phases_deadline_is_asked_for_again_in_the_next_p
     asked: list[str] = []
 
     async def body(vms: WorkVms) -> str:
-        async def guest_link(vm: WorkVm) -> bytes | None:
+        async def guest_link(vm: WorkVm) -> GuestGrant | None:
             asked.append(vm.id)
             await asyncio.sleep(delays.pop(0))
             return GRANT
@@ -584,18 +595,18 @@ def test_a_link_that_misses_the_phases_deadline_is_asked_for_again_in_the_next_p
     vm_id = world.run(body)
     assert asked == [vm_id, vm_id]  # the late one, then the one that came in time; none once linked
     assert _asks(world, vm_id) == ["list", "guestlink.link", "list"]
-    assert world.guest_codes == [(vm_id, GRANT)]
+    assert world.guest_codes == [(vm_id, STDIN)]
     assert sum("runner.workvm guest_link_phase_ended" in line for line in world.logs) == 1
 
 
 def test_the_link_phase_stops_at_the_first_refusal(world: World) -> None:
     """Fix 1 of Review 1, fifth pass: a refusal (here the `429` of a link the hub is still making) ends the link phase
     of the pass; the other new VM waits for the next pass, and both are asked the ordinary way meanwhile."""
-    answers: list[bytes | Exception] = [HubRefusal(429, "rate_limited"), GRANT, GRANT]
+    answers: list[GuestGrant | Exception] = [HubRefusal(429, "rate_limited"), GRANT, GRANT]
     asked: list[str] = []
 
     async def body(vms: WorkVms) -> tuple[str, str, list[int]]:
-        async def guest_link(vm: WorkVm) -> bytes | None:
+        async def guest_link(vm: WorkVm) -> GuestGrant | None:
             asked.append(vm.id)
             answer = answers.pop(0)
             if isinstance(answer, Exception):
@@ -625,11 +636,11 @@ def test_a_refused_link_with_the_hubs_delay_holds_every_new_link_until_the_delay
     """Review 2 of #2235 at fb6ceffa (E-76): the hub refuses a link at the device's bound of links with a `429` and its
     `Retry-After` (`HubRefusal.retry_after`, read by `manager.hub_delay` as for the end of a link). The runner asks
     for no new link before that delay has passed - the VM is asked the ordinary way meanwhile - and then asks again."""
-    answers: list[bytes | Exception] = [HubRefusal(429, "rate_limited", retry_after=120), GRANT]
+    answers: list[GuestGrant | Exception] = [HubRefusal(429, "rate_limited", retry_after=120), GRANT]
     asked: list[str] = []
 
     async def body(vms: WorkVms) -> str:
-        async def guest_link(vm: WorkVm) -> bytes | None:
+        async def guest_link(vm: WorkVm) -> GuestGrant | None:
             asked.append(vm.id)
             answer = answers.pop(0)
             if isinstance(answer, Exception):
@@ -648,7 +659,7 @@ def test_a_refused_link_with_the_hubs_delay_holds_every_new_link_until_the_delay
     vm_id = world.run(body)
     assert asked == [vm_id] * 2  # refused at 0 s, asked again only at 120 s
     assert _asks(world, vm_id) == ["list", "list", "list", "list", "guestlink.link"]
-    assert world.guest_codes == [(vm_id, GRANT)]
+    assert world.guest_codes == [(vm_id, STDIN)]
     assert world.logs.count(f"runner.workvm guest_link_deferred workvm_id={vm_id} retry_after_s=120") == 1
     assert not any("runner.workvm guest_link_unread" in line for line in world.logs)
 
@@ -723,9 +734,11 @@ def test_a_probe_that_raised_with_the_links_off_starts_no_silence_and_spares_no_
     assert asked_again
 
 
-def test_a_code_whose_ask_failed_is_not_handed_over_and_the_next_pass_asks_for_a_link_again(world: World) -> None:
-    """Review 2 of #2235 at 94bde651: the ask that carries the hub's code fails, so the code counts as not handed over;
-    the next pass asks the hub for a link again (the hub names no enrolled link of the VM) and hands that code."""
+def test_a_code_whose_ask_failed_is_not_handed_over_and_a_new_one_follows_after_its_lifetime(world: World) -> None:
+    """Review 2 of #2235 at 94bde651 and Review 1 of #2336 at aa314625: the ask that carries the hub's code fails, so
+    the VM does not count as linked; as the code may still have reached the guest, no further code is asked for the VM
+    within the lifetime the hub named for it, and the first pass after it asks the hub for a link again (the hub names
+    no enrolled link of the VM) and hands that code."""
     asked: list[str] = []
 
     async def body(vms: WorkVms) -> tuple[str, bool]:
@@ -736,14 +749,17 @@ def test_a_code_whose_ask_failed_is_not_handed_over_and_the_next_pass_asks_for_a
         await vms.health_pass()
         held = vm.id in vms.linked
         del world.helper_fail["guestlink.link"]
-        await vms.health_pass()
+        world.now += CODE_LIFE - timedelta(seconds=1)
+        await vms.health_pass()  # within the code's lifetime: asked with `list`, no code
+        world.now += timedelta(seconds=1)
+        await vms.health_pass()  # the lifetime ended: a new code
         await vms.health_pass()
         return vm.id, held
 
     vm_id, held = world.run(body)
     assert not held
     assert asked == [vm_id] * 2
-    assert _asks(world, vm_id) == ["guestlink.link", "guestlink.link", "list"]
+    assert _asks(world, vm_id) == ["guestlink.link", "list", "guestlink.link", "list"]
 
 
 def test_a_cancelled_pass_cancels_its_link_phase_during_the_state_read(world: World) -> None:
@@ -796,7 +812,7 @@ def test_a_cancelled_pass_cancels_its_link_phase_during_issuance_and_hands_over_
     async def body(vms: WorkVms) -> tuple[str, str, bool, float]:
         entered = asyncio.Event()
 
-        async def hanging(_vm: WorkVm) -> bytes | None:
+        async def hanging(_vm: WorkVm) -> GuestGrant | None:
             events.append("link")
             entered.set()
             try:
@@ -834,23 +850,27 @@ def test_a_cancelled_pass_cancels_its_link_phase_during_issuance_and_hands_over_
     assert sorted(vm for vm, _code in world.guest_codes) == sorted([first, second])
 
 
-def _waits_on_a_future(task: asyncio.Task[Any]) -> bool:
-    """Whether `task` is suspended on a future: the chain of what its coroutine awaits ends in one (a probe waiting for
-    its word); a task that has not started yet awaits nothing."""
-    awaited: Any = task.get_coro()
-    while awaited is not None and not isinstance(awaited, asyncio.Future):
-        awaited = getattr(awaited, "cr_await", None)
-    return awaited is not None
+def _waits_for_its_word(task: asyncio.Task[Any]) -> bool:
+    """Whether `task` is a probe of the pass suspended on its word (Review 1 of #2336 at aa314625, defect 2: `cr_await`
+    never names the word itself, as `await` on a future goes through its iterator). The pass runs each probe in a task
+    of `asyncio.gather` around `WorkVms._step`, which awaits the probe's coroutine; that one has started and is
+    suspended (`CORO_SUSPENDED`; one the loop has not stepped yet is `CORO_CREATED`), and its frame holds `word` but
+    not yet `grant`, which only the word's value assigns: it is suspended on the word, not on a later ask."""
+    step = task.get_coro()
+    if not inspect.iscoroutine(step) or step.__qualname__ != "WorkVms._step":
+        return False
+    probe = step.cr_await
+    if not inspect.iscoroutine(probe) or inspect.getcoroutinestate(probe) != inspect.CORO_SUSPENDED:
+        return False
+    names = probe.cr_frame.f_locals
+    return probe.__qualname__.endswith(".probe") and "word" in names and "grant" not in names
 
 
-async def _until_the_probes_wait(running: asyncio.Task[None]) -> None:
-    """Yield until every other task than this one and the pass `running` - the pass's probes - waits on a future, so
-    the hub's answer comes, as a real one does, after the probes went to wait for their words (Review 2 of #2336 at
-    96e306d8, defect 3)."""
-    current = asyncio.current_task()
+async def _until_the_probes_wait(probes: int) -> None:
+    """Yield until `probes` probes of the pass are suspended on their words (`_waits_for_its_word`), so the hub's answer
+    comes, as a real one does, after the probes went to wait for them (Review 2 of #2336 at 96e306d8, defect 3)."""
     for _ in range(100):
-        probes = [task for task in asyncio.all_tasks() if task not in (current, running) and not task.done()]
-        if probes and all(_waits_on_a_future(task) for task in probes):
+        if sum(_waits_for_its_word(task) for task in asyncio.all_tasks()) == probes:
             return
         await asyncio.sleep(0)
     pytest.fail("the probes never waited for their words")
@@ -867,7 +887,7 @@ def test_a_code_no_probe_took_is_not_handed_over(world: World) -> None:
         word: asyncio.Future[manager.GuestWord] = asyncio.get_running_loop().create_future()
         plain = vms.deps.guest_link
 
-        async def giving(given: WorkVm) -> bytes | None:
+        async def giving(given: WorkVm) -> GuestGrant | None:
             word.cancel()  # its probe was cancelled while the hub made the code
             return await plain(given)
 
@@ -894,9 +914,9 @@ def test_a_pass_cancelled_after_the_hub_gave_the_code_hands_nothing_over(world: 
         world.shell_calls.clear()
         passes: list[asyncio.Task[None]] = []
 
-        async def giving(given: WorkVm) -> bytes | None:
+        async def giving(given: WorkVm) -> GuestGrant | None:
             asked.append(given.id)
-            await _until_the_probes_wait(passes[0])
+            await _until_the_probes_wait(1)
             asyncio.get_running_loop().call_soon(passes[0].cancel)
             return GRANT
 
@@ -914,7 +934,7 @@ def test_a_pass_cancelled_after_the_hub_gave_the_code_hands_nothing_over(world: 
     assert not held
     assert first == []  # the cancelled probe never asked the VM
     assert asked == [vm_id, vm_id]
-    assert world.guest_codes == [(vm_id, GRANT)]  # the code of the second pass alone reached the VM
+    assert world.guest_codes == [(vm_id, STDIN)]  # the code of the second pass alone reached the VM
 
 
 def test_an_issuance_that_completes_while_the_pass_is_cancelled_asks_for_no_further_code(world: World) -> None:
@@ -930,9 +950,9 @@ def test_an_issuance_that_completes_while_the_pass_is_cancelled_asks_for_no_furt
         world.shell_calls.clear()
         passes: list[asyncio.Task[None]] = []
 
-        async def giving(given: WorkVm) -> bytes | None:
+        async def giving(given: WorkVm) -> GuestGrant | None:
             asked.append(given.id)
-            await _until_the_probes_wait(passes[0])
+            await _until_the_probes_wait(2)
             passes[0].cancel()  # it reaches the probes' words at once, the link phase only after the probes ended
             return GRANT
 
@@ -973,11 +993,12 @@ def test_an_image_without_the_guest_program_is_asked_with_list_and_raises_no_ala
     assert world.logs.count(f"runner.workvm guest_link_missing workvm_id={vm_id}") == 1
 
 
-def test_a_running_vm_the_hub_names_no_enrolled_link_of_any_more_gets_a_new_code(world: World) -> None:
-    """Review 2 of #2336 at 96e306d8, defect 2: the VM's guest dropped its kept link (one outside the contract,
-    `_kept_link` of `workvm-guestlink`), and the hub names no enrolled link of the VM any more. Neither the runner nor
-    the VM restarts: the next pass asks the hub for a new code on the hub's word and hands it to the VM; while the hub
-    names the enrolled link, no code is asked for."""
+def test_a_running_vm_the_hub_names_no_enrolled_link_of_any_more_signs_in_again_once(world: World) -> None:
+    """Review 2 of #2336 at 96e306d8, defect 2, and Review 1 of #2336 at aa314625, defect 1: the VM keeps its link, but
+    the hub names no enrolled link of it any more (the link ended, or no report came for 10 minutes). Neither the runner
+    nor the VM restarts: the next pass asks the hub for a new code on the hub's word and hands it to the VM, whose guest
+    signs in with it although it keeps a link (`workvm-guestlink`); from then on the hub names the new enrolled link
+    again, and over the following passes no further code is asked for."""
     asked: list[str] = []
 
     async def body(vms: WorkVms) -> tuple[str, list[str]]:
@@ -988,24 +1009,74 @@ def test_a_running_vm_the_hub_names_no_enrolled_link_of_any_more_gets_a_new_code
             await vms.health_pass()
             world.now += timedelta(seconds=30)
         before = list(asked)
-        world.enrolled.discard(vm.id)  # the hub names no link of the VM any more
-        await vms.health_pass()
+        world.enrolled.discard(vm.id)  # the hub names no link of the VM any more; the VM still keeps its old one
+        for _ in range(4):  # the new code, its sign-in, then the hub names the new link
+            await vms.health_pass()
+            world.now += timedelta(seconds=30)
         return vm.id, before
 
     vm_id, before = world.run(body)
     assert before == [vm_id]
     assert asked == [vm_id, vm_id]
-    assert _asks(world, vm_id) == ["guestlink.link", "list", "list", "guestlink.link"]
-    assert world.guest_codes == [(vm_id, GRANT), (vm_id, GRANT)]
+    assert _asks(world, vm_id) == ["guestlink.link", "list", "list", "guestlink.link", "list", "list", "list"]
+    assert world.guest_codes == [(vm_id, STDIN), (vm_id, STDIN)]
+    assert vm_id in world.enrolled  # signed in again with the second code
+
+
+def test_a_vm_whose_guest_cannot_sign_in_costs_one_code_per_lifetime_and_starves_no_other_vm(world: World) -> None:
+    """Review 1 of #2336 at aa314625, defect 1: the guest of one VM cannot reach the hub (it keeps a link the hub no
+    longer names, or none), so the hub never names an enrolled link of it. The device asks the hub for at most one code
+    of that VM per code lifetime the hub named, whatever the passes in between, so the hub's bound of codes per device
+    (here 4 per 10 minutes, refused with its delay beyond it) is never reached and a VM started later gets its code in
+    its first pass. A code asked for at every pass would reach the bound within two minutes and hold every new link."""
+    bound = 4
+    given: list[tuple[str, datetime]] = []
+
+    async def body(vms: WorkVms) -> tuple[str, str, str, list[str]]:
+        async def guest_link(vm: WorkVm) -> GuestGrant | None:
+            recent = [at for _vm, at in given if at > world.now - CODE_LIFE]
+            if len(recent) >= bound:  # the hub's bound of codes per device (`store.LINKS_MAX` per `RECENT`)
+                raise HubRefusal(429, "rate_limited", retry_after=int(CODE_LIFE.total_seconds()))
+            given.append((vm.id, world.now))
+            return GuestGrant(stdin=STDIN, expires_at=world.now + CODE_LIFE)
+
+        async def passes(count: int) -> None:
+            for _ in range(count):
+                await vms.health_pass()
+                world.now += timedelta(seconds=30)
+
+        _linking(world, vms, {})
+        vms.deps.guest_link = guest_link
+        stuck = await vms.obtain(session(), scope="task", cpus=4)
+        world.unsigned.add(stuck.id)  # its `link` answers like `list`, but its guest signs in no link
+        other = await vms.obtain(session(SECOND_SESSION, task_id=TASK_B), scope="task", cpus=4)
+        await passes(10)  # 0 to 270 seconds
+        await vms.delete(other, reason="released")  # the other VM ends, and a new one starts
+        late = await vms.obtain(session(SECOND_SESSION, task_id=TASK_B), scope="task", cpus=4)
+        before = len(given)
+        await passes(1)  # the new VM's first pass
+        first = [vm for vm, _at in given[before:]]
+        await passes(39)  # to 1470 seconds
+        return stuck.id, other.id, late.id, first
+
+    stuck, other, late, first = world.run(body)
+    assert [vm for vm, _at in given].count(stuck) == 3  # one per code lifetime: at 0 s and once 600 s had passed twice
+    assert [vm for vm, _at in given].count(other) == 1
+    assert [vm for vm, _at in given].count(late) == 1
+    assert first == [late]  # the new VM's first pass handed it its code
+    assert not any("runner.workvm guest_link_deferred" in line for line in world.logs)
+    assert stuck not in world.enrolled
+    assert late in world.enrolled
 
 
 def test_a_pass_cancelled_during_the_ask_that_carries_the_code_hands_nothing_over(world: World) -> None:
-    """Review 2 of #2336 at 5bf70206, defect 2: the pass is cancelled while the VM's ask with the hub's code runs. The
-    cancellation is no failed ask, but the code was not handed over either: the VM is not linked, and the next pass
-    asks the hub for its link again and hands that code."""
+    """Review 2 of #2336 at 5bf70206, defect 2, and Review 1 of #2336 at aa314625, defect 1: the pass is cancelled
+    while the VM's ask with the hub's code runs. The cancellation is no failed ask, and the code was not handed over:
+    the VM is not linked. As the code may have reached the guest, no further code is asked for the VM within its
+    lifetime (the next pass asks the VM with `list`); the first pass after it asks the hub again and hands that code."""
     asked: list[str] = []
 
-    async def body(vms: WorkVms) -> tuple[str, bool]:
+    async def body(vms: WorkVms) -> tuple[str, bool, list[str]]:
         _linking(world, vms, {}, asked)
         vm = await vms.obtain(session(), scope="task", cpus=4)
         world.shell_calls.clear()
@@ -1028,13 +1099,18 @@ def test_a_pass_cancelled_during_the_ask_that_carries_the_code_hands_nothing_ove
             await running
         held = vm.id in vms.linked
         vms.deps.shell_for = plain
-        await vms.health_pass()
-        return vm.id, held
+        await vms.health_pass()  # within the code's lifetime: no code
+        within = list(asked)
+        world.now += CODE_LIFE
+        await vms.health_pass()  # the lifetime ended: a new code
+        return vm.id, held, within
 
-    vm_id, held = world.run(body)
+    vm_id, held, within = world.run(body)
     assert not held
+    assert within == [vm_id]
     assert asked == [vm_id, vm_id]
-    assert world.guest_codes == [(vm_id, GRANT)]
+    assert _asks(world, vm_id) == ["list", "guestlink.link"]  # the hanging ask went through the replaced shell
+    assert world.guest_codes == [(vm_id, STDIN)]
 
 
 def test_a_cancelled_pass_without_the_links_ends_with_its_probes(world: World) -> None:
@@ -1112,7 +1188,7 @@ def test_no_route_is_called_unless_the_device_state_names_the_links(world: World
             called.append("states")
             return {}
 
-        async def guest_link(vm: WorkVm) -> bytes | None:
+        async def guest_link(vm: WorkVm) -> GuestGrant | None:
             called.append("link")
             return GRANT
 

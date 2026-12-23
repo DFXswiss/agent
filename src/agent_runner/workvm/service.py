@@ -86,6 +86,7 @@ from agent_runner.workvm.manager import (
     NO_ANSWER,
     VOLUME_POLL,
     Deps,
+    GuestGrant,
     GuestState,
     Identity,
     Settings,
@@ -234,6 +235,8 @@ GUEST_HUB = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?")
 """The form of the hub's origin of the answer (its `pattern`, matched whole; `GUEST_HUB_LENGTH` its `maxLength`)."""
 GUEST_HUB_LENGTH = 256
 """The most characters of the hub's origin the contract allows (`maxLength`)."""
+GUEST_TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
+"""The UTC time of `expires_at` (`contracts/common.json#/$defs/time`, whose form `TIME_RE` checks) as it is read."""
 IMPOSSIBLE = "impossible"
 """The hub's final answer to a work start that no device of its session can ever hold (WORK-DISK.md)."""
 IMPOSSIBLE_TEXT = "No device this session may use can ever hold the disk of this VM size. Ask for fewer cores."
@@ -310,6 +313,19 @@ def guest_grant_valid(answer: object) -> bool:
     )
 
 
+def guest_grant_expiry(answer: object) -> datetime | None:
+    """The end of the code's lifetime an answer of `POST /v1/device/guest-links` names (`expires_at`, UTC), when the
+    whole answer has its contract's form (`guest_grant_valid`) and the time is a real one; None otherwise, so the caller
+    hands no code (Review 1 of #2336 at aa314625: the device keeps the hub's lifetime of a code it handed and chooses
+    none of its own)."""
+    if not isinstance(answer, Mapping) or not guest_grant_valid(answer):
+        return None
+    try:
+        return datetime.strptime(answer["expires_at"], GUEST_TIME_FORMAT).replace(tzinfo=UTC)
+    except ValueError:  # the form of a time, but no date of the calendar (`2026-02-31`)
+        return None
+
+
 def guest_links_of(answer: Mapping[str, Any]) -> list[dict[str, Any]] | None:
     """The `links` of an answer of `GET /v1/device/guest-links` when the list and every entry have the contract's form
     (a list of at most `GUEST_LINKS_MAX` entries, each `guest_entry_valid`, and one entry per work VM, as the hub names
@@ -375,20 +391,23 @@ class HubLink:
             )
         return state
 
-    async def guest_link(self, vm: WorkVm) -> bytes | None:
-        """The hub's link of the work VM's guest (ML-06, `POST /v1/device/guest-links`) as the stdin of
-        `jobs.link_argv`: the single-use code and the hub's address, kept nowhere else. None while the hub has no such
-        route (`404`: the switch `guest_hub_link` is off, or an older hub); any other refusal or failure raises, and the
-        caller logs it (`WorkVms._guest_link`)."""
+    async def guest_link(self, vm: WorkVm) -> GuestGrant | None:
+        """The hub's link of the work VM's guest (ML-06, `POST /v1/device/guest-links`): the stdin of `jobs.link_argv`
+        - the single-use code and the hub's address, kept nowhere else - and the end of the code's lifetime the hub
+        named (`expires_at`, `GuestGrant`). None while the hub has no such route (`404`: the switch `guest_hub_link` is
+        off, or an older hub); any other refusal or failure raises, and the caller logs it (`WorkVms._guest_link`), also
+        an answer without a valid `expires_at`: the device then hands no code rather than choose a lifetime itself."""
         try:
             found = await self.post(GUEST_LINKS, {"vm_kind": "work", "vm_id": vm.id})
         except HubRefusal as exc:
             if exc.status == 404:
                 return None
             raise
-        if not guest_grant_valid(found):  # never hand a VM a code or an address outside the contract
+        expires = guest_grant_expiry(found)
+        if expires is None:  # never hand a VM a code or an address outside the contract
             raise HubTransportError("guest_link_invalid")
-        return json.dumps({"hub": found["hub"], "code": found["code"]}, separators=(",", ":")).encode("ascii")
+        stdin = json.dumps({"hub": found["hub"], "code": found["code"]}, separators=(",", ":")).encode("ascii")
+        return GuestGrant(stdin=stdin, expires_at=expires)
 
     async def guest_end(self, vm: WorkVm) -> None:
         """The device deleted `vm`: the hub ends its guest links (ML-06, `POST /v1/device/guest-links/end`). A hub
