@@ -1182,20 +1182,39 @@ def _dry() -> Any:
     return SimpleNamespace(id=None, all_missing=True, dry_run=True, wait=0, device=None, org=None)
 
 
+MOVED_TO = pytest.mark.parametrize("to_caller", [False, True], ids=["to-another-user", "to-the-caller"])
+"""Where the concurrent transfer moves the subscription: to another user, whose key the caller lacks, or back to the
+caller itself, whose own record would open - only the owner checks keep the takeover from it."""
+
+
+def _own_body(hub: Hub, rid: str, who: Person) -> Json:
+    """A user's own subscription as its owner opens it with its `CK`."""
+    owner, record = hub.own_subs[rid]
+    assert owner == who.user_id
+    return dict(json.loads(open_credential(who.ck[1], record, who.signer.sig_public())))
+
+
+@MOVED_TO
 def test_a_transfer_back_before_the_password_changes_leaves_the_provider_untouched(
-    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], monkeypatch: pytest.MonkeyPatch
+    hub: Hub,
+    kas_api: KasFake,
+    boundary: list[tuple[str, Json, object]],
+    monkeypatch: pytest.MonkeyPatch,
+    to_caller: bool,
 ) -> None:
     """The subscription goes back to a user between the selection and the takeover: it is checked once more right
-    before the provider's password would change, so nothing is sent and nothing is written."""
+    before the provider's password would change (`kas_mailbox._still_candidate`, its owner), so nothing is sent and
+    nothing is written - also when that user is the caller, whose own record would open."""
     alice, carol = person(hub, "alice"), person(hub, "carol")
     store(alice, PASSWORD)
     ada = _org_subscription(hub, alice, "ada@example.org")
     kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
     original = kas.Kas.mail_accounts
+    target = alice if to_caller else carol
 
     def listed_then_moved(self: Any) -> Any:
         found = original(self)
-        _transfer_back(hub, ada, carol)
+        _transfer_back(hub, ada, target)
         return found
 
     monkeypatch.setattr(kas.Kas, "mail_accounts", listed_then_moved)
@@ -1206,22 +1225,31 @@ def test_a_transfer_back_before_the_password_changes_leaves_the_provider_untouch
     )
     assert kas_api.passwords == {}
     assert (hub.events, hub.sub_puts, boundary) == ([], [], [])
+    assert "mailbox" not in _own_body(hub, ada, target)
 
 
+@MOVED_TO
 def test_a_transfer_back_after_the_password_changed_writes_nothing_into_the_users_record(
-    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], monkeypatch: pytest.MonkeyPatch
+    hub: Hub,
+    kas_api: KasFake,
+    boundary: list[tuple[str, Json, object]],
+    monkeypatch: pytest.MonkeyPatch,
+    to_caller: bool,
 ) -> None:
     """The subscription goes back to a user right after the provider's password changed: the write is pinned to the
-    organization, so the user's record gets no mailbox; the result is `store_failed` with `password_replaced` true."""
+    organization (`subscriptions.change` with its owner, `owner_changed`), so the user's record gets no mailbox - also
+    when that user is the caller, whose own record would open; the result is `store_failed` with `password_replaced`
+    true."""
     alice, carol = person(hub, "alice"), person(hub, "carol")
     store(alice, PASSWORD)
     ada = _org_subscription(hub, alice, "ada@example.org")
     kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
     original = kas.Kas.set_password
+    target = alice if to_caller else carol
 
     def set_then_moved(self: Any, mail: Any, password: str) -> None:
         original(self, mail, password)
-        _transfer_back(hub, ada, carol)
+        _transfer_back(hub, ada, target)
 
     monkeypatch.setattr(kas.Kas, "set_password", set_then_moved)
     with pytest.raises(PlatformError) as failed:
@@ -1230,9 +1258,7 @@ def test_a_transfer_back_after_the_password_changed_writes_nothing_into_the_user
     assert (row["result"], row["reason"], row["password_replaced"]) == ("failed", "store_failed", True)
     assert "m0000001" in kas_api.passwords
     assert (hub.sub_puts, boundary) == ([], [])
-    owner, record = hub.own_subs[ada]
-    assert owner == carol.user_id
-    assert "mailbox" not in json.loads(open_credential(carol.ck[1], record, carol.signer.sig_public()))
+    assert "mailbox" not in _own_body(hub, ada, target)
 
 
 def test_switched_off_the_takeover_of_the_users_own_subscription_is_the_one_of_before(
