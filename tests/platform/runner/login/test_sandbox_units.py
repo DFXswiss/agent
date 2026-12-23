@@ -814,7 +814,7 @@ def test_the_watch_announces_itself_only_once_it_holds_the_turn_and_keeps_it_aft
         lock = automation.mail_lock(BOX)
         await lock.acquire()  # another login holds the turn
         original = (mailcode.newest_link, mailcode.newest_code)
-        mailcode.newest_link = mailcode.newest_code = nothing  # type: ignore[assignment]
+        mailcode.newest_link = mailcode.newest_code = nothing
         try:
             task = asyncio.create_task(
                 requests._read_mail(flow, "https://x.example/oauth/authorize", BOX, "a@x.example", opts)  # type: ignore[arg-type]
@@ -833,7 +833,7 @@ def test_the_watch_announces_itself_only_once_it_holds_the_turn_and_keeps_it_aft
             released.append(loop.time() - ended)
             lock.release()
         finally:
-            mailcode.newest_link, mailcode.newest_code = original  # type: ignore[assignment]
+            mailcode.newest_link, mailcode.newest_code = original
 
     asyncio.run(main())
     assert released[0] >= 0.15
