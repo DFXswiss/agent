@@ -458,6 +458,8 @@ RULES: tuple[TableRule, ...] = (
     # merge grants, merge requests and the merge freeze (ADR-1660)
     TableRule("merge_grant", "wg_id = ANY(%(wgs)s)"),
     TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
+    # the starts of heavy checks as a platform action (20261223180000_ci_start)
+    TableRule("ci_start", "wg_id = ANY(%(wgs)s)"),
     # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
     TableRule("merge_operation", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the cases of the moved-target check, every step append-only (ADR-1316 P9b, 20261221212136_moved_target_event)
@@ -565,6 +567,9 @@ RULES: tuple[TableRule, ...] = (
     # read from the item itself (no subquery per row and file)
     TableRule("subscription_transfer", "org_id = %(org)s"),
     TableRule("subscription_transfer_item", "from_owner = %(org)s OR to_owner = %(org)s"),
+    # the addresses of subscriptions sealed for the org's members (ADR-1892 section 6c): every row names the org whose
+    # key seals it
+    TableRule("subscription_address", "org_id = %(org)s", append_only=True),
     # the course of the readings of the org's users' subscriptions and of the org's own (ADR-091 section 3c, ADR-1892)
     TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)
