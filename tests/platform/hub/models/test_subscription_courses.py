@@ -774,6 +774,43 @@ def test_a_token_file_takes_what_was_stored_while_its_user_was_no_operator(
     assert (again.filled, again.left) == (files, 0)  # every token file of the writer, of every step
 
 
+def test_a_token_file_reset_at_the_end_of_a_piece_is_the_entry_of_its_last_step(
+    keys: Keys, owner: psycopg.Connection[Any]
+) -> None:
+    """Review 2 of #2028 at 7eb5215d: a first fill of seat-b at step 300 reads pieces of 30,000 s (`file_sizes`, one
+    device), and the last step of a piece is taken at exactly the piece's end (`summary.series_steps`). A sample of
+    seat-b 20 minutes before the second piece's end, its five-hour window at 80 % resetting at exactly that end: the
+    later entries are built up to the end of the whole span, not of the piece (`summary.course_of`, `later_until`), so
+    that step holds the entry after the reset, as the course computed from every sample; the same with the reset one
+    step before and one step after the end."""
+    writer = keys.bill.meter.scene.writer
+    names_of = fixed_scene(keys)["names"]
+    _operator(keys, writer.id)
+    span = courses.window(300, keys.hub.clock())
+    size, longest = prepared.file_sizes((span.until - span.since).total_seconds(), 1, 300)
+    assert (size, longest) == (1, 30_000)
+    end = span.since + timedelta(seconds=2 * longest)  # the end of the second piece of the first fill
+    assert end in {piece.until for piece in prepared.pieces(span.since, span.until, 300, longest)}
+    since = span.until - timedelta(days=1)
+    at = end - timedelta(minutes=20)
+    assert since < at < end < span.until
+    query = {"names": names_of, "since": format_time(since), "until": format_time(span.until), "step": "300"}
+    names = dict(item.split(":", 1) for item in names_of.split(","))
+    series = courses.file_series(writer.id, "seat-b")
+    week = format_time(end + timedelta(days=3))
+    for shift in (-300, 0, 300):  # a step before the piece's end, at it, a step after it
+        windows = [window("five_hour", 80, format_time(end + timedelta(seconds=shift))), window("seven_day", 20, week)]
+        entry = _subscription("seat-b", "usable", fetched_at=format_time(at), windows=windows)
+        keys.bill.meter.execute(history.UPSERT_OPERATOR, keys.issuer.id, "seat-b", bucket_start(at), at, Jsonb(entry))
+        owner.execute("DELETE FROM hub.subscription_course_series WHERE series = %s", (series,))
+        run_pass(keys.hub)  # seat-b filled over its whole window, in pieces
+        expected = _computed(keys, writer.id, query, names)
+        answer = _course(keys, query)
+        for fable, key in ((False, "general"), (True, "fable")):
+            assert _without_time(answer[key]["history"]) == expected[fable], shift
+        owner.execute("DELETE FROM hub.operator_sample WHERE label = 'seat-b' AND bucket = %s", (bucket_start(at),))
+
+
 def test_a_computation_left_on_a_series_no_pass_prepares_is_cleared(keys: Keys) -> None:
     """A computation left on the series of every sample of a record (`redo_from`) that is no longer shared: the pass
     does not prepare that series and clears it (`prepared.FORGET`), so the pass that prepares the series next computes
