@@ -501,8 +501,8 @@ def known_model(value: object) -> str | None:
 
 def _blocks(facts: Mapping[str, Any]) -> bool | None:
     """The flag that is part of a Review 2's result, as the hub compares it
-    (`agent_hub.operations.reviews.result_flag`): None for facts that name `merge_blockers` (their count equals their `defects`, so `defects` alone is the result,
-    ADR-2294), else their boolean `blocks_merge`."""
+    (`agent_hub.operations.reviews.result_flag`): None for facts that name `merge_blockers` (their count equals their
+    `defects`, so `defects` alone is the result, ADR-2294), else their boolean `blocks_merge`."""
     if BLOCKERS in facts:
         return None
     value = facts.get("blocks_merge")
