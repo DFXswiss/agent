@@ -381,7 +381,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   a walk that is no sweep counts nothing, since its floor lies only 60 seconds back); kept in the hub process since its start (hub textfile, ADR-2032 S1a)
   - Type: counter
   - Labels: `hook`, `outcome` / `hook`, `reason`
-- Metric: `agent_hub_github_redeliveries_total` (redeliveries the hub asked GitHub for, ADR-2032 S1c, by outcome: `asked` - GitHub took it -, `gone` - GitHub cannot send it again, the gap closes `expired` -, `refused`, `rate_limited`, `unauthorized`, `no_answer`, and without a request `not_sent` and `error`, a failure of the step itself; Grafana rule `agent-hub-github-redelivery-refused`);
+- Metric: `agent_hub_github_redeliveries_total` (redeliveries the hub asked GitHub for, ADR-2032 S1c, by outcome: `asked` - GitHub took it -, `gone` - GitHub cannot send it again, the gap closes `expired` -, `refused`, and the webhook's own `unauthorized`, `forbidden`, `rate_limited` and `server_error`, which hold its asks; `no_answer` - none came, the gap's ask -, `unrecorded` - a pass ended before the answer's record -, and without a request `not_sent` and `error`, a failure of the step itself; Grafana rules `agent-hub-github-redelivery-refused` and `agent-hub-github-redelivery-failing`);
   kept in the hub process since its start (hub textfile); every outcome of a hook the job compares now is written from 0 on
   - Type: counter
   - Labels: `hook`, `outcome`
@@ -901,7 +901,10 @@ The rules:
   - Expression (sketch): `sum by (server, hook, closed_by) (increase(agent_hub_github_delivery_gaps_closed_total{closed_by=~"expired|import"}[1h])) > 0` - a listed delivery could not be had again, or an import of the owner's state was asked for instead
   - For: 0m
 - Rule: `agent-hub-github-redelivery-refused` (warning, ADR-2032 S1c)
-  - Expression (sketch): `sum by (server, hook, outcome) (increase(agent_hub_github_redeliveries_total{outcome=~"refused|unauthorized|rate_limited"}[1h])) > 0` - GitHub refused a redelivery of the hub; the job asks a refused one again only after its wait and at most 4 times (runbook `hub-operation.md` section 2.5)
+  - Expression (sketch): `sum by (server, hook, outcome) (increase(agent_hub_github_redeliveries_total{outcome=~"refused|unauthorized|forbidden|rate_limited|server_error"}[1h])) > 0` - GitHub refused a redelivery of the hub; a refused gap is asked again only after its wait and at most 5 times, the other four hold the webhook's asks (runbook `hub-operation.md` section 2.5)
+  - For: 0m
+- Rule: `agent-hub-github-redelivery-failing` (warning, ADR-2032 S1c)
+  - Expression (sketch): `sum by (server, hook, outcome) (increase(agent_hub_github_redeliveries_total{outcome=~"no_answer|unrecorded|not_sent|error"}[1h])) > 0` - a redelivery of the hub got no answer of GitHub: none came, a pass ended before its record, the source did not send it, or the step failed in the hub (runbook `hub-operation.md` section 2.5)
   - For: 0m
 - Rule: `agent-hub-device-start-failing` (warning, rule E-78 point 6)
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it

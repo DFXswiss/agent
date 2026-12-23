@@ -82,7 +82,8 @@ configured for, the hook lines hold only their `HELP` and `TYPE` lines. The aler
 `agent-hub-github-deliveries-lost` fires when a listed delivery is older than GitHub's three days without having
 arrived (`expired`) or an import was asked for instead (`import`) within the last hour;
 `agent-hub-github-redelivery-refused` fires when GitHub refused a redelivery of the hub (`refused`, `unauthorized`,
-`rate_limited`) within the last hour.
+`forbidden`, `rate_limited`, `server_error`) within the last hour, `agent-hub-github-redelivery-failing` when one got
+no answer of GitHub (`no_answer`, `unrecorded`, `not_sent`, `error`).
 
 The three lines of the hub's own starts come from the memory of the process (`agent_hub.health.restarts.STATE`, no
 statement): none before the start is recorded, and no line of `memory.events` where the file is not read. The alert

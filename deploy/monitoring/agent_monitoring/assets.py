@@ -45,6 +45,7 @@ RULE_UIDS = (
     "agent-hub-github-hook-unhealthy",
     "agent-hub-github-deliveries-lost",
     "agent-hub-github-redelivery-refused",
+    "agent-hub-github-redelivery-failing",
     "agent-runner-vm-broken",
     "agent-runner-store-pool-timeouts",
     "agent-runner-vm-start-failed",
