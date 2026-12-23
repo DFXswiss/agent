@@ -78,8 +78,8 @@ from typing import Any
 
 VERSION = 2
 """The version of `RULE`: raised with every change of a pattern or number (module docstring). 2 since #2310 (Review 2
-of #2194, findings 4 to 6): develop deploys to dev, where the switch `work_through` is on, so version 1 may have been
-sent there, and a rule already sent changes only with its version (as `agent_hub.movedtarget.rule.VERSION`)."""
+of #2194, findings 4 to 6): a released hub may have sent version 1 while the switch `work_through` was on, and a rule
+already sent changes only with its version (as `agent_hub.movedtarget.rule.VERSION`)."""
 VERSIONS = frozenset(range(1, VERSION + 1))
 """Every version of the rule this hub wrote, the current one and each earlier one: a report that names another one was
 matched with no rule of the hub and is refused (`agent_hub.earlystop.outbox`)."""

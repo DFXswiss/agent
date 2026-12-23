@@ -639,10 +639,10 @@ def test_the_hubs_model_takes_a_turn_absent_or_named_never_null() -> None:
 
 
 def test_a_report_of_the_rules_first_version_is_still_taken(ops: Ops) -> None:
-    """Version 1 may have been sent on dev before #2310 raised it: a guest that still holds it reports a case the hub
-    stores (`rule.VERSIONS`)."""
+    """A released hub may have sent version 1 before #2310 raised it: a guest that still holds it reports a case the
+    hub stores (`rule.VERSIONS`)."""
     assert rule.VERSION == 2
-    assert rule.VERSIONS == frozenset({1, 2})
+    assert frozenset({1, 2}) == rule.VERSIONS
     now = _now(ops)
     _task, session = ops.session()
     _turn(ops, session, now - timedelta(minutes=2))

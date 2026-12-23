@@ -1073,7 +1073,11 @@ class SessionManager:
         so the runner checks the session by the start its guest accepted, not by the start it prepared last (#2310)."""
         with self.context.journal.transaction() as db:
             self.context.state.save_session(session, db)
-            body = {"state": "sandbox_ready", "harness_version": start.harness_version, "at": self._at()}
+            body: dict[str, Any] = {
+                "state": "sandbox_ready",
+                "harness_version": start.harness_version,
+                "at": self._at(),
+            }
             if data["depth"] == 0:
                 body[questions.FIELD] = data.get(questions.FIELD)
             self.context.journal.insert(db, "session.state", body, session.id)

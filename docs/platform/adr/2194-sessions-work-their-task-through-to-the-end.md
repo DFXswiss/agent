@@ -186,7 +186,7 @@ Pull request #2310 fixes the findings of Review 2 of #2194 behind the same switc
 3. **The accepted question rule.**
    A guest with the change `WORK-THROUGH-ACCEPTED` names the rule of the start it accepted in its `session.state sandbox_ready`; the runner records exactly that rule (`agent_runner.rules.questions.observe`), so a lost answer, a changed rule, a conflicting retry and a late acceptance leave the record at what the guest holds.
 4. **The rule, version 2.**
-   German coordination before the answer verb, imperatives that ask for an answer, plan requests in a request form and open work named as finished in more word orders (decision 7 of "Early stop" and `agent_hub.earlystop.rule`); version 1 may have been sent on dev, so the version rises and the hub keeps accepting version 1 (`rule.VERSIONS`).
+   German coordination before the answer verb, imperatives that ask for an answer, plan requests in a request form and open work named as finished in more word orders (decision 7 of "Early stop" and `agent_hub.earlystop.rule`); a released hub may have sent version 1, so the version rises and the hub keeps accepting version 1 (`rule.VERSIONS`).
 5. **The texts for a refused right.**
    A subagent reports a refusal and the work it could complete to its main agent; a main session does its independent work first and then asks with `human.question` and the reason `missing_access` (`agent_runner.queries.rights`, `agent_runner.profiles`).
 6. **Switch off.**

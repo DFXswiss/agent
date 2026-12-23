@@ -137,6 +137,11 @@ def _ids(value: object) -> tuple[str, ...] | None:
     return tuple(value)
 
 
+def _turn_valid(turn: object) -> bool:
+    """A notice's `turn` in the contract's form (#2310): absent, or an integer of 1 to `TURN_MAX` (a bool is none)."""
+    return turn is None or (type(turn) is int and 1 <= turn <= TURN_MAX)
+
+
 def notice_of(value: object) -> Notice | None:
     """A notice as the hub sends it (package docstring, "Fetch"), None when any field is missing or malformed."""
     if not isinstance(value, Mapping):
@@ -149,10 +154,8 @@ def notice_of(value: object) -> Notice | None:
         return None
     if not isinstance(text, str) or not text.strip() or len(text) > TEXT_MAX:
         return None
-    if not isinstance(line, str) or not line.strip() or "\n" in line:
-        return None
     turn = value.get("turn")
-    if turn is not None and (type(turn) is not int or not 1 <= turn <= TURN_MAX):
+    if not isinstance(line, str) or not line.strip() or "\n" in line or not _turn_valid(turn):
         return None
     return Notice(str(ident), str(kind), str(session), str(prompt), text, line, covers, turn)
 
