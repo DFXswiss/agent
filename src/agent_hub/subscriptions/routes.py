@@ -564,7 +564,7 @@ async def get_org_subscriptions(
     anybody else `404 not_found`. With `records=sealed` also every subscription record sealed as stored (`records`,
     `orgowned.org_sealed`, ADR-1892 amendment of 2026-12-23), so an admin's client opens them in one request, and
     their addresses sealed for the members with the ones that are due (`addresses`, `addresses.org_addresses`, ADR-1892
-    section 6b), which that client then writes."""
+    section 6c), which that client then writes."""
     user, found, now = user_id(principal), path_id(org), context.clock()
     root = context.config.platform_root_key
     if records not in (None, "sealed"):

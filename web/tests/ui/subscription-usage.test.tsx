@@ -609,7 +609,8 @@ describe('who used how much: the full list', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search subscriptions and people' }), {
       target: { value: 'owners-own' },
     });
-    expect(address(router)).toBe('/subscriptions/usage/all#q=owners-own');
+    // in the state of the page only, never in the address (review of pull request 2260)
+    expect(address(router)).toBe('/subscriptions/usage/all');
     expect(allKeys()).toEqual([OTHER]);
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     // the two filters stand beside the search: by what the hub lists (people or none) and by its flag `own` – no
