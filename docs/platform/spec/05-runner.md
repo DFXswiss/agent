@@ -3675,7 +3675,7 @@ gateway or the provider refuses ends the request instead of Claude Code stepping
 `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `DISABLE_AUTOUPDATER=1`.
 The guest fixes no model ID.
 For `subscription` and `api_key`: `ANTHROPIC_DEFAULT_OPUS_MODEL` and `ANTHROPIC_DEFAULT_SONNET_MODEL` = the hub's
-`decisions.default_models` `{opus, sonnet}` (the catalog's `first_program_defaults`, today `claude-opus-5-6` and
+`decisions.default_models` `{opus, sonnet}` (the catalog's `first_program_defaults`, today `claude-opus-5-5` and
 `claude-sonnet-5-5`; decisions/CLI-355.md decision 9, owner decision of 2026-12-23), for every session of Claude Code:
 a session started without `--model` stays unbound and Claude Code chooses between these two as before; a model passed
 by ID is not touched by them.
@@ -3685,6 +3685,9 @@ The runner passes them unchanged (`agent_runner.sessions.start.model_body`) to a
 requires them first, so also on a VM of an older golden; with them, a guest of an older golden gets none
 (`default_models_unsupported`).
 The guest takes both or none on these accesses and sets nothing when none came.
+The release that brings the rule below ships with `claude-opus-5-5` as the Opus default; `claude-opus-5-6` becomes it
+with a later change, once every runner device carries the catalog with the 5.6 models and no VM of an older golden
+lives (decisions/CLI-355.md decision 9, rollout amendment of 2026-12-23).
 On these accesses the runner also applies the hub's `decisions.model_guest_changes` `{model_id: change}` (the catalog's
 `requires_guest_change`; the two 5.6 models need `CLI-355-default-models`; decisions/CLI-355.md decision 9, amendment of
 2026-12-23) to the VM it starts or resumes on (`agent_runner.sessions.start.known_model`, by every start, start set up

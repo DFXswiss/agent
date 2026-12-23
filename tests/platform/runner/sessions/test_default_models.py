@@ -299,16 +299,17 @@ def test_without_the_hub_s_rule_a_credential_start_fails_visibly(golden: set[str
 
 
 def test_the_default_models_go_only_to_a_guest_that_knows_both(golden: set[str]) -> None:
-    """The hub's Opus default is the 5.6 model: a guest with `CLI-355-default-models` takes the two variables and knows
-    it; a guest that takes the variables but lacks the change a default model needs (a rule naming another change)
-    fails the start visibly - the two variables count only together, so one is never left out."""
-    decided.install({"model_guest_changes": NEEDS})
+    """When the hub's Opus default is the 5.6 model (the later change of the rollout amendment to decision 9): a guest
+    with `CLI-355-default-models` takes the two variables and knows it; a guest that takes the variables but lacks the
+    change a default model needs (a rule naming another change) fails the start visibly - the two variables count only
+    together, so one is never left out."""
+    decided.install({"model_guest_changes": NEEDS, "default_models.opus": NEW_OPUS})
     found = body(selection.Choice(access="subscription", model_id=None))
     assert found["env"] == {
         "ANTHROPIC_DEFAULT_OPUS_MODEL": NEW_OPUS,
         "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5",
     }
-    decided.install({"model_guest_changes": {NEW_OPUS: "ADR-1905"}})
+    decided.install({"model_guest_changes": {NEW_OPUS: "ADR-1905"}, "default_models.opus": NEW_OPUS})
     with pytest.raises(start.StartFailed) as failed:
         body(selection.Choice(access="subscription", model_id=None))
     assert dict(failed.value.details or {})["model_guest_change"] == "ADR-1905"

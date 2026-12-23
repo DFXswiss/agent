@@ -192,6 +192,8 @@ orchestrator session delegates to a subagent.
   a row the hub answers and applies the defaults of DFX (`agent_hub.handling.settings.DEFAULTS`): `claude-fable-5-2`,
   `claude-opus-5-5`, `claude-opus-5-5`, `session`.
   Since the amendment of 2026-12-23 below they are `claude-fable-5-2`, `claude-opus-5-6`, `claude-opus-5-6`, `session`.
+  The release that brings that amendment ships with the former values `claude-fable-5-2`, `claude-opus-5-5`,
+  `claude-opus-5-5`, `session` (the rollout amendment below).
 - `GET /v1/orgs/{org}/task-handling` (`org:member`, read resource `org.task_handling`): `{settings, defaults,
   stored, set_at}` - the setting in effect, DFX's defaults, whether a row exists, and when it was set (null without).
   `PUT /v1/orgs/{org}/task-handling` (`org:admin`) with all four values: a model must be one the catalog allows for
@@ -259,6 +261,11 @@ orchestrator session delegates to a subagent.
   required model.
   Only a model that reaches the runner as an unbound preference is left out (`model_guest_unsupported`), a guard that a
   hub and runner of this change do not reach; so no VM of an older golden may run when the value is released.
+- **Amendment of 2026-12-23, the rollout** ([decisions/CLI-355.md](../decisions/CLI-355.md) decision 9, its rollout
+  amendment, pull request #2346): the release that brings the amendment above ships with the former values, DFX's
+  `executor_model` and `session_model` stay `claude-opus-5-5` in it.
+  The 5.6 Opus model becomes DFX's `executor_model` and `session_model` with a later change, once every runner device
+  carries the catalog with the 5.6 models and no VM of an older golden lives; that change goes to the hub first.
 
 ### 5. Clients
 

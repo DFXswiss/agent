@@ -21,9 +21,10 @@ const DEFAULT_ORDER =
 const STARTED_ORDER =
   "Without a chosen model: the model of your settings; the organization's model for how a task is handled applies only to a new task and to the first agent of a to-do.";
 /** The organization's role model of a task handled by one session while it has no setting of its own
- *  (`session_model` of `agent_hub.handling.settings.DEFAULTS`, ADR-1012 section 4 and its amendment: the 5.6 Opus
- *  model). */
-const ROLE_MODEL = 'claude-opus-5-6';
+ *  (`session_model` of `agent_hub.handling.settings.DEFAULTS`, ADR-1012 section 4 and its amendments: the 5.5 Opus
+ *  model for the release that brings the rule of the models' guest changes), and its label. */
+const ROLE_MODEL = 'claude-opus-5-5';
+const ROLE_LABEL = 'Claude Opus 5.5';
 
 const isCreate = (request: Request) => request.method() === 'POST' && /\/v1\/tasks$/.test(request.url());
 const isModelChange = (request: Request) =>
@@ -89,10 +90,10 @@ test('the tab "Details" changes the model of a task and clears it', async ({ pag
   // the owner's select "Model" (the DFX Work design): saved at once, no sentence about the next session
   const select = page.getByTestId('task.model.select');
   // a new task without a chosen model is stored with the organization's role model of its handling (ADR-1012
-  // section 4; the hub's defaults: `session_model` Claude Opus 5.6), and the select names the stored model
+  // section 4; the hub's defaults: `session_model` ROLE_MODEL), and the select names the stored model
   // (`task_row.model_id`, 06-web.md section 5.2b) without the line of the default entry
   await expect(select).toHaveValue(ROLE_MODEL);
-  await expect(select.locator(`option[value="${ROLE_MODEL}"]`)).toHaveText('Claude Opus 5.6');
+  await expect(select.locator(`option[value="${ROLE_MODEL}"]`)).toHaveText(ROLE_LABEL);
   await expect(page.getByTestId('task.model.select.default-order')).toHaveCount(0);
   await expect(page.getByTestId('task.model.next-turn')).toHaveCount(0);
   const chosenChange = page.waitForRequest(isModelChange);
