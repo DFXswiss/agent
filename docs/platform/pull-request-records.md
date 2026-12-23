@@ -35,7 +35,8 @@ The reason for the second part is that reviews hold pull requests today which im
   A task has no list of what remains to be done.
 - Besides reviews, these records are posted as comments today: the local CI report, the visual review, the release record, the coordinator's closing comment, the lists of findings a session posts, notices that a pull request waits or is blocked, and, in repositories that run the guard workflow, the guard's own records.
 
-Measured on the production hub on 2026-12-22 for one hour of the platform's main workgroup ([GitHub request inventory](github-request-inventory.md)): 28 comment operations of sessions, each counted with about 6 GitHub requests, and 65 `issue_comment` deliveries, each of which the hub's reader answers with a read of the pull request.
+Measured on the production hub on 2026-12-22 ([GitHub request inventory](github-request-inventory.md), section 0): the sessions of the platform's main workgroup made 28 comment operations in the measured hour, each counted with about 6 GitHub requests.
+In the hour 11:43 to 12:43 UTC the hub received 65 `issue_comment` deliveries, all of its deliveries of that event and not only those of the main workgroup, and its reader answers each with a read of the pull request.
 
 ## Principles
 
@@ -65,8 +66,8 @@ https://agent.dfx.swiss/github/DFXswiss/agent/pull/2029
 - The number exists only after GitHub created the pull request.
   The component that sends the creation to GitHub, today the runner (`agent_runner.github.pulls`), therefore writes the text a second time, with the line, as part of the same operation; a session never writes the line itself.
 - A later change of the text keeps the line: the same component puts it first whatever the session sent.
-- A change of the text on GitHub itself gets the line back by the same job, which the hub starts when the `edited` delivery arrives.
 - A pull request a person opened on GitHub directly gets the line by a job the hub starts when the `opened` delivery arrives.
+- A change of the text on GitHub itself gets the line back by a job the hub starts when the `edited` delivery arrives; it writes only when the line is not first.
 - The rule for pull request texts ([pull request text sections](adr/702-pull-request-text-sections.md), `CONTRIBUTING.md` "Pull request text") is amended: the line stands before the summary and counts for no limit.
   Both copies of the rule, the device's and the hub's, change together, and their parity test covers the line.
 - The cost is one more write per created pull request; the measured hour had 14 creations.
@@ -106,7 +107,8 @@ A record has two halves.
 - The platform already has the operation `review.verdict`: a session gives a verdict for a repository, a number and a head, with sealed text.
   Its parameters and its result are sealed for the hub today, so the hub knows that a verdict was given and by which session, and nothing of what it says (`agent_hub.mergepolicy.constraints`).
   It is extended by the clear half; no second operation appears.
-- The registration of the operation carries the clear facts beside the sealed parameters, as the registration of a review comment carries them today ([one review comment per head](adr/1145-one-review-comment-per-head.md)).
+- The registration of the operation carries the clear facts beside the sealed parameters, as the registration of a review comment carries its facts (review, run, head, defects, `blocks_merge`, posted) today ([one review comment per head](adr/1145-one-review-comment-per-head.md)).
+  Unlike that registration, which names the pull request only as a sealed link tag, it names repository and number in clear, as the hub already keeps them for every linked pull request of a core repository (`hub.core_pull_task`).
   The hub checks them: the head is the head it keeps for the pull request, the session may review this pull request, and no other review record of the same run exists for the head.
 - In the transaction that accepts the registration the hub writes the record row, one row per finding, the row of `hub.core_review` and the review columns of `hub.core_pull`.
   The rows are those the reader writes today from a parsed comment, with the record as their source instead of a comment ID.
@@ -236,7 +238,7 @@ The reviewer cannot forget it, and the finding and the to-do cannot differ.
   The count of to-dos is no condition.
   This replaces "Review 2 reports zero defects" in [a merge never waives Review 2](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) and the field `blocks_merge` of the review's machine block, which becomes the count of merge blockers.
 - Done: a task is finished when none of its pull requests is open and its list has no open to-do.
-  The hub's booking of a finished task (`task.complete`) gets this second condition.
+  Both bookings of a finished task get this second condition: the `task.complete` a session requests, and the booking the hub makes by itself once the task's pull requests are merged or closed (`agent_hub.tasks.completion`, job `contexts.pulls_done`).
 - Self-contained pull requests: the quality rule of [`docs/a38.md`](../a38.md) that a finding is fixed in the pull request holds for merge blockers.
   A to-do is fixed in a later pull request of the same task.
 - Complete tests: a missing test stays a finding and is a to-do, never a merge blocker of its own (decided by the owner on 2026-12-23).
@@ -272,6 +274,7 @@ Clear columns only; every text is a sealed event.
 | `hub.task_todo` | one to-do | ID; index on task and position; the two indexes of origin below |
 | `hub.core_review` | one review, as today | gets the record as a second possible source |
 | `hub.core_pull` | one pull request, as today | gets the counts below |
+| `hub.core_pull_decision` | one decision, as today | read by its key |
 | `hub.task` | one task, as today | gets the count of open to-dos |
 
 - `hub.pull_record` is unique on repository, number, head and run where the kind is `review`, so a head has one review record per run and any number of records of the other kinds.
@@ -282,18 +285,22 @@ Clear columns only; every text is a sealed event.
 - The tables are append-only in the sense of the rule that the hub does not delete: a state changes, a row stays, and each table is registered for history, bounds and backup like every other.
 - A record has at most 50 findings and a task at most 200 open to-dos.
   A review that finds more records the 50 that weigh most and says in its summary that it stopped; the pull request is not ready for a review of details in that state.
+  A review record whose to-dos would bring the task past 200 open to-dos is refused with its reason, and nothing of it is stored.
 - The hub stores no code: a finding names file and line, and its text is sealed.
 
 ## The Agent API
 
 | Call | Returns | Read |
 |---|---|---|
-| `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (exists) | in addition: the counts, the review record of each run at the head, the newest record of every other kind there | one row by key, then at most seven rows, each the first of an index range named above |
+| `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (exists) | also: the stored decision, the counts, the review record of each run at the head, the newest record of each other kind | two rows by key, then at most seven rows, each the first of an index range named above |
 | `GET …/pulls/{owner}/{name}/{number}/records` | the records of the pull request, newest first, 50 per page | one index range |
+| `GET …/pulls/{owner}/{name}/{number}/todos` | the to-dos this pull request left, with their state, 50 per page | one index range |
 | `GET …/records/{record}/findings` | the findings of one record, at most 50 | one index range |
 | `GET /v1/tasks/{task}/todos` | the to-dos of a task, 50 per page | one index range |
 
-The texts come through the events of the workgroup, which the browser already reads and opens.
+- The stored decision is the row of `hub.core_pull_decision` with its blockers (`blockers`), written by the job `evaluation.decide` behind the switch `e93_agent_db_authority`.
+  No route serves it today; serving it is the change of its own that [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) names, with its contract, rights and read log.
+- The texts come through the events of the workgroup, which the browser already reads and opens.
 
 ### Why every call stays within 100 ms
 
