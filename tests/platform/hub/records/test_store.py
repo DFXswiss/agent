@@ -86,6 +86,12 @@ def review(scene: Scene, *findings: Finding, run: int = 1, head: str = HEAD, at:
     )
 
 
+def ci_facts(at: datetime) -> store.CiFacts:
+    """The facts of a local CI run of one passed job that recorded its report at `at` (a record of kind `local_ci`)."""
+    job = store.CiJob(job="pytest", outcome="pass", exit=0, duration_ms=1000, timeout_ms=600_000)
+    return store.CiFacts(base="e" * 40, ran_at=at, runner_version=None, private=True, omitted=None, jobs=(job,))
+
+
 def other(scene: Scene, kind: str, at: datetime, head: str = HEAD) -> NewRecord:
     hub = kind in lists.HUB_KINDS
     return NewRecord(
@@ -98,6 +104,7 @@ def other(scene: Scene, kind: str, at: datetime, head: str = HEAD) -> NewRecord:
         session=None if hub else scene.session,
         task=None if hub else scene.task,
         at=at,
+        ci=ci_facts(at) if kind == "local_ci" else None,
     )
 
 

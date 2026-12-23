@@ -2,7 +2,7 @@
 
 The concept is [pull request records](../../docs/platform/pull-request-records.md), section "The local CI record".
 
-Additive contract change (ADR-027 section 3) behind the feature switches `pull_records`, `pull_records_local_ci` (the switch of the kind) and `records_decide` (`src/agent_hub/features.json`, all off).
+Additive contract change (ADR-027 section 3) behind the feature switches `pull_records`, `pull_records_local_ci` (the switch of the kind) and `records_decide` (`src/agent_hub/features.json`).
 While `pull_records` or `pull_records_local_ci` is off the hub ignores the new field, stores no record, and every existing answer stays as it was.
 With `pull_records` and `pull_records_local_ci` on the record is stored beside the report comment; with `records_decide` on as well the record alone counts and the comment is not posted (owner decision of 2026-12-23: one hard switch, no comparison of comment and record).
 
@@ -28,7 +28,7 @@ With `pull_records` and `pull_records_local_ci` on the record is stored beside t
   - `{records: false, reason}` (`switch`, `not_core`) where the comments decide, or `{records: true, head_sha, pull, local_ci: [{ran_at, base_sha, private, omitted, jobs}]}`, at most 20 records, newest run first.
 - Contract: `audit/read.device.core_local_ci.json` and the audit action `read.device.core_local_ci` (`enums/audit-actions.json`).
 - Contract: `api/config.response.json`
-  - Added: the feature `pull_records_local_ci`, the switch of the kind `local_ci`, off.
+  - Added: the feature `pull_records_local_ci`, the switch of the kind `local_ci`.
 
 ## Hub
 

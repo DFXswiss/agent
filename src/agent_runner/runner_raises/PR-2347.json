@@ -1,1 +1,1 @@
-{"kind": "rule", "reason": "an older runner names no local CI record in the registration of a local CI report"}
+{"kind": "rule", "reason": "an older runner names no local CI record or unreadable report in the registration of a local CI report, posts the report although the hub answers post false or refuses the registration while pull_records, pull_records_local_ci and records_decide are on, and its approval gate never reads the local CI records of GET /v1/device/core-local-ci"}

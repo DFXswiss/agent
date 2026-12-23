@@ -183,7 +183,7 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
 
 ### The local CI record
 
-The local CI record is stored by check H3g of the registration (`agent_hub.operations.local_ci_records`) while the switches `pull_records` and `pull_records_local_ci` are on (the switch of the kind, one line of `src/agent_hub/features.json`, off).
+The local CI record is stored by check H3g of the registration (`agent_hub.operations.local_ci_records`) while the switches `pull_records` and `pull_records_local_ci` are on (the switch of the kind, one line of `src/agent_hub/features.json`).
 Owner decision of 2026-12-23: no comparison phase and one hard switch, so record and comment never count side by side in operation.
 With `pull_records` or `pull_records_local_ci` off the report comment holds exactly as before; with both on the record is stored beside the comment, which still counts; with `records_decide` on as well the record alone counts.
 How it decides the details the order left open:
