@@ -73,9 +73,8 @@ https://agent.dfx.swiss/github/DFXswiss/agent/pull/2029
 - A later change of the text keeps the line: the same component puts it first whatever the session sent.
 - A pull request a person opened on GitHub directly gets the line by a job the hub starts when the `opened` delivery arrives.
 - A change of the text on GitHub itself gets the line back by a job the hub starts when the `edited` delivery arrives; it writes only when the line is not first.
-- That job must not lose a crossing update: when an update of a session or a person whose text already carries the line crosses the job's own write, the newer text stays on GitHub, never the job's older one.
-  An update crosses the write when GitHub's own time of the update (the delivery's `updated_at`) lies within a short, fixed window before or after GitHub's time of the job's write (the `updated_at` GitHub answers the write with); the moment the hub notes the delivery does not count.
-  What remains open is named below ("How the hub's job works").
+- That job reads the current text right before it writes and writes exactly that text with the line first.
+  An edit of a person that reaches GitHub between that read and that write is overwritten; this gap is accepted, and GitHub keeps the earlier text in the edit history of the description.
 - The rule for pull request texts ([pull request text sections](adr/702-pull-request-text-sections.md), `CONTRIBUTING.md` "Pull request text") is amended: the line stands before the summary and counts for no limit.
   Both copies of the rule, the device's and the hub's, change together, and their parity test covers the line.
 - The cost is one more write per created pull request; the measured hour had 14 creations.
@@ -90,22 +89,13 @@ How the line is built (pull request #2279, behind the switch `pull_page_link`):
 
 How the hub's job works (pull request #2319, `agent_hub.pulls.page_link`, behind the same switch):
 
-- The job takes the text from the `opened` or `edited` delivery the relay hands to the pull reader, never from a read, and waits a few seconds after noting it so that a newer delivery of the same pull request replaces the older one.
-- It writes only when the line is not first, through the hub's coordination writer with the operation `pull.text`, which sends nothing but the text, outside every request of the Agent API.
-- Right before a write it looks for a newer stored delivery of the same pull request; with one it writes nothing and judges the newer one.
-- The echo of its own write is never noted.
-- A crossing update within the window is written: a noted delivery that is no echo, whose text is none of the texts whose write GitHub confirmed for that pull request and whose `updated_at` lies within the window of GitHub's `updated_at` of such a write is written once with the line first, also when it carries the line already, however late the hub notes it.
-  A write GitHub did not confirm is sent again on the retry; a write whose echo arrived costs no further one.
-- "The start" below is the job's first read of its start window after a start of the hub or a switch-on.
-- The texts the job wrote live in its memory; after the start, the App's own `edited` delivery of the pull request that the hub stored before the start stands for the job's write, with its text and its `updated_at`, read from the rows the job's bounded statements read anyway.
-  An App delivery stored after the start is a session's write like any other: it replaces an older note, and the job writes nothing over it.
-  A text with the line first waits until the job has read the deliveries stored before it; it spends a try only while that reading does not move on, so it is given up only after a bounded number of passes of a stalled reading.
-- What remains, where a crossing update stays as GitHub holds it or another text is written over it:
-  - an update whose `updated_at` lies outside the window;
-  - after the start, an update whose crossed write's delivery the hub did not store before the start, or stored before the start window;
-  - after the start, a text with the line first while the reading of the stored deliveries stalls for a bounded number of passes;
-  - a crossing write that stays undecided for a bounded number of tries;
-  - after the start, a session's write through the App stored before the start may be taken for the job's write, and a person's older note within the window of it is then written over it with the line first.
+- An `opened` or `edited` delivery the relay hands to the pull reader notes the pull request in memory, bounded; the job waits a few seconds after noting it so that a newer delivery of the same pull request replaces the older one.
+- When the delivery's text has the line first, nothing is read or written.
+- Otherwise the job reads the pull request's current text from GitHub right before it writes; when the line is first, nothing is written, else it writes exactly that read text with the line first, once.
+  Both requests go through the hub's coordination writer, DFX Agent's App with the operation `pull.text`, which writes nothing but the text, outside every request of the Agent API.
+- A request without a usable answer, or one GitHub's rate limit answered, is tried again later with a fresh read, a bounded number of times.
+- After a start of the hub, a switch-on or a note left out for its bound, the job reads the stored deliveries again in bounded pages.
+- The one gap: an edit of a person between the job's read and its write is overwritten by the write; it is accepted, and GitHub keeps the earlier text in the edit history of the description.
 
 ### What a record is
 
@@ -460,10 +450,8 @@ Each step is complete in itself and behind its own switch.
   The link line comes in two steps.
   First the runner's write and the rule for pull request texts (pull request #2279).
   Then the hub's job for pull requests opened or edited on GitHub (pull request #2319, `agent_hub.pulls.page_link`), which follows in this step after #2279 was merged.
-  It carries the fix its review named: when a noted delivery is not the job's own echo, its text differs from the texts whose write GitHub confirmed for that pull request and its `updated_at` lies within the window of GitHub's `updated_at` of such a write, the job writes that text with the line first (`put_first`) once, and GitHub's answer to that write is the outcome.
-  After the start (the job's first read of its start window after a start of the hub or a switch-on) the App's own delivery of the pull request stored before the start stands for the job's write; one stored after it never does.
-  Its tests are "crossing text already carries the line", a crossing update the relay hands on late, a later edit outside the window that costs no write, a crossing write without an answer that is sent again, a start between the write and the crossing update, a waiting note while the reading moves on and while it stalls, a session's creation and a session's write after a person's note that cost no write.
-  What remains is listed exactly in "How the hub's job works": an update outside the window; after the start an update whose crossed write's delivery the hub did not store before the start or stored before the start window; a stalled reading after the start; a crossing write that stays undecided; and after the start a session's App write stored before it that is taken for the job's write, over which a person's older note within the window is then written.
+  It reads the current text right before it writes and writes exactly that text with the line first (`put_first`) once; a request without a decision is tried again with a fresh read, a bounded number of times.
+  Its one gap is accepted: an edit of a person between the read and the write is overwritten, and GitHub keeps the earlier text in the edit history of the description.
   Its figures at production's volume are open ([F-PR2319](hub-call-inventory/F-PR2319.md)), and the switch `pull_page_link` stays off until they are recorded.
 - The other kinds of record follow the review, one kind at a time.
 - All other repositories, after the core repositories: the hub keeps repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request` and `github.push`.
