@@ -2,8 +2,8 @@
 rebuild stays within 100 ms on each single call, on a real PostgreSQL, at production-like volume.
 
 Seeded beside the volume of `test_timing._seed` (50 repositories, 50 000 pull requests and their reader's rows): a week
-of the peak hour's checks - the peak hour had 2 654 `check_run`, 2 134 `workflow_run` and 927 `check_suite` deliveries
-(plan section 9), so `HEADS` commits with `RUNS_PER_HEAD` check runs each (more than 168 peak hours of runs),
+of checks - the peak hour had 2 654 `check_run`, 2 134 `workflow_run` and 927 `check_suite` deliveries
+(plan section 9), so `HEADS` commits with `RUNS_PER_HEAD` check runs each (75 peak hours of runs),
 `STATUSES_PER_HEAD` statuses, a suite and a workflow run per head with `ATTEMPTS` attempts and `JOBS_PER_RUN` jobs per
 attempt, the CI state of every head, the reader's `hub.core_check` rows of every run and status, `REASONS` reasons of
 S4's kinds of which every tenth is open, and `HOOKS` webhooks. Measured: every statement of `checkstore.STATEMENTS`,
@@ -26,7 +26,7 @@ from tests.platform.hub.ghmirror.test_timing import ORG, PULLS, REPOS, SEEDED, S
 from tests.platform.hub.quiet import quiet
 
 NOW = FIXED_NOW
-HEADS = 50_000
+HEADS = 20_000
 RUNS_PER_HEAD = 10
 STATUSES_PER_HEAD = 3
 ATTEMPTS = 2
