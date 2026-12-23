@@ -165,9 +165,11 @@ def _seed(owner: psycopg.Connection[Any], *, raw: bool = True) -> None:
         (ORG, NOW),
     )
     owner.execute(
-        "INSERT INTO hub.gh_compare (id, subject, cause, fields, since) SELECT id, 'pull',"
-        " CASE WHEN number %% 50 = 0 THEN 'mirror_behind' ELSE 'not_projected' END, '{}', %s FROM hub.core_pull",
-        (NOW,),
+        "INSERT INTO hub.gh_compare (id, subject, cause, fields, since, held_since) SELECT id, 'pull',"
+        " CASE WHEN number %% 50 = 0 THEN 'mirror_behind' ELSE 'not_projected' END, '{}', %s,"
+        " CASE WHEN number %% 50 = 0 THEN %s::timestamptz - (number %% 1000) * interval '1 second' END"
+        " FROM hub.core_pull",
+        (NOW, NOW),
     )
     owner.execute(
         "INSERT INTO hub.gh_compare (id, subject, cause, fields, since) SELECT id, 'review', 'not_projected', '{}', %s"
@@ -434,15 +436,17 @@ def _held_by_pages(writer: psycopg.Connection[Any], migrated_db: HubDatabase) ->
 
 
 COMPARE_COUNT = {
-    "day": NOW.date(),
-    "subject": "pull",
-    "found": ["mirror_behind", "not_projected", "tie"],
-    "found_counts": [3, 2, 1],
-    "figures": ["count", "count", "count", "difference", "difference"],
-    "names": ["mirror_behind", "not_projected", "tie", "equal", "not_projected"],
-    "counts": [3, 2, 1, 6, -6],
+    "days": [NOW.date()] * 4,
+    "outcomes": ["pull", "pull", "pull", "settled"],
+    "names": ["mirror_behind", "not_projected", "tie", "pull"],
+    "counts": [3, 2, 1, 4],
+    "figures": ["count", "count", "count", "count", "difference", "difference", "held"],
+    "labels": ["pull", "pull", "pull", "settled", "pull", "pull", "pull"],
+    "total_names": ["mirror_behind", "not_projected", "tie", "pull", "equal", "not_projected", "mirror_behind"],
+    "total_counts": [3, 2, 1, 4, 6, -6, -4],
 }
-"""A page's `compare.COUNT`: three new differences counted and six rows moved from one cause to another."""
+"""A page's `compare.COUNT`: six new differences counted, four held ones settled, six rows moved from one cause to
+another and four holds ended."""
 
 
 def _compare(writer: psycopg.Connection[Any]) -> None:
@@ -464,24 +468,35 @@ def _compare(writer: psycopg.Connection[Any]) -> None:
     _uses(writer, compare.POSITION, ("compare_pull",), "gh_position_pkey")
     _uses(writer, compare.MOVE, (None, NOW, "compare_pull"), "gh_position_pkey")
     _uses(writer, compare.COUNT, COMPARE_COUNT, "gh_count_pkey", "gh_total_pkey")
+    due = ("pull", NOW - compare.SETTLE, compare.DUE_LIMIT)
+    _uses(writer, compare.DUE, due, "gh_compare_held")
+    held = [row[0] for row in writer.execute(compare.DUE, due).fetchall()]
+    assert len(held) == compare.DUE_LIMIT  # 850 of the 1 000 seeded holds have run out: one bounded page of them
+    _uses(writer, compare.PULLS_AT, (held,), "core_pull_pkey", "gh_repo_full_name", "gh_pull_repository_id_number_key")
     page = (compare.FIRST, compare.PAGE)
     with writer.transaction(force_rollback=True):
         _each_call("compare.PULLS", lambda: writer.execute(compare.PULLS, page).fetchall())
+        _each_call("compare.PULLS_AT", lambda: writer.execute(compare.PULLS_AT, (held,)).fetchall())
         _each_call("compare.REVIEWS", lambda: writer.execute(compare.REVIEWS, page).fetchall())
         _each_call("compare.STORED", lambda: writer.execute(compare.STORED, (ids,)).fetchall())
+        _each_call("compare.DUE", lambda: writer.execute(compare.DUE, due).fetchall())
         _each_call("compare.POSITION", lambda: writer.execute(compare.POSITION, ("compare_pull",)).fetchone())
         _each_call("compare.MOVE", lambda: writer.execute(compare.MOVE, (None, NOW, "compare_pull")))
-        written = ("pull", NOW, ids, ["mirror_behind"] * len(ids), ["draft"] * len(ids))
+        written = ("pull", NOW, ids, ["mirror_behind"] * len(ids), ["draft"] * len(ids), [NOW] * len(ids))
         _each_call("compare.WRITE", lambda: writer.execute(compare.WRITE, written))
         _each_call("compare.LOCK", lambda: writer.execute(compare.LOCK).fetchone())
         _each_call("compare.COUNT", lambda: writer.execute(compare.COUNT, COMPARE_COUNT))
         _each_call("compare.compare_page pull", lambda: compare.compare_page(writer, "pull", NOW))
         _each_call("compare.compare_page review", lambda: compare.compare_page(writer, "review", NOW))
+        # each call decides the next page of held rows whose hold ran out (850 seeded: a few pages, then none)
+        _each_call("compare.due_page", lambda: compare.due_page(writer, NOW))
     assert set(compare.STATEMENTS) == {
         compare.LOCK,
         compare.PULLS,
+        compare.PULLS_AT,
         compare.REVIEWS,
         compare.STORED,
+        compare.DUE,
         compare.WRITE,
         compare.COUNT,
         compare.POSITION,
@@ -527,6 +542,7 @@ def _figures(writer: psycopg.Connection[Any]) -> None:
     found = figures.measure(writer, NOW)
     assert (found.behind, len(found.deliveries)) == (100, 80)
     assert sum(count for _subject, _cause, count in found.differences) == PULLS + REVIEWS_COMPARED
+    assert found.held == (("pull", "mirror_behind", PULLS // 50),)  # the seeded holds, read from their total
     assert sum(count for _kind, _cause, count in found.reasons) == REASONS // REASONS_EVERY
     for statement in figures.STATEMENTS:
         _each_call(_name(figures, statement), functools.partial(writer.execute, statement))

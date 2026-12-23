@@ -52,7 +52,7 @@ def stored_totals(connection: Connection) -> dict[tuple[str, str, str], int]:
 
 
 def test_the_bound_of_the_totals_rows() -> None:
-    assert totals.ROWS_MAX == 4 * (totals.NAMES_MAX + 1) + 4 + 14 + 16 + 25 == 303
+    assert totals.ROWS_MAX == 4 * (totals.NAMES_MAX + 1) + 4 + 14 + 2 + 16 + 4 + 25 == 309
     assert figures.TOTALS == totals.READ
 
 
@@ -174,13 +174,14 @@ def test_a_page_must_hold_more_rows_than_one_object_s_open_reasons(writer: Conne
 
 def _moved(subject: str, cause: str, rows: int) -> dict[str, Any]:
     return {
-        "day": NOW.date(),
-        "subject": subject,
-        "found": [],
-        "found_counts": [],
+        "days": [],
+        "outcomes": [],
+        "names": [],
+        "counts": [],
         "figures": ["difference"],
-        "names": [cause],
-        "counts": [rows],
+        "labels": [subject],
+        "total_names": [cause],
+        "total_counts": [rows],
     }
 
 

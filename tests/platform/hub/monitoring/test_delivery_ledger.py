@@ -775,6 +775,8 @@ def test_the_route_shows_the_mirror_s_figures_while_its_switch_is_on(scene: Scen
         "reasons": [],
         "differences": [],
         "differences_found": [],
+        "held": [],
+        "settled": [],
         "rebuild": "none",
     }
     assert scene.stored() == 2
