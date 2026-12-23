@@ -48,6 +48,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER
 from agent_hub.http import timing
@@ -741,10 +742,14 @@ def test_a_second_program_task_of_the_private_organization_is_measured(
     assert figure < BOUND, f"POST /v1/tasks, second program, {scene}: slowest {figure * 1000:.1f} ms (hub)"
 
 
-REVIEW_ORGS = ((3, "first"), (3, "last"), (20, "last"))
+REVIEW_ORGS = ((3, "first", "limits"), (3, "last", "limits"), (20, "last", "limits"), (20, "last", "readings"))
 """The scenes of `test_a_preferred_reviewer_of_the_private_organization_is_measured`: how many organizations the writer
-is an active admin of, each holding its own subscription of the second program, and which of their records is free -
-the first, or only the last (every earlier one used up, so the reviewer's walk checks each record's quota)."""
+is an active admin of, each holding its own subscription of the second program; which of their records is free - the
+first, or only the last (every earlier one used up, so the reviewer's walk checks each record's quota); and what used
+the earlier ones up. `review2_fallback.quota_used_up` reads the record's limits first (one statement) and stops there
+when a stored limit (`exhausted`, `blocked`, a refused model) already holds; only otherwise it reads the newest family
+reading (a second statement). So with `limits` each used-up record costs one statement, with `readings` - no limit
+stored, the newest reading's window used up - two, the expensive path."""
 
 
 def _exhausted(keys: Keys, orgs: list[str], records: list[str]) -> None:
@@ -757,6 +762,25 @@ def _exhausted(keys: Keys, orgs: list[str], records: list[str]) -> None:
             new_id(), used, now - timedelta(minutes=1), now + timedelta(days=365), orgs[0], session,
             keys.device.id, now,
         )  # fmt: skip
+
+
+def _read_up(keys: Keys, orgs: list[str], records: list[str]) -> None:
+    """Every record of `records` used up by its newest reading only (no limit kept): the week's window at 100 %,
+    resetting long after the test (`hub.subscription_quota`, read by `subscriptions.store.family_reading`)."""
+    now = keys.hub.clock()
+    windows = json.dumps(
+        [{"window": "seven_day", "used_percent": 100.0, "resets_at": format_time(now + timedelta(days=365))}]
+    )
+    for org, used in zip(orgs, records, strict=False):
+        keys.execute(
+            "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
+            " VALUES (%s, %s, %s, false, %s, %s)",
+            used,
+            org,
+            windows,
+            now,
+            keys.device.id,
+        )
 
 
 def _also_acts_in(keys: Keys, device: Any, orgs: list[str]) -> None:
@@ -779,7 +803,7 @@ def _also_acts_in(keys: Keys, device: Any, orgs: list[str]) -> None:
     keys.execute("UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [ADMIN_PRIVATE], device.id)
 
 
-@pytest.fixture(params=REVIEW_ORGS, ids=lambda param: f"{param[0]}-orgs-{param[1]}-free")
+@pytest.fixture(params=REVIEW_ORGS, ids=lambda param: f"{param[0]}-orgs-{param[1]}-free-by-{param[2]}")
 def review_scene(
     keys: Keys, migrated_db: HubDatabase, bound: None, request: pytest.FixtureRequest
 ) -> tuple[str, str, str]:
@@ -787,9 +811,11 @@ def review_scene(
     as its workgroup's default (its task is a first-program task, whose Review 2 the preferred model of the second
     program takes), and a working main session of such a task (`test_review_child._main`: the other device has room
     for review children and runs the program); that device acts in every admin organization (`_also_acts_in`). With
-    `last` every record but the last organization's is used up. Loaded as the fixture's setup. `(the scene's name, the
-    parent session, the record every reviewer takes)`."""
-    count, free = request.param
+    `last` every record but the last organization's is used up - by a stored limit (`limits`, `_exhausted`: one
+    statement of `quota_used_up` per record) or by its newest reading alone (`readings`, `_read_up`: two statements per
+    record). Loaded as the fixture's setup. `(the scene's name, the parent session, the record every reviewer
+    takes)`."""
+    count, free, by = request.param
     with statement_budget.fixture_setup("review_scene"):
         orgs = sorted(_program_task_scene(keys, count, default=False))
         records = [
@@ -799,11 +825,14 @@ def review_scene(
             for org in orgs
         ]
         if free == "last":
-            _exhausted(keys, orgs, records[:-1])
+            (_exhausted if by == "limits" else _read_up)(keys, orgs[:-1], records[:-1])
         _task, parent, _ops = _main(keys)
         _also_acts_in(keys, keys.issuer, orgs)
         quiet(migrated_db, *SEEDED)
-    return f"{count} admin organizations with a record, the {free} free", parent, records[0 if free == "first" else -1]
+    scene = f"{count} admin organizations with a record, the {free} free"
+    if free == "last":
+        scene += f", the others used up by {'stored limits' if by == 'limits' else 'their newest readings'}"
+    return scene, parent, records[0 if free == "first" else -1]
 
 
 @pytest.mark.timing
@@ -814,8 +843,9 @@ def test_a_preferred_reviewer_of_the_private_organization_is_measured(
     """`POST /v1/device/operations` with a Review 2 `subagent.request` for the preferred model of the second program
     (ADR-1882 decision 4) of a task of the private organization, which holds no record of its own (V33): the
     registration's reviewer decision (`review_child._access`) walks the admin organizations' records in the access
-    walk's order, checking each one's quota (`review2_fallback.quota_used_up`: its limits, its newest family reading) up
-    to the first free one - one with the first free, all of them with only the last free (`REVIEW_ORGS`) - and the
+    walk's order, checking each one's quota (`review2_fallback.quota_used_up`: its limits, and its newest family reading
+    only when no stored limit holds) up to the first free one - one with the first free, all of them with only the last
+    free, the others used up by stored limits or by their readings alone (`REVIEW_ORGS`) - and the
     child's own access decision runs the walk again on its device. Every one of `TRIES` requests by the hub's own
     measure (`_hub_each`), held to `BOUND` each; each accepted, with no fallback: the child runs the preferred model on
     the second program's subscription, ordered the free organization's record."""

@@ -1363,6 +1363,43 @@ def test_with_the_switch_off_the_reviewer_falls_back_as_before(keys: Keys, monke
     assert found.reason == review2_fallback.QUOTA
 
 
+def _reviewer_admin_orgs(keys: Keys, private: str) -> list[str]:
+    """The organizations the reviewer's access reads for the private organization (`shared.admin_orgs` without a
+    device, the reading of the views)."""
+    with keys.hub.pool.connection() as connection:
+        return shared.admin_orgs(connection, private, keys.bill.scene.writer.id, on=True)
+
+
+def test_the_reviewer_passes_over_an_admins_organization_without_a_record(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An organization the private organization is served for may hold no record of the second program: the reviewer
+    passes over it (`if served in held`) to the next one in the walk's order. Here the earlier one - by ID - holds none
+    and the scene's organization a free record: the preferred model is kept, on that record."""
+    _accepted(monkeypatch, accepted=True)
+    private, _claude, session = _scene(keys)
+    empty = _admin_org(keys, first=True)  # eligible, sorts first, holds no record of the family
+    _program_record(keys, keys.org)
+    assert _reviewer_admin_orgs(keys, private) == sorted([empty, keys.org])
+    held = combinations.find(combinations.CODEX, combinations.OPENAI, combinations.SUBSCRIPTION)
+    assert _reviewer_decision(keys, private, session, ON) == held
+
+
+def test_without_an_admins_organization_holding_a_record_the_reviewer_falls_back_as_before(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Organizations the private organization is served for, none of them holding a record of the second program, and
+    no record of the private organization or the owner: the reviewer falls back to the base model with `credential`,
+    exactly as develop's reviewer does without any record."""
+    _accepted(monkeypatch, accepted=True)
+    private, _claude, session = _scene(keys)
+    empty = _admin_org(keys, first=True)
+    assert _reviewer_admin_orgs(keys, private) == sorted([empty, keys.org])
+    found = _reviewer_decision(keys, private, session, ON)
+    assert isinstance(found, review2_fallback.Fallback), found
+    assert (found.reason, found.preferred) == (review2_fallback.CREDENTIAL, ASTRA)
+
+
 # --- the second program's reads in a pass of `decide_again`, and the lazy steps (ADR-1191 section 4) ---
 
 

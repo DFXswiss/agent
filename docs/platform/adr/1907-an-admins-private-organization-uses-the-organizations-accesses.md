@@ -162,6 +162,7 @@ Review 1 of fd3df5b found it; the coordinating session decided on 2026-12-23, fo
   On the head after e2c0a48 the decision took 1.4 to 5.6 ms (an X 4.4 to 7.9 ms) and that request 25.4 to 47.5 ms.
   The preferred reviewer's `subagent.request` of a task of P (`test_a_preferred_reviewer_of_the_private_organization_is_measured`, through the registration route), by the hub's measure of each of 20 requests:
   27.3 to 37.2 ms at 3 admin organizations with the first free, 26.6 to 41.2 ms at 3 and 30.2 to 43.3 ms at 20 with only the last free (every quota checked); none at 100 ms or more ([V33](../hub-call-inventory/V33.md)).
+  Each used-up record costs one statement of `quota_used_up` when a stored limit holds, two when only its newest reading shows it used up; at 20 organizations used up by their readings alone the request took 34.3 to 71.7 ms on the head after 9483db7, none at 100 ms or more.
 - No index and no migration: the plans use the existing keys.
 - Figures: the timing test `tests/platform/hub/models/test_admin_private_access_timing.py`, recorded in the pull request.
 - At 1,000 released records the release statement of ADR-788 (`shared.RELEASED`) passed the JIT thresholds; its repair is a pull request of its own (#1930, merged before this one).
