@@ -2348,9 +2348,9 @@ queries).
 The hub sends one `GET` of the store's `query_range` and answers `{result_type, entries: [{ts, labels, line}],
 series, rows_total, truncated}`: the lines of every stream merged and ordered by time (each cut to 2000 characters), or
 the series of a metric query; `truncated` when the answer would exceed 200 KiB.
-Only a session that runs on an Anthropic
-model reads logs, and only while every running session of its task does; once a task read logs, its sessions stay on
-Anthropic models.
+Only a session that runs on an own model access of the first or the second agent program reads logs (not DFX access
+or another provider), and only while every running session of its task does; once a task read logs, its sessions stay
+on such accesses.
 A LogQL error is `params_invalid` with the store's message; a workgroup that is not released is
 `rights_denied`; at most 2 queries of a task owner run at once, 20 per minute per task owner and per task, 4 on the
 whole platform (`limit_exceeded`).
