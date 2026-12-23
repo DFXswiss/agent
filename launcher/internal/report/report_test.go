@@ -46,3 +46,17 @@ func TestTheReportCarriesTheVMsTheirGrowthAndNeverANullList(t *testing.T) {
 		t.Fatal("MiB rounds down")
 	}
 }
+
+// A figure in MiB beyond the contract's 16 TiB is reported at the bound, at the bound and one below it as it is.
+func TestAFigureInMiBStaysWithinTheContract(t *testing.T) {
+	if MiB(MaxMiB<<20) != MaxMiB || MiB((MaxMiB+1)<<20) != MaxMiB || MiB((MaxMiB-1)<<20) != MaxMiB-1 {
+		t.Fatal("MiB leaves the contract's bound")
+	}
+	huge := []state.Instance{{VMID: "vm-0000000a", State: state.Running, AllocatedMiB: MaxMiB + 1, DiskMiB: 4 * MaxMiB},
+		{VMID: "vm-0000000b", State: state.Running, AllocatedMiB: 0, DiskMiB: 4 * MaxMiB}}
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	got := Build("1.0.0", now, now, huge, nil, Capacity{}, Health{}, nil, nil)
+	if got.Capacity.VMDisks[0].AllocatedMiB != MaxMiB || got.Capacity.DiskGrowthMiB != MaxMiB {
+		t.Fatalf("%+v", got.Capacity)
+	}
+}

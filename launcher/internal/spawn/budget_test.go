@@ -31,7 +31,7 @@ func TestTheFifthConcurrentStartIsRefusedAndReported(t *testing.T) {
 	c := &clock{now: time.Unix(1_800_000_000, 0)}
 	budget := New(c.Now)
 	// a process past its first minute: the bounds of L2 alone
-	c.advance(Settle)
+	c.advance(Hold)
 	var releases []func()
 	for i := 0; i < MaxConcurrent; i++ {
 		release, err := budget.Acquire()
@@ -60,7 +60,7 @@ func TestTheFifthConcurrentStartIsRefusedAndReported(t *testing.T) {
 func TestTheSixtyFirstStartInAMinuteIsRefusedAndReported(t *testing.T) {
 	c := &clock{now: time.Unix(1_800_000_000, 0)}
 	budget := New(c.Now)
-	c.advance(Settle)
+	c.advance(Hold)
 	for i := 0; i < PerMinute; i++ {
 		release, err := budget.Acquire()
 		if err != nil {
@@ -84,96 +84,105 @@ func TestTheSixtyFirstStartInAMinuteIsRefusedAndReported(t *testing.T) {
 	release()
 }
 
-// A process that ends after 60 starts and the process launchd starts at once in its place: the new one starts no
-// fresh 60 at once but at most one a second until its first minute has passed, then its bounds of L2 alone; a budget
-// for tests (NewBounded) has no such spacing.
-func TestTwoProcessesWithinOneMinuteNeverStartAFreshMinuteAtOnce(t *testing.T) {
+// A process that ends after 60 starts and the process launchd starts at once in its place, which tries a start every
+// 100 ms: the starts of both processes together never exceed PerMinute in any 60 seconds of the shared clock, the new
+// one starts nothing during its Hold and its bounds of L2 alone after it; a budget for tests (NewBounded) has no hold.
+func TestTwoProcessesNeverExceedTheMinuteBoundTogether(t *testing.T) {
 	c := &clock{now: time.Unix(1_800_000_000, 0)}
-	first := New(c.Now)
-	c.advance(Settle)
-	for i := 0; i < PerMinute; i++ {
-		release, err := first.Acquire()
+	var starts []time.Time
+	try := func(budget *Budget) bool {
+		release, err := budget.Acquire()
 		if err != nil {
-			t.Fatalf("start %d of the first process refused: %v", i+1, err)
+			return false
 		}
+		starts = append(starts, c.Now())
 		release()
+		return true
+	}
+	first := New(c.Now)
+	c.advance(Hold)
+	for i := 0; i < PerMinute; i++ {
+		if !try(first) {
+			t.Fatalf("start %d of the first process refused", i+1)
+		}
 		c.advance(100 * time.Millisecond)
 	}
 	second := New(c.Now)
-	admitted := 0
-	for i := 0; i < 10*PerMinute; i++ {
-		if release, err := second.Acquire(); err == nil {
-			admitted++
-			release()
+	held := 0
+	for i := 0; i < 20*PerMinute; i++ {
+		if !try(second) && c.Now().Sub(time.Unix(1_800_000_000, 0)) < 3*Hold {
+			held++
 		}
 		c.advance(100 * time.Millisecond)
 	}
-	// 60 s of tries every 100 ms: one a second, the first at once
-	if admitted != int(Settle/Spacing) {
-		t.Fatalf("the new process started %d calls in its first minute", admitted)
-	}
-	if _, _, refusals := second.Counts(); refusals != uint64(10*PerMinute-admitted) {
-		t.Fatalf("refusals %d", refusals)
-	}
-	// past its first minute the spacing ends: four at once, once the starts of that minute left the window
-	c.advance(Settle)
-	for i := 0; i < MaxConcurrent; i++ {
-		if _, err := second.Acquire(); err != nil {
-			t.Fatalf("start %d after the first minute refused: %v", i+1, err)
+	for i, at := range starts {
+		within := 0
+		for _, other := range starts[i:] {
+			if other.Sub(at) < window {
+				within++
+			}
 		}
+		if within > PerMinute {
+			t.Fatalf("%d starts of both processes within the minute from %v", within, at)
+		}
+	}
+	if len(starts) <= PerMinute {
+		t.Fatalf("the new process started nothing after its hold: %d starts", len(starts))
+	}
+	if after := starts[PerMinute]; after.Sub(starts[PerMinute-1]) < window {
+		t.Fatalf("the new process started %v after the last start of the process before it", after.Sub(starts[PerMinute-1]))
+	}
+	if held == 0 {
+		t.Fatal("the hold of the new process refused nothing")
 	}
 	plain := NewBounded(c.Now, MaxConcurrent, PerMinute)
 	for i := 0; i < MaxConcurrent; i++ {
 		if _, err := plain.Acquire(); err != nil {
-			t.Fatalf("a budget without spacing refused start %d: %v", i+1, err)
+			t.Fatalf("a budget without hold refused start %d: %v", i+1, err)
 		}
 	}
 }
 
-// Wait, on the real clock: a start of a new process within the spacing waits for it and is admitted, one whose context
-// ends meanwhile is refused, and a start beyond a bound is refused at once without a wait.
-func TestAStartWithinTheSpacingWaitsAndAStartBeyondABoundIsRefusedAtOnce(t *testing.T) {
+// Wait, on the real clock: a start of a new process within its hold waits for the hold's end and is admitted, one whose
+// context ends meanwhile is refused, and a start beyond a bound is refused at once without a wait.
+func TestAStartWithinTheHoldWaitsAndAStartBeyondABoundIsRefusedAtOnce(t *testing.T) {
 	ctx := context.Background()
-	budget := New(nil)
+	const hold = 300 * time.Millisecond
+	budget := NewHeld(nil, hold)
+	began := time.Now()
 	first, err := budget.Wait(ctx)
 	if err != nil {
-		t.Fatalf("the first start of a new process was refused: %v", err)
+		t.Fatalf("a start within the hold was refused: %v", err)
 	}
 	first()
-	began := time.Now()
-	second, err := budget.Wait(ctx)
-	if err != nil {
-		t.Fatalf("a start within the spacing was refused: %v", err)
-	}
-	second()
-	if waited := time.Since(began); waited < Spacing/2 {
-		t.Fatalf("a start within the spacing waited only %v", waited)
+	if waited := time.Since(began); waited < hold/2 {
+		t.Fatalf("a start within the hold waited only %v", waited)
 	}
 	if _, _, refusals := budget.Counts(); refusals != 0 {
-		t.Fatalf("the spacing refused %d starts", refusals)
+		t.Fatalf("the hold refused %d starts", refusals)
+	}
+	if _, err := budget.Wait(ctx); err != nil {
+		t.Fatalf("a start after the hold was refused: %v", err)
 	}
 	short, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
 	defer cancel()
-	if _, err := budget.Wait(short); !errors.Is(err, ErrBudget) {
-		t.Fatalf("a start whose deadline ended within the spacing was admitted: %v", err)
-	}
-	if _, _, refusals := budget.Counts(); refusals != 1 {
-		t.Fatalf("refusals %d", refusals)
+	if _, err := NewHeld(nil, hold).Wait(short); !errors.Is(err, ErrBudget) {
+		t.Fatalf("a start whose deadline ended within the hold was admitted: %v", err)
 	}
 	one := NewBounded(nil, 1, PerMinute)
-	hold, err := one.Wait(ctx)
+	running, err := one.Wait(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	began = time.Now()
-	if _, err := one.Wait(ctx); !errors.Is(err, ErrBudget) || time.Since(began) >= Spacing/2 {
+	if _, err := one.Wait(ctx); !errors.Is(err, ErrBudget) || time.Since(began) >= hold/2 {
 		t.Fatalf("a start beyond the bound: %v after %v", err, time.Since(began))
 	}
-	hold()
+	running()
 }
 
-// 32 starts race for the four places: exactly MaxConcurrent run at once. The budget has no spacing of a new process
-// (NewBounded), which would admit only the first of them.
+// 32 starts race for the four places: exactly MaxConcurrent run at once. The budget has no hold of a new process
+// (NewBounded), which would admit none of them.
 func TestTheBudgetHoldsUnderRacingStarts(t *testing.T) {
 	budget := NewBounded(nil, MaxConcurrent, PerMinute)
 	var wg, tried sync.WaitGroup

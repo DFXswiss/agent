@@ -147,7 +147,7 @@ func (r *Runner) Run(ctx context.Context, timeout time.Duration, args ...string)
 	if err != nil {
 		_ = syscall.Kill(-group, syscall.SIGKILL)
 		_ = command.Wait()
-		return output.String(), fmt.Errorf("%w: %v", ErrRecord, err)
+		return output.String(), fmt.Errorf("%w: %w", ErrRecord, err)
 	}
 	if record != "" {
 		defer os.Remove(record)

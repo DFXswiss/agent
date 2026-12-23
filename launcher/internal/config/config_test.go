@@ -114,6 +114,91 @@ func TestAnIdentityOutsideTheFormatIsRefused(t *testing.T) {
 	}
 }
 
+// writeIdentity writes a valid identity of a platform device of https://hub.example into dir, 0600 each.
+func writeIdentity(t *testing.T, dir string) {
+	t.Helper()
+	hub, _, _ := ed25519.GenerateKey(nil)
+	b64 := base64.RawURLEncoding.EncodeToString
+	if err := os.MkdirAll(filepath.Join(dir, "keys"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	device := strings.Replace(validDevice, "HUBKEY", b64(hub), 1)
+	key := `{"kem":"` + b64(make([]byte, 32)) + `","sig":"` + b64(make([]byte, 32)) + `","v":1}`
+	for name, text := range map[string]string{"device.json": device, filepath.Join("keys", "device.key"): key} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(filepath.Join(dir, name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The identity's files belong to the reading account with mode 0600 or narrower (ADR-2020 section 4, the runner's
+// identity reader): a file a group or others may use, or a file of another owner, is refused before its key is read,
+// and so is a keys directory that is a symbolic link. The installation's files refuse a mode a group or others may
+// write and an owner that is neither root nor the reading account.
+func TestTheIdentityFilesMustBeTheAccountsAndPrivate(t *testing.T) {
+	dir := t.TempDir()
+	writeIdentity(t, dir)
+	if _, err := LoadIdentity(dir, "https://hub.example"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"device.json", filepath.Join("keys", "device.key")} {
+		path := filepath.Join(dir, name)
+		for _, mode := range []os.FileMode{0o640, 0o604, 0o644, 0o660, 0o601, 0o610} {
+			if err := os.Chmod(path, mode); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadIdentity(dir, "https://hub.example"); err == nil {
+				t.Errorf("%s with mode %04o was read", name, mode)
+			}
+		}
+		if err := os.Chmod(path, 0o400); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadIdentity(dir, "https://hub.example"); err != nil {
+			t.Errorf("%s with mode 0400 was refused: %v", name, err)
+		}
+		if err := os.Chmod(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the files belong to the test's account: read for another account, they are of a wrong owner
+	if _, err := loadIdentity(dir, "https://hub.example", os.Geteuid()+1); err == nil ||
+		!strings.Contains(err.Error(), "belongs to UID") {
+		t.Fatalf("an identity of another owner was read: %v", err)
+	}
+	moved := filepath.Join(t.TempDir(), "keys")
+	if err := os.Rename(filepath.Join(dir, "keys"), moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, filepath.Join(dir, "keys")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadIdentity(dir, "https://hub.example"); err == nil {
+		t.Fatal("a keys directory that is a symbolic link was followed")
+	}
+	shared := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(shared, []byte(good), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for mode, readable := range map[os.FileMode]bool{0o644: true, 0o600: true, 0o444: true, 0o664: false, 0o646: false} {
+		if err := os.Chmod(shared, mode); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(shared); (err == nil) != readable {
+			t.Errorf("a configuration of mode %04o: %v", mode, err)
+		}
+	}
+	if err := os.Chmod(shared, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := read(shared, maxFile, 0o022, []int{os.Geteuid() + 1}); err == nil {
+		t.Fatal("a configuration of another owner was read")
+	}
+}
+
 func TestLoadReadsTheFileAndReadFileBoundsIt(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")

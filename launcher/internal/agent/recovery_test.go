@@ -191,6 +191,8 @@ func TestTheFaultOfEveryFailedStep(t *testing.T) {
 		{images.ErrDigest, true, orders.ImageDigest},
 		{images.ErrFetch, true, orders.Deadline},
 		{images.ErrFetch, false, orders.ImageFetch},
+		// the step's own deadline cut the fetch short while the order's context lived
+		{fmt.Errorf("%w: %w", images.ErrDeadline, images.ErrFetch), false, orders.Deadline},
 	}
 	for _, c := range cases {
 		if got := imageFault(c.err, c.expired); got != c.fault {

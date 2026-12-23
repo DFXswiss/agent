@@ -13,8 +13,14 @@ import (
 	"github.com/DFXswiss/agent/launcher/internal/watchdog"
 )
 
-// maxCount is the bound of a count of the report (contracts/launcher/objects.json `$defs/count`).
-const maxCount = 1_000_000
+// The bounds of the report's figures the meter keeps to, one constant each (contracts/launcher/objects.json and the
+// hub's agent_hub.launcher.models; tests/platform/launcher/test_order_vectors.py ties each to both): a count of the
+// health (`$defs/count`), the load and the cores of the capacity. A larger reading is reported at its bound.
+const (
+	maxCount     = 1_000_000
+	maxLoadMilli = 10_000_000
+	maxCores     = 1024
+)
 
 // Meter measures; it keeps the previous CPU reading for the busy share since the last report.
 type Meter struct {
@@ -58,7 +64,7 @@ func (m *Meter) cpu() int {
 func (m *Meter) Measure() (report.Capacity, report.Health) {
 	var capacity report.Capacity
 	cores, _ := host.Cores()
-	capacity.CPUCores = max(cores, 1)
+	capacity.CPUCores = min(max(cores, 1), maxCores)
 	memory, _ := host.MemoryBytes()
 	capacity.MemoryMiB = report.MiB(memory)
 	capacity.CPUUsePct = m.cpu()
@@ -66,7 +72,7 @@ func (m *Meter) Measure() (report.Capacity, report.Health) {
 		capacity.MemoryUsePct = host.Percent(used, memory)
 	}
 	if load, err := host.LoadMilli(); err == nil && load >= 0 {
-		capacity.LoadMilli = min(load, 10_000_000)
+		capacity.LoadMilli = min(load, maxLoadMilli)
 	}
 	if size, free, err := host.Volume(m.LimaHome); err == nil {
 		capacity.DiskSizeMiB, capacity.DiskFreeMiB = report.MiB(size), report.MiB(free)
@@ -75,8 +81,10 @@ func (m *Meter) Measure() (report.Capacity, report.Health) {
 	if resident, err := host.OwnResident(); err == nil {
 		health.RSSMiB = report.MiB(resident)
 	}
-	health.Threads = min(limits.Measure().Threads, 1_000_000)
-	health.OpenFiles, _ = host.OpenFiles()
+	health.Threads = min(limits.Measure().Threads, maxCount)
+	if open, err := host.OpenFiles(); err == nil {
+		health.OpenFiles = min(open, maxCount)
+	}
 	// the launcher account's processes by KERN_PROC_RUID, never the whole table (that is the snapshot's alone)
 	if count, err := host.ProcessesOf(m.UID); err == nil {
 		health.Processes = min(count, maxCount)

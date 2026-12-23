@@ -11,9 +11,9 @@
 # the installation, never at run time. The way back is uninstall.sh.
 #
 # It fails closed before it changes anything: a missing /Library/LaunchDaemons, a directory that cannot be read, a UID
-# or GID held by another account or group, or an account or group `_agentlauncher` with other IDs refuse the
-# installation (exit 3). Every holder of an ID
-# is examined, not only the first. LAUNCHER_TEST_ROOT (tests only, tests/platform/launcher/test_script_scenarios.py)
+# or GID held by another account or group (also as an account's primary group without a group record), or an account
+# or group `_agentlauncher` with other IDs refuse the installation (exit 3). Every holder of an ID is examined, not only
+# the first. LAUNCHER_TEST_ROOT (tests only, tests/platform/launcher/test_script_scenarios.py)
 # puts every written path below a scratch directory; the configuration still names the device's paths.
 set -eu
 
@@ -49,12 +49,16 @@ ids_of() { printf '%s\n' "$1" | awk -v n="$2" '$1 == n { print $NF }'; }
 
 uid_holders=$(holders "$users" "$uid")
 gid_holders=$(holders "$groups" "$gid")
+# an account whose primary group ID is the GID holds it as well, also without a group record of that ID
+primary_holders=$(holders "$primary" "$gid")
 user_uid=$(ids_of "$users" "$name")
 user_gid=$(ids_of "$primary" "$name")
 group_gid=$(ids_of "$groups" "$name")
 # the IDs must be free or already the launcher's, and the launcher's account and group must hold exactly its IDs
 [ -z "$uid_holders" ] || [ "$uid_holders" = "$name" ] || refuse "UID $uid is taken by $(echo $uid_holders)"
 [ -z "$gid_holders" ] || [ "$gid_holders" = "$name" ] || refuse "GID $gid is taken by $(echo $gid_holders)"
+[ -z "$primary_holders" ] || [ "$primary_holders" = "$name" ] ||
+	refuse "GID $gid is the primary group of $(echo $primary_holders)"
 [ -z "$user_uid" ] || [ "$user_uid" = "$uid" ] || refuse "the account $name exists with UID $(echo $user_uid)"
 [ -z "$user_uid" ] || [ "$user_gid" = "$gid" ] || refuse "the account $name exists with the group ID $(echo $user_gid)"
 [ -z "$group_gid" ] || [ "$group_gid" = "$gid" ] || refuse "the group $name exists with GID $(echo $group_gid)"

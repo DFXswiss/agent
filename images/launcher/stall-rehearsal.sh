@@ -20,8 +20,11 @@
 #
 # It passes only on evidence written during the rehearsal: a host agent with a positive process ID that lives to the
 # end; after each of the two restarts (launchd's kickstart, then kill -9 and KeepAlive) a launcher with a new process ID
-# and a new report within 30 s; a report within every 30 s of the freeze; the result of the scratch order; and, when the
-# pinned limactl looks up its user, that order's `deadline` fault and an evidence snapshot. A missing record fails.
+# whose own `start` record (with that process ID) and a report after it are observed within 30 s of the restart, the
+# whole observation bounded by that deadline; a report within every 30 s of the freeze; the result of the scratch
+# order; and, when the pinned limactl looks up its user, that order's `deadline` fault and an evidence snapshot. A
+# missing record fails. A `pkill -STOP` that fails in any other way than finding no opendirectoryd keeps the resume
+# armed, since the signal may have been sent.
 #
 # LAUNCHER_TEST_ROOT (tests only, tests/platform/launcher/test_script_scenarios.py) puts the launcher's files below a
 # scratch directory.
@@ -77,25 +80,47 @@ fresh() {
 	} END { print count + 0 }'
 }
 # the launcher's process ID from launchd (`pid = <n>` of `launchctl print`), never by its account: `pgrep -U` resolves
-# the user and hangs while opendirectoryd is frozen
-launcher_pid() { bounded 20 launchctl print "$label" | sed -n 's/^[[:space:]]*pid = \([1-9][0-9]*\)$/\1/p' | head -n 1; }
+# the user and hangs while opendirectoryd is frozen; the call is bounded by its argument, 20 s without one
+launcher_pid() {
+	bounded "${1:-20}" launchctl print "$label" | sed -n 's/^[[:space:]]*pid = \([1-9][0-9]*\)$/\1/p' | head -n 1
+}
+# reports_of PID SINCE: how many reports the launcher of process ID PID wrote after its own `start` record (written at
+# or after SINCE, with that `pid`); a report of the process before it, also one of the same second, never counts
+reports_of() {
+	grep -a -E -- '"event":"(start|reported)"' "$log" 2>/dev/null | awk -v pid="$1" -v since="$2" '{
+		line = $0
+		if (match(line, /"at":"[^"]*"/) == 0) next
+		stamp = substr(line, RSTART + 6, RLENGTH - 7)
+		if (index(line, "\"event\":\"start\"") && index(line, "\"pid\":" pid ",") && stamp >= since) {
+			began = stamp
+			next
+		}
+		if (began != "" && index(line, "\"event\":\"reported\"") && stamp >= began) count++
+	} END { print count + 0 }'
+}
 # the host agent's process ID of ha.pid, only a positive number: `kill -0 0` would test the script's own group
 agent_pid() { sed -n '1{/^[1-9][0-9]*$/p;}' "$home/lima/$vm/ha.pid" 2>/dev/null; }
 host_agent_alive() { [ "$(agent_pid)" = "$agent" ] && kill -0 "$agent" 2>/dev/null; }
 
-# a new launcher after a restart: another process ID and a new report within 30 s
+# restarted OLD SINCE NAME BEGAN: a new launcher after the restart NAME that began at the epoch second BEGAN - another
+# process ID than OLD, its own `start` record since SINCE and a report after it - observed within 30 s of BEGAN; the
+# whole observation is bounded by that deadline, each call of launchctl by the time left of it
 restarted() {
 	old=$1
 	since=$2
-	tries=0
-	while [ "$tries" -lt 30 ]; do
-		new=$(launcher_pid)
-		if [ -n "$new" ] && [ "$new" != "$old" ] && [ "$(fresh "$since" '"event":"reported"')" -gt 0 ]; then
+	# not `limit`: bounded sets that name
+	due=$(($4 + 30))
+	while :; do
+		left=$((due - $(date +%s)))
+		[ "$left" -gt 0 ] || break
+		[ "$left" -le 20 ] || left=20
+		new=$(launcher_pid "$left")
+		if [ -n "$new" ] && [ "$new" != "$old" ] && [ "$(reports_of "$new" "$since")" -gt 0 ] &&
+			[ "$(date +%s)" -le "$due" ]; then
 			say "the launcher runs again as $new and reported"
 			return 0
 		fi
 		sleep 1
-		tries=$((tries + 1))
 	done
 	fail "$3: no new launcher with a new report within 30 s"
 	return 1
@@ -135,7 +160,22 @@ first=$(launcher_pid)
 say "freezing opendirectoryd for $minutes minutes; queue the scratch order $order on the hub now"
 start=$(now)
 frozen=1
-bounded 20 pkill -STOP -x opendirectoryd || { frozen=0; echo "stall-rehearsal: opendirectoryd not found" >&2; exit 2; }
+bounded 20 pkill -STOP -x opendirectoryd
+stopped=$?
+# only pkill's 1 (no process matched) proves that nothing was stopped; after any other failure, the bound included,
+# the signal may have been sent, so the resume stays armed and runs when the script ends
+case $stopped in
+0) ;;
+1)
+	frozen=0
+	echo "stall-rehearsal: opendirectoryd not found" >&2
+	exit 2
+	;;
+*)
+	echo "stall-rehearsal: pkill -STOP ended with $stopped; opendirectoryd may be stopped and is resumed now" >&2
+	exit 2
+	;;
+esac
 
 # the measurement of ADR-2020 section 6, last paragraph: does the pinned limactl look up its user?
 looks_up=0
@@ -153,16 +193,18 @@ esac
 
 say "restart by launchd (kickstart -k)"
 since=$(now)
+began=$(date +%s)
 bounded 20 launchctl kickstart -k "$label" || fail "kickstart did not return within 20 s"
-restarted "$first" "$since" "kickstart"
+restarted "$first" "$since" "kickstart" "$began"
 host_agent_alive || fail "the host agent of $vm ended with the restart"
 
 say "kill -9 of the launcher: KeepAlive starts it again"
 second=$(launcher_pid)
 since=$(now)
+began=$(date +%s)
 if [ -n "$second" ]; then
 	kill -9 "$second"
-	restarted "$second" "$since" "kill -9"
+	restarted "$second" "$since" "kill -9" "$began"
 else
 	fail "the launcher does not run before the kill"
 fi

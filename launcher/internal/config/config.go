@@ -74,8 +74,22 @@ func (c Config) Log() string { return filepath.Join(c.Home, "launcher.log") }
 // IdentityDir holds device.json and keys/device.key.
 func (c Config) IdentityDir() string { return filepath.Join(c.Home, "identity") }
 
-// ReadFile reads a small regular file without following a symbolic link at its last element.
+// ReadFile reads a small regular file of the installation (the configuration, the pinned roots) without following a
+// symbolic link at its last element: it belongs to root or to the reading account, and no group or other may write it.
 func ReadFile(path string, limit int64) ([]byte, error) {
+	return read(path, limit, 0o022, []int{0, os.Geteuid()})
+}
+
+// readPrivate reads a file of the device's identity: it belongs to owner (the reading account) and no group or other
+// may read, write or run it (0600 or narrower, ADR-2020 section 4), as the runner's identity reader demands
+// (agent_runner.identity).
+func readPrivate(path string, limit int64, owner int) ([]byte, error) {
+	return read(path, limit, 0o077, []int{owner})
+}
+
+// read reads a small regular file whose owner is one of owners and whose mode has none of the bits denied; owner and
+// mode are read from the opened descriptor (fstat), before a byte of the file is read, so no rename in between counts.
+func read(path string, limit int64, denied os.FileMode, owners []int) ([]byte, error) {
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
@@ -85,6 +99,20 @@ func ReadFile(path string, limit int64) ([]byte, error) {
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is no regular file", path)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil, fmt.Errorf("%s has no owner", path)
+	}
+	owned := false
+	for _, owner := range owners {
+		owned = owned || int64(stat.Uid) == int64(owner)
+	}
+	if !owned {
+		return nil, fmt.Errorf("%s belongs to UID %d, not to one of %v", path, stat.Uid, owners)
+	}
+	if mode := info.Mode().Perm(); mode&denied != 0 {
+		return nil, fmt.Errorf("%s has mode %04o, wider than %04o", path, mode, 0o777&^denied)
 	}
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil || int64(len(data)) > limit {
@@ -217,9 +245,13 @@ func b64u(text string, size int) ([]byte, error) {
 }
 
 // LoadIdentity reads device.json and keys/device.key of dir (the runner's format, agent_runner.identity) and checks
-// that the device is a platform device of hubURL.
-func LoadIdentity(dir, hubURL string) (Identity, error) {
-	data, err := ReadFile(filepath.Join(dir, "device.json"), maxFile)
+// that the device is a platform device of hubURL. Both files belong to the reading account with mode 0600 or narrower,
+// and keys is a directory, no symbolic link; anything else is refused before the key is read.
+func LoadIdentity(dir, hubURL string) (Identity, error) { return loadIdentity(dir, hubURL, os.Geteuid()) }
+
+// loadIdentity is LoadIdentity for the account owner (tests name another to reach a file of a wrong owner).
+func loadIdentity(dir, hubURL string, owner int) (Identity, error) {
+	data, err := readPrivate(filepath.Join(dir, "device.json"), maxFile, owner)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -241,7 +273,10 @@ func LoadIdentity(dir, hubURL string) (Identity, error) {
 	if err != nil {
 		return Identity{}, fmt.Errorf("device.json: hub_key %w", err)
 	}
-	data, err = ReadFile(filepath.Join(dir, "keys", "device.key"), maxFile)
+	if info, err := os.Lstat(filepath.Join(dir, "keys")); err != nil || !info.IsDir() {
+		return Identity{}, errors.New("identity: keys is no directory")
+	}
+	data, err = readPrivate(filepath.Join(dir, "keys", "device.key"), maxFile, owner)
 	if err != nil {
 		return Identity{}, err
 	}

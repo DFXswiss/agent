@@ -194,11 +194,99 @@ func TestAWaitForAnotherFetchEndsWithTheDeadline(t *testing.T) {
 	_, release, _ := s.lock(context.Background(), "a")
 	defer release()
 	start := time.Now()
-	if _, err := ensure(s, "a", 1, address, 100*time.Millisecond); !errors.Is(err, ErrFetch) {
+	if _, err := ensure(s, "a", 1, address, 100*time.Millisecond); !errors.Is(err, ErrDeadline) || !errors.Is(err, ErrFetch) {
 		t.Fatalf("%v", err)
 	}
 	if time.Since(start) > 2*time.Second {
 		t.Fatal("the wait outlived its deadline")
+	}
+}
+
+// A fetch that its own deadline cuts short while the order's context lives on is ErrDeadline (the fault deadline), not
+// only ErrFetch, and keeps the identity of the step's error; a fetch that fails before its deadline stays ErrFetch.
+func TestAFetchItsDeadlineCutShortIsTheDeadline(t *testing.T) {
+	s, _ := store(t, nil, 1<<40)
+	s.Fetch = func(ctx context.Context, _ string, _ io.Writer, _ int64, _ time.Duration) (int64, error) {
+		<-ctx.Done()
+		return 0, ctx.Err()
+	}
+	order, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, _, err := s.Ensure(order, sum([]byte("x")), 1, orderReserve, address, 100*time.Millisecond)
+	if !errors.Is(err, ErrDeadline) || !errors.Is(err, ErrFetch) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a fetch cut short by its deadline gave %v", err)
+	}
+	if order.Err() != nil {
+		t.Fatal("the order's context ended")
+	}
+	if s.Reserved() != 0 || s.Tracked() != 0 {
+		t.Fatalf("%d bytes reserved, %d digests tracked", s.Reserved(), s.Tracked())
+	}
+	s.Fetch = func(context.Context, string, io.Writer, int64, time.Duration) (int64, error) {
+		return 0, errors.New("executor: connection reset")
+	}
+	if _, err := ensure(s, sum([]byte("x")), 1, address, time.Minute); !errors.Is(err, ErrFetch) || errors.Is(err, ErrDeadline) {
+		t.Fatalf("a fetch that failed before its deadline gave %v", err)
+	}
+}
+
+// Two overlapping starts of one image: the first holds the checked file for its create, the second's check fails - it
+// declares another size, or the read of the disk fails. The second never removes or replaces the file while the first
+// holds it: it waits within its deadline and fails ErrDeadline, the file stays as it is; once the first let go, the
+// second proceeds.
+func TestAStartWhoseCheckFailedNeverRemovesAnImageAnotherStartHolds(t *testing.T) {
+	body := []byte("the image")
+	s, fetches := store(t, body, 1<<40)
+	path, release, err := s.Ensure(context.Background(), sum(body), int64(len(body)), orderReserve, address, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failing := func(context.Context, string, string, int64) (bool, error) {
+		return false, errors.New("read: input/output error")
+	}
+	for _, c := range []struct {
+		name  string
+		size  int64
+		check func(ctx context.Context, path, sha string, size int64) (bool, error)
+	}{
+		{"another size", int64(len(body)) + 1, nil},
+		{"a failed read", int64(len(body)), failing},
+	} {
+		s.check = c.check
+		_, _, err := s.Ensure(context.Background(), sum(body), c.size, orderReserve, address, 150*time.Millisecond)
+		if !errors.Is(err, ErrDeadline) {
+			t.Fatalf("%s: the second start gave %v", c.name, err)
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil || sum(data) != sum(body) || fetches.Load() != 1 {
+			t.Fatalf("%s: the held image was removed or replaced: %v, %d fetches", c.name, readErr, fetches.Load())
+		}
+	}
+	// the next read of the held file fails once; the reads of the fetch after it succeed
+	var reads atomic.Int32
+	s.check = func(ctx context.Context, path, sha string, size int64) (bool, error) {
+		if reads.Add(1) == 1 {
+			return failing(ctx, path, sha, size)
+		}
+		return matches(ctx, path, sha, size)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := ensure(s, sum(body), int64(len(body)), address, time.Minute)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("the second start ended while the first held the image: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	release()
+	// the first let go: the second removes the file it could not read and fetches it anew
+	if err := <-done; err != nil {
+		t.Fatalf("the second start after the first let go: %v", err)
+	}
+	if fetches.Load() != 2 {
+		t.Fatalf("%d fetches", fetches.Load())
 	}
 }
 

@@ -132,30 +132,73 @@ func TestASnapshotNoReportCarriedIsSentAfterARestart(t *testing.T) {
 	}
 }
 
-func TestTheAcknowledgementOfAnOlderReportKeepsANewerSnapshot(t *testing.T) {
+// Two snapshots while the hub accepts no report: the later one never replaces the earlier one, both wait, the older
+// goes first and each is acknowledged on its own - in the same process and across restarts.
+func TestOutstandingSnapshotsWaitOneByOneAlsoAcrossARestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "launcher.log")
 	now := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
-	taker := taker(t, path, &now, storm(4))
-	taker.Take("deadline")
-	older := taker.Pending()
-	// the report with the older snapshot is on its way while a newer snapshot is taken
+	current := taker(t, path, &now, storm(4))
+	current.Take("deadline")
+	older := current.Pending()
 	now = now.Add(Every)
-	if !taker.Take("watchdog") {
+	if !current.Take("watchdog") {
 		t.Fatal("no snapshot after the minute")
 	}
-	newer := taker.Pending()
-	taker.Acknowledge(older)
-	if taker.Pending() != newer {
-		t.Fatal("the acknowledgement of an older report dropped the newer snapshot")
+	if current.Outstanding() != 2 || current.Pending() != older {
+		t.Fatal("a later snapshot replaced an earlier one no accepted report carried")
 	}
-	taker.Acknowledge(nil)
-	if taker.Pending() != newer {
-		t.Fatal("a report without a snapshot ended the pending one")
+	current.Acknowledge(nil)
+	if current.Outstanding() != 2 {
+		t.Fatal("a report without a snapshot ended a pending one")
 	}
-	taker.Log.Close()
+	// the launcher ends before any report reached the hub
+	current.Log.Close()
 	again := restarted(t, path, &now)
-	if again.Pending() == nil || again.Pending().TakenAt != newer.TakenAt {
-		t.Fatalf("after a restart the newer snapshot is not pending: %+v", again.Pending())
+	if again.Outstanding() != 2 || again.Pending().TakenAt != older.TakenAt || again.Pending().Trigger != "deadline" {
+		t.Fatalf("after a restart %d wait, the first %+v", again.Outstanding(), again.Pending())
+	}
+	first := again.Pending()
+	again.Acknowledge(first)
+	if again.Outstanding() != 1 || again.Pending().Trigger != "watchdog" {
+		t.Fatalf("the acknowledgement of the older snapshot left %d, %+v", again.Outstanding(), again.Pending())
+	}
+	again.Acknowledge(first)
+	if again.Outstanding() != 1 {
+		t.Fatal("a second acknowledgement of the older snapshot ended the newer one")
+	}
+	again.Log.Close()
+	third := restarted(t, path, &now)
+	if third.Outstanding() != 1 || third.Pending().Trigger != "watchdog" {
+		t.Fatalf("after a second restart %d wait, %+v", third.Outstanding(), third.Pending())
+	}
+	third.Acknowledge(third.Pending())
+	third.Log.Close()
+	if left := restarted(t, path, &now).Outstanding(); left != 0 {
+		t.Fatalf("%d snapshots an accepted report carried wait again", left)
+	}
+}
+
+// More snapshots than MaxPending while the hub accepts no report: the newest MaxPending wait, oldest first, the older
+// ones stay only in the log; a restart restores the same ones.
+func TestTheOutstandingSnapshotsAreBounded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "launcher.log")
+	now := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	current := taker(t, path, &now, storm(2))
+	var times []string
+	for i := 0; i < MaxPending+2; i++ {
+		now = now.Add(Every)
+		if !current.Take("deadline") {
+			t.Fatalf("snapshot %d was not taken", i+1)
+		}
+		times = append(times, now.UTC().Format(timeLayout))
+	}
+	if current.Outstanding() != MaxPending || current.Pending().TakenAt != times[2] {
+		t.Fatalf("%d wait, the first taken at %s", current.Outstanding(), current.Pending().TakenAt)
+	}
+	current.Log.Close()
+	again := restarted(t, path, &now)
+	if again.Outstanding() != MaxPending || again.Pending().TakenAt != times[2] {
+		t.Fatalf("after a restart %d wait, the first taken at %s", again.Outstanding(), again.Pending().TakenAt)
 	}
 }
 

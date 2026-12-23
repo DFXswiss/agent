@@ -12,7 +12,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -33,7 +32,7 @@ import (
 )
 
 const (
-	// Period is the report period until the hub names one (report_s, E-71).
+	// Period is the report period (E-71), the one report_s the orders contract allows (`const` 15).
 	Period = 15 * time.Second
 	// RoundLimit is the longest a round with the hub may take: its calls each have their deadline, so a round beyond
 	// it is a defect, and the beat stops.
@@ -49,6 +48,10 @@ const (
 	DeleteDeadline = 120 * time.Second
 	// MaxRunning is the bound of orders at once (the report's running, L2).
 	MaxRunning = 4
+	// OpenOrdersMax is the bound of the hub's queue of a device: the largest `open_orders` of a report answer and the
+	// most orders one orders answer holds (contracts/api device-launcher-report.response.json and
+	// device-launcher-orders.response.json, the hub's QUEUE_MAX). An answer beyond it is out of its contract.
+	OpenOrdersMax = 32
 	// Remembered is how many recent results are kept in memory to answer a repeated order with the recorded result.
 	Remembered = 256
 	// ResultSchema is the version of a result.
@@ -79,6 +82,23 @@ const (
 	// previous one at once only after an order ended (Kick), else at the report period, and never sooner than this.
 	RoundFloor = time.Second
 )
+
+// ResultStates are the states the hub answers to a result (contracts/api device-launcher-result.response.json): only
+// such an answer shows that the hub holds the result.
+var ResultStates = []string{"done", "failed", "expired"}
+
+// writeFile is os.WriteFile; the tests replace it to reach a write that created its file and then failed.
+var writeFile = os.WriteFile
+
+// writeWhole writes a file of the run directory whole or not at all: a write that fails removes what it created, so no
+// partial marker or template (with a VM's boot data, D-2020-9) is left behind.
+func writeWhole(path string, data []byte) error {
+	if err := writeFile(path, data, 0o600); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
+}
 
 // Caller is the signed connection to the hub (hub.Client).
 type Caller interface {
@@ -292,19 +312,21 @@ func (a *Agent) keep(id string, result Result) {
 	a.recorded[id] = result
 }
 
-// Note writes one record into the log.
-func (a *Agent) Note(event string, fields map[string]any) {
+// Note writes one record into the log; its error is the log's (nil without a log). Only a caller that removes something
+// once the record is written (end) needs it.
+func (a *Agent) Note(event string, fields map[string]any) error {
 	if a.Log == nil {
-		return
+		return nil
 	}
 	record := map[string]any{"at": a.Now().UTC().Format(orders.TimeLayout), "event": event}
 	for key, value := range fields {
 		record[key] = value
 	}
 	line, err := json.Marshal(record)
-	if err == nil {
-		_ = a.Log.Write(line)
+	if err != nil {
+		return err
 	}
+	return a.Log.Write(line)
 }
 
 // Kick asks for a report now (after an order).
@@ -420,11 +442,11 @@ func (a *Agent) startRound(ctx context.Context) bool {
 // Round sends the report first, then at most MaxResultsPerRound waiting results and, when the hub has orders, fetches
 // and begins them; a call that fails for the connection ends the round (the next one tries again), so a stalling hub
 // costs one call's deadline per round and never more than RoundLimit. A refusal with a Retry-After pauses the rounds
-// (pace). An answer without open_orders is noted (answer_invalid) and the orders are fetched, so the orders route
-// decides.
+// (pace). An answer without open_orders, or with one outside its contract (0 to OpenOrdersMax), is noted
+// (answer_invalid), decides nothing, and the orders are fetched, so the orders route decides.
 func (a *Agent) Round(ctx context.Context) {
 	var answer struct {
-		OpenOrders *int `json:"open_orders"`
+		OpenOrders *int64 `json:"open_orders"`
 	}
 	rep := a.Report()
 	if err := a.Hub.Call(ctx, "POST", ReportTarget, rep, &answer); err != nil {
@@ -436,15 +458,19 @@ func (a *Agent) Round(ctx context.Context) {
 	if a.Evidence != nil {
 		a.Evidence.Acknowledge(rep.Evidence)
 	}
-	if answer.OpenOrders == nil {
+	valid := answer.OpenOrders != nil && *answer.OpenOrders >= 0 && *answer.OpenOrders <= OpenOrdersMax
+	switch {
+	case answer.OpenOrders == nil:
 		a.answerInvalid(ReportTarget, "open_orders", nil)
-	} else {
+	case !valid:
+		a.answerInvalid(ReportTarget, "open_orders", *answer.OpenOrders)
+	default:
 		a.Note("reported", map[string]any{"open_orders": *answer.OpenOrders})
 	}
 	if !a.postResults(ctx) {
 		return
 	}
-	if answer.OpenOrders == nil || *answer.OpenOrders > 0 {
+	if !valid || *answer.OpenOrders > 0 {
 		a.fetch(ctx)
 	}
 }
@@ -486,25 +512,47 @@ func (a *Agent) postResults(ctx context.Context) bool {
 	a.mu.Unlock()
 	for _, id := range ids {
 		var answer struct {
-			State string `json:"state"`
+			State *string `json:"state"`
 		}
-		err := a.Hub.Call(ctx, "POST", OrdersTarget+"/"+id+"/result", waiting[id], &answer)
+		target := OrdersTarget + "/" + id + "/result"
+		err := a.Hub.Call(ctx, "POST", target, waiting[id], &answer)
 		if err != nil && !isRefusal(err) {
 			// also a 429 or 503: the hub took nothing, so the result waits and is sent after the pause
 			a.Note("result_unsent", map[string]any{"order_id": id, "error": err.Error()})
-			a.pace(err, OrdersTarget+"/"+id+"/result")
+			a.pace(err, target)
 			return false
+		}
+		fields := map[string]any{"order_id": id, "state": nil}
+		if answer.State != nil {
+			fields["state"] = *answer.State
+		}
+		if err == nil && !resultState(answer.State) {
+			// an answer outside its contract does not show that the hub holds the result: it stays waiting
+			a.answerInvalid(target, "state", fields["state"])
+			continue
 		}
 		a.mu.Lock()
 		delete(a.outbox, id)
 		a.mu.Unlock()
-		fields := map[string]any{"order_id": id, "state": answer.State}
 		if err != nil {
 			fields["refused"] = err.Error()
 		}
 		a.Note("result_sent", fields)
 	}
 	return true
+}
+
+// resultState is whether state is one of ResultStates.
+func resultState(state *string) bool {
+	if state == nil {
+		return false
+	}
+	for _, known := range ResultStates {
+		if *state == known {
+			return true
+		}
+	}
+	return false
 }
 
 // refused is implemented by hub.Refusal: a signed refusal of the hub, which a repeat would not change.
@@ -537,42 +585,45 @@ func (a *Agent) fetch(ctx context.Context) {
 			a.answerInvalid(OrdersTarget, "report_s", *answer.ReportS)
 		}
 	}
-	if answer.Orders == nil {
+	switch {
+	case answer.Orders == nil:
 		a.answerInvalid(OrdersTarget, "orders", nil)
-		return
-	}
-	for _, raw := range *answer.Orders {
-		a.take(ctx, raw)
+	case len(*answer.Orders) > OpenOrdersMax:
+		// more orders than the hub's queue holds: an answer outside its contract, of which none is taken
+		a.answerInvalid(OrdersTarget, "orders", len(*answer.Orders))
+	default:
+		for _, raw := range *answer.Orders {
+			a.take(ctx, raw)
+		}
 	}
 }
 
 // reportPeriod is the period the hub names in the answer of its orders route (`report_s`, contracts/api
-// device-launcher-orders.response.json): the hub decides it, the launcher applies it. An answer without a positive
-// whole number of seconds that a duration can hold names none (false): the period stays as it was - Period until the
-// hub named one - and the log names the answer (answer_invalid). RoundFloor keeps two rounds a second apart whatever
-// the hub names.
+// device-launcher-orders.response.json), which its contract fixes at the value of Period (E-71). An answer with
+// another value is outside its contract and names none (false): the period stays Period, and the log names the answer
+// (answer_invalid). RoundFloor keeps two rounds a second apart whatever the hub names.
 func reportPeriod(seconds int64) (time.Duration, bool) {
-	if seconds <= 0 || seconds > int64(math.MaxInt64/time.Second) {
+	if seconds != int64(Period/time.Second) {
 		return 0, false
 	}
-	return time.Duration(seconds) * time.Second, true
+	return Period, true
 }
 
 // record keeps the result of an order that ended without running (an order that cannot be read), queues it for the
 // hub and asks for a round at once (once per ended order).
 func (a *Agent) record(id string, result Result) { a.end(id, "", result) }
 
-// end notes `order_ended` with the result of an order, removes the order's delete marker once the result is in the log,
-// and then keeps the result, queues it for the hub and, for an order that ran on target, retires it from the running
-// orders - these three under one hold of a.mu, so a re-delivery of the order (take) finds it running or finds its
-// result, never neither, and is never carried out twice. Then it asks for a round at once.
+// end notes `order_ended` with the result of an order, removes the order's delete marker only once that record is in
+// the log (a record that could not be written keeps the marker, so a restart answers the re-delivered delete `done`,
+// not `not_found`), and then keeps the result, queues it for the hub and, for an order that ran on target, retires it
+// from the running orders - these three under one hold of a.mu, so a re-delivery of the order (take) finds it running
+// or finds its result, never neither, and is never carried out twice. Then it asks for a round at once.
 func (a *Agent) end(id, target string, result Result) {
 	fields := map[string]any{"order_id": id, "outcome": result.Outcome}
 	if result.Fault != nil {
 		fields["fault"] = string(*result.Fault)
 	}
-	a.Note("order_ended", fields)
-	if target != "" {
+	if err := a.Note("order_ended", fields); err == nil && target != "" {
 		a.unmarkDelete(id, target)
 	}
 	a.mu.Lock()
@@ -693,7 +744,8 @@ func limaResult(text string, err error) Result {
 	return failed(orders.Limactl, lima.TailOf(err, text))
 }
 
-// imageFault is the fault of a failed image.Ensure ("" for none); expired: the order's deadline passed meanwhile.
+// imageFault is the fault of a failed image.Ensure ("" for none): `deadline` when the step's own deadline cut it short
+// (images.ErrDeadline) or the order's deadline passed meanwhile (expired).
 func imageFault(err error, expired bool) orders.Fault {
 	switch {
 	case err == nil:
@@ -702,7 +754,7 @@ func imageFault(err error, expired bool) orders.Fault {
 		return orders.Disk
 	case errors.Is(err, images.ErrDigest):
 		return orders.ImageDigest
-	case expired:
+	case expired, errors.Is(err, images.ErrDeadline):
 		return orders.Deadline
 	}
 	return orders.ImageFetch
@@ -729,7 +781,7 @@ func (a *Agent) startOrder(dir, vm string) string {
 
 // adopt moves the marker of vm into its instance directory.
 func (a *Agent) adopt(dir, vm, id string) error {
-	if err := os.WriteFile(filepath.Join(dir, state.OrderFile), []byte(id+"\n"), 0o600); err != nil {
+	if err := writeWhole(filepath.Join(dir, state.OrderFile), []byte(id+"\n")); err != nil {
 		return err
 	}
 	_ = os.Remove(a.marker(vm))
@@ -783,11 +835,14 @@ func (a *Agent) create(ctx context.Context, order *orders.Order, path string) (R
 		return failed(orders.Schema, nil), false
 	}
 	// the order's ID before the create: a restart while limactl creates finds it and finishes the same order
-	if err := os.WriteFile(a.marker(spec.VMID), []byte(order.ID+"\n"), 0o600); err != nil {
+	if err := writeWhole(a.marker(spec.VMID), []byte(order.ID+"\n")); err != nil {
 		return failed(orders.Disk, nil), false
 	}
+	// the template holds the VM's boot data: it goes on every return of the create, also after a write that created it
+	// and then failed (D-2020-9 and its amendment of 2026-12-23)
 	template := filepath.Join(a.Config.Run(), spec.VMID+".yaml")
-	if err := os.WriteFile(template, yaml, 0o600); err != nil {
+	defer os.Remove(template)
+	if err := writeWhole(template, yaml); err != nil {
 		_ = os.Remove(a.marker(spec.VMID))
 		return failed(orders.Disk, nil), false
 	}
@@ -828,7 +883,7 @@ func (a *Agent) deleteMarker(target string) string {
 
 // markDelete names the delete order id in the marker of target before the removal.
 func (a *Agent) markDelete(id, target string) error {
-	return os.WriteFile(a.deleteMarker(target), []byte(id+"\n"), 0o600)
+	return writeWhole(a.deleteMarker(target), []byte(id+"\n"))
 }
 
 // marked is whether the marker of target names the order id.

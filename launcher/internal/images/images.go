@@ -7,10 +7,11 @@
 // checked (the wait ends with their deadline), each fetch writes a temporary file of its own, synced to the disk, and
 // the file is hashed again from the disk before it takes the image's name, so no other fetch, no torn write and no
 // change on the disk can pass as the image. A checked image stays in use until the start's limactl create has read it
-// (Ensure's release): a delete of it waits for every such use within its deadline and never removes a file a start is
-// using, while starts of one image hold it side by side. A check that ended only because its deadline passed proves
-// nothing and removes nothing, and a fetch is admitted only with room for itself, every fetch in flight and the reserve
-// its start order names (reserve_gib, the hub's value; the store has none of its own).
+// (Ensure's release): a delete of it, and a start whose check of it failed and that would remove or replace it, wait for
+// every such use within their deadline and never remove a file a start is using, while starts of one image hold it side
+// by side. An Ensure its deadline cut short is ErrDeadline (the fault deadline). A check that ended only because its
+// deadline passed proves nothing and removes nothing, and a fetch is admitted only with room for itself, every fetch in
+// flight and the reserve its start order names (reserve_gib, the hub's value; the store has none of its own).
 package images
 
 import (
@@ -40,6 +41,9 @@ var (
 	ErrNotFound = errors.New("images: not found")
 	// ErrInUse is a delete whose deadline passed while a start still used the image (the fault deadline).
 	ErrInUse = errors.New("images: in use")
+	// ErrDeadline is an Ensure that its own deadline (its timeout, or the caller's) cut short, also while the order's
+	// context lives on (the fault deadline, L4); it wraps the error of the step it cut short.
+	ErrDeadline = errors.New("images: deadline")
 )
 
 const partial = ".partial-"
@@ -184,6 +188,24 @@ func (s *Store) use(sha string, state *digest) func() {
 	}
 }
 
+// idle waits until no start holds the checked image of the digest whose place the caller holds (Delete, and Ensure
+// before it removes or replaces the file), at most until ctx ends (its error).
+func (s *Store) idle(ctx context.Context, state *digest) error {
+	for {
+		s.mu.Lock()
+		users, freed := state.users, state.freed
+		s.mu.Unlock()
+		if users == 0 {
+			return nil
+		}
+		select {
+		case <-freed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
 // digestOf hashes a file from the disk.
 func digestOf(ctx context.Context, path string) (string, int64, error) {
 	file, err := os.Open(path)
@@ -222,28 +244,54 @@ func matches(ctx context.Context, path, sha string, size int64) (bool, error) {
 // inconclusive is a check that ended because the deadline passed: it proved nothing about the file.
 func inconclusive(ctx context.Context, err error) bool { return err != nil && ctx.Err() != nil }
 
+// cut marks err of an Ensure that its deadline cut short as ErrDeadline, keeping err's identity (errors.Is finds both);
+// a digest that does not match and a volume without room stay what they are.
+func cut(ctx context.Context, err error) error {
+	expired := errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded)
+	if !expired || errors.Is(err, ErrDigest) || errors.Is(err, ErrDisk) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrDeadline, err)
+}
+
 // Ensure makes the image of sha (size bytes) present and checked, fetching it from address within timeout when it is
 // missing and the volume keeps keep bytes free after it (the reserve of the start order), and returns its path with its
 // release: the image stays in use until release is called (after limactl create read it), and a delete waits until
-// then. A held file whose bytes do not match is removed and fetched again; a check that ran out of time removes
-// nothing.
+// then. A held file whose bytes do not match is removed and fetched again, but only once no start holds it (as Delete
+// waits); a check that ran out of time removes nothing. An Ensure its deadline cut short is ErrDeadline.
 func (s *Store) Ensure(ctx context.Context, sha string, size int64, keep uint64, address string, timeout time.Duration) (string, func(), error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	path, release, err := s.ensure(ctx, sha, size, keep, address)
+	if err != nil {
+		return "", nil, cut(ctx, err)
+	}
+	return path, release, nil
+}
+
+func (s *Store) ensure(ctx context.Context, sha string, size int64, keep uint64, address string) (string, func(), error) {
 	state, release, err := s.lock(ctx, sha)
 	if err != nil {
-		return "", nil, fmt.Errorf("%w: %v", ErrFetch, err)
+		return "", nil, fmt.Errorf("%w: %w", ErrFetch, err)
 	}
 	defer release()
 	path := s.Path(sha)
+	held := false
 	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+		held = true
 		ok, err := s.matches(ctx, path, sha, size)
 		if err == nil && ok {
 			return path, s.use(sha, state), nil
 		}
 		if inconclusive(ctx, err) {
-			return "", nil, fmt.Errorf("%w: the check of the held image ended: %v", ErrFetch, err)
+			return "", nil, fmt.Errorf("%w: the check of the held image ended: %w", ErrFetch, err)
 		}
+	}
+	// what follows removes or replaces the file at path: never while a start holds it for its create
+	if err := s.idle(ctx, state); err != nil {
+		return "", nil, fmt.Errorf("%w: a start holds the image: %w", ErrFetch, err)
+	}
+	if held {
 		// a held file that cannot be read or does not match is fetched anew
 		_ = os.Remove(path)
 	}
@@ -292,7 +340,7 @@ func (s *Store) Reserved() uint64 {
 func (s *Store) fetch(ctx context.Context, sha string, size int64, address, path string) error {
 	file, err := os.CreateTemp(s.Dir, partial+sha+"-*")
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrFetch, err)
+		return fmt.Errorf("%w: %w", ErrFetch, err)
 	}
 	temp := file.Name()
 	defer os.Remove(temp)
@@ -301,7 +349,7 @@ func (s *Store) fetch(ctx context.Context, sha string, size int64, address, path
 	syncErr := s.sync(file)
 	closeErr := file.Close()
 	if err != nil || syncErr != nil || closeErr != nil {
-		return fmt.Errorf("%w: %v", ErrFetch, errors.Join(err, syncErr, closeErr))
+		return fmt.Errorf("%w: %w", ErrFetch, errors.Join(err, syncErr, closeErr))
 	}
 	if written != size {
 		return ErrDigest
@@ -309,19 +357,19 @@ func (s *Store) fetch(ctx context.Context, sha string, size int64, address, path
 	// the bytes on the disk, not the stream, decide
 	ok, err := s.matches(ctx, temp, sha, size)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrFetch, err)
+		return fmt.Errorf("%w: %w", ErrFetch, err)
 	}
 	if !ok {
 		return ErrDigest
 	}
 	if err := s.renameFile(temp, path); err != nil {
-		return fmt.Errorf("%w: %v", ErrFetch, err)
+		return fmt.Errorf("%w: %w", ErrFetch, err)
 	}
 	syncDir(s.Dir)
 	// and the file under its name once more, right before it is used; a check that ran out of time keeps the file
 	ok, err = s.matches(ctx, path, sha, size)
 	if inconclusive(ctx, err) {
-		return fmt.Errorf("%w: the check of the fetched image ended: %v", ErrFetch, err)
+		return fmt.Errorf("%w: the check of the fetched image ended: %w", ErrFetch, err)
 	}
 	if err != nil || !ok {
 		_ = os.Remove(path)
@@ -344,21 +392,11 @@ func syncDir(dir string) {
 func (s *Store) Delete(ctx context.Context, sha string) error {
 	state, release, err := s.lock(ctx, sha)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrInUse, err)
+		return fmt.Errorf("%w: %w", ErrInUse, err)
 	}
 	defer release()
-	for {
-		s.mu.Lock()
-		users, freed := state.users, state.freed
-		s.mu.Unlock()
-		if users == 0 {
-			break
-		}
-		select {
-		case <-freed:
-		case <-ctx.Done():
-			return fmt.Errorf("%w: %v", ErrInUse, ctx.Err())
-		}
+	if err := s.idle(ctx, state); err != nil {
+		return fmt.Errorf("%w: %w", ErrInUse, err)
 	}
 	err = os.Remove(s.Path(sha))
 	if errors.Is(err, os.ErrNotExist) {

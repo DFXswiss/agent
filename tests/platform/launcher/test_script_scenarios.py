@@ -1,10 +1,11 @@
 """The installation, the way back and the stall rehearsal run (ADR-2020 L6, L10; ML-04).
 
 images/launcher/install.sh, uninstall.sh and stall-rehearsal.sh run here on Linux against stand-ins on PATH for the
-programs of macOS they call (dscl, id, install, chown, launchctl, pkill, pgrep, ps, find, sleep and limactl). Each
-stand-in records its call and answers from a state directory the test writes, so a test can make the directory service
-fail, an ID collide, a process stay alive or a file be left. LAUNCHER_TEST_ROOT puts every path the scripts write below
-the test's directory, where the scene builds the directories of macOS the scripts write into but never create.
+programs of macOS they call (dscl, id, install, chown, launchctl, pkill, pgrep, ps, find, sleep, date and limactl).
+Each stand-in records its call (date excepted) and answers from a state directory the test writes, so a test can make
+the directory service fail, an ID collide, a process stay alive or a file be left; sleep and date share a scene clock,
+so a rehearsal's waiting is counted without waiting that long. LAUNCHER_TEST_ROOT puts every path the scripts write
+below the test's directory, where the scene builds the directories of macOS the scripts write into but never create.
 """
 
 from __future__ import annotations
@@ -80,16 +81,31 @@ if [ "$dir" = yes ]; then mkdir -p "$@"; else cp "$1" "$2"; fi
 state=$STANDIN_STATE
 # a process that ended: gone, or a zombie its new parent did not reap yet
 alive() { kill -0 "$1" 2> /dev/null && ! command -p ps -o stat= -p "$1" | grep -q Z; }
+report() {
+  format='{"at":"%s","event":"reported","open_orders":0}\n'
+  printf "$format" "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" >> "$STANDIN_LOG"
+}
+# the new launcher writes its start record with its process ID, then its report; no-start leaves out the start record
+# (a report that only the process before it could have written), slow-print the report until a later print
 restart() {
   "$STANDIN_SLEEP" 300 > /dev/null 2>&1 < /dev/null &
   echo $! > "$state/launcher"
   echo $! >> "$state/pids"
-  [ -f "$state/silent" ] && return 0
-  format='{"at":"%s","event":"reported","open_orders":0}\n'
-  printf "$format" "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" >> "$STANDIN_LOG"
+  if [ ! -f "$state/no-start" ]; then
+    format='{"at":"%s","event":"start","pid":%s,"version":"2026.1223.1200"}\n'
+    printf "$format" "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$!" >> "$STANDIN_LOG"
+  fi
+  [ -f "$state/silent" ] || [ -f "$state/slow-print" ] || report
 }
 case "$1" in
 print)
+  # slow-print: every print takes 20 s of the clock (date +%s), and the report comes once 60 s of it passed - after the
+  # second print of the restart, beyond its 30 s
+  if [ -f "$state/slow-print" ]; then
+    clock=$(( $(cat "$state/clock" 2> /dev/null || echo 0) + 20 ))
+    echo "$clock" > "$state/clock"
+    [ "$clock" -ge 60 ] && report
+  fi
   pid=$(cat "$state/launcher" 2> /dev/null)
   # KeepAlive: launchd starts the launcher again once it ended
   if [ -n "$pid" ] && ! alive "$pid"; then restart; pid=$(cat "$state/launcher"); fi
@@ -115,6 +131,8 @@ case "$1" in
       printf "$format" "$now" >> "$STANDIN_LOG"
     fi
   fi
+  # stop-hangs: the signal went out, but pkill does not return within its bound
+  [ -f "$state/stop-hangs" ] && exec "$STANDIN_SLEEP" 300
   exit 0 ;;
 -CONT) [ -f "$state/cont-fails" ] && exit 1; exit 0 ;;
 -KILL) exit "$(cat "$state/pkill-status" 2> /dev/null || echo 1)" ;;
@@ -141,13 +159,25 @@ exit 0
 """,
     "sleep": r"""
 case "$1" in
-20) exec "$STANDIN_SLEEP" 5 ;;
-1) exec "$STANDIN_SLEEP" 0.1 ;;
+1)
+  echo $(( $(cat "$STANDIN_STATE/clock" 2> /dev/null || echo 0) + 1 )) > "$STANDIN_STATE/clock"
+  exec "$STANDIN_SLEEP" 0.1 ;;
+0 | 2) exit 0 ;;
 esac
-exit 0
+exec "$STANDIN_SLEEP" 5
+""",
+    "date": r"""
+# the clock of the rehearsal's deadlines: the real epoch second plus the seconds the stand-ins let pass
+if [ "$*" = +%s ]; then
+  echo $(( $(command -p date +%s) + $(cat "$STANDIN_STATE/clock" 2> /dev/null || echo 0) ))
+  exit 0
+fi
+command -p date "$@"
 """,
 }
-"""The stand-ins by name; `sleep 20` (the watcher of `bounded`) sleeps 5 s, `sleep 1` a tenth, any other none."""
+"""The stand-ins by name. `sleep 1` sleeps a tenth and lets one second of the clock pass, `sleep 2` (the way back)
+sleeps none, any longer one (the watcher of `bounded`, `sleep 20` and the time left of a deadline) 5 s; `date +%s` is
+the real epoch second plus the seconds of that clock, every other `date` the real one. `date` records no call."""
 
 
 @dataclass
@@ -214,7 +244,8 @@ def device(tmp_path: Path) -> Iterator[Device]:
         (found.root / system).mkdir(parents=True)
     for name, body in STANDINS.items():
         script = found.bin / name
-        script.write_text("#!/bin/sh\n" + RECORD + "\n" + body.lstrip("\n"), encoding="utf-8")
+        record = "" if name == "date" else RECORD + "\n"
+        script.write_text("#!/bin/sh\n" + record + body.lstrip("\n"), encoding="utf-8")
         script.chmod(0o755)
     yield found
     pids = found.state / "pids"
@@ -280,8 +311,10 @@ def test_a_second_installation_over_the_account_creates_nothing(device: Device, 
         # every holder of the ID is examined, not only the first one
         (ACCOUNT + "_second 470\n", ACCOUNT, "", "UID 470 is taken by _agentlauncher _second"),
         ("", "", "staff 470\n", "GID 470 is taken by staff"),
+        # an account whose primary group ID is 470 holds the GID also without a group record of it
+        ("_other 501\n", "_other 470\n", "", "GID 470 is the primary group of _other"),
     ],
-    ids=["account-uid", "account-group", "group-gid", "uid-taken", "uid-twice", "gid-taken"],
+    ids=["account-uid", "account-group", "group-gid", "uid-taken", "uid-twice", "gid-taken", "gid-primary"],
 )
 def test_a_collision_refuses_before_anything_changes(
     device: Device, tmp_path: Path, *, users: str, primary: str, groups: str, reason: str
@@ -323,16 +356,24 @@ def test_a_directory_that_cannot_be_read_refuses_the_installation(device: Device
     assert not (device.root / "opt").exists()
 
 
+INSTALLED = (
+    "opt/dfx-agent-launcher/bin/agent-launcher",
+    f"{SETTINGS}/config.json",
+    PLIST,
+    f"{LAUNCHER_HOME}/lima/vm-0000abcd/lima.yaml",
+)
+
+
 def installed(device: Device) -> None:
-    for path in (
-        "opt/dfx-agent-launcher/bin/agent-launcher",
-        f"{SETTINGS}/config.json",
-        PLIST,
-        f"{LAUNCHER_HOME}/lima/vm-0000abcd/lima.yaml",
-    ):
+    for path in INSTALLED:
         target = device.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("x", encoding="utf-8")
+
+
+def owned(device: Device) -> None:
+    """The directory of an installation: the account and its group hold UID and GID 470, and nothing else does."""
+    directory(device, SYSTEM_USERS + ACCOUNT, SYSTEM_PRIMARY + ACCOUNT, SYSTEM_GROUPS + ACCOUNT)
 
 
 def test_the_way_back_without_vms_keeps_the_account_and_its_home(device: Device) -> None:
@@ -347,7 +388,7 @@ def test_the_way_back_without_vms_keeps_the_account_and_its_home(device: Device)
 
 def test_the_way_back_with_vms_removes_the_account_after_its_processes_and_files(device: Device) -> None:
     installed(device)
-    directory(device, SYSTEM_USERS + ACCOUNT, SYSTEM_PRIMARY, SYSTEM_GROUPS)
+    owned(device)
     result = device.run("uninstall.sh", "--vms")
     assert result.returncode == 0, result.stderr
     calls = device.calls()
@@ -368,20 +409,34 @@ def test_the_way_back_with_vms_removes_the_account_after_its_processes_and_files
         ({"users": SYSTEM_USERS + "_someone 470\n"}, "UID 470 is not the account _agentlauncher"),
         ({"users": SYSTEM_USERS}, "held by: nobody"),
         ({"dscl-list-fails": ""}, "the accounts of the directory cannot be read"),
+        (
+            {"primary": SYSTEM_PRIMARY + "_agentlauncher 20\n"},
+            "the account _agentlauncher has the primary group 20, not 470",
+        ),
+        ({"primary": SYSTEM_PRIMARY + ACCOUNT + "_other 470\n"}, "GID 470 is also the primary group of _agentlauncher"),
+        ({"groups": SYSTEM_GROUPS + ACCOUNT + "staff 470\n"}, "GID 470 is held by the group _agentlauncher staff"),
+        ({"groups": SYSTEM_GROUPS + "_agentlauncher 471\n"}, "the group _agentlauncher has GID 471, not 470"),
     ],
-    ids=["other-account", "no-account", "unreadable"],
+    ids=["other-account", "no-account", "unreadable", "other-primary", "gid-primary", "gid-group", "group-gid"],
 )
-def test_the_way_back_ends_no_process_of_another_account(device: Device, setup: dict[str, str], reason: str) -> None:
+def test_the_way_back_changes_nothing_before_the_account_and_group_are_the_installations(
+    device: Device, setup: dict[str, str], reason: str
+) -> None:
+    """Every check of the account and its group comes before anything ends or goes: on a refusal neither the job, nor
+    the program, its settings and LaunchDaemon, nor a process or a file of the account is touched."""
     installed(device)
-    directory(device, SYSTEM_USERS + ACCOUNT, SYSTEM_PRIMARY, SYSTEM_GROUPS)
+    owned(device)
     for name, text in setup.items():
         device.flag(name, text)
     result = device.run("uninstall.sh", "--vms")
     assert result.returncode == 1, result
     assert reason in result.stderr
     assert "the account stays" in result.stderr
-    assert [call for call in device.calls() if call.startswith(("pkill", "pgrep", "find", "dscl . -delete"))] == []
-    assert (device.root / LAUNCHER_HOME).exists()
+    assert "nothing was ended" in result.stderr
+    touched = ("launchctl", "pkill", "pgrep", "find", "dscl . -delete")
+    assert [call for call in device.calls() if call.startswith(touched)] == []
+    for path in INSTALLED:
+        assert (device.root / path).is_file(), path
 
 
 @pytest.mark.parametrize(
@@ -399,7 +454,7 @@ def test_the_way_back_keeps_the_account_when_it_cannot_prove_it_is_unused(
     device: Device, flag: str, text: str, reason: str
 ) -> None:
     installed(device)
-    directory(device, SYSTEM_USERS + ACCOUNT, SYSTEM_PRIMARY, SYSTEM_GROUPS)
+    owned(device)
     device.flag(flag, text)
     result = device.run("uninstall.sh", "--vms")
     assert result.returncode == 1, result
@@ -413,7 +468,7 @@ def test_the_way_back_keeps_the_account_when_it_cannot_prove_it_is_unused(
 
 def test_a_deletion_the_directory_refuses_fails_the_way_back_visibly(device: Device) -> None:
     installed(device)
-    directory(device, SYSTEM_USERS + ACCOUNT, SYSTEM_PRIMARY, SYSTEM_GROUPS)
+    owned(device)
     device.flag("dscl-delete-fails")
     result = device.run("uninstall.sh", "--vms")
     assert result.returncode != 0
@@ -470,11 +525,24 @@ def test_the_rehearsal_passes_on_fresh_evidence_of_every_step(device: Device) ->
         ({}, True, "no result of the scratch order"),
         ({"scratch": ORDER, "no-evidence": ""}, False, "no evidence snapshot since the freeze"),
         ({"scratch": ORDER, "silent": ""}, True, "kickstart: no new launcher with a new report within 30 s"),
+        # a report without the start record of the new process: the process before it may have written it
+        ({"scratch": ORDER, "no-start": ""}, True, "kickstart: no new launcher with a new report within 30 s"),
+        # the report comes, but only after the restart's 30 s of the clock passed in slow calls of launchctl
+        ({"scratch": ORDER, "slow-print": ""}, True, "kickstart: no new launcher with a new report within 30 s"),
         ({"scratch": ORDER, "cont-fails": ""}, True, "opendirectoryd was not resumed"),
         ({"scratch": ORDER, "still-stopped": ""}, True, "opendirectoryd was not resumed"),
         ({"scratch": ORDER, "lookups-fail": ""}, True, "lookups do not answer"),
     ],
-    ids=["stale-scratch-result", "no-evidence", "no-report-after-restart", "resume-fails", "still-stopped", "lookups"],
+    ids=[
+        "stale-scratch-result",
+        "no-evidence",
+        "no-report-after-restart",
+        "report-without-start",
+        "report-after-deadline",
+        "resume-fails",
+        "still-stopped",
+        "lookups",
+    ],
 )
 def test_the_rehearsal_fails_on_missing_or_stale_evidence(
     device: Device, setup: dict[str, str], answers: bool, failure: str
@@ -486,6 +554,19 @@ def test_the_rehearsal_fails_on_missing_or_stale_evidence(
     assert result.returncode == 1, result.stdout + result.stderr
     assert failure in result.stdout
     assert "PASS" not in result.stdout
+
+
+def test_a_stop_that_does_not_return_keeps_the_resume_armed(device: Device) -> None:
+    """A `pkill -STOP` that ran into its bound may have stopped opendirectoryd: the rehearsal ends and resumes it."""
+    rehearsal(device)
+    device.flag("scratch", ORDER)
+    device.flag("stop-hangs")
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "pkill -STOP ended with 124" in result.stderr
+    calls = device.calls()
+    assert calls.index("pkill -STOP -x opendirectoryd") < calls.index("pkill -CONT -x opendirectoryd")
+    assert "opendirectoryd resumed, lookups answer again" in result.stdout
 
 
 def test_a_limactl_that_answers_with_an_error_is_no_measurement(device: Device) -> None:

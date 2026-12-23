@@ -91,12 +91,13 @@ func Build(version string, started, now time.Time, instances []state.Instance, i
 	var growth uint64
 	for _, instance := range instances {
 		out.Instances = append(out.Instances, Instance{VMID: instance.VMID, State: instance.State})
-		capacity.VMDisks = append(capacity.VMDisks, VMDisk{VMID: instance.VMID, AllocatedMiB: instance.AllocatedMiB})
+		capacity.VMDisks = append(capacity.VMDisks, VMDisk{VMID: instance.VMID,
+			AllocatedMiB: min(instance.AllocatedMiB, MaxMiB)})
 		if instance.DiskMiB > instance.AllocatedMiB {
 			growth += instance.DiskMiB - instance.AllocatedMiB
 		}
 	}
-	capacity.DiskGrowthMiB = growth
+	capacity.DiskGrowthMiB = min(growth, MaxMiB)
 	for _, image := range images {
 		out.Images = append(out.Images, Image{SHA256: image.SHA256, Size: image.Size})
 	}
@@ -109,5 +110,9 @@ func Build(version string, started, now time.Time, instances []state.Instance, i
 	return out
 }
 
-// MiB is bytes in whole MiB.
-func MiB(bytes uint64) uint64 { return bytes / mib }
+// MaxMiB is the largest figure in MiB of a report (contracts/launcher/objects.json `$defs/mib`, 16 TiB, the hub's Mib):
+// a larger one is reported as MaxMiB, so the report stays within its contract.
+const MaxMiB = 16_777_216
+
+// MiB is bytes in whole MiB, at most MaxMiB.
+func MiB(bytes uint64) uint64 { return min(bytes/mib, MaxMiB) }

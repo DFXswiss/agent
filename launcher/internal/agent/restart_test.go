@@ -230,7 +230,7 @@ func (h *stallingHub) Call(ctx context.Context, method, target string, _ any, in
 	case OrdersTarget:
 		return json.Unmarshal([]byte(`{"orders":[],"report_s":15}`), into)
 	}
-	return nil
+	return json.Unmarshal([]byte(`{"state":"done"}`), into)
 }
 
 func TestARoundPostsABoundedNumberOfResultsSoItNeverOutlivesItsLimit(t *testing.T) {

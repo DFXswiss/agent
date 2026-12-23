@@ -58,10 +58,10 @@ func TestTheLoopNeverSpinsAndStillBeats(t *testing.T) {
 	}
 }
 
-// The hub names the report period in the answer of its orders route (report_s): the launcher starts with Period (E-71,
-// the contract's 15), applies every period the hub names and keeps the one it has when an answer names none it can
-// apply - no range of its own decides.
-func TestThePeriodIsTheOneTheHubNames(t *testing.T) {
+// The hub names the report period in the answer of its orders route (report_s), which its contract fixes at 15 (E-71):
+// the launcher starts with Period, and an answer with another value, none or one no duration holds is outside the
+// contract and changes nothing - the neighbours 14 and 16 of the contract's value included.
+func TestThePeriodIsTheContractsAndNoOtherValueChangesIt(t *testing.T) {
 	w := newWorld(t)
 	if got := w.agent.currentPeriod(); got != Period || Period != 15*time.Second {
 		t.Fatalf("the first period is %v", got)
@@ -70,28 +70,25 @@ func TestThePeriodIsTheOneTheHubNames(t *testing.T) {
 	for _, step := range []struct {
 		reportS any
 		omit    bool
-		want    time.Duration
 	}{
-		{reportS: 7, want: 7 * time.Second},
-		{reportS: 600, want: 600 * time.Second},
-		{omit: true, want: 600 * time.Second},
-		{reportS: 0, want: 600 * time.Second},
-		{reportS: -3, want: 600 * time.Second},
-		{reportS: 15, want: 15 * time.Second},
+		{reportS: 14}, {reportS: 16}, {reportS: 7}, {reportS: 600}, {omit: true}, {reportS: 0}, {reportS: -3},
+		{reportS: 15},
 	} {
 		w.hub.mu.Lock()
 		w.hub.reportS, w.hub.omitReportS = step.reportS, step.omit
 		w.hub.mu.Unlock()
 		w.agent.Round(context.Background())
-		if got := w.agent.currentPeriod(); got != step.want {
-			t.Fatalf("report_s %v (left out: %v): the period is %v, not %v", step.reportS, step.omit, got, step.want)
+		if got := w.agent.currentPeriod(); got != Period {
+			t.Fatalf("report_s %v (left out: %v): the period is %v, not %v", step.reportS, step.omit, got, Period)
 		}
 	}
-	if _, ok := reportPeriod(int64(math.MaxInt64 / time.Second)); !ok {
-		t.Fatal("the longest period a duration holds was refused")
+	for _, seconds := range []int64{14, 16, math.MaxInt64} {
+		if _, ok := reportPeriod(seconds); ok {
+			t.Fatalf("report_s %d was applied", seconds)
+		}
 	}
-	if _, ok := reportPeriod(int64(math.MaxInt64/time.Second) + 1); ok {
-		t.Fatal("a period no duration holds was applied")
+	if period, ok := reportPeriod(15); !ok || period != Period {
+		t.Fatalf("the contract's report_s gave %v %v", period, ok)
 	}
 	w.idle(t)
 }

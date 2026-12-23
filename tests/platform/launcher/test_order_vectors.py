@@ -31,7 +31,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from agent_core import signing
 from agent_core.signing import HubSigner
@@ -271,7 +271,7 @@ def _seconds(text: str, name: str) -> int:
 
 def test_the_launchers_figures_follow_the_hubs() -> None:
     """The figures of the launcher that the hub or the contract also names: the report period is the hub's `report_s`
-    and the contract's (the launcher applies the hub's value and starts with this one); an order's deadline ends before
+    and the contract's (the launcher starts with this one and takes no other); an order's deadline ends before
     the hub's grace for its result; a marker outlives the time the hub hands its order out plus the order's deadline;
     the recorded results cover a full queue of the hub; at most as many calls run at once as the report may show and
     the hub's `RUNNING_MAX` allows; and the launcher's faults are the hub's and the contract's, in the contract's
@@ -380,6 +380,64 @@ def test_the_launchers_bounds_are_the_contracts() -> None:
     evidence = (ROOT / "launcher/internal/watchdog/evidence.go").read_text(encoding="utf-8")
     assert _go_value(evidence, "MaxProcesses") == str(models.EVIDENCE_PROCESSES_MAX)
     assert _go_value(evidence, "MaxGroups") == str(models.EVIDENCE_GROUPS_MAX)
+
+
+def _field_bounds(model: type[BaseModel], name: str) -> tuple[int, int]:
+    """The bounds `ge` and `le` of an integer field of a hub model, as its `Annotated` field names them."""
+    low: object = None
+    high: object = None
+    for item in model.model_fields[name].metadata:
+        low = getattr(item, "ge", low)
+        high = getattr(item, "le", high)
+    assert isinstance(low, int), (model.__name__, name)
+    assert isinstance(high, int), (model.__name__, name)
+    return low, high
+
+
+def test_the_reports_figures_and_the_hubs_answers_keep_their_contracts() -> None:
+    """Each bound the launcher keeps a figure of its report to is one constant, equal to the contract's and the hub's
+    model's: a count of the health (`maxCount` of meter.go, `$defs/count`, every count field of `Health`), the load and
+    the cores of the capacity (`maxLoadMilli`, `maxCores`) and a figure in MiB (`MaxMiB` of report.go, `$defs/mib`);
+    meter.go writes no such bound as a literal besides its constants. The hub's answers are taken only within their
+    contracts: `OpenOrdersMax` of agent.go is the largest `open_orders` of a report's answer, the most orders of an
+    orders answer and the hub's `QUEUE_MAX`, and both checks name it; `ResultStates` are the states of a result's
+    answer and the hub's; the only `report_s` taken is the contract's, the value of `Period`."""
+    meter = (ROOT / "launcher/internal/agent/meter.go").read_text(encoding="utf-8")
+    report = (ROOT / "launcher/internal/report/report.go").read_text(encoding="utf-8")
+    definitions = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]
+    count = definitions["count"]["maximum"]
+    assert int(_go_value(meter, "maxCount")) == count
+    health = definitions["health"]["properties"]
+    counted = [name for name, field in health.items() if field == {"$ref": "#/$defs/count"}]
+    assert counted, "the health names no count"
+    for name in counted:
+        assert _field_bounds(models.Health, name) == (0, count), name
+    capacity = definitions["capacity"]["properties"]
+    load = int(_go_value(meter, "maxLoadMilli"))
+    assert load == capacity["load_milli"]["maximum"] == _field_bounds(models.Capacity, "load_milli")[1]
+    cores = int(_go_value(meter, "maxCores"))
+    assert cores == capacity["cpu_cores"]["maximum"] == _field_bounds(models.Capacity, "cpu_cores")[1]
+    mib = re.search(r"^const MaxMiB = ([\d_]+)$", report, re.M)
+    assert mib, "report.go names no MaxMiB"
+    assert int(mib.group(1)) == definitions["mib"]["maximum"] == _field_bounds(models.Capacity, "memory_mib")[1]
+    assert "min(bytes/mib, MaxMiB)" in report
+    # every bound in the code of meter.go is one of its constants, written once
+    code = "\n".join(line for line in meter.splitlines() if not line.lstrip().startswith("//"))
+    assert sorted(re.findall(r"\b\d[\d_]{3,}\b", code)) == sorted(["1_000_000", "10_000_000", "1024"])
+    agent = (ROOT / "launcher/internal/agent/agent.go").read_text(encoding="utf-8")
+    api = ROOT / "contracts/api"
+    open_orders = json.loads((api / "device-launcher-report.response.json").read_text(encoding="utf-8"))
+    listed = json.loads((api / "device-launcher-orders.response.json").read_text(encoding="utf-8"))
+    result = json.loads((api / "device-launcher-result.response.json").read_text(encoding="utf-8"))
+    bound = int(_go_value(agent, "OpenOrdersMax"))
+    assert bound == open_orders["properties"]["open_orders"]["maximum"] == listed["properties"]["orders"]["maxItems"]
+    assert bound == orders.QUEUE_MAX
+    assert open_orders["properties"]["open_orders"]["minimum"] == 0
+    assert "*answer.OpenOrders >= 0 && *answer.OpenOrders <= OpenOrdersMax" in agent
+    assert "len(*answer.Orders) > OpenOrdersMax" in agent
+    states = result["properties"]["state"]["enum"]
+    assert _go_strings(agent, "ResultStates") == states == [orders.DONE, orders.FAILED, orders.EXPIRED]
+    assert "seconds != int64(Period/time.Second)" in agent
 
 
 def _go_pattern(text: str, name: str) -> str:

@@ -2,12 +2,13 @@
 // at a time and at most PerMinute in any minute. A start beyond either bound is refused and counted (the counter
 // `spawn_refusals` of the report), never queued.
 //
-// The starts of the minute before a restart are kept nowhere (L5: no state of the launcher's own besides its log, and
-// the log holds no record per start). So a new process starts at most one call per Spacing until its first minute has
-// passed (Settle): in any 60 seconds across a restart at most PerMinute starts of the process before it and at most one
-// a second of the new one, never a fresh PerMinute at once after a crash. The spacing delays a start and refuses none:
-// a start that only the spacing holds back waits for it (Wait), so no order fails for arriving in a new process's first
-// minute.
+// The starts of the minute before a restart are kept nowhere (L5: no state of the launcher's own besides its key, its
+// configuration and its log, and the log holds no record per start), so a new process cannot know how many starts of
+// the process before it are still within the last minute. It therefore starts nothing during its first Hold, one whole
+// window: every start of a new process comes at least one window after every start of the process before it (which
+// had ended before the new one was made), so no 60 seconds ever hold starts of two processes, and PerMinute holds
+// across any number of restarts. The hold delays a start and refuses none: a start that only the hold keeps back waits
+// for it within its order's deadline (Wait), so no order fails for arriving in a new process's first minute.
 package spawn
 
 import (
@@ -23,11 +24,9 @@ const (
 	MaxConcurrent = 4
 	// PerMinute is the bound of limactl starts in any 60 seconds.
 	PerMinute = 60
-	// Settle is the first span of a new process in which its starts are spaced by Spacing.
-	Settle = time.Minute
-	// Spacing is the least time between two starts of a new process during Settle.
-	Spacing = time.Second
-	window  = time.Minute
+	// Hold is the first span of a new process in which it starts nothing: one whole window of PerMinute.
+	Hold   = window
+	window = time.Minute
 )
 
 // ErrBudget is the refusal of a start beyond a bound.
@@ -43,21 +42,23 @@ type Budget struct {
 	starts    []time.Time
 	refusals  uint64
 
-	// born is when the budget was made, settle how long after it starts are spaced (0: never), last the newest start
-	born   time.Time
-	settle time.Duration
-	last   time.Time
+	// born is when the budget was made, hold how long after it nothing starts (0: no hold)
+	born time.Time
+	hold time.Duration
 }
 
-// New is a budget of the bounds of L2 on the given clock (time.Now when nil), for a new process: during its first
-// Settle it admits at most one start per Spacing.
-func New(now func() time.Time) *Budget {
+// New is a budget of the bounds of L2 on the given clock (time.Now when nil), for a new process: it starts nothing
+// during its first Hold.
+func New(now func() time.Time) *Budget { return NewHeld(now, Hold) }
+
+// NewHeld is a budget of the bounds of L2 that starts nothing during its first hold (tests take a shorter one).
+func NewHeld(now func() time.Time, hold time.Duration) *Budget {
 	budget := NewBounded(now, MaxConcurrent, PerMinute)
-	budget.settle = Settle
+	budget.hold = hold
 	return budget
 }
 
-// NewBounded is a budget with other bounds and without the spacing of a new process (tests).
+// NewBounded is a budget with other bounds and without the hold of a new process (tests).
 func NewBounded(now func() time.Time, max, perMinute int) *Budget {
 	if now == nil {
 		now = time.Now
@@ -65,10 +66,8 @@ func NewBounded(now func() time.Time, max, perMinute int) *Budget {
 	return &Budget{now: now, max: max, perMinute: perMinute, born: now()}
 }
 
-// settling is whether a start now comes within Spacing of the last one during the first Settle of the process.
-func (b *Budget) settling(now time.Time) bool {
-	return now.Sub(b.born) < b.settle && !b.last.IsZero() && now.Sub(b.last) < Spacing
-}
+// held is how long the hold of a new process still keeps a start back (0 or less: no longer).
+func (b *Budget) held(now time.Time) time.Duration { return b.born.Add(b.hold).Sub(now) }
 
 func (b *Budget) prune(now time.Time) {
 	kept := b.starts[:0]
@@ -83,39 +82,39 @@ func (b *Budget) prune(now time.Time) {
 // full is whether a start now is beyond MaxConcurrent or PerMinute. The caller holds b.mu and pruned the starts.
 func (b *Budget) full() bool { return b.running >= b.max || len(b.starts) >= b.perMinute }
 
-// Acquire admits one start: its release must be called once the process ended. Beyond a bound, or within the spacing of
-// a new process, it returns ErrBudget and counts the refusal.
+// Acquire admits one start: its release must be called once the process ended. Beyond a bound, or within the hold of a
+// new process, it returns ErrBudget and counts the refusal.
 func (b *Budget) Acquire() (release func(), err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
 	b.prune(now)
-	if b.full() || b.settling(now) {
+	if b.full() || b.held(now) > 0 {
 		b.refusals++
 		return nil, ErrBudget
 	}
 	return b.admit(now), nil
 }
 
-// Wait admits one start like Acquire, except that a start the spacing of a new process alone holds back waits for it
-// (at most Spacing each time, on the real clock) instead of being refused; a start beyond MaxConcurrent or PerMinute is
-// refused at once and counted, and so is one whose ctx ends while it waits.
+// Wait admits one start like Acquire, except that a start the hold of a new process alone keeps back waits for the
+// hold's end (on the real clock) instead of being refused; a start beyond MaxConcurrent or PerMinute is refused at once
+// and counted, and so is one whose ctx ends while it waits.
 func (b *Budget) Wait(ctx context.Context) (release func(), err error) {
 	for {
 		b.mu.Lock()
 		now := b.now()
 		b.prune(now)
+		wait := b.held(now)
 		switch {
 		case b.full():
 			b.refusals++
 			b.mu.Unlock()
 			return nil, ErrBudget
-		case !b.settling(now):
+		case wait <= 0:
 			release = b.admit(now)
 			b.mu.Unlock()
 			return release, nil
 		}
-		wait := b.last.Add(Spacing).Sub(now)
 		b.mu.Unlock()
 		timer := time.NewTimer(wait)
 		select {
@@ -134,7 +133,6 @@ func (b *Budget) Wait(ctx context.Context) (release func(), err error) {
 func (b *Budget) admit(now time.Time) func() {
 	b.running++
 	b.starts = append(b.starts, now)
-	b.last = now
 	var once sync.Once
 	return func() {
 		once.Do(func() {

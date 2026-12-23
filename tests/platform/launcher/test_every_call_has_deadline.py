@@ -46,15 +46,69 @@ DELEGATE = re.compile(r"^func [^{]*\{\s*return c\.(\w+)\(ctx, [^\n]*\)\s*\}\s*$"
 """A function whose whole body returns the call of another method with its own context (`request`)."""
 
 
+START = re.compile(r"\b(?:exec\.Command(?:Context)?|os\.StartProcess|syscall\.(?:ForkExec|StartProcess|Exec))\(")
+"""Every way of Go's standard library to start a program."""
+DEADLINE_BRANCH = re.compile(
+    r"\ttimer := time\.NewTimer\(timeout\)\n"
+    r"\tdefer timer\.Stop\(\)\n"
+    r"\tselect \{\n"
+    r"\tcase err := <-done:\n"
+    r"\t\treturn r\.ended\(err, output\)\n"
+    r"\tcase <-timer\.C:\n"
+    r"\tcase <-ctx\.Done\(\):\n"
+    r"\t\}\n"
+    r"(?:[ \t]*\n)*"
+    r"\t_ = syscall\.Kill\(-group, syscall\.SIGKILL\)\n"
+    r"\t<-done\n"
+)
+"""The deadline of a call: when its timer or its order's context ends first, the statement after the wait kills the
+whole group, and only then is the call's end awaited (the comments of the source are gone, their lines stay empty)."""
+RUN = "internal/lima/run.go"
+
+
+def start_divergences(files: dict[str, str]) -> list[str]:
+    """Every way the Go sources (by path, without comments) leave L4's one process start: a start anywhere but once in
+    `Run` of lima/run.go, a start of that call without its own process group, the bound wait of its pipes or the
+    command it names, and a deadline branch that does not kill the group right after the timer or the context ended."""
+    found: list[str] = []
+    sites = [(path, match.start()) for path, text in files.items() for match in START.finditer(text)]
+    if len(sites) != 1 or sites[0][0] != RUN:
+        found.append(f"the starts of a program are {sites}, not one in {RUN}")
+    run = functions(files.get(RUN, "")).get("Run", "")
+    if len(START.findall(run)) != 1 or "command := exec.Command(r.Limactl, args...)" not in run:
+        found.append("Run does not start limactl exactly once by exec.Command")
+    for needed in ("Setpgid: true", "command.WaitDelay = WaitDelay"):
+        if needed not in run:
+            found.append(f"Run lacks {needed}")
+    if not DEADLINE_BRANCH.search(run):
+        found.append("the deadline branch of Run does not kill the group right after the timer or context")
+    return found
+
+
 def test_the_one_process_start_kills_its_group_at_a_timer() -> None:
-    starts = {path: text for path, text in go_files().items() if "exec.Command" in text}
-    assert list(starts) == ["internal/lima/run.go"]
-    run = functions(starts["internal/lima/run.go"])["Run"]
-    assert "Setpgid: true" in run
-    assert "time.NewTimer(timeout)" in run
-    assert "syscall.Kill(-group, syscall.SIGKILL)" in run
-    assert "WaitDelay" in run
-    assert "exec.CommandContext" not in run
+    assert start_divergences(go_files()) == []
+
+
+def test_the_start_guard_finds_each_divergence() -> None:
+    """The guard is a function of the source text: a second start elsewhere in run.go or in Run itself, a start in
+    another file and a deadline branch without its kill each fail it - the last although the branch of a record that
+    could not be kept still holds the same kill."""
+    files = go_files()
+    run = files[RUN]
+    start = "\tcommand := exec.Command(r.Limactl, args...)\n"
+    kill = "\t_ = syscall.Kill(-group, syscall.SIGKILL)\n\t<-done\n"
+    assert start in run
+    assert run.count(kill) == 1
+    altered = {
+        "one more in run.go": {**files, RUN: run + '\nfunc other() {\n\t_ = exec.Command("x").Run()\n}\n'},
+        "a second start in Run": {**files, RUN: run.replace(start, start + "\t_ = exec.Command(r.Limactl).Run()\n")},
+        "a start in another file": {**files, "internal/host/other.go": "func x() { os.StartProcess(p, nil, nil) }\n"},
+        "a deadline without its kill": {**files, RUN: run.replace(kill, "\t<-done\n")},
+        "a start without its group": {**files, RUN: run.replace("Setpgid: true", "Setpgid: false")},
+    }
+    assert "syscall.Kill(-group, syscall.SIGKILL)" in altered["a deadline without its kill"][RUN]
+    for name, sources in altered.items():
+        assert start_divergences(sources), name
 
 
 def test_every_http_request_carries_a_timeout() -> None:

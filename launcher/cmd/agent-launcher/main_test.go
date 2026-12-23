@@ -26,12 +26,21 @@ import (
 
 const roots = "../../../images/launcher/hub-roots.pem"
 
-// home is a configuration over a new home with an identity of the runner's format.
+// home is a configuration over a new home with an identity of the runner's format and a copy of the pinned roots of
+// the installation's mode (0644: the checkout's mode of the file is the checkout's, not the installation's).
 func home(t *testing.T) config.Config {
 	t.Helper()
 	dir := t.TempDir()
+	pem, err := os.ReadFile(roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := filepath.Join(t.TempDir(), "hub-roots.pem")
+	if os.WriteFile(ca, pem, 0o644) != nil || os.Chmod(ca, 0o644) != nil {
+		t.Fatal("the pinned roots were not copied")
+	}
 	cfg := config.Config{Schema: config.Schema, HubURL: "https://127.0.0.1:1", Home: dir, Limactl: "/nonexistent/limactl",
-		MaxVMs: 4, Network: "user", CAFile: roots}
+		MaxVMs: 4, Network: "user", CAFile: ca}
 	hub, _, _ := ed25519.GenerateKey(nil)
 	b64 := base64.RawURLEncoding.EncodeToString
 	identity := cfg.IdentityDir()
@@ -56,6 +65,10 @@ func TestEveryFailedStartHasItsExitCode(t *testing.T) {
 	}{
 		{"the log cannot be opened", func(cfg *config.Config) { os.MkdirAll(cfg.Log(), 0o700) }, exitLog},
 		{"no identity", func(cfg *config.Config) { os.RemoveAll(cfg.IdentityDir()) }, exitKey},
+		{"a key others may read", func(cfg *config.Config) {
+			os.Chmod(filepath.Join(cfg.IdentityDir(), "keys", "device.key"), 0o644)
+		}, exitKey},
+		{"pinned roots others may write", func(cfg *config.Config) { os.Chmod(cfg.CAFile, 0o666) }, exitConfig},
 		{"no pinned roots", func(cfg *config.Config) { cfg.CAFile = filepath.Join(cfg.Home, "missing.pem") }, exitConfig},
 		{"roots without a certificate", func(cfg *config.Config) {
 			cfg.CAFile = filepath.Join(cfg.Home, "empty.pem")
@@ -122,11 +135,6 @@ func keepRuntime(t *testing.T) {
 func TestLaunchReadsTheConfigurationAppliesTheLimitsAndRuns(t *testing.T) {
 	keepRuntime(t)
 	cfg := home(t)
-	ca, err := filepath.Abs(roots)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.CAFile = ca
 	raw, _ := json.Marshal(cfg)
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(path, raw, 0o600); err != nil {

@@ -47,7 +47,7 @@ func called(made, command string) int {
 }
 
 // A restart, then four orders handed out at once - three stops and a start, five limactl calls: the new process's
-// budget spaces the calls one a second, and every order ends done with one result, none failed. The hub double ends an
+// budget holds every call until its hold ended, and every order ends done with one result, none failed. The hub ends an
 // order with its first result like the real hub, so one result per order is what the hub gets; and the Lima double
 // saw each order's calls once.
 func TestARestartThenSeveralOrdersAtOnceAllEndDoneAndNoneFails(t *testing.T) {
@@ -59,8 +59,10 @@ func TestARestartThenSeveralOrdersAtOnceAllEndDoneAndNoneFails(t *testing.T) {
 	}
 	w.settle(t)
 	w.again(t)
-	// the budget of a new process (cmd/agent-launcher builds it with spawn.New): one call a second in its first minute
-	budget := spawn.New(nil)
+	// the budget of a new process (cmd/agent-launcher builds it with spawn.New, whose hold is spawn.Hold): no call
+	// within its hold, here a short one
+	const hold = 2 * time.Second
+	budget := spawn.NewHeld(nil, hold)
 	w.agent.Lima.Budget = budget
 	before := calls(t, w)
 	var ids []string
@@ -80,8 +82,8 @@ func TestARestartThenSeveralOrdersAtOnceAllEndDoneAndNoneFails(t *testing.T) {
 	if running != 0 || minute != 5 || refusals != 0 {
 		t.Fatalf("budget: running %d, last minute %d, refusals %d", running, minute, refusals)
 	}
-	// five calls one a second: the spacing held them apart within the first minute and failed none
-	if elapsed < 3*spawn.Spacing || elapsed >= spawn.Settle {
+	// the hold kept the five calls back and failed none
+	if elapsed < hold/2 || elapsed >= spawn.Hold {
 		t.Fatalf("the five calls took %v", elapsed)
 	}
 	made := strings.TrimPrefix(calls(t, w), before)
