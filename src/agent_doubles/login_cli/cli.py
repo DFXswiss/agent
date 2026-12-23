@@ -131,9 +131,10 @@ class LoginError(Exception):
 class ExchangeFailed(LoginError):
     """A technical failure of the code exchange, not a refused code, state or grant: the token endpoint could not
     be reached, answered other than with a refused grant, gave an answer that cannot be read or parsed, or gave no
-    valid token or no valid expiry. ``setup-token`` shows its message as every other ``OAuth error`` (KOR-21 decision 6), with the
-    endpoint's description where it gave one; the full login shows `FAILED_PREFIX` and `reason`, the double's own
-    text, which names no text of the endpoint (a description could hold a label the relay reads)."""
+    valid token or no valid expiry. ``setup-token`` shows its message as every other ``OAuth error`` (KOR-21
+    decision 6), with the endpoint's description where it gave one; the full login shows `FAILED_PREFIX` and
+    `reason`, the double's own text, which names no text of the endpoint (a description could hold a label the
+    relay reads)."""
 
     def __init__(self, message: str, reason: str) -> None:
         super().__init__(message)
