@@ -79,6 +79,7 @@ REST stays the
 fallback: a query that fails or answers outside the form leaves the whole read to REST; an error at a part of the
 answer (a token without `checks` or `statuses`), another head commit, more than one page of suites, runs or status
 contexts, or a state word outside GitHub's documented ones leaves the checks to REST.
+Amended on 2026-12-23 by [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) (#2299): the query, and its REST fallback, are asked once per operation, and a `mergeable` GitHub still computes is answered `null` without asking again.
 
 ### 3. The watch's round asks its query again while GitHub computes `mergeable`
 

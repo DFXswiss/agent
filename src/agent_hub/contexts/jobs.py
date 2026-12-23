@@ -11,7 +11,8 @@ again (`blocked/conflict_untold`, which notifies the owner).
 `contexts.pr_watch_outcomes` (ADR-608, "Outcomes the watch settles"), every `UNTOLD_INTERVAL_SECONDS`, books the outcome
 of a session's link from the watch's kept state - of a link a device's `github.merge_base` made, which no device reports
 to `POST /v1/device/pr-outcomes`, and the merge of every other one its device has not reported yet - and books its
-task completed by that route's rule (`completion.settle_watched`).
+task completed by that route's rule (`completion.settle_watched`); before that, it stores the state the hub's reader
+keeps of a closed task's link (`watch.reader_ended`: its end, or open again once reopened).
 
 `contexts.pulls_done` (HOT-53, "Reconciliation" of `agent_hub.tasks.completion`), every `UNTOLD_INTERVAL_SECONDS`,
 applies that rule again to the open tasks whose pull requests all ended and on which no agent works, so a task closes
@@ -99,8 +100,18 @@ def pr_watch_untold(context: Any) -> int:
 def pr_watch_outcomes(context: Any) -> int:
     """One pass of the outcomes the watch settles (`completion.watched_outcomes`): each link in its own transaction
     (`completion.settle_watched`, which locks the task first like `POST /v1/device/pr-outcomes`); the number booked
-    (logged when there were some)."""
+    (logged when there were some). First, in a transaction of its own that holds only its one statement's row locks,
+    the state the hub's reader keeps of closed tasks' links (`watch.reader_ended`, ADR-608 amendment of 2026-12-22);
+    their frames are read after that commit and sent then (`watch.reader_frames`)."""
     now = context.clock()
+    with transaction(context.pool) as connection:
+        settled = watch.reader_ended(connection, now=now)
+    if settled:
+        frames = Effects()
+        with transaction(context.pool) as connection:
+            watch.reader_frames(connection, settled, now=now, effects=frames)
+        frames.flush()
+        LOG.info("contexts.pr_watch_outcomes reader_ended=%d", len(settled))
     with transaction(context.pool) as connection:
         links = completion.watched_outcomes(connection)
     booked = 0
@@ -119,6 +130,7 @@ def pulls_done(context: Any) -> int:
     each candidate in its own transaction (`completion.complete_if_done`, which locks the task first); the number of
     tasks it booked completed (logged when there were some)."""
     now = context.clock()
+    completion.bind(context.config.features)  # the switch `task_todos` of this process
     with transaction(context.pool) as connection:
         tasks = completion.pulls_ended(connection)
     completed = 0

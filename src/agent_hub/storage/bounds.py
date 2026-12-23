@@ -675,6 +675,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " session, the hub's one decision and at most one delivery, kept by decision (E-66, ADR-1316 P9b),"
             " append-only",
         ),
+        "early_stop_event": (
+            "record",
+            "one per step of a case of the early-stop check: a guest's report of an early stop of a main session,"
+            " the hub's one decision and at most one delivery, kept by decision (E-66, #2194), append-only",
+        ),
         "merge_freeze": ("latest", "one per organization: its merge freeze (ADR-1660)"),
         "access_pending": (
             "latest",
@@ -833,6 +838,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_label": ("latest", "one row per GitHub label, replaced by its newer fact (ADR-2032)"),
         "gh_comment": ("latest", "one row per GitHub issue comment, replaced by its newer fact (ADR-2032)"),
         "gh_a38_review": ("latest", "one row per A38 review comment, following its comment (ADR-2032)"),
+        "gh_check_run": ("latest", "one row per GitHub check run, replaced by its newer fact (ADR-2032 S4)"),
+        "gh_status": ("latest", "one row per GitHub commit status, written once (ADR-2032 S4)"),
+        "gh_workflow_run": (
+            "latest",
+            "one row per GitHub Actions run and attempt, replaced by its newer fact (ADR-2032 S4)",
+        ),
         "gh_pull_event": (
             "record",
             "one row per action of a pull request GitHub delivered, appended only (ADR-2032; the timeline of the"

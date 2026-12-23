@@ -159,6 +159,9 @@ def test_workspace_protection(store_dsn: str, start_github: Any, tmp_path: Path)
         assert "README.md" in message
         assert "extra.txt" in message
         assert "discard: true" in message
+        # ADR-084, KOR-48: deleting uncommitted work needs the person's agreement, asked as a reserved approval
+        agreed = "only after the person agreed to drop them: ask with human.approval and the reason reserved_approval"
+        assert agreed in message
         assert (root / "README.md").read_text() == "mine\n"  # nothing replaced
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1, "discard": True})
         assert op.state == "succeeded", op.answer

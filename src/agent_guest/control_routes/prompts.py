@@ -14,7 +14,9 @@
   could not be read (refused). With ``answer_by`` (HOT-51 stage 2) a decision taken after that time - the API process
   has already answered Claude Code with the closed ``block`` - is the refusal, so the registered prompt stays unused
   and its delivery goes on as after any refusal. An accepted prompt closes the session's compaction window
-  (``turns.close``): the turn it starts is confirmed.
+  (``turns.close``): the turn it starts is confirmed. For a session started with the hub's early-stop rule an accepted
+  prompt that is not the platform's sets the scope of its last instruction of a person (``turn_rules.prompt_accepted``,
+  pull request #2194, the same for the piped programs' worker): the text is read there and kept nowhere.
 * ``SESSION_EVENTS["agent_starting"]`` - the TUI-ready watcher of ``delivery.py`` (``prompt_delivering`` and the
   deferred initial prompt).
 * ``STARTUP`` - after a restart of the control process the TUI-ready watcher of every ``agent_starting`` session is
@@ -25,12 +27,14 @@
 from __future__ import annotations
 
 import math
+import sys
+import traceback
 from typing import Any
 
-from agent_guest import delivery, sessions
+from agent_guest import delivery, sessions, turn_rules
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import turns
-from agent_guest.prompts import PromptRegistry
+from agent_guest.prompts import PromptRegistry, normalise
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
 from agent_guest.state import StateError
 
@@ -80,7 +84,21 @@ def check(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     accepted, speaker = registry.decide(session_id, prompt, answer_by=answer_by(args), delivering=writing)
     if accepted:
         turns.close(context, session_id)  # a confirmed turn needs no compaction window (`turns`)
+        _note(context, session_id, prompt, speaker)
     return {"accepted": accepted, "speaker": speaker}
+
+
+def _note(context: ControlContext, session_id: str, prompt: str | None, speaker: str | None) -> None:
+    """The scope of an accepted instruction of a person for the early-stop rule, as the piped programs' worker sets it
+    (`agent_guest.turn_rules.prompt_accepted`, pull request #2194); a rule that cannot be applied changes nothing
+    about the decision."""
+    try:
+        meta = sessions.manager(context)._meta(session_id)
+    except Exception:  # the prompt's decision never fails for the check
+        sys.stderr.write("agent-guest-control: early-stop scope failed\n")
+        traceback.print_exc(file=sys.stderr)
+        return
+    turn_rules.prompt_accepted(context, meta, session_id, None if prompt is None else normalise(prompt), speaker)
 
 
 ROUTES = [
