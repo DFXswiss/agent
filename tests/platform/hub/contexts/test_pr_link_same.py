@@ -143,7 +143,7 @@ def test_a_pull_request_linked_again_after_a_key_rotation_counts_once(ops: Ops) 
     request is one row, older than 24 hours from its first link, counted once in `open`, `stale`, `conflict`,
     `stale_people` and `open_people`; both links, their tasks and their facts stay."""
     scene, desk = ops.scene, ops.desk
-    first, creator = ops.session()
+    _first, creator = ops.session()
     assert link(ops, creator, 1) == (200, {"replayed": False})
     made(ops, 1, 5 * DAY)
     rotate(ops, 2)
@@ -163,19 +163,21 @@ def test_a_pull_request_linked_again_after_a_key_rotation_counts_once(ops: Ops) 
             tag(epoch),
             tag(epoch, 1),
         )
+    # both tasks are open, so both links are watched: task B's newer link stands for the pull request (its facts and
+    # its person), with the age of task A's first link
     page = first_page(ops)
     assert [(row["epoch"], row["tag"], row["task_id"], row["stale"]) for row in page["items"]] == [
-        (1, tag(1), first, True)
+        (2, tag(2), second, True)
     ]
     assert page["counts"]["open"] == 1
     assert page["counts"]["stale"] == 1
     assert page["counts"]["conflict"] == 1
-    person = owner(ops, first)
+    person = owner(ops, second)
     assert page["stale_people"] == [{"person_id": person, "count": 1}]
     assert page["open_people"] == [{"person_id": person, "count": 1}]
     # the same with the person's filter
     mine = first_page(ops, person=person)
-    assert [row["tag"] for row in mine["items"]] == [tag(1)]
+    assert [row["tag"] for row in mine["items"]] == [tag(2)]
     assert (mine["counts"]["open"], mine["counts"]["stale"]) == (1, 1)
     # nothing is lost: task B's list and the single read still show its link, the involvement still names task B
     path = f"/v1/workgroups/{scene.wg}/pr-links"
@@ -214,13 +216,14 @@ def test_links_stored_twice_before_are_counted_once_once_a_member_names_their_ta
     places = {"places": aliases(1, 2)}
     assert error(scene.writer.browser.post(same_path, json=places)) == (200, {"changed": 1})
     after = first_page(ops)
-    assert [(row["epoch"], row["task_id"], row["stale"]) for row in after["items"]] == [(1, first, True)]
+    # one row: task B's newer link (both tasks open, so both are watched) with the age of the first link
+    assert [(row["epoch"], row["task_id"], row["stale"]) for row in after["items"]] == [(2, second, True)]
     assert (after["counts"]["open"], after["counts"]["stale"]) == (1, 1)
     assert error(scene.writer.browser.post(same_path, json=places)) == (200, {"changed": 0})
     assert [(row[0], row[2], row[3]) for row in audit_rows(desk, same.SAME)] == [
         ("user", tag(2), {"epoch": 2, "same_epoch": 1, "same_tag": tag(1)})
     ]
-    del second
+    del first
 
 
 def test_a_device_link_with_aliases_marks_the_older_link_and_a_replay_too(ops: Ops) -> None:
@@ -244,7 +247,7 @@ def test_a_device_link_with_aliases_marks_the_older_link_and_a_replay_too(ops: O
     # names only epoch 2: the link marked with epoch 1 takes the third link to its oldest link as well
     assert link(ops, other, 3, aliases=aliases(2)) == (200, {"replayed": False})
     assert stored(ops) == [(1, tag(1), None, None), (2, tag(2), 1, tag(1)), (3, tag(3), 1, tag(1))]
-    assert [row["epoch"] for row in first_page(ops)["items"]] == [1]
+    assert [row["epoch"] for row in first_page(ops)["items"]] == [3]  # every task open: the newest link
     # a pull request whose other tags have no link: nothing to mark
     assert link(ops, other, 3, number=4213, aliases=aliases(1, 2, number=4213)) == (200, {"replayed": False})
     assert stored(ops)[-1][2:] == (None, None)
@@ -335,7 +338,11 @@ def test_record_takes_the_oldest_link_and_leaves_one_link_alone(ops: Ops) -> Non
         changes = same.record(connection, wg, [(1, tag(1)), (2, tag(2))])
     assert [(change.epoch, change.same) for change in changes] == [(1, (2, tag(2)))]
     assert stored(ops) == [(1, tag(1), 2, tag(2)), (2, tag(2), None, None)]
-    assert [row["epoch"] for row in first_page(ops)["items"]] == [2]
+    # both tasks are open, so both links are watched: the newer link stands for the pull request, with the older age
+    page = first_page(ops)
+    status, oldest = error(ops.scene.reader.browser.get(f"/v1/workgroups/{ops.scene.wg}/pr-links/2/{tag(2)}"))
+    assert status == 200
+    assert [(row["epoch"], row["created_at"]) for row in page["items"]] == [(1, oldest["created_at"])]
 
 
 class Remarked:
@@ -588,7 +595,8 @@ def test_a_device_replacing_the_oldest_person_link_keeps_the_oldest_link_counted
     assert link(ops, device, 2, aliases=aliases(1)) == (200, {"replayed": False})
     assert stored(ops) == [(1, tag(1), None, None), (2, tag(2), 1, tag(1))]
     page = first_page(ops)
-    assert [(row["epoch"], row["stale"]) for row in page["items"]] == [(1, True)]
+    # the replaced link is the newest and stands for the pull request; its age is that of the oldest link, two days
+    assert [(row["epoch"], row["stale"]) for row in page["items"]] == [(2, True)]
     assert (page["counts"]["open"], page["counts"]["stale"]) == (1, 1)
 
 
@@ -682,7 +690,7 @@ def _check_invariant(connection: Any, wg: UUID, told: bool, path: list[str]) -> 
         roots.setdefault(target or key, []).append(row)
     for root, members in roots.items():
         oldest = min(members, key=lambda row: (row[2], int(row[0]), str(row[1]).encode()))
-        assert (int(oldest[0]), str(oldest[1])) == root, (path, "the counted link is not the oldest", root)
+        assert (int(oldest[0]), str(oldest[1])) == root, (path, "the root is not the oldest", root)
     counted = connection.execute(
         f"SELECT count(*) FROM hub.pr_link l WHERE l.wg_id = %s AND l.outcome IS NULL{same.counted('l')}", (wg,)
     ).fetchone()
@@ -777,3 +785,137 @@ def test_the_untold_figure_counts_the_counted_link_only(ops: Ops) -> None:
         same.record(connection, wg, [(1, tag(1)), (2, tag(2))])
     with hub.pool.connection() as connection:
         assert store.untold_count_of(connection, wg, now=hub.clock(), person=None) == 1
+
+
+# --- the counting rule: only a merged link ends a pull request; the watched link stands for it (Review 1 at 1a5c9094) -
+
+
+def ended(ops: Ops, epoch: int, outcome: str) -> None:
+    """The device booked the pull request of the link of `epoch` with `outcome` (`POST /v1/device/pr-outcomes`)."""
+    ops.desk.execute(
+        "UPDATE hub.pr_link SET outcome = %s, outcome_at = now(), outcome_seen_at = now() WHERE wg_id = %s"
+        " AND epoch = %s",
+        outcome,
+        ops.scene.wg,
+        epoch,
+    )
+
+
+def kept(ops: Ops, epoch: int, state: str) -> None:
+    """The conflict watch reads the pull request of the link of `epoch` as `state` (the hub's own reading)."""
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)"
+        " VALUES (%s, %s, %s, %s, now(), now()) ON CONFLICT (wg_id, epoch, tag)"
+        " DO UPDATE SET state = excluded.state, checked_at = now()",
+        ops.scene.wg,
+        epoch,
+        tag(epoch),
+        state,
+    )
+
+
+def rows(ops: Ops) -> list[tuple[int, str, bool]]:
+    """The rows of the workgroup's first open page: epoch, task and `stale`."""
+    return [(row["epoch"], row["task_id"], row["stale"]) for row in first_page(ops)["items"]]
+
+
+def test_a_closed_and_reopened_pull_request_registered_again_counts_once(ops: Ops) -> None:
+    """Review 1 at 1a5c9094, finding 1: task A's link was booked `closed` (the device never reads it again); the pull
+    request was reopened and task B registers it under the new epoch with `aliases`, so its link is marked with A's
+    older one. The closed link hides nothing: the pull request is one row, task B's link, with the age of its own link,
+    the oldest that has not ended."""
+    _first, creator = ops.session()
+    assert link(ops, creator, 1) == (200, {"replayed": False})
+    made(ops, 1, 5 * DAY)
+    ended(ops, 1, "closed")
+    assert rows(ops) == []  # nothing registers it again: the hub cannot know of the reopen
+    rotate(ops, 2)
+    second, continuer = ops.session()
+    assert resolve(ops, continuer, 2, aliases=aliases(1)) == (200, {"replayed": False})
+    made(ops, 2, 3600)
+    assert stored(ops) == [(1, tag(1), None, None), (2, tag(2), 1, tag(1))]
+    page = first_page(ops)
+    assert rows(ops) == [(2, second, False)]
+    assert (page["counts"]["open"], page["counts"]["stale"]) == (1, 0)
+
+
+def test_a_newer_closed_link_hides_no_open_older_one(ops: Ops) -> None:
+    """The other order: the pull request's first link stays open, and task B's newer link, marked with it, is booked
+    `closed`; the pull request is still one row, task A's link, with its own age. Once any link is merged, the pull
+    request ended and counts nowhere."""
+    first, creator = ops.session()
+    assert link(ops, creator, 1) == (200, {"replayed": False})
+    made(ops, 1, 2 * DAY)
+    rotate(ops, 2)
+    _second, continuer = ops.session()
+    assert resolve(ops, continuer, 2, aliases=aliases(1)) == (200, {"replayed": False})
+    made(ops, 2, 3600)
+    ended(ops, 2, "closed")
+    assert rows(ops) == [(1, first, True)]
+    assert first_page(ops)["counts"]["open"] == 1
+    ended(ops, 2, "merged")
+    page = first_page(ops)
+    assert (page["items"], page["counts"]["open"], page["counts"]["stale"]) == ([], 0, 0)
+
+
+def test_a_link_the_hub_reads_closed_and_open_again_counts_again(ops: Ops) -> None:
+    """A link the conflict watch read `closed` hides nothing and is not counted; when the watch reads it open again
+    (the pull request was reopened), it counts again: its age is the pull request's again, and a pull request whose
+    links are all closed is not counted."""
+    first, creator = ops.session()
+    assert link(ops, creator, 1) == (200, {"replayed": False})
+    made(ops, 1, 3 * DAY)
+    rotate(ops, 2)
+    second, continuer = ops.session()
+    assert resolve(ops, continuer, 2, aliases=aliases(1)) == (200, {"replayed": False})
+    made(ops, 2, 3600)
+    kept(ops, 1, "closed")
+    assert rows(ops) == [(2, second, False)]  # the age of the only link that has not ended
+    kept(ops, 2, "closed")
+    page = first_page(ops)
+    assert (page["items"], page["counts"]["open"]) == ([], 0)
+    kept(ops, 1, "clean")
+    kept(ops, 2, "clean")
+    assert rows(ops) == [(2, second, True)]  # the newer link, with the age of the first one again
+    del first
+
+
+def test_a_pull_request_continued_after_its_task_closed_shows_the_watched_link(ops: Ops) -> None:
+    """Review 1 at 1a5c9094, finding 2: task T1 opened the pull request (link 1) and is closed; task T2 continues it
+    under the new epoch (link 2, marked with link 1). The watch reads link 2 for T2 and no longer link 1, so the row,
+    `counts`, `stale_people` and `open_people` take link 2's conflict and untold and T2's person, with the age of
+    link 1."""
+    scene, desk, hub = ops.scene, ops.desk, ops.hub
+    first, creator = ops.session()
+    assert link(ops, creator, 1) == (200, {"replayed": False})
+    made(ops, 1, 5 * DAY)
+    desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", first)
+    rotate(ops, 2)
+    second, continuer = ops.session()
+    assert resolve(ops, continuer, 2, aliases=aliases(1)) == (200, {"replayed": False})
+    made(ops, 2, 3600)
+    desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", scene.reader.id, second)
+    # a conflict on link 2 nobody was told of, past the bound of ADR-608; link 1 has no report at all
+    desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, conflict_since, checked_at, polled_at)"
+        " VALUES (%s, 2, %s, 'conflict', %s, %s, %s, %s)",
+        scene.wg,
+        tag(2),
+        tag(2, 1),
+        hub.clock() - timedelta(days=1),
+        hub.clock(),
+        hub.clock(),
+    )
+    page = first_page(ops)
+    assert [(row["epoch"], row["task_id"], row["stale"], row["watch"]["state"]) for row in page["items"]] == [
+        (2, second, True, "conflict")
+    ]
+    assert page["items"][0]["untold"] is not None
+    assert page["items"][0]["person_id"] == scene.reader.id
+    assert (page["counts"]["open"], page["counts"]["stale"]) == (1, 1)
+    assert (page["counts"]["conflict"], page["counts"]["untold"]) == (1, 1)
+    assert page["stale_people"] == [{"person_id": scene.reader.id, "count": 1}]
+    assert page["open_people"] == [{"person_id": scene.reader.id, "count": 1}]
+    mine = first_page(ops, person=scene.reader.id)
+    assert [row["epoch"] for row in mine["items"]] == [2]
+    assert (mine["counts"]["open"], mine["counts"]["conflict"], mine["counts"]["untold"]) == (1, 1, 1)

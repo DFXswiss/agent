@@ -790,7 +790,10 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: `{places:[{epoch,tag}]}` (2 to 200, at most one per epoch, else `400 request_invalid` at `/places`) → `{changed}`: a member names the tags of one pull request under the workgroup's epochs, which a client that holds the keys computed (`agent-platform pr same`).
     The hub marks the links of the workgroup among them, and those marked with one of them before, with the oldest of them by `created_at`, epoch and tag (`hub.pr_link.same_epoch`, `same_tag`); `changed` is the number of links it marked, 0 when fewer than two tags have a link.
     Audit `pr.same {epoch, same_epoch, same_tag}` per marked link with its tag as target.
-    The open list of the workgroup (`state=open` without `task`), its `counts`, `stale_people` and `open_people` read only the counted link of a pull request: a link marked with no other one while no link marked with it ended; nothing is deleted, and a task's list, the list of every link and the single read show each link as before
+    Only a merged link ends a pull request.
+    A pull request is open while none of its links is merged and at least one of them has not ended (no outcome, no kept watch state `merged` or `closed`); it is one row and counts once.
+    Its age is that of its oldest link that has not ended; its facts (watch, untold, auto-merge, obligation) and its person are those of its link the conflict watch watches now, else of its newest link that has not ended.
+    The open list of the workgroup (`state=open` without `task`) shows that link with that age as its `created_at`, and its `counts`, `stale_people` and `open_people` count the same rows; nothing is deleted, and a task's list, the list of every link and the single read show each link as before
 - Endpoint: `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` **(KOR-48)**
   - Right: wg:write
   - Request → Response: → `{deleted:true}`: removes a link a person made (audit `pr.unlinked {epoch}`; the row with `linked_by` stays in `row_history`, E-66); a link the device registered stays (`409 id_conflict`); unknown `404`

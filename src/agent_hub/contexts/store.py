@@ -114,8 +114,9 @@ workgroup (its counted link, below), not only the page's: `open`, `conflict` (ke
 (past the bound of ADR-608), `waiting` (auto-merge waiting, ADR-695) and `stale` - so the counters of the page never
 say "of the links loaded so far".
 A pull request linked under several key epochs of the workgroup is one row of the workgroup's open list and counts once
-in each figure: only its oldest link is read (`agent_hub.contexts.same`, contracts/changes/PR-LINK-SAME.md), and
-`aliases` of a device's link name its other tags.
+in each figure, by the rule of `agent_hub.contexts.same` (contracts/changes/PR-LINK-SAME.md): the link the conflict
+watch watches now, else the newest that has not ended, with the age of its oldest link that has not ended; `aliases` of
+a device's link name its other tags.
 `set_assignee` (`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee`, `task:write` in the workgroup, the right a
 task's person is changed with) stores the person, an active user member of the organization as for a task
 (`agent_hub.tasks.fields.check_assignee`, else `400 request_invalid` at `/assignee_id`), or null; a change is audited
@@ -971,6 +972,18 @@ def list_links(
     bound = None if older is None else now - timedelta(hours=cast(int, age.hours(older)))
     where = "wg_id = %s"
     params: list[object] = [wg_id]
+    source, inner = "hub.pr_link", []
+    if open_only and task_id is None:
+        # a pull request linked under several key epochs is one row of the workgroup's open list: the link that stands
+        # for it (`same.COUNTED`), with the age of its oldest link that has not ended (`same.opened`) as the row's
+        # `created_at`, by which the rows are ordered, paged and counted stale (contracts/changes/PR-LINK-SAME.md);
+        # a task's list keeps each of the task's links
+        source = (
+            "(SELECT wg_id, epoch, tag, sealed, task_id, session_id, linked_by,"
+            f" {same.opened('pr_link')} AS created_at, outcome, outcome_at, assignee_id FROM hub.pr_link"
+            f" WHERE pr_link.wg_id = %s{OPEN_FILTER}{same.COUNTED}) pr_link"
+        )
+        inner = [wg_id]
     if task_id is not None:
         # the task's own links, and the links of closed tasks it is the watching task of (ADR-608, "Adopted links")
         where += (
@@ -978,12 +991,8 @@ def list_links(
             f" WHERE i.wg_id = %s AND i.task_id = %s) AND {watch.watched_for('pr_link')}))"
         )
         params = [*params, task_id, wg_id, task_id, task_id]
-    if open_only:
+    if open_only and task_id is not None:
         where += OPEN_FILTER
-        if task_id is None:
-            # a pull request linked under several key epochs is one row of the workgroup's open list: its oldest link
-            # (`same.COUNTED`, contracts/changes/PR-LINK-SAME.md); a task's list keeps each of the task's links
-            where += same.COUNTED
     if obligation_only:
         where, params = where + obligations.OPEN_FILTER, [*params, wg_id, wg_id]
     if person is not None:
@@ -1002,14 +1011,14 @@ def list_links(
     counting = open_only and task_id is None and cursor is None
     if counting:
         every = connection.execute(
-            f"SELECT {_COUNTED_COLUMNS}, assignee_id, {column} FROM hub.pr_link WHERE {where}{_LINK_ORDER}",
-            (limit, *params),
+            f"SELECT {_COUNTED_COLUMNS}, assignee_id, {column} FROM {source} WHERE {where}{_LINK_ORDER}",
+            (limit, *inner, *params),
         ).fetchall()
         rows = every[: limit + 1]
     else:
         rows = every = connection.execute(
-            f"SELECT {_LINK_COLUMNS}, assignee_id, {column} FROM hub.pr_link WHERE {where}{_LINK_ORDER} LIMIT %s",
-            (*params, limit + 1),
+            f"SELECT {_LINK_COLUMNS}, assignee_id, {column} FROM {source} WHERE {where}{_LINK_ORDER} LIMIT %s",
+            (*inner, *params, limit + 1),
         ).fetchall()
     last = rows[limit - 1] if len(rows) > limit else None
     keys = [(row[0], row[1]) for row in rows[:limit]]

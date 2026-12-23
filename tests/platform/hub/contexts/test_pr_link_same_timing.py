@@ -4,8 +4,10 @@ one pull request, answer within 100 ms (KONZEPT E-87, ADR-1191 section 6; contra
 The volume of `test_pr_stale_people_timing` - 620 open links (400 older than 24 hours) over 1000 tasks beside 6000 links
 that ended - with 100 of the open links marked with another open link of their pull request (`same_epoch`, `same_tag`),
 so the open list counts 520. Measured: the first open page (rows, `counts` with `untold`, `stale_people`,
-`open_people`), the same page of one responsible person, and `POST /v1/workgroups/{wg}/pr-links/same` (a mark and an
-unchanged repeat in turn).
+`open_people`), the same page of one responsible person, the first open page again once the first link of 50 of the
+marked pull requests is booked `closed` (the link that stands for a pull request and its age read the links that have
+not ended, `same.counted`, `same.opened`), and `POST /v1/workgroups/{wg}/pr-links/same` (a mark and an unchanged
+repeat in turn). Every case prints its median, p95 and slowest call and the slowest statement the hub recorded.
 
 On the same volume, the three writes this change makes take the workgroup's lock of `agent_hub.contexts.same` and the
 links of a pull request (`test_the_writes_of_a_pull_requests_links_answer_within_100_ms`): `POST /v1/device/pr-links`
@@ -133,13 +135,31 @@ def test_the_open_list_of_counted_links_answers_within_100_ms(checkpoints: Check
 
     first = read()
     assert (first["counts"]["open"], first["counts"]["stale"]) == (OPEN - MARKED, OLD - MARKED)
-    took = measured(read)
-    report("first open page, counted links", took)
-    assert took[-1] <= BUDGET_MS, f"the first open page took up to {took[-1]:.1f} ms"
     person = first["open_people"][0]["person_id"]
-    took = measured(lambda: read(person=person))
-    report("first open page of one person, counted links", took)
-    assert took[-1] <= BUDGET_MS, f"the page of one person took up to {took[-1]:.1f} ms"
+    over: list[str] = []
+
+    def case(name: str, call: Callable[[], object]) -> None:
+        with recorded() as figures:
+            took = every(call)
+        longest = slowest(figures, "GET")
+        report(name, took)
+        print(f"{name}: slowest statement {longest.largest * 1000:.1f} ms ({longest.shape.text!r})")
+        if took[-1] > BUDGET_MS or longest.largest * 1000 > BUDGET_MS:
+            over.append(f"{name}: a call up to {took[-1]:.1f} ms, a statement {longest.largest * 1000:.1f} ms")
+
+    case("first open page, counted links", read)
+    case("first open page of one person, counted links", lambda: read(person=person))
+    # the first link of half the marked pull requests booked closed: each of them stands by its other link, with that
+    # link's age (`same.counted`, `same.opened` read the links that have not ended)
+    checkpoints.outbox.desk.execute(
+        f"UPDATE hub.pr_link l SET outcome = 'closed', outcome_at = now(), outcome_seen_at = now() FROM (SELECT {TAG}"
+        " AS tag FROM generate_series(1, %s, 4) i) m WHERE l.wg_id = %s AND l.epoch = 1 AND l.tag = m.tag",
+        2 * MARKED,
+        scene.wg,
+    )
+    assert read()["counts"]["open"] == OPEN - MARKED
+    case("first open page, half the first links closed", read)
+    assert not over, over
 
 
 @pytest.mark.timing
@@ -188,7 +208,7 @@ SERIALIZE = "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended("
 """The start of the statement of `same.serialize`, as the hub's figures name its shape."""
 
 
-def every(call: Callable[[], None]) -> list[float]:
+def every(call: Callable[[], object]) -> list[float]:
     """`WARMUP` calls, then `RUNS` measured calls in one round, sorted: every measured call counts, so no later round
     replaces a call over the bound (unlike `measured`)."""
     for _ in range(WARMUP):
