@@ -184,7 +184,8 @@ No legal advice.
 - The archive format changes, in the words of Apple's Xcode 27.3 release notes (section "Xcode AEA", read 2026-12-23): "Xcode is now available as an Apple Encrypted Archive (.aea).
   If you're installing Xcode from the command line, use archiveutil extractXcodeAEA to extract the Xcode archive."
   The same section: "Xcode 27.3 is the final release supporting the .xip format."
-  So every Xcode after 27.3 comes only as an `.aea`, extracted with `archiveutil extractXcodeAEA`; the concept takes the `.aea` and keeps the `.xip` only for an image of Xcode 27.3 or older.
+  These are the two facts the source states: Xcode is available as an `.aea`, extracted with `archiveutil extractXcodeAEA`, and 27.3 is the final release supporting the `.xip` format.
+  The image pipeline will use the `.aea` for later releases and keeps the `.xip` only for an image of Xcode 27.3 or older; whether an `.aea` is available is checked for each release (MV-02).
 - How Xcode is obtained: as an archive from Apple's developer downloads, signed in with an Apple Account; the command-line tool `xcodes` downloads Xcode with an Apple Account and asks for the second factor interactively (XcodesOrg/xcodes on GitHub, read 2026-12-23).
   So a person with a DFX Apple Account downloads each Xcode release once, the archive is pinned by its SHA-256 and goes into the image build; no Apple Account and no password enter an image or a device.
   Whether `xcodes` downloads the `.aea` (Q-open 14), and how the integrity and the origin of an `.aea` are checked before the image build beyond its SHA-256 (Q-open 13), are **open**.
@@ -247,7 +248,6 @@ No legal advice.
 
 - `rcodesign` (apple-codesign, Apache-2.0 or MIT, written in Rust, "doesn't require any 3rd party or proprietary software") signs directory bundles such as `.app` on Linux with a certificate from a PKCS#12 file, a PEM file or a smartcard (its documentation 0.29.0, read 2026-12-23).
 - Its author wrote that iOS app bundles are reported to sign correctly, but "we don't yet have good end-user documentation for signing iOS apps", and its documentation lists a "Long Tail of Random Discrepancies from Apple's Tooling" (blog post of 2022-04-25 and documentation, read 2026-12-23).
-- Several open projects package and upload iOS apps from Linux with it (found by a search on 2026-12-23); none of them is a source for DFX's apps.
 - So signing at the central executor is plausible but **unproven** for DFX's apps (Q-open 6).
   Apple supports only its own `codesign`; a rejection by App Store Connect would show at the first upload, never in production, because TestFlight processes and checks every build first (assumption from the upload flow of Q6).
 
@@ -256,9 +256,10 @@ No legal advice.
 - **Which code runs.**
   A release order runs exactly the tagged commit of an allowed repository, fetched by the central executor (ADR-538 section 4c).
   No pull request, fork, branch or workflow can start a release order: the order comes from the hub's own rule on a tag, not from anything the repository's code asks for (way B).
-  A tag counts only when the repository is on the release list the owner keeps, the tag matches its pattern, its commit is contained in the repository's release branch (`main`), all read from the Agent database ([E-93](../KONZEPT.md#e-93)), and the repository meets the two conditions below.
-  - A ruleset restricts creation, update and deletion of release tags to the authorized release actors; GitHub offers "Restrict creations", "Restrict updates" and "Restrict deletions" for tags as separate rules (GitHub Docs, "Available rules for rulesets", read 2026-12-23).
-  - Release tags are pushed one at a time, so that GitHub sends a delivery for each (ADR-2032 section 5).
+  A tag counts only when the repository is on the release list the owner keeps, the tag matches its pattern, its commit is contained in the repository's release branch (`main`), all read from the Agent database ([E-93](../KONZEPT.md#e-93)), and a ruleset of the repository restricts creation, update and deletion of release tags to the authorized release actors.
+  GitHub offers "Restrict creations", "Restrict updates" and "Restrict deletions" for tags as separate rules (GitHub Docs, "Available rules for rulesets", read 2026-12-23).
+  These conditions are mandatory for every release tag, also for one the reconciliation of Q-open 16 finds.
+  The release list recommends pushing release tags one at a time, which reduces missing deliveries (ADR-2032 section 5); a tag pushed with others is no less eligible.
   A release tag that names another commit than the one its order pinned, or is deleted, stops that order for a person; it is never a new tag or a duplicate delivery.
 - **Where the secrets live.**
   The secrets are the signing private key and the App Store Connect API private key, DFX's own credentials; where they are kept is **open** and part of D-2240-2.
@@ -295,7 +296,7 @@ No legal advice.
 ## What this confirms or changes in spec 16
 
 - Confirms: Lima as the first choice (section 8.6), the licence way 2B(iii) for DFX's own software only and the hard counter of two macOS VMs per device (sections 8.1 and 8.4), the IPSW pinned by digest and an image rebuilt with every macOS and Xcode release (section 8.3), signing keys never in pull request VMs and signed releases on a separate way (section 9.6).
-- Updates facts: issue 4614 is closed and the headless display is documented for the unreleased Lima 2.4; Lima 2.3.1 is the newest release; Xcode 27.3 needs macOS 26.6 or later; Xcode after 27.3 ships only as an `.aea` (Q1, Q3).
+- Updates facts: issue 4614 is closed and the headless display is documented for the unreleased Lima 2.4; Lima 2.3.1 is the newest release; Xcode 27.3 needs macOS 26.6 or later; Xcode is available as an `.aea`, and 27.3 is the final release supporting the `.xip` format (Q1, Q3).
 - Changes: section 8.6 recommends a pilot on one pool device, and section 10.2 describes a "pool device with macOS VMs"; this concept places macOS VMs on any runner device, as the owner's words of 2026-12-23 and E-78 point 6 require.
 - Changes: section 10.2's RAM requirement for two macOS VMs above the host reserve ("32 + 2 × 16 = 64 GiB", with the default reserve of 32 GiB of section 10.1) is one a class M6 device with 32 GB and a VM budget of 28 GiB cannot meet (E-84 points 1 and 12).
   This concept replaces it with the class table of [E-84](../KONZEPT.md#e-84) and the device's VM budget, and section 10.2's disk figure of about 100–110 GB with the class-table disks and the image reserve (Q4); section 10.2 is updated in MV-08.
@@ -417,7 +418,7 @@ Each package is one pull request; none starts before the owner's decisions it de
 - **MV-02 The macOS image, built centrally.**
   - Depends on: MV-01, ML-05, D-2240-3.
   - Acceptance:
-    - a build VM the hub orders on any device builds the image from the pinned IPSW and Xcode archive digests (an `.aea` for every Xcode after 27.3) and publishes it by its SHA-256;
+    - a build VM the hub orders on any device builds the image from the pinned IPSW and Xcode archive digests and publishes it by its SHA-256; for every Xcode release after 27.3 it records that an `.aea` is available and uses it;
     - it checks the Xcode archive by the method that answers Q-open 13 and refuses one that fails; Q-open 14 is answered;
     - a device fetches the image by its digest as part of a start and refuses a wrong digest; size and transfer time are recorded (Q-open 8);
     - a scan of the image finds no Apple Account, password, signing private key, API key or other credential; the root and intermediate certificates that macOS and Xcode ship are public and expected.
@@ -432,8 +433,8 @@ Each package is one pull request; none starts before the owner's decisions it de
   - Acceptance:
     - Q-open 9 is answered, and the hub writes the release status from its own process under the role `coordinator` with the operation D-2240-4 decided; no second App, no check, no token at the central executor;
     - a stored tag delivery makes exactly one order, and a second delivery of the same tag makes none;
-    - a release tag pushed with more than two others, for which GitHub sends no event, becomes exactly one order by the way that answers Q-open 16, and no part of the release order reads GitHub itself;
-    - a tag that fails a condition of section "Security" makes no order and is shown with its reason;
+    - an eligible release tag pushed with more than two others, for which GitHub sends no event, becomes exactly one order by the way that answers Q-open 16, and no part of the release order reads GitHub itself;
+    - a tag that fails a mandatory condition of section "Security" (release list, pattern, release branch, ruleset) makes no order and is shown with its reason, whether it came by a delivery or by the reconciliation;
     - version and build number are fixed before the first attempt, a failed device leads to the same order on another device, and every stop for a person ends only by that person's audited act;
     - every request and statement stays within 100 ms ([E-87](../KONZEPT.md#e-87)).
 - **MV-05 Code, secrets and upload state through the central executor.**
