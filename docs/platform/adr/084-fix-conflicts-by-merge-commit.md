@@ -115,6 +115,7 @@ Superseded in part by ADR-1316 (2026-12-15, work package P2): no device reads th
   A pull request whose head is in another repository (a fork) shows "Fix conflicts" as not available (§4).
 - `github.get_pull_request` (the session's read) gains the same `mergeable` and `mergeable_state` with the same
   re-read.
+  Amended on 2026-12-23 by [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) (#2299): `github.get_pull_request` reads the pull request once and passes a `null` `mergeable` on without the re-read.
 
 ### 3. The button sends a fixed platform instruction to the original task
 "Fix conflicts" (in the pull-request view, on the task, and as an action of a situation-view entry whose task has a

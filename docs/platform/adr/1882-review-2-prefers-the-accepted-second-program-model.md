@@ -8,9 +8,10 @@ Amended on 2026-12-22 (section "Amendment of 2026-12-22"): the runner judges no 
 Amended on 2026-12-23 by the owner's decision on the stored subscription of the second program (section "Amendment of 2026-12-23: held exactly like the first-program subscriptions"): the organization's record takes the one release and access rule of the organization's first-program subscriptions, at any time, and a person's own login of it moves to the organization without a new login.
 Amended by the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hand-back": the guard's order of a Review 2 of another model reaches a task in the working mode `coordinator` for a pull request it handed back.
 Amended on 2026-12-23 by the owner's decision on the fallback (section "Amendment of 2026-12-23: Review 2 falls back to the base's model"): it replaces decision 1 as far as it forbids the base's model once the preferred one is decided, and decision 9.
+Amended on 2026-12-23 on production logs (section "Amendment of 2026-12-23: production logs are no reason"): with [ADR-775](775-production-logs-through-the-hub.md) section 3 as amended that day, a task that has read production logs gets the reviewer of the second program like any task; the fallback reason `logs_read` is no longer decided.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
-builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3.
+builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
 Corrected by the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 (ADR-2020 D-2020-14): the amendment of 2026-12-21 below ("the reviewer never starts on its parent's device") is today's state, an open deviation, never a rule.
 The parent's device is a candidate like any other once its runner starts a hub-placed child with its own program; package ML-17 of [runner-host-inventory.md](../runner-host-inventory.md) ends it (its open point d).
 
@@ -54,8 +55,9 @@ What stood in the way:
 4. **The reviewer of an accepted program.**
    A `subagent.request` of a session of a task of the first program that asks with the rights profile `review` for the preferred model of an accepted program gets a child that runs that program with its own combination (`hub.session_combination`, migration `20261221084416_session_combination`); the task and every other session of it keep the task's pin.
    The child's access is the subscription of the program's family that the task's organization holds (amendment of 2026-12-21 below), else the task owner's own record of the family - the subscription where there is one, else the API key -, opened like that of any session of the program; no credential is copied.
-   The hub refuses such a request with `combination_unavailable`, never with another model, when the task has read production logs (ADR-775 section 3: its sessions stay with Anthropic) or neither the organization nor the owner holds a record of the family.
-   The child goes only to another device than its parent's that announces the program's runtime and `capacity.move` (amendment of 2026-12-21 below); access, quota keys, the device state, the relay and the outside claims of production logs read its own combination before the task's pin, and a log query of the task is refused while such a reviewer runs.
+   The hub refuses such a request with `combination_unavailable`, never with another model, when the task has read production logs (ADR-775 section 3 before its amendment of 2026-12-23; no reason since then) or neither the organization nor the owner holds a record of the family.
+   The child goes only to another device than its parent's that announces the program's runtime and `capacity.move` (amendment of 2026-12-21 below);
+   access, quota keys, the device state, the relay and the outside claims of production logs read its own combination before the task's pin, and a log query of the task is admitted while such a reviewer runs on its own access of the permitted family (amendment "production logs are no reason" below; before it, such a query was refused).
    Any other profile, model or program takes the ordinary path, which refuses a model outside the task's pin: there is no general way across providers.
 5. **Selection before the review runs.**
    Only where the central policy governs Review 2 of the base (a base of a repository it serves that names a `review2_model`):
@@ -77,6 +79,52 @@ What stood in the way:
    Only a program that is not accepted keeps the base's model.
    Once it is accepted, a review defect, a failed session, a missing record, a task that read production logs or no device with the program's runtime never selects the other model: the request is refused or waits with its reason, and the merge waits for a Review 2 of the preferred model.
 
+## Amendment of 2026-12-23: production logs are no reason
+
+### Rule
+
+The first and the second agent program's provider families are treated alike, also for Review 2 after a task read
+production logs.
+Before, [ADR-775](775-production-logs-through-the-hub.md) section 3 kept such tasks with the first program's family,
+so their reviewer fell back to the base's model (reason `logs_read`).
+ADR-775 section 3 is amended the same day: the second program's family `openai` is a permitted provider
+family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
+
+### Decision
+
+1. A task that has read production logs gets the reviewer of the second program exactly like any task: its own
+   combination, its access (the organization's subscription of the family, else the owner's own record) and its
+   next attempt after a refusal for lack of capacity (`agent_hub.agents.review_child.decide`,
+   `agent_hub.sessions.child_retry.planned`).
+   The checks `review_child.LOGS_READ` and `child_retry._logs_read` are
+   removed: every family a preferred Review 2 model may name (`review_child.FAMILY_OF`) and the only family
+   `hub.session_combination` admits are permitted.
+   `tests/platform/test_log_providers.py::test_every_preferred_review_2_program_has_a_permitted_family` fails when a
+   preferred program (`PREFERRED_PROGRAMS` of the hub's and the runner's approval policy) is not a key of
+   `review_child.FAMILY_OF` or its family is outside `combinations.LOG_PROVIDERS`.
+2. The fallback reason `logs_read` is no longer decided (`review2_fallback.DECIDED`).
+   It stays in
+   `review2_fallback.REASONS`, in the closed list of `hub.review2_fallback.reason` (migration
+   `20261223105019_review2_fallback`, unchanged) and in the enum of `review2_fallbacks` of the device state, so the rows
+   kept before this amendment are read and named as before and no older runner meets an unknown value.
+   No migration and
+   no contract change.
+3. Every other reason falls back as before: `credential`, `quota`, `start_failed`, `no_device`.
+   In both directions the rule is: a task that has read production logs gets the reviewer of the second program and
+   its access, and a log query of the task is admitted while such a reviewer runs on its own access of the permitted
+   family.
+   This supersedes every earlier sentence of this ADR that says otherwise (decision 4, and the sentence naming
+   `review_child.LOGS_READ` in the amendment "held exactly like the first-program subscriptions", left as written).
+4. The reviewer has no scope of its own any more: `review_child.SCOPE` and `review_child.out_of_scope` (check H4 of
+   `agent_hub.operations.register`) are removed, so the reviewer of the second program is bounded by its `review`
+   rights profile exactly like a first-program review subagent - an operation the profile allows is admitted for both,
+   one it refuses is refused for both.
+   The rule above leaves no rule-only difference between the two reviewers; 03-api.md section 4 no longer says the
+   child "registers only its review scope".
+5. An older runner still refuses the second program's order for such a task (`access_refused` `logs_read`); the
+   reviewer then fails before it works, and the parent's next request falls back with `start_failed` - the older side
+   keeps the stricter rule until it is updated.
+
 ## Amendment of 2026-12-23: Review 2 falls back to the base's model
 
 ### Owner decision (verbatim)
@@ -96,7 +144,7 @@ What stood in the way:
    The preferred model stays preferred: every reviewer request is decided again, and the reviewer runs the preferred model whenever none of the reasons below holds.
 2. **The reasons.**
    The hub checks them at every `subagent.request` of a review subagent for the preferred model, in this order (`agent_hub.agents.review2_fallback.REASONS`):
-   - `logs_read`: the task has read production logs ([ADR-775](775-production-logs-through-the-hub.md) section 3 holds: its sessions stay with Anthropic);
+   - `logs_read`: the task has read production logs - no longer decided since the amendment "production logs are no reason" of 2026-12-23 above; the value stays readable for the rows that name it;
    - `credential`: neither the task's organization nor the task owner holds a record of the program's family;
    - `quota`: every subscription of the family the access walk would take (`agent_hub.models.access._program_order`: the organization's, then the owner's own) is used up by the access decision's own rule, and the owner holds no API key of the family;
    - used up means a limit the hub keeps of the subscription (used up, refused by its provider, or refusing the preferred model) or its newest reading; a free own subscription or an API key keeps the preferred model;
@@ -127,6 +175,7 @@ What stood in the way:
 ### What stays
 
 - ADR-775 section 3: a task that read production logs gets no session of the second program; it now gets its Review 2 from the base's model.
+  Superseded by the amendment "production logs are no reason" of 2026-12-23: such a task gets the reviewer of the second program like any task.
 - The base's `review2_model` decision of a base whose program is not accepted, and every base without a preferred model, are unchanged.
 - A pull request none of whose tasks has a fallback still needs a Review 2 of the preferred model once it is decided, and decision 8 still brings such a head to a new Review 2.
 
@@ -194,7 +243,7 @@ This amendment follows that rule for the organization's record of the second pro
    The first program's catalog gets no model of the second program.
 7. **What stays.**
    No credential is copied to a session; the central executor opens the sealed record and injects it at the relay.
-   ADR-775 section 3 holds unchanged: a task that has read production logs gets no reviewer and no session of the family, whichever record exists.
+   ADR-775 section 3 held unchanged then: a task that had read production logs got no reviewer and no session of the family, whichever record existed (superseded on 2026-12-23, amendment "production logs are no reason").
    The placement of the reviewer is unchanged: its candidates are the devices of the task's workgroup; none of them needs `OCK` (E-95), because the record reaches the reviewer only through the relay.
    While no relay of a central executor with `OCK` serves the session the organization's record is not usable until the next look (`RECHECK`): the session takes the owner's own record, else it gets the wait of an access that is not usable now (a reviewer that has not started fails with `model_quota_exhausted`, and its parent asks again).
 
@@ -238,6 +287,9 @@ It must work in production as it is now, without the relay.
 2. **Access on the device.**
    The runner of the session's device opens the organization's record with the organization's credential key, as it opens the organization's first-program subscriptions (`agent_runner.model.ordered._program_org` on the direct path for an order `shared` of the family).
    It opens only exactly the ordered record ID, else `unreadable`; never another record and never the owner's own (`model.gateways._ordered_entry` renews it in place).
+   The gateway's stamp names the organization as the owner, so a move between the owner's own record and the organization's record is a new provisioning in both directions, also at equal versions (`model.gateways._ordered_entry` takes a change of the installed owner through `model.ordered.provide`, and `model.gateways.owner_target` renews only the same owner's record).
+   A purge withdraws the credential from the sessions whose gateway holds it (`model.gateways.holder_of`, the owner the installed provisioning names): a member's session on the organization's record keeps it when the member's own login is deleted, and a purge of the organization's record withdraws it.
+   Each session is decided under its own lock, on the owner and access kind of the provisioning installed then; a purge listener that runs inside one session's renewal takes no other session's lock and leaves the others to a task each (`gateways.on_purge`).
    In the relay form nothing changes: the central executor opens it as before (`relay.resolver.ExecutorResolver._organization`).
    Every device that holds the organization's key re-reads the record on its change notice (`credentials.identities.refresh` with `cache.ORG_KINDS`), and the hub notices every such holder, as for every record of the organization (`credentials.notices.note_change` without the former `central_kinds`).
 3. **Login, read, write and renewal.**
@@ -249,6 +301,15 @@ It must work in production as it is now, without the relay.
    It keeps the record ID and seals the record again under the organization's newest epoch with the next version, updated in place - one record, so never two live copies of one login, whose refresh token the provider rotates.
    `--back --job <id>` is the way back by the same job, the dry run shows the record and moves nothing.
    A job towards an owner that holds a primary record of the kind already is `409 conflict` (`exists`).
+   Every write of a job first locks both owners, the person and the organization, in the order of their IDs (`orgowned._lock_owners`), as every other write of a record locks its owner before the record (a renewal, a rotation), so no two of them wait for each other in a cycle.
+   Each checks the caller's admin right and reads the job, the item and the record again once it holds the locks (a demotion holds the organization's row as well); so do the rotation of the organization's key and a device's write of the record: an early check before the owner's lock (a device that may not write takes none), the checks again under it.
+   A deletion of a record goes only while the record still has the owner it was authorized for, so a move committed while it waited is never undone.
+   A renewal of the owner's own record never changes the installed owner: a gateway that holds the organization's record changes only by an order, which refuses an own login that does not open (`model.gateways._ordered_entry`), and without an order it keeps what it holds.
+   A login has at most one outstanding item: the owners of a start are locked before its records' owners are read, and a second job of a login whose item is pending is `409 conflict` (`duplicate`) naming that job (`transfer_id`); a stopped move goes on with `--job <transfer_id>`, which the tool names in every refusal once a job exists (`renewal_due_job`, `transfer_pending`).
+   A reservation nobody can finish never blocks the login: a new start releases a pending item that is older than an hour (`orgowned.RESERVATION_S`), whose job's starter is no active admin of its organization any more, or whose job moves the login to another organization (`failed` with the reason `released`).
+   The record is one row whose owner changes only in the item's write, and that write holds the person's lock (`orgowned._lock_owners`), which every start, item and renewal of the login takes as well, so no release makes a second copy.
+   An identical repeat of a start, also one at the same time, is answered with the stored job; another body under the same ID is `409 id_conflict`.
+   Such an item takes no place of the bound of `MAX_SUBSCRIPTIONS` further subscriptions, which counts pending items of further subscriptions only.
    A renewal during the move: a renewal stored before the item's write is a newer version, so the hub refuses the write `version_conflict`, and the tool opens the renewed version and seals that one.
    The tool moves no login whose access token is renewed within `RENEW_BEFORE_S` plus `MOVE_MARGIN_S` (`renewal_due` with `retry_after`), so no renewal can start between the read and the write and be lost to the former owner.
    The moved record keeps its reading (`subscription_quota` follows it); the person's sessions on the former own record are decided again after the item's write.

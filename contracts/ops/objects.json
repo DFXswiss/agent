@@ -634,7 +634,7 @@
     },
     "result_github_get_pull_request": {
       "type": "object",
-      "description": "patches at most 1 MiB in total; truncated when patches were left out; the result stays within 48 KiB of JSON, what a session reads in one answer: the body is cut first, to a part of at least one character that body_next_offset continues (not truncated), then the newest comments are left out and the last one is cut instead of left out, then the last files and the title (truncated); mergeable and mergeable_state as GitHub computes them (KOR-48, ADR-084 section 2): null while GitHub still computes it after the device read again after 1 s and 2 s, false = conflict with the base; absent in results of older runners",
+      "description": "patches at most 1 MiB in total; truncated when patches were left out; the result stays within 48 KiB of JSON, what a session reads in one answer: the body is cut first, to a part of at least one character that body_next_offset continues (not truncated), then the newest comments are left out and the last one is cut instead of left out, then the last files and the title (truncated); mergeable and mergeable_state as GitHub computes them (KOR-48, ADR-084 section 2): null while GitHub still computes it (read once per operation, ADR-2032; a session reads it again with a later operation), false = conflict with the base; absent in results of older runners",
       "properties": {
         "number": {
           "$ref": "#/$defs/number"
