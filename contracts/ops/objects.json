@@ -4286,7 +4286,7 @@
     },
     "result_github_workflow_dispatch": {
       "type": "object",
-      "description": "ADR-1259: the run the dispatch started (run_id null with note when GitHub named none), the workflow, the branch and the head commit the pre-check read",
+      "description": "ADR-1259: the run the dispatch started (run_id null with note when GitHub named none), the workflow, the branch and the head commit the pre-check read. With a run_id, note names a run whose head GitHub did not name yet at the one read, which was not cancelled (ADR-1259 amendment of 2026-12-23).",
       "properties": {
         "run_id": {
           "oneOf": [

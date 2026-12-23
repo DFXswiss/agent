@@ -1547,6 +1547,22 @@ def test_a_merge_state_known_while_review_2_is_unread_ends_the_wait() -> None:
     _unknown_again(step(review2, State()), facts(review1=clean(1), review2_unread=True), review2)
 
 
+def test_a_merge_state_known_under_the_reason_turn_open_ends_the_wait() -> None:
+    """Review 2 of #2159 at 02e81c6: the wait `merge_unknown` whose reason the open turn replaced (`turn_open`) keeps
+    its start; a known state seen while the turn still runs clears that start and leaves the reason `turn_open`
+    (`_merge_known`, the arm without the reason `merge_unknown`), so a later `unknown` waits anew."""
+    unknown = facts(mergeable="unknown")
+    waiting = step(unknown, State())
+    assert (waiting.wait_reason, waiting.merge_since) == (machine.MERGE_UNKNOWN, NOW)
+    busy = step(facts(mergeable="unknown", turn_ended=False), waiting, timedelta(minutes=1))
+    assert (busy.wait_reason, busy.merge_since) == (machine.TURN_OPEN, NOW)
+    known = step(facts(turn_ended=False), busy, timedelta(minutes=5))
+    assert (known.wait_reason, known.merge_since, known.order) == (machine.TURN_OPEN, None, None)
+    later = NOW + machine.MERGE_WAIT + timedelta(minutes=6)  # past the first wait's bound
+    again = step(unknown, known, later - NOW)
+    assert (again.order, again.wait_reason, again.merge_since) == (None, machine.MERGE_UNKNOWN, later)
+
+
 def test_the_first_review_1_job_of_a_new_head_names_the_light_checks() -> None:
     """ADR-1478 as amended on 2026-12-23 (evidence run of #2149, head 123f23a): the head's first `review_1` job is its
     only one that names the light checks, so it must name them whenever the facts name them."""
