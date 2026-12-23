@@ -419,13 +419,16 @@ async def put_device_credential(
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
         effects = Effects()
         owner_kind = records.ORG if is_org(connection, owner_id) else records.USER
+        # the owner's lock first (the write takes it next as well, `records.put_record`), then the checks: a change of
+        # the owner's key holders, of a requesting admin's right (the organization's log holds the same row) or of the
+        # renewal's election that committed while this write waited is seen by them
+        records.lock_owner(connection, owner_id, owner_kind)
         if not writer(connection, owner_kind) or not allowed(connection, owner_kind):
             raise HubError("forbidden")
         if kind == records.TELEGRAM_BOT:
             # answering `telegram.link`: the device adds an account, never another bot
             telegram.require_stored(connection, owner_id, body.bot_id)
         # the time of the write is read once the owner's principal is held, as in `put_credential`
-        records.lock_owner(connection, owner_id, owner_kind)  # the write takes it next as well (`records.put_record`)
         written = context.clock()
         # a renewal of the stored login is the same account and keeps the used-up marks of the own subscription; a
         # login on the device may be another one and ends them with the write (`occasions.new_version`); a deadlock
