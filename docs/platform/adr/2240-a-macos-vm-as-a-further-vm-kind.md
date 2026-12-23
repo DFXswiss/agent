@@ -6,8 +6,9 @@ A concept only: nothing is built and no rule changes until the owner takes the d
 - [KONZEPT](../KONZEPT.md): [E-78](../KONZEPT.md#e-78), [E-92](../KONZEPT.md#e-92), [E-96](../KONZEPT.md#e-96), [E-84](../KONZEPT.md#e-84), [E-97](../KONZEPT.md#e-97), [E-86](../KONZEPT.md#e-86), [E-88](../KONZEPT.md#e-88), [E-62](../KONZEPT.md#e-62), [E-76](../KONZEPT.md#e-76), [E-89](../KONZEPT.md#e-89), [E-34](../KONZEPT.md#e-34), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
 - Summary: A release tag of an allowed app repository becomes an order "iOS build" at the hub, which places it on any runner device with room; the launcher starts a macOS VM from one central image with Xcode, and the VM builds, signs, uploads to TestFlight and is deleted.
-  The VM receives the signing secrets from their central place for this one order only, into its memory, never onto the device's disk or into the image; no device is prepared for iOS and none has a role; pull request code never runs in such a VM; a failed device only means the hub orders the same build on another one.
+  The VM receives the signing secrets for this one order only, into its memory, never onto the device's disk or into the image; no device is prepared for iOS and none has a role; pull request code never runs in such a VM; a failed device only means the hub orders the same build on another one.
   Delivering the signing key into the VM contradicts [E-78](../KONZEPT.md#e-78) point 5 and [ADR-538](538-a-runner-is-only-hardware.md) section 4c, so it is built only after the owner's change of E-78 point 5 in KONZEPT (E-78 point 8) and the amendment of ADR-538 section 4c (D-2240-2); no ADR text grants an exception.
+  Where the secrets are kept is open in D-2240-2; E-92, E-93 point 10 and ADR-538 section 4c point 11 point to the per-device secrets socket of the central executor's own device, not to a central record.
   The ADR answers the technical, licence and resource questions from sources and lists what only the owner decides, above all that rule change and the conflict with E-96 if Lima cannot run macOS guests unattended.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -63,10 +64,10 @@ Meaning for this concept:
    Nothing else is added to the macOS of the host: no Xcode, no keychain, no account, no certificate, no cache.
 4. **The VM builds, signs, uploads to TestFlight and is deleted.**
    The central executor fetches the tag's commit as an archive (ADR-538 section 4c) and hands it to the VM; the VM builds the app with Xcode, signs it with Apple's own tools, uploads it to TestFlight and is deleted with everything in it.
-   The VM receives the signing secrets for this one order only, from where they live centrally (section "Security"); they are never stored on the device, in the image or in GitHub.
+   The VM receives the signing secrets for this one order only, from the place D-2240-2 decides (section "Security"); they are never stored on the device, in the image or in GitHub.
    The delivery:
    - **Per-order release.**
-     The hub releases the secrets of the repository's release record to exactly this order and this VM, and only after the VM signed in with its own key created at its first boot (D-2020-9); a second VM, a repeated attempt or another order gets its own release, and every release is audited with its order.
+     The hub orders the release of the repository's signing secrets to exactly this order and this VM, and only after the VM signed in with its own key created at its first boot (D-2020-9); a second VM, a repeated attempt or another order gets its own release, and every release is audited with its order.
    - **Directly into the VM.**
      The central executor sends them over the guest's own connection to the hub (D-2020-7), end to end encrypted to a key the VM created for this order; the launcher and the host see ciphertext only, as for the relay of D-2020-13.
    - **Into memory only.**
@@ -193,7 +194,9 @@ No legal advice.
   The concept signs inside the macOS VM with Apple's own tools, which this allows; the alternative of signing at the central executor (D-2240-2) may run no part of Xcode or an Apple SDK on its Linux host and must use a tool that is no Apple software (Q7).
 - 2.7 forbids to "rent, lease, lend, upload to or host on any website or server, sell, redistribute, or sublicense the Apple Software".
   Whether keeping the image with Xcode, or the Xcode archive, in the platform's internal image store for DFX's own devices is "host on any … server" is **open** for the legal review; the image is never public (spec 16 section 8.1).
-- The archive format changes: "Xcode is now available as an Apple Encrypted Archive (.aea). If you're installing Xcode from the command line, use archiveutil extractXcodeAEA to extract the Xcode archive." and "Xcode 27.3 is the final release supporting the .xip format." (Apple, Xcode 27.3 release notes, section "Xcode AEA", read 2026-12-23).
+- The archive format changes, in the words of Apple's Xcode 27.3 release notes (section "Xcode AEA", read 2026-12-23): "Xcode is now available as an Apple Encrypted Archive (.aea).
+  If you're installing Xcode from the command line, use archiveutil extractXcodeAEA to extract the Xcode archive."
+  The same section: "Xcode 27.3 is the final release supporting the .xip format."
   So Xcode up to 27.3 comes as a `.xip`, Xcode 27.3 also as an `.aea`, and every release after 27.3 only as an `.aea`, extracted with `archiveutil extractXcodeAEA`; the concept takes the `.aea` and keeps the `.xip` only for an image of Xcode 27.3 or older.
 - How Xcode is obtained: as an archive from Apple's developer downloads, signed in with an Apple Account; the command-line tool `xcodes` downloads Xcode with an Apple Account and asks for the second factor interactively (XcodesOrg/xcodes on GitHub, read 2026-12-23).
   Whether `xcodes` downloads the `.aea` of a release after 27.3 is **open** (Q-open 14); without it, the person downloads the `.aea` from Apple's developer downloads in a browser.
@@ -275,19 +278,24 @@ No legal advice.
   No pull request, fork, branch or workflow can start a release order: the order comes from the hub's own rule on a tag, not from anything the repository's code asks for (way B).
   A tag counts only when the repository is on the release list the owner keeps, the tag matches its pattern, the tag is protected by a ruleset of the repository against creation by others, and its commit is contained in the repository's release branch (`main`), all read from the Agent database ([E-93](../KONZEPT.md#e-93)).
 - **Where the secrets live.**
-  The signing certificate with its private key, the provisioning profile and the App Store Connect API key are central records of the central executor on the hub host ([E-62](../KONZEPT.md#e-62), [E-78](../KONZEPT.md#e-78) point 5, [E-50](../KONZEPT.md#e-50), [ADR-538](538-a-runner-is-only-hardware.md)).
-  At rest they are never on a runner device, never in an image and never in GitHub.
+  The secrets are the signing certificate with its private key, the provisioning profile and the App Store Connect API key, DFX's own credentials.
+  Where they are kept is **open** and part of D-2240-2.
+  [E-92](../KONZEPT.md#e-92) (its closing paragraph "Es bleibt"), [E-93](../KONZEPT.md#e-93) point 10 and [ADR-538](538-a-runner-is-only-hardware.md) section 4c point 11 keep DFX's own credentials only in the per-device process: age files for the device's YubiKey behind its secrets socket, no vault.
+  For keys the central executor uses, section 4c point 11 names the secrets socket of the executor's own device and forbids any fallback to a central secret held by the hub; so the signing secrets would sit in that socket, not in a central record of the hub or the executor.
+  That socket does not exist yet: section 4c point 11 records the gap that the executor's device has no per-device secrets entry, no ciphertexts and no socket (runbooks/central-executor.md section 9a; Q-open 15).
+  At rest the secrets are never on a runner device, never in an image and never in GitHub.
   They leave that place only by the per-order release of Decision point 4, into the memory of one VM for the time of one order; [ADR-101](101-agent-vault.md) as amended by ADR-904 decision 3 is the precedent of a secret delivered into one VM for one job.
   That precedent is no exception for a private key: the release of the signing key into a VM on a runner device is built only after the owner's change of E-78 point 5 in KONZEPT (E-78 point 8) and the amendment of ADR-538 section 4c (D-2240-2).
   [E-95](../KONZEPT.md#e-95) concerns subscriptions and does not apply to them.
-  [E-92](../KONZEPT.md#e-92) holds DFX's own credentials apart, "nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts …); DFX braucht keinen Tresor"; whether the signing key of DFX's apps is such a credential and so must stay in that regime instead of a central record is part of D-2240-2.
+  E-92 words it as "die eigenen Zugangsdaten von DFX allein nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts hinter seinem Secrets-Socket); DFX braucht keinen Tresor"; the signing key of DFX's apps is such a credential.
 - **Who releases them.**
-  The owner, or a person the owner names, adds a repository to the release list and its secrets as central records; the hub then releases them per order, only to the VM of that order, and audits each release with the order.
+  The owner, or a person the owner names, adds a repository to the release list; an admin adds its secrets to the per-device secrets repository for the executor's device, as section 9a of central-executor.md does for the image rules, if D-2240-2 confirms that place.
+  The hub holds no secret: it orders a release per order, only to the VM of that order, the executor reads the secrets from its socket for that release, and each release is audited with the order.
   The first release of each repository waits for a person's approval in the web before the secrets are released (D-2240-7).
 - **What stays a risk.**
   While the secrets are in the VM, a compromised host can read the VM's memory, because the host controls its VMs (ADR-538 section 8); this is why the release is per order, as late as possible and never to the disk.
   The tagged commit's build scripts and dependencies run in the same VM before the release; code they leave running in the guest could read the secrets once they arrive, so the release follows the build step and the order's own commands, not the repository's, do the signing and the upload.
-  The owner accepts this risk only by changing E-78 point 5 with D-2240-2 (a); a leaked signing certificate or API key is revoked at Apple and replaced in the central record.
+  The owner accepts this risk only by changing E-78 point 5 with D-2240-2 (a); a leaked signing certificate or API key is revoked at Apple and replaced where it is kept.
   Pull request code never runs in such a VM (way B and "Which code runs"), the property public app repositories require.
 - **Isolation.**
   Spec 16 section 9.3 applies unchanged: no shared folders, no SSH agent, no clipboard, no USB in a macOS guest; the network boundary of the VMs is O-2020-2 of ADR-2020 and package ML-07.
@@ -306,7 +314,7 @@ No legal advice.
   - Cost: at least 24 hours at the price of 12 packages, 12 × 0.072 = 0.864 USD per hour, so at least 20.74 USD per booking once billing is switched on ([E-84](../KONZEPT.md#e-84) points 5 and 10, [E-86](../KONZEPT.md#e-86)).
   - Who acts: a person or agent of the workgroup that holds the booking; a box must be free in the stock, and the requesting session must run on the box's controller device ([spec 17](../spec/17-dedicated-mac.md) section 2a, today's state, itself an open deviation of E-78 point 6).
   - Secrets: where the signing secrets of the interim come from is **open**.
-    Agent vault items the owner released for that task would be one way, but [E-92](../KONZEPT.md#e-92) keeps DFX's own credentials in DFX's process per device ("DFX braucht keinen Tresor"), and D-2240-2 has not decided whether the signing key is such a credential.
+    Agent vault items the owner released for that task would be one way, but [E-92](../KONZEPT.md#e-92) keeps DFX's own credentials in DFX's process per device ("DFX braucht keinen Tresor"), and the signing key is such a credential, so vault items would need the owner's decision in D-2240-2.
     The interim is therefore not used until the owner decides it with D-2240-2.
     Whatever the source, the secrets are never typed into a prompt and never stored on the Mac.
     They would go into a temporary keychain and files on a RAM disk, deleted when the build ends.
@@ -320,12 +328,13 @@ No legal advice.
 - Updates facts: issue 4614 is closed and the headless display is in Lima's documentation for the unreleased 2.4 (section 8.3 still says open); Lima 2.3.1 is the newest release; Xcode 27.3 needs macOS 26.6 or later; Xcode ships as an `.aea`, and 27.3 is the final release supporting the `.xip` format (Q3).
 - Changes: section 8.6 recommends a pilot on one pool device; this concept places macOS VMs on any runner device, as the owner's words of 2026-12-23 and E-78 point 6 require, and section 10.2's "pool device with macOS VMs" becomes every runner device.
 - Changes: the trigger is a tag order at the hub (way B), not a GitHub runner; it needs no GitHub Actions workflow, so it holds under D-2 as changed on 2026-11-30 however far D-2 reaches (section "Context").
-- Adds: the per-order delivery of the signing secrets into the memory of one VM (Decision point 4), built only after the owner's change of E-78 point 5 and of ADR-538 section 4c, and the alternative of signing at the central executor as an owner decision (D-2240-2).
+- Adds: the per-order delivery of the signing secrets into the memory of one VM (Decision point 4), built only after the owner's change of E-78 point 5 and of ADR-538 section 4c, the secrets kept in the executor device's secrets socket, and the alternative of signing at the central executor as an owner decision (D-2240-2).
 
 ## Consequences
 
 - A runner device gains no software, file, account or role: a macOS VM is one more kind of VM the launcher starts from an image, and the signing secrets pass through it only in the memory of one VM.
 - With D-2240-2 (a), E-78 point 5 changes in KONZEPT and ADR-538 section 4c is amended by the owner before the kind is built; with (b), neither changes.
+- With D-2240-2 (c), the signing secrets live in the secrets socket of the central executor's device, which needs that device's enrollment first (Q-open 15); the hub holds none of them.
 - The launcher's start order gets a second kind of guest, and its boot data take another way into a macOS guest (Q-open 2); that is VM operation, so the runner (launcher) version rises with the kind `vm` ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), [ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md)).
   Because every device must be able to take an order, the minimum rises with it when the kind ships, instead of a per-device capability (D-2240-5).
 - The macOS VM kind is built in the launcher only: adding it to today's runner would extend an open deviation that [E-96](../KONZEPT.md#e-96) point 4 forbids to extend; so it comes after ML-04 and ML-05 of ADR-2020 unless the owner decides otherwise (D-2240-5).
@@ -343,7 +352,8 @@ No legal advice.
   - Option (c): the launcher calls the Virtualization framework itself, which also needs the owner's change of E-96.
   - Recommendation: (a), because it keeps E-96 as it is; (b) only if MV-01 shows that Lima cannot do it, and then as the owner's change of E-96, never as an exception of a text.
 - **D-2240-2 Where the app is signed.**
-  - Option (a), the concept of Decision point 4: the VM signs and uploads with Apple's own tools, the secrets released from their central place for this one order into its memory.
+  Two questions: where the app is signed, (a) or (b), and where the secrets are kept, (c); (c) goes with either.
+  - Option (a), the concept of Decision point 4: the VM signs and uploads with Apple's own tools, the secrets released for this one order into its memory.
     For it: Apple's supported tool chain, the way every iOS release is built today, so no new acceptance risk at App Store Connect; within the Xcode agreement, which allows Xcode only on Apple hardware running macOS (Q3).
     Against it: for the time of one order a private key is in the memory of a VM on a runner device, which [E-78](../KONZEPT.md#e-78) point 5 ("nie auf einem Runner-Gerät") forbids and ADR-538 section 4c excludes for a build VM; the host and code left running in the guest could read it (section "Security").
     Against it: it needs the owner's change of E-78 point 5 in KONZEPT (E-78 point 8) and the amendment of ADR-538 section 4c before it is built; no ADR text, task order or review can grant it as an exception.
@@ -351,10 +361,15 @@ No legal advice.
     For it: no secret ever reaches a runner device, which keeps E-78 point 5 literally and follows ADR-538 section 4c (a build VM without credentials).
     Against it: `rcodesign` is not Apple's tool, its iOS signing is not documented by its author and differs from Apple's tooling in details (Q7); no part of Xcode may run on the executor's Linux host (Q3), so every step there must do without Apple's tools.
     Open check: Q-open 6, one TestFlight upload of a DFX app signed this way, with its extensions and frameworks.
-  - Option (c): DFX's own per-device regime of [E-92](../KONZEPT.md#e-92), which binds a key to a device and so contradicts the interchangeable devices.
-  - Recommendation for the owner: (a) as ordered, for the first releases, because it works with Apple's tools today, together with the owner's change of E-78 point 5 and of ADR-538 section 4c that (a) needs; and the check of (b) in MV-01, because if App Store Connect accepts it, (b) needs no rule change and removes the key from the runner devices entirely.
+  - Option (c), where the secrets are kept: the secrets stay in the central executor's per-device secrets socket ([ADR-538](538-a-runner-is-only-hardware.md) section 4c point 11); the hub orders a per-order release from there.
+    For it: it is the place [E-92](../KONZEPT.md#e-92), [E-93](../KONZEPT.md#e-93) point 10 and ADR-538 section 4c point 11 name for DFX's own credentials, and the hub holds no secret.
+    For it: it keeps the runner devices interchangeable, because the socket is on the central executor's device, not on a runner device, and any runner device can take the order.
+    Against it: the socket does not exist yet (the gap of section 4c point 11, Q-open 15).
+    With (a) the key still enters a VM on a runner device, so (c) does not replace the owner's change of E-78 point 5 and of ADR-538 section 4c; with (b) the executor signs from the socket and no rule changes.
+  - Recommendation for the owner: (c) in every case, once the executor's device is enrolled (Q-open 15).
+    With it, (a) as ordered, for the first releases, because it works with Apple's tools today, together with the owner's change of E-78 point 5 and of ADR-538 section 4c that (a) needs; and the check of (b) in MV-01, because if App Store Connect accepts it, (b) needs no rule change and removes the key from the runner devices entirely.
     Without that change, only (b) can be built.
-  - Also for the interim of `mac.request` (section "Relation to mac.request"): do its signing secrets come from agent vault items released for the task, or do they stay in DFX's per-device process of E-92?
+  - Also for the interim of `mac.request` (section "Relation to mac.request"): do its signing secrets come from agent vault items released for the task, or from DFX's per-device process of E-92?
     Until the owner decides this, the interim is not used.
 - **D-2240-3 The licence reading.**
   - Question: does 2B(iii) cover release builds of DFX's own apps on DFX's devices, with signing and upload in the VM, for the installation type of each device (D-21 of spec 16), and does keeping Xcode in the internal image store fit 2.7 of the Xcode agreement?
@@ -408,6 +423,8 @@ Each with the check that settles it.
     Check: MV-02 extracts one `.aea` with `archiveutil extractXcodeAEA`, records which signature or key check it offers and what it reports for a changed byte, and checks the code signature of the extracted Xcode.
 14. Does `xcodes` download the `.aea` of an Xcode release after 27.3?
     Check: MV-02 downloads the first Xcode release after 27.3 with `xcodes` and records the format it receives; if it gets none, the person downloads it in a browser.
+15. Is the central executor's device enrolled with a per-device secrets entry, the age ciphertexts of the signing secrets and a secrets socket, the gap of ADR-538 section 4c point 11?
+    Check: the hub host's enrollment by the steps of section 9a of [central-executor.md](../runbooks/central-executor.md), and its read-only check there listing the names of the values on the socket.
 
 ## Work packages for a later implementation
 
@@ -445,10 +462,10 @@ Each package is one pull request; none starts before the owner's decisions it de
     - a failed device or VM leads to the same order on another device, never to a second upload of a build App Store Connect already holds;
     - every request and statement stays within 100 ms ([E-87](../KONZEPT.md#e-87)).
 - **MV-05 Code, secrets and upload state through the central executor.**
-  - Depends on: D-2240-2, MV-01, and the owner's change of E-78 point 5 and of ADR-538 section 4c (only for D-2240-2 (a)).
+  - Depends on: D-2240-2, MV-01, the enrollment of the central executor's device of Q-open 15 (for D-2240-2 (c)), and the owner's change of E-78 point 5 and of ADR-538 section 4c (only for D-2240-2 (a)).
   - Acceptance:
     - the executor fetches the tagged commit and hands it to the VM;
-    - the executor releases the secrets of the release record to exactly the VM of the order, after its build step, end to end encrypted to the VM's key; a second VM, a repeated attempt and another order each need their own release;
+    - the executor reads the signing secrets from the place D-2240-2 decided (with (c) its device's secrets socket, into memory only) and releases them to exactly the VM of the order, after its build step, end to end encrypted to the VM's key; a second VM, a repeated attempt and another order each need their own release;
     - the guest keeps them on a RAM disk only, signs, uploads and deletes them; a test shows that neither the VM's disk nor the device's disk nor the image holds them;
     - the state check before a repeated attempt and before an upload follows Decision point 5, with a test for each of its three cases;
     - with D-2240-2 (b) instead: the executor signs with `rcodesign` and uploads, and no secret reaches a runner device or a VM.
@@ -458,7 +475,7 @@ Each package is one pull request; none starts before the owner's decisions it de
     - a pull request, a fork, a branch and an unprotected or unlisted tag never start a release order;
     - a release order never receives code other than its tagged commit;
     - no VM but the one of a release order ever receives a release of the secrets, and none before its build step;
-    - the audit names every release of a signing record with its order and VM.
+    - the audit names every release of the signing secrets with its order and VM.
 - **MV-07 Status and log through the Agent API.**
   - Depends on: MV-04.
   - Acceptance:
