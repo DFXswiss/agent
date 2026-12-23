@@ -409,10 +409,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'real table (header cells, rows, cells)',
   },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
-    count: 4,
+    count: 5,
     reason:
       "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the three presences " +
-      'of the filter "State" (online, limited, offline; closed list), the six fixed VM ' +
+      'of the filter "State" (online, limited, offline; closed list), the seven fixed hardware columns of the sort ' +
+      'select (type, model, chip, variant, cores, memory, disk; closed list), the seven fixed VM ' +
       'groups of one device and the orgs one platform device serves (administrative assignments); the devices are ' +
       'a ResponsiveTable of at most 10 rows and a WindowedList on their sub-page, the VMs of a group a WindowedList',
   },
@@ -501,6 +502,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the closed lists of a type in its dialog: native <option>s of the three levels and of the eight colours, and ' +
       'the sixteen icon codes as radio buttons',
+  },
+  'src/ui/screens/topic-settings/TopicSettingsScreen.tsx': {
+    count: 1,
+    reason:
+      'the closed list of the dialog that adds a type to a topic: native <option>s of the types its list does not ' +
+      'name yet (at most the five built-in types and the 50 live own types)',
   },
 
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },

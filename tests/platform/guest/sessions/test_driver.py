@@ -65,6 +65,20 @@ def test_resume_and_model_follow_in_order(driver: ClaudeCodeDriver) -> None:
     assert driver.argv(launch) == [*BASE, "--resume", RESUME, "--model", "claude-sonnet-5-5"]
 
 
+@pytest.mark.parametrize("model", ["claude-opus-5-6", "claude-sonnet-5-6"])
+def test_a_chosen_5_6_model_is_passed_by_its_id(driver: ClaudeCodeDriver, model: str) -> None:
+    """CLI-355 decision 9: the hub's default models in the session environment cover only the agent's own Opus and
+    Sonnet choice; a model chosen by ID is passed as that ID, which no alias variable changes."""
+    argv = driver.argv(Launch(SID, HARNESS, model_id=model, access="subscription"))
+    assert argv[-2:] == ["--model", model]
+
+
+def test_without_a_model_the_command_line_names_none(driver: ClaudeCodeDriver) -> None:
+    """A session bound to no model starts without `--model`: the agent's default runs, the models of its Opus and
+    Sonnet choice named by the hub in the start's model environment (`unit.DEFAULT_MODEL_KEYS`, CLI-355 decision 9)."""
+    assert "--model" not in driver.argv(Launch(SID, HARNESS, access="subscription"))
+
+
 def test_the_command_line_never_carries_a_prompt() -> None:
     """HOT-09: a prompt on the command line starts the turn before the MCP servers are connected, so a launch has no
     field for one and the driver offers no way to put one there."""
@@ -127,6 +141,25 @@ def test_model_env_is_the_allow_list_of_the_platform_access(driver: ClaudeCodeDr
         driver.model_env("subscription", {"ANTHROPIC_MODEL": "m"})
     with pytest.raises(DriverError):
         driver.model_env("platform", {"ANTHROPIC_BASE_URL": "http://evil"})
+
+
+@pytest.mark.parametrize("access", ["subscription", "api_key"])
+def test_a_credential_access_takes_only_both_default_models(driver: ClaudeCodeDriver, access: str) -> None:
+    """CLI-355 decision 9: on `subscription` and `api_key` access the model environment names the hub's two default
+    models or nothing; one alone, or any other model variable beside them, is refused."""
+    both = dict.fromkeys(unit.DEFAULT_MODEL_KEYS, "m")
+    assert driver.model_env(access, both) == both
+    for env in (
+        {"ANTHROPIC_DEFAULT_OPUS_MODEL": "m"},
+        {"ANTHROPIC_DEFAULT_SONNET_MODEL": "m"},
+        {**both, "ANTHROPIC_MODEL": "m"},
+        {**both, "CLAUDE_CODE_SUBAGENT_MODEL": "m"},
+        {"ANTHROPIC_DEFAULT_HAIKU_MODEL": "m"},
+    ):
+        with pytest.raises(DriverError):
+            driver.model_env(access, env)
+    with pytest.raises(DriverError):
+        driver.model_env("google", both)
 
 
 def test_kind_version_and_factory() -> None:
