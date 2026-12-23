@@ -883,7 +883,8 @@ def test_with_records_the_hub_refuses_the_review_comment_and_the_record_replaces
     # the refusal of a merge signal of the wrong shape (`tests/platform/runner/operations/test_review_record.py`)
     neutral = failures.hub_reason("github.comment", "rejected", reviews.ENDED_CODE)
     assert "review.verdict" not in neutral
-    assert not hasattr(failures, "ended_review") and not hasattr(failures, "REVIEW_ENDED")
+    assert not hasattr(failures, "ended_review")
+    assert not hasattr(failures, "REVIEW_ENDED")
 
 
 @in_addition
