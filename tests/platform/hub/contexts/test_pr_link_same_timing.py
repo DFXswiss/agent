@@ -5,19 +5,37 @@ The volume of `test_pr_stale_people_timing` - 620 open links (400 older than 24 
 that ended - with 100 of the open links marked with another open link of their pull request (`same_epoch`, `same_tag`),
 so the open list counts 520. Measured: the first open page (rows, `counts` with `untold`, `stale_people`,
 `open_people`), the same page of one responsible person, and `POST /v1/workgroups/{wg}/pr-links/same` (a mark and an
-unchanged repeat in turn). The seed, its marks, the second key epoch and the links the route names are written by the
-fixtures `marked` and `pending` before the test's call, as marked fixture setup
+unchanged repeat in turn).
+
+On the same volume, the three writes this change makes take the workgroup's lock of `agent_hub.contexts.same` and the
+links of a pull request (`test_the_writes_of_a_pull_requests_links_answer_within_100_ms`): `POST /v1/device/pr-links`
+with and without `aliases`, `POST /v1/device/pr-involvement` with `aliases`, and `DELETE
+/v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, each on the largest group of links one pull request can have, one link
+under each of `EPOCHS` key epochs (a request names its own tag and at most `same.ALIASES_MAX` others): a registration
+that marks the group, one that changes nothing, one that replaces a person's link that was the group's counted link,
+the unlink of a counted link with the others marked with it, and a link alone. Each call gets a group of its own,
+prepared before the test's call (`writes`), and each figure names the slowest statement the hub recorded for it.
+
+The seed, its marks, the second key epoch, the links the routes name and the operations of the involvement rows are
+written by the fixtures `marked`, `pending` and `writes` before the test's call, as marked fixture setup
 (`tests/platform/hub/statement_budget.py`): the test's own bulk SQL, reported with the test when it is slow, not hub
 work. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import itertools
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
 
+from agent_hub.contexts import same
 from agent_hub.crypto import context
+from agent_hub.crypto.ids import uuid7
+from agent_hub.http import timing
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints
@@ -26,12 +44,17 @@ from tests.platform.hub.contexts.test_pr_stale_people_timing import (
     BUDGET_MS,
     OLD,
     OPEN,
+    ROUNDS,
+    RUNS,
     SEEDED,
     TAG,
+    WARMUP,
     measured,
     report,
     seed,
 )
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
 
 MARKED = 100
@@ -136,3 +159,248 @@ def test_naming_the_tags_of_one_pull_request_answers_within_100_ms(
     report("POST pr-links/same", took)
     assert set(changed) == {0, 1}
     assert took[-1] <= BUDGET_MS, f"POST pr-links/same took up to {took[-1]:.1f} ms"
+
+
+EPOCHS = 1 + same.ALIASES_MAX
+"""Key epochs of the largest group of links of one pull request a request names: its own tag and `ALIASES_MAX` others
+(one link per epoch, since a pull request has one tag under each key)."""
+CALLS = ROUNDS * (WARMUP + RUNS)
+"""Calls `measured` makes at most: each call that changes something gets a group of its own."""
+LINK_KEYS = {
+    epoch: context.pr_link_key(WK if epoch == 1 else hashlib.sha256(f"epoch {epoch}".encode()).digest())
+    for epoch in range(1, EPOCHS + 1)
+}
+NUMBERS = itertools.count(300_000)
+"""The numbers of the pull requests `writes` prepares, each used once."""
+
+
+def pull_tag(epoch: int, number: int) -> str:
+    """The tag of pull request `number` of `o/r` under the key of `epoch`, as a device computes it."""
+    return context.pr_link_tag(LINK_KEYS[epoch], "o/r", number)
+
+
+def places(epochs: range, number: int) -> list[dict[str, Any]]:
+    """The tags of pull request `number` under `epochs`, as `aliases` name them."""
+    return [{"epoch": epoch, "tag": pull_tag(epoch, number)} for epoch in epochs]
+
+
+@dataclass
+class Call:
+    """One prepared call: the task and the device session that send it, its pull request and its operation."""
+
+    task: str
+    session: str
+    number: int
+    operation: str | None = None
+
+
+@dataclass
+class Writes:
+    """The calls `writes` prepared, by case, and the scene's devices."""
+
+    ops: Ops
+    cases: dict[str, list[Call]] = field(default_factory=dict)
+
+
+_ROWS = (
+    "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, linked_by, sealed, created_at, same_epoch,"
+    " same_tag) SELECT %s, e, t, k, s, b, %s, %s::timestamptz - make_interval(secs => a), se, st"
+    " FROM unnest(%s::int[], %s::text[], %s::uuid[], %s::uuid[], %s::uuid[], %s::float8[], %s::int[], %s::text[])"
+    " AS u(e, t, k, s, b, a, se, st)"
+)
+"""The links `writes` prepares, in one statement."""
+
+
+@pytest.fixture
+def writes(checkpoints: Checkpoints, migrated_db: HubDatabase, fleet: Fleet, marked: str) -> Writes:
+    """On top of `marked`, before the test's call as marked fixture setup: `EPOCHS` key epochs of the workgroup and,
+    for each case, `CALLS` calls, each with a task and a session of its own on the scene's device and the links its
+    pull request has before the call (module docstring)."""
+    ops = Ops(checkpoints.outbox, fleet)
+    scene, desk, hub = checkpoints.scene, checkpoints.outbox.desk, checkpoints.outbox.hub
+    found = Writes(ops)
+    rows: list[tuple[Any, ...]] = []
+
+    def link(epoch: int, number: int, task: str, *, session: str | None, age: float, root: int | None = None) -> None:
+        """A link made `age` seconds before now, a device's (`session`) or else a person's, marked with `root`."""
+        mark = (None, None) if root is None else (root, pull_tag(root, number))
+        rows.append((epoch, pull_tag(epoch, number), task, session, None if session else scene.writer.id, age, *mark))
+
+    def calls(case: str) -> list[Call]:
+        made = [Call(*ops.session(), next(NUMBERS)) for _ in range(CALLS)]
+        found.cases[case] = made
+        return made
+
+    with statement_budget.fixture_setup("writes"):
+        desk.execute(
+            "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) SELECT 'wg', %s, e, %s"
+            " FROM generate_series(2, %s) e",
+            scene.wg,
+            hub.clock(),
+            EPOCHS,
+        )
+        # a pull request whose links under every other epoch an older runner stored unmarked, the links of a session
+        # of another task: a device's link and an involvement row name them all (`aliases`)
+        for case in ("mark", "involve"):
+            for call in calls(case):
+                older, other = ops.session()
+                for epoch in range(1, EPOCHS):
+                    link(epoch, call.number, older, session=other, age=(EPOCHS - epoch + 1) * 3600)
+        # a pull request whose counted link is a person's link under the device's epoch, the links of every other
+        # epoch marked with it: the device's link replaces the person's link, which takes the time of now
+        for case in ("replace", "replace_plain"):
+            for call in calls(case):
+                older, other = ops.session()
+                link(EPOCHS, call.number, older, session=None, age=(EPOCHS + 1) * 3600)
+                for epoch in range(1, EPOCHS):
+                    link(epoch, call.number, older, session=other, age=(EPOCHS - epoch) * 3600, root=EPOCHS)
+        # a pull request nothing links yet
+        calls("plain")
+        # a person's counted link with the links of every other epoch marked with it, and a person's link alone
+        for call in calls("unlink"):
+            link(1, call.number, call.task, session=None, age=(EPOCHS + 1) * 3600)
+            for epoch in range(2, EPOCHS + 1):
+                link(epoch, call.number, call.task, session=call.session, age=(EPOCHS - epoch) * 3600, root=1)
+        for call in calls("unlink_single"):
+            link(1, call.number, call.task, session=None, age=3600)
+        desk.execute(_ROWS, scene.wg, BODY, hub.clock(), *(list(column) for column in zip(*rows, strict=True)))
+        # the succeeded `github.merge_base` of each involvement row's session: copies of one its first session decided
+        involve = found.cases["involve"]
+        model, _answer = ops.decide(involve[0].session, "github.merge_base")
+        ops.finish(model)
+        for call in involve:
+            call.operation = str(uuid7())
+        desk.execute(
+            "INSERT INTO hub.operation SELECT (jsonb_populate_record(NULL::hub.operation, to_jsonb(o)"
+            " || jsonb_build_object('id', u.id, 'session_id', u.session, 'task_id', u.task))).*"
+            " FROM hub.operation o, unnest(%s::uuid[], %s::uuid[], %s::uuid[]) AS u(id, session, task) WHERE o.id = %s",
+            [call.operation for call in involve],
+            [call.session for call in involve],
+            [call.task for call in involve],
+            model,
+        )
+    quiet(migrated_db, "hub.pr_link", "hub.scope_epoch", "hub.operation", "hub.session", "hub.task")
+    return found
+
+
+@contextlib.contextmanager
+def recorded() -> Iterator[timing.Timings]:
+    """The hub's own figures of every statement (`agent_hub.http.timing`), fresh for the calls inside."""
+    kept = timing.TIMINGS
+    timing.TIMINGS = figures = timing.Timings()
+    try:
+        yield figures
+    finally:
+        timing.TIMINGS = kept
+
+
+@pytest.mark.timing
+def test_the_writes_of_a_pull_requests_links_answer_within_100_ms(checkpoints: Checkpoints, writes: Writes) -> None:
+    """ADR-1191 section 6: the three routes whose writes mark, re-root or lock the links of a pull request (module
+    docstring), each case on the largest group of links one request names, every call within the bound, and the slowest
+    statement the hub recorded for each case within it as well."""
+    sender = Sender(checkpoints, writes)
+    cases: list[tuple[str, str, Callable[[], None]]] = [
+        ("POST /v1/device/pr-links with aliases, marks a group", "POST", sender.mark),
+        ("POST /v1/device/pr-links with aliases, changes nothing", "POST", sender.again),
+        ("POST /v1/device/pr-links without aliases, changes nothing", "POST", sender.again_plain),
+        ("POST /v1/device/pr-links with aliases, replaces a person's counted link", "POST", sender.replace),
+        ("POST /v1/device/pr-links without aliases, replaces a person's counted link", "POST", sender.replace_plain),
+        ("POST /v1/device/pr-links without aliases, a new link", "POST", sender.plain),
+        ("POST /v1/device/pr-involvement with aliases, marks a group", "POST", sender.involve),
+        ("POST /v1/device/pr-involvement with aliases, changes nothing", "POST", sender.involve_again),
+        ("DELETE .../pr-links/{epoch}/{tag} of a counted link with marked links", "DELETE", sender.unlink),
+        ("DELETE .../pr-links/{epoch}/{tag} of a link alone", "DELETE", sender.unlink_single),
+    ]
+    over: list[str] = []
+    for name, method, call in cases:
+        with recorded() as figures:
+            took = measured(call)
+        statements = [kept for kept in figures.snapshot().statements if kept.owner.startswith(f"{method} ")]
+        assert statements, [kept.owner for kept in figures.snapshot().statements]
+        longest = max(statements, key=lambda kept: kept.largest)
+        report(name, took)
+        print(f"{name}: slowest statement {longest.largest * 1000:.1f} ms ({longest.shape.text!r})")
+        if took[-1] > BUDGET_MS or longest.largest * 1000 > BUDGET_MS:
+            over.append(f"{name}: a call up to {took[-1]:.1f} ms, a statement {longest.largest * 1000:.1f} ms")
+    # the marks the calls left: the first group of each case has one counted link, the oldest that is left
+    for case, epoch in (("mark", 1), ("replace", 1), ("replace_plain", 1), ("involve", 1), ("unlink", 2)):
+        number = writes.cases[case][0].number
+        counted = checkpoints.outbox.desk.rows(
+            "SELECT epoch FROM hub.pr_link WHERE wg_id = %s AND tag = ANY(%s) AND same_tag IS NULL",
+            checkpoints.scene.wg,
+            [pull_tag(each, number) for each in range(1, EPOCHS + 1)],
+        )
+        assert [row[0] for row in counted] == [epoch], (case, counted)
+    assert not over, over
+
+
+class Sender:
+    """The calls of `test_the_writes_of_a_pull_requests_links_answer_within_100_ms`, each on the next prepared call of
+    its case (`writes`); a call that changes nothing repeats the last call of the case before it."""
+
+    def __init__(self, checkpoints: Checkpoints, writes: Writes) -> None:
+        self.device = writes.ops.fleet.client(writes.ops.device)
+        self.browser = checkpoints.scene.writer.browser
+        self.path = f"/v1/workgroups/{checkpoints.scene.wg}/pr-links"
+        self.next = {case: iter(calls).__next__ for case, calls in writes.cases.items()}
+        self.last: dict[str, Call] = {}
+
+    def _link(self, call: Call, *, aliases: bool, replayed: bool) -> None:
+        body: dict[str, Any] = {"session_id": call.session, "epoch": EPOCHS, "tag": pull_tag(EPOCHS, call.number)}
+        body["sealed"] = BODY
+        if aliases:
+            body["aliases"] = places(range(1, EPOCHS), call.number)
+        response = self.device.post("/v1/device/pr-links", json=body, extensions=NOT_CONTRACT)
+        assert response.status_code == 200, response.text
+        assert response.json() == {"replayed": replayed}
+
+    def _involve(self, call: Call, *, replayed: bool) -> None:
+        body = {
+            "session_id": call.session,
+            "operation_id": call.operation,
+            "epoch": EPOCHS,
+            "tag": pull_tag(EPOCHS, call.number),
+            "role": "resolved_conflicts",
+            "sealed": BODY,
+            "aliases": places(range(1, EPOCHS), call.number),
+        }
+        response = self.device.post("/v1/device/pr-involvement", json=body, extensions=NOT_CONTRACT)
+        assert response.status_code == 200, response.text
+        assert response.json() == {"replayed": replayed}
+
+    def _unlink(self, call: Call) -> None:
+        response = self.browser.delete(f"{self.path}/1/{pull_tag(1, call.number)}", extensions=NOT_CONTRACT)
+        assert response.status_code == 200, response.text
+
+    def mark(self) -> None:
+        self.last["mark"] = self.next["mark"]()
+        self._link(self.last["mark"], aliases=True, replayed=False)
+
+    def again(self) -> None:
+        self._link(self.last["mark"], aliases=True, replayed=True)
+
+    def again_plain(self) -> None:
+        self._link(self.last["mark"], aliases=False, replayed=True)
+
+    def replace(self) -> None:
+        self._link(self.next["replace"](), aliases=True, replayed=False)
+
+    def replace_plain(self) -> None:
+        self._link(self.next["replace_plain"](), aliases=False, replayed=False)
+
+    def plain(self) -> None:
+        self._link(self.next["plain"](), aliases=False, replayed=False)
+
+    def involve(self) -> None:
+        self.last["involve"] = self.next["involve"]()
+        self._involve(self.last["involve"], replayed=False)
+
+    def involve_again(self) -> None:
+        self._involve(self.last["involve"], replayed=True)
+
+    def unlink(self) -> None:
+        self._unlink(self.next["unlink"]())
+
+    def unlink_single(self) -> None:
+        self._unlink(self.next["unlink_single"]())
