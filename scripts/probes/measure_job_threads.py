@@ -47,8 +47,17 @@ PACE_SECONDS = int(os.environ.get("MEASURE_PACE_MS", "100")) / 1000
 OUT = Path(os.environ.get("MEASURE_OUT", "/root/measure_jobs.json"))
 HOLD_FLAG = Path("/tmp/measure_jobs_hold")
 PORT = 8788
-SLOW_RE = re.compile(r"diag\.slow at=([0-9.]+) jobs=(\d+) hub\.slow method=GET route=(\S+) kind=\S+ status=(\d+) (.*)")
-PASS_RE = re.compile(r"diag\.pass name=(\S+) start=([0-9.]+) ms=([0-9.]+)")
+SLOW_RE = re.compile(
+    r"diag\.slow at=([0-9.]+) jobs=(\d+) queued=(-?\d+) holding=(\d+) lent=(-?\d+)"
+    r" hub\.slow method=GET route=(\S+) kind=\S+ status=(\d+) (.*)"
+)
+PASS_RE = re.compile(
+    r"diag\.pass name=(\S+) submitted=([0-9.]+) entered=([0-9.]+) queue_ms=([0-9.]+) hold_ms=([0-9.]+)"
+    r" work_ms=([0-9.]+) active=(\d+)"
+)
+THREADS_RE = re.compile(r"diag\.threads n=(\d+)")
+MOMENT = ("jobs", "queued", "holding", "lent")
+"""The figures of the moment in a `diag.slow` line, groups 2 to 5 of `SLOW_RE`."""
 
 
 def _launch() -> str:
@@ -131,46 +140,83 @@ DIAG = (
     "import agent_hub.http.timing as _timing\n"
     "_configure = _timing.configure\n"
     "_timing.configure = lambda *, slow_seconds: _configure(slow_seconds=1e-6)\n"
-    "_jobs = [0]\n"
+    "_active = [0]\n"
+    "_submitted = [0]\n"
+    "_holding = [0]\n"
+    "_pool = [None]\n"
     "_count = threading.Lock()\n"
+    "def _lent():\n"
+    "    pool = _pool[0]\n"
+    "    if pool is None:\n"
+    "        return -1\n"
+    "    stats = (getattr(pool, 'general', None) or pool).get_stats()\n"
+    "    return stats.get('pool_size', 0) - stats.get('pool_available', 0)\n"
     "_factory = logging.getLogRecordFactory()\n"
     "def _record(*args, **kwargs):\n"
     "    record = _factory(*args, **kwargs)\n"
     "    try:\n"
     "        text = str(record.msg)\n"
     "        if text.startswith('hub.slow'):\n"
-    "            print(f'diag.slow at={record.created:.3f} jobs={_jobs[0]} ' + (text % record.args), file=sys.stderr,"
-    " flush=True)\n"
+    "            with _count:\n"
+    "                active, queued, holding = _active[0], _submitted[0] - _active[0], _holding[0]\n"
+    "            print(f'diag.slow at={record.created:.3f} jobs={active} queued={queued} holding={holding}'\n"
+    "                  f' lent={_lent()} ' + (text % record.args), file=sys.stderr, flush=True)\n"
     "    except Exception:\n"
     "        pass\n"
     "    return record\n"
     "logging.setLogRecordFactory(_record)\n"
     f"_HOLD = {str(HOLD_FLAG)!r}\n"
     f"_HOLD_SECONDS = {HOLD_MS / 1000!r}\n"
-    "def _held(run):\n"
+    "def _held(run, name, submitted):\n"
     "    def held(context):\n"
-    "        if os.path.exists(_HOLD):\n"
-    "            with context.pool.connection():\n"
-    "                time.sleep(_HOLD_SECONDS)\n"
-    "        return run(context)\n"
+    "        entered, clock = time.time(), time.perf_counter()\n"
+    "        _pool[0] = context.pool\n"
+    "        with _count:\n"
+    "            _active[0] += 1\n"
+    "            active = _active[0]\n"
+    "        hold_ms = 0.0\n"
+    "        try:\n"
+    "            if os.path.exists(_HOLD):\n"
+    "                with context.pool.connection():\n"
+    "                    with _count:\n"
+    "                        _holding[0] += 1\n"
+    "                    try:\n"
+    "                        time.sleep(_HOLD_SECONDS)\n"
+    "                    finally:\n"
+    "                        with _count:\n"
+    "                            _holding[0] -= 1\n"
+    "                hold_ms = (time.perf_counter() - clock) * 1000\n"
+    "            return run(context)\n"
+    "        finally:\n"
+    "            with _count:\n"
+    "                _active[0] -= 1\n"
+    "            work_ms = (time.perf_counter() - clock) * 1000 - hold_ms\n"
+    "            print(f'diag.pass name={name} submitted={submitted:.3f} entered={entered:.3f}'\n"
+    "                  f' queue_ms={(entered - submitted) * 1000:.1f} hold_ms={hold_ms:.1f} work_ms={work_ms:.1f}'\n"
+    "                  f' active={active}', file=sys.stderr, flush=True)\n"
     "    return held\n"
     "import agent_hub.jobs.runner as _runner\n"
+    "_threads = getattr(_runner, 'job_workers', _timing.default_workers)()\n"
+    "print(f'diag.threads n={_threads}', file=sys.stderr, flush=True)\n"
     "_run_once = _runner.JobRunner.run_once\n"
     "async def _timed_run_once(self, job):\n"
-    "    started, clock = time.time(), time.perf_counter()\n"
+    "    submitted = time.time()\n"
     "    with _count:\n"
-    "        _jobs[0] += 1\n"
+    "        _submitted[0] += 1\n"
     "    try:\n"
-    "        return await _run_once(self, dataclasses.replace(job, run=_held(job.run)))\n"
+    "        return await _run_once(self, dataclasses.replace(job, run=_held(job.run, job.name, submitted)))\n"
     "    finally:\n"
     "        with _count:\n"
-    "            _jobs[0] -= 1\n"
-    "        ms = (time.perf_counter() - clock) * 1000\n"
-    "        print(f'diag.pass name={job.name} start={started:.3f} ms={ms:.1f}', file=sys.stderr, flush=True)\n"
+    "            _submitted[0] -= 1\n"
     "_runner.JobRunner.run_once = _timed_run_once\n"
 )
-"""Probes of the measuring process only: every request's `hub.slow` line with the passes of jobs running then, every
-pass of a job with its start and duration, and the hold of a connection by every pass while `HOLD_FLAG` exists."""
+"""Probes of the measuring process only. Every request's `hub.slow` line with, at that moment, the passes on a thread
+(`jobs`, counted on the worker thread when the pass enters it), the passes handed over and still waiting for a thread
+(`queued`), the connections the passes hold for the hold (`holding`) and the connections the general pool has lent to
+anyone (`lent`). Every pass with the time it was handed over (`submitted`) and entered its thread (`entered`), its wait
+for a thread (`queue_ms`), its hold (`hold_ms`) and its own work (`work_ms`) apart, and the passes on a thread when it
+entered (`active`). The hold of a connection by every pass while `HOLD_FLAG` exists. The threads the passes run on
+(`diag.threads`): `job_workers()` of the runner where it exists, else the general threads (`default_workers()`)."""
 
 
 class Served:
@@ -195,6 +241,13 @@ class Served:
         assert self.process.stdout is not None
         for line in self.process.stdout:
             self.lines.append(line)
+
+    def threads(self) -> int:
+        """The threads the passes run on, as the served process names them (`diag.threads`)."""
+        for line in self.lines:
+            if match := THREADS_RE.search(line):
+                return int(match.group(1))
+        raise AssertionError("the served hub named no threads of its passes")
 
     def stop(self) -> None:
         self.process.terminate()
@@ -255,11 +308,13 @@ def _cell(served: Served, client: httpx.Client, path: str, count: int, seconds: 
     time.sleep(0.5)
     rows = []
     for line in served.lines[start:]:
-        if (match := SLOW_RE.search(line)) and match.group(3) == path_template(path):
-            fields = dict(part.split("=", 1) for part in match.group(5).split(" "))
-            rows.append((int(match.group(2)), fields))
+        if (match := SLOW_RE.search(line)) and match.group(6) == path_template(path):
+            fields = dict(part.split("=", 1) for part in match.group(8).split(" "))
+            moment = {name: int(match.group(index)) for index, name in enumerate(MOMENT, start=2)}
+            rows.append((moment, fields))
     rows = rows[:count]
-    busy = [fields for jobs, fields in rows if jobs >= JOB_THREADS]
+    threads = served.threads()
+    busy = [fields for moment, fields in rows if moment["jobs"] >= threads]
     return {
         "unanswered_after_s": unanswered,
         "requests": len(rows),
@@ -267,7 +322,10 @@ def _cell(served: Served, client: httpx.Client, path: str, count: int, seconds: 
         "thread_wait_ms": _figures([float(fields["thread_wait_ms"]) for _, fields in rows]),
         "pool_wait_ms": _figures([float(fields["pool_wait_ms"]) for _, fields in rows]),
         "db_ms": _figures([float(fields["db_ms"]) for _, fields in rows]),
-        "passes_running": _figures([float(jobs) for jobs, _ in rows]),
+        "passes_on_a_thread": _figures([float(moment["jobs"]) for moment, _ in rows]),
+        "passes_waiting_for_a_thread": _figures([float(moment["queued"]) for moment, _ in rows]),
+        "connections_held_by_the_hold": _figures([float(moment["holding"]) for moment, _ in rows]),
+        "general_connections_lent": _figures([float(moment["lent"]) for moment, _ in rows]),
         "while_every_job_thread_busy": {
             "requests": len(busy),
             "pool_wait_ms": _figures([float(fields["pool_wait_ms"]) for fields in busy]),
@@ -279,33 +337,51 @@ def _cell(served: Served, client: httpx.Client, path: str, count: int, seconds: 
 
 CPUS = int(os.environ.get("MEASURE_CPUS") or os.cpu_count() or 1)
 """The cores the served hub sees: MEASURE_CPUS patches `os.cpu_count` in its process (a simulated host)."""
-JOB_THREADS = int(os.environ.get("MEASURE_JOB_THREADS") or min(32, CPUS + 4))
-"""The threads the passes run on: the general threads of the code before #2267 (`timing.default_workers`), the job
-runner's (`job_workers`) after it; MEASURE_JOB_THREADS names them."""
 
 
 def path_template(path: str) -> str:
     return "/v1/me" if path == "/v1/me" else path
 
 
-def _bursts(served: Served, since: float, until: float) -> dict[str, Any]:
-    """The passes of jobs that began between `since` and `until`: the most that began within 150 ms of each other."""
-    starts = sorted(
-        float(match.group(2))
-        for line in served.lines
-        if (match := PASS_RE.search(line)) and since <= float(match.group(2)) <= until
-    )
-    most, left = 0, 0
-    for right, value in enumerate(starts):
-        while value - starts[left] > 0.150:
+def _most_within(times: list[float], seconds: float) -> int:
+    ordered, most, left = sorted(times), 0, 0
+    for right, value in enumerate(ordered):
+        while value - ordered[left] > seconds:
             left += 1
         most = max(most, right - left + 1)
-    durations = [
-        float(match.group(3))
-        for line in served.lines
-        if (match := PASS_RE.search(line)) and since <= float(match.group(2)) <= until
+    return most
+
+
+def _bursts(served: Served, since: float, until: float) -> dict[str, Any]:
+    """The passes of jobs that entered a thread between `since` and `until`: the most handed over and the most that
+    entered a thread within 150 ms of each other, the most on a thread at once, and per pass its wait for a thread, its
+    hold and its own work apart."""
+    passes = [
+        match for line in served.lines if (match := PASS_RE.search(line)) and since <= float(match.group(3)) <= until
     ]
-    return {"passes": len(starts), "most_within_150_ms": most, "pass_ms": _figures(durations)}
+    return {
+        "passes": len(passes),
+        "most_handed_over_within_150_ms": _most_within([float(match.group(2)) for match in passes], 0.150),
+        "most_entered_within_150_ms": _most_within([float(match.group(3)) for match in passes], 0.150),
+        "most_on_a_thread_at_once": max((int(match.group(7)) for match in passes), default=0),
+        "queue_ms": _figures([float(match.group(4)) for match in passes]),
+        "hold_ms": _figures([float(match.group(5)) for match in passes]),
+        "work_ms": _figures([float(match.group(6)) for match in passes]),
+    }
+
+
+def _wait_healthy(served: Served) -> None:
+    """Wait until the served hub answers its health check, for 120 s at the most."""
+    deadline = time.perf_counter() + 120
+    with httpx.Client(base_url=f"http://localhost:{PORT}", timeout=10) as plain:
+        while True:
+            try:
+                if plain.get("/v1/health").status_code < 500:
+                    return
+            except httpx.HTTPError:
+                pass
+            assert time.perf_counter() < deadline, "".join(served.lines[-40:])
+            time.sleep(0.5)
 
 
 def test_measure(desk: Desk, migrated_db: HubDatabase) -> None:
@@ -316,20 +392,12 @@ def test_measure(desk: Desk, migrated_db: HubDatabase) -> None:
     large.seed(desk, source, N)
     scene: dict[str, Any] = dict(_side_tables(migrated_db, source))
     scene["seed_s"] = round(time.perf_counter() - seeded, 1)
-    result: dict[str, Any] = {"tasks": N, "scene": scene, "cpus": CPUS, "job_threads": JOB_THREADS}
+    result: dict[str, Any] = {"tasks": N, "scene": scene, "cpus": CPUS}
     HOLD_FLAG.unlink(missing_ok=True)
     served = Served(migrated_db)
     try:
-        deadline = time.perf_counter() + 120
-        with httpx.Client(base_url=f"http://localhost:{PORT}", timeout=10) as plain:
-            while True:
-                try:
-                    if plain.get("/v1/health").status_code < 500:
-                        break
-                except httpx.HTTPError:
-                    pass
-                assert time.perf_counter() < deadline, "".join(served.lines[-40:])
-                time.sleep(0.5)
+        _wait_healthy(served)
+        result["job_threads"] = served.threads()
         client = _client(desk, migrated_db)
         probe = client.get("/v1/me")
         assert probe.status_code == 200, (probe.status_code, probe.text[:500])
@@ -357,7 +425,7 @@ def test_measure(desk: Desk, migrated_db: HubDatabase) -> None:
             line.strip()
             for line in served.lines
             if (match := SLOW_RE.search(line))
-            and float(dict(part.split("=", 1) for part in match.group(5).split(" "))["ms"]) > 50
+            and float(dict(part.split("=", 1) for part in match.group(8).split(" "))["ms"]) > 50
         ][:20]
     finally:
         HOLD_FLAG.unlink(missing_ok=True)
