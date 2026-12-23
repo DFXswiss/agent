@@ -390,6 +390,20 @@ def _list_version(connection: Connection, topic: UUID) -> int:
     return 0 if found is None else int(found[0])
 
 
+def _topic_list(connection: Connection, topic: UUID) -> tuple[list[tuple[Any, ...]], int]:
+    """The rows of the topic's list in their order and its version, read in ONE statement and so from one snapshot
+    also outside a transaction: a write committed meanwhile is wholly in the answer or wholly out of it, never its rows
+    with the version of another list (`get_topic_types`). Without a list: no rows and 0."""
+    found = connection.execute(
+        "SELECT COALESCE((SELECT version FROM hub.topic_type_list WHERE topic_id = %s), 0),"
+        " t.id, t.issue_type, t.type_id, t.position, t.hidden_at FROM (SELECT 1) AS one LEFT JOIN LATERAL"
+        " (SELECT id, issue_type, type_id, position, hidden_at FROM hub.topic_type WHERE topic_id = %s"
+        " ORDER BY position, id LIMIT %s) AS t ON true ORDER BY t.position, t.id",
+        (topic, topic, TOPIC_TYPES_MAX),
+    ).fetchall()
+    return [tuple(row[1:]) for row in found if row[1] is not None], int(found[0][0])
+
+
 def _checked_version(connection: Connection, topic: UUID, expected: int | None) -> int:
     """The stored version of the topic's list, read under the writer's locks; another one than `expected` (when named)
     is `409 version_conflict` with the stored one (`put_topic_types`)."""
@@ -424,11 +438,13 @@ def _topic_types_json(topic: UUID, rows: Sequence[tuple[Any, ...]], version: int
 
 def get_topic_types(connection: Connection, user: UUID, org: UUID, topic: UUID) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/topics/{topic}/types`: the list of the topic's types in its order (`listed` false: the
-    topic has none and offers the five built-in types), with the hub's numbers of the types it offers and hides."""
+    topic has none and offers the five built-in types), with the hub's numbers of the types it offers and hides, and
+    the list's version from the same snapshot as its rows (`_topic_list`)."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
-    return {"topic": _topic_types_json(topic, _topic_rows(connection, topic), _list_version(connection, topic))}
+    rows, version = _topic_list(connection, topic)
+    return {"topic": _topic_types_json(topic, rows, version)}
 
 
 def put_topic_types(
@@ -500,7 +516,7 @@ def put_topic_types(
                 "UPDATE hub.topic_type SET position = %s, hidden_at = %s WHERE id = %s", (index, hidden_at, held[0])
             )
     # the trigger of `hub.topic_type` counted the version once for this transaction's writes
-    answer = _topic_types_json(topic, _topic_rows(connection, topic), _list_version(connection, topic))
+    answer = _topic_types_json(topic, *_topic_list(connection, topic))
     _audit(
         connection,
         user,
