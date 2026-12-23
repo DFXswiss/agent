@@ -260,6 +260,7 @@ orchestrator session delegates to a subagent.
   Only a model that reaches the runner as an unbound preference is left out (`model_guest_unsupported`), a guard that a
   hub and runner of this change do not reach; so no VM of an older golden may run when the value is released.
 - **Rollout amendment of 2026-12-23** ([decisions/CLI-355.md](../decisions/CLI-355.md) decision 9, #2346): the release that brings the amendment above ships with DFX's former `executor_model` and `session_model` `claude-opus-5-5`; a later change sets `claude-opus-5-6`, once every runner device is updated.
+- **Rollout carried out on 2026-12-23** (#2367): every runner device is updated, so DFX's `executor_model` and `session_model` are `claude-opus-5-6`, as the amendment above says.
 
 ### 5. Clients
 

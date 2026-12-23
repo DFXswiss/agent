@@ -21,10 +21,10 @@ const DEFAULT_ORDER =
 const STARTED_ORDER =
   "Without a chosen model: the model of your settings; the organization's model for how a task is handled applies only to a new task and to the first agent of a to-do.";
 /** The organization's role model of a task handled by one session while it has no setting of its own
- *  (`session_model` of `agent_hub.handling.settings.DEFAULTS`, ADR-1012 section 4 and its amendments: the 5.5 Opus
- *  model for the release that brings the rule of the models' guest changes), and its label. */
-const ROLE_MODEL = 'claude-opus-5-5';
-const ROLE_LABEL = 'Claude Opus 5.5';
+ *  (`session_model` of `agent_hub.handling.settings.DEFAULTS`, ADR-1012 section 4 and its amendments: the 5.6 Opus
+ *  model), and its label. */
+const ROLE_MODEL = 'claude-opus-5-6';
+const ROLE_LABEL = 'Claude Opus 5.6';
 
 const isCreate = (request: Request) => request.method() === 'POST' && /\/v1\/tasks$/.test(request.url());
 const isModelChange = (request: Request) =>
