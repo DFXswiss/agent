@@ -43,6 +43,7 @@ from agent_hub.capacity import disk
 from agent_hub.central import buildrule
 from agent_hub.central import store as central_store
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.features import LOCAL, Switches
 from agent_hub.images import states, store
@@ -517,7 +518,7 @@ def test_a_build_whose_executor_ended_waits_again(placing: Placing) -> None:
 @pytest.mark.parametrize(
     "change",
     [
-        "UPDATE hub.device SET runner_version = 0 WHERE id = %s RETURNING id",
+        f"UPDATE hub.device SET runner_version = {runner_version.MINIMUM - 1:d} WHERE id = %s RETURNING id",
         "UPDATE hub.device SET features = array_remove(features, 'vm.image_build') WHERE id = %s RETURNING id",
     ],
     ids=["below_minimum_version", "feature_gone"],
