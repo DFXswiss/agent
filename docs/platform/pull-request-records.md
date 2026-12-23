@@ -76,7 +76,10 @@ How the line is built (pull request #2279, behind the switch `pull_page_link`):
 - The hub decides at the registration: the runner names the repository of a creation or of a change of the text, and the hub answers the address without its number while the switch is on and it coordinates the repository (`agent_hub.operations.pullpage`); the runner appends the number and applies the answer, nothing more.
 - A second write of a creation that fails leaves the pull request as it is: the runner logs it, and the job of the `opened` or `edited` delivery puts the line first.
 - A creation of the session found again after a lost answer gets the line; a pull request somebody else opened is left to the job of its `opened` delivery.
-- The job (`pulls.page_link`) takes the text from the delivery, never from a read, waits a few seconds so that a newer delivery of the same pull request replaces the older one, and writes through the hub's coordination writer with the operation `pull.text`, which sends nothing but the text.
+- The job (`pulls.page_link`) takes the text from the delivery, never from a read, waits a few seconds after noting it so that a newer delivery of the same pull request replaces the older one, and writes through the hub's coordination writer with the operation `pull.text`, which sends nothing but the text.
+- The echo of the job's own write is never noted, so a person's edit that crossed the write is judged and gets the line first in the person's text.
+- The job keeps nothing of its own: after a start of the hub, and after a note left out for its bound, it notes again the stored `opened` and `edited` deliveries of the last hour, which the hub keeps anyway.
+  A pull request opened while the hub was stopped for longer gets the line with its next delivery.
 
 ### What a record is
 

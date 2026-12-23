@@ -19,7 +19,10 @@ from tests.platform.hub.orgs.support import new_id
 
 CREATE = "github.create_pull_request"
 UPDATE = "github.update_pull_request"
-REPO = "Invented-Org/invented-core"
+REPO = "invented-org/invented-core"
+"""As the hub keeps a repository's name: in lower case (the check of `hub.core_repo.full_name`)."""
+TYPED = "Invented-Org/Invented-Core"
+"""The same repository as a session may type it."""
 ORIGIN = "https://agent.example.org"
 ON = Switches("local", frozenset({PULL_PAGE_LINK}))
 OFF = Switches("local")
@@ -57,7 +60,7 @@ def test_the_answer_names_the_page_address_of_a_coordinated_repository(ops: Ops)
     assert answer(ops, PullPageFacts(repo=REPO)) == {"pull_page": {"prefix": prefix}}
     assert answer(ops, PullPageFacts(repo=REPO), op_type=UPDATE) == {"pull_page": {"prefix": prefix}}
     # the repository as the hub keeps it, whatever case the session typed
-    assert answer(ops, PullPageFacts(repo=REPO.lower())) == {"pull_page": {"prefix": prefix}}
+    assert answer(ops, PullPageFacts(repo=TYPED)) == {"pull_page": {"prefix": prefix}}
     assert pullpage.prefix(ORIGIN + "/", REPO) == prefix
 
 
@@ -92,7 +95,7 @@ def test_the_registration_answers_the_prefix_also_on_a_repetition(ops: Ops) -> N
     with the hub's public address; a repetition answers the same."""
     seed(ops)
     _task, session = ops.session()
-    body = ops.request(session, CREATE, pull_page={"repo": REPO})
+    body = ops.request(session, CREATE, pull_page={"repo": TYPED})
     first = ops.register(body)
     assert first.status_code == 200, first.text
     assert first.json()["state"] == "accepted"

@@ -352,6 +352,82 @@ def test_an_existing_pull_request_succeeds_and_is_answered_as_duplicate(rig: Rig
     run(rig, body)
 
 
+PAGE_PREFIX = f"https://agent.example.org/github/{REPO}/pull/"
+
+
+class PullsClient:
+    """A GitHub client double of the creation executor (`pulls.create_pull_request`): no open pull request of the
+    head, the created pull request 5, and every request recorded."""
+
+    account = 77
+
+    def __init__(self) -> None:
+        self.seen: list[tuple[str, str, Any]] = []
+
+    async def request(self, method: str, path: str, *, body: Any = None, params: Any = None) -> Any:
+        self.seen.append((method, path, body))
+        if method == "GET":
+            return SimpleNamespace(data=[])
+        pull = {"number": 5, "html_url": f"https://github.com/{REPO}/pull/5", "id": 99, "draft": True}
+        return SimpleNamespace(data=pull)
+
+
+async def page_kit(env: Any, api: int) -> tuple[OKit, PullsClient]:
+    """The pipeline with the real creation executor over `PullsClient`, towards a hub of `limits.api` `api` whose answer
+    names the page address for a registration that names its repository (PR-2279)."""
+    client = PullsClient()
+
+    async def create(ctx: OperationContext) -> dict[str, Any]:
+        return await pulls.create_pull_request(ctx, client)  # type: ignore[arg-type]
+
+    kit_, _ = await comment_kit(env, executors={"github.create_pull_request": create})
+    kit_.pipeline.env.desired = {"limits": {"api": api}}
+    kit_.hub.decider = lambda body: (
+        {"state": "accepted", "pull_page": {"prefix": PAGE_PREFIX}} if "pull_page" in body else None
+    )
+    return kit_, client
+
+
+PAGE_PARAMS = {"repo": REPO, "head": "refs/heads/feature/x", "base": "main", "title": "Fix", "body": "EN:\nOne."}
+
+
+def test_a_hub_of_limits_api_10_answers_the_page_address_and_the_creation_writes_it_first(rig: Rig) -> None:
+    """PR-2279: the registration names the repository, the hub's answer is kept with the checks, and the creation
+    writes the text a second time with the page address first."""
+
+    async def body(env: Any) -> None:
+        kit_, client = await page_kit(env, 10)
+        sid = await kit_.session()
+        op = await kit_.run(sid, "github.create_pull_request", dict(PAGE_PARAMS))
+        assert op.state == "succeeded"
+        assert kit_.hub.requests[0]["pull_page"] == {"repo": REPO}
+        assert op.checked is not None
+        assert op.checked["pull_page"] == PAGE_PREFIX
+        assert [(method, path) for method, path, _ in client.seen] == [
+            ("GET", f"/repos/{REPO}/pulls"),
+            ("POST", f"/repos/{REPO}/pulls"),
+            ("PATCH", f"/repos/{REPO}/pulls/5"),
+        ]
+        assert client.seen[1][2]["body"] == "EN:\nOne."
+        assert client.seen[2][2] == {"body": f"{PAGE_PREFIX}5\n\nEN:\nOne."}
+
+    run(rig, body)
+
+
+def test_a_hub_below_limits_api_10_gets_no_fact_and_the_creation_is_one_write(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        kit_, client = await page_kit(env, 9)
+        sid = await kit_.session()
+        op = await kit_.run(sid, "github.create_pull_request", dict(PAGE_PARAMS))
+        assert op.state == "succeeded"
+        assert "pull_page" not in kit_.hub.requests[0]
+        assert op.checked is not None
+        assert "pull_page" not in op.checked
+        assert [method for method, _path, _body in client.seen] == ["GET", "POST"]
+
+    run(rig, body)
+
+
 def test_a_result_too_large_for_an_event_fails_size_exceeded(rig: Rig) -> None:
     async def body(env: Any) -> None:
         async def huge(ctx: OperationContext) -> dict[str, Any]:

@@ -1,17 +1,24 @@
 """U-HUB-pulls (PR-2279): the job `pulls.page_link` (`agent_hub.pulls.page_link`) puts the address of a pull request's
-page first in the text of a pull request opened or edited on GitHub itself - from the text of the delivery, never a
-read; one write when the line is not first, none when it is (so its own `edited` delivery writes nothing again); none
-while the switch `pull_page_link` is off; the write path of the coordination executor with the operation `pull.text`,
-which sends exactly the field `body`."""
+page first in the text of a pull request opened or edited on GitHub itself, on a real PostgreSQL: the repositories are
+rows of `hub.core_repo` and the stored deliveries rows of `hub.github_delivery_raw`; only the GitHub writer is a double.
+The text comes from the delivery, never from a read; one write when the line is not first, none when it is; the job's
+own echo is never noted, so a person's edit that crossed its write is brought back; the settling counts from the
+moment of noting; a start of the process and a note left out for the bound are covered by the sweep of the stored
+deliveries; nothing while the switch `pull_page_link` is off; the write path of the coordination executor with the
+operation `pull.text`, which sends exactly the field `body`."""
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
+import psycopg
 import pytest
 
 from agent_hub.coordinator import machine
@@ -22,42 +29,84 @@ from agent_hub.features import PULL_PAGE_LINK, Switches
 from agent_hub.pulls import jobs, page_link
 from agent_hub.webhooks import relay
 from agent_runner.github import pull_page
+from tests.platform.hub.conftest import FIXED_NOW
 
-ORG = "0193002d-0000-7000-8000-0000000000aa"
-REPO = "DFXswiss/agent"
+Connection = psycopg.Connection[Any]
+ORG = "01a2a311-0000-7000-8000-0000000000aa"
+OTHER_ORG = "01a2a311-0000-7000-8000-0000000000bb"
+REPO = "dfxswiss/agent"
+"""The repository as the hub keeps it (lower case, the check of `hub.core_repo.full_name`)."""
+TYPED = "DFXswiss/Agent"
+"""The repository as GitHub's payload names it."""
 ORIGIN = "https://agent.example.org"
 LINE = f"{ORIGIN}/github/{REPO}/pull/12"
-NOW = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
-EARLY = NOW - timedelta(seconds=page_link.SETTLE_SECONDS + 1)
-
-
-def payload(
-    action: str = "opened", body: str | None = "EN:\nOne.", number: int = 12, repo: str = REPO
-) -> dict[str, Any]:
-    return {"action": action, "pull_request": {"number": number, "body": body}, "repository": {"full_name": repo}}
+NOW = FIXED_NOW
+LATER = NOW + timedelta(seconds=page_link.SETTLE_SECONDS + 1)
 
 
 class Pool:
-    """A pool double: every statement answers `rows` (the listed, coordinated repositories of the name)."""
+    """The pool the job takes, over the test's one writer connection of the migrated test database."""
 
-    def __init__(self, rows: list[tuple[str, str]]) -> None:
-        self.rows = rows
-        self.statements: list[tuple[str, tuple[Any, ...]]] = []
+    def __init__(self, connection: Connection) -> None:
+        self._connection = connection
 
     @contextlib.contextmanager
-    def connection(self) -> Iterator[Any]:
-        pool = self
+    def connection(self) -> Iterator[Connection]:
+        yield self._connection
 
-        class Connection:
-            @contextlib.contextmanager
-            def transaction(self) -> Iterator[None]:
-                yield
 
-            def execute(self, query: str, params: tuple[Any, ...]) -> Any:
-                pool.statements.append((query, params))
-                return SimpleNamespace(fetchall=lambda: list(pool.rows))
+@pytest.fixture
+def pool(writer: Connection) -> Pool:
+    return Pool(writer)
 
-        yield Connection()
+
+def repo(
+    writer: Connection, *, name: str = REPO, org: str = ORG, coordinated: bool = True, listed: bool = True
+) -> None:
+    """A row of the hub's list of repositories (`hub.core_repo`)."""
+    writer.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, unlisted_at, reader, reconcile_seconds, private,"
+        " coordinated) VALUES (%s, %s, %s, %s, %s, 'ok', 60, false, %s)",
+        (uuid4(), org, name, NOW - timedelta(days=1), None if listed else NOW - timedelta(hours=1), coordinated),
+    )
+
+
+def payload(
+    action: str = "opened",
+    body: str | None = "EN:\nOne.",
+    number: int = 12,
+    name: str = TYPED,
+    sender: str = "a-person",
+) -> dict[str, Any]:
+    return {
+        "action": action,
+        "pull_request": {"number": number, "body": body},
+        "repository": {"full_name": name},
+        "sender": {"login": sender},
+    }
+
+
+def stored(
+    writer: Connection, seq: int, found: dict[str, Any], received: datetime, event: str = "pull_request"
+) -> None:
+    """A stored delivery (`hub.github_delivery_raw`) of an `owner` hook."""
+    body = json.dumps(found).encode()
+    writer.execute(
+        "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, owner, repository, headers,"
+        " body, size, digest, received_at) VALUES (%s, %s, %s, %s, %s, 'dfxswiss', 'dfxswiss/agent', '{}', %s, %s,"
+        " %s, %s)",
+        (
+            seq,
+            f"d-{seq}",
+            uuid4(),
+            event,
+            found.get("action"),
+            body,
+            len(body),
+            hashlib.sha256(body).digest(),
+            received,
+        ),
+    )
 
 
 class Writer:
@@ -76,7 +125,7 @@ class Writer:
     def organizations(self) -> frozenset[str]:
         return frozenset({ORG}) if self.acting else frozenset()
 
-    def permits(self, org: str, repo: str) -> bool:
+    def permits(self, org: str, name: str) -> bool:
         return self._permits
 
     def text(self, target: Target, body: str) -> str:
@@ -84,86 +133,229 @@ class Writer:
         return self.outcome
 
 
-def noted(pending: page_link.Pending, *deliveries: tuple[dict[str, Any], int, datetime]) -> None:
+def fresh() -> page_link.Pending:
+    """A pending set of a process that swept already (no stored delivery is noted again by surprise)."""
+    pending = page_link.Pending()
     pending.switch(True)
-    for found, seq, at in deliveries:
-        pending.note("pull_request", found, seq, at)
+    pending.started = True
+    return pending
 
 
-def run(pending: page_link.Pending, writer: Writer, rows: list[tuple[str, str]] | None = None) -> dict[str, int]:
-    pool = Pool([(ORG, REPO)] if rows is None else rows)
-    return page_link.run_pass(pool, NOW, writer, on=True, origin=ORIGIN, pending=pending)
+def run(pool: Pool, pending: page_link.Pending, writer: Writer, now: datetime = LATER) -> dict[str, int]:
+    return page_link.run_pass(pool, now, writer, on=True, origin=ORIGIN, pending=pending)
 
 
-def test_an_opened_pull_request_without_the_line_gets_it_in_one_write() -> None:
-    pending, writer = page_link.Pending(), Writer()
-    noted(pending, (payload(), 5, EARLY))
-    assert run(pending, writer) == {page_link.WRITTEN: 1}
-    assert writer.texts == [(Target(repo=REPO, number=12, org=ORG), f"{LINE}\n\nEN:\nOne.")]
+# ------------------------------------------------------------------------------------------------- one write
+
+
+def test_an_opened_pull_request_without_the_line_gets_it_in_one_write(writer: Connection, pool: Pool) -> None:
+    repo(writer)
+    pending, double = fresh(), Writer()
+    pending.note("pull_request", payload(), 5, NOW)
+    assert run(pool, pending, double) == {page_link.WRITTEN: 1}
+    # the repository as the hub keeps it, whatever case the payload names
+    assert double.texts == [(Target(repo=REPO, number=12, org=ORG), f"{LINE}\n\nEN:\nOne.")]
     assert len(pending) == 0
 
 
-def test_an_edit_whose_first_line_is_the_address_writes_nothing() -> None:
-    """The job's own write comes back as an `edited` delivery with the line first: nothing loops."""
-    pending, writer = page_link.Pending(), Writer()
-    noted(pending, (payload("edited", f"{LINE}\n\nEN:\nOne."), 6, EARLY))
-    assert run(pending, writer) == {page_link.PRESENT: 1}
-    assert writer.texts == []
+def test_an_edit_whose_first_line_is_the_address_writes_nothing(writer: Connection, pool: Pool) -> None:
+    repo(writer)
+    pending, double = fresh(), Writer()
+    pending.note("pull_request", payload("edited", f"{LINE}\n\nEN:\nOne."), 6, NOW)
+    assert run(pool, pending, double) == {page_link.PRESENT: 1}
+    assert double.texts == []
 
 
-def test_an_edit_without_the_line_gets_it_back() -> None:
-    pending, writer = page_link.Pending(), Writer()
-    noted(pending, (payload("edited", "EN:\nChanged."), 7, EARLY))
-    assert run(pending, writer) == {page_link.WRITTEN: 1}
-    assert writer.texts[0][1] == f"{LINE}\n\nEN:\nChanged."
+def test_an_edit_without_the_line_gets_it_back(writer: Connection, pool: Pool) -> None:
+    repo(writer)
+    pending, double = fresh(), Writer()
+    pending.note("pull_request", payload("edited", "EN:\nChanged."), 7, NOW)
+    assert run(pool, pending, double) == {page_link.WRITTEN: 1}
+    assert double.texts[0][1] == f"{LINE}\n\nEN:\nChanged."
 
 
-def test_the_newest_delivery_of_a_pull_request_is_judged_after_it_settled() -> None:
-    """The runner's own second write (an `edited` with the line) replaces the `opened` before it is judged; a delivery
-    younger than `SETTLE_SECONDS` waits."""
-    pending, writer = page_link.Pending(), Writer()
-    noted(pending, (payload(), 5, EARLY), (payload("edited", f"{LINE}\n\nEN:\nOne."), 6, EARLY))
-    noted(pending, (payload(), 4, EARLY))  # an older delivery changes nothing
-    noted(pending, (payload(number=13), 8, NOW))
-    assert run(pending, writer) == {page_link.PRESENT: 1}
-    assert len(pending) == 1  # number 13 waits for the next pass
+@pytest.mark.parametrize(
+    ("case", "outcome"),
+    [
+        ("none", page_link.NOT_COORDINATED),
+        ("unlisted", page_link.NOT_COORDINATED),
+        ("uncoordinated", page_link.NOT_COORDINATED),
+        ("other_org", page_link.NOT_COORDINATED),
+        ("other_name", page_link.NOT_COORDINATED),
+        ("no_writer", page_link.NO_WRITER),
+        ("out_of_scope", "refused:not_found"),
+        ("refused", "refused:http_403"),
+    ],
+)
+def test_nothing_is_written_outside_the_coordinated_repositories_or_without_the_writer(
+    writer: Connection, pool: Pool, case: str, outcome: str
+) -> None:
+    if case == "unlisted":
+        repo(writer, listed=False)
+    elif case == "uncoordinated":
+        repo(writer, coordinated=False)
+    elif case == "other_org":
+        repo(writer, org=OTHER_ORG)
+    elif case == "other_name":
+        repo(writer, name="dfxswiss/agent-other")
+    elif case != "none":
+        repo(writer)
+    double = Writer(
+        acting=case != "no_writer",
+        permits=case != "out_of_scope",
+        outcome="refused:http_403" if case == "refused" else machine.DONE_WRITE,
+    )
+    pending = fresh()
+    pending.note("pull_request", payload(), 5, NOW)
+    assert run(pool, pending, double) == {outcome: 1}, case
+    assert len(double.texts) == (1 if case == "refused" else 0)
 
 
-def test_nothing_is_written_outside_the_coordinated_repositories_or_without_the_writer() -> None:
-    for rows, writer, outcome in (
-        ([], Writer(), page_link.NOT_COORDINATED),
-        ([("0193002d-0000-7000-8000-0000000000bb", REPO)], Writer(), page_link.NOT_COORDINATED),
-        ([(ORG, REPO)], Writer(acting=False), page_link.NO_WRITER),
-        ([(ORG, REPO)], Writer(permits=False), "refused:not_found"),
-        ([(ORG, REPO)], Writer(outcome="refused:http_403"), "refused:http_403"),
-    ):
-        pending = page_link.Pending()
-        noted(pending, (payload(), 5, EARLY))
-        assert run(pending, writer, rows) == {outcome: 1}, outcome
-        assert len(writer.texts) == (1 if outcome.startswith("refused:http") else 0)
+# ------------------------------------------------------------------------------------------------- the race
 
 
-def test_the_address_names_the_repository_as_the_hub_keeps_it() -> None:
-    pending, writer = page_link.Pending(), Writer()
-    noted(pending, (payload(repo="dfxswiss/AGENT"), 5, EARLY))
-    run(pending, writer)
-    assert writer.texts[0][0].repo == REPO
-    assert writer.texts[0][1].startswith(LINE)
+def test_the_jobs_own_echo_is_not_noted_and_a_crossing_edit_of_a_person_is_brought_back(
+    writer: Connection, pool: Pool
+) -> None:
+    """Review 1 of #2279: the job writes the line into the opened text; a person edits at the same moment; the
+    delivery of the person's edit (seq 7) arrives before the echo of the job's write (seq 8). The echo is left out, so
+    the person's delivery stays noted, and the next pass puts the line first in the person's text."""
+    repo(writer)
+    pending, double = fresh(), Writer()
+    pending.note("pull_request", payload(), 5, NOW)
+    assert run(pool, pending, double) == {page_link.WRITTEN: 1}
+    written = double.texts[0][1]
+    assert pending.note("pull_request", payload("edited", "EN:\nThe person's text."), 7, LATER)
+    echo = payload("edited", written, sender=page_link.own_login())
+    assert not pending.note("pull_request", echo, 8, LATER)
+    assert pending.echoes == 1
+    assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS)) == {page_link.WRITTEN: 1}
+    assert double.texts[1][1] == f"{LINE}\n\nEN:\nThe person's text."
 
 
-def test_off_nothing_is_noted_and_the_pass_drops_what_was_noted() -> None:
-    pending, writer = page_link.Pending(), Writer()
-    noted(pending, (payload(), 5, EARLY))
-    assert page_link.run_pass(Pool([(ORG, REPO)]), NOW, writer, on=False, origin=ORIGIN, pending=pending) == {}
+def test_a_delivery_of_the_app_with_another_text_is_noted(writer: Connection, pool: Pool) -> None:
+    """A session's change through the company App is no echo of the job: noted and judged as any other."""
+    repo(writer)
+    pending, double = fresh(), Writer()
+    pending.note("pull_request", payload(), 5, NOW)
+    run(pool, pending, double)
+    assert pending.note("pull_request", payload("edited", "EN:\nA session.", sender=page_link.own_login()), 8, LATER)
+    # the echo of a write that was refused is no echo: nothing was written
+    refused = Writer(outcome="refused:http_403")
+    pending.note("pull_request", payload(number=13), 9, NOW)
+    page_link.judge(pool, pending.due(LATER)[0], refused, ORIGIN, pending)
+    text = refused.texts[0][1] if refused.texts else ""
+    assert pending.note("pull_request", payload("edited", text, number=13, sender=page_link.own_login()), 10, LATER)
+
+
+def test_the_settling_counts_from_the_moment_of_noting(writer: Connection, pool: Pool) -> None:
+    """A relay that lags hands on a delivery that arrived long ago: it is not judged before it settled."""
+    repo(writer)
+    pending, double = fresh(), Writer()
+    pending.note("pull_request", payload(), 5, NOW, received=NOW - timedelta(minutes=30))
+    assert run(pool, pending, double, NOW) == {}
+    assert len(pending) == 1
+    # a newer delivery of the same pull request noted meanwhile replaces it
+    pending.note("pull_request", payload("edited", f"{LINE}\n\nEN:\nOne."), 6, NOW + timedelta(seconds=1))
+    assert run(pool, pending, double, LATER + timedelta(seconds=1)) == {page_link.PRESENT: 1}
+
+
+def test_an_older_delivery_changes_nothing() -> None:
+    pending = fresh()
+    pending.note("pull_request", payload(), 6, NOW)
+    assert not pending.note("pull_request", payload("edited", "x"), 5, NOW)
+
+
+# ------------------------------------------------------------------------------------------------- the sweep
+
+
+def test_after_a_start_the_stored_deliveries_of_the_window_are_noted_again(writer: Connection, pool: Pool) -> None:
+    repo(writer)
+    stored(writer, 1, payload(number=10), NOW - page_link.SWEEP_WINDOW - timedelta(minutes=1))  # before the window
+    stored(writer, 2, payload(number=12), NOW - timedelta(minutes=30))
+    stored(writer, 3, payload("edited", "EN:\nNewer.", number=12), NOW - timedelta(minutes=20))
+    stored(writer, 4, payload("edited", f"{ORIGIN}/github/{REPO}/pull/13\n\nx", number=13), NOW - timedelta(minutes=10))
+    stored(writer, 5, payload("synchronize", number=14), NOW - timedelta(minutes=5))
+    stored(writer, 6, payload(number=15), NOW - timedelta(minutes=5), event="issues")
+    pending, double = page_link.Pending(), Writer()
+    pending.switch(True)
+    assert run(pool, pending, double, NOW) == {"swept": 3}  # pull request 12 twice: its newer delivery replaced
+    assert pending.sweep_from is None  # the window was read to its end
+    assert run(pool, pending, double, LATER) == {page_link.WRITTEN: 1, page_link.PRESENT: 1}
+    assert double.texts == [(Target(repo=REPO, number=12, org=ORG), f"{LINE}\n\nEN:\nNewer.")]
+    assert run(pool, pending, double, LATER + timedelta(minutes=1)) == {}  # no second sweep
+
+
+def test_a_sweep_reads_in_bounded_pages_and_goes_on_in_the_next_pass(
+    writer: Connection, pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(page_link, "SWEEP_PAGE", 2)
+    monkeypatch.setattr(page_link, "SWEEP_PAGES", 1)
+    repo(writer)
+    for seq in range(1, 6):
+        stored(writer, seq, payload(number=20 + seq), NOW - timedelta(minutes=10 - seq))
+    pending = page_link.Pending()
+    pending.switch(True)
+    found = [run(pool, pending, Writer(), NOW).get("swept", 0) for _ in range(4)]
+    assert found == [2, 2, 1, 0]
+    assert len(pending) == 5
+
+
+def test_a_note_left_out_for_the_bound_is_counted_and_noted_again_by_the_sweep(writer: Connection, pool: Pool) -> None:
+    repo(writer)
+    received = NOW - timedelta(minutes=3)
+    stored(writer, 31, payload(number=31), received)
+    stored(writer, 32, payload(number=32), received)
+    pending, double = page_link.Pending(limit=1), Writer()
+    pending.switch(True)
+    pending.started = True
+    assert pending.note("pull_request", payload(number=31), 31, NOW, received=received)
+    assert not pending.note("pull_request", payload(number=32), 32, NOW, received=received)
+    assert (pending.left_out, pending.sweep_from) == (1, received)
+    # the sweep waits while there is no room, then notes the left-out pull request without leaving one out itself
+    assert run(pool, pending, double, NOW) == {}
+    assert run(pool, pending, double, LATER) == {page_link.WRITTEN: 1}
+    assert run(pool, pending, double, LATER + timedelta(seconds=1)).get("swept") == 1
+    assert pending.left_out == 1
+    assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS + 2))[page_link.WRITTEN] == 1
+    assert sorted(target.number for target, _ in double.texts) == [31, 32]
+
+
+def test_the_sweep_statement_reads_by_the_index_of_the_arrival(writer: Connection) -> None:
+    params = {
+        "start": NOW - page_link.SWEEP_WINDOW,
+        "until": NOW,
+        "at": NOW - page_link.SWEEP_WINDOW,
+        "seq": 0,
+        "kinds": ["owner"],
+        "limit": page_link.SWEEP_PAGE,
+    }
+    writer.execute("SET enable_seqscan = off")
+    plan = json.dumps(writer.execute("EXPLAIN (FORMAT JSON) " + page_link.SWEEP, params).fetchone())
+    assert "github_delivery_raw_received" in plan
+    plan = json.dumps(writer.execute("EXPLAIN (FORMAT JSON) " + page_link.COORDINATED, ([ORG], TYPED)).fetchone())
+    assert "core_repo_listed_name" in plan
+
+
+# ------------------------------------------------------------------------------------------------- the switch
+
+
+def test_off_nothing_is_noted_and_the_pass_drops_what_was_noted(pool: Pool) -> None:
+    pending, double = fresh(), Writer()
+    pending.note("pull_request", payload(), 5, NOW)
+    assert page_link.run_pass(pool, LATER, double, on=False, origin=ORIGIN, pending=pending) == {}
     assert len(pending) == 0
-    assert writer.texts == []
-    assert not pending.note("pull_request", payload(), 6, EARLY)  # switched off: nothing is noted
+    assert double.texts == []
+    assert not pending.note("pull_request", payload(), 6, NOW)  # switched off: nothing is noted
 
 
 def test_only_opened_and_edited_deliveries_of_a_pull_request_are_noted() -> None:
-    assert page_link.noted_of("pull_request", payload(), 1, NOW) == page_link.Noted(REPO, 12, "EN:\nOne.", 1, NOW)
-    assert page_link.noted_of("pull_request", payload(body=None), 1, NOW) == page_link.Noted(REPO, 12, "", 1, NOW)
-    for event, found in (
+    found = page_link.noted_of("pull_request", payload(), 1, NOW)
+    assert found == page_link.Noted(TYPED, 12, "EN:\nOne.", 1, NOW, "a-person", "opened")
+    assert page_link.noted_of("pull_request", payload(body=None), 1, NOW) == page_link.Noted(
+        TYPED, 12, "", 1, NOW, "a-person", "opened"
+    )
+    spoiled: list[tuple[str, dict[str, Any]]] = [
         ("pull_request", payload("synchronize")),
         ("issues", payload()),
         ("pull_request", payload(number=0)),
@@ -172,24 +364,21 @@ def test_only_opened_and_edited_deliveries_of_a_pull_request_are_noted() -> None
             {"action": "opened", "pull_request": {"number": 1, "body": 5}, "repository": {"full_name": REPO}},
         ),
         ("pull_request", {"action": "opened", "pull_request": {"number": 1}, "repository": {}}),
-    ):
-        assert page_link.noted_of(event, found, 1, NOW) is None
+    ]
+    for event, delivery in spoiled:
+        assert page_link.noted_of(event, delivery, 1, NOW) is None
 
 
-def test_the_bound_of_the_noted_pull_requests_is_counted() -> None:
-    pending = page_link.Pending(limit=1)
-    noted(pending, (payload(), 1, EARLY), (payload(number=13), 2, EARLY))
-    assert (len(pending), pending.left_out) == (1, 1)
-
-
-def test_a_failure_of_one_pull_request_is_counted_and_the_pass_goes_on() -> None:
+def test_a_failure_of_one_pull_request_is_counted_and_the_pass_goes_on(writer: Connection, pool: Pool) -> None:
     class Broken(Writer):
         def text(self, target: Target, body: str) -> str:
             raise RuntimeError("x")
 
-    pending = page_link.Pending()
-    noted(pending, (payload(), 5, EARLY), (payload(number=13), 6, EARLY))
-    assert run(pending, Broken()) == {"failed": 2}
+    repo(writer)
+    pending = fresh()
+    pending.note("pull_request", payload(), 5, NOW)
+    pending.note("pull_request", payload(number=13), 6, NOW)
+    assert run(pool, pending, Broken()) == {"failed": 2}
 
 
 @pytest.mark.parametrize(
@@ -201,36 +390,42 @@ def test_the_twins_of_the_device_put_the_line_first_alike(body: str | None) -> N
     assert page_link.first(body, LINE) == pull_page.first(body, LINE)
 
 
-def test_the_job_is_registered_and_reads_the_switch_and_the_public_address() -> None:
+def test_the_job_is_registered_and_reads_the_switch_and_the_public_address(pool: Pool) -> None:
     assert ("pulls.page_link", page_link.INTERVAL_SECONDS) in [(job.name, job.interval_seconds) for job in jobs.JOBS]
     pending = page_link.PENDING
     pending.switch(True)
-    pending.note("pull_request", payload(), 5, EARLY)
+    pending.note("pull_request", payload(), 5, NOW)
     context = SimpleNamespace(
-        pool=Pool([]),
-        clock=lambda: NOW,
+        pool=pool,
+        clock=lambda: LATER,
         config=SimpleNamespace(features=Switches("local"), public=SimpleNamespace(origin=ORIGIN)),
     )
     assert page_link.run_job(context) == {}
     assert len(pending) == 0  # off: dropped
     context.config.features = Switches("local", frozenset({PULL_PAGE_LINK}))
     pending.switch(True)
-    pending.note("pull_request", payload(), 5, EARLY)
-    assert page_link.run_job(context) == {page_link.NO_WRITER: 1}
+    pending.started = True
+    pending.note("pull_request", payload(), 5, NOW)
+    assert page_link.run_job(context) == {page_link.NO_WRITER: 1}  # no provider in the tests: no writer
     pending.switch(False)
 
 
 def test_the_relay_notes_a_delivery_only_while_the_switch_is_on() -> None:
-    stored = SimpleNamespace(event="pull_request", seq=9, received_at=EARLY)
+    delivery = SimpleNamespace(event="pull_request", seq=9, received_at=NOW - timedelta(minutes=1))
     on = SimpleNamespace(config=SimpleNamespace(features=Switches("local", frozenset({PULL_PAGE_LINK}))))
     relay._page_switch(on)
-    relay._note(stored, payload())  # type: ignore[arg-type]
+    relay._note(delivery, payload(), NOW)  # type: ignore[arg-type]
     assert len(page_link.PENDING) == 1
     relay._page_switch(SimpleNamespace())  # a context without switches: off
     assert len(page_link.PENDING) == 0
-    relay._note(stored, payload())  # type: ignore[arg-type]
+    relay._note(delivery, payload(), NOW)  # type: ignore[arg-type]
     assert len(page_link.PENDING) == 0
-    relay._note(stored, None)  # type: ignore[arg-type]  # a failure never reaches the step
+    relay._page_switch(on)
+    relay._note(delivery, None, NOW)  # type: ignore[arg-type]  # a failure never reaches the step
+    relay._page_switch(SimpleNamespace())
+
+
+# ------------------------------------------------------------------------------------------------- the writer
 
 
 class Source:
@@ -244,7 +439,7 @@ class Source:
         assert name == "coordinator"
         return self
 
-    def client(self, operation: str, repo: str, *, tenant: str) -> Any:
+    def client(self, operation: str, name: str, *, tenant: str) -> Any:
         assert operation == page_link.OPERATION
         if self.error is not None and self.at == "client":
             raise self.error
@@ -270,8 +465,8 @@ class Source:
     ],
 )
 def test_the_text_writer_sends_one_patch_of_the_body(source: Source | None, outcome: str) -> None:
-    writer = page_link.TextWriter(source=lambda: source)  # type: ignore[arg-type,return-value]
-    assert writer.text(Target(repo=REPO, number=12, org=ORG), "x") == outcome
+    text_writer = page_link.TextWriter(source=lambda: source)  # type: ignore[arg-type,return-value]
+    assert text_writer.text(Target(repo=REPO, number=12, org=ORG), "x") == outcome
     if outcome == machine.DONE_WRITE and source is not None:
         assert source.sent == [("PATCH", f"/repos/{REPO}/pulls/12", {"body": "x"})]
 

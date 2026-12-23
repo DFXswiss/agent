@@ -37,11 +37,13 @@ TYPES = frozenset({"github.create_pull_request", "github.update_pull_request"})
 FIELD = "pull_page"
 """The field of the registration and of its answer."""
 COORDINATED = (
-    "SELECT full_name FROM hub.core_repo WHERE org_id = %s AND lower(full_name) = lower(%s) AND unlisted_at IS NULL"
-    " AND coordinated AND full_name IS NOT NULL ORDER BY full_name LIMIT 1"
+    "SELECT full_name FROM hub.core_repo WHERE org_id = %s AND full_name = lower(%s) AND unlisted_at IS NULL"
+    " AND coordinated AND full_name IS NOT NULL"
 )
 """The repository the runner names as the hub keeps it, when it is a listed, coordinated repository of the task's
-organization (`core_repo_listed_name`: the organization's few rows, compared without case, as GitHub's names are)."""
+organization: one probe of the unique index `core_repo_listed_name` (organization and name). The hub keeps every name in
+lower case (the table's check), and GitHub's names ignore case, so the name the runner sends is compared in lower
+case."""
 
 
 class PullPageFacts(Strict):

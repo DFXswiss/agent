@@ -11,17 +11,30 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   `pull_request` delivery of the actions `opened` and `edited` that it hands to the pull reader to `PENDING.note`, with
   the text the payload carries (KONZEPT E-93: only the central synchronizer reads GitHub, and this job reads nothing
   there). `PENDING` keeps, per pull request, the delivery with the highest `seq` only, in memory (`Pending`, at most
-  `PENDING_MAX` pull requests; a pull request left out for the bound is counted and logged, and its next delivery
-  notes it again). While the switch is off nothing is noted, and the next pass drops what was noted.
-- **Settled first.** A noted delivery is taken only `SETTLE_SECONDS` after its arrival, so a later delivery of the same
-  pull request - the runner's own second write of a creation, or a person's next edit - replaces it before it is
-  judged and the job judges the newest text it knows.
+  `PENDING_MAX` pull requests). While the switch is off nothing is noted, and the next pass drops what was noted.
+- **Its own echo is never noted.** The `edited` delivery of the job's own write - sent by DFX Agent's App (`sender`
+  `<slug>[bot]`, `own_login`) with exactly the text the job wrote for that pull request (`Pending.wrote`) - is left
+  out (counted as `echo`), so it never replaces a newer delivery of a person whose edit crossed the job's write: that
+  person's delivery stays noted and is judged, and the job puts the line first in the person's text. Every other
+  delivery of the App - a session's creation or change through a company App - is noted as any other.
+- **Settled first.** A noted delivery is taken only `SETTLE_SECONDS` after it was noted (not after GitHub sent it, so
+  a relay that lags hands a burst on without judging it at once), and a later delivery of the same pull request - the
+  runner's own second write of a creation, or a person's next edit - replaces it before it is judged, so the job
+  judges the newest text it knows.
+- **Durable without a table of its own.** The hub keeps every delivery (`hub.github_delivery_raw`, E-66): after a
+  start of the hub process, and after a note was left out for the bound `PENDING_MAX` (counted in `left_out` and logged
+  `pulls.page_link left_out`), the job sweeps the stored `opened` and `edited` deliveries of the pull requests again
+  (`sweep`, `SWEEP`): from `SWEEP_WINDOW` before the start, or from the arrival of the earliest delivery left out, up
+  to the moment the sweep began, in pages of `SWEEP_PAGE` by the index `github_delivery_raw_received`, at most
+  `SWEEP_PAGES` pages a pass, and only while `PENDING` has room (it never leaves a note out itself; it goes on in the
+  next pass from where it stopped). A delivery the job judged already in this process is never noted again (the newest
+  judged `seq` of each pull request, at most `JUDGED_MAX`). A pull request opened while the hub was stopped longer than
+  `SWEEP_WINDOW` gets its line from its next delivery.
 - **One write when the line is not first.** For each settled pull request (at most `LIMIT` a pass, oldest first) the job
   reads in one statement whether its repository is a listed, coordinated repository of an organization the writer acts
   for (`COORDINATED`) and the name the hub keeps of it; when the text's first line is exactly the address (`first`)
-  nothing is written (`present`) - so the job's own write, whose `edited` delivery comes back with the line first,
-  writes nothing again and nothing loops. Otherwise it writes the text with the line first (`put_first`: every
-  leading copy of the line and the blank lines after it taken off, then the line, a blank line and the rest) with one
+  nothing is written (`present`). Otherwise it writes the text with the line first (`put_first`: every leading copy of
+  the line and the blank lines after it taken off, then the line, a blank line and the rest) with one
   `PATCH /repos/{owner}/{repo}/pulls/{number} {body}`, outside every transaction (ADR-1191 section 3).
 - **The write path of the hub's coordination.** The writer is the coordination executor's (`agent_hub.coordinator.writes
   .Coordination`): DFX Agent's App over the hub's shared credential provider (`agent_hub.dfx_app.shared`, ADR-1759),
@@ -35,9 +48,9 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
 - **Outcomes.** `present`, `written`, `not_coordinated`, `no_writer`, `refused:<code>` (nothing was sent, or GitHub
   refused) and `unclear:<code>` (the request was sent without a usable answer); each pull request's outcome is logged
   (`pulls.page_link repo= pr= outcome=`) and never retried by the job - a later delivery of the pull request notes it
-  again. A write that overtook a newer edit of a person would lose that edit: the settling and the newest delivery
-  keep the window to the seconds between the edit and the write, which GitHub's API cannot close (it has no conditional
-  update of a pull request's text).
+  again. GitHub's API has no conditional update of a pull request's text, so a person's edit that crosses the job's
+  write is overwritten for the moment; its own delivery, noted after the write, brings it back with the line first in
+  the job's next pass after it settled (`SETTLE_SECONDS` plus at most `INTERVAL_SECONDS`).
 
 No Agent API request waits for any of it; the job stores nothing (no table, E-66 holds trivially), and the text of a
 pull request is held in memory only until it is judged.
@@ -45,6 +58,8 @@ pull request is held in memory only until it is judged.
 
 from __future__ import annotations
 
+import functools
+import json
 import logging
 import re
 import threading
@@ -54,7 +69,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from agent_hub.coordinator import machine
-from agent_hub.coordinator.writes import RATE_LIMITED, SENT, Coordination, Target
+from agent_hub.coordinator.writes import RATE_LIMITED, SENT, Coordination, Target, app_author
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.features import PULL_PAGE_LINK
@@ -63,20 +78,41 @@ from agent_hub.operations.pullpage import prefix
 LOG = logging.getLogger("agent_hub.pulls")
 INTERVAL_SECONDS = 5.0
 SETTLE_SECONDS = 10.0
-"""How long a noted delivery waits before it is judged (module docstring, "Settled first")."""
+"""How long a noted delivery waits after it was noted before it is judged (module docstring, "Settled first")."""
 LIMIT = 50
 """The pull requests one pass judges at most; the rest waits for the next pass."""
 PENDING_MAX = 1000
 """The pull requests `PENDING` holds at most (module docstring)."""
+WRITTEN_MAX = 1000
+"""The texts of the job's own writes `PENDING` keeps to know their echo (`Pending.wrote`), the oldest given up first."""
+JUDGED_MAX = 10000
+"""The pull requests whose judged delivery `PENDING` remembers (`Pending.due`), the oldest given up first: a sweep
+never notes again a delivery the job judged already."""
+SWEEP_WINDOW = timedelta(hours=1)
+"""How far before the start of the hub process the first sweep reaches back (module docstring, "Durable")."""
+SWEEP_PAGE = 50
+"""The stored deliveries one statement of a sweep reads at most."""
+SWEEP_PAGES = 4
+"""The statements of a sweep one pass runs at most."""
 ACTIONS = frozenset({"opened", "edited"})
 OPERATION = "pull.text"
 """The operation of `dfx_app.json` the job writes with (role `coordinator`)."""
 COORDINATED = (
-    "SELECT org_id, full_name FROM hub.core_repo WHERE org_id = ANY(%s::uuid[]) AND lower(full_name) = lower(%s)"
+    "SELECT org_id, full_name FROM hub.core_repo WHERE org_id = ANY(%s::uuid[]) AND full_name = lower(%s)"
     " AND unlisted_at IS NULL AND coordinated AND full_name IS NOT NULL ORDER BY org_id"
 )
 """The listed, coordinated repositories of that name in the organizations the writer acts for, with the name the hub
-keeps (`core_repo_listed_name`, led by the organization; compared without case as GitHub's names are)."""
+keeps: one probe per organization of the unique index `core_repo_listed_name` (organization and name; the hub keeps
+every name in lower case, and GitHub's names ignore case; F-PR2279 of the hub call inventory)."""
+SWEEP = (
+    "SELECT r.seq, r.body, r.received_at FROM hub.github_delivery_raw r LEFT JOIN hub.github_hook h ON h.id = r.hook_id"
+    " WHERE r.received_at >= %(start)s AND r.received_at <= %(until)s AND (r.received_at, r.seq) > (%(at)s, %(seq)s)"
+    " AND r.event = 'pull_request' AND r.action IN ('opened', 'edited') AND COALESCE(h.kind, 'owner') = ANY(%(kinds)s)"
+    " ORDER BY r.received_at, r.seq LIMIT %(limit)s"
+)
+"""One page of the stored `opened` and `edited` deliveries after a position (arrival, `seq`), in a window of arrival:
+a range of the index `github_delivery_raw_received` and the hook's primary key; the hooks whose deliveries the relay
+hands to the pull reader (`kinds`, as `webhooks.relay._hand_on` decides it)."""
 PRESENT, WRITTEN, NOT_COORDINATED, NO_WRITER = "present", "written", "not_coordinated", "no_writer"
 _CODE = re.compile(r"[^a-z0-9_]")
 
@@ -87,80 +123,147 @@ def _code(kind: str, code: str) -> str:
     return f"{kind}:" + (_CODE.sub("_", code.lower())[:40] or "unknown")
 
 
+@functools.cache
+def own_login() -> str:
+    """The login GitHub names as the sender of the job's own writes: DFX Agent's App
+    (`coordinator.writes.app_author`)."""
+    return app_author()
+
+
 @dataclass(frozen=True)
 class Noted:
     """A delivery of a pull request's text (module docstring): the repository as the payload names it, the number, the
-    text, the delivery's `seq` and its arrival."""
+    text, the delivery's `seq`, the moment it was noted and its sender's login (None without one)."""
 
     repo: str
     number: int
     body: str
     seq: int
     at: datetime
+    sender: str | None = None
+    action: str = "opened"
+
+    @property
+    def key(self) -> tuple[str, int]:
+        return self.repo.lower(), self.number
 
 
 def noted_of(event: str, payload: Mapping[str, Any], seq: int, at: datetime) -> Noted | None:
-    """The noted delivery of a `pull_request` delivery of the actions `ACTIONS` (module docstring), None for every other
-    delivery or one out of form."""
-    if event != "pull_request" or payload.get("action") not in ACTIONS:
+    """The noted delivery of a `pull_request` delivery of the actions `ACTIONS` (module docstring), noted at `at`;
+    None for every other delivery or one out of form."""
+    action = payload.get("action")
+    if event != "pull_request" or action not in ACTIONS:
         return None
-    pull, repository = payload.get("pull_request"), payload.get("repository")
+    pull, repository, sender = payload.get("pull_request"), payload.get("repository"), payload.get("sender")
     number = pull.get("number") if isinstance(pull, Mapping) else None
     name = repository.get("full_name") if isinstance(repository, Mapping) else None
     body = pull.get("body") if isinstance(pull, Mapping) else None
+    login = sender.get("login") if isinstance(sender, Mapping) else None
     if type(number) is not int or number < 1 or not isinstance(name, str) or "/" not in name:
         return None
     if body is not None and not isinstance(body, str):
         return None
-    return Noted(name, number, body or "", seq, at)
+    return Noted(name, number, body or "", seq, at, login if isinstance(login, str) else None, str(action))
 
 
 class Pending:
-    """The noted deliveries of one hub process, by pull request (module docstring); thread-safe."""
+    """The noted deliveries of one hub process, by pull request, the texts of the job's own writes and the sweep that
+    notes the stored deliveries again (module docstring); thread-safe."""
 
     def __init__(self, limit: int = PENDING_MAX) -> None:
         self._lock = threading.Lock()
         self._noted: dict[tuple[str, int], Noted] = {}
+        self._written: dict[tuple[str, int], str] = {}
+        self._judged: dict[tuple[str, int], int] = {}
         self._limit = limit
         self.on = False
         self.left_out = 0
+        self.echoes = 0
+        self.started = False
+        """The first sweep after the start of the process was set (`sweep_from`)."""
+        self.sweep_from: datetime | None = None
+        """The arrival the sweep reads from; None while no sweep is due."""
+        self.sweep_until: datetime | None = None
+        self.position: tuple[datetime, int] | None = None
+        """Where the sweep under way goes on: the arrival and `seq` of the last stored delivery it noted."""
 
     def switch(self, on: bool) -> None:
-        """The switch of this pass: off drops every noted delivery."""
+        """The switch of this pass: off drops every noted delivery, every kept own text and every due sweep."""
         with self._lock:
             self.on = on
             if not on:
                 self._noted.clear()
+                self._written.clear()
+                self._judged.clear()
+                self.started, self.sweep_from, self.sweep_until, self.position = False, None, None, None
 
-    def note(self, event: str, payload: Mapping[str, Any], seq: int, at: datetime) -> bool:
-        """Note a delivery (module docstring) while the switch is on; whether it was noted. A delivery of a pull
-        request noted with a higher `seq` already changes nothing."""
-        found = noted_of(event, payload, seq, at) if self.on else None
+    def note(
+        self, event: str, payload: Mapping[str, Any], seq: int, now: datetime, *, received: datetime | None = None
+    ) -> bool:
+        """Note a delivery at `now` (module docstring) while the switch is on; whether it was noted. A delivery of a
+        pull request noted or judged with a higher `seq` already, and the echo of the job's own write, change
+        nothing; one left out for the bound is counted and due for the sweep from its arrival `received`."""
+        found = noted_of(event, payload, seq, now) if self.on else None
         if found is None:
             return False
-        key = (found.repo.lower(), found.number)
         with self._lock:
-            kept = self._noted.get(key)
-            if kept is not None and kept.seq >= found.seq:
+            if self._echo(found):
+                self.echoes += 1
+                return False
+            kept = self._noted.get(found.key)
+            if (kept is not None and kept.seq >= found.seq) or self._judged.get(found.key, 0) >= found.seq:
                 return False
             if kept is None and len(self._noted) >= self._limit:
                 self.left_out += 1
+                arrived = received or now
+                self.sweep_from = arrived if self.sweep_from is None else min(self.sweep_from, arrived)
+                if self.position is not None and arrived < self.position[0]:
+                    self.position = None  # the sweep under way goes back to the earlier arrival
                 LOG.warning("pulls.page_link left_out repo=%s pr=%d (%d noted)", found.repo, found.number, self._limit)
                 return False
-            self._noted[key] = found
+            self._noted[found.key] = found
         return True
 
+    def _echo(self, found: Noted) -> bool:
+        """The delivery is the echo of the job's own write (module docstring); its kept text is given up then."""
+        if found.action != "edited" or found.sender is None or found.sender.lower() != own_login().lower():
+            return False
+        if self._written.get(found.key) != found.body:
+            return False
+        del self._written[found.key]
+        return True
+
+    def wrote(self, noted: Noted, text: str) -> None:
+        """Keep the text the job writes for the pull request of `noted`, right before the write (`Pending._echo`)."""
+        with self._lock:
+            self._written.pop(noted.key, None)
+            if len(self._written) >= WRITTEN_MAX:
+                del self._written[next(iter(self._written))]
+            self._written[noted.key] = text
+
+    def forget(self, noted: Noted) -> None:
+        """Give up the kept text of a write that did not happen."""
+        with self._lock:
+            self._written.pop(noted.key, None)
+
     def due(self, now: datetime, limit: int = LIMIT) -> list[Noted]:
-        """Take the noted deliveries that arrived at least `SETTLE_SECONDS` before `now`, oldest first, at most
-        `limit`."""
+        """Take the noted deliveries noted at least `SETTLE_SECONDS` before `now`, oldest first, at most `limit`."""
         with self._lock:
             ready = sorted(
                 (found for found in self._noted.values() if found.at <= now - timedelta(seconds=SETTLE_SECONDS)),
                 key=lambda found: found.seq,
             )[:limit]
             for found in ready:
-                del self._noted[(found.repo.lower(), found.number)]
+                del self._noted[found.key]
+                self._judged.pop(found.key, None)
+                if len(self._judged) >= JUDGED_MAX:
+                    del self._judged[next(iter(self._judged))]
+                self._judged[found.key] = found.seq
         return ready
+
+    def room(self) -> int:
+        with self._lock:
+            return self._limit - len(self._noted)
 
     def __len__(self) -> int:
         with self._lock:
@@ -169,6 +272,67 @@ class Pending:
 
 PENDING = Pending()
 """The noted deliveries of this hub process (module docstring)."""
+
+
+def _kinds() -> list[str]:
+    """The kinds of the hooks whose deliveries the relay hands to the pull reader (`webhooks.relay._hand_on`)."""
+    from agent_hub.webhooks import relay, store  # noqa: PLC0415 - the relay imports this module
+
+    return [store.OWNER, store.APP] if relay.APP_HOOK_HANDOFF else [store.OWNER]
+
+
+def _payload(body: bytes) -> dict[str, Any] | None:
+    try:
+        found = json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def sweep(pool: Any, now: datetime, pending: Pending) -> int:
+    """Note the stored `opened` and `edited` deliveries again (module docstring, "Durable"), at most `SWEEP_PAGES`
+    statements of `SWEEP_PAGE` rows, only while `pending` has room; the deliveries noted. The first call after the start
+    of the process sets the sweep of `SWEEP_WINDOW`; a sweep ends when a page comes back short."""
+    with pending._lock:
+        if not pending.started:
+            pending.started = True
+            start = now - SWEEP_WINDOW
+            pending.sweep_from = start if pending.sweep_from is None else min(pending.sweep_from, start)
+        if pending.sweep_from is None:
+            return 0
+        if pending.position is None:
+            pending.sweep_until = now
+            pending.position = (pending.sweep_from, 0)
+        start, until, position = pending.sweep_from, pending.sweep_until, pending.position
+    noted = 0
+    for _ in range(SWEEP_PAGES):
+        room = pending.room()
+        if room <= 0:
+            return noted
+        limit = min(SWEEP_PAGE, room)
+        params: dict[str, Any] = {
+            "start": start,
+            "until": until,
+            "at": position[0],
+            "seq": position[1],
+            "kinds": _kinds(),
+            "limit": limit,
+        }
+        with transaction(pool) as connection:
+            rows = connection.execute(SWEEP, params).fetchall()
+        for seq, body, received in rows:
+            found = _payload(bytes(body))
+            if found is not None and pending.note("pull_request", found, int(seq), now, received=received):
+                noted += 1
+            position = (received, int(seq))
+        with pending._lock:
+            pending.position = position
+        if len(rows) < limit:  # a short page: the window is read to its end
+            with pending._lock:
+                if pending.position == position and pending.sweep_from == start:
+                    pending.sweep_from, pending.sweep_until, pending.position = None, None, None
+            return noted
+    return noted
 
 
 def _same(line: str, wanted: str) -> bool:
@@ -240,30 +404,40 @@ def _target(pool: Any, noted: Noted, writer: Any) -> Target | str:
     return Target(repo=name, number=noted.number, org=org)
 
 
-def judge(pool: Any, noted: Noted, writer: Any, origin: str) -> str:
-    """The outcome of one noted pull request (module docstring)."""
+def judge(pool: Any, noted: Noted, writer: Any, origin: str, pending: Pending | None = None) -> str:
+    """The outcome of one noted pull request (module docstring); the text it writes is kept in `pending` right before
+    the write, so its echo is known (`Pending.wrote`)."""
     target = _target(pool, noted, writer)
     if isinstance(target, str):
         return target
     line = prefix(origin, target.repo) + str(noted.number)
     if first(noted.body, line):
         return PRESENT
-    outcome = str(writer.text(target, put_first(noted.body, line)))
+    text = put_first(noted.body, line)
+    keeper = PENDING if pending is None else pending
+    keeper.wrote(noted, text)
+    outcome = str(writer.text(target, text))
+    if outcome != machine.DONE_WRITE and not outcome.startswith("unclear:"):
+        keeper.forget(noted)  # nothing was written: no echo comes
     return WRITTEN if outcome == machine.DONE_WRITE else outcome
 
 
 def run_pass(
     pool: Any, now: datetime, writer: Any, *, on: bool, origin: str, pending: Pending | None = None
 ) -> dict[str, int]:
-    """One pass (module docstring); the count of each outcome. Off, it drops every noted delivery and writes nothing."""
+    """One pass (module docstring): the sweep where one is due, then the settled pull requests; the count of each
+    outcome (and `swept`, the deliveries the sweep noted). Off, it drops every noted delivery and writes nothing."""
     found = PENDING if pending is None else pending
     if not on:
         found.switch(False)
         return {}
     counted: dict[str, int] = {}
+    swept = sweep(pool, now, found)
+    if swept:
+        counted["swept"] = swept
     for noted in found.due(now):
         try:
-            outcome = judge(pool, noted, writer, origin)
+            outcome = judge(pool, noted, writer, origin, found)
         except Exception:  # one pull request's failure is logged and never stops the others; it is not retried
             LOG.exception("pulls.page_link repo=%s pr=%d failed", noted.repo, noted.number)
             outcome = "failed"

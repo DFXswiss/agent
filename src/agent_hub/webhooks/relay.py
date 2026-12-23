@@ -142,7 +142,7 @@ def _hand_on(
     if stored.kind == store.APP and not APP_HOOK_HANDOFF:  # stored and fed, never read by the pull reader before S5
         store.count(connection, store.HANDOFF_SKIPPED, store.APP_HOOK, now)
         return True, [], arrival
-    _note(stored, payload)
+    _note(stored, payload, now)
     return True, handoff.hand_off_safely(connection, stored.event, payload, seq, now), arrival
 
 
@@ -156,12 +156,13 @@ def _page_switch(context: Any) -> None:
     page_link.PENDING.switch(on)
 
 
-def _note(stored: store.Stored, payload: dict[str, Any]) -> None:
+def _note(stored: store.Stored, payload: dict[str, Any], now: datetime) -> None:
     """The page line's note of a `pull_request` delivery handed to the pull reader (PR-2279, `pulls.page_link.PENDING`,
-    in memory, while its switch is on); guarded: a failure is logged and never reaches the step. A step rolled back
-    and relayed again notes the same `seq` again, which changes nothing."""
+    in memory, while its switch is on), noted at the step's `now` with the delivery's arrival; guarded: a failure is
+    logged and never reaches the step. A step rolled back and relayed again notes the same `seq` again, which changes
+    nothing."""
     try:
-        page_link.PENDING.note(stored.event, payload, stored.seq, stored.received_at)
+        page_link.PENDING.note(stored.event, payload, stored.seq, now, received=stored.received_at)
     except Exception as error:
         LOG.warning("webhooks.relay seq=%d page_link note failed (%s)", stored.seq, type(error).__name__)
 
