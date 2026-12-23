@@ -524,12 +524,43 @@ def test_a_finished_turn_is_no_early_stop(text: str) -> None:
         ("Why does the test fail? Describe it.", False),  # answer-only before #2310
         ("Just answer the question.", True),
         ("Answer only, no changes.", True),
-        ("Beschreibe nur den Fehler.", True),
+        # Review 1 of #2335, finding 1: "or" and "oder" join a clause as "and" and "und" do
+        ("Explain the failure or fix it.", False),
+        ("Explain the failure, or fix it.", False),
+        ("Erkläre mir den Fehler oder behebe ihn.", False),
+        ("Explain whether it fails or passes.", False),  # the cheap direction: two joined verbs read as work
+        # finding 2: an auxiliary asks for no work only before a subject or a negation
+        ("Make a plan and then do it.", False),
+        ("Make a plan, then do the first step.", False),
+        # finding 3: class (4) names exactly answer, explain, plan, review (analyze, prüfen) and read
+        ("Just look into the failing deploy.", False),
+        ("Just check the build.", False),
+        ("Nur lesen.", True),
+        ("Nur antworten.", True),
+        ("Nur auflisten.", False),
+        ("Nur zusammenfassen.", False),
+        ("Beschreibe nur den Fehler.", False),  # answer-only before #2310: "beschreiben" is not of class (4)
     ],
 )
 def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:
     assert COMPILED is not None
     assert early_stop.asks_only(COMPILED, prompt) is only
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Explain the failure and if needed fix it.",
+        "Is the build green? If so merge it.",
+        "Erkläre den Fehler und falls nötig behebe ihn.",
+    ],
+)
+def test_a_work_clause_after_a_condition_without_punctuation_is_not_recognised(prompt: str) -> None:
+    """The stated limit (Review 1 of #2335, finding 2; `agent_hub.earlystop.rule`, ADR-2194 "Early stop" decision 7):
+    a work clause that follows a condition without punctuation is not recognised, so the instruction reads as
+    answer-only - pinned here, so a change of it is a decision."""
+    assert COMPILED is not None
+    assert early_stop.asks_only(COMPILED, prompt) is True
 
 
 def test_the_platforms_sender_line_is_no_persons() -> None:

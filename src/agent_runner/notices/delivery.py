@@ -237,7 +237,10 @@ async def hand(context: Any, notice: Notice) -> str:
     1): it takes the registration only while its count of accepted prompts is that turn and accepts the prompt only
     while it still is, else withdraws it; the hand-over is then `REGISTERED` and its outcome `settled` by the
     acceptance. An older guest's registration is the outcome, as before: a newer turn the guest accepts between
-    `still()` and the registration lets the continuation run after that turn (the limit of an older guest)."""
+    `still()` and the registration lets the continuation run after that turn (the limit of an older guest).
+    A session an older runner started on a guest of the change holds no count, so the guest refuses every continuation
+    with its turn (`state_conflict`) and the runner reports it `held` until the session's next start: never a wrong
+    continuation, only a missed one (the limit of a session started before the runner's upgrade)."""
     bound: dict[str, Any] = {}  # `still` only for `IDLE_ONLY`: the other kinds' hand-over is as before
     carried: list[bool] = []
     if notice.kind in IDLE_ONLY:
@@ -262,26 +265,31 @@ async def hand(context: Any, notice: Notice) -> str:
     return REGISTERED if carried else DELIVERED
 
 
-_ACCEPTED = (
-    "SELECT EXISTS (SELECT 1 FROM runner.platform_prompt WHERE prompt_id = %s AND session_id = %s"
-    " AND accepted_at IS NOT NULL)"
+_DECIDED = (
+    "SELECT accepted_at IS NOT NULL, refused_at IS NOT NULL FROM runner.platform_prompt"
+    " WHERE prompt_id = %s AND session_id = %s"
 )
+"""Whether the guest accepted the continuation's platform prompt, and whether it refused it (`refused_at`)."""
 
 
 async def settled(context: Any, notice: Notice) -> str | None:
     """The outcome of a continuation registered with its turn (`REGISTERED`): `delivered` once the guest accepted it
-    (`credentials.acting.prompt_accepted` marks its platform prompt), `held` once a newer turn began without it - the
-    guest accepts it only at its turn, so it withdrew it or will (`agent_guest.prompts`) -, None while neither. Both are
-    written with the same `prompt_accepted` record, so one read tells them apart. None without a deliverer."""
+    (`credentials.acting.prompt_accepted` marks its platform prompt); `held` once the guest refused it for any reason
+    (`credentials.acting.prompt_refused`: `delivery_failed`, or `unregistered` when it withdrew it; Review 1 of #2335,
+    finding 4), or once a newer turn began without it - the guest accepts it only at its turn, so it withdrew it or
+    will (`agent_guest.prompts`); None while none of these. The acceptance and the turn count are written with the same
+    `prompt_accepted` record, so one read tells them apart. None without a deliverer."""
     deliverer = deliverer_for(context)
     if deliverer is None or notice.turn is None:
         return None
     async with deliverer.env.transaction() as conn:
-        cur = await conn.execute(_ACCEPTED, (notice.prompt_id, notice.session_id))
+        cur = await conn.execute(_DECIDED, (notice.prompt_id, notice.session_id))
         row = await cur.fetchone()
         newest = await records.turn_of(conn, notice.session_id)
     if row is not None and row[0]:
         return DELIVERED
+    if row is not None and row[1]:
+        return HELD
     return HELD if newest != notice.turn else None
 
 

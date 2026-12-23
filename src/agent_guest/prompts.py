@@ -43,9 +43,9 @@ never runs and is typed again; and the text of a prompt whose delivery was just 
   holds it with the row (``guest_meta`` ``turn_hold:<session>:<prompt>``). A held row is accepted only while the count
   is still that turn: in the same transaction as the acceptance, a row whose count moved - a newer turn was accepted
   between its registration and its submission - is withdrawn and journaled ``prompt_refused {prompt_id, reason:
-  "unregistered"}`` with its own ``prompt_id`` (``withdraw_stale``, also before ``agent_guest.delivery`` types it), so it
-  never runs after that newer turn and never waits behind it; the runner's continuation is then ``held``. A session
-  without a count (started by an older runner) takes no registration with ``turn``.
+  "unregistered"}`` with its own ``prompt_id`` (``withdraw_stale``, also before ``agent_guest.delivery`` types
+  it), so it never runs after that newer turn and never waits behind it; the runner's continuation is then
+  ``held``. A session without a count (started by an older runner) takes no registration with ``turn``.
 """
 
 from __future__ import annotations
@@ -105,7 +105,8 @@ def _stale(db: sqlite3.Connection, session_id: str, prompt_id: str) -> bool:
 
 def _withdraw(db: sqlite3.Connection, session_id: str, prompt_id: str) -> None:
     db.execute(
-        "DELETE FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL", (session_id, prompt_id)
+        "DELETE FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL",
+        (session_id, prompt_id),
     )
     db.execute("DELETE FROM guest_meta WHERE key = ?", (_hold_key(session_id, prompt_id),))
 

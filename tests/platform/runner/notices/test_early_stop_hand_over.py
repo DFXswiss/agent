@@ -24,6 +24,7 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from agent_runner.credentials import acting
+from agent_runner.credentials import session_state as credentials_state
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.modes import drivers
 from agent_runner.notices import delivery
@@ -291,11 +292,20 @@ def test_running_vm_of_an_idle_session_is_its_running_vm(store_dsn: str, rig: An
 class Counting(Env):
     """The guest of `guest_features.CONTINUATION_TURN` (#2335): it takes a registration with `turn` only while its count
     of accepted prompts - here the runner's journal, `records.turn_of` - is that turn (`agent_guest.prompts`).
-    `before` runs inside the registration call, before the guest decides: the journal advanced after `still()`."""
+    `before` runs inside the registration call, before the guest decides: the journal advanced after `still()`.
+    `counted` False: the session holds no count (an older runner started it), so every registration with `turn` is
+    refused."""
 
-    def __init__(self, pool: AsyncConnectionPool[Any], before: Callable[[], Awaitable[None]] | None = None) -> None:
+    def __init__(
+        self,
+        pool: AsyncConnectionPool[Any],
+        before: Callable[[], Awaitable[None]] | None = None,
+        *,
+        counted: bool = True,
+    ) -> None:
         super().__init__(pool)
         self.before = before
+        self.counted = counted
         self.turns: list[int | None] = []
 
     async def client(self, _row: Any) -> Any:
@@ -316,7 +326,7 @@ class Counting(Env):
                 env.turns.append(turn)
                 async with env.pool.connection() as conn:
                     counted = await records.turn_of(conn, session_id)
-                if turn is not None and counted != turn:
+                if turn is not None and (not env.counted or counted != turn):
                     raise GuestRefused("prompts", 409, "state_conflict")
                 env.prompts.append((session_id, prompt_id, text))
                 env.speakers.append(line)
@@ -379,6 +389,51 @@ def test_a_continuation_registered_with_its_turn_is_settled_by_the_acceptance(
         await _accepted(pool, EVENT if newer_turn else PROMPT)
         expected = delivery.HELD if newer_turn else delivery.DELIVERED
         assert await delivery.settled(_context(), NOTICE) == expected
+
+    _run(store_dsn, body)
+
+
+async def _refused(pool: AsyncConnectionPool[Any], prompt_id: str, reason: str) -> None:
+    """The guest refused `prompt_id`: the journal hands its `prompt_refused` to the state observers, among them the
+    one of the credentials area (`credentials.session_state`), in the page's transaction."""
+    async with pool.connection() as conn, conn.transaction():
+        found = await records.get(conn, MAIN)
+        assert found is not None
+        body = {"state": "prompt_refused", "prompt_id": prompt_id, "reason": reason, "at": "2026-12-23T00:00:00.000Z"}
+        await credentials_state.observe(None, conn, found, body)
+
+
+@pytest.mark.parametrize("reason", ["delivery_failed", "unregistered"])
+@pytest.mark.usefixtures("newer")
+def test_a_registered_continuation_the_guest_refused_is_settled_held(store_dsn: str, rig: Any, reason: str) -> None:
+    """Review 1 of #2335, finding 4: the guest took the registration with its turn, then refused the prompt - it could
+    not deliver it, or withdrew it - without a newer turn. The refusal marks its platform prompt, so the continuation
+    is settled `held` and reported, not kept unsettled until it is given up."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool)
+        rig(Locking(env))
+        await _idle(pool)
+        assert await delivery.hand(_context(), NOTICE) == delivery.REGISTERED
+        assert await delivery.settled(_context(), NOTICE) is None
+        await _refused(pool, PROMPT, reason)
+        assert await delivery.settled(_context(), NOTICE) == delivery.HELD
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.usefixtures("newer")
+def test_a_session_an_older_runner_started_has_its_continuation_held(store_dsn: str, rig: Any) -> None:
+    """Review 1 of #2335, finding 5, the stated limit: a session an older runner started on a guest of the change holds
+    no count, so the guest refuses the registration with its turn (`state_conflict`) and the runner reports `held` -
+    never a wrong continuation, only a missed one, until the session's next start."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool, counted=False)
+        rig(Locking(env))
+        await _idle(pool)
+        assert await delivery.hand(_context(), NOTICE) == delivery.HELD
+        assert (env.turns, env.prompts) == ([TURN], [])
 
     _run(store_dsn, body)
 

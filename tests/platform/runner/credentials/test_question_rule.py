@@ -509,7 +509,8 @@ def test_an_attempt_never_issued_changes_nothing(monkeypatch: pytest.MonkeyPatch
 
 def test_a_repeated_acknowledgement_changes_nothing(monkeypatch: pytest.MonkeyPatch, store: str) -> None:
     """#2335: once an attempt is acknowledged it and every older one are gone; the same acknowledgement again - after a
-    later start was acknowledged - matches nothing, also by the rule it named, and the record stays the later start's."""
+    later start was acknowledged - matches nothing, also by the rule it named, and the record stays the later
+    start's."""
     on = device(monkeypatch, store, ON, attempts=True)
     one = start(on, accepted=False)[guest_rule.ATTEMPT]
     accept_attempt(on, one, named=RULE)

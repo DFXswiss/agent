@@ -1,0 +1,11 @@
+-- 20261223213040_platform_prompt_refused: the guest's refusal of a prompt the runner wrote, for the outcome of an early stop's continuation (#2335)
+-- requires: 20261214083159_conflict_fix_priority
+-- `refused_at` of a prompt the runner wrote for a main session (`runner.platform_prompt`): the time the runner applied
+-- the guest's `session.state prompt_refused` with that prompt's ID, any reason (`delivery_failed`, `unregistered`),
+-- set by the state observer `agent_runner.credentials.session_state` while the prompt is not accepted. A continuation of
+-- an early stop that a guest of the change `WORK-THROUGH-HANDOVER` took with its turn is reported only once settled
+-- (`agent_runner.notices.delivery.settled`): accepted, or refused - before this column a refused one was never settled
+-- and was given up unreported (Review 1 of #2335, finding 4). A new hand-over of the same prompt clears it
+-- (`agent_runner.credentials.acting.continuation`). The column holds no content; the task wipe removes the row with
+-- the session. Additive: older code ignores it.
+ALTER TABLE runner.platform_prompt ADD COLUMN refused_at timestamptz;

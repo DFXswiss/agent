@@ -8,8 +8,11 @@ It extends `EARLY-STOP.md` and `EARLY-STOP-TURN.md`; everything they say holds u
 - `agent_hub.earlystop.rule.VERSION` is 3 and `VERSIONS` holds 1, 2 and 3: a report of a guest that still holds version 1 or 2 is stored as before.
 - The pattern `only` reads "erklären" only in its imperative forms, and coordination with "oder", "aber", "or" and "but" as with "und" and "and" (ADR-2194, "Early stop" decision 7).
 - After Review 2 of #2310 (findings 4 to 8): a plan request counts only where the plan ends after the word "plan", also with an inflected verb and without a question mark; outside a request form an imperative that is not of class (2) or (4) opens work (`EARLY-STOP.md`, the limits named there).
+- After Review 1 of #2335 (findings 1 to 3): "or" and "oder" join a clause as "and" and "und" do, an auxiliary ("do", "have", "hat") asks for no work only before a subject or a negation, and class (4) names exactly answer, explain, plan, review (also "analyze" and "prüfen") and read (`EARLY-STOP.md`).
+- A work clause that follows a condition without punctuation - "and if needed fix it", "If so merge it", "und falls nötig behebe ihn" - is not recognised; this leans to answer-only.
 - Differences from the rule before #2310, in the direction of work: "make a plan validator", "why does the test fail? describe it." and "explain the failure and clarify the error message" were answer-only before #2310 and are work now.
-  In the direction of answer-only only the forms of decision 7 that #2310 and #2335 name ("would you mind making a plan?", "kannst du einen Plan machen.").
+  So are "explain the failure or fix it", "make a plan and then do it", "just describe the failure", "just summarize the changes" and "beschreibe nur den Fehler": only/just/nur with a verb outside class (4) is work.
+  In the direction of answer-only the forms of decision 7 that #2310 and #2335 name ("would you mind making a plan?", "kannst du einen Plan machen."), and class (4) as documented: "nur lesen", "nur antworten" and "antworte nur" were work before #2310 and are answer-only now.
 - The answer of `GET /v1/device/early-stop-rule` and the `early_stop_rule` of `POST /v1/sessions` carry the new patterns (`fixtures/api/device-early-stop-rule.response/valid/rule.json`, `fixtures/guest/sessions-create.request/valid/early-stop-rule.json`).
 - The form of the rule (`device-early-stop-rule.response.json`, `guest/objects.json#/$defs/early_stop_rule`) is unchanged.
 

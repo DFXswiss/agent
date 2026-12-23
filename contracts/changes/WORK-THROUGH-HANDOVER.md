@@ -18,6 +18,7 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QU
 ## Runner
 - The runner sends `accepted_turns` with the early-stop rule to a guest of the change (`agent_runner.rules.early_stop.amend`), and `turn` with the registration of a continuation (`agent_runner.modes.drivers.deliver`).
 - With such a guest the registration is no outcome: the notice is `registered` and reported only once settled - `delivered` when the guest accepted it (its platform prompt marked accepted), `held` when a newer turn began without it (`agent_runner.notices.delivery.settled`); a registered notice the hub no longer lists is settled for at most `UNREPORTED_TRIES` fetches.
+  A continuation the guest refused for any reason (`prompt_refused`: `delivery_failed`, or `unregistered` when it withdrew it) is settled `held` as well: the runner marks its platform prompt refused (`runner.platform_prompt.refused_at`, runner migration `20261223213040_platform_prompt_refused`, Review 1 of #2335 finding 4).
 - Every start of a main session is an attempt of its own (`runner.session_question_attempt`, runner migration `20261223203015_session_question_attempt`): a new UUID stored with the reasons that start hands, null for none.
   The record of what the guest holds (`runner.session_question_rule.reasons`) becomes the reasons the runner stored with the attempt the guest acknowledged: by its UUID for a guest of this change, by the rule it names for a guest of `WORK-THROUGH-ACCEPTED`, which counts only when an outstanding attempt handed exactly that rule (the newest such one).
   That attempt and every older one go; `pending` stays only while a start prepared later is outstanding.
@@ -32,5 +33,6 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QU
 ## Compatibility
 - Old runner, new guest: it sends neither field; the guest takes no registration with `turn`, has no count and names no attempt, so it behaves as before.
 - New runner, old guest: the runner sends the fields only to a guest of the change (above).
+- A session an older runner started on a guest of the change holds no count, so the guest refuses every continuation with its turn (`state_conflict`) and the runner reports it `held` until the session's next start: never a wrong continuation, only a missed one (the limit of a session started before the runner's upgrade).
 - Hub: unchanged by this record; the runner's journal reports `prompt_refused unregistered` as before, and the hub audits it as `session.prompt_refused`.
 - Switch off: no rule is handed to a session started from then on, so no `accepted_turns` either; the attempts are written for every start of a main session, hold no content and are wiped with the task.

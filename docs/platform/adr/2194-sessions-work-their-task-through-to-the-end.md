@@ -175,11 +175,14 @@ the rule's version and the kind, the hub decides from its own state and continue
      A request form whose object is a plan ("can you make a plan?", "kannst du einen Plan machen?") asks for no work, also with an inflected verb ("would you mind making a plan?") and without a question mark ("kannst du einen Plan machen.").
      A plan request counts only where the plan ends after the word "plan" - a punctuation mark, the end, or a word such as "for", "to", "first", "zur" or "und" - so "plan" as the first part of a name of work ("create a plan validator") is work, and so is a plan request worded with another word after "plan".
      Outside a request form, a clause that opens with an imperative verb which is not in the narrow class (2) is work, unless only/just makes it class (4); so "describe", "show", "answer" and "clarify" open work there, also after a question ("why does the test fail? describe it.", answer-only before #2310), while inside a request form they still ask for none.
+     Class (4) names exactly these verbs, "analyze" and "prüfen" counting as review: every other verb after only/just/nur ("just check the build", "nur auflisten") is work.
+     Outside a request form, "or" and "oder" join a clause as "and" and "und" do ("explain the failure or fix it" is work), and an auxiliary ("do", "have", "hat") asks for no work only before a subject or a negation ("then do it" is work).
+     A work clause that follows a condition without punctuation - "and if needed fix it", "If so merge it", "und falls nötig behebe ihn" - is not recognised; this leans to answer-only.
      Inside a request form, a part joined with "and", "plus", "also", "or" or "but" counts as work unless it opens with a word that asks for none.
      So an answer request that joins two nouns, adjectives or verbs with one of the conjunctions (und, sowie, oder, aber; and, plus, also, or, but) is read as work - the cheap direction: "the difference between merge and rebase", "whether it fails or passes".
      A request for work worded as another kind of question (for example in the third person or the passive: "Is someone going to fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued.
-     This is one of the two places where the rule leans to answer-only, because every question would otherwise count as work.
-     The other is an imperative of class (2): only "explain", "erklär", "erkläre", "erklärt", "erklären" and "tell me/us" or "sag mir/uns" before a question word (why, which, what, how, whether, if; warum, weshalb, welche…, was, wie, ob) open one.
+     This is one of the places where the rule leans to answer-only, because every question would otherwise count as work; another is a work clause after a condition (above).
+     The third is an imperative of class (2): only "explain", "erklär", "erkläre", "erklärt", "erklären" and "tell me/us" or "sag mir/uns" before a question word (why, which, what, how, whether, if; warum, weshalb, welche…, was, wie, ob) open one.
      A noun or adjective of these stems ("Erklärung", "erklärende Kommentare"), a compound ("Explain-Plan") and the database command "explain analyze" are work, as are "answer", "clarify" and "tell me when", while such an imperative that names a document to write ("explain the flag in the README") is still read as an answer.
    - Outside a question, a clause asks for work unless its opening word is known to ask for none (a question word, an auxiliary, a pronoun, an article, a negation, an imperative of class (2) or (4), or a verb of review, plan or stop), and another sentence that asks for work makes the whole instruction one of work.
    - A wrong continuation of a finished turn costs at most two prompts per instruction of a person, one after a turn that did nothing, each telling the session to say so in one sentence and end its turn, and every case is audited.
@@ -227,7 +230,9 @@ Pull request #2335 fixes the findings of the first and the second review of #231
    A guest of the change `WORK-THROUGH-HANDOVER` counts the accepted prompts from the runner's count at the start (`accepted_turns`) and registers a continuation only while its count is the turn it answers (`turn`).
    In the transaction of the acceptance it withdraws the continuation when the count moved, journaled `prompt_refused unregistered` with its own prompt ID.
    The device reports `delivered` or `held` only from that acceptance (`agent_runner.notices.delivery.settled`).
+   A continuation the guest refused for any reason (`prompt_refused`: `delivery_failed`, or `unregistered` when it withdrew it) is settled `held` as well: the runner marks its platform prompt refused (`runner.platform_prompt.refused_at`, runner migration `20261223213040_platform_prompt_refused`, Review 1 of #2335 finding 4).
    An older guest keeps the behaviour of #2310: its registration is the outcome.
+   A session an older runner started on a guest of the change holds no count, so the guest refuses every continuation with its turn (`state_conflict`) and the runner reports it `held` until the session's next start: never a wrong continuation, only a missed one (the limit of a session started before the runner's upgrade).
 6. **The runner keeps the rule of each start.**
    A guest named the rule back and the runner took it, so a null or a list it never sent, or a repeated acknowledgement, could change the record.
    Every start is now an attempt of the runner's own with the rule it handed (`runner.session_question_attempt`, runner migration `20261223203015_session_question_attempt`); the guest acknowledges only which attempt it accepted, and an acknowledgement no outstanding attempt matches changes nothing and is logged (`runner.rules question_ack_unmatched`).
@@ -242,6 +247,9 @@ Pull request #2335 fixes the findings of the first and the second review of #231
 10. **What the switch off leaves.**
     A session that keeps the rule from an earlier start still reports, and the hub stores the case while the switch is off ("Early stop" decision 5).
     The runner version rises by the raise file `runner_raises/PR-2335.json` of both packages, kind `rule`.
+11. **Review 1 of #2335.**
+    "or" and "oder" join a clause as "and" and "und" do, an auxiliary asks for no work only before a subject or a negation, and class (4) names exactly its documented verbs ("Early stop" decision 7, which also states the limit of a work clause after a condition).
+    A continuation the guest refused is settled `held`, and a session an older runner started has its continuations held until its next start (point 5).
 
 ## Alternatives
 

@@ -272,6 +272,20 @@ async def prompt_accepted(
     )
 
 
+async def prompt_refused(conn: AsyncConnection[Any], session_id: str, prompt_id: str) -> None:
+    """The guest refused a prompt of the session (`session.state prompt_refused`, any reason): a prompt the runner wrote
+    for it and not accepted is marked refused (`runner.platform_prompt.refused_at`, migration
+    `20261223213040_platform_prompt_refused`), so the hand-over of an early stop's continuation is settled `held`
+    (`agent_runner.notices.delivery.settled`, #2335). An ID that is no UUID names no such prompt."""
+    if not _UUID_RE.fullmatch(prompt_id):
+        return
+    await conn.execute(
+        "UPDATE runner.platform_prompt SET refused_at = now() WHERE prompt_id = %s AND session_id = %s"
+        " AND accepted_at IS NULL",
+        (prompt_id, session_id),
+    )
+
+
 async def continuation(
     conn: AsyncConnection[Any],
     *,
@@ -283,7 +297,8 @@ async def continuation(
 ) -> None:
     """Store a continuation prompt the platform writes for the session's interrupted turn with that turn's acting user
     (module docstring); a repeated hand-over of the same prompt keeps the first row, but a row of the same session the
-    guest has not accepted yet takes the person `still_acting` checked for this hand-over: nobody when that person was
+    guest has not accepted yet takes the person `still_acting` checked for this hand-over (and loses a refusal of an
+    earlier hand-over, `prompt_refused`): nobody when that person was
     dropped meanwhile, the person again once they write again. The row so never names a person the latest check did
     not keep, and it names the person `session.continued` names. `actor_typed`: the continued turn was typed into the
     pane (`TURN_TYPED`), so its person is the attached writer, kept for the audit, and the continuation is a typed
@@ -293,7 +308,7 @@ async def continuation(
     await conn.execute(
         "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause, actor_typed)"
         " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (prompt_id) DO UPDATE SET actor_id = EXCLUDED.actor_id,"
-        " actor_typed = EXCLUDED.actor_typed"
+        " actor_typed = EXCLUDED.actor_typed, refused_at = NULL"
         " WHERE runner.platform_prompt.session_id = EXCLUDED.session_id AND runner.platform_prompt.accepted_at IS NULL",
         (prompt_id, session_id, actor_id, cause, actor_typed and actor_id is not None),
     )

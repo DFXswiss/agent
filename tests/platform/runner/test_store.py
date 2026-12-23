@@ -369,6 +369,7 @@ TABLES = {
         "priority",
         "handed_at",
         "hold_until",
+        "refused_at",  # 20261223213040_platform_prompt_refused (#2335): the guest refused the prompt
     ],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": [

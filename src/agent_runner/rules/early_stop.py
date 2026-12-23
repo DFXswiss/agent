@@ -34,8 +34,8 @@ TARGET = "/v1/device/early-stop-rule"
 FIELD = "early_stop_rule_version"
 """The field of the device state that names the version of the hub's rule."""
 TURNS = "accepted_turns"
-"""The field of the start of a main session with the runner's count of its accepted prompts (`agent_guest.prompts.TURNS`,
-guest change `WORK-THROUGH-HANDOVER`, #2335)."""
+"""The field of the start of a main session with the runner's count of its accepted prompts
+(`agent_guest.prompts.TURNS`, guest change `WORK-THROUGH-HANDOVER`, #2335)."""
 _HELD: list[dict[str, Any] | None] = [None]
 """The rule last fetched, None before the first, after one that could not be used or while the hub names none."""
 

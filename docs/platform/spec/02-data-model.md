@@ -2574,6 +2574,9 @@ wipe never changes the identity (legacy rule).
   - Notes: one row per start of a main session the runner prepared and its guest has not acknowledged yet, with the reasons of the question rule that start handed (NULL: none); a guest of `WORK-THROUGH-HANDOVER` gets the `attempt_id` with the start.
     The acknowledged attempt and every older one of the session go when its rule becomes `session_question_rule.reasons`; an older guest's acceptance removes all of the session's.
     Wiped with the task like every table with a `session_id`; holds no content of the session.
+- Column: `platform_prompt.refused_at` timestamptz NULL (#2335, runner migration `20261223213040_platform_prompt_refused`)
+  - Notes: when the runner applied the guest's `prompt_refused` (any reason) of a prompt it wrote that the guest had not accepted (`agent_runner.credentials.acting.prompt_refused`); a new hand-over of the same prompt clears it.
+    The hand-over of an early stop's continuation is settled `held` by it (`agent_runner.notices.delivery.settled`); the row goes with the task's wipe as before.
 - Table: `prompt_delivery`
   - Columns: `event_id` PK, `session_id`, `state` CHECK in (`pending`,`registered`,`typed`,`accepted`,`refused`,`failed`,`withdrawn`), `via_agent` bool (the hub reported the author's agent, KOR-46), `updated_at`
   - Notes: `withdrawn`: final, never handed to a guest (ADR-083 §3)

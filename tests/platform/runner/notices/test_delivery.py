@@ -135,7 +135,8 @@ def test_a_fetch_leaves_out_a_turn_that_is_null_or_on_another_kind(
     handed: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#2335 (Review 2 of #2310, finding 9): through `fetch`, a notice whose `turn` is null or stands on a kind other
-    than `early_stop` is malformed - logged by its ID and left out -, while an `early_stop` notice with a turn passes."""
+    than `early_stop` is malformed - logged by its ID and left out -, while an `early_stop` notice with a turn
+    passes."""
     ctx = context()
     stop = {**NOTICE, "kind": "early_stop", "turn": 3}
     null = {**stop, "id": OLDER, "turn": None}
