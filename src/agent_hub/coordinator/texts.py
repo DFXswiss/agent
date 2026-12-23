@@ -53,7 +53,8 @@ CLASSES_PROMPT = (
     " to-do. A defect from before this pull request that it neither touches nor worsens is reported once, as a task"
     " of its own, and is no finding. Here a defect is a merge blocker: to-dos and hints never hold the comment. Record"
     " the result as the review record of this run, with the class of every finding and the harm of every merge"
-    " blocker, and give the machine block of the comment the counts of each class in its `classes`."
+    " blocker. In the machine block of a Review 2 comment, `merge_blockers` (the count of merge blockers, equal to"
+    " `defects`) takes the place of `blocks_merge`, which the block no longer names."
 )
 """The paragraph of the fixed prompt of a review run while the switch `finding_classes` is on (`run_prompt`;
 docs/platform/pull-request-records.md, "What a review does with the list"; ADR-2294); off, the prompt is as before."""
@@ -445,6 +446,12 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
             f"0. A later round: the hub scoped this Review 1 to the interdiff since head {_short(order.scope.reviewed)}"
             " (ADR-1476); give the subagent the prompt below and run no agent a38 review-scope."
         )
+    elif run == 1 and classes:  # ADR-2294: the reduced prompt carries the finding classes too
+        steps.append(
+            "0. If the pull request has a Review 2 without defects of an earlier head, first run agent a38"
+            " review-scope with --classes as your rules say; for the class merge or markdown give the subagent the"
+            " reduced review prompt it writes, which ends with the finding classes, instead of the prompt below."
+        )
     elif run == 1:
         steps.append(
             "0. If the pull request has a Review 2 without defects of an earlier head, first run agent a38"
@@ -611,8 +618,8 @@ def review_record(write: machine.Write, repo: str, number: int, base: str | None
     (`run_prompt`) and the auto-merge class the reviewer confirmed - with nothing set aside. Review texts and verdicts
     are sealed for the hub and it keeps no text (E-67), so the record names facts only; a run that sets something
     aside or found a defect has no such record (`writes.record_review` refuses it). With `classes` (the switch
-    `finding_classes`) the record names the prompt the job gave (`CLASSES_PROMPT`); the hub knows no count of to-dos
-    or hints, so its machine block carries no `classes`, which is optional."""
+    `finding_classes`) the record names the prompt the job gave (`CLASSES_PROMPT`), and the machine block of run 2
+    carries `merge_blockers` 0 in place of `blocks_merge` false (ADR-2294)."""
     run, passes, model = cast(int, write.run), cast(int, write.passes), cast(tuple[str, str, str], write.model)
     provider, label, model_number = model
     prompt = run_prompt(run, repo, number, write.head, base, classes=classes)
@@ -657,7 +664,9 @@ def review_record(write: machine.Write, repo: str, number: int, base: str | None
         "defects": 0,
         "set_aside": "none",
     }
-    if run == 2:
+    if run == 2 and classes:
+        payload["merge_blockers"] = 0
+    elif run == 2:
         payload["blocks_merge"] = False
     payload["lanes"] = payload_lanes
     confirmed = [CONFIRMED.format(klass=write.confirmed), ""] if write.confirmed is not None else []

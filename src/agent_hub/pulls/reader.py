@@ -67,6 +67,7 @@ from uuid import UUID
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
+from agent_hub.features import FINDING_CLASSES
 from agent_hub.pulls import core_repos, derive, frames, metrics, rules, store
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.graphql import (
@@ -109,6 +110,13 @@ class Reconciling:
 
     started: datetime
     keys: set[Key]
+
+
+def classes_on(context: Any) -> bool:
+    """The switch `finding_classes` of the hub configuration a job's `context` carries (ADR-2294); off for a context
+    without one (a test's)."""
+    features = getattr(getattr(context, "config", None), "features", None)
+    return features is not None and bool(features.enabled(FINDING_CLASSES))
 
 
 def _owner_name(repo: store.Repo) -> tuple[str, str]:
@@ -427,7 +435,9 @@ class Reader:
         assert pull is not None
         whole = replace(pull, comments=tuple(comments), checks=tuple(checks), comments_cursor=None, checks_cursor=None)
         entry = self.entries.get(repo.key)
-        context_of = store.Context(frozenset(() if entry is None else entry.heavy_suites), self._waiver(repo))
+        context_of = store.Context(
+            frozenset(() if entry is None else entry.heavy_suites), self._waiver(repo), classes_on(context)
+        )
         with transaction(context.pool) as connection:
             written = store.write_pull(
                 connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now

@@ -358,6 +358,9 @@ class Context:
 
     heavy: frozenset[str]
     one_review_authors: tuple[str, ...]
+    classes: bool = False
+    """The switch `finding_classes` of the hub (ADR-2294): on, a v2 review block counts `merge_blockers` in place of
+    `blocks_merge` (`a38_reviews.read_comment_once`, `blocks_merge_of`)."""
 
 
 @dataclass(frozen=True)
@@ -403,10 +406,13 @@ def _merge_state(pull: Pull, before: dict[str, Any] | None, now: datetime) -> tu
     return last[0], last[1], last[2], current, pending
 
 
-def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[Any], now: datetime) -> bool:
+def _write_reviews(
+    connection: Any, repo: Repo, pull: Pull, comments: Sequence[Any], now: datetime, *, classes: bool = False
+) -> bool:
     """The A38 review comments of `pull` (`hub.core_review`), each with whether it blocks the merge
     (`blocks_merge_of`, written in the same upsert, so a record that reads as Review 1 or invalid now clears its flag
-    with its run and result); True when one is new or changed (the flag alone shows on no read of section 7)."""
+    with its run and result); True when one is new or changed (the flag alone shows on no read of section 7).
+    `classes` is the switch `finding_classes` (ADR-2294): on, the flag is that of the block's `merge_blockers`."""
     rows = connection.execute(
         "SELECT comment_id, run, head_sha, result, defects, model FROM hub.core_review"
         " WHERE repo_id = %s AND number = %s",
@@ -438,7 +444,7 @@ def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[A
                 comment.author,
                 comment.at,
                 now,
-                blocks_merge_of(comment.body, review),
+                blocks_merge_of(comment.body, review, classes=classes),
             ),
         )
         found = (review.run, review.head, review.result, review.defects, review.model)
@@ -576,7 +582,9 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
     before = _before(connection, repo, pull.number)
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now)
-    found = [(comment, a38_reviews.read_comment_once(comment.body)) for comment in pull.comments]
+    found = [
+        (comment, a38_reviews.read_comment_once(comment.body, classes=context.classes)) for comment in pull.comments
+    ]
     reviewed = [(comment, review) for comment, review in found if review is not None]
     review_comments = [
         rules.ReviewComment(comment.comment_id, review.run, review.head, review.result, comment.at)
@@ -684,7 +692,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         )
     heavy = context.heavy if derived.release else frozenset()
     checks = _write_checks(connection, repo, pull.head_sha, pull.checks, heavy=heavy, now=now)
-    reviews = _write_reviews(connection, repo, pull, reviewed, now)
+    reviews = _write_reviews(connection, repo, pull, reviewed, now, classes=context.classes)
     mark_unlisted(connection, repo, pull.number, [comment.comment_id for comment, _review in reviewed])
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
     return Written(answered or checks or reviews, mergeable_unanswered(pull))
@@ -698,12 +706,13 @@ def mergeable_unanswered(pull: Pull) -> bool:
     return pull.state == "open" and pull.mergeable not in ("MERGEABLE", "CONFLICTING")
 
 
-def blocks_merge_of(body: str | None, review: a38_reviews.Review) -> bool | None:
+def blocks_merge_of(body: str | None, review: a38_reviews.Review, *, classes: bool = False) -> bool | None:
     """Whether a valid Review 2 record blocks the merge, as the guard reads its signal (the gate's own
     `guard_copy._second_run_merge_signal`: true drafts, false clears); None for Review 1, an invalid record and a
     record that gives no signal. The merge gate checks the model of a clearing record before its defects, so a record
     with defects that does not block, of another model, is refused for its model (ADR-1882 decision 8 as amended on
-    2026-12-21, `agent_hub.openpulls.store.review2_due`)."""
+    2026-12-21, `agent_hub.openpulls.store.review2_due`). With the switch `finding_classes` on (`classes`) the signal
+    of a v2 block is its count `merge_blockers` > 0 (ADR-2294), kept in the same boolean column."""
     from agent_hub.automerge.rules.guard_copy import _second_run_merge_signal  # noqa: PLC0415 - the gate's own reading
 
     if review.run != 2 or review.result == "invalid":
@@ -712,7 +721,7 @@ def blocks_merge_of(body: str | None, review: a38_reviews.Review) -> bool | None
         payload = a38_reviews.parse_review_block(body or "")
     except a38_reviews.ReviewError:
         return None
-    return _second_run_merge_signal(payload)
+    return _second_run_merge_signal(payload, classes=classes)
 
 
 def mark_unlisted(connection: Any, repo: Repo, number: int, listed: Sequence[int]) -> None:

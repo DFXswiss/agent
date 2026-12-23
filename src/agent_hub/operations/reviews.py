@@ -87,7 +87,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import psycopg
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, model_validator
 
 from agent_hub.auth.fields import B64u32, Strict
 from agent_hub.operations import dedupe
@@ -119,13 +119,28 @@ may send a registration built from the comments it read (`agent_runner.operation
 registration whose facts predate that comment arrives after it."""
 
 
+def _one_signal(item: Strict) -> None:
+    """Exactly one of `blocks_merge` and `merge_blockers` (the contract's `oneOf`, ADR-2294): facts without either, or
+    with both, are outside the contract (`request_invalid`), as facts without `blocks_merge` were before."""
+    named = item.model_fields_set
+    if ("blocks_merge" in named) == ("merge_blockers" in named):
+        raise ValueError("exactly one of blocks_merge and merge_blockers")
+
+
 class PostedReview(Strict):
-    """A review comment of the same kind and head the pull request already holds."""
+    """A review comment of the same kind and head the pull request already holds: `blocks_merge`, or while the switch
+    `finding_classes` is on either it or `merge_blockers` (`shaped`, ADR-2294)."""
 
     comment_id: Annotated[int, Field(ge=1, le=2**53 - 1)]
     defects: Count | None
-    blocks_merge: bool | None
+    blocks_merge: bool | None = None
+    merge_blockers: Count | None = None
     model: Model | None = None
+
+    @model_validator(mode="after")
+    def _signal(self) -> PostedReview:
+        _one_signal(self)
+        return self
 
 
 class PullTag(Strict):
@@ -143,16 +158,51 @@ class ReviewFacts(Strict):
     run: Literal["first", "second"] | None
     head: Sha | None
     defects: Count | None
-    blocks_merge: bool | None
+    blocks_merge: bool | None = None
     posted: Annotated[list[PostedReview], Field(max_length=POSTED_MAX)] | None
     pull: PullTag | None
     model: Model | None = None
+    merge_blockers: Count | None = None
+
+    @model_validator(mode="after")
+    def _signal(self) -> ReviewFacts:
+        _one_signal(self)
+        return self
 
 
 def blocks(run: str | None, blocks_merge: bool | None) -> bool | None:
     """The `blocks_merge` that is part of a review's result: that of Review 2 (null: its block names none), never one of
     Review 1, whose result is its `defects` alone (module docstring)."""
     return blocks_merge if run == "second" else None
+
+
+def flag_of(facts: ReviewFacts | PostedReview) -> bool | None:
+    """Whether a review blocks the merge, as its facts name it: from `merge_blockers` where they carry it (its count
+    above 0, null when not read; the switch `finding_classes`, ADR-2294), else their `blocks_merge`. `hub.review_claim`
+    keeps the boolean, so the claim needs no new column."""
+    if "merge_blockers" in facts.model_fields_set:
+        return None if facts.merge_blockers is None else facts.merge_blockers > 0
+    return facts.blocks_merge
+
+
+def _shaped(item: ReviewFacts | PostedReview, classes: bool, *, second: bool = False) -> bool:
+    """`blocks_merge` alone while the switch `finding_classes` is off, as before ADR-2294. While it is on a new
+    Review 2 (`second`) names `merge_blockers` alone, in place of `blocks_merge`; every other review and every posted
+    one exactly one of the two (Review 1 names `blocks_merge` null as before, an older comment of the same head may
+    still carry `blocks_merge`)."""
+    named = item.model_fields_set
+    if not classes:
+        return "blocks_merge" in named and "merge_blockers" not in named
+    if second:
+        return "merge_blockers" in named and "blocks_merge" not in named
+    return ("blocks_merge" in named) != ("merge_blockers" in named)
+
+
+def shaped(facts: ReviewFacts, *, classes: bool) -> bool:
+    """The facts of a registration and every posted review name the merge signal in the shape of the switch
+    `finding_classes` (`_shaped`); a registration of another shape is refused with `OUTDATED_CODE` (`refusal`)."""
+    second = facts.run == "second"
+    return _shaped(facts, classes, second=second) and all(_shaped(item, classes) for item in facts.posted or [])
 
 
 def model_of(run: str | None, model: str | None) -> str | None:
@@ -173,12 +223,12 @@ def repeated(facts: ReviewFacts) -> bool:
     Review 2 of another known model (`other_model`), or with an unknown number of defects."""
     if facts.run is None or facts.head is None or facts.defects is None or facts.posted is None or facts.pull is None:
         return True
-    flag = blocks(facts.run, facts.blocks_merge)
+    flag = blocks(facts.run, flag_of(facts))
     return any(
         posted.defects is None
         or (
             posted.defects == facts.defects
-            and blocks(facts.run, posted.blocks_merge) == flag
+            and blocks(facts.run, flag_of(posted)) == flag
             and not other_model(facts.run, facts.model, posted.model)
         )
         for posted in facts.posted
@@ -207,7 +257,7 @@ def claim(
     nothing (True)."""
     if operation_type not in REVIEW_TYPES or facts is None or not facts.review or facts.pull is None:
         return True  # no review, or one `refusal` refused already (`repeated`: a review without `pull`)
-    flag = blocks(facts.run, facts.blocks_merge)
+    flag = blocks(facts.run, flag_of(facts))  # ADR-2294: `merge_blockers` > 0 where the facts carry the count
     model = model_of(facts.run, facts.model)
     read = "model" in facts.model_fields_set
     pull = facts.pull
@@ -264,15 +314,18 @@ def release_ended(connection: Connection, operation: UUID, now: datetime) -> Non
     release(connection, operation, now)
 
 
-def refusal(operation_type: str, facts: ReviewFacts | None, *, announced: bool) -> str | None:
+def refusal(operation_type: str, facts: ReviewFacts | None, *, announced: bool, classes: bool = False) -> str | None:
     """The error code of the hub's refusal for a repeated review comment, None when it does not refuse (module
     docstring): `OUTDATED_CODE` without facts from a device that `announced` the feature `review.once` (none from
-    another device, older than ADR-1145), `CODE` for a review that repeats one of the same kind and head - whatever the
-    device announced."""
+    another device, older than ADR-1145) and for facts whose merge signal is not in the shape of the switch
+    `finding_classes` (`classes`, `shaped`, ADR-2294), `CODE` for a review that repeats one of the same kind and head -
+    whatever the device announced."""
     if operation_type not in REVIEW_TYPES:
         return None
     if facts is None:
         return OUTDATED_CODE if announced else None
+    if not shaped(facts, classes=classes):
+        return OUTDATED_CODE
     if not facts.review:
         return None
     return CODE if repeated(facts) else None

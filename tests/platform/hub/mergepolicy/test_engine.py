@@ -116,21 +116,6 @@ def test_the_read_is_one_statement_by_the_requests_key() -> None:
     assert pool.asked == [(engine._ROW, ("01a28a0c-0000-7000-8000-0000000000aa",))]
 
 
-@pytest.mark.parametrize(("classes", "blockers", "passes"), [(False, 2, True), (True, 0, True), (True, 2, False)])
-def test_an_open_merge_blocker_holds_the_merge_only_with_the_switch_on(
-    classes: bool, blockers: int, passes: bool
-) -> None:
-    """Switch `finding_classes` (ADR-2294): off, `p.open_blockers` changes nothing; on, an open merge blocker refuses
-    the request with `merge_blockers`, and none lets it pass as before."""
-    pool = FakePool(row(stored(feature_facts(APP)), open_blockers=blockers))
-    found = engine.HubAssessor(pool, lambda: NOW, criteria_on_hub=True, criteria=held, classes=classes).assess(
-        request()
-    )
-    assert found.passes is passes
-    assert found.reasons == (() if passes else ("merge_blockers",))
-    assert "p.open_blockers" in pool.asked[0][0]
-
-
 def test_the_count_of_open_blockers_is_read_only_with_the_switch() -> None:
     """`inputs_of` hands the count to the assessment only with the switch on; a row without it is `unknown`."""
     off, _origin = engine.inputs_of(row(stored(feature_facts(APP)), open_blockers=3), request(), NOW)

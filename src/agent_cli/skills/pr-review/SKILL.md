@@ -163,7 +163,8 @@ While it is on, the hub's review jobs name it in their prompt, and the review wo
 - Where a reviewer cannot decide between `merge_blocker` and `task_todo`, the harms `security`, `data` and `money` decide for the merge blocker and every other case for the to-do.
 - A missing test is a `task_todo`, never a merge blocker of its own.
 - A defect from before the pull request that it neither touches nor worsens is reported once and becomes a task of its own, not a finding of this pull request.
-- Only merge blockers gate the stage and count as `defects`; the machine block of the comment carries the count of each class in its `classes` ([Review completion](../../../../docs/a38.md#review-completion)).
+- Only merge blockers gate the stage and count as `defects`; in the machine block of a second-run comment `merge_blockers`, the same count, takes the place of `blocks_merge` ([Review completion](../../../../docs/a38.md#review-completion)).
+- A reduced review of a later head (`agent a38 review-scope --classes`) does the same for the difference it reviews.
 
 ## Verdicts
 

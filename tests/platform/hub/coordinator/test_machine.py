@@ -1631,7 +1631,28 @@ def test_the_review_prompts_name_the_classes_of_finding_only_with_the_switch(run
     record_on = texts.review_record(write, REPO, 7, "develop", classes=True)
     assert texts.CLASSES_PROMPT.strip() not in record_off
     assert record_on.count(texts.CLASSES_PROMPT.strip()) >= 2  # both lanes' prompts
-    for body in (record_off, record_on):
-        found = a38_reviews.read_comment(body)
+    for body, classes in ((record_off, False), (record_on, True)):
+        found = a38_reviews.read_comment(body, classes=classes)
         assert found is not None
         assert (found.run, found.head, found.result, found.defects) == (run, HEAD, "no_defect", 0)
+    block_off, block_on = (json.loads(body.split("```json\n")[-1].split("\n```")[0]) for body in (record_off, record_on))
+    if run == 2:  # the count of merge blockers takes the place of `blocks_merge` with the switch on
+        assert (block_off.get("blocks_merge"), "merge_blockers" in block_off) == (False, False)
+        assert (block_on.get("merge_blockers"), "blocks_merge" in block_on) == (0, False)
+        assert a38_reviews.read_comment(record_on) is None  # off, the guard copy refuses the unknown key
+        assert a38_reviews.read_comment(record_off, classes=True) is None  # on, it refuses `blocks_merge`
+    else:  # Review 1 names neither
+        assert not {"blocks_merge", "merge_blockers"} & (set(block_off) | set(block_on))
+
+
+@pytest.mark.parametrize("classes", [False, True])
+def test_a_later_review_1_s_reduced_prompt_carries_the_classes_only_with_the_switch(classes: bool) -> None:
+    """Review 2 of #2294 (D2): a later Review 1 whose head is of the class merge or markdown gives the subagent the
+    reduced prompt `agent a38 review-scope` writes instead of the job's prompt; with the switch on, the job asks for it
+    with `--classes`, so the reduced prompt ends with the finding classes (`a38_head_class.CLASSES_REDUCED`); off, the
+    step is exactly as before."""
+    order = _order("review_1", run=1)
+    text = texts.text(order, REPO, 7, **({"classes": True} if classes else {}))
+    assert ("review-scope with --classes" in text) is classes
+    assert ("which ends with the finding classes" in text) is classes
+    assert "for the class merge or markdown give the subagent the" in text

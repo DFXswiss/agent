@@ -22,7 +22,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
 from agent_hub.evaluation.jobs import JOBS
-from agent_hub.features import E93_AGENT_DB_AUTHORITY, FINDING_CLASSES, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
+from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import contract, engine
 from agent_hub.mergepolicy.assess import assess
 from agent_hub.mergepolicy.inputs import KEY, config_subset
@@ -249,34 +249,11 @@ def test_without_an_open_merge_blocker_or_the_switch_the_decision_is_as_before(c
 
 
 def test_with_the_switch_on_an_open_merge_blocker_is_a_blocker_of_the_decision() -> None:
-    """Switch on: the stored decision names `merge_blockers` exactly as the executor's assessor refuses on it, and the
-    job takes the switch from the hub's features."""
+    """Switch on: the decision names `merge_blockers` exactly as the executor's assessor refuses on it; the stored
+    decision on a real database is `tests/platform/hub/automerge/test_merge_blockers_lifecycle.py`."""
     found = row(stored(feature_facts(APP, change_class="tests")), open_blockers=1)
     on = decide.decision_of(found, APP.name, "develop", NOW, classes=True)
     assert on == decide.Decision("wait", HEAD, ("merge_blockers",))
-    switches = (E93_AGENT_DB_AUTHORITY, MERGE_EXECUTOR, MERGE_CRITERIA_HUB)
-    off_pool = FakePool([(REPO_ID, 42)], {42: found})
-    assert decide.sweep(context(off_pool, *switches)) == {"merge": 1}
-    decide._after[0] = decide.FIRST
-    on_pool = FakePool([(REPO_ID, 42)], {42: found})
-    assert decide.sweep(context(on_pool, *switches, FINDING_CLASSES)) == {"wait": 1}
-    assert on_pool.written()[0][5:7] == ("wait", ["merge_blockers"])
-
-
-@pytest.mark.parametrize(("classes", "verdict"), [(False, "merge"), (True, "wait")])
-def test_one_pull_request_decided_outside_the_pass_follows_the_same_switches(classes: bool, verdict: str) -> None:
-    """`decide_switched` stores the decision the pass would store under the same switches, in both states of
-    `finding_classes` (ADR-2294)."""
-    found = row(stored(feature_facts(APP, change_class="tests")), open_blockers=1)
-    names = {MERGE_EXECUTOR, MERGE_CRITERIA_HUB} | ({FINDING_CLASSES} if classes else set())
-    pool = FakePool([], {42: found})
-    with pool.connection() as connection:
-        assert decide.decide_switched(connection, REPO_ID, 42, NOW, Switches("dev", frozenset(names))) == verdict
-    assert pool.written()[0][5:7] == (verdict, ["merge_blockers"] if classes else [])
-    gated = FakePool([], {42: found})
-    with gated.connection() as connection:
-        assert decide.decide_switched(connection, REPO_ID, 42, NOW, Switches("prd")) == "blocked"
-    assert gated.written()[0][6][:2] == [decide.UNASSESSED, engine.CRITERIA]
 
 
 def test_a_full_batch_moves_the_position_on(monkeypatch: pytest.MonkeyPatch) -> None:

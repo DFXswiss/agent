@@ -102,8 +102,9 @@ What a review does while the switch is on:
 - It checks every to-do the pull request claims as done; one that is not done is a finding of the class `task_todo`, and the hub opens the to-do again.
 - It checks the pull request against the task: what the task asks and the pull request does not do is a to-do, not a merge blocker.
 - It gives every finding its class and every merge blocker its harm in the review record of its run.
-- "Defect" in the comment and in its machine block means a merge blocker: `defects` counts the merge blockers, and the optional `classes` counts each class ([docs/a38.md](docs/a38.md#review-completion)).
+- "Defect" in the comment and in its machine block means a merge blocker: `defects` counts the merge blockers, and in a Review 2 block `merge_blockers` (the same count) takes the place of `blocks_merge`, which the block no longer names ([docs/a38.md](docs/a38.md#review-completion)).
 - Review 1 runs until it finds no merge blocker, then records; its to-dos go with the record.
+- A reduced Review 1 of a later head (class `merge` or `markdown`) does the same for the difference it reviews: the to-do list first, the to-dos the difference claims as done, and the class and harm of every finding in its record.
 - A run has at most five complete passes: the hub refuses a review record with more (`passes` from 1 to 5, `agent_hub.records.lists.MAX_PASSES`).
 
 ## The pull request text

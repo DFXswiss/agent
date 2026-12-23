@@ -55,7 +55,7 @@ import contextlib
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -110,6 +110,18 @@ def hub_takes_models(desired: Mapping[str, Any] | None) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= HUB_MODEL_API
 
 
+BLOCKERS = "merge_blockers"
+"""The count of merge blockers a Review 2 block of the switch `finding_classes` carries in place of `blocks_merge`
+(ADR-2294): facts of such a block name it in place of `blocks_merge` (`signal`), so the hub derives the result from
+it."""
+
+
+def signal(blocks_merge: bool | None, merge_blockers: int | None, counted: bool) -> dict[str, Any]:
+    """The merge signal of facts: `merge_blockers` where the block carries the count (`counted`), else `blocks_merge`,
+    exactly as before ADR-2294."""
+    return {BLOCKERS: merge_blockers} if counted else {"blocks_merge": blocks_merge}
+
+
 @dataclass(frozen=True)
 class Posted:
     """A review comment of the same kind and head the pull request already holds."""
@@ -118,6 +130,13 @@ class Posted:
     defects: int | None
     blocks_merge: bool | None = None
     model: str | None = None
+    merge_blockers: int | None = None
+    counted: bool = False
+
+    def registration(self) -> dict[str, Any]:
+        """The posted review in the pre-check data (`signal`)."""
+        signalled = signal(self.blocks_merge, self.merge_blockers, self.counted)
+        return {"comment_id": self.comment_id, "defects": self.defects, **signalled, "model": self.model}
 
 
 @dataclass(frozen=True)
@@ -131,18 +150,21 @@ class Facts:
     blocks_merge: bool | None = None
     posted: tuple[Posted, ...] | None = None
     model: str | None = None
+    merge_blockers: int | None = None
+    counted: bool = False
 
     def registration(self) -> dict[str, Any]:
         """The facts of the pre-check data: `review_once` of the registration
         (`contracts/api/device-operations.request.json`) with `model`, which `registration` (the module function) names
-        only to a hub of `HUB_MODEL_API`."""
-        posted = None if self.posted is None else [asdict(item) for item in self.posted]
+        only to a hub of `HUB_MODEL_API`, and `merge_blockers` in place of `blocks_merge` for a block that carries the
+        count (`signal`, ADR-2294)."""
+        posted = None if self.posted is None else [item.registration() for item in self.posted]
         return {
             "review": self.review,
             "run": self.run,
             "head": self.head,
             "defects": self.defects,
-            "blocks_merge": self.blocks_merge,
+            **signal(self.blocks_merge, self.merge_blockers, self.counted),
             "model": self.model,
             "posted": posted,
         }
@@ -202,6 +224,16 @@ def flag(data: Mapping[str, Any], run: str) -> bool | None:
     return value if run == "second" and isinstance(value, bool) else None
 
 
+def counted(data: Mapping[str, Any] | None, run: str | None) -> bool:
+    """The block of a Review 2 carries `merge_blockers` (`BLOCKERS`, the switch `finding_classes`, ADR-2294)."""
+    return data is not None and run == "second" and BLOCKERS in data
+
+
+def blockers(data: Mapping[str, Any] | None, run: str | None) -> int | None:
+    """The count of merge blockers of a Review 2 block that carries it (`counted`), a non-negative integer, else None."""
+    return count(data.get(BLOCKERS)) if data is not None and counted(data, run) else None
+
+
 def model_of(data: Mapping[str, Any], run: str) -> str | None:
     """The model of a Review 2: the `model_number` every pass lane (`result` `pass`) of its block names alike, when it
     is a model number (`MODEL`); else - no pass lane, lanes that name none or not one alike, and always for Review 1 -
@@ -232,7 +264,16 @@ def posted_reviews(comments: list[Any], *, author: object, head: str, run: str) 
         if data is None or data.get("head") != head or run_of(data) != run or not comment_id:
             continue
         defects, blocks = count(data.get("defects")), flag(data, run)
-        found.append(Posted(comment_id=comment_id, defects=defects, blocks_merge=blocks, model=model_of(data, run)))
+        found.append(
+            Posted(
+                comment_id=comment_id,
+                defects=defects,
+                blocks_merge=blocks,
+                model=model_of(data, run),
+                merge_blockers=blockers(data, run),
+                counted=counted(data, run),
+            )
+        )
     return tuple(found)
 
 
@@ -245,7 +286,9 @@ async def read_facts(client: GitHubClient, repo: str, number: int, body: str, *,
     defects = None if data is None else count(data.get("defects"))
     blocks = None if data is None or run is None else flag(data, run)
     model = None if data is None or run is None else model_of(data, run)
-    unknown = Facts(review=True, run=run, defects=defects, blocks_merge=blocks, model=model)
+    # ADR-2294: a Review 2 block that carries `merge_blockers` names the count in place of `blocks_merge`
+    shape: dict[str, Any] = {"merge_blockers": blockers(data, run), "counted": counted(data, run)}
+    unknown = Facts(review=True, run=run, defects=defects, blocks_merge=blocks, model=model, **shape)
     try:
         pull = (await client.request("GET", f"/repos/{repo}/pulls/{number}")).data
     except GitHubError:
@@ -265,9 +308,11 @@ async def read_facts(client: GitHubClient, repo: str, number: int, body: str, *,
     try:
         comments = await client.items(f"/repos/{repo}/issues/{number}/comments", max_pages=COMMENT_PAGES)
     except GitHubError:
-        return Facts(review=True, run=run, head=head, defects=defects, blocks_merge=blocks, model=model)
+        return Facts(review=True, run=run, head=head, defects=defects, blocks_merge=blocks, model=model, **shape)
     posted = posted_reviews(comments, author=author, head=head, run=run)
-    return Facts(review=True, run=run, head=head, defects=defects, blocks_merge=blocks, posted=posted, model=model)
+    return Facts(
+        review=True, run=run, head=head, defects=defects, blocks_merge=blocks, posted=posted, model=model, **shape
+    )
 
 
 async def checked(request: PrecheckRequest) -> PrecheckResult:
@@ -388,16 +433,25 @@ def web_facts(params: Mapping[str, Any], api_url: object = None) -> Facts:
     return NOT_A_REVIEW
 
 
+def _swapped(name: str, facts: Mapping[str, Any]) -> str:
+    """`merge_blockers` in place of `blocks_merge` where the facts name it (ADR-2294), else the name itself."""
+    return BLOCKERS if name == "blocks_merge" and BLOCKERS in facts else name
+
+
 def registration(facts: Mapping[str, Any], *, models: bool = False) -> dict[str, Any]:
     """`review_once` of the registration from the facts of the pre-check data: with the `model` of the review and of
     each posted review only to a hub that takes it (`models`, `hub_takes_models`); towards an older hub exactly the
-    fields it knows."""
-    found = {name: facts.get(name) for name in FIELDS}
+    fields it knows. Facts that name `merge_blockers` (a block of the switch `finding_classes`, ADR-2294) keep it in
+    place of `blocks_merge`, the review and each posted review alike."""
+    found = {_swapped(name, facts): facts.get(_swapped(name, facts)) for name in FIELDS}
     posted = found["posted"]
     names = (*POSTED_FIELDS, MODEL_FIELD) if models else POSTED_FIELDS
     if isinstance(posted, list):
         found["posted"] = [
-            {name: item.get(name) for name in names} if isinstance(item, Mapping) else item for item in posted
+            {_swapped(name, item): item.get(_swapped(name, item)) for name in names}
+            if isinstance(item, Mapping)
+            else item
+            for item in posted
         ]
     if models:
         found[MODEL_FIELD] = facts.get(MODEL_FIELD)
@@ -412,6 +466,16 @@ def known_model(value: object) -> str | None:
     return value if isinstance(value, str) and MODEL.fullmatch(value) is not None else None
 
 
+def _blocks(facts: Mapping[str, Any]) -> bool | None:
+    """Whether facts block the merge, as the hub reads them (`agent_hub.operations.reviews.flag_of`): from
+    `merge_blockers` where they name it (its count above 0, ADR-2294), else their boolean `blocks_merge`."""
+    if BLOCKERS in facts:
+        found = count(facts.get(BLOCKERS))
+        return None if found is None else found > 0
+    value = facts.get("blocks_merge")
+    return value if isinstance(value, bool) else None
+
+
 def message(facts: object, repo: object, number: object, *, models: bool = False) -> str:
     """The sentence of the refusal `review_duplicate` (module docstring), printable ASCII. With `models` (a hub of
     `HUB_MODEL_API`, `hub_takes_models`) a posted Review 2 whose known model differs from the new one's known model is
@@ -421,8 +485,7 @@ def message(facts: object, repo: object, number: object, *, models: bool = False
     head = known.get("head")
     defects = known.get("defects")
     second = known.get("run") == "second"
-    found = known.get("blocks_merge")
-    blocks = found if second and isinstance(found, bool) else None
+    blocks = _blocks(known) if second else None
     model = known_model(known.get(MODEL_FIELD)) if second and models else None
     posted = known.get("posted")
     rule = (
@@ -443,7 +506,7 @@ def message(facts: object, repo: object, number: object, *, models: bool = False
             item.get("defects") is None
             or (
                 item.get("defects") == defects
-                and (not second or item.get("blocks_merge") == blocks)
+                and (not second or _blocks(item) == blocks)
                 and not other(item)
             )
         )

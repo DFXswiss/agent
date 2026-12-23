@@ -92,7 +92,9 @@ def visible(data: dict[str, Any], *, model: str = MODEL) -> list[str]:
     passes = data.get("passes")
     if SECOND[0] in ids:
         defects = data.get("defects")
-        if data.get("blocks_merge") is True:
+        blockers = data.get("merge_blockers")  # the switch `finding_classes` (ADR-2294): a count above 0 blocks
+        counted = isinstance(blockers, int) and not isinstance(blockers, bool) and blockers > 0
+        if data.get("blocks_merge") is True or counted:
             en, de = "There are defects that must be fixed.", "Es gibt Mängel, die behoben werden müssen."
         elif isinstance(defects, int) and defects > 0:
             en, de = (
@@ -461,23 +463,17 @@ def cases() -> Iterator[tuple[str, str]]:  # noqa: PLR0915 - one list of cases
         comment(v1, record=[line.replace("Provider: agent", "Provider: someone") for line in v1_rec]),
     )
     yield "lanes-order-differs", comment(payload(lanes=[lane("logic-a"), lane("conformity-a")]), record=rec)
-    # the optional `classes` of a v2 block (ADR-2294): the count of each class, its merge blockers the `defects`
-    todos = {"merge_blocker": 0, "task_todo": 2, "hint": 1}
-    yield "classes-first", comment(payload(classes=todos))
-    yield "classes-second-todos", comment(payload(SECOND, classes=todos))
-    blockers = {"merge_blocker": 2, "task_todo": 1, "hint": 0}
-    yield "classes-second-blocking", comment(payload(SECOND, defects=2, blocks_merge=True, classes=blockers))
-    yield "classes-first-blocker", comment(payload(defects=1, classes=dict(todos, merge_blocker=1)))
-    yield "classes-defects-differ", comment(payload(SECOND, defects=1, blocks_merge=True, classes=blockers))
-    one = dict(todos, merge_blocker=1)
-    yield "classes-flag-differs", comment(payload(SECOND, defects=1, blocks_merge=False, classes=one))
-    yield "classes-key-missing", comment(payload(classes={"merge_blocker": 0, "task_todo": 1}))
-    yield "classes-key-extra", comment(payload(classes=dict(todos, other=0)))
-    yield "classes-negative", comment(payload(classes=dict(todos, hint=-1)))
-    yield "classes-bool", comment(payload(classes=dict(todos, task_todo=True)))
-    yield "classes-text", comment(payload(classes=dict(todos, merge_blocker="0")))
-    yield "classes-not-object", comment(payload(classes=[0, 2, 1]))
-    yield "classes-v1", comment(payload(schema="a38-review/v1", set_aside=None, classes=todos))
+    # the switch `finding_classes` (ADR-2294): a Review 2 block of v2 carries the count of merge blockers,
+    # `merge_blockers`, in place of `blocks_merge`; the parsers take it only with the switch on
+    yield "blockers-second-none", comment(payload(SECOND, blocks_merge=None, merge_blockers=0))
+    yield "blockers-second-two", comment(payload(SECOND, blocks_merge=None, defects=2, merge_blockers=2))
+    yield "blockers-second-flag-too", comment(payload(SECOND, merge_blockers=0))
+    yield "blockers-second-differs", comment(payload(SECOND, blocks_merge=None, defects=1, merge_blockers=2))
+    yield "blockers-second-negative", comment(payload(SECOND, blocks_merge=None, merge_blockers=-1))
+    yield "blockers-second-bool", comment(payload(SECOND, blocks_merge=None, merge_blockers=False))
+    yield "blockers-second-text", comment(payload(SECOND, blocks_merge=None, merge_blockers="0"))
+    yield "blockers-first", comment(payload(merge_blockers=0))
+    yield "blockers-v1", comment(payload(SECOND, schema="a38-review/v1", set_aside=None, merge_blockers=0))
 
 
 def main() -> None:

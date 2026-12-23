@@ -348,8 +348,9 @@ def _text(write: machine.Write, repo: str, number: int, base: str | None, classe
         return texts.hub_closing_comment(write, repo, number)
     if write.kind != machine.REVIEW_COMMENT:
         return ""
-    body = texts.review_record(write, repo, number, base, classes=classes)
-    read = a38_reviews.read_comment(body)
+    named = {"classes": True} if classes else {}  # off, the calls are exactly those before ADR-2294
+    body = texts.review_record(write, repo, number, base, **named)
+    read = a38_reviews.read_comment(body, **named)
     if read is None or (read.run, read.head, read.result) != (write.run, write.head, machine.NO_DEFECT):
         return None
     return body

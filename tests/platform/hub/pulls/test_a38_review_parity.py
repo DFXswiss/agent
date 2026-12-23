@@ -16,12 +16,14 @@ import pytest
 from agent_cli import a38_review as guard
 from agent_hub.pulls import a38_reviews as hub
 from agent_hub.pulls.a38_reviews import Review
+from agent_hub.pulls.store import blocks_merge_of
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "a38_review_comments"
 BODIES = sorted(FIXTURES.glob("*.txt"))
 
 
-def guard_reasons(body: str) -> list[str]:
+def guard_reasons(body: str, *, classes: bool = False) -> list[str]:
+    """The guard's reasons of a comment's declaration; `classes` is the switch `finding_classes` (ADR-2294)."""
     try:
         payload = guard.parse_review_block(body)
     except guard.ReviewError:
@@ -29,10 +31,11 @@ def guard_reasons(body: str) -> list[str]:
     else:
         declared = payload.get("head")
         head = declared if isinstance(declared, str) and guard._SHA.fullmatch(declared) else ""
-    return guard._declaration_reasons(body, head=head, markdown_only=False, rules_bound=True)
+    named = {"classes": True} if classes else {}
+    return guard._declaration_reasons(body, head=head, markdown_only=False, rules_bound=True, **named)
 
 
-def guard_answer(body: str) -> Review | None:
+def guard_answer(body: str, *, classes: bool = False) -> Review | None:
     """What the guard's functions answer for a comment, in the hub's terms."""
     if not guard.looks_like_review(body):
         return None
@@ -42,7 +45,7 @@ def guard_answer(body: str) -> Review | None:
     except guard.ReviewError:
         return Review(run, None, "invalid", None)
     head = guard._declared_sha(body)
-    if guard.mixes_report_and_review(body) or guard_reasons(body):
+    if guard.mixes_report_and_review(body) or guard_reasons(body, classes=classes):
         return Review(run, head, "invalid", None)
     defects = payload["defects"]
     # the model of a valid Review 2 is no answer of the guard: the hub reads it from the same block (`model_of`)
@@ -58,12 +61,16 @@ def test_the_fixture_set_holds_every_kind_of_comment() -> None:
     assert None in answers
 
 
+@pytest.mark.parametrize("classes", [False, True], ids=["finding-classes-off", "finding-classes-on"])
 @pytest.mark.parametrize("path", BODIES, ids=[path.stem for path in BODIES])
-def test_the_hub_answers_as_the_guard(path: Path) -> None:
+def test_the_hub_answers_as_the_guard(path: Path, classes: bool) -> None:
+    """In both states of the switch `finding_classes` (ADR-2294): off is the default of both parsers."""
     body = path.read_text(encoding="utf-8")
-    assert hub.read_comment(body) == guard_answer(body)
+    named = {"classes": True} if classes else {}
+    assert hub.read_comment(body, **named) == guard_answer(body, classes=classes)
+    assert hub.read_comment_once(body, **named) == hub.read_comment(body, **named)
     if hub.looks_like_review(body):
-        assert hub.declaration_reasons(body) == guard_reasons(body)
+        assert hub.declaration_reasons(body, **named) == guard_reasons(body, classes=classes)
 
 
 def hostile(body: str, value: str) -> str:
@@ -158,42 +165,58 @@ def test_a_review_2_keeps_the_model_of_its_pass_lanes() -> None:
     assert all(answer.model is None for answer in answers if answer.run == 1 or answer.result == "invalid")
 
 
-CLASSES = {
-    "classes-first": ((1, "no_defect", 0), []),
-    "classes-second-todos": ((2, "no_defect", 0), []),
-    "classes-second-blocking": ((2, "defects", 2), []),
-    "classes-first-blocker": ((1, "invalid", None), ["review defects must be 0"]),
-    "classes-defects-differ": ((2, "invalid", None), ["review classes do not match the defects"]),
-    "classes-flag-differs": ((2, "invalid", None), ["review classes do not match blocks_merge"]),
-    "classes-key-missing": ((1, "invalid", None), ["review classes are malformed"]),
-    "classes-key-extra": ((1, "invalid", None), ["review classes are malformed"]),
-    "classes-negative": ((1, "invalid", None), ["review classes are malformed"]),
-    "classes-bool": ((1, "invalid", None), ["review classes are malformed"]),
-    "classes-text": ((1, "invalid", None), ["review classes are malformed"]),
-    "classes-not-object": ((1, "invalid", None), ["review classes are malformed"]),
-    "classes-v1": ((1, "invalid", None), ["review declaration has unknown keys"]),
+UNKNOWN = "review declaration has unknown keys"
+REPLACED = "review blocks_merge is replaced by merge_blockers"
+MALFORMED = "review merge_blockers must be an integer >= 0"
+BLOCKERS = {
+    # name: (the answer and reasons with the switch off, the same with it on)
+    "blockers-second-none": (((2, "invalid", None), [UNKNOWN]), ((2, "no_defect", 0), [])),
+    "blockers-second-two": (((2, "invalid", None), [UNKNOWN]), ((2, "defects", 2), [])),
+    "blockers-second-flag-too": (((2, "invalid", None), [UNKNOWN]), ((2, "invalid", None), [UNKNOWN, REPLACED])),
+    "blockers-second-differs": (
+        ((2, "invalid", None), [UNKNOWN]),
+        ((2, "invalid", None), ["review merge_blockers do not match the defects"]),
+    ),
+    "blockers-second-negative": (((2, "invalid", None), [UNKNOWN]), ((2, "invalid", None), [MALFORMED])),
+    "blockers-second-bool": (((2, "invalid", None), [UNKNOWN]), ((2, "invalid", None), [MALFORMED])),
+    "blockers-second-text": (((2, "invalid", None), [UNKNOWN]), ((2, "invalid", None), [MALFORMED])),
+    "blockers-first": (
+        ((1, "invalid", None), [UNKNOWN]),
+        ((1, "invalid", None), ["review merge_blockers is only for the second run"]),
+    ),
+    "blockers-v1": (((2, "invalid", None), [UNKNOWN]), ((2, "invalid", None), [UNKNOWN])),
+    # a Review 2 of today's shape: valid off, refused on (the count takes the place of `blocks_merge`)
+    "second-no-defect": (((2, "no_defect", 0), []), ((2, "invalid", None), [UNKNOWN, REPLACED])),
+    "second-blocking": (((2, "defects", 2), []), ((2, "invalid", None), [UNKNOWN, REPLACED])),
+    # a Review 1 names neither, so it reads alike in both states
+    "first-no-defect": (((1, "no_defect", 0), []), ((1, "no_defect", 0), [])),
 }
-"""The answer and the reasons of the declaration of each comment with the optional `classes` (ADR-2294)."""
+"""The answer and the reasons of the declaration of a comment in both states of the switch `finding_classes`
+(ADR-2294): on, a Review 2 block of v2 carries `merge_blockers`, an integer >= 0 equal to `defects`, in place of
+`blocks_merge`; off, the key is unknown, as before."""
 
 
-@pytest.mark.parametrize("name", sorted(CLASSES))
-def test_the_classes_of_a_v2_block_count_the_merge_blockers_as_defects(name: str) -> None:
-    """A v2 block may count its findings per class (ADR-2294): its merge blockers are its `defects`, a second run's
-    `blocks_merge` is true exactly when one is counted, and anything else of the key makes the record invalid - in the
-    hub's copy and in the guard alike, whatever the switch `finding_classes` (the parsers read the comment alone)."""
+@pytest.mark.parametrize("classes", [False, True], ids=["finding-classes-off", "finding-classes-on"])
+@pytest.mark.parametrize("name", sorted(BLOCKERS))
+def test_the_count_of_merge_blockers_takes_the_place_of_blocks_merge_only_with_the_switch(
+    name: str, classes: bool
+) -> None:
+    """Review 2 of #2294 (D1): the hub's copy and the guard answer alike in both states, and with the switch on the
+    count of merge blockers is the record's signal - a count above 0 blocks the merge (`blocks_merge_of`)."""
     body = (FIXTURES / f"{name}.txt").read_text(encoding="utf-8")
-    (run, result, defects), reasons = CLASSES[name]
-    answer = hub.read_comment(body)
+    (run, result, defects), reasons = BLOCKERS[name][classes]
+    named = {"classes": True} if classes else {}
+    answer = hub.read_comment(body, **named)
     assert answer is not None
     assert (answer.run, answer.result, answer.defects) == (run, result, defects)
-    found = hub.declaration_reasons(body)
-    assert all(reason in found for reason in reasons)
+    found = hub.declaration_reasons(body, **named)
+    assert all(reason in found for reason in reasons), found
     if not reasons:
         assert found == []
-    class_reasons = [reason for reason in found if reason.startswith("review classes")]
-    assert class_reasons == [reason for reason in reasons if reason.startswith("review classes")]
-    assert answer == guard_answer(body)
-    assert found == guard_reasons(body)
+    assert answer == guard_answer(body, classes=classes)
+    assert found == guard_reasons(body, classes=classes)
+    flag = blocks_merge_of(body, answer, **named)
+    assert flag is ((result == "defects") if run == 2 and result != "invalid" else None)
 
 
 def test_no_body_is_no_review() -> None:
