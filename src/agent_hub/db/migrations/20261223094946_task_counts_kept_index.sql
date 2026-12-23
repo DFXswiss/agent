@@ -1,4 +1,5 @@
 -- 20261223094946_task_counts_kept_index: the indexes of the marks of the kept task counts, built concurrently
+-- requires: 20261223094944_task_counts_kept
 -- transaction: none
 --
 -- The marks of `20261223094944_task_counts_kept` (`count_xid` of `hub.task` and `hub.task_attention`, ADR-108 section
