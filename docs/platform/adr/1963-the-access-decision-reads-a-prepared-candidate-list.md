@@ -1,6 +1,6 @@
 # ADR-1963: The access decision reads a prepared candidate list
 
-Status: Accepted (2026-12-22), the owner's order of 2026-12-21 (option C of #1942) and the owner's decisions of 2026-12-22.
+Status: Accepted (2026-12-22), option C of #1942.
 Builds on [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 4, [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 3 and [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md); keeps the record verdict of [ADR-082](082-agent-own-identity.md) section 9.14 and the rule [E-66](../KONZEPT.md#e-66).
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-66](../KONZEPT.md#e-66), [E-73](../KONZEPT.md#e-73)
@@ -17,11 +17,11 @@ Builds on [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 4
 Every session start (`POST /v1/tasks`, the registration of `subagent.request` in `POST /v1/device/operations`) and every decision made again runs the access decision (`agent_hub.models.access.decide`).
 For the organization's further subscriptions it reads the release rule (`agent_hub.subscriptions.shared.released_in`), the rows of "My subscriptions" with each record's verdict (`agent_hub.subscriptions.summary.shared_rows`, `agent_hub.subscriptions.verdict.of_records`), the limits, the records whose token needs a login and the newest readings, and judges every candidate in the request.
 At 1,000 released subscriptions the two calls took 249-447 ms warm and 439-805 ms right after a restart on develop b426e32 (one-core work VM, measured by #1942).
-#1942 (option D, owner, 2026-12-21) made each step cheaper and checks signatures at the write and by a job after the start; on the same VM the calls still took up to 150 ms warm, 101-191 ms after a restart once its job had run and 208-245 ms before (inventory [V7](../hub-call-inventory/V7.md), [V33](../hub-call-inventory/V33.md)).
+#1942 (option D) made each step cheaper and checks signatures at the write and by a job after the start; on the same VM the calls still took up to 150 ms warm, 101-191 ms after a restart once its job had run and 208-245 ms before (inventory [V7](../hub-call-inventory/V7.md), [V33](../hub-call-inventory/V33.md)).
 Two costs remain per request: the release statement and the Python work per candidate, and, after a restart, the signature check of every record and the verification of the membership logs of every record owner's organizations, which the verdict needs to find the author's key.
 ADR-1191 section 4 allows "a result prepared in the background and stored, which the call only reads".
 
-The owner decided on 2026-12-22, verbatim: "agent#1963: store the signature-check result protected by a key only the hub holds; derived rows may be rebuilt, received data is never deleted or overwritten."
+The signature-check result is stored protected by a key only the hub holds; derived rows may be rebuilt, and received data is never deleted or overwritten.
 A 100 ms repair is never behind a feature switch (ADR-1191 section 6, CONTRIBUTING.md): this decision has none, and a revert undoes it.
 
 ## Decision
@@ -37,7 +37,9 @@ A 100 ms repair is never behind a feature switch (ADR-1191 section 6, CONTRIBUTI
 
 No name, no reading, no text of a record and no secret is stored.
 `hub.access_candidate_list` holds one row per organization and mode with the versions of the organization's release set and the number of its rows, under a MAC of the hub's key (section 2), so a release that is missing from the table, or a row removed behind the hub's back, is seen as well.
-An organization that #1907 adds as a source of releases (an admin's private organization taking the releases of its admin organizations) gets its rows the same way: one more row per organization and release, built by the same rule the decision uses.
+An admin's private organization that is served for the organizations its owner is an admin of ([ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md)) has no prepared list for that set yet.
+Its decision judges those candidates in the request, as before this decision, over the private organization and the organizations it is served for, and the release read holds the volume bound of ADR-1907 itself (`candidate_rows.current` with `admin`).
+Without such organizations it reads its own list like every other organization.
 
 What changes by itself or with every reading is not stored: the newest reading of every record is read live in the same statement, the need marks by the decision's one rule (`NEEDS_LOGIN` of `agent_hub.models.access`) and the limits the hub keeps by their one existing read (`agent_hub.models.limits.states`).
 They are index reads of the rows the statement joins anyway, so a row is never stale by a reading, a need or a limit, and needs no end of validity and no rebuild when a window resets (amended at the implementation: the first draft stored them with a `valid_until`; measured, reading them live costs less than checking their versions).
@@ -52,7 +54,7 @@ A row whose versions differ from the current ones or whose MAC does not verify, 
 A list whose MAC does not verify, or which holds fewer rows than it was written with, counts as moved.
 That is the release rule `released_in` once for the organization and the verdict of each such record (`agent_hub.subscriptions.verdict.judged`); its row is written again in the request's transaction, and the row of a release that no longer exists is removed.
 The list row is written again only when every release of the set has a row that holds afterwards; when a row could not be written (its owner's basis moved while it was judged, a platform state no longer at the log's head, a record the hub does not hold as the owner's), the list row is removed, so the next read judges the set again and a release never drops out of the list (review of #1963).
-Every write that moves rows builds them right after its answer (option (b), decided by the coordinating session on 2026-12-22 under the owner's rules): a write of a further subscription record or of its use, an entry appended to an organization's membership log, an entry appended to the platform log, a new epoch of an owner's `CK` and a rotation of an owner's records.
+Every write that moves rows builds them right after its answer (option (b)): a write of a further subscription record or of its use, an entry appended to an organization's membership log, an entry appended to the platform log, a new epoch of an owner's `CK` and a rotation of an owner's records.
 Each commits at its former cost and then announces the lists it moved with the internal signal `access.candidate_rows` (`candidate_rows.moved`: `record`, `org`, `platform` or `owner`).
 It is sent only after the commit, by the routes that commit those writes (`PUT` and `DELETE /v1/subscriptions/{id}`, `PUT /v1/device/subscriptions/{id}`, `agent_hub.orgs.routes._publish_log` for every append of a membership log, `POST /v1/platform/log`, `POST /v1/me/credentials/rotate`, `POST /v1/orgs/{org}/credentials/rotate`); a write that rolls back announces nothing.
 The notification worker builds those lists in a transaction of its own (`candidate_rows.after_answer`: `rebuild_record`, `rebuild_org_log`, `rebuild_platform`, `rebuild_owners`); a failure is logged by its kind and left to the job.
@@ -100,7 +102,7 @@ The decision log keeps every candidate as before (`hub.access_decision`), and th
 ### 6. Rule E-66
 
 The table holds derived rows only: computed from records, uses, readings, needs, limits and logs, holding nothing the hub received.
-A rebuild overwrites a row and removes the row of a release that no longer exists (owner's decision of 2026-12-22).
+A rebuild overwrites a row and removes the row of a release that no longer exists.
 No record, release, reading, need, limit, log entry, decision or usage row is deleted or overwritten by this decision.
 The backup excludes both tables with that reason (`agent_hub.backup.tables.EXCLUDED`): a restored hub rebuilds them by its job.
 Their storage bound is of the kind `entity`: one row per organization and released subscription, and one per organization.
@@ -116,6 +118,6 @@ Their storage bound is of the kind `entity`: one row per organization and releas
 
 ## Alternatives considered
 
-- Storing nothing and waiting for the signature warm-up before serving (#1942 option A): no new trust in the database, but the warm case stays over the bound at 1,000 candidates; not chosen by the owner.
+- Storing nothing and waiting for the signature warm-up before serving (#1942 option A): no new trust in the database, but the warm case stays over the bound at 1,000 candidates; not chosen.
 - A new secret of its own for the MAC: a second key to provision, keep and rotate, with no protection the derived key lacks; the seed is already the hub's own secret held the same way.
-- Marking rows stale instead of removing them: the table would grow with every withdrawn release and every read would skip stale rows; the owner decided that derived rows may be rebuilt.
+- Marking rows stale instead of removing them: the table would grow with every withdrawn release and every read would skip stale rows; derived rows may be rebuilt instead.

@@ -33,7 +33,7 @@ from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
 from agent_hub.health import jobs as health_jobs
 from agent_hub.health import subscriptions as health
 from agent_hub.health.subscriptions import StateStore
-from agent_hub.models import access, explain, occasions
+from agent_hub.models import access, candidate_rows, explain, occasions
 from agent_hub.models.access import FILE, SHARED, Order
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
@@ -2022,10 +2022,11 @@ def _guard_then(monkeypatch: pytest.MonkeyPatch, change: Any) -> list[tuple[str,
 
 
 def _record_reads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], list[shared.Release]]]:
-    """Every read of the records the decision serves (`access.released_in`): the organizations asked and the
+    """Every read of the records the decision serves (`access.released_in`, and `candidate_rows.released_in`, which
+    judges an admin's private organization's candidates in the request, ADR-1963): the organizations asked and the
     releases returned."""
     reads: list[tuple[list[str], list[shared.Release]]] = []
-    read = cast(Any, access).released_in
+    read = cast(Any, shared).released_in
 
     def spy(connection: Any, orgs: Any, platform: Any, **kwargs: Any) -> list[shared.Release]:
         found: list[shared.Release] = read(connection, orgs, platform, **kwargs)
@@ -2033,6 +2034,7 @@ def _record_reads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], list
         return found
 
     monkeypatch.setattr(access, "released_in", spy)
+    monkeypatch.setattr(candidate_rows, "released_in", spy)
     return reads
 
 
