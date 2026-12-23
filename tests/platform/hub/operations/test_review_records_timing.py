@@ -4,10 +4,9 @@ every Agent API endpoint, ADR-1191 section 6; docs/platform/pull-request-records
 The registration of a `review.verdict` with `review_record` adds the statements of check H3f
 (`agent_hub.operations.review_records`): the repository by its name (`REPO`), the pull request's row held with the link
 of the session's task (`PULL_HELD`), the probe of a review record of the run at the head (`store.review_recorded`), and
-for an accepted one the record, its findings and the pull request's counts (`store.insert_record`), the comparison with
-the review comment of the head (`store.compare_with_comment`, `AGREEMENT`); nothing else, whatever `records_decide`
-says, so one state of the switches is measured (the test hub's own, every feature on). A repetition answers what its
-registration decided, read with the audit row the repetition reads anyway (no statement of its own); the same verdict
+for an accepted one the record, its findings and the pull request's counts (`store.insert_record`); nothing compares it
+with the review comment of the head, and nothing else is written, whatever `records_decide` says, so one state of the
+switches is measured (the test hub's own, every feature on). A repetition answers what its registration decided, read with the audit row the repetition reads anyway (no statement of its own); the same verdict
 under a new operation ID is the dedupe slot's `duplicate`.
 
 The volume: `REPOS` coordinated core repositories of `PULLS` pull requests each, every pull request with `LINKS` links
@@ -171,9 +170,9 @@ def test_every_registration_of_a_review_record_stays_below_100_ms(
     agreed = owner.execute(
         "SELECT record_agreed, record_differed FROM hub.core_pull WHERE repo_id = %s AND number = 7", (repo,)
     ).fetchone()
-    # one record per round and the warm-up's, each compared with the round's comment, which agrees
+    # one record per round and the warm-up's; none is compared with the round's comment
     assert stored == (ROUNDS + 1,)
-    assert agreed == (ROUNDS + 1, 0)
+    assert agreed == (0, 0)
     _report(figures, took)
 
 

@@ -39,9 +39,8 @@ and then finds the first.
 
 An accepted registration with a record writes, after the decision (`record`, in the registration's transaction): the
 record and its findings (`store.insert_record`, which computes the counts per class and the pull request's merge
-blockers), the comparison with the review comment of the same head and run when the reader keeps one
-(`store.compare_with_comment`; a comment read later is compared by the reader, `store.compare_with_record`), and
-answers `review_record: {accepted: true}`. It writes nothing else, whatever the switch `records_decide` says: no row of
+blockers), and answers `review_record: {accepted: true}`; nothing compares the record with a review comment (one hard
+switch, no comparison phase). It writes nothing else, whatever the switch `records_decide` says: no row of
 `hub.core_review` and no review column of `hub.core_pull`, which the review comment alone keeps writing (the reader,
 `agent_hub.pulls.store`). The step in which the record decides is a change of its own; `record` names the place where it
 is called.
@@ -268,21 +267,13 @@ def field(found: str | None) -> dict[str, Any]:
 
 def record(connection: Connection, decision: Decision | None) -> None:
     """Store the record of an accepted decision (module docstring); nothing for a decision without one. It writes the
-    record, its findings, the counts and the agreement counter only, whatever `records_decide` says."""
+    record, its findings and the counts only, whatever `records_decide` says; nothing compares it with a review
+    comment."""
     if decision is None or decision.record is None:
         return
     # to-dos from findings (`task_todos`, a part of its own): it passes the task whose list a `task_todo` finding
     # opens (`todo_task`) and the findings with their `reopens` here; until then the findings are stored as rows only
-    stored = store.insert_record(connection, decision.record)
+    store.insert_record(connection, decision.record)
     # HOOK (DFXswiss/agent#2296, the record decides): with the switch `records_decide` on, `decide_review` of that
     # change is called here, with the stored record, in this transaction - it alone writes the row of `hub.core_review`
     # with the record as its source and the review columns of `hub.core_pull`. This change writes neither.
-    found = stored.record
-    counts = found.counts or {}
-    facts: store.ReviewFacts = (
-        counts.get("merge_blocker", 0),
-        counts.get("task_todo", 0),
-        tuple(found.models or ()),
-    )
-    run = int(found.run or 0)
-    store.compare_with_comment(connection, found.repo, found.number, found.head, run=run, record=facts)

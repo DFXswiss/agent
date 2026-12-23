@@ -184,6 +184,7 @@ def record_reviews(ops: Ops) -> list[tuple[Any, ...]]:
 
 
 def pull_counts(ops: Ops) -> tuple[Any, ...]:
+    """The retired counters of the former comparison (never written any more) and the merge blockers."""
     return tuple(ops.desk.rows("SELECT record_agreed, record_differed, open_blockers FROM hub.core_pull")[0])
 
 
@@ -218,7 +219,7 @@ def test_a_review_record_is_stored_beside_the_comment(ops: Ops) -> None:
         (3, "hint", None, None),
     ]
     assert record_reviews(ops) == []
-    assert pull_counts(ops) == (0, 0, 1)  # no comment of the head yet: nothing compared; the merge blocker counts
+    assert pull_counts(ops) == (0, 0, 1)  # nothing compared; the merge blocker counts
     assert told(ops.register(body).json()) == (*ACCEPTED[:3], True)
     assert len(records(ops)) == 1
     # the decision keeps what H3f decided, which the repetition answered
@@ -244,59 +245,19 @@ def test_the_same_verdict_under_a_new_operation_id_is_a_duplicate(ops: Ops) -> N
 
 
 @in_addition
-@pytest.mark.parametrize(
-    ("result", "defects", "agreement"),
-    [
-        ("defects", 2, (1, 0)),  # a merge blocker and a to-do are two defects; a hint is none
-        ("defects", 3, (0, 1)),
-        ("no_defect", 0, (0, 1)),
-        ("invalid", None, (0, 1)),
-    ],
-)
-def test_the_record_is_compared_with_the_comment_the_reader_keeps(
-    ops: Ops, result: str, defects: int | None, agreement: tuple[int, int]
-) -> None:
+@pytest.mark.parametrize(("result", "defects"), [("defects", 2), ("defects", 3), ("no_defect", 0), ("invalid", None)])
+def test_nothing_compares_the_record_with_the_comment(ops: Ops, result: str, defects: int | None) -> None:
+    """One hard switch, no comparison phase (contract change `PULL-RECORDS-NO-COMPARISON`): a record beside a review
+    comment of its run and head compares nothing, and the retired counters keep the values they hold."""
     task, session = ops.session()
     repo = seed(ops, task)
+    ops.desk.execute("UPDATE hub.core_pull SET record_agreed = 3, record_differed = 2 WHERE repo_id = %s", repo)
     comment(ops, repo, result=result, defects=defects)
     assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
-    assert pull_counts(ops)[:2] == agreement
-
-
-@in_addition
-def test_a_comment_read_after_the_record_is_compared_by_the_reader(ops: Ops) -> None:
-    """The reader's side (`store.compare_with_record`, called for a comment new to the hub): a Review 2 comment names
-    its model, which must be the model of every lane of the record; one whose model was not read agrees with none."""
-    task, session = ops.session()
-    repo = seed(ops, task)
-    one_model: dict[str, Any] = {"run": 2, "models": ["model-a", "model-a"], "findings": [{"class": "hint"}]}
-    assert told(ops.register(verdict(ops, session, **one_model)).json()) == ACCEPTED
-    with ops.hub.pool.connection() as connection:
-        assert store.compare_with_record(connection, repo, 7, HEAD, run=2, comment=("no_defect", 0, "model-a")) is True
-        assert store.compare_with_record(connection, repo, 7, HEAD, run=2, comment=("no_defect", 0, "model-b")) is False
-        assert store.compare_with_record(connection, repo, 7, HEAD, run=2, comment=("no_defect", 0, None)) is False
-        # no record of Review 1
-        assert store.compare_with_record(connection, repo, 7, HEAD, run=1, comment=("no_defect", 0, None)) is None
-    assert pull_counts(ops)[:2] == (1, 2)
-
-
-@pytest.mark.parametrize(
-    ("comment", "run", "agreed"),
-    [
-        (("defects", 2, None), 1, True),  # Review 1 names no model: the counts decide
-        (("defects", 2, "model-a"), 2, True),
-        (("defects", 2, None), 2, False),  # a Review 2 comment without a model agrees with no record
-        (("defects", 2, "model-b"), 2, False),
-        (("defects", 3, "model-a"), 2, False),
-        (("invalid", 2, "model-a"), 2, False),
-        (("defects", None, "model-a"), 2, False),
-    ],
-)
-def test_the_comparison_of_a_comment_and_a_record(comment: store.CommentFacts, run: int, agreed: bool) -> None:
-    """`store.agrees`: the defects are the record's merge blockers and to-dos, and a Review 2 comment must name the
-    model of every lane - a comment whose model is null never agrees."""
-    assert store.agrees(comment, (1, 1, ("model-a", "model-a")), run) is agreed
-    assert store.agrees(("defects", 2, "model-a"), (1, 1, ("model-a", "model-b")), 2) is False
+    assert pull_counts(ops) == (3, 2, 1)
+    assert not hasattr(store, "compare_with_comment")
+    assert not hasattr(store, "compare_with_record")
+    assert not hasattr(store, "count_agreement")
 
 
 @in_addition
@@ -424,31 +385,23 @@ def test_a_refusal_of_an_earlier_check_names_no_reason_of_the_record(ops: Ops, m
 
 
 @in_addition
-def test_the_reader_compares_each_new_comment_once(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The reader's write of the pull request (`agent_hub.pulls.store.write_pull` with `records`) compares a review
-    comment new to the hub with the record of its run and head, once: a second read of the same comment counts
-    nothing; a reader without the switch compares nothing."""
+def test_the_reader_compares_no_comment_with_a_record(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reader's write of the pull request (`agent_hub.pulls.store.write_pull`) keeps a review comment new to the
+    hub as before and compares it with nothing: the record of its run and head and the retired counters stay as
+    they are."""
     task, session = ops.session()
     repo = seed(ops, task)
     assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
-    parsed = {
-        "agrees": Review(1, HEAD, "defects", 2),
-        "differs": Review(1, HEAD, "no_defect", 0),
-    }
+    parsed = {"agrees": Review(1, HEAD, "defects", 2), "differs": Review(1, HEAD, "no_defect", 0)}
     monkeypatch.setattr(a38_reviews, "read_comment_once", parsed.get)
-    read_pull(ops, repo, "agrees", records=True)
-    assert pull_counts(ops)[:2] == (1, 0)
-    read_pull(ops, repo, "agrees", records=True)  # the same comment again: compared once
-    assert pull_counts(ops)[:2] == (1, 0)
-    read_pull(ops, repo, "agrees", "differs", records=True)  # a new comment of the same run and head
-    assert pull_counts(ops)[:2] == (1, 1)
-    read_pull(ops, repo, "agrees", "differs", "agrees")  # without the switch nothing is compared
-    assert pull_counts(ops)[:2] == (1, 1)
+    read_pull(ops, repo, "agrees", "differs")
+    assert pull_counts(ops) == (0, 0, 1)
+    assert ops.desk.rows("SELECT count(*) FROM hub.core_review WHERE comment_id IS NOT NULL") == [(2,)]
 
 
-def read_pull(ops: Ops, repo: UUID, *bodies: str, records: bool = False, records_decide: bool = False) -> None:
+def read_pull(ops: Ops, repo: UUID, *bodies: str, records_decide: bool = False) -> None:
     """The reader's write of #7 at `HEAD` (`agent_hub.pulls.store.write_pull`) with one review comment per body, under
-    the switches the reader passes (`pull_records` as `records`, `records_decide` for a coordinated repository)."""
+    the switch the reader passes (`records_decide` for a coordinated repository)."""
     now = ops.hub.clock()
     kept = pull_store.Repo(repo, UUID(str(ops.desk.org)), REPO, None, "develop", None, "ok", 60, None, ())
     comments = tuple(Comment(comment_id=500 + n, author="reviewer", at=now, body=body) for n, body in enumerate(bodies))
@@ -477,16 +430,15 @@ def read_pull(ops: Ops, repo: UUID, *bodies: str, records: bool = False, records
         checks=(),
         checks_cursor=None,
     )
-    context = pull_store.Context(frozenset(), (), records=records, records_decide=records_decide)
+    context = pull_store.Context(frozenset(), (), records_decide=records_decide)
     with ops.hub.pool.connection() as connection, connection.transaction():
         pull_store.write_pull(connection, kept, pull, context, cause="read", now=now)
 
 
 @in_addition
 def test_while_the_comment_decides_the_record_writes_no_review_row_and_no_review_column(ops: Ops) -> None:
-    """`records_decide` off: an accepted record writes the record, its findings, the counts and the agreement counter
-    only - no row of `hub.core_review` and no review column of `hub.core_pull`, which the review comment alone keeps
-    writing."""
+    """`records_decide` off: an accepted record writes the record, its findings and the counts only - no row of
+    `hub.core_review` and no review column of `hub.core_pull`, which the review comment alone keeps writing."""
     task, session = ops.session()
     repo = seed(ops, task)
     comment(ops, repo, result="defects", defects=2)
@@ -494,7 +446,7 @@ def test_while_the_comment_decides_the_record_writes_no_review_row_and_no_review
     assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
     assert told(ops.register(verdict(ops, session, **CLEAN_REVIEW2)).json()) == ACCEPTED
     assert sorted(row[1] for row in records(ops)) == [1, 2]
-    assert pull_counts(ops) == (1, 0, 1)  # Review 1 compared with its comment and agreed; the merge blocker counts
+    assert pull_counts(ops) == (0, 0, 1)  # nothing compared with the comment; the merge blocker counts
     assert record_reviews(ops) == []
     assert ops.desk.rows("SELECT count(*) FROM hub.core_review") == [(1,)]  # the comment's row alone
     assert ops.desk.rows(REVIEW_COLUMNS) == before
@@ -505,7 +457,7 @@ def test_with_records_decide_the_record_writes_its_review_row_and_the_review_col
 ) -> None:
     """`records_decide` on (the test hub's own state, every feature on): in the registration's transaction the record
     decides (`store.decide_review`) - its row of `hub.core_review` without a comment ID and the review columns of
-    `hub.core_pull` from the records of the head; the comparison with the comment and the counts stay, and the
+    `hub.core_pull` from the records of the head; the counts stay, nothing is compared with the comment, and the
     comment's row stays as history."""
     monkeypatch.setattr(pull_store, "review2_model", lambda repo, base: None)  # the policy names no model here
     task, session = ops.session()
@@ -514,7 +466,7 @@ def test_with_records_decide_the_record_writes_its_review_row_and_the_review_col
     assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
     assert ops.desk.rows(REVIEW_COLUMNS) == [(1, "defects", HEAD, 0, None, None)]
     assert told(ops.register(verdict(ops, session, **CLEAN_REVIEW2)).json()) == ACCEPTED
-    assert pull_counts(ops) == (1, 0, 1)  # Review 1 compared with its comment and agreed; the merge blocker counts
+    assert pull_counts(ops) == (0, 0, 1)  # nothing compared with the comment; the merge blocker counts
     assert record_reviews(ops) == [
         (1, HEAD, "defects", 1, None, None),
         (2, HEAD, "no_defect", 0, "model-a", False),
@@ -537,7 +489,7 @@ def test_a_reader_refresh_without_a_matching_comment_keeps_the_columns_of_the_re
     assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
     written = [(1, "defects", HEAD, 0, None, None) if decided else (0, None, None, 0, None, None)]
     assert ops.desk.rows(REVIEW_COLUMNS) == written
-    read_pull(ops, repo, records=True, records_decide=decided)
+    read_pull(ops, repo, records_decide=decided)
     assert ops.desk.rows(REVIEW_COLUMNS) == written
     assert len(record_reviews(ops)) == int(decided)
 
