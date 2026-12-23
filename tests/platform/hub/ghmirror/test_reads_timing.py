@@ -5,7 +5,8 @@ of the mirror's own timing test (`test_timing.py`: 2 000 repositories, 50 000 pu
 
 The job runs outside every request; its statements read by primary key only and hold no row lock, and each one is
 bounded like a request's. Measured: each statement of `reads.STATEMENTS` and one whole `reads.compare` of a full pass,
-each call, never an average, and the plan of each (by its key, no table read whole).
+each call, never an average, and the plan of each (by its key, no table read whole); the figures go to
+`docs/platform/hub-call-inventory/F-PR2253.md`.
 """
 
 from __future__ import annotations
