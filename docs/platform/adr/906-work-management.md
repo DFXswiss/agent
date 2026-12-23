@@ -457,7 +457,7 @@ the contract changes `contracts/changes/WM-03.md`).
   The trigger `task_tree` guards the same for every
   writer and repairs what follows: a sub-task stays on its parent's topic and a colour stays only on an epic; the
   moved task's own row names its `key_number` too (the hook `TASK_DETAIL` of the fields route) and the own `status_id`
-  the move kept, so every stored change a request makes is in an audit row that names it (invariant 5) and the audit
+  the move kept, with `status_kept` (no status change of a rule, section 8), so every stored change a request makes is in an audit row that names it (invariant 5) and the audit
   alone tells the status after a move (the reports' projection, section 7).
   The sub-tasks of a task moved to another topic follow it after the request (inventory V39, owner decision of
   2026-12-22: every request stays within 100 ms, longer work moves out of the request path and its status is exposed
@@ -468,7 +468,8 @@ the contract changes `contracts/changes/WM-03.md`).
   The job `workitems.follow` (`agent_hub.workitems.follow`) then gives them the parent's topic in steps of at most 10,
   each in the lock order below, and audits each as the route did before (`task.fields`, `cause` `parent_moved`, with
   every value the move changed on it: the topic, `status`, `status_id` and `resolution_id` of the new topic's
-  workflow, `key_number`, `sprint_id`; and an own `status_id` the move kept, unchanged) and sends its frame.
+  workflow, `key_number`, `sprint_id`; and an own `status_id` the move kept, unchanged, with `status_kept`) and sends
+  its frame.
   Until a sub-task's step ran, readers see it in its old topic; `GET /v1/tasks/{task}/follow` says `running`, `done`
   or `failed` with the counts of the parent's sub-tasks, which are tasks of the parent's workgroup (invariant 2).
   A transient failure of a step is taken again after a pause, at most five times in a row (a step that moves
@@ -2111,6 +2112,10 @@ What it settled beyond the decision above:
   on no run twice.
   An event is its audit row (`seq`), so no two changes are one event; a close by the fields route writes
   `task.close` and `task.fields` in one request, and its `task.close` is no event.
+  A `task.fields` row that names a `status_id` with `status_kept` - the own status a move to another topic kept,
+  unchanged (WM-12, section 7) - is no status change: it gives neither `status_changed` nor `field_changed` of
+  `status_id`, while the move's `topic_id` is an event as always; a move whose new workflow sets another status
+  names it without `status_kept` and is a status change.
   Every run's transaction takes the cursor's row first (before the locks of `LOCK_ORDER`, which no request takes), so
   two hub processes run rules one at a time and the loop protection reads every earlier run.
 - **One run never holds up the others:** a transient error of the database (a deadlock, a serialization failure, a

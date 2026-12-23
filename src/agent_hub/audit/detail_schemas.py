@@ -4439,6 +4439,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "from_status_id": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
+            "status_kept": [{"type": "boolean", "enum": [True]}],
             "cause": [
                 {
                     "type": "string",

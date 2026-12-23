@@ -2373,9 +2373,10 @@ topic; each then gets an audit row `task.fields` with `cause` `parent_moved` und
 when an automation rule's action moved it, under the hub with the rule's `rule_id` and `run_id` (ADR-906 section 8) -, the
 topic and every other value the move changed on it - `status`, `status_id` and `resolution_id` (the workflow of the
 new topic), `key_number` (its key in the new topic, null for none) and `sprint_id`, and an own `status_id` the move
-kept, with its unchanged value; the moved task's own row names `key_number` likewise, a status the workflow set
-without the request naming it, and an own `status_id` the move kept, so the audit alone tells the status after the
-move.
+kept, with its unchanged value and `status_kept` true; the moved task's own row names `key_number` likewise, a status the workflow set
+without the request naming it, and an own `status_id` the move kept, with `status_kept` true, so the audit alone tells the
+status after the move and a reader tells a kept status from one the move changed (no rule sees a status change
+in it, §4.6.15).
 A move whose sub-tasks find too few key numbers in the new topic is `409 conflict` with `detail.reason`
 `keys_exhausted`, as before.
 While the follow runs, a request that would change a sub-task's topic - its `issue_type`, `type_id` or `parent_id` -
