@@ -20,13 +20,28 @@ subscription is titled with its e-mail address; "Name noch nicht bekannt" is not
   organization owns, the owner (or an agent of the owner) for a person's, a holder of the platform role `operator` by
   the verified platform log for one of the operator's pool whose owner the hub does not name.
 
+## Endpoint (`api/org-subscriptions.*`)
+
+- `GET /v1/orgs/{org}/subscriptions` takes the optional query `records=sealed` (any other value `400 request_invalid`
+  with the pointer `/records`) and then answers `records`: every `claude_subscription` record of the organization
+  sealed as stored, `{id, record}` by ID, at most 200 (one statement, `orgowned.SEALED`).
+  An admin's client opens them with one request to seal their addresses for the members, instead of one
+  `GET /v1/subscriptions/{id}` per record.
+  Without the query the answer is unchanged.
+- Fixtures `api/org-subscriptions.request/{valid/records-sealed,invalid/records-other}.json`,
+  `api/org-subscriptions.response/{valid/with-records,invalid/records-without-id}.json`.
+
 ## Compatibility
 
 - An older hub refuses the kind (`kind_not_allowed`): the web then shows that the address is missing, with the step
   that repairs it, and writes it again on the next sign-in after the hub's release.
 - An older web client and agent tool do not know the kind and do not read it; a resync of an older web client names
   the kinds it knows.
-- No endpoint, request or response body, audit action or migration changes; `POST /v1/events` and
-  `GET /v1/scopes/{scope}/events` take one more kind.
+- No audit action or migration changes; `POST /v1/events` and `GET /v1/scopes/{scope}/events` take one more kind.
+  An older hub answers `records=sealed` with `400 request_invalid`: the admin's client then writes no address of the
+  organization's records, which their rows say with the repair.
+- The agent tool names every subscription by the same rule (`title`, `email`, `address_missing` in `subscriptions
+  list`, `summary`, `usage`, `session show`, `task usage`; `agent_platform/subaddresses.py`); the shared entries of
+  `subscriptions list` no longer carry `owner`, the owner's member name.
 - No guest, runner or MCP contract change: the runner's kind table only mirrors the matrix (the runner never receives
   the kind), so no runner raise.

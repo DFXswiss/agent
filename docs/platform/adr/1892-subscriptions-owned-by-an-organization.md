@@ -162,18 +162,24 @@ The owner's order of 2026-12-23 (verbatim): "bei all diesen abos muss die email 
 - Decision: the client that opens a record writes its address once more as the org-scope event `subscription.address` (`ref` the record ID, body `{email}`, `contracts/changes/SUBSCRIPTION-ADDRESS.md`), sealed with the organization's scope key like every sealed name of the organization (`member.name` of ADR-073, the names of ADR-906).
   Every member opens it in the browser; the hub stores ciphertext and never sees the address (KM-36 holds); a member of another organization holds no key of that scope and receives none of its events.
   No new cryptography, no new endpoint, no migration: `POST /v1/events` and the event reads take one more kind.
-- Writers: an active admin's browser for the organization's subscriptions (it lists them, opens only the records without an address with the organization's credential key and sends the addresses in one request, once per sign-in, `web/src/core/subscriptions/orgs.ts` `syncOrgAddresses`);
-  the owner's browser for its own records whose use shares them, into each organization the use names and, for a holder of the platform role `operator`, each organization its pool reaches, whenever the address is missing or changed (`web/src/core/subscriptions/addresses.ts`).
+- Writers, an admin: once per sign-in, an active admin's browser reads the organization's subscriptions with every record sealed as stored in one request (`GET /v1/orgs/{org}/subscriptions?records=sealed`, new optional query value).
+  It opens the records without an address with the organization's credential key, also the organization's record of the second program, and sends the addresses in one request (`web/src/core/subscriptions/orgs.ts` `syncOrgAddresses`).
+  So the sync is a fixed number of requests whatever the number of records, never one request per record.
+- Writers, an owner: the owner's browser writes the address of each own record into each organization where a row of it is visible to other members, whenever it is missing or changed (`web/src/core/subscriptions/addresses.ts` `addressWrites`, decision of 2026-12-23).
+  The record of the own sessions (the primary record and the own login of the second program, use `own`) serves the owner's sessions in every organization, so its address goes into every organization the owner opens; a shared record into each organization its use names and, for a holder of the platform role `operator`, each one its pool reaches; a record only to look at into none.
+- The second program's login (decision of 2026-12-23): its record (`openai_subscription`) holds the program's access token, a JWT whose claims name the account (`https://api.openai.com/profile`.`email`, else `email`).
+  The client that opened the record takes the address from these claims (`tokenAddress`) and writes it like every other; no contract and no runner change.
+  A token without such a claim (one pasted by hand) has no address: its row says so with the step that repairs it (a new login under "Model access").
 - Readers trust an author, not the hub: the hub takes the kind from every member (right `org_member`, so a person who shares a record needs no admin).
   A reader takes the newest verified event of a `ref` only from an author who may open the record:
   an active admin of the scope's organization by its verified log for a subscription the organization owns (`owner_id` the organization);
   the owner or an agent of the owner for a person's share;
   a holder of the platform role `operator` by the verified platform log for one of the pool whose owner the hub does not name.
   Every other author is ignored, so no member can rename another's subscription.
-- Display: every place that names a subscription uses one function (`subscriptionNames` of `web/src/ui/subscriptions/texts.ts`): the address is the title, an own name, "own sessions" or the second program is its second line; never a person's name.
-  Where no address can be shown the title says exactly that with the subscription's ID and the step that repairs it (which admin, owner or operator opens "My subscriptions", a new login of a record that names none, a reload).
-- Open: the record of the second program's login (`openai_subscription`) has no address field, so its row says that its login stores no address; storing one is a change of that contract and of the runner's login.
-  Another person's own subscription that is shared with nobody keeps its address private and is named as such with its ID.
+- Display, one rule for the web and the agent tool: every place that names a subscription uses one function - in the web `subscriptionNames` of `web/src/ui/subscriptions/texts.ts`, in the agent tool `agent_platform/subaddresses.py` (`subscriptions list`, `summary`, `usage`, `session show`, `task usage`).
+  The address is the title; an own name, "own sessions" or the second program is its second line; never an owner's member name and never a placeholder.
+  Where no address can be shown the title says exactly that with the subscription's ID and the step that repairs it (which admin, owner or operator opens "My subscriptions", a new login of a record that names none or of the second program, a reload).
+- A subscription of the operator's pool in an organization the operator is no member of keeps the sentence that the operator stores its address (decision of 2026-12-23).
 
 ### 7. Performance
 

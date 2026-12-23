@@ -27,6 +27,7 @@ import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
 import { newHeader, sealEvent } from '../crypto/event';
 import { meOrgs } from '../account/session';
+import { fetchRecord, openRecord, ownKeys } from '../credentials/records';
 import { AGENT, ORG, type OrgState } from '../log/state';
 import { HubError } from '../net/signedFetch';
 import { isPlatformOperator } from '../platform/admin';
@@ -44,14 +45,47 @@ export const ADDRESS_KIND = 'subscription.address';
 /** Pages of the kind read per organization, newest first (`PAGE_MAX` events each; an organization holds at most a few
  *  hundred subscriptions, each written again only when its address changes). */
 export const ADDRESS_PAGES = 5;
-/** Events one `POST /v1/events` carries at most (`events-post.request.json`). */
-export const EVENTS_PER_POST = 100;
+/** Address events one `POST /v1/events` carries at most: half of what the route takes (100,
+ *  `events-post.request.json`), so the hub's check of every event stays well within 100 ms (ADR-1191; measured in
+ *  `tests/platform/hub/subscriptions/test_subscription_address.py`); at most 4 requests for the 200 records an owner
+ *  holds. */
+export const EVENTS_PER_POST = 50;
+/** The record kind of the second program's subscription login (`contracts/credentials/openai_subscription.json`). */
+export const PROGRAM_KIND = 'openai_subscription';
+/** The claim of the provider's access token that names the account's profile (`{email}`), beside a plain `email`. */
+export const PROFILE_CLAIM = 'https://api.openai.com/profile';
 
 const EMAIL_RE = /^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}$/;
 
 /** An address in the form of `body_subscription_address` (the pattern of the subscription record). */
 export const isAddress = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= 254 && EMAIL_RE.test(value);
+
+/**
+ * The address the access token of the second program's login names (decision of 2026-12-23: no contract change): the
+ * stored record (`openai_subscription`) holds the program's access token, a JWT whose payload names the account in
+ * `https://api.openai.com/profile`.`email` (else a plain `email` claim). Its payload is only read, not verified: the
+ * record itself is verified and opened with the owner's key before, and nothing but the address is taken from it. Null
+ * for a token that is no JWT or names no address in the form of the record (a token pasted by hand may be neither).
+ */
+export function tokenAddress(token: unknown): string | null {
+  if (typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts[1]!.length > 16384) return null;
+  try {
+    const base = parts[1]!.replace(/-/g, '+').replace(/_/g, '/');
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(
+      Uint8Array.from(atob(base + '='.repeat((4 - (base.length % 4)) % 4)), (char) => char.charCodeAt(0)),
+    );
+    const claims: unknown = JSON.parse(text);
+    if (!isRecord(claims)) return null;
+    const profile = claims[PROFILE_CLAIM];
+    const email = isRecord(profile) && isAddress(profile.email) ? profile.email : claims.email;
+    return isAddress(email) ? email : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Who may write the address of a subscription (module comment). */
 export type Writer =
@@ -160,10 +194,23 @@ export interface OwnRecord {
 }
 
 /**
- * The addresses the signed-in owner's browser writes for its opened records `records` (module comment): every record
- * with an address that a use shares, into each organization its use names that the owner opens, and - for a holder
- * of the platform role `operator` - into each organization its pool reaches (`poolOrgs`) that the owner opens; only
- * where the newest trusted address is missing or another one.
+ * The organizations where a row of the owner's record `record` is visible to other members (decision of 2026-12-23 on
+ * the review of the pull request): the record of the owner's own sessions (`use` `own`: the primary record and the
+ * second program's login) serves the owner's sessions in every organization, so the usage and session pages of each
+ * one the owner opens name it; a record a use shares, each organization its use names and - for a holder of the
+ * platform role `operator` - each one its pool reaches (`poolOrgs`); a record only to look at, none (only the owner
+ * sees it).
+ */
+function visibleIn(record: OwnRecord, readable: readonly string[], poolOrgs: readonly string[]): string[] {
+  if (record.use === null) return [];
+  if (record.use === 'own') return [...readable];
+  return [...new Set([...record.use.orgs, ...(record.use.pool ? poolOrgs : [])])].sort();
+}
+
+/**
+ * The addresses the signed-in owner's browser writes for its opened records `records` (module comment): into each
+ * organization the owner opens where a row of the record is visible to other members (`visibleIn`); only where the
+ * newest trusted address is missing or another one.
  */
 export function addressWrites(
   state: StoreState,
@@ -172,18 +219,36 @@ export function addressWrites(
 ): AddressWrite[] {
   const me = state.me.userId;
   if (me === null) return [];
-  const readable = new Set(readableOrgs(state));
+  const opened = readableOrgs(state);
+  const readable = new Set(opened);
   const writer: Writer = { kind: 'person', id: me };
   const writes: AddressWrite[] = [];
   for (const record of records) {
-    if (record.email === null || !isAddress(record.email) || record.use === null || record.use === 'own') continue;
-    const orgs = new Set([...record.use.orgs, ...(record.use.pool ? poolOrgs : [])]);
+    if (record.email === null || !isAddress(record.email)) continue;
+    const orgs = visibleIn(record, opened, poolOrgs);
     for (const org of [...orgs].sort()) {
       if (!readable.has(org) || addressIn(state, org, record.key, writer) === record.email) continue;
       writes.push({ org, ref: record.key, email: record.email });
     }
   }
   return writes;
+}
+
+/** The owner's own login of the second program as an own record for `addressWrites`: its stored record
+ *  (`GET /v1/me/credentials/openai_subscription`) verified and opened with the owner's keys, its address from its
+ *  access token (`tokenAddress`), used by the owner's own sessions; null without a record or when it does not open. */
+export async function ownProgramRecord(context: TasksContext): Promise<OwnRecord | null> {
+  const { userId, identity } = context.store.getState().me;
+  if (userId === null || identity === null) return null;
+  try {
+    const record = await fetchRecord(context, PROGRAM_KIND);
+    if (record === null) return null;
+    const opened = await openRecord(context, PROGRAM_KIND, record, await ownKeys(context, userId, identity));
+    const email = tokenAddress(isRecord(opened.body) ? opened.body.token : null);
+    return { key: String(opened.header.id), email, use: 'own' };
+  } catch {
+    return null;
+  }
 }
 
 /** Writes `addressWrites` of the owner's opened records, one request per organization; an organization whose write

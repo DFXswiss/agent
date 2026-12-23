@@ -2,9 +2,9 @@
 // "Consumption" and the session detail. Each subscription is named by its e-mail address (owner order of 2026-12-23,
 // `titleById` and `fullName` of `texts.ts`) - an own record as "My subscriptions" names it (the records are opened once,
 // only when an own record served a session), one of another owner by the address sealed for the reader's
-// organizations, never by its owner's name (ADR-703 §6, ADR-754 §9), another person's own one - shared with nobody -
-// by that fact and its ID - with its tokens (and the four counts), requests, its share of the session's tokens and its first and
-// last use (any other record is named, never shown by its ID: E-19, ADR-073; the agent tool names the ID); the one in
+// organizations (another person's own one too: its owner seals it where a row of it is visible), never by its owner's
+// name (ADR-703 §6, ADR-754 §9), one without a stored address by that fact, its ID and the repair - with its tokens
+// (and the four counts), requests, its share of the session's tokens and its first and last use; the one in
 // use now is marked; a session on no subscription says so with its access (the names the notifications use); the
 // tokens no subscription holds; an older hub's answer "not reported".
 import '../../core/i18n/lazy/notifications';
@@ -111,9 +111,8 @@ export function useServedName(blocks: readonly (SessionSubscriptions | null)[]):
   return useCallback<ServedName>(
     (served) => {
       // every subscription by its e-mail address (owner order of 2026-12-23): of another owner the address sealed for
-      // the reader's organizations (`titleById`; another person's own one is shared with nobody: it says so with its
-      // ID), never its owner's name
-      if (served.ownerId !== me) return titleById(served.subscriptionId, served.ownerId, served.primary);
+      // the reader's organizations (`titleById`, also of another person's own one), never its owner's name
+      if (served.ownerId !== me) return titleById(served.subscriptionId, served.ownerId);
       const row = rows === null || rows === 'failed' ? undefined : rows.get(served.subscriptionId);
       // an own record with its second line (`fullName`); one the list does not hold says why with its ID
       if (row !== undefined) return fullName(row);

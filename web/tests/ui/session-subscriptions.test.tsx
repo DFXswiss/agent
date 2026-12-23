@@ -2,7 +2,7 @@
 // subscriptions that served the session (`GET /v1/sessions/{id}` `subscriptions`) with their figures and the one in use
 // now; a session on no subscription says so with its access; an older hub and a malformed block say "not reported"
 // while the rest of the detail stays.
-import { screen, waitFor } from '@testing-library/react';
+import { cleanup, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { loadSession } from '../../src/core/store/slices/sessions';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
@@ -81,14 +81,28 @@ describe('the subscriptions of a session', () => {
     expect(line).not.toHaveTextContent('Subscription of');
   });
 
-  it('names another person’s own subscription, shared with nobody, as such with its ID', async () => {
-    const PRIVATE = '0190f000-0000-7000-8000-000000000802';
-    const own = { ...served, subscription_id: PRIVATE, primary: true };
+  it('names another person’s own subscription by its address, or says who stores a missing one', async () => {
+    const own = { ...served, primary: true };
     await page({ access: 'subscription', current: null, served: [own], unattributed_tokens: 0 });
     const line = await screen.findByTestId('session.subscriptions');
-    await waitFor(() => expect(line).toHaveTextContent(`A member's own subscription (subscription ${PRIVATE})`));
-    expect(line).not.toHaveTextContent('Subscription of');
-    expect(line).not.toHaveTextContent('Name not known yet');
+    // the owner sealed it where its row is visible (decision of 2026-12-23)
+    await waitFor(() => expect(line).toHaveTextContent('team-801@example.com'));
+    cleanup();
+    const PRIVATE = '0190f000-0000-7000-8000-000000000802';
+    await page({
+      access: 'subscription',
+      current: null,
+      served: [{ ...own, subscription_id: PRIVATE }],
+      unattributed_tokens: 0,
+    });
+    const unstored = await screen.findByTestId('session.subscriptions');
+    await waitFor(() =>
+      expect(unstored).toHaveTextContent(
+        `Address not stored yet (subscription ${PRIVATE}) – the person who owns the subscription opens`,
+      ),
+    );
+    expect(unstored).not.toHaveTextContent('Subscription of');
+    expect(unstored).not.toHaveTextContent('Name not known yet');
   });
 
   it('says that a session on an API key runs on no subscription', async () => {

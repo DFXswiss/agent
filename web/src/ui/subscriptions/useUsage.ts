@@ -164,8 +164,8 @@ export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
     const byKey = new Map(rows.map((row) => [row.key, row]));
     // every subscription by its e-mail address (owner order of 2026-12-23, `title` of `texts.ts`), never by its owner's
     // name: a row of the list as the list titles it, one of another owner the list does not hold (no longer shared) by
-    // the address sealed for the reader's organizations, another person's own one - shared with nobody - by that fact
-    // and its ID
+    // the address sealed for the reader's organizations, also another person's own one (its owner seals it where a row
+    // of it is visible)
     const shared = (usage: SubscriptionUsage) => !usage.own && !usage.primary;
     return {
       shared,
@@ -173,7 +173,7 @@ export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
         const row = byKey.get(usage.subscriptionId);
         if (row !== undefined) return title(row);
         if (usage.own) return missingText('gone', usage.subscriptionId);
-        return titleById(usage.subscriptionId, usage.ownerId, usage.primary);
+        return titleById(usage.subscriptionId, usage.ownerId);
       },
       person: (id) => {
         if (id === me) return t('subusage.you');

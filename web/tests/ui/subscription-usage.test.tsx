@@ -193,7 +193,11 @@ async function world(): Promise<CredWorld> {
   const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, name: 'Team' }, { id: SUB });
   t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
   // the owner of the shared subscription sealed its address for the organization's members
-  addresses(t.store, t.org, { [POOL]: ['pool-team@example.com', OWNER] });
+  addresses(t.store, t.org, {
+    [POOL]: ['pool-team@example.com', OWNER],
+    // the owner's own subscription serves sessions of the organization: its owner sealed its address there too
+    [OTHER]: ['owners-own@example.com', OWNER],
+  });
   return t;
 }
 
@@ -293,10 +297,10 @@ describe('who used how much: the landing page', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     const subs = within(me).getAllByTestId('subusage.people.sub');
     expect(subs.map((item) => within(item).getByTestId('subusage.people.sub.link').textContent)).toEqual([
-      // every subscription by its address; another person's own one, shared with nobody, as such with its ID
+      // every subscription by its address, another person's own one too (decision of 2026-12-23)
       'claude@example.com',
       'pool-team@example.com',
-      `A member's own subscription (subscription ${OTHER}) – it is shared with nobody, so only that person sees its address.`,
+      'owners-own@example.com',
     ]);
     expect(within(subs[0]!).getByTestId('subusage.people.sub.link')).toHaveAttribute(
       'href',
@@ -319,9 +323,8 @@ describe('who used how much: the landing page', () => {
     // two people: no "show all"; no row of a subscription
     expect(screen.queryByTestId('subusage.overview.show-all')).toBeNull();
     expect(screen.queryByTestId('subusage.row')).toBeNull();
-    // no ID on the page but the one of the subscription whose address cannot be shown (owner order of 2026-12-23)
-    const text = screen.getByTestId('subscriptions.usage.page').textContent!;
-    expect(text.replace(`(subscription ${OTHER})`, '')).not.toMatch(UUID);
+    // no ID anywhere on the page
+    expect(screen.getByTestId('subscriptions.usage.page').textContent).not.toMatch(UUID);
   });
 
   it('shows ten people of more and leads to the full list of the people, keeping the period', async () => {
@@ -588,16 +591,16 @@ describe('who used how much: the full list', () => {
     expect(address(router)).toBe('/subscriptions/usage/all?sort=tokens');
     expect(allKeys()).toEqual([sub(2), SUB, OTHER, sub(1)]);
     fireEvent.change(screen.getByTestId('subusage.all.sort'), { target: { value: 'name' } });
-    // by the title the row shows: "A member's own subscription …" first
-    expect(allKeys()[0]).toBe(OTHER);
+    // by the title the row shows: "claude@…" before "owners-own@…"
+    expect(allKeys().indexOf(SUB)).toBeLessThan(allKeys().indexOf(OTHER));
     expect(new Set(allKeys())).toEqual(new Set([OTHER, SUB, sub(1), sub(2)]));
     fireEvent.change(screen.getByTestId('subusage.all.sort'), { target: { value: 'fullest' } });
     expect(address(router)).toBe('/subscriptions/usage/all');
     // the search matches the titles of subscriptions and the names of people
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search subscriptions and people' }), {
-      target: { value: 'own subscription' },
+      target: { value: 'owners-own' },
     });
-    expect(address(router)).toBe('/subscriptions/usage/all#q=own+subscription');
+    expect(address(router)).toBe('/subscriptions/usage/all#q=owners-own');
     expect(allKeys()).toEqual([OTHER]);
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     // the two filters stand beside the search: by what the hub lists (people or none) and by its flag `own` – no
@@ -851,8 +854,9 @@ describe('who used how much: one subscription', () => {
     }));
     open(t, `/subscriptions/usage/${OTHER}?period=week`);
     await waitFor(() => expect(people()).toHaveLength(1));
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
-      `A member's own subscription (subscription ${OTHER})`,
+    // another person's own subscription by the address its owner sealed (decision of 2026-12-23)
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^owners-own@example\.com$/),
     );
     expect(screen.getByTestId('subusage.detail.back')).toHaveAttribute('href', '/subscriptions/usage?period=week');
     const facts = screen.getByTestId('subusage.subscription');

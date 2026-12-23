@@ -25,6 +25,7 @@ const NOW = Date.parse('2026-12-04T12:00:00.000Z');
 const SUB = '0190f000-0000-7000-8000-000000000601';
 const OTHER = '0190f000-0000-7000-8000-000000000602';
 const STRANGER = '0190f000-0000-7000-8000-0000000000c3';
+const PRIMARY = '0190f000-0000-7000-8000-000000000603';
 
 const served = (id: string, owner: string, tokens: number, share: number, primary = false) => ({
   subscription_id: id,
@@ -75,7 +76,11 @@ async function world(answer: (t: CredWorld) => unknown): Promise<CredWorld> {
   t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => answer(t));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
   // the owner of the other subscription sealed its address for the organization's members
-  addresses(t.store, t.org, { [OTHER]: ['other-team@example.com', STRANGER] });
+  addresses(t.store, t.org, {
+    [OTHER]: ['other-team@example.com', STRANGER],
+    // the stranger's own subscription serves sessions of the organization: its owner sealed its address there too
+    [PRIMARY]: ['strangers-own@example.com', STRANGER],
+  });
   mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
   return t;
 }
@@ -162,8 +167,7 @@ describe('the subscriptions of every session', () => {
     expect(t.client.of(`GET /v1/subscriptions/${SUB}`)).toHaveLength(1);
   });
 
-  it('names another owner’s subscription by its address, never by its owner, and another person’s own one as such', async () => {
-    const PRIMARY = '0190f000-0000-7000-8000-000000000603';
+  it('names another owner’s subscription and another person’s own one by its address, never by its owner', async () => {
     const UNSTORED = '0190f000-0000-7000-8000-000000000604';
     await world(() =>
       body(
@@ -182,8 +186,8 @@ describe('the subscriptions of every session', () => {
     );
     // also one the list does not hold (no longer shared): its sealed address
     await waitFor(() => expect(line(MAIN)).toHaveTextContent('other-team@example.com: 10 tokens'));
-    // another person's own one, shared with nobody: that fact with its ID, never a name
-    expect(line(MAIN)).toHaveTextContent(`A member's own subscription (subscription ${PRIMARY})`);
+    // another person's own one: the address its owner sealed where a row of it is visible (decision of 2026-12-23)
+    expect(line(MAIN)).toHaveTextContent('strangers-own@example.com: 10 tokens');
     // one whose owner stored no address yet: that fact, its ID and who stores it
     expect(line(MAIN)).toHaveTextContent(
       `Address not stored yet (subscription ${UNSTORED}) – the person who owns the subscription opens “My subscriptions”`,

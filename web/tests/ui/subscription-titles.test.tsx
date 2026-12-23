@@ -5,7 +5,7 @@
 // sees it: its e-mail address, sealed for the members by whoever may open the record; where none can be shown, exactly
 // that with the ID and the step that repairs it, never a person's name or "Name not known yet". A member of another
 // organization reads none of it. Every address is invented (example.com).
-import { cleanup, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setPhase } from '../../src/core/store/slices/session';
 import type { SubscriptionRow } from '../../src/core/subscriptions/subscriptions';
@@ -93,13 +93,33 @@ describe('the one name of every subscription', () => {
     // the own record by its address, "own sessions" its second line
     expect(titleOf(OWN)).toBe('mine@example.com');
     expect(screen.getAllByTestId('title').find((item) => item.dataset.key === OWN)).toHaveTextContent('own sessions');
-    // the second program's login stores no address (its contract has none): it says so, its program as second line
+    // the own login of the second program before its address is sealed: that fact with the repair, its program as
+    // second line
     expect(titleOf(PROGRAM)).toBe(
-      `No address stored (subscription ${PROGRAM}) – the ChatGPT login stores no address; “Model access” shows the subscription.`,
+      `No address known (subscription ${PROGRAM}) – its ChatGPT login names no address; log it in again under “Model access”, then it shows its account's address.`,
     );
     expect(titleOf('operator:seat-file')).toContain('Token file seat-file – it has no address');
     expect(document.body).not.toHaveTextContent('Name not known yet');
     expect(document.body).not.toHaveTextContent('Subscription of');
+    // the reader's browser sealed the address its access token names (`ownProgramRecord`): the title
+    act(() => addresses(t.store, t.org, { [PROGRAM]: ['my-gpt@example.com', t.me.id] }));
+    await waitFor(() => expect(titleOf(PROGRAM)).toBe('my-gpt@example.com'));
+    expect(screen.getAllByTestId('title').find((item) => item.dataset.key === PROGRAM)).toHaveTextContent(
+      'Your ChatGPT subscription',
+    );
+  });
+
+  it("titles another person's own subscription by the address its owner sealed where its row is visible", async () => {
+    const t = await credWorld({ member: true });
+    setPhase(t.store, 'unlocked');
+    // the admin's own subscription served sessions of the organization: the owner sealed its address there
+    addresses(t.store, t.org, { [OWN]: ['adas-own@example.com', t.ada.id] });
+    function Served() {
+      const { titleById } = useTexts();
+      return <p data-testid="served">{titleById(OWN, t.ada.id)}</p>;
+    }
+    mount(t, [{ path: '/', element: <Served /> }], '/');
+    await waitFor(() => expect(screen.getByTestId('served')).toHaveTextContent(/^adas-own@example\.com$/));
   });
 
   it("says who stores a missing address: the organization's admins, the owner", async () => {

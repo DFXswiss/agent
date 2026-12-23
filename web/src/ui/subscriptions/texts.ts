@@ -18,7 +18,7 @@ import type { Figure } from '../../core/subscriptions/summary';
 import { useMemo } from 'react';
 import { useI18n } from '../i18n';
 import { useClock } from '../settings/sections/model-quotas/summary';
-import { type AddressOf, useAddressBook } from './addressBook';
+import { type AddressOf, SELF, useAddressBook } from './addressBook';
 import '../../core/i18n/lazy/calm';
 import '../../core/i18n/lazy/subscriptions';
 import '../../core/i18n/lazy/names';
@@ -31,21 +31,11 @@ export const TICK_MS = 30_000;
 
 /** Why a subscription shows no address (`subscriptions.address.missing.*`, `loading` while it is read): `admins` an
  *  organization's whose address no admin wrote yet, `person` a person's share whose owner did not, `operators` one of
- *  the operator's pool, `member` another person's own subscription (shared with nobody), `none` an own record that
- *  names none, `unverifiable` and `unloaded` an own record that does not verify or did not load, `program` the second
- *  program's login, `file` a token file, `gone` an own subscription no longer in the list. */
+ *  the operator's pool, `none` an own record that names none, `unverifiable` and `unloaded` an own record that does not
+ *  verify or did not load, `program` the second program's login whose access token names no address (or not opened
+ *  yet), `file` a token file, `gone` an own subscription no longer in the list. */
 export type MissingReason =
-  | 'loading'
-  | 'admins'
-  | 'person'
-  | 'operators'
-  | 'member'
-  | 'none'
-  | 'unverifiable'
-  | 'unloaded'
-  | 'program'
-  | 'file'
-  | 'gone';
+  'loading' | 'admins' | 'person' | 'operators' | 'none' | 'unverifiable' | 'unloaded' | 'program' | 'file' | 'gone';
 
 /**
  * THE ONE NAME OF A SUBSCRIPTION (owner order of 2026-12-23: "bei all diesen abos muss die email addresse des abos
@@ -66,22 +56,28 @@ export function subscriptionNames(t: ReturnType<typeof useI18n>['t'], address: A
       ? t('subscriptions.address.loading')
       : t(`subscriptions.address.missing.${reason}`, { id, code: extra.code ?? '', label: extra.label ?? '' });
   /** The title of a subscription known only by its ID and its owner as the hub names it (the usage overview, the
-   *  served subscriptions, the access of a session): its sealed address (`useAddressBook`); `primary` one of another
-   *  person's own subscriptions, which is shared with nobody and so has no address for the reader. */
-  const titleById = (id: string, owner: string | null, primary = false): string => {
+   *  served subscriptions, the access of a session): its sealed address (`useAddressBook`) - also of another person's
+   *  own subscription, whose owner seals it where a row of it is visible to the members. */
+  const titleById = (id: string, owner: string | null): string => {
     const found = address(id, owner);
     if (found.status === 'found') return found.email;
     if (found.status === 'loading') return missingText('loading', id);
-    return missingText(primary ? 'member' : found.writer, id);
+    return missingText(found.writer, id);
   };
   /** The title of a row (function comment). */
   const title = (row: SubscriptionRow): string => {
     if (row.source === 'shared') return titleById(row.key, row.shared?.owner ?? null);
     if (row.source === 'operator') return missingText('file', row.key, { label: row.name ?? row.key });
-    if (row.source === 'program')
-      return unverifiable(row)
-        ? missingText('unverifiable', row.key)
+    if (row.source === 'program') {
+      // the own login of the second program: the address its access token names, which the owner's browser sealed
+      // (`ownProgramRecord`); this page opens nothing of the login itself
+      if (unverifiable(row)) return missingText('unverifiable', row.key);
+      const found = address(row.key, SELF);
+      if (found.status === 'found') return found.email;
+      return found.status === 'loading'
+        ? missingText('loading', row.key)
         : missingText('program', row.key, { label: providerName(row.provider) });
+    }
     if (opening(row)) return missingText('loading', row.key);
     if (unverifiable(row)) return missingText('unverifiable', row.key, { code: row.code ?? '' });
     if (unloaded(row)) return missingText('unloaded', row.key, { code: row.code ?? '' });

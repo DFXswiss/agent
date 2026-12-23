@@ -64,6 +64,7 @@ PAGE = 1000
 OWN, USER_MODE = "own", "user"
 """The two modes of an account (module docstring)."""
 MEMBER_NAME = "member.name"
+SUBSCRIPTION_ADDRESS = "subscription.address"
 """The kind of a name an admin gives to a member or an invitation (ADR-073)."""
 KeyRing = dict[tuple[str, str, int], bytes]
 
@@ -703,6 +704,36 @@ class Account:
             following = page.get("next_after")
             if not isinstance(following, int) or following <= after:
                 return names.resolve(log.state)
+            after = following
+
+    def subscription_addresses(self, org: str) -> list[tuple[str, str, str]]:
+        """The verified `subscription.address` events of the org scope (ADR-1892 amendment of 2026-12-23) as `(ref,
+        address, author)` in `scope_seq` order: each passes the reader checks (E1-E5) and opens with a held key, its
+        body is `{email}`; whom to trust is the caller's rule (`agent_platform.subaddresses`)."""
+        log = self.org_log(org)
+        ring = self.keys(org)
+        found: list[tuple[str, str, str]] = []
+        query = urlencode({"kinds": SUBSCRIPTION_ADDRESS, "limit": PAGE})
+        after = 0
+        while True:
+            page = self.call("GET", f"/v1/scopes/{segment(org)}/events?{query}&after={after}")
+            items = page.get("events")
+            if not isinstance(items, list):
+                raise unverified("response_invalid")
+            for item in items:
+                event = item.get("event") if isinstance(item, dict) else None
+                try:
+                    header, _rule = check_event(event, log)
+                    author = log.state_at(cast(int, header["lh"])).principals[str(header["author"])]
+                    key = ring[(ORG, log.state.org, cast(int, header["epoch"]))]
+                    body = parse_json(open_event(key, event, b64u_decode(author.sig)))
+                except (CryptoError, KeyError):
+                    continue
+                if isinstance(body, dict) and set(body) == {"email"} and isinstance(body["email"], str):
+                    found.append((str(header["ref"]), body["email"], author.id))
+            following = page.get("next_after")
+            if not isinstance(following, int) or following <= after:
+                return found
             after = following
 
     def display_name(self, skip: str | None = None) -> str | None:
