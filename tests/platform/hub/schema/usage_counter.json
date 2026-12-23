@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["requests", "bigint"],
+    ["input_tokens", "bigint"],
+    ["output_tokens", "bigint"],
+    ["cache_read_tokens", "bigint"],
+    ["cache_write_tokens", "bigint"],
+    ["thinking_tokens", "bigint"],
+    ["cost_micro_usd", "bigint"],
+    ["cost_basis", "text"],
+    ["context_used_tokens", "bigint"],
+    ["context_window_tokens", "bigint"],
+    ["last_provider", "text"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "closed": [
+    ["cost_basis", ["provider", "list_price", "subscription_equivalent"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

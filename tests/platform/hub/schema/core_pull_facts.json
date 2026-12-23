@@ -1,0 +1,37 @@
+{
+  "columns": [
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["org_id", "uuid"],
+    ["head_sha", "text"],
+    ["base_ref", "text"],
+    ["facts", "jsonb"],
+    ["checks_read", "boolean"],
+    ["merge_sha", "text"],
+    ["failure", "text"],
+    ["built_at", "timestamp with time zone"],
+    ["source_read_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["repo_id", "number"],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 sections 4 and 8,",
+      "migration 20261214110324_core_pulls)",
+      "the facts of auto-merge the hub builds (ADR-1316 P5, migration 20261215213012_core_pull_facts)"
+    ],
+    "primary_key": [
+      "ADR-1316 P5"
+    ],
+    "plaintext_allowed": [
+      "the facts of auto-merge the hub builds (ADR-1316 P5, migration 20261215213012_core_pull_facts): the repository's",
+      "row ID, never a name"
+    ],
+    "writer": [
+      "never deleted (E-66, migration 20261215213012_core_pull_facts)"
+    ]
+  }
+}

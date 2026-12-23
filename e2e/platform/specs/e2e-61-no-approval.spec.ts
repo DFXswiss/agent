@@ -259,7 +259,7 @@ test('@E2E-61 @needs-vm no approval as a precondition: switches, operator subscr
     const offTask = await agentTool(
       orchestrator,
       'founder',
-      ['task', 'create', '--wg', off.default_wg as string, '--text', PROMPT.off],
+      ['task', 'create', '--no-coordinator', '--wg', off.default_wg as string, '--text', PROMPT.off],
       120_000,
     );
     expect(offTask.assigned_device).toBeNull();
@@ -295,7 +295,7 @@ test('@E2E-61 @needs-vm no approval as a precondition: switches, operator subscr
     const openTask = await agentTool(
       orchestrator,
       'founder',
-      ['task', 'create', '--wg', onWg, '--text', PROMPT.open],
+      ['task', 'create', '--no-coordinator', '--wg', onWg, '--text', PROMPT.open],
       120_000,
     );
     expect(openTask.assigned_device).toBe(device);
@@ -324,7 +324,7 @@ test('@E2E-61 @needs-vm no approval as a precondition: switches, operator subscr
       const created = await agentTool(
         orchestrator,
         'founder',
-        ['task', 'create', '--wg', subWg, '--text', prompt],
+        ['task', 'create', '--no-coordinator', '--wg', subWg, '--text', prompt],
         120_000,
       );
       expect(created.assigned_device).toBeNull(); // the organization's device is assigned already
@@ -468,7 +468,7 @@ test('@E2E-61 @needs-vm no approval as a precondition: switches, operator subscr
     const creditTask = await agentTool(
       orchestrator,
       'founder',
-      ['task', 'create', '--wg', onWg, '--text', PROMPT.credit],
+      ['task', 'create', '--no-coordinator', '--wg', onWg, '--text', PROMPT.credit],
       120_000,
     );
     closeLater.push(['founder', creditTask.task_id as string]);

@@ -238,7 +238,7 @@
                   },
                   "reasons": {
                     "type": "object",
-                    "description": "how many wait for each reason: turn (an older start of the device goes first), busy (the device holds another grant), disk (the disk does not fit now), moving (the task moves to another device), refused (the device refused its grant), new (not judged yet)",
+                    "description": "how many wait for each reason: turn (an older start of the device goes first), busy (the device holds another grant), disk (the disk does not fit now), moving (the task moves to another device), refused (the device refused its grant), ineligible (no device of the workgroup may take the placed test run now, ADR-1776), new (not judged yet)",
                     "propertyNames": {
                       "enum": [
                         "turn",
@@ -246,6 +246,7 @@
                         "disk",
                         "moving",
                         "refused",
+                        "ineligible",
                         "new"
                       ]
                     },
@@ -662,6 +663,49 @@
         "memory_devices"
       ],
       "additionalProperties": false
+    },
+    "hub_starts": {
+      "description": "the hub's own starts, counted from the memory of the hub process when the answer is made (agent_hub.health.restarts, contracts/changes/FLEET-HUB-STARTS.md): last_start the time this process recorded its start, starts_1h and starts_24h the starts of the last hour and 24 hours with this one, unclean_24h those of the 24 hours whose process before ended without its orderly stop (a kill for memory among them), oom_kill the processes the kernel killed for memory in the hub's container since its cgroup was created (cgroup v2 memory.events; null where the hub cannot read it); null until the process recorded its start. Absent from an older hub",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "last_start": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "starts_1h": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "starts_24h": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "unclean_24h": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "oom_kill": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "../common.json#/$defs/count"
+                }
+              ]
+            }
+          },
+          "required": [
+            "last_start",
+            "starts_1h",
+            "starts_24h",
+            "unclean_24h",
+            "oom_kill"
+          ],
+          "additionalProperties": false
+        }
+      ]
     }
   },
   "required": [

@@ -1926,6 +1926,10 @@ Per session (created by `agent-guest-control`):
     The idle suspend leaves such a session alone as well, also before its pairing.
     Every other session, an older guest and a session the hub lists without the mark keep the limits above; stops,
     revocations, pauses and the other bounds are unchanged.
+  - The bound counts from the unit's start; every suspend and resume starts a new unit.
+    The hub orders `rest_at_limit` for every main session with a lifetime (device state, task 01a29fc0), and the runner passes it to a guest with the change `RUNTIME-LIMIT-RESTS` as `limits.rest_at_limit` (`agent_runner.sessions.lifetime`).
+    When `RuntimeMaxSec` ends the unit of such a session while it rests between turns (`idle`), the guest ends it `suspended`, as after the idle suspend, and not `failed` (`agent_guest.sessions.rests_at_limit`).
+    Its subagents and VMs stay, and its next wake resumes it in a new unit; within a turn, or without the order, it fails `agent_exited` as before.
 
 - Landlock launcher `agent_guest/sandbox/landlock.py` (stdlib `ctypes`, run as
   `python3 -I /opt/agent-guest/agent_guest/sandbox/landlock.py <args> -- /opt/claude/claude …`): requires ABI ≥ 4
@@ -3507,15 +3511,24 @@ On a platform device whose hub names `relay` in `central.functions` (a valid cen
 The second agent program (`codex-app-server`, family `openai`) runs exactly like the first, and its credentials are
 handled exactly like the first program's (ADR-1027 and ADR-538 as amended by PR-0).
 Where the session's VM takes the
-relay form (§10.2a) nothing changes; otherwise the runner provisions the direct form:
+relay form (§10.2a) the central executor opens the same records (`relay.resolver.ExecutorResolver`): the owner's own
+record for an order `own`, and for an order `shared` the organization's `openai_subscription` record with exactly the
+ordered ID, only while the executor holds the organization's credential key (else `unreadable`, never another record
+and never the owner's own); only the central executor's cache of that record follows the organization's change notice
+(`credentials.identities.refresh` with `cache.ORG_KINDS`, [KONZEPT E-95](../KONZEPT.md#e-95): no other device reads an organization's key),
+and the session keeps the label `subscription` (`model.ordered.label_of`).
+Otherwise the runner provisions the direct form:
 
 - **Records.**
   The owner's `openai_api_key` (`{key}`) and `openai_subscription` (`{token, refresh_token, account_id,
   expires_at, kind: "oauth_login"}`) are owner records under `CK`, opened like `anthropic_api_key` and
   `claude_subscription` (`model.provision.CREDENTIAL_KINDS` per family, `model.ordered._program_own`).
-  Only an own
-  record exists for the family: an order of `platform`, of a shared subscription or of a token file is
-  `order_invalid`.
+  The organization's subscription of the family (ADR-1882 as amended on 2026-12-21, an order `shared` with the
+  record's ID) has no direct form: only a central executor's relay opens it (above; [KONZEPT E-95](../KONZEPT.md#e-95), ADR-1892 §6 as
+  amended), so on the direct path a start, resume or renewal under such an order is `order_invalid`
+  (`model.ordered._program_own`, `model.gateways._ordered_entry`), the gateway keeps no token of it and never takes the
+  owner's own record in its place, and the session takes the hub's next order.
+  An order of `platform`, of a shared API key or of a token file is `order_invalid` as well.
   A start makes the check of production logs (`outside`, ADR-775 §3): the models are not Anthropic's.
 - **Program of the session.**
   Every provisioning keeps the program the session runs, a start or resume as well as a renewal that follows an order
@@ -3575,7 +3588,11 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   (`login.program_login`), on the devices where the first program's login runs, a central executor too (decision A
   of the ADR-1027 amendment: the login takes the first program's paths only): the program's device-code login
   (the pinned build at `<payload>/host/bin/codex`, an absolute path fixed in the code, `config.PROGRAM_LOGIN_ARGV`, no device setting) answers `authorize {url, user_code}`, the result is stored as the owner's record under `CK`
-  (`PUT /v1/device/credentials/{owner}/openai_subscription`), never in the central store; any other body fails
+  (`PUT /v1/device/credentials/{owner}/openai_subscription`) - for a request that names an organization (an admin's
+  `program login --org`, ADR-1882 as amended on 2026-12-21), which the hub sends only to a central executor that holds
+  the organization's credential key ([KONZEPT E-95](../KONZEPT.md#e-95)), as the organization's record under that key
+  (`PUT /v1/device/credentials/{org}/openai_subscription`) -, never in the central
+  store; any other body fails
   `upstream_error`.
   `model.login` stays only the central executor's (`central_models.handlers.model_login`).
   The program's command runs like the first program's login command, as a process of the device in a
@@ -3594,7 +3611,9 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   The runner announces the device feature `login.program` on its live channel (`Agent-Features`, `sync.ws.program_login_ready`) only while it offers the first program's logins too (`login_ready`), its login area handles `program.login` and that command resolves, with the same lookup as the doctor check (`login.relay.resolved`);
   it checks this at every connection and after every heartbeat, a central executor included, and the hub sends `program.login` only to a device that announced it.
 - **Renewal of the login.**
-  One renewing party: the device the hub names in `quota_poll_owners` renews the login
+  One renewing party: the device the hub names in `quota_poll_owners` renews the login (for the organization's
+  record a central executor that holds its credential key; the hub takes that renewal from no other device, ADR-1892
+  section 6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95))
   `renewal.RENEW_BEFORE_S` before it expires at the program's token endpoint (`config.PROGRAM_TOKEN_URL`, fixed in the
   code) with the program's grant, and only towards a hub
   with `subscriptions.api >= 7`, which accepts the write (no rotation without the write path).
@@ -3690,7 +3709,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the
   pool's entry `sub-<id>` (identity of the coming version) and the sessions of this device bound to it are provisioned
   at once (`model.gateways.hand_over`; a failure only logs `runner.renewal hand_over_failed`).
-- The second program's subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): only a central executor reads the quota of the owner's login, when it is the polling device of the owner, after the login's renewal in the same tick, only towards a hub with `subscriptions.api >= 8`.
+- The second program's subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): only a central executor reads the quota of the owner's login, when it is the polling device of the owner, after the login's renewal in the same tick, only towards a hub with `subscriptions.api >= 8`;
+  an organization that holds the record (ADR-1882 as amended on 2026-12-21) is such an owner, measured by the central executor the hub elects for it (ADR-1892 section 6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95)).
   A device that is no central executor (`central.role.acting`), and so every device that provides VMs, never reads it: it opens no login for it, fetches no record for it and never asks the endpoint.
   Decision of 2026-12-22 (orchestrator in the owner's mandate of 2026-12-19 "decide yourself", variant B): the second program's quota is read only by a central executor, because decision A of KONZEPT E-78 allows no further extension of the open deviation of rule E-62 (condition 4); ADR-1027 §2.
   Without a central executor nothing reads that quota and the hub keeps no quota limit of it; the program's tasks still run, and their limits come from the provider's `429` answers.
@@ -5114,17 +5134,20 @@ Pipeline for every `request_operation`:
     an added `ci` is written last, after every other write succeeded;
     a refused write fails `upstream_error` as `Label <name> refused by <writer>: <call> answered HTTP <status> (<kind>): <GitHub's message>` (masked),
     followed by `; already written: <+a, -b or nothing>; not written: <the refused write and the rest>.` (the earlier writes stay)
-    → `draft` other than the current state: GraphQL `convertPullRequestToDraft` / `markPullRequestReadyForReview` with the node id (the one GraphQL mutation of the runner, ADR-1298's allowlist: REST cannot change the draft state;
+    → `draft` `true` on a pull request that is no draft: GraphQL `convertPullRequestToDraft` with the node id (the one GraphQL mutation of the runner, ADR-1298's allowlist: REST cannot change the draft state;
     `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close;
-    `markPullRequestReadyForReview` only after the Ready rule passed once more right before it (`ready_rule.check`, ADR-1298: the trusted `.github/pr-guard.json`, then the A38 review comments of the head with `review_rule`; else `rights_denied` with `ready_rule=<code>` and the log line `runner.github ready_refused`) and under its permit (`ready_rule.permit`)
+    `draft` `false` on a draft writes nothing (WP-29b of ADR-1932, ADR-1939): the hub decided Ready at the
+    registration (check H3e on `ready_target`) and its own writer marks the draft ready; without the hub's acceptance
+    (`checked.ready_target`, a hub below `limits.api` 9) `rights_denied` with `ready_rule=hub_outdated` and the log
+    line `runner.github ready_refused`, checked right after the first read, before any write
 - Type: Ready chokepoint of the GitHub client (ADR-1298, `ready_shapes`, `client.ReadyRefused`)
   - Steps: before every write request, after the name rule: a GraphQL `query` that names `markPullRequestReadyForReview` (any case, any whitespace inside, aliased or beside other mutations), any write to the list of pull requests without `draft: true` and any other write to a path of pull requests with `draft` other than `true`
     (a path of pull requests: one whose normalised reading of its percent escapes is as a whole `/repos/{o}/{r}/pulls[/{n}]` or `/repositories/{id}/pulls[/{n}]`, any case, with `/api/v3` or no prefix, `ready_shapes.pull_routes`; a path still escaped counts as a create)
-    are refused before they are sent, unless the permit of the Ready rule names exactly that pull request (its node id, `owner/name#n` of `/repos/{o}/{r}/pulls/{n}`),
+    are refused before they are sent - since WP-29b no runner path sets a permit for them (the hub writes Ready, ADR-1939) -,
     and a REST create only under the CI controller's sealed release permit of exactly its repository, head and base, which `ready_shapes.release_permit` gives only for a release rule of the repository from its own branch (`ready_shapes.release_create`, 16-ci-runners.md section 18.2);
     the query string of every write (of its path or URL and its `params`, every decoded reading, keys and values; `ready_shapes.query_refusal`, shared with `web.request`) refuses when it names either mutation, or `draft` other than `true` on a path of pull requests;
     every GraphQL write whose query text contains `createPullRequest` or `revertPullRequest` anywhere (any case, also in a comment or a string) is refused and never permitted, draft or not: the platform opens pull requests over REST only;
-    a GraphQL mutation goes out only when every top-level field of every mutation of its document is on the allowlist of the mutations the runner sends (`ready_shapes.ALLOWED_MUTATIONS`: `convertPullRequestToDraft`, `markPullRequestReadyForReview` under the permit;
+    a GraphQL mutation goes out only when every top-level field of every mutation of its document is on the allowlist of the mutations the runner sends (`ready_shapes.ALLOWED_MUTATIONS`: `convertPullRequestToDraft` only, since WP-29b;
     `ready_shapes.mutation_refusal`, read by `graphql_fields.mutation_fields`), judged only for a write to a GraphQL endpoint (`ready_shapes.graphql_path`: a last path segment `graphql` in any decoded reading, `/graphql` or `/api/graphql`, or a path still escaped)
     and there for a query of `graphql_read` whose text contains the word `mutation`; a REST body that merely contains the word goes out; a document it cannot classify is refused;
     an operation's refusal is `rights_denied` with `ready_rule=ready_not_permitted`;
@@ -5166,9 +5189,10 @@ its lane: writes always (and every further request of a step that sent a write t
 not the mint of an App token), background work (the conflict watch, outcome reads, the auto-merge facts of the watch's rounds) only above 30 % of the quota owner's budget, reads
 only above 5 % and, below 50 % while the budget would not last to the reset at its pace, only within their session's
 even part of the window (a session's own reads; neither background work for it nor its writes are counted); a held request
-is a retryable `rate_limited` failure until the reset - for the fair share until the budget is on pace again, below a
-floor of the hub's view at most until that view runs out (`quota.Budget.recheck`, ADR-1051 addendum of 2026-12-21),
-when the scheduler admits it or holds it again - (held or waited by the pipeline, §12 step 3).
+is a retryable `rate_limited` failure until its next check, never past the reset - for the fair share until the budget
+is on pace again, below a floor of the hub's view at most until that view runs out, below the daemon's own floor at
+most `quota.OWN_FLOOR_RECHECK_S` (`quota.Budget.recheck`, ADR-1051 addenda of 2026-12-21 and 2026-12-22), when the
+scheduler admits it or holds it again - (held or waited by the pipeline, §12 step 3).
 The repository and the checks of a commit named by its SHA are answered from
 the kept answer for 5 min and 60 s (never for the gates of `github.merge`, never a repository answer without push
 permission - except a GitHub App's, which writes what its installation grants, never by that answer, so its read

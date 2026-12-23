@@ -230,3 +230,69 @@ def test_a_check_prepared_for_a_signature_that_does_not_verify_keeps_none(checks
     assert verdict.prepare(*stored, signer.sig_public()).result(timeout=30) == 1
     assert verdict.prepare(*stored, Identity.generate().sig_public()).result(timeout=30) is None
     assert len(checks) == 2
+
+
+def test_an_empty_held_block_hands_nothing_to_the_worker(checks: list[bytes]) -> None:
+    """A `held` block in which `prepare` gets no check gives the worker no job, and the next check outside a block
+    goes to the worker at once again (`held` resets the held checks when it ends)."""
+    with verdict.held():
+        pass
+    _settle()
+    assert checks == []
+    owner, signer = str(uuid7()), Identity.generate()
+    record = _sealed(str(uuid7()), owner, signer)
+    stored = (canonical(record["header"]).decode("ascii"), b64u_decode(record["ct"]), b64u_decode(record["sig"]))
+    assert verdict.prepare(*stored, signer.sig_public()).result(timeout=30) == 1
+    assert len(checks) == 1
+
+
+def test_a_held_block_hands_its_checks_to_the_worker_when_it_ends(checks: list[bytes]) -> None:
+    """`verdict.held` (the rotation of an organization's key, `orgowned.rotate_org`): the checks `prepare` gets inside
+    the block wait until it ends - also through a nested block - and are then all made by the worker, each with its
+    result in its future; none is skipped."""
+    owner, signer = str(uuid7()), Identity.generate()
+    stored: list[tuple[str, bytes, bytes]] = []
+    for _ in range(3):
+        record = _sealed(str(uuid7()), owner, signer)
+        header = canonical(record["header"]).decode("ascii")
+        stored.append((header, b64u_decode(record["ct"]), b64u_decode(record["sig"])))
+    with verdict.held():
+        first = verdict.prepare(*stored[0], signer.sig_public())
+        with verdict.held():
+            second = verdict.prepare(*stored[1], Identity.generate().sig_public())
+        third = verdict.prepare(*stored[2], signer.sig_public())
+        _settle()
+        assert checks == []
+        assert [first.done(), second.done(), third.done()] == [False, False, False]
+    assert [first.result(timeout=30), second.result(timeout=30), third.result(timeout=30)] == [1, None, 1]
+    assert len(checks) == 3
+    # outside a block a check goes to the worker at once, as before
+    _settle()
+    assert verdict.prepare(*stored[0], signer.sig_public()).result(timeout=30) == 1
+
+
+def test_a_failing_check_in_a_held_block_ends_in_its_future_and_the_next_check_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A check of a `held` block that fails with something other than a `CryptoError` carries exactly that error in
+    its future, as `ThreadPoolExecutor.submit` does, and the next check of the same block still gets its result."""
+    owner, signer = str(uuid7()), Identity.generate()
+    stored: list[tuple[str, bytes, bytes]] = []
+    for _ in range(2):
+        record = _sealed(str(uuid7()), owner, signer)
+        header = canonical(record["header"]).decode("ascii")
+        stored.append((header, b64u_decode(record["ct"]), b64u_decode(record["sig"])))
+    error = RuntimeError("check failed")
+    original = credential_format.verify_credential
+
+    def failing(record: Any, key: bytes) -> dict[str, object]:
+        if b64u_decode(record["sig"]) == stored[0][2]:
+            raise error
+        return original(record, key)
+
+    monkeypatch.setattr(credential_format, "verify_credential", failing)
+    with verdict.held():
+        broken = verdict.prepare(*stored[0], signer.sig_public())
+        following = verdict.prepare(*stored[1], signer.sig_public())
+    assert broken.exception(timeout=30) is error
+    assert following.result(timeout=30) == 1

@@ -57,6 +57,8 @@ Json = dict[str, Any]
 CANARIES = ("canary-prompt-7f3a", "canary-whiteboard-91bc", "canary-credential-0d2e", "canary-community-5c1d")
 DIRECT_MESSAGE = "01930028-0000-7000-8000-0000000000d1"
 """The ID of the estate's direct message (ADR-1050)."""
+LAUNCHER_ORDER = "01930028-0000-7000-8000-0000000000d2"
+"""The ID of the estate's queued start of the minimal VM launcher, with boot data (ML-03)."""
 CONTENT_SIZE = contents.CAP_BYTES + 1
 """The size of the estate's event content above the cap that the cleanup class removes (`Estate._stored_content`)."""
 
@@ -789,6 +791,22 @@ class Estate:
                 (self.session, device.id, "0123456789abcdef", now, now + timedelta(minutes=2), now, now),
             ),
             (
+                # a test run of the session placed by the hub (ADR-1776, migration 20261219103000_run_placement):
+                # its closed ticket of kind `run` and the attempt that ended on the device, both kept as their record
+                "INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, kind, created_at,"
+                " expires_at, retry_at, target, closed_at, operation_id)"
+                " VALUES (%s, %s, %s, 2, 4096, 'run', %s, %s, %s, NULL, %s, %s)",
+                (self.session, device.id, "fedcba9876543210", now, now + timedelta(minutes=2), now, now, operation),
+            ),
+            (
+                "INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target,"
+                " cpus, memory_mib, disk_mib, state, created_at, expires_at, accepted_at, started_at, ended_at,"
+                " outcome)"
+                " SELECT %s, w.seq, %s, s.id, s.task_id, %s, %s, 2, 4096, 30720, 'ended', %s, %s, %s, %s, %s, 'passed'"
+                " FROM hub.work_start w JOIN hub.session s ON s.id = w.session_id WHERE w.ticket = 'fedcba9876543210'",
+                (new_id(), operation, device.id, device.id, now, now + timedelta(minutes=2), now, now, now),
+            ),
+            (
                 "INSERT INTO hub.dedupe_slot (wg_id, epoch, tag, operation_id, expires_at)"
                 " VALUES (%s, 1, 'tag-1', %s, %s)",
                 (wg, operation, now + timedelta(days=1)),
@@ -1068,6 +1086,34 @@ class Estate:
             (
                 "UPDATE hub.device SET load_score = 63, load_measured_at = %s WHERE id = %s",
                 (now, device.id),
+            ),
+            # a queued start of the minimal VM launcher with its boot data, which no export carries (ML-03, migration
+            # 20261222201830_launcher_orders), and the newest report of the device
+            (
+                "INSERT INTO hub.launcher_order (id, device_id, kind, spec, boot, state, created_at, expires_at)"
+                " VALUES (%s, %s, 'start', %s, %s, 'queued', %s, %s)",
+                (
+                    LAUNCHER_ORDER,
+                    device.id,
+                    Jsonb({"name": "vm-1", "image": "ubuntu-24.04", "cpus": 1, "memory_mib": 2048}),
+                    b"#cloud-config\nenrollment: single-use\n",
+                    now,
+                    now + timedelta(minutes=10),
+                ),
+            ),
+            (
+                "INSERT INTO hub.launcher_report (device_id, received_at, measured_at, version, uptime_s, instances,"
+                " images, capacity, health, running) VALUES (%s, %s, %s, '1.0.0', 3600, %s, %s, %s, %s, %s)",
+                (
+                    device.id,
+                    now,
+                    now,
+                    Jsonb([{"name": "vm-1", "state": "running"}]),
+                    Jsonb([{"name": "ubuntu-24.04"}]),
+                    Jsonb({"cpus": 8, "memory_mib": 16384}),
+                    Jsonb({"ok": True}),
+                    Jsonb([]),
+                ),
             ),
             (
                 "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, cpu_ratio, mem_used_bytes,"

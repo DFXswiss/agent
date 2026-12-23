@@ -44,7 +44,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   nothing. A change derives the task again (its attention record shows `quota_wait` / `quota_choice` while its main
   session waits). With `cause: github_quota` (HOT-52) the item is instead the GitHub quota wait of the session's
   operations: `session.github_wait_until` / `github_wait_at` the same way (the model-quota wait stays as it is); the
-  task shows `working/github_wait` with that time while a live session of it waits. With `cause: model_retry` (FIX-02
+  task shows `working/github_wait` with that time while a live session of it waits. Every report that names a new end
+  of that wait is a defect (ADR-1914): the audit row `github.quota_wait` and the counter of the lane `operation`
+  (`agent_hub.github_budgets.defects`). With `cause: model_retry` (FIX-02
   amendment 2026-12-11) it is the time the platform continues by itself the turn a model error ended
   (`agent_runner.model.retry`; null: none is due any more): `session.retry_wait_until` / `retry_wait_at` the same way;
   the task shows `working/model_retry` with that time while a live session of it waits. A session that ended
@@ -109,6 +111,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.central import channel, relay
 from agent_hub.central import store as central_store
 from agent_hub.errors import HubError
+from agent_hub.github_budgets import defects
 from agent_hub.models import access, dfx, limits, pending, quotas
 from agent_hub.notifications import rules
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
@@ -221,21 +224,31 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     leaves no decision. A reading of the owner's own subscription the usage endpoint refused (`unavailable`) ends no
     limit either, but the usage area dropped the windows read before it (`hub.quota_snapshot`) or stored it as the
     family's reading, and released the observed limit (`hub.quota_limit`): those of a former login - a new version is
-    polled at once - no longer hold its sessions, so the hub decides again for the sessions that wait on it."""
+    polled at once - no longer hold its sessions, so the hub decides again for the sessions that wait on it.
+
+    A reading of a family whose owner is an organization holding the family's subscription as its primary record
+    (`access.org_record`, ADR-1882 as amended on 2026-12-21) is the reading of that record as well: its sessions are
+    ordered under the record's ID (`access.org_program_step`), so the reading is applied to the record's key too
+    (`limits.read`, `limits.sessions_on`, `_serve`; module docstring of `agent_hub.models.limits`, "A record that works
+    again")."""
     if binding.family_ignored(body.family):
         return
+    keys: list[str]
     if body.family is not None:
         # the list the usage area's handler of this item read already (kept on the item context, read once)
         if binding.family_refused(body.family, item.device, binding.measuring(item)):
             raise HubError("forbidden")  # only a central executor reads that quota, as the usage area's handler says
-        key = limits.own_key(body.owner_id, body.family)
+        keys = [limits.own_key(body.owner_id, body.family)]
+        held = access.org_record(item.connection, UUID(str(body.owner_id)), f"{body.family}_subscription")
+        keys += [] if held is None else [str(held)]
     else:
-        key = body.subscription_id or limits.own_key(body.owner_id)
+        keys = [body.subscription_id or limits.own_key(body.owner_id)]
     if body.unavailable:
         if body.subscription_id is None:
-            _again(item, access.READING, limits.sessions_on(item.connection, [key], waiting=True))
+            _again(item, access.READING, limits.sessions_on(item.connection, keys, waiting=True))
         return
-    _read(item, [(key, [entry.model_dump() for entry in body.windows], moment(body.fetched_at))])
+    windows = [entry.model_dump() for entry in body.windows]
+    _read(item, [(key, windows, moment(body.fetched_at)) for key in keys])
 
 
 def _online(item: ItemContext) -> relay.Online:
@@ -405,8 +418,9 @@ def switch_notice(item: ItemContext, body: AuditBody) -> None:
 
 
 def session_wait(item: ItemContext, body: SessionWaitBody) -> None:
-    """Store the wait of a session (module docstring)."""
-    _org, _wg, task_id, session = session_on_device(item, body.session_id)
+    """Store the wait of a session (module docstring); a new end of a GitHub quota wait is a defect (ADR-1914,
+    `agent_hub.github_budgets.defects.session_wait`)."""
+    org, wg, task_id, session = session_on_device(item, body.session_id)
     task = cast(TaskRow, lock_task(item.connection, task_id))
     until = None if body.wait_until is None else moment(body.wait_until)
     if body.cause in KEPT_APART:
@@ -419,6 +433,10 @@ def session_wait(item: ItemContext, body: SessionWaitBody) -> None:
             (until, moment(body.at), session, moment(body.at), until),
         ).fetchone()
         if changed is not None:
+            if body.cause == GITHUB_QUOTA and until is not None:
+                at = min(moment(body.at), item.now)
+                found = defects.SessionWait(org, wg, task_id, session, item.device, at, until)
+                defects.session_wait(item.connection, found, item.now)
             refresh_task(item.connection, task, item.now, Actor("device", item.device), item.effects)
         return
     choice = body.dfx_choice and until is not None

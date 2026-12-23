@@ -39,6 +39,7 @@ elsewhere it checks the clone as it is and fetches nothing. Its findings fail th
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
@@ -48,6 +49,7 @@ import sysconfig
 import tomllib
 from importlib.util import find_spec
 from pathlib import Path
+from typing import cast
 
 ROOT = Path(__file__).resolve().parents[1]
 LIST = ROOT / "tests" / "platform" / "light-consistency.json"
@@ -135,13 +137,26 @@ def unfit(root: Path) -> list[str]:
     return problems
 
 
+def _shard_seconds(table: Path) -> dict[str, float]:
+    """The measured seconds per test file of the shard table `table`, read by `scripts/pytest_shard.py` (`scripts/` is
+    no package and not on mypy's path)."""
+    spec = importlib.util.spec_from_file_location(
+        "light_consistency_pytest_shard", Path(__file__).with_name("pytest_shard.py")
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return cast(dict[str, float], module.load_seconds(table))
+
+
 def command(suite: str, tests: list[str]) -> list[str]:
     """The command that runs exactly `tests` of `suite`."""
     if suite == "platform":
         # Start the longest files on separate workers. The default node-count batches left the slow
         # repository scans near the end of the run (49.7 s for the last progress line of 50542480146).
         # Use the existing shard measurements only for ordering. Keep every path and node ID intact.
-        seconds: dict[str, float] = json.loads((LIST.parent / "shard_seconds.json").read_text("utf-8"))["files"]
+        seconds = _shard_seconds(LIST.parent / "shard_seconds")
         ordered = sorted(tests, key=lambda test: -seconds[file_of(test).removeprefix("tests/platform/")])
         return [
             sys.executable,

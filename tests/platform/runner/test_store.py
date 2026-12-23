@@ -498,6 +498,19 @@ TABLES = {
         "result",
         "resources",  # 0056 (ADR-390): the size the run got and why
         "cpus",  # 20261214120000_vm_size_cores: the cores of the run's VM
+        "placement_id",  # 20261219105701_placed_runs (ADR-1776): the attempt the hub placed the run's VM on
+    ],
+    # the sealed result of a run placed on this device until its source took it (ADR-1776, 20261219105701_placed_runs)
+    "placed_result": [
+        "placement_id",
+        "operation_id",
+        "session_id",
+        "source",
+        "sealed",
+        "sig",
+        "outcome",
+        "kept_at",
+        "keep_until",
     ],
     # 0028 (KOR-44, ADR-085): platform browser sessions
     "browser_session": [

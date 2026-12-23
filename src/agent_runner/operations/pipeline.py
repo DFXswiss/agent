@@ -53,12 +53,12 @@
    **GitHub's quota** (HOT-52): a check that fails while the GitHub account's request quota is used up (the client
    noted it, `github.quota.NOTE`) is held the same way with the reason `github_quota`, whatever the code of the
    failure: until `QUOTA_HOLD_S` after the request, checked again once the wait the client noted has passed - the
-   quota's reset, or below a floor of the hub the end of the hub's view that named it (`quota.Budget.recheck`) - with
-   no request to GitHub before, then it goes on by itself or is held again. Nobody is asked to do anything, so there is
-   no `waiting` event and no `HOLD_MAX`; at `until` it is rejected with `QUOTA_TIMEOUT`. A check that failed with
-   `upstream_error` after a request found GitHub unreachable or failing (`quota.Note.transient`; after a reset every
-   waiting step asks at once) is held the same way with the reason `github_unavailable` and checked again after
-   `UNAVAILABLE_RECHECK_S`.
+   quota's reset, or below a floor of the hub the end of the hub's view that named it, or below the daemon's own floor
+   at most `quota.OWN_FLOOR_RECHECK_S` (`quota.Budget.recheck`) - with no request to GitHub before, then it goes on by
+   itself or is held again. Nobody is asked to do anything, so there is no `waiting` event and no `HOLD_MAX`; at
+   `until` it is rejected with `QUOTA_TIMEOUT`. A check that failed with `upstream_error` after a request found GitHub
+   unreachable or failing (`quota.Note.transient`; after a reset every waiting step asks at once) is held the same way
+   with the reason `github_unavailable` and checked again after `UNAVAILABLE_RECHECK_S`.
    **Telling it** (HOT-52, `GITHUB_WAITS`): while an operation waits for GitHub (held, or an executor waiting for the
    reset), its `pending` answer carries `waiting {reason, until, message}` (`waiting_of`); a guest that knows it
    (`guest_features.WAITING`) gets that answer at once (`_tell_waiting`) and the final one with `operation.finished`;
@@ -141,7 +141,17 @@ from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import app as github_app
-from agent_runner.github import dispatch_facts, identity, label_ci, merge_release, ops, quota, reach, review_once
+from agent_runner.github import (
+    dispatch_facts,
+    identity,
+    label_ci,
+    merge_release,
+    ops,
+    quota,
+    reach,
+    ready_target,
+    review_once,
+)
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import orders, policy
@@ -222,6 +232,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[register.MAC_BOOKING] = decision.mac_booking
     if decision.dispatch_pull is not None and op.type == dispatch_facts.TYPE:
         kept[dispatch_facts.DATA] = decision.dispatch_pull
+    if decision.ready_target and op.type == ready_target.TYPE:
+        kept[ready_target.DATA] = True  # the hub marks the draft ready itself (WP-29b of ADR-1932)
     return kept
 
 
@@ -262,7 +274,7 @@ HANDED_MARKS = ("handed_to", "handed_in")
 (`handed_to`) or took from one (`handed_in`): such an operation found after the update ends visibly (`_withdrawn`)."""
 WITHDRAWN = (
     "The handover of test runs to another device was withdrawn: the hub stores no copy of a workspace (ADR-631,"
-    " addendum of 2026-12-12). Start the run again; it runs on the device of its session."
+    " addendum of 2026-12-12). Start the run again."
 )
 ANSWER_ATTEMPTS = 3
 ANSWER_BACKOFF_S = 1.0
@@ -971,6 +983,7 @@ class Pipeline:
                         github_api_url=self._github_api_url(),
                         dispatch_facts=dispatch_facts.hub_takes_facts(self.env.desired),
                         merge_targets=merge_release.hub_takes_target(self.env.desired),
+                        ready_targets=ready_target.hub_takes(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
@@ -1155,6 +1168,9 @@ class Pipeline:
         elif (decision.state, code, op.type) == ("rejected", "rights_denied", dispatch_facts.TYPE):
             # the hub's check H4c (ADR-1259 section 3): its only rejection of this type with that code, by its reason
             text = dispatch_facts.sentence(decision.dispatch_refused, data.get(dispatch_facts.BASE))
+        elif (decision.state, code, op.type) == ("rejected", "rights_denied", ready_target.TYPE):
+            # the hub's check H3e (WP-29b of ADR-1932): its only rejection of this type with that code, by its reason
+            text = ready_target.message(decision.ready_refused)
         else:
             text = hub_reason(op.type, decision.state, code, needs=decision.outdated_needs)
         return {"code": code, "message": text}

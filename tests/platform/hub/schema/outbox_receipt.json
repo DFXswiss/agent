@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["origin_seq", "bigint"],
+    ["item_kind", "text"],
+    ["item_sha256", "bytea"],
+    ["status", "text"],
+    ["error", "text"],
+    ["received_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["device_id", "origin_seq"],
+  "archive_indexes": [
+    "(device_id)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "archived": true,
+  "not_copied": true,
+  "notes": {
+    "columns": [
+      "receipts of the device outbox (ADR-030, migration 0002)"
+    ]
+  }
+}
