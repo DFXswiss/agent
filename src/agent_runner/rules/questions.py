@@ -9,8 +9,11 @@ alone can do. The hub names the closed list of such reasons in the device state 
   reason, instead of passing it on (`agent_guest.questions`); a subagent gets none (it never asks a person), an older
   guest neither (its contract is closed);
 - the record of what that start handed the guest, in the runner's own store (`runner.session_question_rule`, migration
-  `20261223111312_session_question_rule`): the reasons, or null when it handed none. It survives a restart of the
-  daemon;
+  `20261223111312_session_question_rule`): the reasons, or null when it handed none. The request's rule is kept as
+  `pending` while the start is prepared (`amend`) and becomes the record only once the guest accepted that start - its
+  `session.state sandbox_ready`, seen by the observer `rules.questions` (`observe`, `rules/session_state.py`) - so a
+  start the guest refused, or one the runner prepared again (a retry), never changes what the guest holds. It
+  survives a restart of the daemon;
 - the pre-check of `human.question`, `human.approval` and `person.request` (`check`, registered in
   `op_prechecks.py`): a main session whose newest start handed its guest the rule is refused with
   `question_needs_reason` and the guest's sentence (`agent_guest.questions.REFUSED`) unless its `reason` is one of the
@@ -50,11 +53,20 @@ TYPES = ("human.question", "human.approval", "person.request")
 """The operation types the rule gates (ADR-2194 decision 3: `person.request` follows the same list)."""
 UNUSABLE = "runner.rules question_rule_unusable reason=form"
 """The log line of a start for which the device state named a rule out of form (module docstring)."""
-_RECORD = (
-    "INSERT INTO runner.session_question_rule (session_id, reasons, updated_at) VALUES (%s, %s, now())"
-    " ON CONFLICT (session_id) DO UPDATE SET reasons = EXCLUDED.reasons, updated_at = EXCLUDED.updated_at"
+_PENDING = (
+    "INSERT INTO runner.session_question_rule (session_id, reasons, pending, updated_at)"
+    " VALUES (%s, NULL, %s, now())"
+    " ON CONFLICT (session_id) DO UPDATE SET pending = EXCLUDED.pending, updated_at = EXCLUDED.updated_at"
 )
+"""What a prepared start hands (`amend`): `{reasons}`, the list or null; what the guest holds is not changed yet."""
+_ACCEPTED = (
+    "UPDATE runner.session_question_rule SET reasons = CASE WHEN jsonb_typeof(pending->'reasons') = 'array'"
+    " THEN pending->'reasons' END, pending = NULL, updated_at = now() WHERE session_id = %s AND pending IS NOT NULL"
+)
+"""The guest accepted the prepared start (`observe`): what it handed is what the guest holds from now on."""
 _CARRIED = "SELECT reasons FROM runner.session_question_rule WHERE session_id = %s"
+ACCEPTED_STATE = "sandbox_ready"
+"""The guest's `session.state` with which it accepted a start (`agent_guest.sessions`, the create and the resume)."""
 
 
 class RuleMissing(Exception):
@@ -89,10 +101,17 @@ def _log(context: Any, line: str) -> None:
     context.log.flush()
 
 
-async def _record(pool: Any, session_id: str, reasons: list[str] | None) -> None:
-    """What the newest start of the session handed its guest (module docstring)."""
+async def _prepared(pool: Any, session_id: str, reasons: list[str] | None) -> None:
+    """What the start being prepared hands its guest, kept until the guest accepts it (module docstring)."""
     async with pool.connection() as conn:
-        await conn.execute(_RECORD, (session_id, None if reasons is None else Jsonb(reasons)))
+        await conn.execute(_PENDING, (session_id, Jsonb({"reasons": reasons})))
+
+
+async def observe(_journal: Any, conn: Any, session: LocalSession, body: Mapping[str, Any]) -> None:
+    """The guest's `session.state` of a main session: with `ACCEPTED_STATE` it accepted the prepared start, whose rule
+    is from now on what it holds (module docstring), in the transaction of the journal's record."""
+    if session.depth == 0 and body.get("state") == ACCEPTED_STATE:
+        await conn.execute(_ACCEPTED, (session.id,))
 
 
 async def carried(pool: Any, session_id: str) -> list[str] | None:
@@ -106,8 +125,8 @@ async def carried(pool: Any, session_id: str) -> list[str] | None:
 
 
 async def amend(context: Any, session: LocalSession, request: dict[str, Any]) -> None:
-    """The rule with the start of a main session whose guest applies it, and the record of what the start handed
-    (module docstring): none for a guest without the change and for a rule out of form, which is logged."""
+    """The rule with the start of a main session whose guest applies it, and what the start hands, kept until the guest
+    accepts it (module docstring): none for a guest without the change and for a rule out of form, which is logged."""
     if session.depth != 0:
         return
     rule: dict[str, Any] | None = None
@@ -116,7 +135,7 @@ async def amend(context: Any, session: LocalSession, request: dict[str, Any]) ->
             rule = of(_desired(context))
         except RuleMissing:
             _log(context, f"{UNUSABLE} session={session.id}")
-    await _record(context.pool, session.id, None if rule is None else rule["reasons"])
+    await _prepared(context.pool, session.id, None if rule is None else rule["reasons"])
     if rule is not None:
         request[guest_rule.FIELD] = rule
 

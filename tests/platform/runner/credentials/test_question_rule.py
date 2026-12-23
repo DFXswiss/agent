@@ -28,7 +28,8 @@ from agent_hub.sessions import question_rule as hub_rule
 from agent_runner.operations import checks
 from agent_runner.operations.extensions import CheckFailed, PrecheckResult, prechecks
 from agent_runner.rules import op_prechecks, questions, session_request
-from agent_runner.sessions.extensions import request_amenders
+from agent_runner.sessions import service as session_service
+from agent_runner.sessions.extensions import request_amenders, state_observers
 from agent_runner.sessions.records import LocalSession
 from agent_runner.store.migrate import migrate
 from agent_runner.subagents import guest_features
@@ -102,10 +103,27 @@ def device(monkeypatch: pytest.MonkeyPatch, store: str, desired: dict[str, Any] 
     return SimpleNamespace(pool=Pool(store), log=Log())
 
 
-def start(context: Any, sess: LocalSession | None = None) -> dict[str, Any]:
-    """A start of the session (`amend`); the request it hands the guest."""
+def accept(context: Any, sess: LocalSession | None = None, state: str = questions.ACCEPTED_STATE) -> None:
+    """The guest's `session.state` record of the session, as the runner's journal hands it to the observer the rules
+    area registers (`agent_runner.sessions.journal.session_state`): with `sandbox_ready` the guest accepted the
+    start."""
+    [observer] = [found for found in state_observers() if found.name == "rules.questions"]
+    body = {"state": state, "at": "2026-12-23T00:00:00.000Z"}
+
+    async def observed() -> None:
+        async with context.pool.connection() as conn:
+            await observer.handle(None, conn, sess or session(), body)
+
+    asyncio.run(observed())
+
+
+def start(context: Any, sess: LocalSession | None = None, *, accepted: bool = True) -> dict[str, Any]:
+    """A start of the session (`amend`) that its guest accepted (`accept`) unless not `accepted`; the request it hands
+    the guest."""
     request: dict[str, Any] = {}
     asyncio.run(questions.amend(context, sess or session(), request))
+    if accepted:
+        accept(context, sess)
     return request
 
 
@@ -277,6 +295,57 @@ def test_a_restart_of_the_daemon_keeps_what_each_start_handed(monkeypatch: pytes
     with psycopg.connect(store, autocommit=True) as conn:
         rows = conn.execute("SELECT session_id::text, reasons FROM runner.session_question_rule ORDER BY 1").fetchall()
     assert rows == [(checked.id, list(REASONS)), (unchecked.id, None)]
+
+
+def test_the_record_follows_only_a_start_the_guest_accepted(monkeypatch: pytest.MonkeyPatch, store: str) -> None:
+    """Review 2 at 60f3a92: the request's rule becomes the record only when the guest accepted that start, so the
+    pre-check always follows what the guest holds - not a start the runner prepared and the guest refused or never
+    took, also across a retried hand-over and a change of the switch between two starts."""
+    on = device(monkeypatch, store, ON)
+    assert start(on, accepted=False) == {"question_rule": RULE}  # handed, but the guest never took it
+    assert check(on, "human.question", params("human.question")) == PrecheckResult()
+    accept(on, state="agent_starting")  # another record of the guest is no acceptance
+    assert check(on, "human.question", params("human.question")) == PrecheckResult()
+    assert start(on) == {"question_rule": RULE}  # the hand-over tried again, and accepted
+    assert refused(on, "human.question", params("human.question"))["code"] == "question_needs_reason"
+    off = device(monkeypatch, store, OFF)  # the switch went off: the next start hands no rule ...
+    assert start(off, accepted=False) == {}
+    # ... and until its guest takes that start, it still holds the rule of the start before
+    assert refused(off, "human.question", params("human.question"))["code"] == "question_needs_reason"
+    accept(off)
+    assert check(off, "human.question", params("human.question")) == PrecheckResult()
+    accept(off)  # the same record again changes nothing
+    assert check(off, "human.question", params("human.question")) == PrecheckResult()
+
+
+def test_a_subagents_record_is_never_written(monkeypatch: pytest.MonkeyPatch, store: str) -> None:
+    ctx = device(monkeypatch, store, ON)
+    child = session(depth=1, session_id="0193000b-0000-7000-8000-0000000000cc")
+    assert start(ctx, child) == {}
+    with psycopg.connect(store, autocommit=True) as conn:
+        rows = conn.execute("SELECT 1 FROM runner.session_question_rule WHERE session_id = %s", (child.id,)).fetchall()
+    assert rows == []
+
+
+def test_the_rule_is_read_from_the_device_state_of_the_running_session_service(
+    monkeypatch: pytest.MonkeyPatch, store: str
+) -> None:
+    """The real lookup of the last reconcile's device state (`questions._desired`): a daemon whose session area has not
+    built its service yet hands no rule; with it, the rule its device state names."""
+
+    async def current_guest(_pool: Any, _vm: str | None, _feature: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(questions, "current_guest", current_guest)
+    ctx = SimpleNamespace(pool=Pool(store), log=Log())
+    assert questions._desired(ctx) is None
+    assert start(ctx) == {}
+    service = session_service.SessionService.__new__(session_service.SessionService)
+    service.env = SimpleNamespace(desired=ON)  # type: ignore[assignment]
+    setattr(ctx, session_service.ATTRIBUTE, service)
+    assert questions._desired(ctx) == ON
+    assert start(ctx) == {"question_rule": RULE}
+    assert refused(ctx, "human.question", params("human.question"))["code"] == "question_needs_reason"
 
 
 def test_the_prechecks_are_registered() -> None:
