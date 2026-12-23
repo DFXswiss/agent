@@ -50,6 +50,14 @@ NOT_HELD = [
     {"kept": True, "facts": {**FACTS, "release": True}},  # GitHub decides a release pull request
     {"kept": True, "facts": {**FACTS, "default_branch": None}},
     {"kept": True, "facts": {**FACTS, "number": 2}},
+    # a field outside the contract: never a default, GitHub answers (`hubpull._rest`)
+    {"kept": True, "facts": {**FACTS, "title": None}},
+    {"kept": True, "facts": {**FACTS, "state": "reopened"}},
+    {"kept": True, "facts": {**FACTS, "draft": "yes"}},
+    {"kept": True, "facts": {**FACTS, "author": 7}},
+    {"kept": True, "facts": {**FACTS, "base": ""}},
+    {"kept": True, "facts": {**FACTS, "labels": "bug"}},
+    {"kept": True, "facts": {**FACTS, "labels": ["bug", 7]}},
     {"kept": True, "pull": {}},  # the brief answer of a hub that ignored the query
     HubRefusal(400, "request_invalid"),  # the switch off, or a hub of before the query
     HubRefusal(404, "not_found"),  # a hub of before the route
