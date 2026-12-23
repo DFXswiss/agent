@@ -10,6 +10,15 @@ marks a pull request whose text changed outside the platform).
 - **Rule** (`rule_at`): the `Visible summary:`, `Title:` and `Required sections:` lines of the repository's
   `CONTRIBUTING.md` (`.github/`, the root, `docs/`: GitHub's own order) at the base branch (`text_rules.repo_rule`); a
   file without the summary line, or no file, is the team rule, which requires no title prefix and no section.
+- **A missing path** (`contributing`, `ABSENT`; 2026-12-23): a `404` carries no `ETag`, so every read of a path the
+  repository does not have (`.github/CONTRIBUTING.md` of a repository that keeps the file at its root) was sent and
+  counted again. A daemon's client (`GitHubClient.fresh`) keeps such a `404` in its response cache, by token key,
+  repository, base ref and path, and does not ask for that path again for `quota.FRESH_REPO_S` (the window GitHub's
+  answer of the repository itself is kept for); the meter counts the skipped read as `fresh`. Neither a push nor a
+  write ends it: the feed's events name no branch of a push, and every push of any branch would end it. So a
+  `.github/CONTRIBUTING.md` newly added on the base is seen by the comment gate and the watch at most one window
+  late. The types of `quota.UNFRESH_KINDS` (`github.merge`) always ask, as before, and a path they find again ends its
+  mark at once. An existing file keeps its `ETag` (a `304` is not counted).
 - **Markdown-only** (`markdown_only`, `compared`): the guard's own definition (`agent_cli.readme_only`): every changed
   path - and the old path of a rename or copy - ends with `.md`, and at least one path changed; a pull request without
   a changed file (a draft opened before any code) is not Markdown-only. An existing pull request: its changed files
@@ -37,7 +46,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_cli import readme_only
-from agent_runner.github import ops, text_rules
+from agent_runner.github import ops, quota, text_rules
 from agent_runner.github.client import GitHubClient, GitHubError
 
 CONTRIBUTING = (".github/CONTRIBUTING.md", "CONTRIBUTING.md", "docs/CONTRIBUTING.md")
@@ -66,16 +75,46 @@ class Facts:
     """The pull request changes `CEILING` or more files: not Markdown-only (`text_rules.MANY_FILES`)."""
 
 
+ABSENT = "absent "
+"""The prefix of the response cache's key of a missing path (`contributing`): no request's address starts with it, so
+no request is ever answered from such an entry."""
+
+
+def _absent_key(client: GitHubClient, repo: str, path: str, ref: str | None) -> tuple[str, str]:
+    """The response cache's key of `path` missing in `repo` at `ref`, for the client's token key."""
+    return client.cache_key, f"{ABSENT}{repo.lower()}/{path}?ref={ref or ''}"
+
+
+def _known_absent(client: GitHubClient, key: tuple[str, str]) -> bool:
+    """Whether GitHub answered the read `404` less than `quota.FRESH_REPO_S` ago (module docstring, "A missing path");
+    never for a type of `quota.UNFRESH_KINDS`."""
+    if quota.CALLER.get()[0] in quota.UNFRESH_KINDS:
+        return False
+    found = client.cache.get(key)
+    return found is not None and found.status == 404 and 0 <= client.wall() - found.at < quota.FRESH_REPO_S
+
+
 async def contributing(client: GitHubClient, repo: str, ref: str | None) -> tuple[str, str] | None:
-    """The text and path of the repository's `CONTRIBUTING.md` at `ref`, None when it has none."""
+    """The text and path of the repository's `CONTRIBUTING.md` at `ref`, None when it has none; a path GitHub answered
+    `404` for is not asked again while that answer is kept (module docstring, "A missing path"). Only a daemon's client
+    keeps one (`GitHubClient.fresh`); a client made on its own, or a double of one, asks every time."""
     query = {} if ref is None else {"ref": ref}
+    keeps = getattr(client, "fresh", False) is True
     for path in CONTRIBUTING:
+        absent = _absent_key(client, repo, path, ref) if keeps else None
+        if absent is not None and _known_absent(client, absent):
+            client.count("core", quota.endpoint_of("GET", f"/repos/{repo}/contents/{path}"), "fresh")
+            continue
         try:
             answer = await client.request("GET", f"/repos/{repo}/contents/{path}", params=query)
         except GitHubError as error:
             if error.kind == "not_found":
+                if absent is not None:
+                    client.cache.put(absent, quota.Cached(404, b"", (), None, at=client.wall()))
                 continue
             raise
+        if absent is not None and client.cache.get(absent) is not None:
+            client.cache.put(absent, quota.Cached(200, b"", (), None, at=client.wall()))  # found again: no mark holds
         content = answer.data.get("content") if isinstance(answer.data, dict) else None
         if not isinstance(content, str):
             return None
