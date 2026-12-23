@@ -544,15 +544,19 @@ HUB_COLUMNS = (
 ADR_2032_MIRROR_DEVIATION = ("gh_pull", "gh_pull_event")
 """A declared deviation from ADR-014, not a table ADR-014 allows: the whole mirror of GitHub's pull request facts of
 ADR-2032 (Proposed), merged with ADR-2032 S3a (#2110, migration `20261222201947_github_mirror`) and written only while
-the switch `github_mirror` is on. It keeps plaintext pull request data of every repository of a hooked owner, not only
-of the core repositories. `gh_pull` and `gh_pull_event` are the tables of the mirror that the name filter of this test
-catches: `gh_pull` holds the repository_id, number, state, head_ref, base_ref, head_sha, base_sha, labels,
-author_login, merged_by, merge_sha and declared_switches, `gh_pull_event` the repository_id, number, actor_login and
-detail. Outside the filter `gh_a38_review` (repository_id, number, head_sha and author_login of review comments),
-`gh_comment` (repository_id, number, target `pull`, author_login) and `gh_repo` (full_name, which resolves a
-repository_id) hold the same kind of plaintext pull request data. Keeping every repository's facts in the clear is the
-open owner decision O-2 of ADR-2032 (section 10); once O-2 is decided this entry goes, or ADR-014 is amended to allow
-the mirror."""
+the switch `github_mirror` is on: every `hub.gh_*` table that migration creates - `gh_repo`, `gh_pull`,
+`gh_pull_event`, `gh_label`, `gh_comment`, `gh_a38_review`, `gh_sync_reason`, `gh_count`, `gh_position`, `gh_compare`
+and `gh_total`. It keeps pull request data in the clear of every repository of a hooked owner, not only of the core
+repositories. The name filter of this test catches `gh_pull` (among them repository_id, number, state, merged, draft,
+head_ref, base_ref, head_sha, base_sha, merge_sha, labels, author_login, merged_by, declared_class and
+declared_switches) and `gh_pull_event` (among them pull_id, repository_id, number, action, actor_login and detail).
+Outside the filter `gh_repo` (among them owner_login and full_name, which resolve a repository_id), `gh_label` (among
+them repository_id and name), `gh_comment` (among them repository_id, number, target `pull` and author_login),
+`gh_a38_review` (among them repository_id, number, head_sha and author_login) and `gh_sync_reason` (among them
+repository_id and object_id, a pull request's GitHub id for kind `pull`) hold the same kind of data; `gh_count`,
+`gh_position`, `gh_compare` and `gh_total` hold counts, positions and causes. Keeping every repository's facts in the
+clear is the open owner decision O-2 of ADR-2032 (section 10); once O-2 is decided this entry goes, or ADR-014 is
+amended to allow the mirror."""
 
 
 def test_no_pull_request_table(ops: Ops) -> None:
