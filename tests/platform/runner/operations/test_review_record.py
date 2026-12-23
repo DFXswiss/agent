@@ -78,9 +78,9 @@ def test_a_refusal_of_h3f_fails_the_verdict_with_its_sentence() -> None:
 def test_a_refused_review_comment_names_the_neutral_reason_of_its_code() -> None:
     """A review comment the hub refuses with `params_invalid` without the flag `review_ended` names the neutral reason
     of the code (`hub_reason`): the hub's end of the comment while `records_decide` is on (`reviews.ended`, answered
-    without the flag to a device that did not announce `review.ended`, or by an older hub) and its refusal of a merge signal of
-    the wrong shape in either state of the switch (`reviews.shaped`) carry the same code and facts, so the runner never
-    guesses the end from them."""
+    without the flag to a device that did not announce `review.ended`, or by an older hub) and its refusal of a merge
+    signal of the wrong shape in either state of the switch (`reviews.shaped`) carry the same code and facts, so the
+    runner never guesses the end from them."""
     head = "a" * 40
     pull = {"epoch": 1, "tag": "t" * 43}
     first = {"review": True, "run": "first", "head": head, "defects": 0, "blocks_merge": None}

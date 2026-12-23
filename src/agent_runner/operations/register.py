@@ -231,8 +231,9 @@ class Decision:
     sentence (`operations.review_record.message`)."""
     review_ended: bool = False
     """A refusal `params_invalid` of a `github.comment` or `web.request` by check H3b because the switch
-    `records_decide` is on and the review record decides (`review_ended: true`, contracts/changes/PULL-RECORDS-REVIEW-ENDED.md): the
-    session reads the sentence that names `review.verdict` (`failures.REVIEW_ENDED`); without it the neutral reason."""
+    `records_decide` is on and the review record decides (`review_ended: true`,
+    contracts/changes/PULL-RECORDS-REVIEW-ENDED.md): the session reads the sentence that names `review.verdict`
+    (`failures.REVIEW_ENDED`); without it the neutral reason."""
     outdated_needs: str | None = None
     """A refusal `runner_outdated` (`agent_hub.compat`): the registration field the hub needs and this runner does not
     send (`runner_outdated: {needs}`), whose sentence the session reads (`failures.outdated_reason`)."""
