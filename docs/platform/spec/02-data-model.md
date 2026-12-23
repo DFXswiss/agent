@@ -1091,6 +1091,10 @@ overwritten value is kept by `task_follow_history` (§2.10).
     `topic_id` is the topic the parent was moved to, `requested_by` the person who moved it, the actor of the sub-tasks' audit rows.
     `frames`: the parent moved under another epic, so the sub-tasks' frames are owed; the job sends them once nothing is left to move.
     `generation` bigint NOT NULL DEFAULT 1 CHECK at least 1: 1 for the parent's first follow, one more with each new follow; the job ends a follow or counts its failure only while the row still has the generation it read, so a new move of the parent never inherits the end or the failures of the follow it replaced.
+  - Changed by WM-14 (migration `20261222223457_task_follow_requester`): `requested_by` is NULL when the hub moved the parent; `requested_kind` text NOT NULL DEFAULT 'user' CHECK IN (`user`, `hub`), `rule_id` uuid NULL and `run_id` uuid NULL are added.
+    CHECK `task_follow_requester`: `requested_by` set exactly when the kind is `user`; CHECK `task_follow_rule`: `rule_id` and `run_id` both set or both null, set only for the kind `hub`.
+    An automation rule's action that moves a parent records the hub as the requester with the rule and the run (ADR-906 section 8: a rule is no person); the job writes the sub-tasks' rows under that requester, the hub's with `rule_id` and `run_id` in their detail as the engine's own rows.
+    The trigger `task_follow_requester_kind` (BEFORE INSERT OR UPDATE) makes a row that names a person a person's (`user`, no rule, no run), so the previous hub code, which knows none of the new columns, can insert a follow and overwrite a rule's follow during a rollout (ADR-906 section 12, invariant 6).
 
 `task` gains two columns: `start_date` date NULL CHECK `task_start_date` and `due_date` date NULL CHECK
 `task_due_date`, each a day from 1900-01-01 to 2999-12-31 (`agent_hub.tasks.days.DAY_MIN` and `DAY_MAX`, the one bound
@@ -1153,6 +1157,38 @@ The history triggers `sprint_history` and `task_history_sprint` (watching `sprin
 overwritten value (§2.10).
 The backup exports `board`, its columns and `sprint` before `task` (a task's sprint refers to a sprint, a sprint to its
 board).
+
+#### 2.4.12 Automation rules, their runs and offers (WM-14, ADR-906 §8)
+
+Migration `20261219174512_automation_rules` (`-- requires: 20261216091853_work_dates`, `20261216091619_sprints`).
+IDs, codes, numbers and times only; the name and the description of a rule are the sealed event `rule.profile` of the
+organization.
+An organization, workgroup, task or user ID has no foreign key (as in §2.4.6): a foreign key to `task` would take the
+task's row `FOR KEY SHARE` before the job's own lock of it.
+Nothing is deleted: the writer role has `SELECT`, `INSERT`, `UPDATE` on `automation_rule` and `automation_offer`
+and `automation_cursor`, `SELECT`, `INSERT` on `automation_run`; the history triggers
+`automation_rule_history` and `automation_offer_history` keep every overwritten row (§2.10).
+
+- Table: `automation_rule`
+  - Columns: `id` uuid PK (UUIDv7 chosen by the client), `org_id` uuid NOT NULL, `topic_id` uuid NULL (NULL: the whole organization), `trigger` text NOT NULL CHECK `automation_rule_trigger` (the seven triggers), `trigger_field` text NULL CHECK `automation_rule_trigger_field`, `condition` jsonb NOT NULL CHECK an object, `actions` jsonb NOT NULL CHECK an array of 1 to 10,
+    `state` text NOT NULL CHECK `automation_rule_state` in (`enabled`,`disabled`,`archived`), `version` integer NOT NULL CHECK 1 to 1000000, `saved_by` uuid NOT NULL, `saved_at` timestamptz NOT NULL, `created_by` uuid NOT NULL, `created_at` timestamptz NOT NULL, `archived_by` uuid NULL, `archived_at` timestamptz NULL, `since_seq` bigint NOT NULL CHECK >= 0;
+    CHECK `automation_rule_field` (a field exactly for `field_changed`), CHECK `automation_rule_archived` (the archive mark exactly in the state `archived`); index `automation_rule_org` (`org_id`, `id` DESC), index `automation_rule_live` (`org_id`, `trigger`, `id`) WHERE `state` = `enabled`
+  - Notes: at most 200 rules not archived and 2000 in all per organization; `saved_by` is the person whose rights the rule acts with; `since_seq` the audit row of its last save, after which alone it runs
+- Table: `automation_run`
+  - Columns: `id` uuid PK (UUIDv7 of the hub), `rule_id` uuid NOT NULL, `rule_version` integer NOT NULL, `org_id`, `wg_id`, `task_id` uuid NOT NULL, `trigger` text NOT NULL, `seq` bigint NOT NULL (the audit row of the event), `event_key` text NOT NULL CHECK `automation_run_event_key`, `chain_id` uuid NOT NULL, `depth` smallint NOT NULL CHECK 0 to 100,
+    `outcome` text NOT NULL CHECK `automation_run_outcome` (the nine outcomes), `acted_as` uuid NOT NULL (the saver at the run), `at` timestamptz NOT NULL;
+    unique index `automation_run_once` (`rule_id`, `task_id`, `event_key`), indexes `automation_run_task` (`task_id`, `id` DESC), `automation_run_rule` (`rule_id`, `wg_id`, `id` DESC), `automation_run_recent` (`rule_id`, `wg_id`, `at`) of the runs that set out to act, `automation_run_chain` (`chain_id`, `rule_id`, `task_id`)
+  - Notes: append-only; the unique index is the record of "once" of a run
+- Table: `automation_offer`
+  - Columns: `id` uuid PK, `rule_id`, `run_id`, `org_id`, `wg_id`, `task_id` uuid NOT NULL, `offered_to` uuid NULL, `created_at` timestamptz NOT NULL, `state` text NOT NULL CHECK `automation_offer_state` in (`open`,`taken`,`dismissed`,`lapsed`), `answered_by` uuid NULL, `answered_at` timestamptz NULL;
+    CHECK `automation_offer_answer` (`answered_at` exactly when not open, `answered_by` exactly when taken or dismissed); index `automation_offer_task` (`task_id`, `id` DESC), unique index `automation_offer_open` (`task_id`) WHERE `state` = `open`
+  - Notes: at most one open offer per task; an open offer whose person may no longer write the task lapses when a rule makes the next offer on it
+- Table: `automation_cursor`
+  - Columns: `id` smallint PK CHECK 1, `seq` bigint NOT NULL CHECK >= 0, `at` timestamptz NOT NULL, `paused` boolean NOT NULL DEFAULT FALSE (the feature was off at the last pass), `held_seq` bigint NULL, `held_tries` smallint NOT NULL DEFAULT 0 CHECK 0 to 100 (the passes a transient error ended at the event `held_seq`)
+  - Notes: one row, the place of the job `automation.rules` in the audit chain; the migration starts it at the newest audit row (one probe of the primary key of `audit`)
+
+The migration creates four tables - three empty, the cursor with its one row - and reads no existing row beyond the newest
+audit row.
 
 ### 2.5 Operations
 
