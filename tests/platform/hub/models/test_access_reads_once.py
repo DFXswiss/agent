@@ -150,13 +150,13 @@ def test_the_start_job_judges_the_logins_of_the_second_program_too(keys: Keys, m
         verdict._SIGNED.clear()
     assert verdict.warm(lambda: transaction(keys.hub.pool), keys.hub.config.platform_root_key) == 2
     made: list[int] = []
-    original = credential_format.verify_credential
+    original = verdict.verify_stored
 
-    def counted(record: Any, key: bytes) -> dict[str, object]:
+    def counted(header: Any, ct: bytes, sig: bytes, key: bytes) -> dict[str, object]:
         made.append(1)
-        return original(record, key)
+        return original(header, ct, sig, key)
 
-    monkeypatch.setattr(credential_format, "verify_credential", counted)
+    monkeypatch.setattr(verdict, "verify_stored", counted)
     pairs = [(first, UUID(reader)), (login, UUID(reader))]
     with keys.hub.pool.connection() as connection:
         # every other reader asks for the first program's subscriptions only, as before

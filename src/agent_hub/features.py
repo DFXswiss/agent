@@ -284,6 +284,15 @@ route `PUT /v1/github-identities/{id}/head-read-installation`, the verification 
 `dfx_app.verify` and its use by the job `centralbuilds.loop`. Off, the route does not exist, nothing of it is read or
 verified and every head read goes through the organization's chosen installation as before; a stored authorization
 stays stored and is used by nothing."""
+ADMIN_PRIVATE_ACCESSES = "admin_private_accesses"
+"""An admin's private organization uses the accesses of the organizations its owner is an active admin of (ADR-1907,
+`agent_hub.subscriptions.shared.admin_orgs`): a session of a private organization whose owner is its only active user
+member is placed on every subscription the one rule releases for those organizations, the operator's pool they are
+granted included, with the same limits and judged by the same figures of the hold by urgency; its use of such a record
+is kept in `hub.subscription_usage`; the private organization's own views (its quotas, its figure) follow; the device
+state names `subscriptions.admin_private` true, so the runner and the central relay admit such an order through their
+own verified logs (`agent_runner.model.hosted.admin_orgs`). Off, nothing of it applies: every statement runs as before,
+the device state does not name the field and the runner and the relay check as before. No route is behind it."""
 PULLS_ONE_PAGE = "pulls_one_page"
 """The one complete page "Pull Requests" of an organization (ADR-1516 section 9, the owner's order of 2026-12-21): in
 the web client `/o/:org/pulls` shows every view of the open pull requests and the workgroup pages lead there, and the
@@ -302,9 +311,15 @@ GITHUB_DELIVERY_LEDGER = "github_delivery_ledger"
 """The ledger of GitHub's deliveries (ADR-2032 package S1, W3 of ADR-1937, `agent_hub.deliveryledger`): the job
 `deliveryledger.compare` compares the list of deliveries of every App webhook the hub may list with the stored
 deliveries every 30 seconds and writes `hub.gh_hook_health` and `hub.gh_delivery_gap`, and the route
-`GET /v1/platform/github-mirror` shows them; it asks GitHub for nothing again (the redelivery is S1c's), so its
-activation beyond the development hub follows S1c (plan section 8, S1). Off, the job sends nothing and writes nothing,
-and the route does not exist; the rows written while it was on stay stored."""
+`GET /v1/platform/github-mirror` shows them; by itself it asks GitHub for nothing again - the redelivery is the switch
+`github_delivery_redelivery` (S1c). Off, the job sends nothing and writes nothing, and the route does not exist; the
+rows written while it was on stay stored."""
+GITHUB_DELIVERY_REDELIVERY = "github_delivery_redelivery"
+"""The redelivery of the deliveries the ledger found missing (ADR-2032 package S1c, `agent_hub.deliveryledger.ledger`,
+step 5): while `github_delivery_ledger` is on too, each pass of the job `deliveryledger.compare` asks GitHub to send a
+missing delivery again (`POST /app/hook/deliveries/{id}/attempts`), bounded per pass, per hour and per gap, and records
+each ask in `hub.gh_redelivery`. Off, the job asks nothing, as in S1a, and a gap closes `stored` only through a
+person's redelivery or `expired` after GitHub's three days; the gaps' due times stay stored. No route is behind it."""
 PLACEMENT_FREE_FIGURE = "placement_free_figure"
 """The placement goes by the free figure of the devices (ADR-2020 D-2020-15, package ML-22, KONZEPT E-71 as changed on
 2026-12-22, `agent_hub.scheduler.load.free_placement`): among devices of equal occupancy the one with the higher
@@ -372,9 +387,15 @@ it was on stay, and the projector goes on from its position when it is on again.
 GITHUB_MIRROR_CHECKS_MODEL = "github_mirror_checks_model"
 """A head's check runs, statuses and workflow runs in the mirror (ADR-2032 package S4, `agent_hub.ghmirror.checks`):
 with `github_mirror` on, the job `ghmirror.project` also projects the stored deliveries `check_run`, `status` and
-`workflow_run` into the mirror, which a consumer on the hub reads through `agent_hub.ghmirror.ci.head_checks`; no route
-is behind it. Off, these events are skipped as before, `head_checks` answers `unknown`, and the rows written while it
-was on stay; a rebuild of the mirror (`agent-hub ghmirror rebuild`) projects the deliveries stored while it was off."""
+`workflow_run` into the mirror, bound to the owner whose hook spoke for each (ADR-2032 S3b), which a consumer on the hub
+reads for one owner through `agent_hub.ghmirror.ci.head_checks`; no route is behind it. Off, these events are skipped
+as before, `head_checks` answers `unknown`, and the rows written while it was on stay; a rebuild of the mirror
+(`agent-hub ghmirror rebuild`) projects the deliveries stored while it was off."""
+GITHUB_OWNER_MAP = "github_owner_map"
+"""The mapping of a GitHub owner to a platform organization (ADR-2032 S3b, `agent_hub.ghmirror.owners`): on, an admin of
+an organization asks for an owner (`PUT /v1/orgs/{org}/github-owners/{owner}`), a platform operator confirms it
+(`POST /v1/platform/github-owners/{owner}/confirm`) and either ends it (`DELETE /v1/orgs/{org}/github-owners/{owner}`).
+Off, the three routes answer `404 not_found`; the rows stay. Nothing reads the mapping yet."""
 PR_OUTCOMES_COMPARE = "pr_outcomes_compare"
 """The outcomes of a task's pull requests from the hub's own state, compared first (ADR-1316 P8, first slice,
 `agent_hub.tasks.hub_outcomes`): on, the job `contexts.pr_outcomes_compare` derives the outcome of every covered link -
@@ -511,6 +532,7 @@ FEATURES = (
     ORG_SUBSCRIPTIONS,
     FLEET_DEVICE_HARDWARE,
     HEAD_READ_INSTALLATION,
+    ADMIN_PRIVATE_ACCESSES,
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
     PULL_DECISION_READ,
@@ -524,6 +546,7 @@ FEATURES = (
     WORK_VM_ANYWHERE,
     GITHUB_HOOK_KINDS,
     GITHUB_WRITE_ECHO,
+    GITHUB_DELIVERY_REDELIVERY,
     GITHUB_MIRROR,
     PR_OUTCOMES_COMPARE,
     HUB_PULL_FACTS,
@@ -535,6 +558,7 @@ FEATURES = (
     WORK_THROUGH,
     GITHUB_MIRROR_CHECKS_MODEL,
     CI_START_ACTION,
+    GITHUB_OWNER_MAP,
     GUEST_HUB_LINK,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""

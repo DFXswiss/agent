@@ -36,7 +36,8 @@ import os
 import re
 import statistics
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -44,6 +45,8 @@ import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.operations import dispatch
+from tests.platform.hub import statement_budget
+from tests.platform.hub.budget_classes import Seen, check, classify
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops, tag
 from tests.platform.hub.operations.test_dispatch import body, link
@@ -89,8 +92,8 @@ class HubTime:
         return found
 
 
-def seed(ops: Ops, task: str, session: str, other: str, other_session: str) -> None:
-    """`ROWS` links: `WG_LINKS` in the session's workgroup (`OWN` and `OWN_LINKS - 1` more of its task, the rest of
+def seed(ops: Ops, task: str, session: str, other: str, other_session: str, *, rows: int, wg_links: int) -> None:
+    """`rows` links: `wg_links` in the session's workgroup (`OWN` and `OWN_LINKS - 1` more of its task, the rest of
     `other`), the others in workgroups of `PER_WG`, all of `other`."""
     wg = ops.scene.sessions[session][1]
     ops.desk.execute(
@@ -99,7 +102,7 @@ def seed(ops: Ops, task: str, session: str, other: str, other_session: str) -> N
         " rpad(md5('tag-' || n), 42, 'x') || 'A', CASE WHEN n < %s THEN %s::uuid ELSE %s::uuid END,"
         " CASE WHEN n < %s THEN %s::uuid ELSE %s::uuid END, now() - make_interval(secs => n)"
         " FROM generate_series(1, %s) AS n",
-        WG_LINKS,
+        wg_links,
         wg,
         PER_WG,
         OWN_LINKS,
@@ -108,10 +111,64 @@ def seed(ops: Ops, task: str, session: str, other: str, other_session: str) -> N
         OWN_LINKS,
         session,
         other_session,
-        ROWS - 1,
+        rows - 1,
     )
     link(ops, task, OWN, session=session)
     ops.desk.execute("ANALYZE hub.pr_link")
+
+
+@dataclass(frozen=True)
+class Volume:
+    """The seeded links (`seed`) and what the test reads of them: the task and session that register, the session's
+    workgroup and 19 links of the workgroup of the other task."""
+
+    task: str
+    session: str
+    wg: UUID
+    workgroup: list[str]
+
+
+def seeded(ops: Ops, migrated_db: HubDatabase, rows: int, wg_links: int) -> Volume:
+    """The volume of the module docstring at `rows` links, loaded as the fixture's setup (`statement_budget.
+    fixture_setup`): its bulk insert and the reads that check it are the test's own SQL, reported with the test; the
+    requests of the hub that make the sessions and the link stay counted."""
+    with statement_budget.fixture_setup("volume"):
+        task, session = ops.session()
+        other, other_session = ops.session()
+        seed(ops, task, session, other, other_session, rows=rows, wg_links=wg_links)
+        wg = UUID(ops.scene.sessions[session][1])
+        assert ops.desk.rows("SELECT count(*) FROM hub.pr_link") == [(rows,)]
+        assert ops.desk.rows("SELECT count(*) FROM hub.pr_link WHERE wg_id = %s", wg) == [(wg_links,)]
+        assert ops.desk.rows("SELECT count(*) FROM hub.pr_link WHERE task_id = %s", task) == [(OWN_LINKS,)]
+        workgroup = [
+            str(row[0])
+            for row in ops.desk.rows(
+                "SELECT tag FROM hub.pr_link WHERE wg_id = %s AND epoch = 1 AND task_id = %s LIMIT %s",
+                wg,
+                other,
+                dispatch.MAX_TAGS - 1,
+            )
+        ]
+        assert len(workgroup) == dispatch.MAX_TAGS - 1, workgroup
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    return Volume(task, session, wg, workgroup)
+
+
+@pytest.fixture
+def volume(ops: Ops, migrated_db: HubDatabase) -> Volume:
+    return seeded(ops, migrated_db, ROWS, WG_LINKS)
+
+
+@pytest.fixture
+def small_volume(ops: Ops, migrated_db: HubDatabase) -> Volume:
+    """The same seed, small, for the test of its class (`test_the_seed_is_fixture_setup_and_the_hub_stays_counted`)."""
+    return seeded(ops, migrated_db, 3 * PER_WG, PER_WG)
+
+
+@pytest.fixture
+def classified() -> Iterator[list[Seen]]:
+    with classify() as seen:
+        yield seen
 
 
 def figures(name: str, seconds: list[float]) -> dict[str, Any]:
@@ -180,20 +237,24 @@ def light_cases(ops: Ops, task: str, session: str, named: dict[str, Any], hub_ti
     return times
 
 
+def test_the_seed_is_fixture_setup_and_the_hub_stays_counted(
+    classified: list[Seen], small_volume: Volume, ops: Ops
+) -> None:
+    """The statement budget reports the seed of `volume` and its checking reads as the fixture's setup, and counts every
+    statement of the hub: the requests in the setup and the lookup of check H4c in the call (`budget_classes`)."""
+    facts = dispatch.DispatchFacts(epoch=1, tags=[OWN], workflow="same")
+    with ops.hub.pool.connection() as connection:
+        assert dispatch.matched(connection, facts, wg_id=small_volume.wg, task_id=UUID(small_volume.task)) == OWN
+    check(classified, "volume", ("INSERT INTO hub.pr_link", "SELECT tag FROM hub.pr_link", "SELECT count(*)"))
+    assert any(entry.hub and not entry.in_call for entry in classified), classified  # the requests of the setup
+
+
 @pytest.mark.timing
 def test_check_h4c_holds_the_bound_at_production_volume(
-    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    ops: Ops, volume: Volume, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    task, session = ops.session()
-    other, other_session = ops.session()
-    seed(ops, task, session, other, other_session)
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
-    wg = UUID(ops.scene.sessions[session][1])
-    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link") == [(ROWS,)]
-    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link WHERE wg_id = %s", wg) == [(WG_LINKS,)]
-    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link WHERE task_id = %s", task) == [(OWN_LINKS,)]
+    task, session, wg, workgroup = volume.task, volume.session, volume.wg, volume.workgroup
     others = [tag(f"other-{n}") for n in range(dispatch.MAX_TAGS - 1)]
-    workgroup = [str(row[0]) for row in ops.desk.rows("SELECT tag FROM hub.pr_link WHERE task_id = %s", other)[:19]]
     facts = dispatch.DispatchFacts(epoch=1, tags=[*others, OWN], workflow="same")
 
     with ops.hub.pool.connection() as connection:

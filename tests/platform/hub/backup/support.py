@@ -590,9 +590,11 @@ class Estate:
                 (core_repo, org, "b" * 40, "c" * 40, now, now),
             ),
             (
-                # the hub's stored decision of that pull request (E-93, ADR-1869 part 1)
+                # the hub's stored decision of that pull request (E-93, ADR-1869 part 1), computed on the first
+                # revision of the organization's freeze below (ADR-2363 point 5)
                 "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict,"
-                " blockers, rule_version, assessed_at) VALUES (%s, 7, %s, %s, %s, 'blocked', '{review2}', 'mp-x', %s)",
+                " blockers, rule_version, assessed_at, freeze_revision)"
+                " VALUES (%s, 7, %s, %s, %s, 'blocked', '{review2}', 'mp-x', %s, 1)",
                 (core_repo, org, "b" * 40, "b" * 40, now),
             ),
             (
@@ -966,6 +968,12 @@ class Estate:
                 "INSERT INTO hub.github_app (identity_id, app_id, slug, set_by, set_at) VALUES (%s, 4242, 'acme-bot',"
                 " %s, %s)",
                 (company, writer.id, now),
+            ),
+            (
+                # a GitHub owner the org asked to map, confirmed by an operator (ADR-2032 S3b)
+                "INSERT INTO hub.gh_owner_map (id, owner, org_id, requested_by, requested_at, confirmed_by,"
+                " confirmed_at) VALUES (%s, 'acme-github', %s, %s, %s, %s, %s)",
+                (new_id(), org, writer.id, now, writer.id, now),
             ),
             (
                 # the workgroup released for production logs and one log query a session ran (ADR-775)

@@ -53,7 +53,12 @@ row `operation.rejected` like every refusal (`refusal`):
 - `review_once` of a review whose kind, head, defects or posted reviews are not known (null): `review_duplicate`
   (`CODE`, fail closed: the hub cannot tell that it is no repetition);
 - a posted review of the same kind and head whose result equals the new one's, or whose `defects` are not known:
-  `review_duplicate` - unless both are Review 2 whose models are known and differ (`other_model`).
+  `review_duplicate` - unless both are Review 2 whose models are known and differ (`other_model`);
+- while the switch `records_decide` is on, a review of a pull request whose review the record decides (`recorded`):
+  `ENDED_CODE` (`ended`, docs/platform/pull-request-records.md, "When the comments end"). The record of
+  `review.verdict` takes the comment's place, so the comment is neither posted nor needed; a code every runner knows,
+  as for `OUTDATED_CODE`, with the answer's flag `review_ended` to a device that announced `review.ended`
+  (`ended_field`). Off, nothing of this applies.
 
 Facts are what a device reports (`agent_runner.github.review_once`, which reads them and refuses no repetition itself,
 KONZEPT E-76 and E-78; it refuses only a review block the guard does not read, with the guard's reason); the runner
@@ -105,6 +110,18 @@ CODE = "review_duplicate"
 OUTDATED_CODE = "params_invalid"
 """The refusal of a registration without `review_once` (module docstring): the code a guest without ADR-1145 gets for
 `review_duplicate` as well (`agent_runner.subagents.guest_features.REVIEW_CODES`)."""
+ENDED_CODE = "params_invalid"
+"""The refusal of a review comment whose review the record decides (`ended`): no new code, because a code a runner or
+guest does not know would reach it as a bare failure (`agent_runner.subagents.guest_features.REVIEW_CODES`). The same
+code and facts also refuse a merge signal of the wrong shape (`shaped`) and a registration without facts, so the hub
+names this refusal with the answer's flag `review_ended` (`ended_field`) to a device that announced `review.ended`,
+whose runner names `review.verdict` only on that flag (`agent_runner.operations.failures.REVIEW_ENDED`); every other
+device reads the neutral reason of the code (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md)."""
+ENDED = "review_ended"
+"""The marker of `ended` inside one registration (`agent_hub.operations.register._type_refusal`): never an answer's or a
+row's code - the registration writes `ENDED_CODE` and names the flag beside it (`ended_field`, `ENDED_FIELD`)."""
+ENDED_FIELD = "review_ended"
+"""The answer's field and the audit detail of `ended` (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md)."""
 REVIEW_TYPES = frozenset({"github.comment", "web.request"})
 """Every operation type that can write a review comment on GitHub: `github.comment`, and `web.request`, whose request
 with a vault item may reach the GitHub API."""
@@ -290,6 +307,24 @@ def recorded(connection: Connection, pull: PullTag, wg_id: UUID) -> bool:
     """The review comment's pull request is one whose review the record decides (`RECORDED_PULL`); a tag no link of the
     workgroup names, or a pull request of another repository, is not (its comment still decides)."""
     return connection.execute(RECORDED_PULL, (wg_id, pull.epoch, pull.tag)).fetchone() is not None
+
+
+def ended(
+    connection: Connection, operation_type: str, facts: ReviewFacts | None, *, wg_id: UUID, records: bool
+) -> bool:
+    """Whether the hub refuses the review comment with `ENDED_CODE` (module docstring): with `records` (the switch
+    `records_decide`) a review of a pull request whose review the record decides (`recorded`, one lookup by keys); off,
+    or for anything else, never - the other checks decide as before."""
+    if not records or operation_type not in REVIEW_TYPES or facts is None or not facts.review or facts.pull is None:
+        return False
+    return recorded(connection, facts.pull, wg_id)
+
+
+def ended_field(ended_here: bool, *, announced: bool) -> dict[str, Any]:
+    """The answer's field of `ended` (`ENDED_FIELD`), of the registration and of its repetition alike: `{"review_ended":
+    true}` when check H3b ended the review comment (`ended_here`) and the device announced `review.ended`
+    (`announced`), whose parser takes the field; empty otherwise, so the runner keeps the neutral reason."""
+    return {ENDED_FIELD: True} if ended_here and announced else {}
 
 
 def claim(
