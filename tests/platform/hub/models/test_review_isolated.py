@@ -29,6 +29,7 @@ from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, TASK_MODEL
+from agent_hub.profiles import store as profiles
 from agent_hub.reviewisolated import notices, store
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.models.support import Keys
@@ -314,8 +315,10 @@ def test_the_isolated_task_gets_only_the_pull_request(keys: Keys, monkeypatch: p
         assert not any(out(kind) for kind in ("github.get_pull_request", "github.bundle", "task.complete"))
         refused = ("loki.query", "dfx.debug", "mail.send", "web.request", "host.exec", "github.push", "person.request")
         assert all(out(kind) for kind in refused)
-        assert not out("subagent.request", child_model=ASTRA, child_profile="review")
-        assert out("subagent.request", child_model=FABLE, child_profile="review")
+        # the reviewer takes the isolated task's own rights (read reach `task`), never a profile of its own
+        assert not out("subagent.request", child_model=ASTRA)
+        assert out("subagent.request", child_model=FABLE)
+        assert out("subagent.request", child_model=ASTRA, child_profile="review")
         assert out("subagent.request", child_model=ASTRA, child_profile="development")
         assert not out("github.comment", review_once=second)
         assert out("github.comment", review_once=SimpleNamespace(review=True, run="second", head="c" * 40, model=ASTRA))
@@ -326,6 +329,27 @@ def test_the_isolated_task_gets_only_the_pull_request(keys: Keys, monkeypatch: p
         assert not store.out_of_scope(connection, session, SimpleNamespace(type="loki.query"))
 
 
+def test_no_session_of_the_isolated_task_reads_the_parent(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-775 section 3: every session of the isolated task - its main session and the reviewer it starts - has the
+    read reach `task`, from the task's own profile (the runner refuses `get_task_messages`, `get_task`, `list_tasks` and
+    the whiteboards of any other task), and the hub refuses such a session every device read of another task: the
+    parent's task is unknown to it, and it lists no task of the workgroup. The parent's session reads as before."""
+    task, session, isolated, main, actor = _isolated(keys, monkeypatch)
+    [(child,)] = keys.rows("SELECT id::text FROM hub.session WHERE task_id = %s AND depth = 1", isolated)
+    with keys.hub.pool.connection() as connection:
+        effective = profiles.effective_many(connection, [main, child])
+    assert {name: found.reads if found else None for name, found in effective.items()} == {main: "task", child: "task"}
+    client = keys.bill.meter.ops.fleet.client(actor)
+    for reader in (main, child):
+        assert client.get(f"/v1/device/tasks/{task}?session={reader}").status_code == 404
+        assert client.get(f"/v1/device/tasks/{isolated}?session={reader}").status_code == 200
+        listed = client.get(f"/v1/device/workgroups/{_desk(keys).wg}/tasks?session={reader}")
+        assert (listed.status_code, listed.json()["detail"]["reason"]) == (403, "reach")
+    parent = keys.bill.meter.ops.fleet.client(keys.device)
+    assert parent.get(f"/v1/device/tasks/{task}?session={session}").status_code == 200
+    assert parent.get(f"/v1/device/workgroups/{_desk(keys).wg}/tasks?session={session}").status_code == 200
+
+
 # --- the hand-over of the record to the pull request's own task ------------------------------------------------------
 
 PULL_TAG = {"epoch": 1, "tag": b64u_encode(hashlib.sha256(b"dfxswiss/agent#77").digest())}
@@ -334,8 +358,19 @@ FORK_AUTHOR = "a-persons-own-login"
 """The pull request's author: a person's own GitHub account that opened it from a fork (DFXswiss/app#2344)."""
 
 
-def _second(*, model: str = ASTRA, defects: int = 0, blocks_merge: bool | None = False) -> dict[str, Any]:
-    """`review_once` of an A38 Review 2 record of `HEAD` as a current runner names it (ADR-1145)."""
+RECORD = "<!-- A38-REVIEW:v1 --> the reviewer's record"
+"""The body of the handed record; its digest binds the post of the pull request's own task (KONZEPT E-80)."""
+
+
+def _digest(body: str = RECORD) -> str:
+    return hashlib.sha256(body.strip().encode("utf-8")).hexdigest()
+
+
+def _second(
+    *, model: str = ASTRA, defects: int = 0, blocks_merge: bool | None = False, body: str | None = RECORD
+) -> dict[str, Any]:
+    """`review_once` of an A38 Review 2 record of `HEAD` with the digest of `body` (None: a runner that names none) as
+    a current runner names it (ADR-1145, `limits.api` 10)."""
     return {
         "review": True,
         "run": "second",
@@ -345,6 +380,7 @@ def _second(*, model: str = ASTRA, defects: int = 0, blocks_merge: bool | None =
         "posted": [],
         "pull": PULL_TAG,
         "model": model,
+        "record_digest": None if body is None else _digest(body),
     }
 
 
@@ -394,11 +430,16 @@ def test_the_isolated_task_hands_its_record_over_and_never_posts_it(
     # another model than the decided one: outside the isolated task's scope
     assert _comment(keys, main, _second(model=FABLE), device) == ("denied", "rights_denied")
     assert keys.rows("SELECT handed_at FROM hub.review_isolated WHERE task_id = %s", isolated) == [(None,)]
+    # a record without the digest of its text is not kept: nothing would bind the post to the reviewer's text
+    assert _comment(keys, main, _second(body=None), device) == ("rejected", store.HANDED_CODE)
+    assert keys.rows("SELECT handed_at FROM hub.review_isolated WHERE task_id = %s", isolated) == [(None,)]
     assert _comment(keys, main, _second(defects=2, blocks_merge=True), device) == ("rejected", store.HANDED_CODE)
-    [(handed, defects, blocks)] = keys.rows(
-        "SELECT handed_at IS NOT NULL, defects, blocks_merge FROM hub.review_isolated WHERE task_id = %s", isolated
+    [(handed, defects, blocks, digest)] = keys.rows(
+        "SELECT handed_at IS NOT NULL, defects, blocks_merge, record_digest FROM hub.review_isolated"
+        " WHERE task_id = %s",
+        isolated,
     )
-    assert (handed, defects, blocks) == (True, 2, True)
+    assert (handed, defects, blocks, digest) == (True, 2, True, _digest())
     # the device of the parent's session attests the model for exactly this head
     answer = keys.bill.meter.ops.fleet.client(keys.device).get(f"/v1/device/tasks/{task}")
     assert answer.status_code == 200, answer.text
@@ -425,8 +466,12 @@ def test_the_pull_requests_own_task_posts_the_handed_record_of_a_fork_under_the_
     assert _comment(keys, main, _second(), device) == ("rejected", store.HANDED_CODE)
     # another result than the handed record is refused for the parent
     assert _comment(keys, session, _second(defects=1, blocks_merge=True)) == ("rejected", store.HANDED_CODE)
+    # the same numbers with another text are refused (KONZEPT E-80: the reviewer's text, not only its numbers), and
+    # so is a post that names no digest
+    assert _comment(keys, session, _second(body=f"{RECORD} edited")) == ("rejected", store.HANDED_CODE)
+    assert _comment(keys, session, _second(body=None)) == ("rejected", store.HANDED_CODE)
     # exactly the handed record passes: the pull request's own task posts it under its own identity
-    assert _comment(keys, session, _second()) == ("accepted", None)
+    assert _comment(keys, session, _second(body=f"\n{RECORD}\n")) == ("accepted", None)
     posted = keys.rows(
         "SELECT task_id::text, state FROM hub.operation WHERE type = 'github.comment' AND state = 'accepted'"
     )

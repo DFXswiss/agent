@@ -95,6 +95,9 @@ class ReadScope:
     actor_id: str | None
     """The person of the read's turn, for the audit only (None: unknown)."""
     task_id: str = ""
+    session_id: str = ""
+    """The reading session, named to the hub with every task read (`device_api.task`, `device_api.tasks`), so the hub
+    applies the read reach of an isolated review task's session as well (ADR-1882 as amended on 2026-12-23)."""
     reach: str = "all"
     """The reach of the session's rights profile (ADR-094 section 3): `workgroup` and `task` read no other workgroup,
     `task` no other task (`outside_reach`)."""
@@ -151,5 +154,6 @@ def read_scope(context: Any, session: LocalSession, actor_id: str | None, reach:
         device_id=book.device_id,
         actor_id=actor_id,
         task_id=session.task_id,
+        session_id=session.id,
         reach=reach,
     )

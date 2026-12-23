@@ -110,6 +110,7 @@ MODEL_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
 """A model number of a Review 2's pass lanes (`agent_runner.github.review_once.MODEL`, the contract's pattern and the
 CHECK of `hub.review_claim.model`)."""
 Model = Annotated[str, StringConstraints(pattern=MODEL_PATTERN)]
+Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 CLAIM_LOCK = 742181839
 """The advisory lock of the claims of one pull request, head and kind (`claim`; DFXswiss/agent#1839)."""
 SETTLED = timedelta(minutes=15)
@@ -147,6 +148,9 @@ class ReviewFacts(Strict):
     posted: Annotated[list[PostedReview], Field(max_length=POSTED_MAX)] | None
     pull: PullTag | None
     model: Model | None = None
+    record_digest: Digest | None = None
+    """The SHA-256 of the record's body (`limits.api` 10, ADR-1882 as amended on 2026-12-23): binds a record an isolated
+    review task hands over to the text its pull request's own task posts (`agent_hub.reviewisolated.store`)."""
 
 
 def blocks(run: str | None, blocks_merge: bool | None) -> bool | None:

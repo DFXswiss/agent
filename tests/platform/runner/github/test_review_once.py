@@ -11,6 +11,7 @@ dispatches when it adds `ci`."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
@@ -270,11 +271,13 @@ def test_the_pre_check_names_the_facts_and_refuses_nothing(store_dsn: str, monke
         params = {"repo": REPO, "number": 1105, "body": review_body(), "a38_review": True}
         found = await PRECHECKS["github.comment"](precheck_request(env, "github.comment", params))
         assert found.data["kept"] is True
-        assert found.data[review_once.DATA] == facts(posted=[held(FIRST)])
+        # the record's text is bound by its digest (ADR-1882 as amended on 2026-12-23, KONZEPT E-80)
+        digest = hashlib.sha256(review_body().strip().encode()).hexdigest()
+        assert found.data[review_once.DATA] == facts(posted=[held(FIRST)], record_digest=digest)
         assert not any(line.startswith("POST") for line in seen)
         answers.pop(f"/repos/{REPO}/pulls/1105")  # the pull request does not read: unknown, never a refusal
         found = await PRECHECKS["github.comment"](precheck_request(env, "github.comment", params))
-        assert found.data[review_once.DATA] == facts(head=None, posted=None)
+        assert found.data[review_once.DATA] == facts(head=None, posted=None, record_digest=digest)
 
     with_double(store_dsn, handle, body)
 
@@ -299,6 +302,7 @@ def test_an_identity_that_cannot_open_leaves_the_facts_unknown(store_dsn: str, m
             "defects": None,
             "blocks_merge": None,
             "model": None,
+            "record_digest": hashlib.sha256(review_body().strip().encode()).hexdigest(),
             "posted": None,
         }
 
@@ -523,6 +527,32 @@ def test_the_registration_field() -> None:
             "pull": None,
         }
     }
+
+
+def test_the_record_digest_reaches_only_a_hub_of_limits_api_10() -> None:
+    """ADR-1882 as amended on 2026-12-23: the SHA-256 of the record's body binds a handed record to its text; a hub of
+    `limits.api` 10 gets it (null when the pre-check read none or it is no digest), an older hub never."""
+    digest = review_once.record_digest(f"  {review_body()}\n")
+    assert digest == hashlib.sha256(review_body().encode()).hexdigest()
+    assert review_once.record_digest(review_body(extra=" edited")) != digest
+    assert review_once.hub_takes_digests({"limits": {"api": 10}})
+    for desired in (None, {}, {"limits": {"api": 9}}, {"limits": {"api": True}}, {"limits": 10}):
+        assert not review_once.hub_takes_digests(desired)
+    noted = {review_once.DATA: facts(record_digest=digest)}
+    params = {"repo": REPO, "number": 1105}
+
+    def sent(found: dict[str, Any], *, digests: bool) -> dict[str, Any]:
+        named = {review_once.DATA: found}
+        field = register.review_field(
+            "github.comment", params, named, workgroup_key=KEY, epoch=4, models=True, digests=digests
+        )
+        return dict(field[review_once.DATA])
+
+    assert sent(noted[review_once.DATA], digests=True)["record_digest"] == digest
+    assert "record_digest" not in sent(noted[review_once.DATA], digests=False)
+    assert sent(facts(), digests=True)["record_digest"] is None
+    for wrong in (digest.upper(), digest[:40], 7):
+        assert sent(facts(record_digest=wrong), digests=True)["record_digest"] is None
 
 
 def test_the_hub_takes_the_facts_only_from_limits_api_3() -> None:

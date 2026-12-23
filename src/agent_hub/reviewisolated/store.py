@@ -35,9 +35,14 @@ with the same identity as the parent's and the merge rule counts its Review 2 ex
 pinned to the program, its family and the access kind (`hub.task_combination`) with the model as its chosen model, and
 one main session placed by the scheduler (first transition reason `REASON`). The task never read production logs (it
 is new), and its sessions register only `SCOPE` (`out_of_scope`, check H2 of the registration): the review reads of
-`review_child.SCOPE`, one review subagent of exactly the model with the profile `review` from the main session,
+`review_child.SCOPE`, one reviewer subagent of exactly the model from the main session, without a profile of its own,
 `github.comment` only as the A38 Review 2 of exactly the head with the model (which is never posted, "Hand-over"),
-and `task.complete`. No production data, mailbox, chat, vault, web request, laptop or any other subagent.
+and `task.complete`. No production data, mailbox, chat, vault, web request, laptop or any other subagent. The task's
+profile `PROFILE` (`task.agent_profile`) also limits the reads of every session of it, the reviewer included, to the
+own task (read reach `task`): the runner refuses `get_task_messages`, `get_task`, `list_tasks` and the whiteboards of
+any other task or of the workgroup, and the hub refuses such a session every device read of another task
+(`read_refused`, `GET /v1/device/tasks/{task}` and `GET /v1/device/workgroups/{wg}/tasks` with the reading session
+named), so neither the parent's chat nor any other content of it reaches the isolated task (ADR-775 section 3).
 
 **Prompt** (`review_text`, listed by `agent_hub.notices.pull` once the session's start ended its turn): the hub writes
 every word from the row's fields - the repository, number, head, base and model - and the fixed review prompt of run 2
@@ -49,14 +54,16 @@ and the platform refuses a review comment of another account (as on a pull reque
 own account), so the isolated task never posts on GitHub, and the guard's author rule is not touched. The isolated
 session registers `github.comment` with `"a38_review": true` as every review session does; its device's pre-check
 verifies the record's lane models against the isolated task's own reviewer session (KONZEPT E-80) and names the
-record's facts in plaintext (`review_once`: run, head, defects, `blocks_merge`, model). The hub refuses that
-registration (`params_invalid`, nothing is posted) and keeps the facts (`handed_at`, `defects`, `blocks_merge`) once it
-verified them itself: an A38 Review 2 of exactly the row's head and model, and a subagent session of the isolated task
+record's facts in plaintext (`review_once`: run, head, defects, `blocks_merge`, model, and `record_digest`, the
+SHA-256 of the record's body). The hub refuses that registration (`params_invalid`, nothing is posted) and keeps the
+facts (`handed_at`, `defects`, `blocks_merge`, `record_digest`; never the text, KONZEPT E-67) once it verified them
+itself: an A38 Review 2 of exactly the row's head and model, and a subagent session of the isolated task
 that ran with that model (`hub.session.model_id`). The parent's session is then told to post the record - the last
 answer of the isolated task, which it reads with `get_task_messages` - unchanged under the pull request author's
 identity. Its device's E-80 check accepts the record's model as attested for exactly that head (`handed_reviews` of
 `GET /v1/device/tasks/{task}`, `agent_runner.github.a38_models`), and the hub accepts that registration only when its
-facts equal the kept ones for that head (`comment_refusal`). ADR-775 section 3 holds: the parent receives the review
+facts equal the kept ones for that head, the digest included, so only exactly the reviewer's text is posted under the
+handed model (`comment_refusal`). ADR-775 section 3 holds: the parent receives the review
 record only, which holds no production data, and nothing of the parent reaches the isolated task.
 
 **End** (`step`): `ended` with `POSTED` once the hub's reader stored a counted Review 2 of the model at the head
@@ -84,6 +91,8 @@ from agent_hub.attention import store as attention_store
 from agent_hub.boards import ranks
 from agent_hub.crypto.ids import uuid7
 from agent_hub.handling.settings import SESSION
+from agent_hub.profiles.model import REACH_TASK, Profile
+from agent_hub.profiles.store import snapshot
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Placement
 from agent_hub.sessions import rows
@@ -108,7 +117,12 @@ AUDIT = "pr.review_isolated"
 SCOPE = review_child.SCOPE | {"github.comment", "subagent.request", "task.complete"}
 """The operations a session of an isolated review task may register (module docstring); `github.comment` and
 `subagent.request` only in the narrow form `out_of_scope` checks."""
-REVIEW_PROFILE = review_child.PROFILE
+PROFILE = Profile("review_isolated", frozenset(SCOPE), REACH_TASK)
+"""The rights profile of the isolated task (`task.agent_profile`, a snapshot no person assigns): exactly `SCOPE`, and
+read reach `task` (ADR-094 section 3), so every session of the task - its main session and its reviewer, which takes
+the task's snapshot - reads only its own task: never the parent's chat, row, whiteboard or any other task of the
+workgroup (ADR-775 section 3). The runner applies the reach from the device state (`ReadScope.outside_reach`), and the
+hub refuses such a session every device read of another task (`read_refused`)."""
 ENDED_SESSIONS = ("stopped", "failed")
 READER_GRACE = timedelta(minutes=10)
 """How long after its session ended a started isolated task still waits for the reader to store its Review 2
@@ -286,10 +300,11 @@ def _capture(connection: Connection, row: Row, owner: UUID, now: datetime, effec
     with ranks.inserting():
         connection.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, status,"
-            " urgency, assignee_id, handling, model_id, model_by_role)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'normal', NULL, %s, %s, false)",
-            (task_id, row.org_id, row.wg_id, owner, IDLE, now, now, now, fields.TODO, SESSION, row.model),
-        )
+            " urgency, assignee_id, handling, model_id, model_by_role, agent_profile)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'normal', NULL, %s, %s, false, %s)",
+            (task_id, row.org_id, row.wg_id, owner, IDLE, now, now, now, fields.TODO, SESSION, row.model,
+             snapshot(PROFILE)),
+        )  # fmt: skip
     connection.execute(
         "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s, 1, %s, NULL, %s, NULL)",
         (task_id, IDLE, now),
@@ -521,11 +536,32 @@ def out_of_scope(connection: Connection, session: UUID | str, request: Any) -> b
             facts.review and facts.run == "second" and facts.head == head and facts.model == model
         )
     if kind == "subagent.request":
+        # the reviewer takes the task's own snapshot (`PROFILE`, read reach `task`): a profile of its own would read
+        # more than this task and is refused, as every other model
         named = None if request.child_model is None else str(request.child_model)
-        return depth != 0 or request.child_profile != REVIEW_PROFILE or named != model
+        return depth != 0 or request.child_profile is not None or named != model
     if kind == "task.complete":
         return depth != 0
     return False
+
+
+_TASK_OF_SESSION = (
+    "SELECT s.task_id FROM hub.session s WHERE s.id = %s"
+    " AND EXISTS (SELECT 1 FROM hub.review_isolated i WHERE i.task_id = s.task_id)"
+)
+"""The task of a session of an isolated review task, no row for any other session (the primary key of the session,
+then the unique index `review_isolated_task`)."""
+
+
+def read_refused(connection: Connection, session: UUID | str | None, task_id: UUID | None) -> bool:
+    """Whether the hub refuses a device read for `session` (named by the reading device) because the session belongs to
+    an isolated review task and the read is of another task - or of a list of tasks (`task_id` None): the hub's half
+    of `PROFILE`'s read reach `task` (ADR-775 section 3). False for every other session and for a read without a
+    session (one probe, none without a session)."""
+    if session is None:
+        return False
+    found = connection.execute(_TASK_OF_SESSION, (session,)).fetchone()
+    return found is not None and (task_id is None or UUID(str(found[0])) != task_id)
 
 
 # --- the hand-over of the record ------------------------------------------------------------------------------------
@@ -565,14 +601,17 @@ def hand_over(connection: Connection, request: Any, now: datetime) -> bool:
     if found is None:
         return False
     review, task, head, model = found
+    digest = getattr(facts, "record_digest", None)
     reviewer = connection.execute(_REVIEWER_RAN, (task, model)).fetchone()
-    if facts.head != head or facts.model != model or not (reviewer is not None and reviewer[0]):
-        return True  # refused as well: nothing is kept that the hub cannot verify
+    verified = digest is not None and reviewer is not None and reviewer[0]
+    if facts.head != head or facts.model != model or not verified:
+        return True  # refused as well: nothing is kept that the hub cannot verify or bind to the record's text
     changed = connection.execute(
-        "UPDATE hub.review_isolated SET handed_at = %s, defects = %s, blocks_merge = %s, handed_told_at = NULL"
-        " WHERE id = %s AND (handed_at IS NULL OR defects IS DISTINCT FROM %s OR blocks_merge IS DISTINCT FROM %s)"
+        "UPDATE hub.review_isolated SET handed_at = %s, defects = %s, blocks_merge = %s, record_digest = %s,"
+        " handed_told_at = NULL WHERE id = %s AND (handed_at IS NULL OR defects IS DISTINCT FROM %s"
+        " OR blocks_merge IS DISTINCT FROM %s OR record_digest IS DISTINCT FROM %s)"
         " RETURNING parent_task_id, org_id, wg_id, number",
-        (now, int(facts.defects), facts.blocks_merge, review, int(facts.defects), facts.blocks_merge),
+        (now, int(facts.defects), facts.blocks_merge, digest, review, int(facts.defects), facts.blocks_merge, digest),
     ).fetchone()
     if changed is not None:
         parent = connection.execute(
@@ -605,20 +644,22 @@ def handed_reviews(connection: Connection, task_id: UUID | str) -> list[dict[str
 
 def comment_refusal(connection: Connection, request: Any, task_id: UUID) -> str | None:
     """The refusal of a parent's `github.comment` of an A38 Review 2 whose head has a handed record of its model
-    (module docstring, "Hand-over"): `params_invalid` unless its facts - defects and `blocks_merge` - equal the kept
-    ones; None for every other registration (no read for any other type or a comment without the facts of a
+    (module docstring, "Hand-over"): `params_invalid` unless its facts - defects, `blocks_merge` and the SHA-256 of
+    the record's body (`record_digest`, KONZEPT E-80: the text the reviewer wrote, not only its numbers) - equal the
+    kept ones; None for every other registration (no read for any other type or a comment without the facts of a
     Review 2)."""
     facts: Any = getattr(request, "review_once", None)
     if request.type != "github.comment" or not _second(facts):
         return None
     kept = connection.execute(
-        "SELECT defects, blocks_merge FROM hub.review_isolated WHERE parent_task_id = %s AND head_sha = %s"
-        " AND model_id = %s AND handed_at IS NOT NULL AND state = 'started'",
+        "SELECT defects, blocks_merge, record_digest FROM hub.review_isolated WHERE parent_task_id = %s"
+        " AND head_sha = %s AND model_id = %s AND handed_at IS NOT NULL AND state = 'started'",
         (task_id, facts.head, facts.model),
     ).fetchone()
     if kept is None:
         return None
-    return None if (kept[0], kept[1]) == (int(facts.defects), facts.blocks_merge) else HANDED_CODE
+    named = (int(facts.defects), facts.blocks_merge, getattr(facts, "record_digest", None))
+    return None if kept[2] is not None and tuple(kept) == named else HANDED_CODE
 
 
 # --- the notices ----------------------------------------------------------------------------------------------------
@@ -629,8 +670,9 @@ REVIEW_HEAD = (
     " context or files."
 )
 REVIEW_STEPS = (
-    '1. Request subagent.request with the model_id "{model}", the profile "review", the purpose "Review 2 of'
-    ' {repo}#{number} at {short}" and, as its prompt, the text between the two lines below, unchanged.',
+    '1. Request subagent.request with the model_id "{model}" and no profile (the reviewer takes this task\'s own'
+    ' rights, which read only this task), the purpose "Review 2 of {repo}#{number} at {short}" and, as its prompt,'
+    " the text between the two lines below, unchanged.",
     "---",
     "{prompt}",
     "---",

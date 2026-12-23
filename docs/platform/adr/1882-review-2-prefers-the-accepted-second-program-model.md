@@ -281,16 +281,20 @@ Decision 4 gains a second path, run by the hub itself (`agent_hub.reviewisolated
    None: refused `no_device`, decided again by every later pass.
 4. **The isolated task.**
    A new task of the parent's workgroup and owner, untitled, pinned to the program, its family and the access kind with the model as its chosen model; its main session is placed by the scheduler.
-   Its sessions register only a narrow scope: the review reads of the review child (decision 4), one review subagent of exactly the model with the profile `review`, `github.comment` only as the A38 Review 2 of exactly the head with the model (never posted, point 5), and `task.complete`.
+   Its sessions register only a narrow scope: the review reads of the review child (decision 4), one review subagent of exactly the model without a profile of its own, `github.comment` only as the A38 Review 2 of exactly the head with the model (never posted, point 5), and `task.complete`.
    No production data, mailbox, chat, vault, web request, laptop or other subagent.
+   The task's own profile `review_isolated` (`task.agent_profile`) has the read reach `task`, and every session of the task inherits it, the reviewer included: the runner refuses `get_task_messages`, `get_task`, `list_tasks` and the whiteboards of any other task and of the workgroup (ADR-094 section 3).
+   The hub refuses the same reads itself: a runner since the raise `PR-2221` names the reading session on `GET /v1/device/tasks/{task}` and `GET /v1/device/workgroups/{wg}/tasks` (`session`), and for a session of an isolated review task the hub answers any other task `404 not_found` and the task list `403 forbidden` (`reach`).
 5. **The hand-over: the isolated task never posts.**
    The A38 guard counts only review comments of the pull request's author, and the platform refuses a review comment of another account ("review comment author is not the pull request author", DFXswiss/app#2344, a pull request a person opened from a fork with an own account); this rule is not loosened.
    So the isolated session registers `github.comment` of its A38 record as every review session does: its device's pre-check verifies the lanes' `Provider`, `Model` and `Model number` against the isolated task's own reviewer session (KONZEPT E-80) and names the record's facts in plaintext (`review_once`).
-   The hub refuses that registration (`params_invalid`; nothing is posted) and keeps the facts - defects and `blocks_merge` - only after it verified them itself: an A38 Review 2 of exactly the row's head and model, and a subagent session of the isolated task that ran with that model (`hub.session.model_id`); audit step `handed`.
+   The hub refuses that registration (`params_invalid`; nothing is posted) and keeps the facts - defects, `blocks_merge` and `record_digest` - only after it verified them itself: an A38 Review 2 of exactly the row's head and model, a subagent session of the isolated task that ran with that model (`hub.session.model_id`), and a digest; audit step `handed`.
+   `record_digest` is the SHA-256 of the record's body without the white space around it, which the device's pre-check computes (`review_once.record_digest`, sent to a hub of `limits.api` 10).
    The hub keeps no text (KONZEPT E-67): the record itself stays the isolated session's last answer, sealed like every answer.
 6. **The pull request's own task posts it.**
    The parent's session is told to read that answer (`get_task_messages` of the isolated task) and post it unchanged with `github.comment` and `"a38_review": true` under the pull request author's identity.
-   Its device's E-80 check accepts the record's model only as attested by the hub for exactly that head (`handed_reviews` of `GET /v1/device/tasks/{task}`; runner raise `PR-2221`), and the hub accepts that registration only when its facts equal the kept ones for that head and model; any other result is refused `params_invalid`.
+   Its device's E-80 check accepts the record's model only as attested by the hub for exactly that head (`handed_reviews` of `GET /v1/device/tasks/{task}`; runner raise `PR-2221`), and the hub accepts that registration only when its facts equal the kept ones for that head and model, the digest included; any other result or text is refused `params_invalid`.
+   So the model attested for the head binds exactly the text the reviewer wrote, not only its numbers (KONZEPT E-80).
    The merge rule and the A38 guard then judge the comment like every other Review 2.
 7. **Prompt and notices.**
    The hub writes every word of the isolated session's prompt from the row: the pull request, the head, the base, the model and the fixed review prompt of run 2 (`agent_hub.coordinator.texts.run_prompt`).
@@ -304,6 +308,7 @@ Decision 4 gains a second path, run by the hub itself (`agent_hub.reviewisolated
 
 ADR-775 section 3 keeps every session of a task that read production logs with Anthropic, also as a reviewer, because such a session may carry production data in its context.
 The isolated task is another task: it never read production logs (it is new), its scope refuses `loki.query` and `dfx.debug`, and it receives no word of the parent's context.
+Its sessions cannot read the parent either: the read reach `task` of the task's profile refuses every read of another task in the runner, and the hub refuses such a session the device reads of another task (point 4), so neither the parent's chat nor its whiteboard nor its task view reaches the reviewer.
 The parent's sessions stay with their provider; nothing of the parent reaches a session of another provider, and nothing of the isolated session reaches the parent but the notices and the A38 review record, which names the pull request's code findings and no production data.
 So the rule's reason - no production data in a session of another provider - holds, and no exception to it is made.
 
@@ -317,7 +322,8 @@ So the rule's reason - no production data in a session of another provider - hol
 ### Limits
 
 - A parent session that ended before its notice is listed never gets it; the row and its audit stay (KONZEPT E-66).
-- The hub compares the facts the devices name (head, model, defects, `blocks_merge`), not the text, which it never reads; the record text travels as the isolated session's sealed answer.
+- The hub compares the facts the devices name (head, model, defects, `blocks_merge`, the record's digest), never the text, which it never reads; the record text travels as the isolated session's sealed answer.
+- The chat and the whiteboards are device-held copies the hub cannot withhold from a device of the workgroup; for them the runner's read reach is the guard, and the hub's own refusal covers the task routes it answers.
 - A parent on a runner before the raise `PR-2221` refuses the post in its own pre-check (no attested model); nothing is posted until its runner is updated.
 - `tests/platform/hub/models/test_review_isolated.py` also covers a pull request a person opened from a fork with an own account: the isolated task's post stays refused, the pull request's own task posts exactly the handed record, and another result is refused.
 - The switch `review_isolated` is on in `dev` and `local` and off in `stg` and `prd`; switching it on is a one-line change of `src/agent_hub/features.json`.

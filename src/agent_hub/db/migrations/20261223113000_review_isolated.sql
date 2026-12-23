@@ -18,9 +18,10 @@
 -- The hand-over: the isolated task never posts on GitHub (the A38 guard counts only the pull request author's
 -- comments). Its `github.comment` of the A38 Review 2 is refused, and the facts of that record the device names in
 -- plaintext (`review_once`) are kept once the hub verified them against the head and the model the isolated task's
--- reviewer session ran with (KONZEPT E-80): `handed_at`, `defects`, `blocks_merge`. The parent's session is told to
--- post the record under the pull request author's identity (`handed_told_at`), and the hub accepts that post only with
--- exactly these facts for that head and model. An ended row waits for its end notice only while the parent task had a
+-- reviewer session ran with (KONZEPT E-80): `handed_at`, `defects`, `blocks_merge` and `record_digest`, the SHA-256
+-- of the record's body (never its text, KONZEPT E-67). The parent's session is told to post the record under the pull
+-- request author's identity (`handed_told_at`), and the hub accepts that post only with exactly these facts, the digest
+-- included, for that head and model. An ended row waits for its end notice only while the parent task had a
 -- live main session when it ended (`end_notice`), so the rows of parents that ended stay out of the partial index the
 -- notices read (ADR-1191).
 --
@@ -53,12 +54,15 @@ CREATE TABLE hub.review_isolated (
   told_at           timestamptz NULL,
   end_told_at       timestamptz NULL,
   end_notice        boolean     NOT NULL DEFAULT true,
-  handed_at        timestamptz NULL,
+  handed_at         timestamptz NULL,
   defects           integer     NULL CHECK (defects >= 0),
   blocks_merge      boolean     NULL,
+  record_digest     text        NULL CHECK (record_digest ~ '^[0-9a-f]{{64}}$'),
   handed_told_at    timestamptz NULL,
   CONSTRAINT review_isolated_started CHECK (state <> 'started' OR (task_id IS NOT NULL AND access IS NOT NULL)),
-  CONSTRAINT review_isolated_handed CHECK (handed_at IS NULL OR (task_id IS NOT NULL AND defects IS NOT NULL)),
+  CONSTRAINT review_isolated_handed CHECK (
+    handed_at IS NULL OR (task_id IS NOT NULL AND defects IS NOT NULL AND record_digest IS NOT NULL)
+  ),
   CONSTRAINT review_isolated_ended CHECK ((state = 'ended') = (outcome IS NOT NULL)),
   CONSTRAINT review_isolated_refused CHECK ((state = 'refused') = (refusal IS NOT NULL))
 );

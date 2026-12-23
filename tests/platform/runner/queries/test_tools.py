@@ -194,7 +194,8 @@ def test_list_tasks_of_the_own_workgroup_with_titles_and_pages(rig: Rig) -> None
         rest = await k.ok(sid, "list_tasks", {"limit": 1, "before": page["next_before"]})
         assert [t["id"] for t in rest["tasks"]] == [TASK]
         assert [t["id"] for t in (await k.ok(sid, "list_tasks", {"state": "idle"}))["tasks"]] == [TASK_B]
-        assert k.hub.queries[-1] == f"/v1/device/workgroups/{WG}/tasks?state=idle&limit=50"
+        # the reading session is named, so the hub applies the read reach of an isolated review task (ADR-1882)
+        assert k.hub.queries[-1] == f"/v1/device/workgroups/{WG}/tasks?state=idle&limit=50&session={sid}"
         one = await k.session(2, wg=WG_ONE, owner=CAROL, task=TASK_ONE)
         assert [(t["id"], t["title"]) for t in (await k.ok(one, "list_tasks"))["tasks"]] == [(TASK_ONE, "Paper draft")]
         for wrong in ({"limit": 0}, {"limit": 101}, {"limit": True}, {"state": "open"}, {"before": "a b"}, {"x": 1}):

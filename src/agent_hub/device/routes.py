@@ -77,6 +77,13 @@ def _uuid(name: str, value: str | None) -> UUID | None:
     return None if found is None else UUID(found)
 
 
+def _reading_session(value: str | None) -> UUID | None:
+    """The query parameter `session` of a task read: the session the device reads for (a runner since the raise
+    `PR-2221` names it), so the hub applies the read reach of an isolated review task's session
+    (`agent_hub.reviewisolated.store.read_refused`); `400 request_invalid` for anything but a UUIDv7."""
+    return _uuid("session", value)
+
+
 def _path_id(value: str) -> UUID:
     """A path ID; anything but a UUIDv7 names nothing the device may read (`404 not_found`)."""
     if UUID7_RE.fullmatch(value) is None:
@@ -282,16 +289,21 @@ async def get_workgroup_tasks(
     state: str | None = None,
     before: str | None = None,
     limit: str | None = None,
+    session: str | None = None,
 ) -> dict[str, Any]:
     wg_id = _path_id(wg)
     if state is not None and state not in tasks.TASK_STATES:
         raise _invalid("state")
     cursor = _text("before", before, BEFORE_RE)
     size = _number("limit", limit, LIST_LIMIT_RE, tasks.LIST_DEFAULT)
+    reader = _reading_session(session)
     device = device_id(principal)
     root = context.config.platform_root_key
 
     def work(connection: Any) -> dict[str, Any]:
+        # ADR-1882 as amended on 2026-12-23: a session of an isolated review task lists no task (read reach `task`)
+        if isolated.read_refused(connection, reader, None):
+            raise HubError("forbidden", detail={"reason": "reach"})
         view = device_view(connection, device, root)
         return tasks.list_tasks(connection, view, wg_id, state=state, before=cursor, limit=size)
 
@@ -299,12 +311,17 @@ async def get_workgroup_tasks(
 
 
 @router.get("/v1/device/tasks/{task}", auth="device", right="device:wg", read_resource="device.task")
-async def get_task(context: Context, principal: ActiveDevice, task: str) -> dict[str, Any]:
+async def get_task(context: Context, principal: ActiveDevice, task: str, session: str | None = None) -> dict[str, Any]:
     task_id = _path_id(task)
+    reader = _reading_session(session)
     device = device_id(principal)
     root = context.config.platform_root_key
 
     def work(connection: Any) -> dict[str, Any]:
+        # ADR-1882 as amended on 2026-12-23: a session of an isolated review task reads only its own task (read reach
+        # `task`); another task is unknown to it, as every task beyond a read's reach
+        if isolated.read_refused(connection, reader, task_id):
+            raise HubError("not_found")
         found = tasks.get_task(connection, device_view(connection, device, root), task_id)
         # ADR-1882 as amended on 2026-12-23: the records an isolated review task handed over to this task, whose model
         # the device's E-80 check attests for exactly their head (`agent_runner.github.a38_models`)

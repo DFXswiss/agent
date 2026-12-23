@@ -299,6 +299,7 @@ async def build(
     label_facts: bool = False,
     review_facts: bool = False,
     review_models: bool = False,
+    review_digests: bool = False,
     mac_facts: bool = False,
     release_names: tuple[frozenset[str], frozenset[str]] | None = None,
     github_api_url: str | None = None,
@@ -309,7 +310,8 @@ async def build(
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
     `label_ci` (`github.label_ci.hub_takes_facts`); `review_facts`: the hub takes `review_once`
     (`github.review_once.hub_takes_facts`); `review_models`: the hub takes `model` in `review_once`
-    (`github.review_once.hub_takes_models`); `mac_facts`: the hub decides bookings of dedicated Macs
+    (`github.review_once.hub_takes_models`); `review_digests`: the hub takes `record_digest` in `review_once`
+    (`github.review_once.hub_takes_digests`); `mac_facts`: the hub decides bookings of dedicated Macs
     (`hub_books_macs`); `release_names`: the release branches the hub sends (`github.merge_release.release_names`),
     with which a `github.merge` names `merge_release`; `github_api_url`: the runner's configured GitHub API, whose host
     the review facts of a `web.request` count as GitHub's (`review_once.github_hosts`); `dispatch_facts`: the hub takes
@@ -389,6 +391,7 @@ async def build(
             epoch=epoch,
             github_api_url=github_api_url,
             models=review_models,
+            digests=review_digests,
         )
         body.update(reviews if review_facts else {})
         if op.type == PERSON_REQUEST:
@@ -431,11 +434,13 @@ def review_field(
     epoch: int,
     github_api_url: str | None = None,
     models: bool = False,
+    digests: bool = False,
 ) -> dict[str, Any]:
     """`review_once` of a type that can write a review comment (module docstring): the facts of the pre-check data, for
     a `web.request` those of its parameters (`review_once.web_facts`); empty for every other type. The `model` of a
-    Review 2 and of each posted review only with `models` (a hub of `limits.api` 7, `review_once.hub_takes_models`;
-    towards an older hub exactly the fields it knows, `review_once.registration`). A review comment
+    Review 2 and of each posted review only with `models` (a hub of `limits.api` 7, `review_once.hub_takes_models`),
+    the `record_digest` only with `digests` (a hub of `limits.api` 10, `review_once.hub_takes_digests`); towards an
+    older hub exactly the fields it knows (`review_once.registration`). A review comment
     names its pull request as `pull`: the epoch and tag of `crypto.pr_link_tag` of repository and number under the
     workgroup's current key, as a link of a pull request is named (`milestone_fields`), so the hub keeps one review of
     a kind per pull request, head and result without reading either (`agent_hub.operations.reviews.claim`)."""
@@ -456,7 +461,7 @@ def review_field(
     ):
         tag = crypto_context.pr_link_tag(crypto_context.pr_link_key(workgroup_key), repo, number)
         pull = {"epoch": epoch, "tag": tag}
-    return {review_once.DATA: {**review_once.registration(found, models=models), "pull": pull}}
+    return {review_once.DATA: {**review_once.registration(found, models=models, digests=digests), "pull": pull}}
 
 
 def target_field(op_type: str, params: Mapping[str, Any], *, workgroup_key: bytes, epoch: int) -> dict[str, Any]:

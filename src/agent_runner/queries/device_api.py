@@ -181,7 +181,7 @@ async def tasks(
 ) -> tuple[list[TaskRow], str | None]:
     """One page of the tasks of workgroup `wg_id` (the caller checked that the session may read it), newest first,
     and the hub's `next_before`."""
-    pairs = (("state", state), ("before", before), ("limit", limit))
+    pairs = (("state", state), ("before", before), ("limit", limit), ("session", scope.session_id or None))
     query = {name: str(value) for name, value in pairs if value is not None}
     target = f"/v1/device/workgroups/{quote(wg_id)}/tasks"
     answer = await _get(context, target + (f"?{urlencode(query)}" if query else ""))
@@ -244,8 +244,10 @@ def _operation(value: object) -> dict[str, Any] | None:
 
 
 async def task(context: Any, scope: ReadScope, task_id: str) -> TaskDetail | None:
-    """The task with its sessions and operations; None when the hub knows no such task (module docstring)."""
-    answer = await _get(context, f"/v1/device/tasks/{quote(task_id)}")
+    """The task with its sessions and operations; None when the hub knows no such task (module docstring). The reading
+    session is named (`session`): the hub answers a session of an isolated review task only its own task."""
+    named = f"?{urlencode({'session': scope.session_id})}" if scope.session_id else ""
+    answer = await _get(context, f"/v1/device/tasks/{quote(task_id)}{named}")
     if answer is None:
         return None
     raw = answer.get("task")

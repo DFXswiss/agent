@@ -47,15 +47,20 @@ refuses (fail closed); the one local refusal is the guard's own, of a review blo
 - `hub_takes_facts(desired)`: the hub takes `review_once` (`limits.api` 3); an older hub refuses the unknown field.
 - `hub_takes_models(desired)`: the hub takes `model` in `review_once` and in each posted review (`limits.api` 7);
   towards an older hub the registration names no `model` (`registration`), exactly as before.
+- `hub_takes_digests(desired)`: the hub takes `record_digest` in `review_once` (`limits.api` 10, ADR-1882 as amended on
+  2026-12-23): the SHA-256 of the review record's body (`record_digest`), with which the hub binds a record an isolated
+  review task handed over to exactly the text the pull request's own task posts (KONZEPT E-80); the hub never holds
+  the text. Towards an older hub the registration names none.
 """
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -87,9 +92,16 @@ HUB_API = 3
 """`limits.api` of a hub that takes `review_once` in a registration."""
 HUB_MODEL_API = 7
 """`limits.api` of a hub that takes `model` in `review_once` (ADR-1145 as amended 2026-12-19)."""
+HUB_DIGEST_API = 10
+"""`limits.api` of a hub that takes `record_digest` in `review_once` (ADR-1882 as amended on 2026-12-23)."""
+DIGEST_FIELD = "record_digest"
+"""The SHA-256 of a review record's body (`record_digest`), named only to a hub of `HUB_DIGEST_API` (`registration`):
+the hub binds a record an isolated review task handed over to exactly that text (KONZEPT E-80), without holding it."""
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 """A model number the registration names (the contract's pattern, `agent_hub.operations.reviews.MODEL_PATTERN`); any
 other value is an unknown model."""
+DIGEST = re.compile(r"[0-9a-f]{64}")
+"""A `record_digest` the registration names (the contract's pattern); any other value is named as null."""
 MARKER = "A38-REVIEW:v1"
 """The guard's review marker without its comment brackets, so it is found in a JSON-escaped request body too."""
 SECOND = frozenset(RUNS[1])
@@ -108,6 +120,19 @@ def hub_takes_models(desired: Mapping[str, Any] | None) -> bool:
     found = None if desired is None else desired.get("limits")
     value = found.get("api") if isinstance(found, Mapping) else None
     return isinstance(value, int) and not isinstance(value, bool) and value >= HUB_MODEL_API
+
+
+def hub_takes_digests(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `record_digest` in `review_once` (`limits.api` `HUB_DIGEST_API` or more)."""
+    found = None if desired is None else desired.get("limits")
+    value = found.get("api") if isinstance(found, Mapping) else None
+    return isinstance(value, int) and not isinstance(value, bool) and value >= HUB_DIGEST_API
+
+
+def record_digest(body: str) -> str:
+    """The SHA-256 of a review record's body, lower-case hex (`DIGEST_FIELD`): the UTF-8 bytes of the body without the
+    white space around it, so a record copied unchanged from a session's answer binds to the same digest."""
+    return hashlib.sha256(body.strip().encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -131,12 +156,15 @@ class Facts:
     blocks_merge: bool | None = None
     posted: tuple[Posted, ...] | None = None
     model: str | None = None
+    record_digest: str | None = None
 
     def registration(self) -> dict[str, Any]:
         """The facts of the pre-check data: `review_once` of the registration
-        (`contracts/api/device-operations.request.json`) with `model`, which `registration` (the module function) names
-        only to a hub of `HUB_MODEL_API`."""
+        (`contracts/api/device-operations.request.json`) with `model`, and `record_digest` once the pre-check read the
+        record's body (`checked`), which `registration` (the module function) names only to a hub of `HUB_MODEL_API`
+        and `HUB_DIGEST_API`."""
         posted = None if self.posted is None else [asdict(item) for item in self.posted]
+        digest = {} if self.record_digest is None else {DIGEST_FIELD: self.record_digest}
         return {
             "review": self.review,
             "run": self.run,
@@ -144,6 +172,7 @@ class Facts:
             "defects": self.defects,
             "blocks_merge": self.blocks_merge,
             "model": self.model,
+            **digest,
             "posted": posted,
         }
 
@@ -297,6 +326,8 @@ async def checked(request: PrecheckRequest) -> PrecheckResult:
                 )
         except (ops.NotConnected, GitHubError):
             facts = Facts(review=True)
+        # the text the record carries, bound by its digest (ADR-1882 as amended on 2026-12-23, KONZEPT E-80)
+        facts = replace(facts, record_digest=record_digest(body))
     return extensions.PrecheckResult(dedupe=result.dedupe, data={**result.data, DATA: facts.registration()})
 
 
@@ -388,10 +419,10 @@ def web_facts(params: Mapping[str, Any], api_url: object = None) -> Facts:
     return NOT_A_REVIEW
 
 
-def registration(facts: Mapping[str, Any], *, models: bool = False) -> dict[str, Any]:
+def registration(facts: Mapping[str, Any], *, models: bool = False, digests: bool = False) -> dict[str, Any]:
     """`review_once` of the registration from the facts of the pre-check data: with the `model` of the review and of
-    each posted review only to a hub that takes it (`models`, `hub_takes_models`); towards an older hub exactly the
-    fields it knows."""
+    each posted review only to a hub that takes it (`models`, `hub_takes_models`), the `record_digest` only to a hub
+    that takes it (`digests`, `hub_takes_digests`); towards an older hub exactly the fields it knows."""
     found = {name: facts.get(name) for name in FIELDS}
     posted = found["posted"]
     names = (*POSTED_FIELDS, MODEL_FIELD) if models else POSTED_FIELDS
@@ -401,6 +432,9 @@ def registration(facts: Mapping[str, Any], *, models: bool = False) -> dict[str,
         ]
     if models:
         found[MODEL_FIELD] = facts.get(MODEL_FIELD)
+    if digests:
+        digest = facts.get(DIGEST_FIELD)
+        found[DIGEST_FIELD] = digest if isinstance(digest, str) and DIGEST.fullmatch(digest) else None
     return found
 
 

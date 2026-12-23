@@ -4,6 +4,11 @@
   "title": "GET /v1/device/tasks/{task} request",
   "description": "query parameters",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "session": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "ADR-1882 as amended on 2026-12-23: the session the device reads for (a runner since the raise PR-2221 names it); a session of an isolated review task reads only its own task (read reach task), any other task is 404 not_found. Absent: no session is named, as before."
+    }
+  },
   "additionalProperties": false
 }

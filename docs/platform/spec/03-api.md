@@ -4903,11 +4903,13 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: the device's end of a terminal tunnel (ADR-544, §4.10): `{"type":"paired","session","access"}` once the person's client joined (the session the client named and the access the hub granted; the device refuses another session than its request's), then binary records relayed unchanged
 - Endpoint: `GET /v1/device/workgroups/{wg}/tasks`
   - Right: device:wg
-  - Request → Response: `?state=&before=&limit=` → task metadata as `GET /v1/workgroups/{wg}/tasks`
+  - Request → Response: `?state=&before=&limit=&session=` → task metadata as `GET /v1/workgroups/{wg}/tasks`
+    `session` (optional) names the reading session; for a session of an isolated review task the answer is `403 forbidden` with `detail.reason` `reach` (ADR-1882 as amended on 2026-12-23)
 - Endpoint: `GET /v1/device/tasks/{task}`
   - Right: device:wg
-  - Request → Response: → task, sessions (tree, states), operations (`id,type,state,error_code,result_event_id`) metadata; the runner also reads the state of each task it still holds rows of without a listed session (ADR-776: `closed`, or `404` for a task of a workgroup the device no longer serves, starts the task's wipe)
+  - Request → Response: `?session=` → task, sessions (tree, states), operations (`id,type,state,error_code,result_event_id`) metadata; the runner also reads the state of each task it still holds rows of without a listed session (ADR-776: `closed`, or `404` for a task of a workgroup the device no longer serves, starts the task's wipe)
     `handed_reviews` `[{head_sha, model_id}]`: the A38 Review 2 records an isolated review task handed over to this task, whose model the E-80 pre-check of the task's `github.comment` attests for exactly that head (ADR-1882 as amended on 2026-12-23)
+    `session` (optional) names the reading session; for a session of an isolated review task any other task is `404 not_found` (read reach `task`, ADR-1882 as amended on 2026-12-23)
 - Endpoint: `GET /v1/device/tasks/{task}/ci` **(CI-LOGS)**
   - Right: device:wg
   - Request → Response: `?before&limit` → `{events,more,next_before}`: the task's `ci.check` events of its workgroup scope newest first, in the form of the device pull, for the runner of a session that asks `get_task` with `ci` (ADR-080 clarification of 2026-12-16); the device pull never returns `ci.check`
@@ -6128,7 +6130,8 @@ sees the parameters, so it fails closed; a device that did not announce `code.ru
 `requested` is not `false`, `present` is not `true` and `review1` is not `true`; H3b one review comment of a kind per
 head (ADR-1145): a type that can write a review comment (`github.comment`, `web.request`) is `rejected` with
 `params_invalid` when its registration names no `review_once` (`{review,run,head,defects,blocks_merge,model?,posted,pull}`, read at GitHub,
-sent only to a hub with `limits.api` 3; the optional `model` of a second run and of each posted review - the `model_number` every pass lane of its block names alike, else null - only to a hub with `limits.api` 7) and its device announced the feature `review.once` (a runner older than
+sent only to a hub with `limits.api` 3; the optional `model` of a second run and of each posted review - the `model_number` every pass lane of its block names alike, else null - only to a hub with `limits.api` 7;
+the optional `record_digest`, the SHA-256 of the comment's body, only to a hub with `limits.api` 10, ADR-1882 as amended on 2026-12-23) and its device announced the feature `review.once` (a runner older than
 ADR-1145 sends no facts, and its comments pass as before, ADR-1145 as amended 2026-12-15) and with `review_duplicate` when it is a review whose `run`, `head`,
 `defects`, `posted` or `pull` is `null`, or a posted review of the same kind and head has the same result (`defects`,
 for a second run also `blocks_merge`; a Review 2 with `blocks_merge` false clears an older blocking one) or an unknown

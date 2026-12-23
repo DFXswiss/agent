@@ -978,6 +978,7 @@ class Pipeline:
                         label_facts=label_ci.hub_takes_facts(self.env.desired),
                         review_facts=review_once.hub_takes_facts(self.env.desired),
                         review_models=review_once.hub_takes_models(self.env.desired),
+                        review_digests=review_once.hub_takes_digests(self.env.desired),
                         mac_facts=register.hub_books_macs(self.env.desired),
                         release_names=merge_release.release_names(self.env.desired),
                         github_api_url=self._github_api_url(),

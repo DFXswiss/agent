@@ -279,6 +279,18 @@
                 }
               ]
             },
+            "record_digest": {
+              "description": "optional, only to a hub with limits.api >= 10 (ADR-1882 as amended on 2026-12-23, raise PR-2221): the lower-case hex SHA-256 of the comment's body as the device's pre-check read it (null for a comment that is no review record and for web.request). The hub stores it when an isolated review task hands its record over and lets the pull request's own task post only a record of exactly that digest; the hub never holds the text (KONZEPT E-67)",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "posted": {
               "anyOf": [
                 {
