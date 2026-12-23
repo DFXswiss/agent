@@ -1112,6 +1112,9 @@ def test_the_owners_of_a_page_of_records_probe_each_use_once(keys: Keys) -> None
     since the last pass are read in pages of the same size (`DIRTY_PAGE`, a page of the table per row at worst)."""
     assert prepared.OWNERS_PAGE == 200
     assert prepared.DIRTY_PAGE == 200
+    # Review 1 of #2028 at ceb130ce: a page of the prepared series in the order of the keys lies on scattered pages of
+    # the table once records arrive over time (500 rows read 450 to 474 blocks cold), as these pages do
+    assert prepared.KNOWN_PAGE == prepared.DISCOVERY_PAGE == 200
     user, records, _query = _records(keys)
     _share(keys, records[0], user)
     with keys.hub.pool.connection() as connection:

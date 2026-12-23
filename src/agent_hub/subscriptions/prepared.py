@@ -99,7 +99,8 @@ def file_sizes(seconds: float, devices: int, step: int) -> tuple[int, int]:
     """How many token files one statement reads over a span of `seconds` when each is listed by up to `devices`
     devices, and the longest piece in seconds: within `RECORD_SECONDS` (files times devices times seconds) and
     `FILE_TRIPLES` (files times devices times steps), at least one file and one step, at most `FILE_BATCH` files and
-    `PIECE_SECONDS`."""
+    `PIECE_SECONDS`. A file that more than `FILE_TRIPLES` devices list is still read one step at a time, two probes
+    per device: that floor is not bounded here (V11)."""
     devices = max(devices, 1)
     span = min(max(seconds, 1.0), float(PIECE_SECONDS))
     size = max(1, min(FILE_BATCH, int(RECORD_SECONDS // (span * devices))))
@@ -134,11 +135,15 @@ KNOWN = (
 )
 """One page of the prepared series after a key, along the primary key (`_known`), with its scope (`file_scope`) and
 the step a pass left to compute again (`redo_from`)."""
-KNOWN_PAGE = 500
+KNOWN_PAGE = 200
 """The rows of one page of `KNOWN`: each is read from the table (its scope and times are in no index), a page of the
-table per row at most. Every pass updates every series, and the table keeps its pages without a vacuum (`fillfactor`
-50 of `20261222130258_subscription_course`: the update stays on the row's page, and a later read of the page removes
-the row's former versions), so a page reads about the same pages after any number of passes (V11)."""
+table per row at most. A first fill lays the rows of a key range together, but on a hub the records arrive over time:
+a new series is inserted at the table's end and its updates stay on its page, so a page in the order of the keys
+lies on scattered pages (the review of ceb130ce: a cold page of 500 rows read 450 to 474 blocks, 18.8 to 33.5 ms on
+a fast VM, a profile that reached 123.9 ms on the slower VM; one of 200 rows 196 blocks), as the pages of `OWNERS`,
+`DIRTY_PAGE` and `DISCOVERY_PAGE`. Every pass updates every series, and the table keeps its pages without a vacuum
+(`fillfactor` 50 of `20261222130258_subscription_course`: the update stays on the row's page, and a later read of the
+page removes the row's former versions), so a page reads about the same pages after any number of passes (V11)."""
 FORGET = "UPDATE hub.subscription_course_series SET redo_from = NULL WHERE series = %(series)s AND step = %(step)s"
 """A computation left on a series (`REDO`) that a pass did not take up because it did not prepare the series at all
 (`_forget`; one row through the primary key): the series then is one the last pass did not prepare, which the next
