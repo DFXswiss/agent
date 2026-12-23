@@ -77,7 +77,9 @@ function ResolutionRowView({ item }: RowProps<ResolutionItem>) {
           {t('workconfig.resolutions.archived')}
         </span>
       )}
-      {item.actions !== null && <RowMenu name={item.label} items={item.actions} testId="workconfig.resolution.menu" />}
+      {item.actions !== null && (
+        <RowMenu name={item.label} items={item.actions} testId="workconfig.resolution.menu" flipUp />
+      )}
     </div>
   );
 }

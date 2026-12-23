@@ -97,7 +97,7 @@ function TypeRow({ item }: RowProps<TypeItem>) {
           )}
         </span>
       </div>
-      {item.actions !== null && <RowMenu name={item.label} items={item.actions} testId="workconfig.type.menu" />}
+      {item.actions !== null && <RowMenu name={item.label} items={item.actions} testId="workconfig.type.menu" flipUp />}
     </div>
   );
 }

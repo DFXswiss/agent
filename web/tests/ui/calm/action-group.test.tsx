@@ -285,7 +285,11 @@ describe('ActionGroup', () => {
     };
     const framed = (flip: boolean) => (
       <div data-frame="true" style={{ overflowY: 'auto', maxHeight: 300 }}>
-        <RowMenu name="Office" items={[action('edit', 'Edit'), action('stop', 'Stop')]} {...(flip && { flipUp: true })} />
+        <RowMenu
+          name="Office"
+          items={[action('edit', 'Edit'), action('stop', 'Stop')]}
+          {...(flip && { flipUp: true })}
+        />
       </div>
     );
     try {
