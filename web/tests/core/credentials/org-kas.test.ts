@@ -173,6 +173,42 @@ describe('the author of the organization’s KAS login (ADR-418 as amended: a fo
     expect((w.kas.stored!.record.header as Record<string, unknown>).id).toBe(ORG_RECORD_ID);
   });
 
+  it("refuses a former admin's record under an older epoch after the rotation that followed its removal", async () => {
+    const w = await kasWorld();
+    await w.t.world.batch(w.t.ada, [{ type: 'role', subject: w.cara.id, role: 'member' }]);
+    setLog(w.t.store, w.t.org, w.t.world.log!);
+    // the remaining admin rotates the organization key to epoch 2 (cara gets no wrap of it) and keeps epoch 1
+    const second = Secret.random();
+    w.t.hub.wraps.push(await orgWrap(w.t.org, w.t.me, second, w.t.me, 2));
+    // the former admin signs a record under epoch 1, which it still holds, and a hub serves it
+    await seedOrgKas(w, OTHER_KAS, { author: w.cara, epoch: 1 });
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', code: 'author_not_writer' });
+    expect(requestErrorCode(await failure(revealOrgKas(w.t.context, w.t.org)))).toBe('author_not_writer');
+    expect(w.t.client.of(`POST /v1/orgs/${w.t.org}/kas/reveal`)).toEqual([]);
+    // a current admin's record under epoch 2 opens as before
+    await seedOrgKas(w, KAS, { author: w.t.me, epoch: 2, key: second });
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'stored', login: KAS.login });
+  });
+
+  it("opens a former admin's record under the newest epoch the admin holds (no rotation since)", async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w, KAS, { author: w.cara, epoch: 1 });
+    await w.t.world.batch(w.t.ada, [{ type: 'remove', subject: w.cara.id }]);
+    setLog(w.t.store, w.t.org, w.t.world.log!);
+    expect(w.t.world.state.member(w.cara.id)).toBeNull();
+    expect(await revealOrgKas(w.t.context, w.t.org)).toEqual({ login: KAS.login, password: KAS.password });
+  });
+
+  it('refuses a device that was a reader as the author', async () => {
+    const w = await kasWorld();
+    expect(orgAuthorKey(w.t.store, w.t.org, w.t.device.id)).not.toBeNull();
+    await w.t.world.batch(w.t.ada, [{ type: 'remove', subject: w.t.device.id }]);
+    setLog(w.t.store, w.t.org, w.t.world.log!);
+    await seedOrgKas(w, KAS, { author: w.t.device });
+    expect(orgKasAuthorKey(w.t.store, w.t.org, w.t.device.id)).toBeNull();
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', code: 'author_not_writer' });
+  });
+
   it('refuses an author who never was a reader of the organization key', async () => {
     const w = await kasWorld();
     const stranger = await actor('stranger');

@@ -90,13 +90,19 @@ export function orgAuthorKey(store: Store, org: string, author: unknown): Uint8A
  * of the organization's record: a former reader"; twin of the agent tool's `orgsubs.former_reader_key`): a current
  * reader as `orgAuthorKey`; otherwise - unless the author is an agent the log's current state revokes - the key the
  * author had in the newest state of the verified log in which it was a reader (`credReaders` of that one state, the
- * decertified platform devices left out as now); null when it never was one. The record must still open under an epoch
- * the user holds, which a reader that left gets no wrap of after it left. Every other record of the organization keeps
- * the current-reader rule (`orgAuthorKey`).
+ * decertified platform devices left out as now); null when it never was one. A former reader counts only as an admin
+ * or an admin's agent then - never a device, which writes no such record - and `former` tells the caller that its
+ * record is valid only under the newest epoch the caller holds (`openOrgKas`): a reader that left gets no wrap of an
+ * epoch made after it left, and an older epoch it still holds proves nothing. Every other record of the organization
+ * keeps the current-reader rule (`orgAuthorKey`).
  */
-export function orgKasAuthorKey(store: Store, org: string, author: unknown): Uint8Array | null {
+export function orgKasAuthorKey(
+  store: Store,
+  org: string,
+  author: unknown,
+): { readonly key: Uint8Array; readonly former: boolean } | null {
   const current = orgAuthorKey(store, org, author);
-  if (current !== null) return current;
+  if (current !== null) return { key: current, former: false };
   const found = trusted(store, org);
   if (found === null || typeof author !== 'string' || revokedAgents([found.log.state]).has(author)) return null;
   const { states } = found.log;
@@ -104,7 +110,9 @@ export function orgKasAuthorKey(store: Store, org: string, author: unknown): Uin
     const state = states[index]!;
     if (!credReaders([state], org, found.excluded).has(author)) continue;
     const principal = state.principals.get(author);
-    return principal === undefined ? null : b64uDecode(principal.sig);
+    // a reader of the organization's key that is no device is an active admin or an admin's agent (`credReaders`)
+    if (principal === undefined || principal.kind === DEVICE) return null;
+    return { key: b64uDecode(principal.sig), former: true };
   }
   return null;
 }

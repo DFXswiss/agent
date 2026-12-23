@@ -122,8 +122,12 @@ async function openOrgKas(
   const header = isRecord(record) && isRecord(record.header) ? (record.header as Fields) : {};
   if (header.owner !== org || header.kind !== KIND) refuse('header_invalid');
   // a former reader's record stays readable for the remaining admins (`orgKasAuthorKey`, the `kas` record only)
-  const sigKey = orgKasAuthorKey(context.store, org, header.author) ?? refuse('author_not_writer');
+  const author = orgKasAuthorKey(context.store, org, header.author) ?? refuse('author_not_writer');
+  const sigKey = author.key;
   const checked = await verifyCredential(record, sigKey);
+  // a former reader's record only under the newest epoch the user holds (an older one the former reader still holds)
+  const newest = Math.max(0, ...keys.map((item) => item.epoch));
+  if (author.former && checked.epoch !== newest) refuse('author_not_writer');
   const key = keys.find((item) => item.epoch === checked.epoch)?.key ?? refuse('epoch_stale');
   const body = parseJson(await openCredential(key, record, sigKey));
   if (!isKasBody(body)) refuse('params_invalid');

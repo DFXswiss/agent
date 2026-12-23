@@ -151,13 +151,19 @@ export async function kasWorld(options: { member?: boolean; on?: boolean; noKey?
 }
 
 /** A wrap of the organization's key of epoch 1 for `recipient`, signed by `by`, as `GET /v1/wraps` lists it. */
-export async function orgWrap(org: string, recipient: Actor, key: Secret, by: Actor): Promise<Record<string, unknown>> {
-  const slot = { scope: 'cred', scope_id: org, epoch: 1, recipient: recipient.id };
+export async function orgWrap(
+  org: string,
+  recipient: Actor,
+  key: Secret,
+  by: Actor,
+  epoch = 1,
+): Promise<Record<string, unknown>> {
+  const slot = { scope: 'cred', scope_id: org, epoch, recipient: recipient.id };
   const wrap = await wrapKey(b64uDecode(recipient.identity.public().kem), slot, key);
   return {
     scope: 'cred',
     scope_id: org,
-    epoch: 1,
+    epoch,
     recipient_id: recipient.id,
     wrap,
     sig: await signWrap(by.identity.sig.privateKey, slot, wrap),
@@ -169,7 +175,7 @@ export async function orgWrap(org: string, recipient: Actor, key: Secret, by: Ac
 export async function seedOrgKas(
   w: KasWorld,
   body: unknown = KAS,
-  options: { author?: Actor; version?: number; key?: Secret } = {},
+  options: { author?: Actor; version?: number; key?: Secret; epoch?: number } = {},
 ): Promise<Sealed> {
   const author = options.author ?? w.cara;
   const header = newHeader({
@@ -177,7 +183,7 @@ export async function seedOrgKas(
     owner: w.t.org,
     kind: 'kas',
     version: options.version ?? 1,
-    epoch: 1,
+    epoch: options.epoch ?? 1,
     author: author.id,
     ts: TS,
   });
