@@ -664,7 +664,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-1882, only where the central approval policy governs Review 2 of the base: the model Review 2 of this pull request must run with now - the base's review2_model, for a base with a preferred model the hub's decision of the device state; start the Review 2 subagent with exactly this model_id and the profile review; null while the rule applies but the decision is not known on the device yet (wait); absent where no such rule applies (Review 2 runs as before) and in results of older runners"
+          "description": "ADR-1882, only where the central approval policy governs Review 2 of the base: the model Review 2 of this pull request must run with now - the base's review2_model, for a base with a preferred model the hub's decision of the device state, and the base's review2_model where the device state names it for the session's task (review2_task_models: the task cannot start the preferred model, ADR-1882 second amendment of 2026-12-23); start the Review 2 subagent with exactly this model_id and the profile review; null while the rule applies but the decision is not known on the device yet (wait); absent where no such rule applies (Review 2 runs as before) and in results of older runners"
         },
         "hub_read_at": {
           "$ref": "../common.json#/$defs/time",

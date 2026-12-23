@@ -348,8 +348,21 @@ def test_the_review_2_job_names_the_base_model_for_a_pull_request_whose_task_can
     monkeypatch.setattr(review2_fallback, "unstartable_pulls", lambda _c, _p: {(REPO_ID, 7): FABLE})
     assert coordinator_store.unstartable_model(None, REPO, BASE, REPO_ID, 7) == FABLE  # type: ignore[arg-type]
     assert coordinator_store.unstartable_model(None, REPO, "staging", REPO_ID, 7) is None  # type: ignore[arg-type]
+    # the open-pull guard's due model reads the same (`openpulls.store._unstartable`)
+    pull: Any = SimpleNamespace(repo=REPO, base=BASE, repo_id=REPO_ID, number=7)
+    assert openpulls_store._unstartable(None, pull) == FABLE  # type: ignore[arg-type]
+    staging: Any = SimpleNamespace(repo=REPO, base="staging", repo_id=REPO_ID, number=7)
+    assert openpulls_store._unstartable(None, staging) is None  # type: ignore[arg-type]
     monkeypatch.setattr(review2_fallback, "unstartable_pulls", lambda _c, _p: {})
     assert coordinator_store.unstartable_model(None, REPO, BASE, REPO_ID, 7) is None  # type: ignore[arg-type]
+    assert openpulls_store._unstartable(None, pull) is None  # type: ignore[arg-type]
+    # a policy that does not load names no model apart: the job and the guard name the base's decision
+    monkeypatch.setattr(review2_fallback, "unstartable_pulls", lambda _c, _p: {(REPO_ID, 7): FABLE})
+    load = policy.load
+    _broken(monkeypatch)
+    assert coordinator_store.unstartable_model(None, REPO, BASE, REPO_ID, 7) is None  # type: ignore[arg-type]
+    assert openpulls_store._unstartable(None, pull) is None  # type: ignore[arg-type]
+    monkeypatch.setattr(policy, "load", load)
     at = datetime(2026, 12, 23, tzinfo=UTC)
     order = machine.Order(
         id=UUID(int=1), kind=machine.REVIEW_2, head=HEAD, at=at, run=2, comments=(11,), base=BASE, review2=FABLE
