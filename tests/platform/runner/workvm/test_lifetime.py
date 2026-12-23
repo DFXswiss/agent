@@ -379,10 +379,13 @@ async def quick(_seconds: float) -> None:
 
 
 def bound(vms: WorkVms, host: Host, limit: Policy | None) -> Runs:
-    """The runs of `vms` on the host clock `host`, with the bound `limit` the hub names."""
+    """The runs of `vms` on the host clock `host`, with the bound `limit` the hub names, and the hub's default size of
+    1 core (`default_cpus` of the device state, KONZEPT E-84 point 2) for a run that names no size, as the service's
+    `vm_size.default_cpus` gives it."""
     vms.deps.monotonic = host
     vms.deps.sleep = host.sleep
     vms.deps.run_lifetime = lambda: limit
+    vms.deps.default_cpus = lambda: 1
     return Runs(
         workvms=vms,
         store=Store(db=vms.deps.db, emit=vms.deps.emit, now=vms.deps.now, log=vms.deps.log),
