@@ -1284,7 +1284,7 @@ board).
 - Table: `github_hook_delivered`
   - Columns: `hook_id` PK (a `github_hook`), `deliveries` bigint (> 0), `last_received_at`
   - Notes: since 2026-12-22 (hub migration `20261222203238_github_hook_delivered`, the repair of V67 of `hub-call-inventory.md`) each hook's rows in `github_delivery` and the newest `received_at` of them, moved by the feed's write in the same statement (`agent_hub.webhooks.store.RECORD`) and read by key by the operator's list (`GET /v1/platform/github-hooks`), which counted the feed before;
-    the migration filled it from the feed in steps of 100,000 `seq`; an update only adds a delivery and raises the time, no row is deleted (E-66); not exported
+    the migration filled it from the feed in steps of 25,000 `seq`; an update only adds a delivery and raises the time, no row is deleted (E-66); not exported
 - Table: `github_budget_word`
   - Columns: (`identity`, `resource`, `device_id` → `device.id`) PK, `rate_limit`, `remaining`, `reset_at`, `seen_at`, `received_at`
   - Notes: a central executor's newest word on a GitHub budget (ADR-1051, hub migration `20261212160512_github_budgets`; `POST /v1/device/github-budgets`): GitHub's limit, remaining and reset as of its last answer to the executor;

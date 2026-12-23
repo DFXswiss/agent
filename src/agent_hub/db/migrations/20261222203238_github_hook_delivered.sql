@@ -13,7 +13,13 @@
 -- the step, not by the feed), inside the transaction of `agent-hub migrate`, which runs while the hub is stopped
 -- (runbooks/platform-release.md steps 4 and 5), so no feed row is written meanwhile and the table starts equal to the
 -- feed's counts. Measured on a work VM with 1 core and PostgreSQL 16 at 975,000 feed rows over 450 hooks
--- (`tests/platform/hub/monitoring/test_github_hooks_list_timing.py`): see `docs/platform/hub-call-inventory.md`, V67.
+-- (`tests/platform/hub/monitoring/test_github_hooks_list_timing.py`, which reads the step from here), three runs per
+-- size on 45c45b52, the slowest step per run: 100,000 rows 101.5, 99.8 and 114.5 ms; 50,000 rows 93.5, 75.0 and
+-- 16.8 ms; 25,000 rows 16.4, 15.8 and 15.4 ms. The step is 25,000, the largest size whose slowest step stayed under
+-- about 50 ms in every run. Those runs timed the fill right after the seed; two later runs at 25,000 had one step of
+-- 66.2 and 103.5 ms each (the others 5 to 16 ms), the server still working off the seed, so the test now quiets the
+-- database before the fill as before its timed calls (`tests/platform/hub/quiet.py`): then the slowest step of three
+-- runs 10.5, 17.6 and 12.0 ms. See `docs/platform/hub-call-inventory/V67.md`.
 
 CREATE TABLE hub.github_hook_delivered (
   hook_id          uuid        PRIMARY KEY,
@@ -23,7 +29,7 @@ CREATE TABLE hub.github_hook_delivered (
 
 DO $do$
 DECLARE
-  step constant bigint := 100000;
+  step constant bigint := 25000;
   top bigint;
   low bigint := 0;
 BEGIN

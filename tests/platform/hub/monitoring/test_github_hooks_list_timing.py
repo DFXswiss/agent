@@ -18,7 +18,6 @@ import gc
 import re
 import time
 from collections import Counter
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -32,7 +31,16 @@ from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer,
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
-from tests.platform.hub.monitoring.test_github_webhooks import PATH, SHA, create, relayed, repo, secret_of
+from tests.platform.hub.monitoring.test_github_webhooks import (
+    MIGRATION,
+    PATH,
+    SHA,
+    create,
+    fill_step_rows,
+    relayed,
+    repo,
+    secret_of,
+)
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
 
@@ -41,10 +49,10 @@ FEED_ROWS = 975_000
 CALLS = 50
 WARM = 10
 RELAYED = 100
-MIGRATION = Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations/20261222203238_github_hook_delivered.sql"
 STEP = re.search(r"(INSERT INTO hub\.github_hook_delivered AS k .*?);", MIGRATION.read_text(), re.S)
 """The migration's fill step: one statement per `seq` range of the feed."""
-STEP_ROWS = 100_000
+STEP_ROWS = fill_step_rows()
+"""The rows of `seq` per fill step, read from the migration as well."""
 
 SEED = f"""
 INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by, retired_at)
@@ -77,6 +85,9 @@ def test_the_hook_list_reads_each_hook_s_figures_by_key_at_a_long_feed(
         if statement.strip():
             owner.execute(statement, {"now": now, "admin": UUID(operator.id)})
     assert STEP is not None
+    # the migration fills a feed written long before, on a stopped hub: the server works off the fresh seed (its
+    # checkpoints and autovacuum) before the first timed step, as before the timed calls below
+    quiet(migrated_db, "hub.github_hook", "hub.github_delivery")
     steps = []
     for low in range(0, FEED_ROWS, STEP_ROWS):
         started = time.perf_counter()

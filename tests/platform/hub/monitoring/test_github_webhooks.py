@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterator
 from datetime import timedelta
 from pathlib import Path
@@ -42,6 +43,15 @@ SHA = "a" * 40
 OTHER_SHA = "b" * 40
 NO_CONTRACT = {"contract": False}
 MIGRATIONS = Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations"
+MIGRATION = MIGRATIONS / "20261222203238_github_hook_delivered.sql"
+"""The migration that adds and fills `hub.github_hook_delivered`."""
+
+
+def fill_step_rows() -> int:
+    """The rows of `seq` per step of `MIGRATION`'s fill, read from the migration itself (`step constant bigint`)."""
+    found = re.search(r"\bstep constant bigint := (\d+);", MIGRATION.read_text())
+    assert found is not None
+    return int(found.group(1))
 
 
 @pytest.fixture
@@ -897,24 +907,51 @@ def test_the_hook_list_shows_the_figures_the_feed_s_write_keeps(watch: Watch, ow
     assert scanned == {"github_hook", "github_hook_delivered"}, planned
 
 
+def test_the_feed_s_write_keeps_the_newest_time_of_a_delivery_relayed_out_of_order(
+    watch: Watch, owner: psycopg.Connection[Any]
+) -> None:
+    """The route reads its clock before `store.store_raw` takes its lock, so a later `seq` can carry an earlier
+    `received_at`: two stored deliveries of one hook in that order, then the real relay. The kept newest delivery stays
+    the newest (`GREATEST` in `store.RECORD`), equal to the feed's `max(received_at)`, and the list shows it."""
+    operator = admin(watch)
+    hook = create(operator, "dfx-org", watch)
+    early = watch.hub.clock()
+    late = watch.hub.clock.advance(10)
+    for n in range(2):  # the first stored (`seq` 1) arrived at `late`, the second (`seq` 2) at `early`
+        payload = gh.push(repo("dfx-org"), "refs/heads/main", "0" * 40, SHA, 1000 + n)
+        assert post(watch, gh.deliver("push", payload, secret_of(hook))).status_code == 200
+        watch.hub.clock.advance(-10)
+    arrived = watch.desk.rows("SELECT seq, received_at FROM hub.github_delivery_raw ORDER BY seq")
+    assert [tuple(row) for row in arrived] == [(1, late), (2, early)]
+    assert relayed(watch) == 2
+    kept, counted = kept_and_counted(owner)
+    assert kept == counted == {(UUID(hook["id"]), 2, late)}
+    listed = {item["id"]: item for item in operator.browser.get("/v1/platform/github-hooks").json()["hooks"]}
+    assert (listed[hook["id"]]["deliveries"], listed[hook["id"]]["last_delivery_at"]) == (2, format_time(late))
+
+
 def test_the_migration_fills_the_kept_figures_from_the_feed(watch: Watch, owner: psycopg.Connection[Any]) -> None:
-    """The fill of migration `20261222203238_github_hook_delivered`, run as written on a feed that already holds rows of
-    two hooks (and one row the steps reach only in their second step): it gives each hook the feed's count and newest
-    time, as the feed's write then keeps them."""
+    """The fill of migration `20261222203238_github_hook_delivered`, run as written, with its own step (read from the
+    migration, `fill_step_rows`), on a feed of two hooks with sparse `seq` around the first step's end: a row at exactly
+    that end (counted once, in the first step) and a row of the second step whose `received_at` is earlier than its
+    hook's rows of the first step (the newest time stays). It gives each hook the feed's count and newest time, as the
+    feed's write then keeps them."""
+    step = fill_step_rows()
     hook = create(admin(watch), "dfx-org", watch)
     for n in range(2):
         payload = gh.push(repo("dfx-org"), "refs/heads/main", "0" * 40, SHA, 1000 + n)
         assert send(watch, gh.deliver("push", payload, secret_of(hook))).status_code == 200
+    [(newest,)] = owner.execute("SELECT max(received_at) FROM hub.github_delivery").fetchall()
     other = UUID(uuid7())
     owner.execute(
-        "INSERT INTO hub.github_delivery (seq, delivery_id, hook_id, event, received_at) VALUES (100001, 'far', %s,"
-        " 'push', now())",
-        (other,),
+        "INSERT INTO hub.github_delivery (seq, delivery_id, hook_id, event, received_at) VALUES (%s, 'edge', %s,"
+        " 'push', %s), (%s, 'late-seq', %s, 'push', %s)",
+        (step, other, newest, step + 1, UUID(hook["id"]), newest - timedelta(hours=1)),
     )
     expected = kept_and_counted(owner)[1]
+    assert expected == {(UUID(hook["id"]), 3, newest), (other, 1, newest)}
     owner.execute("DELETE FROM hub.github_hook_delivered")
-    text = (MIGRATIONS / "20261222203238_github_hook_delivered.sql").read_text()
+    text = MIGRATION.read_text()
     owner.execute(text[text.index("DO $do$") : text.index("$do$;") + len("$do$")])
     kept, counted = kept_and_counted(owner)
     assert kept == counted == expected
-    assert len(kept) == 2
