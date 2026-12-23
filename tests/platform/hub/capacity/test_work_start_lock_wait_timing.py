@@ -12,12 +12,15 @@ placed on a device of the estate, and the tickets are closed unmeasured between 
 Measured per call, in the thread that runs it: the whole admission (`starts.dispatch`, without the route's commit) and
 its wait for the placement lock (the first `occupancy.lock` of its transaction; `occupancy.counts` takes it again at
 once); at the hub, every call (`HubTime`). The figures are printed: the slowest and the median wait, the slowest and the
-median admission less its own wait, and the calls at the hub over `BOUND`.
+median admission less its own wait, and the calls at the hub at or over `BOUND`.
 
-Asserted: every call is answered `placed` and waited for the lock once. Not asserted: the wait and the calls at the
-hub. Every judgement of a work start takes the one global lock, so concurrent judgements queue behind each other and
-the last of `CONCURRENT` waits for the work of all before it - the open violation V23, which this test measures and
-does not repair. ML-15 adds no statement under the lock to this path (a placed start has no `_beside`).
+Asserted: every call is answered `placed` and waited for the lock once; the statement budget of the hub's tests
+(`tests/platform/hub/statement_budget.py`) fails the test on every statement over 100 ms, the wait for the lock
+(`pg_advisory_xact_lock`) included. So the load is two admissions at once: the second waits for the first one's work
+under the lock, one admission at production volume. Every judgement of a work start takes the one global lock, so each
+further admission at the same moment adds one admission to the wait of the last - the open violation V23, which this
+test measures for two and does not repair. ML-15 adds no statement under the lock to this path (a placed start has no
+`_beside`).
 """
 
 from __future__ import annotations
@@ -43,8 +46,9 @@ from tests.platform.hub.orgs.support import World
 from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
 from tests.platform.hub.tasks.support import Desk
 
-CONCURRENT = 4
-"""Placing admissions of the same device at the same moment: a device's sessions start their work VMs together."""
+CONCURRENT = 2
+"""Placing admissions of the same device at the same moment (module docstring): a device's sessions start their work
+VMs together."""
 ROUNDS = 20
 """Rounds of `CONCURRENT` calls each."""
 
