@@ -400,8 +400,9 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter) -> dict[str, An
 def _decision(row: Sequence[Any], head_sha: str) -> dict[str, Any] | None:
     """The stored decision of `DECISION_COLUMNS` as the route answers it, null without a row. `on_head` says only
     that the stored head is the head the same answer names, so a decision of an older head is never shown as one of
-    this head; a decision of the same head may still be one cycle of `evaluation.decide` (60 s) old, and
-    `assessed_at` tells its age."""
+    this head; it says nothing about how fresh the decision is: `evaluation.decide` assesses at most 100 open pull
+    requests per pass of 60 s, so a complete cycle can take several passes, and `assessed_at` gives the time of the
+    assessment."""
     found, decided_sha, assessed_sha, verdict, blockers, rule_version, assessed_at, built_at, changed_at = row
     if not found:
         return None

@@ -370,7 +370,7 @@ The built tables name a repository by its row of `hub.core_repo`, so they hold t
 - A page holds 50 rows and the cursor of the next one: the time and ID of the last record, the position of the last to-do of a task, the ID of the last to-do a pull request left.
 - The stored decision in an answer (`decision`, built, `contracts/api/pull.response.json`): null without a row, else `head_sha`, `assessed_sha`, `verdict`, `blockers`, `rule_version`, `assessed_at`, `facts_built_at`, `source_changed_at`, `on_head` and `covers`.
   `verdict` is the stored word (`merge`, `person`, `wait`, `blocked`, `unknown`, `ended`), `blockers` every code in stored order.
-  `on_head` is true only when `head_sha` is the head of the same answer; a decision of that head may still be one cycle (60 s) old, and `assessed_at` tells its age.
+  `on_head` is true only when `head_sha` is the head of the same answer: it says only that the stored head is the answer's head, not how fresh the decision is; the job assesses at most 100 open pull requests per pass of 60 s, so a complete cycle can take several passes; `assessed_at` gives the time of the assessment.
   `covers` is always `pull_request_rules`: the decision covers the pull request's own rules and the hub-wide gates.
   A stored `merge` means that the pull request's own rules pass and no hub-wide gate is closed, never "can merge"; no verdict word is added or renamed.
 
