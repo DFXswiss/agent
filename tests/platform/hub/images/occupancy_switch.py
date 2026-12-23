@@ -1,15 +1,16 @@
 """The switch `central_images` in the timing scenes of the calls that count the occupancy (ADR-1191 section 6, ML-05).
 
 While the switch is on, `agent_hub.scheduler.occupancy.counts` runs one statement more, `occupancy.IMAGE_BUILDS`, and
-adds the live image builds to the work units. Every call that counts the occupancy is measured in its own timing scene
-with the switch off and on (`central_images`, a fixture of two runs): on, with `seed`'s image builds - one live build on
+adds the live image builds to the work units. Every call that counts the occupancy has its own timing scene with the
+switch off and on (`central_images`, a fixture of two runs): on, with `seed`'s image builds - one live build on
 every device and `ENDED` ended ones, the rows a long use leaves -, and `Switched.check` asserts that the hub executed
 `IMAGE_BUILDS` (counted from its own statement timing, `agent_hub.http.timing.TIMINGS`) exactly once per call of
 `occupancy.counts` that counted devices (switch on) or never (switch off). The calls are counted at the function itself
 (the fixture wraps it), not by the statement `occupancy.COUNTS`: a scene's own benchmark of that raw statement (as
 `test_run_placement_timing.py` measures it before and after its change) is no call of `occupancy.counts` and counts
-nothing. The twelve request paths that reach `occupancy.counts` and the scenes that import the fixture for them, each
-holding every single call to 100 ms with the switch off and on:
+nothing. The scenes are marked `timing` and run only in the heavy suite platform-runner, which the owner decided is not
+started: none has run, so their values are not measured. The twelve request paths that reach `occupancy.counts` and
+the scenes that import the fixture for them, each asserting every single call within 100 ms with the switch off and on:
 
 - `POST /v1/tasks` and `POST /v1/tasks/{task}/prompts`: `tests/platform/hub/scheduler/test_placement_routes_timing.py`;
 - `POST /v1/device/work-start`: `test_work_start_timing.py`, `test_run_placement_timing.py` (the calls of placed runs)

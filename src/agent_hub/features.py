@@ -428,8 +428,10 @@ queues the launcher's delete of a retired image a device still holds, and the sc
 build on its device (`agent_hub.scheduler.occupancy.IMAGE_BUILDS`). Off, none of the four routes exists, the job reads
 and writes nothing and the occupancy runs no statement of it; every device builds its images as before, and the rows
 stay stored. Switched on again, the job's loss check reaches every live build in turn and ends or places again what
-went stale. All twelve request paths that count the occupancy are measured with it off and on in their own timing
-scenes, which `tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls."""
+went stale. All twelve request paths that count the occupancy have their own timing scenes with it off and on, which
+`tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes run
+only in the heavy suite platform-runner, which the owner decided is not started, so they have not run and their values
+are not measured."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
