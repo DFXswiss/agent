@@ -1955,8 +1955,9 @@ audit row.
   - Columns: `id` PK, `org_id` → `org`, `started_by` → `principal`, `direction` CHECK in (`to_org`,`to_user`), `filter` (at most 200 characters), `items` (1 to 200), `done`, `failed`, `created_at`, `updated_at`; index (`org_id`, `created_at` DESC, `id` DESC)
   - Notes: a transfer job of subscriptions between a user and an organization (ADR-1892 §4, hub migration `20261221110000_subscription_transfer`): started by an admin of the organization for its own records, read by every admin; never deleted
 - Table: `subscription_transfer_item`
-  - Columns: (`transfer_id` → `subscription_transfer`, `credential_id`) PK, `from_owner`, `to_owner`, `state` CHECK in (`pending`,`done`,`failed`), `reason` NULL (at most 64 characters), `updated_at`; indexes (`credential_id`), (`to_owner`) WHERE `state = 'pending'`
+  - Columns: (`transfer_id` → `subscription_transfer`, `credential_id`) PK, `from_owner`, `to_owner`, `state` CHECK in (`pending`,`done`,`failed`), `reason` NULL (at most 64 characters), `updated_at`, `further` bool; indexes (`credential_id`), (`to_owner`) WHERE `state = 'pending'`, (`credential_id`) WHERE `state = 'pending'`, (`credential_id`, `updated_at` DESC) WHERE `state = 'done'`, (`to_owner`) WHERE `state = 'pending' AND further`
   - Notes: one record of a transfer job; the client seals the record again under the new owner's key and writes it with the item (`PUT .../items/{subscription}`), which moves the record's mirrors with it; never deleted
+  - Notes: since migration `20261223172212_subscription_transfer_item_further` (ADR-1882 amendment) the trigger `subscription_transfer_item_further` marks an item of a further subscription on insert (`further`), which the bound of a start counts by its own index; the trigger `credential_ends_transfer_items` of `credential` ends the pending items of a deleted record (`failed`, reason `deleted`)
 - Table: `quota_limit`
   - Columns: `owner_id` PK, `at`, `until` NULL, `readable` bool, `device_id`, `fetched_at`
   - Notes: the latest observed limit of an owner's own subscription (`quota.limited`, ADR-081 §6, KOR-50)

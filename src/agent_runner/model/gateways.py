@@ -744,13 +744,18 @@ UNDELIVERED = "credential_undelivered"
 
 
 def changes_holder(known: Stamp | None, stamp: Stamp) -> bool:
-    """`stamp` names another owner or another record than the provisioning the gateway holds (`known`): a move between
-    the owner's own login and the organization's, or another record of the same owner (`Stamp.record`) - not a renewal
-    of the same record. The pool's entries (`Stamp.operator`) and the relay form (`Stamp.grant`) keep their rules."""
-    if known is None or known.operator is not None or stamp.operator is not None:
+    """`stamp` names another holder than the provisioning the gateway holds (`known`): another entry of the
+    organization's pool (`Stamp.operator`, its name) or a move between the pool and an owner's record - the first
+    program's switch between the own subscription and the organization's -, a move between the owner's own login and
+    the organization's, or another record of the same owner (`Stamp.record`). Never a renewal of the same entry or
+    record, nor the relay form (`Stamp.grant`, which holds no secret)."""
+    if known is None or known.grant is not None or stamp.grant is not None:
         return False
-    if known.grant is not None or stamp.grant is not None:
-        return False
+    entry = None if known.operator is None else known.operator[0]
+    if entry != (None if stamp.operator is None else stamp.operator[0]):
+        return True
+    if entry is not None:
+        return False  # the same entry of the pool, renewed
     if known.owner_id != stamp.owner_id:
         return True
     return known.record is not None and stamp.record is not None and known.record != stamp.record

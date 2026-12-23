@@ -914,8 +914,9 @@ def test_another_own_record_of_the_same_version_reaches_the_gateway(
 
 
 def test_only_a_change_of_owner_or_record_changes_the_holder() -> None:
-    """`gateways.changes_holder`: another owner or another known record; never a new version of the same record, a
-    record that is not known on one side, an entry of the pool or the relay form, or a first provisioning."""
+    """`gateways.changes_holder`: another owner, another known record, another entry of the organization's pool or a
+    move between the pool and an owner's record (the first program's switch); never a new version of the same record
+    or entry, a record that is not known on one side, the relay form, or a first provisioning."""
     from agent_runner.model import gateways  # noqa: PLC0415
 
     own = access.Stamp(access="subscription", owner_id=OWNER, version=5, record="own-a")
@@ -926,7 +927,11 @@ def test_only_a_change_of_owner_or_record_changes_the_holder() -> None:
     assert not gateways.changes_holder(own, replace(own, version=6))
     assert not gateways.changes_holder(replace(own, record=None), replace(own, version=6))
     assert not gateways.changes_holder(None, own)
-    assert not gateways.changes_holder(own, replace(own, operator=("sub-x", None)))  # type: ignore[arg-type]
+    pooled = replace(own, record=None, operator=("sub-x", (0, 0, 1, 0)))
+    assert gateways.changes_holder(own, pooled)  # the own subscription to an entry of the pool
+    assert gateways.changes_holder(pooled, own)
+    assert gateways.changes_holder(pooled, replace(pooled, operator=("sub-y", (0, 0, 1, 0))))
+    assert not gateways.changes_holder(pooled, replace(pooled, operator=("sub-x", (0, 0, 2, 0))))  # renewed
     assert not gateways.changes_holder(replace(own, grant=""), org)
 
 
