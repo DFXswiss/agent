@@ -71,7 +71,6 @@ from agent_hub.credentials.records import (
     Owner,
     identity_key,
     identity_of,
-    record_json,
 )
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode
@@ -227,8 +226,13 @@ def _signed_epoch(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Any:
         if found in _SIGNED:
             _SIGNED.move_to_end(found)
             return _SIGNED[found]
+    # the stored raw bytes, checked as `verify_credential` checks the API form of the record (`record_json`) without
+    # encoding `ct` and `sig` as base64url only to decode them again: on a cold verdict of an organization's 200 records
+    # (after a restart, before `warm`) that round trip was about a quarter of the checks' time
+    # (`tests/platform/hub/subscriptions/test_org_owned_timing.py`, `test_verdict.py` for the same answers)
+    header = json.loads(header_text)
     try:
-        epoch = credential_format.verify_credential(record_json(header_text, ct, sig), key).get("epoch")
+        epoch = credential_format.verify_stored_credential(header, ct, sig, key).get("epoch")
     except CryptoError:
         epoch = None
     with _SIGNED_LOCK:

@@ -45,15 +45,22 @@ def _settle() -> None:
 
 @pytest.fixture
 def checks(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
-    """The signatures every real check verifies (`credential_format.verify_credential` as the verdict calls it)."""
+    """The signatures every real check verifies: `credential_format.verify_stored_credential` as the verdict calls it
+    on the stored bytes, and `verify_credential` as a write checks the record it receives."""
     made: list[bytes] = []
-    original = credential_format.verify_credential
+    stored = credential_format.verify_stored_credential
+    received = credential_format.verify_credential
 
-    def counted(record: Any, key: bytes) -> dict[str, object]:
+    def counted(header: Any, ct: bytes, sig: bytes, key: bytes) -> dict[str, object]:
+        made.append(sig)
+        return stored(header, ct, sig, key)
+
+    def counted_received(record: Any, key: bytes) -> dict[str, object]:
         made.append(b64u_decode(record["sig"]))
-        return original(record, key)
+        return received(record, key)
 
-    monkeypatch.setattr(credential_format, "verify_credential", counted)
+    monkeypatch.setattr(credential_format, "verify_stored_credential", counted)
+    monkeypatch.setattr(credential_format, "verify_credential", counted_received)
     return made
 
 
@@ -283,14 +290,14 @@ def test_a_failing_check_in_a_held_block_ends_in_its_future_and_the_next_check_g
         header = canonical(record["header"]).decode("ascii")
         stored.append((header, b64u_decode(record["ct"]), b64u_decode(record["sig"])))
     error = RuntimeError("check failed")
-    original = credential_format.verify_credential
+    original = credential_format.verify_stored_credential
 
-    def failing(record: Any, key: bytes) -> dict[str, object]:
-        if b64u_decode(record["sig"]) == stored[0][2]:
+    def failing(header: Any, ct: bytes, sig: bytes, key: bytes) -> dict[str, object]:
+        if sig == stored[0][2]:
             raise error
-        return original(record, key)
+        return original(header, ct, sig, key)
 
-    monkeypatch.setattr(credential_format, "verify_credential", failing)
+    monkeypatch.setattr(credential_format, "verify_stored_credential", failing)
     with verdict.held():
         broken = verdict.prepare(*stored[0], signer.sig_public())
         following = verdict.prepare(*stored[1], signer.sig_public())

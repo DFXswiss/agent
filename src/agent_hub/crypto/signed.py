@@ -25,7 +25,7 @@ from agent_hub.crypto import aead
 from agent_hub.crypto.encoding import P, b64u_decode, b64u_encode, canonical, require_keys
 from agent_hub.crypto.errors import fail
 from agent_hub.crypto.kdf import SALT_BYTES
-from agent_hub.crypto.keys import ed25519_sign, ed25519_verify_b64u
+from agent_hub.crypto.keys import ed25519_sign, ed25519_verify, ed25519_verify_b64u
 
 _OBJECT_KEYS = frozenset({"header", "ct", "sig"})
 
@@ -92,6 +92,18 @@ def verify(fmt: Format, sealed: object, author_sig_public: bytes) -> tuple[dict[
         fail("size_exceeded")
     ed25519_verify_b64u(author_sig_public, data["sig"], signature_text(fmt, header, ct))
     return header, ct
+
+
+def verify_raw(fmt: Format, header: object, ct: bytes, sig: bytes, author_sig_public: bytes) -> dict[str, object]:
+    """`verify` of a record whose `ct` and `sig` are already raw bytes (a record the hub stores decoded): the same
+    checks in the same order - header, size, signature - and the same codes, without the base64url text of `ct` and
+    `sig` that `verify` would only decode again (the strict text form of raw bytes always decodes to them, so that
+    check cannot fail here); returns the checked header."""
+    checked = fmt.check_header(header)
+    if len(ct) > fmt.max_ct(checked):
+        fail("size_exceeded")
+    ed25519_verify(author_sig_public, sig, signature_text(fmt, checked, ct))
+    return checked
 
 
 def open_(fmt: Format, scope_key: bytes, sealed: object, author_sig_public: bytes) -> bytes:

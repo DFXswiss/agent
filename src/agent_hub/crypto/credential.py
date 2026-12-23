@@ -110,6 +110,12 @@ def verify_credential(record: object, author_sig_public: bytes) -> dict[str, obj
     return signed.verify(FORMAT, record, author_sig_public)[0]
 
 
+def verify_stored_credential(header: object, ct: bytes, sig: bytes, author_sig_public: bytes) -> dict[str, object]:
+    """`verify_credential` of a stored record from its parsed header and its raw `ct` and `sig` (`signed.verify_raw`):
+    the same answer and the same codes for the same record."""
+    return signed.verify_raw(FORMAT, header, ct, sig, author_sig_public)
+
+
 def open_credential(cred_key: bytes, record: object, author_sig_public: bytes) -> bytes:
     """`verify_credential`, then decrypt."""
     return signed.open_(FORMAT, cred_key, record, author_sig_public)
