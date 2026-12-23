@@ -199,15 +199,13 @@ def test_session_order_heartbeat_and_hint_dispatch(
             assert (before, during, env.sync.ws.connected) == (False, True, False)
             log = env.log()
             assert "runner.sync ws_connected count=1\n" in log
-            # `run.placed` first (ADR-1776, #1776), `ready.hub` after `subagent.retry` (ADR-1939, #1939), then the
-            # functions of a central executor
             assert env.hub.ws_features == [
-                "run.placed,log.admit,log.org_assign,log.platform_join,log.policy,log.support,log.trust,"
-                "log.agents_alongside,vm.choice,github.ways,github.identities,github.enablement,github.app,"
-                "prompt.withdraw,subscriptions,agent.profiles,platform.analysis,subscriptions.parallel,vnc,terminal,"
-                "terminal.files,task.model,telegram,code.runner_outdated,model.access_order,orchestrator.lookups,"
-                "model.relay,profile.tools,mac.booking,vm.cpus,capacity.move,review.once,subagent.retry,ready.hub,"
-                "central.requests,central.measurement,central.revocation"
+                "run.placed,log.admit,log.org_assign,log.platform_join,log.policy,log.support,log.trust,log.agents_alongside,"
+                "vm.choice,github.ways,github.identities,github.enablement,github.app,prompt.withdraw,subscriptions,"
+                "agent.profiles,platform.analysis,subscriptions.parallel,vnc,terminal,terminal.files,task.model,telegram,"
+                "code.runner_outdated,model.access_order,orchestrator.lookups,model.relay,profile.tools,"
+                "mac.booking,vm.cpus,capacity.move,review.once,subagent.retry,ready.hub,central.requests,central.measurement,"
+                "central.revocation"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log
