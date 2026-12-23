@@ -718,8 +718,10 @@ def _e2e_jobs(workflow: dict[str, Any]) -> list[str]:
 
 
 def test_the_gate_requires_every_job_of_the_sharded_end_to_end_suite() -> None:
-    """REQUIRED_JOBS of the gate names exactly the jobs of platform-web-e2e.yml: the Vitest job, every shard of its
-    matrix and the job `merge` (and the fake runs of these tests have the same jobs)."""
+    """REQUIRED_JOBS of the gate names exactly the test jobs of platform-web-e2e.yml: the Vitest job, every shard of its
+    matrix and the job `merge` (and the fake runs of these tests have the same jobs). The job `cancelled` is left out:
+    it only posts the suite's status (ADR-2111, amendment of 2026-12-23), but it must succeed like every job of the
+    run."""
     workflow = yaml.safe_load((WORKFLOWS / "platform-web-e2e.yml").read_text(encoding="utf-8"))
     script = yaml.safe_load(GATE.read_text(encoding="utf-8"))["jobs"]["gate"]["steps"][0]["run"]
     required = re.search(r'REQUIRED_JOBS = \{\s*"platform-web-e2e": \(([^)]*)\)', script)
