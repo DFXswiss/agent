@@ -383,7 +383,7 @@ The routed fields (repository, head SHA, number, state) arrive sealed for the pl
 
 | Event | Ends which kept answers | Wakes |
 |---|---|---|
-| `push` | Everything of the repository: the fresh `GET /repos/{r}` and every fresh check answer of it. | The next tick of `github_pr_watch` (`Feed.keeper`, `keeper_pause`). |
+| `push` | Everything of the repository but its own answer: every fresh check answer of it, not the fresh `GET /repos/{r}`. | The next tick of `github_pr_watch` (`Feed.keeper`, `keeper_pause`). |
 | `check_suite`, `workflow_run`, `status` (every action) | The check runs and the status of that SHA (`sha:<sha>`). | `events.wait` of that commit, which is `merge.get_checks`. |
 | `check_run` `created` or `rerequested` | The same. | The same. |
 | `check_run` `completed` with a conclusion that is no success | The same. | The same. |
@@ -403,7 +403,7 @@ What still polls GitHub after this:
 - Every read of a pull request asks GitHub each time: R-027, R-037, R-039, R-040, R-043, R-050, R-054, R-062, R-099, R-106, R-119 and R-123.
   A `pull_request` event ends nothing, because no answer of a pull request is kept fresh; only the `ETag` can make such a read a free `304`.
 - The comments, reviews, timeline, files and commits of a pull request are asked each time (R-029, R-041, R-048, R-055, R-057, R-107, R-108, R-114); no event is routed to them.
-- Branch tips are asked each time (R-083, R-089, R-100, R-126); a `push` event ends the repository's answers, but no tip is kept fresh.
+- Branch tips are asked each time (R-083, R-089, R-100, R-126); a `push` event ends the repository's check answers, but no tip is kept fresh.
 - `mergeable` costs up to two timed repeated reads (1 s, 2 s) per read of a pull request.
 - Workflow runs and jobs are asked each time (R-118, R-120, R-121).
 - The brief `github.get_pull_request` of a core repository is the one read already answered from the hub's state (`hubpull.brief`, note 10).
