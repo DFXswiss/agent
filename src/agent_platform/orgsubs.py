@@ -185,8 +185,12 @@ def _program_entry(record_id: str, version: int, body: dict[str, Any], now: floa
 
 def _program_transfer(account: Account, org: str, *, dry_run: bool) -> dict[str, Any]:
     """`subscriptions transfer --program` (module docstring): the caller's own subscription login of the second
-    program moves to the organization's one record of the kind, without a new login."""
-    found = _own_program(account)
+    program moves to the organization's one record of the kind, without a new login. A login that does not open is
+    `unverifiable` with its code, before any job (as `org-rotate` answers it); nothing of it is printed."""
+    try:
+        found = _own_program(account)
+    except subscriptions.Unverifiable as error:
+        raise unverified(error.code) from None
     if found is None:
         raise PlatformError("invalid_argument", reason="program_missing")
     record_id, version, body = found
@@ -342,7 +346,8 @@ def _move(
     again once, so the moved record holds the newest tokens (`MOVE_MARGIN_S`)."""
     url = f"{_base(org)}/subscription-transfers/{segment(job)}/items/{segment(record_id)}"
     kind = PROGRAM_KIND if program else KIND
-    for attempt in (1, 2):
+    retried = False
+    while True:
         try:
             if program:
                 version, body = _opened_program(account, org, record_id, target)
@@ -353,10 +358,11 @@ def _move(
             return {"id": record_id, "state": "failed", "reason": error.code}
         due = _renewal_due(body, datetime.now(UTC).timestamp()) if program else None
         if due is not None:
-            # a renewal may start while it moves: the item stays pending, and `--job <id>` moves it later
+            # a renewal may start while it moves: the item stays pending, and `--job <transfer_id>` moves it later
+            # (the next step names that, `renewal_due_job`: a new forward job would be refused `duplicate`)
             body.clear()
             retry = format_time(datetime.fromtimestamp(due, UTC))
-            raise PlatformError("invalid_argument", reason="renewal_due", retry_after=retry, transfer_id=job)
+            raise PlatformError("invalid_argument", reason="renewal_due_job", retry_after=retry, transfer_id=job)
         try:
             owner = org if target is None else target
             epoch, key = account.org_cred_key(org) if target is None else account.cred_key()
@@ -367,11 +373,11 @@ def _move(
         try:
             answer = account.call("PUT", url, {"record": record, "expected_version": version})
         except PlatformError as error:
-            if attempt == 1 and program and error.fields.get("hub_error") == "version_conflict":
-                continue  # a renewal stored a newer version: open it and seal it again
+            if program and not retried and error.fields.get("hub_error") == "version_conflict":
+                retried = True  # a renewal stored a newer version: open it and seal it again, once
+                continue
             raise
         return {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
-    raise AssertionError("unreachable")  # pragma: no cover - the second attempt returns or raises
 
 
 def _job(account: Account, org: str, job: str) -> dict[str, Any]:

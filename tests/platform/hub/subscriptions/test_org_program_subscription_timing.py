@@ -257,18 +257,20 @@ def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[st
     base = f"/v1/orgs/{studio.org}/subscription-transfers"
     found: dict[str, float] = {}
 
-    def job(direction: str, filter_text: str, code: int) -> str:
+    def job(direction: str, filter_text: str, code: int, label: str = "") -> str:
         made = str(uuid7())
         body = {"id": made, "direction": direction, "filter": filter_text, "subscriptions": [moved_id]}
-        found[f"POST /v1/orgs/{{org}}/subscription-transfers ({direction}, {code})"] = slowest_once(
+        found[f"POST /v1/orgs/{{org}}/subscription-transfers ({direction}, {code}{label})"] = slowest_once(
             lambda: status(admin.browser.post(base, json=body), code)
         )
         return made
 
-    job("to_org", "program", 409)
+    job("to_org", "program", 409, " exists")
     with owner.transaction():
         owner.execute("DELETE FROM hub.credential WHERE id = %s", (record_id,))
     forth = job("to_org", "program", 200)
+    # a second job of the same login while the first one's item is pending: `duplicate` (`orgowned._reserve_program`)
+    job("to_org", "program", 409, " duplicate")
     sealed = studio.desk.record(
         studio.org_actor, KIND, record_id=moved_id, version=2, epoch=epoch, author=admin, key=studio.org_key(epoch),
         body=PROGRAM_LOGIN,

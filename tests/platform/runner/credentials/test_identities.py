@@ -243,9 +243,11 @@ def test_the_hint_and_the_reconcile_step_refresh_the_owners_identity_records(sto
         assert refreshed.version == 2
         assert [row[1] for row in await env.cache_rows()] == ["github"]  # the legacy kinds of the user
         assert f"identity_refresh_failed id={broken} error=HubRefusal code=forbidden" in env.log()
-        # an organization of the device has no legacy records, and its subscription of the second program only a
-        # central executor reads (KONZEPT E-95): none is asked for on this device
-        assert not [r.target for r in env.hub.requests if f"/credentials/{ORG_A}/" in r.target]
+        # an organization of the device has no legacy records; its subscription of the second program is read by every
+        # device that holds its key (ADR-1882 amendment of 2026-12-23), so that one kind - and only it - is asked for
+        assert [r.target for r in env.hub.requests if f"/credentials/{ORG_A}/" in r.target] == [
+            f"/v1/device/credentials/{ORG_A}/openai_subscription"
+        ]
         # the reconcile step: `credentials_changed` names the organization
         del hub.refusals[broken]
         del hub.served[broken]

@@ -1708,7 +1708,8 @@ printf '%s' "<code>" | agent-platform claude login --request <request_id> --code
 agent-platform program login           # the second agent program's subscription on a device (multi_agent on): your
                                        # user opens the address and enters the code; the device stores the login
 agent-platform program login --org <org_id>  # admins: the organization's subscription of that program, stored under
-                                             # the organization's key on a central executor that holds it, for every session
+                                             # the organization's key by a device that holds it (as `claude login` of
+                                             # the organization), for every session; only its quota is read centrally
 agent-platform github status
 agent-platform github connect --from-gh    # the GitHub CLI login of this computer: no browser, every repository
 agent-platform github connect              # opens GitHub's device page for your user; returns request_id, user_code
@@ -2541,7 +2542,9 @@ request per subscription, and the hub shows the job to every admin (`--dry-run` 
 interruption; `--back --job` moves them back to you).
 `subscriptions transfer --org <org> --program` moves your own subscription login of the second agent program to the
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
-whose renewal is due is not moved (`renewal_due` names when), and `--back --job` brings it back to you.
+whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job
+(`renewal_due_job`: go on with `--job <transfer_id>`, a new transfer of it is refused `duplicate`), and `--back --job`
+brings it back to you.
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
 `subscriptions org-rotate --org`.
 A member that is no admin sees none of it.

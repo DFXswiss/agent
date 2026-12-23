@@ -33,7 +33,8 @@ No body, field or form of any contract changes; who may call changes:
 - `GET` and `PUT /v1/device/credentials/{org}/openai_subscription` take every device that holds the organization's key; the renewal without a request stays the elected device's.
 - The change notice and the hint `credentials {org}` of the record go to every holder of the organization's key.
 - The hub orders the record (`access_order` `shared` with its `subscription_id`) to a session whose device holds the organization's key, as the organization's first-program subscriptions, without a relay.
-- `POST /v1/orgs/{org}/subscription-transfers` and its items also move a person's one primary `openai_subscription` record to the organization's one record of the kind and back; a job towards an owner that holds one already is `409 conflict` with the reason `exists`, an item written over a renewal is `409 version_conflict`.
+- `POST /v1/orgs/{org}/subscription-transfers` and its items also move a person's one primary `openai_subscription` record to the organization's one record of the kind and back; a job towards an owner that holds one already is `409 conflict` with the reason `exists`.
+  A second job of a login whose item is pending is `409 conflict` with the reason `duplicate`, and an item written over a renewal is `409 version_conflict`.
 - `GET /v1/me/subscriptions/summary` names the organization's record to every member as a row of source `shared` with the provider `openai`, no longer the person's own row of source `program`.
 
 Roll-out: update the hub and the runners together, then the agent tool.
