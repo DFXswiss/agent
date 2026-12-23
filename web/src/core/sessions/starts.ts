@@ -17,7 +17,12 @@
 //   node of its own at the top), else the agent or the person, else "not recorded". The order is the read's: pinned tasks first, then the newest activity; the
 //   top nodes in the order of the best placed task each holds (also below an orchestrator that is itself a node), a
 //   node's subagents oldest first, then the tasks it created in the read's order. `flattenStarts` lists the nodes depth
-//   first for the windowed list.
+//   first.
+// - `startLines`: the lines of the windowed list. Below a creator its tasks stand in up to four groups ("Waiting",
+//   "Running", "Not started", "Finished", `START_GROUPS`; a group without a task is left out) by the state the ring and
+//   word of each row show (`workStateIn`, `GROUP_OF_STATE`; an unknown state is "Waiting"), in the read's order within
+//   a group. Open at first: the signed-in person's card (else the first), "Waiting" and "Running" (else the first
+//   group). The counts of a card's head and of a group are the rows the read lists below it, none in a cut read.
 // - Shown per session: the short ID (`shortId`), the model (`modelName`; its family picks the colour, `modelFamily`),
 //   the start time and how many sessions or tasks it started. Nothing of a session's content.
 import { modelName } from '../chat/claude';
@@ -25,6 +30,7 @@ import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { isTaskRow, putTasks, type SessionEntry, type TaskRow, type TasksState } from '../store/slices/tasks';
+import type { WorkState } from '../store/slices/attention';
 import type { TasksContext } from '../tasks/pull';
 
 /** The most tasks and sessions one read lists (`contracts/api/session-starts.response.json`). */
@@ -314,6 +320,137 @@ export interface StartRow {
 /** Every node, depth first. */
 export function flattenStarts(nodes: readonly StartNode[], depth = 0): StartRow[] {
   return nodes.flatMap((node) => [{ node, depth }, ...flattenStarts(node.children, depth + 1)]);
+}
+
+/** The groups of a creator's tasks, in the order the page shows them (06-web.md section 5.3a). */
+export const START_GROUPS = ['waiting', 'running', 'notstarted', 'finished'] as const;
+export type StartGroup = (typeof START_GROUPS)[number];
+
+/**
+ * The group of each task state the hub names (`WORK_STATES`), every one assigned explicitly: "Waiting" holds what
+ * needs somebody (waiting for merge, waiting), "Running" the working tasks, "Not started" the tasks without an agent,
+ * "Finished" the finished ones.
+ */
+export const GROUP_OF_STATE: Readonly<Record<WorkState, StartGroup>> = {
+  merge: 'waiting',
+  waiting: 'waiting',
+  working: 'running',
+  noagent: 'notstarted',
+  done: 'finished',
+};
+
+/** The group of a task state; a task without a known state (or a state this client does not know) is "Waiting", so
+ *  that no task disappears. */
+export function groupOf(state: string | null): StartGroup {
+  return state !== null && Object.prototype.hasOwnProperty.call(GROUP_OF_STATE, state)
+    ? GROUP_OF_STATE[state as WorkState]
+    : 'waiting';
+}
+
+/** The state of a task as the ring and word of its row show it (`workStateIn` of the attention records). */
+export type StateOf = (task: string) => string | null;
+
+export interface TaskGroup {
+  readonly group: StartGroup;
+  /** The nodes of the group in the read's order (pinned first, then the newest activity). */
+  readonly nodes: readonly StartNode[];
+}
+
+/** The tasks below a creator in their groups: only groups with a task, in the order of `START_GROUPS`. */
+export function groupTasks(nodes: readonly StartNode[], stateOf: StateOf): TaskGroup[] {
+  const by = new Map<StartGroup, StartNode[]>();
+  for (const node of nodes) {
+    const task = node.kind === 'session' && node.task !== null ? node.task.task.task_id : null;
+    const group = groupOf(task === null ? null : stateOf(task));
+    by.set(group, [...(by.get(group) ?? []), node]);
+  }
+  return START_GROUPS.filter((group) => by.has(group)).map((group) => ({ group, nodes: by.get(group)! }));
+}
+
+/** The groups open at first: "Waiting" and "Running"; a creator with neither, its first group. */
+export function groupsOpenAtFirst(groups: readonly StartGroup[]): ReadonlySet<StartGroup> {
+  const open = groups.filter((group) => group === 'waiting' || group === 'running');
+  return new Set(open.length > 0 ? open : groups.slice(0, 1));
+}
+
+/** The creator's card open at first: the signed-in person's own, else the first card; null without a card. */
+export function cardOpenAtFirst(roots: readonly StartNode[], me: string | null): string | null {
+  const own = roots.find((root) => root.kind === 'origin' && root.origin.kind === 'user' && root.origin.id === me);
+  return (own ?? roots[0])?.key ?? null;
+}
+
+/**
+ * What the head of a creator's card counts: the rows shown below it, in all and waiting and running. The same rule as
+ * "started N tasks" before: the number of rows the read lists below the creator, and nothing at all when the read is
+ * cut (rule E-58: never a figure that undercounts).
+ */
+export interface CardCounts {
+  readonly tasks: number;
+  readonly waiting: number;
+  readonly running: number;
+}
+
+/** The key of a group row: its card's key and the group (never the key of a node, which is a session ID or a kind). */
+export const groupKey = (card: string, group: StartGroup): string => `group:${card}:${group}`;
+
+/** A line of the flat list: a node of the tree, or the row of a group below a creator. */
+export type StartLine =
+  | {
+      readonly kind: 'node';
+      readonly row: StartRow;
+      /** The head of a creator's card (depth 0): what it counts; null on every other row and in a cut read. */
+      readonly counts: CardCounts | null;
+      /** Whether what the row started is shown (a row without children: true). */
+      readonly open: boolean;
+    }
+  | {
+      readonly kind: 'group';
+      readonly key: string;
+      readonly card: string;
+      readonly group: StartGroup;
+      /** The rows of the group; null in a cut read. */
+      readonly count: number | null;
+      /** The place of the group in its card (0: the first, which has no divider above it). */
+      readonly index: number;
+      readonly open: boolean;
+    };
+
+/**
+ * The lines of the page: per creator its head, then its groups (only those with a task) each with the tasks below it
+ * when the group is open, each task with its subtree as far as it is open. `isOpen` takes a row's key and whether it
+ * is open at first (`cardOpenAtFirst`, `groupsOpenAtFirst`; what a session started is closed at first) and answers
+ * what the person chose, so a choice holds over a new read. `cut`: the read is cut, no row counts.
+ */
+export function startLines(
+  roots: readonly StartNode[],
+  stateOf: StateOf,
+  me: string | null,
+  cut: boolean,
+  isOpen: (key: string, atFirst: boolean) => boolean,
+): StartLine[] {
+  const lines: StartLine[] = [];
+  const subtree = (node: StartNode, depth: number): void => {
+    const open = node.children.length === 0 || isOpen(node.key, false);
+    lines.push({ kind: 'node', row: { node, depth }, counts: null, open });
+    if (node.children.length > 0 && open) for (const child of node.children) subtree(child, depth + 1);
+  };
+  const own = cardOpenAtFirst(roots, me);
+  for (const root of roots) {
+    const groups = groupTasks(root.children, stateOf);
+    const count = (group: StartGroup) => groups.find((item) => item.group === group)?.nodes.length ?? 0;
+    const counts = cut ? null : { tasks: root.children.length, waiting: count('waiting'), running: count('running') };
+    const open = root.children.length === 0 || isOpen(root.key, root.key === own);
+    lines.push({ kind: 'node', row: { node: root, depth: 0 }, counts, open });
+    if (root.children.length === 0 || !open) continue;
+    const atFirst = groupsOpenAtFirst(groups.map((item) => item.group));
+    groups.forEach(({ group, nodes }, index) => {
+      const key = groupKey(root.key, group);
+      const open = isOpen(key, atFirst.has(group));
+      lines.push({ kind: 'group', key, card: root.key, group, count: cut ? null : nodes.length, index, open });
+      if (open) for (const node of nodes) subtree(node, 1);
+    });
+  }
+  return lines;
 }
 
 /** `0193000a-1b2c`: the first two groups of a session ID. */

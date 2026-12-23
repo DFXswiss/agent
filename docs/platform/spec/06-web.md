@@ -3217,6 +3217,16 @@ monitoring overview after the last read (§9.1, `RELOAD_MS`, 15 seconds), also a
 The rows are a windowed list
 `starts.tree` (100 rows at first, 50 per move, at most 200), indented by depth up to four levels (deeper rows name their
 level).
+Below a creator at the top (a person, an agent, an orchestrator or asking session, or "Creator not recorded") its tasks stand in up to four groups, in this order: "Waiting", "Running", "Not started", "Finished".
+A group without a task is not shown, and within a group the read's order stays (pinned first, then the newest activity), so a pin moves a task to the top of its group; the order of the creators stays as it is.
+The group of a task follows the state its row shows as ring and word (`work_state` of its attention record, `workStateIn`): waiting for merge and waiting are "Waiting", working is "Running", no agent is "Not started", finished is "Finished", and a task without a known state is "Waiting", so that nothing disappears.
+The subagents below a task, and the tasks an orchestrator inside the tree created, stay in their tree as before.
+A group is a row of the same windowed list: its label at the card's content edge, its count in the quiet mono style and the disclosure right after it, the whole row one button of at least 44 px with `aria-expanded`, a thin divider between two groups.
+It has no `aria-controls`: the windowed list has no container per group, and a closed group renders no row it could name.
+Open at first: the person's own card (without one the first card), in a card "Waiting" and "Running" (with neither, its first group); "Not started", "Finished" and what a session started are closed.
+What the person opens or closes holds by the row's key over every new read of the tree.
+The head of a card reads "started 15 tasks · 5 waiting · 2 running", a part with zero left out.
+These counts and the count of a group are the number of rows the read lists below the creator, the rule of "started N tasks", and a cut read (`more` or `sessions_cut`) shows none of them (rule E-58).
 The tree of one task is its tab "Sessions" (§5.3, the same view at the scope of the task); a task's title links
 to the task.
 View type of the UI health report: `starts`.

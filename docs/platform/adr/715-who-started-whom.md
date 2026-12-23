@@ -77,3 +77,11 @@ None of them shows the start relation across tasks, nor who created a task.
 - One more table of plaintext metadata (user, task, organization, time; 04-crypto.md §7).
 - The read is bounded (200 tasks, 5000 sessions) and served by the indexes of the task list and `session (task_id)`; the
   volume test reads 200 tasks with 1 400 sessions in one request.
+
+## Addendum (2026-12-23): the tasks of a creator in groups by state
+
+A change of the presentation only, approved in the design prototype on 2026-12-23: no new data, no new field, no change of the hub or its API.
+Below a creator at the top its tasks stand in up to four groups, "Waiting", "Running", "Not started" and "Finished", each a row of the same windowed list (06-web.md §5.3a).
+The group of a task follows the state its row shows as ring and word (`work_state` of its attention record), so the two never contradict each other; a task without a known state is "Waiting".
+Open at first are the person's own card and, in a card, "Waiting" and "Running"; what the person opens or closes holds over a new read.
+The head of a card ("started 15 tasks · 5 waiting · 2 running") and each group count the rows the read lists below the creator, the rule "started N tasks" already followed, and a cut read shows none of these counts (rule E-58).

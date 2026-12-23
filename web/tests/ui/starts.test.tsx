@@ -2,8 +2,9 @@
 // fake hub - the tree over several levels from one request (no request per session), the header with the time of the
 // data and the sessions per model as the hub counted them, the creators, a pin stored at the hub that orders the tasks
 // also in another browser, the live update when a session starts (by one new read of the hub, at most once per window
-// of the monitoring overview), an orchestrator outside the tree, the notes of a cut answer, failures, and the tab "Sessions"
-// of a task as the tree of that one task with its link to the organization's.
+// of the monitoring overview), an orchestrator outside the tree, the notes of a cut answer, failures, the groups of a
+// creator's tasks by state (open at first, toggled, kept over a new read, a pin inside a group, no counts in a cut read),
+// and the tab "Sessions" of a task as the tree of that one task with its link to the organization's.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -16,6 +17,7 @@ import { setIdentity, setSession } from '../../src/core/store/slices/me';
 import { addKeys, ensureOrg, setLog } from '../../src/core/store/slices/orgs';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { putSession, type SessionRow } from '../../src/core/store/slices/tasks';
+import { type AttentionRow, putAttentionRows, type WorkState } from '../../src/core/store/slices/attention';
 import { I18nProvider } from '../../src/ui/i18n';
 import { FAMILY, StartsScreen } from '../../src/ui/screens/starts/StartsScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -202,13 +204,37 @@ function otherBrowser(t: TaskWorld, hub: Hub): { store: Store; context: TaskWorl
 }
 
 const nodes = () => screen.getAllByTestId('starts.node');
-/** Opens every closed disclosure (what a session started starts closed, as the prototype), then the rows. */
+/** Opens every closed disclosure - another person's card, a closed group, what a session started (closed at first) -,
+ *  then the rows of the tree. */
 function opened(): HTMLElement[] {
   for (let toggle = closedToggle(); toggle !== undefined; toggle = closedToggle()) fireEvent.click(toggle);
   return nodes();
 }
 const closedToggle = () =>
-  screen.queryAllByTestId('starts.toggle').find((toggle) => toggle.getAttribute('aria-expanded') === 'false');
+  [...screen.queryAllByTestId('starts.toggle'), ...screen.queryAllByTestId('starts.group.toggle')].find(
+    (toggle) => toggle.getAttribute('aria-expanded') === 'false',
+  );
+/** The group rows as [card's key, group, count (null: none shown), open]. */
+const groups = () =>
+  screen.getAllByTestId('starts.group').map((row) => {
+    const toggle = within(row).getByTestId('starts.group.toggle');
+    const count = within(row).queryByTestId('starts.group.count');
+    return [
+      row.dataset.key!.split(':').slice(1, -1).join(':'),
+      row.dataset.group,
+      count === null ? null : Number(count.dataset.count),
+      toggle.getAttribute('aria-expanded') === 'true',
+    ];
+  });
+const groupToggle = (card: string, group: string) =>
+  within(
+    screen.getAllByTestId('starts.group').find((row) => row.dataset.key === `group:${card}:${group}`)!,
+  ).getByTestId('starts.group.toggle');
+/** The flat list in its order: a group row as `[group]`, a node by its key. */
+const listed = () =>
+  screen
+    .getAllByTestId(/^starts\.(node|group)$/)
+    .map((row) => (row.dataset.testid === 'starts.group' ? `[${row.dataset.group}]` : row.dataset.key));
 const keyOf = (element: HTMLElement) => [element.dataset.key, Number(element.dataset.depth)];
 const starts = (client: FakeClient, t: TaskWorld) => client.of(`GET /v1/orgs/${t.org}/session-starts`);
 
@@ -289,6 +315,11 @@ describe('who started whom', () => {
     expect(within(agent).getByTestId('starts.origin.name').dataset.id).toBe(AGENT);
     expect(screen.queryByTestId('starts.more')).toBeNull();
     expect(screen.queryByTestId('starts.cut')).toBeNull();
+    // the menu's item opens the main session's page
+    const menuOf = () => screen.getAllByTestId('starts.node').find((item) => item.dataset.key === sid(1))!;
+    fireEvent.click(within(menuOf()).getByTestId('starts.row.more'));
+    fireEvent.click(within(menuOf()).getByTestId('starts.link'));
+    expect(screen.getByTestId('elsewhere')).toBeTruthy();
   });
 
   it('stores a pin at the hub: the task moves to the top, also in another browser of the person', async () => {
@@ -321,26 +352,42 @@ describe('who started whom', () => {
     expect(other.client.of(`DELETE /v1/tasks/${T3}/pin`)).toHaveLength(1);
   });
 
-  it("starts with the creators' cards open and what a session started closed, and flips both", async () => {
+  it("starts with the person's own card open, the other cards and what a session started closed, and flips each", async () => {
     const { t } = await setup();
     mount(t);
     await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
-    // the prototype: the tasks below their creator, their subagents closed
-    expect(nodes().map((item) => item.dataset.key)).toEqual([`user:${t.me.id}`, sid(1), `agent:${AGENT}`, sid(30)]);
+    // the person's own card open with its tasks in their group (no state known yet: "Waiting"), their subagents
+    // closed; the agent's card closed
+    expect(listed()).toEqual([`user:${t.me.id}`, '[waiting]', sid(1), `agent:${AGENT}`]);
     const toggle = within(nodes()[1]!).getByTestId('starts.toggle');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(toggle);
-    expect(nodes().map((item) => item.dataset.key)).toEqual([
+    expect(listed()).toEqual([`user:${t.me.id}`, '[waiting]', sid(1), sid(2), sid(5), `agent:${AGENT}`]);
+    // another creator's card opens with its groups
+    const agent = within(nodes().at(-1)!).getByTestId('starts.toggle');
+    expect(agent).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(agent);
+    expect(listed()).toEqual([
       `user:${t.me.id}`,
+      '[waiting]',
       sid(1),
       sid(2),
       sid(5),
       `agent:${AGENT}`,
+      '[waiting]',
       sid(30),
     ]);
     // a creator's card closes as a whole
     fireEvent.click(within(nodes()[0]!).getByTestId('starts.toggle'));
-    expect(nodes().map((item) => item.dataset.key)).toEqual([`user:${t.me.id}`, `agent:${AGENT}`, sid(30)]);
+    expect(listed()).toEqual([`user:${t.me.id}`, `agent:${AGENT}`, '[waiting]', sid(30)]);
+  });
+
+  it('opens the first card at first when the person has no card of their own', async () => {
+    const { t, hub } = await setup();
+    hub.tasks = hub.tasks.filter((item) => item.task.task_id !== T1);
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+    expect(listed()).toEqual([`agent:${AGENT}`, '[waiting]', sid(30)]);
   });
 
   it('says when a pin could not be stored', async () => {
@@ -598,6 +645,219 @@ describe('who started whom', () => {
       sessions_cut: false,
       totals: { sessions: 0, models: [] },
     });
+  });
+});
+
+describe('the groups of a creator', () => {
+  const T4 = '0190f000-0000-7000-8000-000000000104';
+  const T5 = '0190f000-0000-7000-8000-000000000105';
+  /** The state of a task as the hub names it on its attention record (the ring and word of its row). */
+  const record = (task: string, state: WorkState | null): AttentionRow => ({
+    task_id: task,
+    category: 'needs_decision',
+    reason: 'merge',
+    ref_kind: null,
+    ref_id: null,
+    since: at(0),
+    seq: 1,
+    subagents_total: 0,
+    subagents_active: 0,
+    updated_at: at(0),
+    agent_state: 'merge',
+    since_kind: 'needs_decision',
+    overview: 'waiting',
+    situation: 'merge',
+    work_state: state,
+    next_action: null,
+    waits_for: null,
+  });
+
+  /** Five tasks of the person, one per state, in the read's order T2, T1, T3, T4, T5 (no pin yet). */
+  async function grouped(): Promise<{ t: TaskWorld; hub: Hub }> {
+    const { t, hub } = await setup();
+    const mine = { kind: 'user', id: t.me.id, session: null };
+    hub.tasks = [T2, T1, T3, T4, T5].map((task, index) => ({
+      task: taskRow(t, { task_id: task, number: index + 1 }),
+      creator: mine,
+    }));
+    hub.sessions = [node(1, T1, null), node(2, T2, null), node(3, T3, null), node(4, T4, null), node(5, T5, null)];
+    putAttentionRows(t.store, t.org, [
+      record(T1, 'waiting'),
+      record(T2, 'merge'),
+      record(T3, 'working'),
+      record(T4, 'noagent'),
+      record(T5, 'done'),
+    ]);
+    return { t, hub };
+  }
+
+  it('shows the tasks in their groups by the state their rows show, "Waiting" and "Running" open', async () => {
+    const { t } = await grouped();
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
+    const me = `user:${t.me.id}`;
+    expect(groups()).toEqual([
+      [me, 'waiting', 2, true],
+      [me, 'running', 1, true],
+      [me, 'notstarted', 1, false],
+      [me, 'finished', 1, false],
+    ]);
+    // in the read's order within a group
+    expect(listed()).toEqual([me, '[waiting]', sid(2), sid(1), '[running]', sid(3), '[notstarted]', '[finished]']);
+    // the group and the ring with its word never contradict each other: both read the hub's state of the task
+    const states = screen.getAllByTestId('starts.state').map((item) => item.dataset.state);
+    expect(states).toEqual(['merge', 'waiting', 'working']);
+    // the head: how many it started, how many wait and run
+    const head = screen.getByTestId('starts.origin');
+    expect(within(head).getByTestId('starts.started').textContent).toBe('started 5 tasks');
+    expect(within(head).getByTestId('starts.head.waiting').textContent).toBe('· 2 waiting');
+    expect(within(head).getByTestId('starts.head.running').textContent).toBe('· 1 running');
+    // the group row: its label, its count and its disclosure in one button, a divider above every group but the first
+    const toggle = groupToggle(me, 'notstarted');
+    expect(toggle.tagName).toBe('BUTTON');
+    expect(toggle.textContent).toBe('Not started1');
+    expect(toggle.className).toContain('min-h-11');
+    expect(toggle.parentElement!.className).toBe('border-t border-gray-200');
+    expect(groupToggle(me, 'waiting').parentElement!.className).toBe('');
+  });
+
+  it('leaves out a part of the head and a group without a task, and opens the first group when none waits or runs', async () => {
+    const { t } = await grouped();
+    putAttentionRows(
+      t.store,
+      t.org,
+      [T1, T2, T3].map((task) => record(task, 'done')),
+    );
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
+    const me = `user:${t.me.id}`;
+    expect(groups()).toEqual([
+      [me, 'notstarted', 1, true],
+      [me, 'finished', 4, false],
+    ]);
+    expect(listed()).toEqual([me, '[notstarted]', sid(4), '[finished]']);
+    const head = screen.getByTestId('starts.origin');
+    expect(within(head).queryByTestId('starts.head.waiting')).toBeNull();
+    expect(within(head).queryByTestId('starts.head.running')).toBeNull();
+    expect(within(head).getByTestId('starts.started').textContent).toBe('started 5 tasks');
+  });
+
+  it('puts a task without a known state into "Waiting", so that it does not disappear', async () => {
+    const { t } = await grouped();
+    putAttentionRows(t.store, t.org, [record(T5, null)]);
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
+    expect(listed()).toEqual([
+      `user:${t.me.id}`,
+      '[waiting]',
+      sid(2),
+      sid(1),
+      sid(5),
+      '[running]',
+      sid(3),
+      '[notstarted]',
+    ]);
+  });
+
+  it('opens and closes a group with its button, the focus staying on it', async () => {
+    const { t } = await grouped();
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
+    const me = `user:${t.me.id}`;
+    const finished = groupToggle(me, 'finished');
+    finished.focus();
+    fireEvent.click(finished);
+    expect(groupToggle(me, 'finished')).toHaveAttribute('aria-expanded', 'true');
+    expect(listed().slice(-2)).toEqual(['[finished]', sid(5)]);
+    expect(document.activeElement).toBe(groupToggle(me, 'finished'));
+    expect(document.activeElement).toBe(finished);
+    fireEvent.click(groupToggle(me, 'waiting'));
+    expect(groupToggle(me, 'waiting')).toHaveAttribute('aria-expanded', 'false');
+    expect(listed()).toEqual([me, '[waiting]', '[running]', sid(3), '[notstarted]', '[finished]', sid(5)]);
+    // the last open group ends the card 16 px below its last row; a closed card ends below its head
+    const last = nodes().at(-1)!;
+    expect(last.className).toContain('rounded-b-xl');
+    expect(last.className).toContain('pb-4');
+    fireEvent.click(groupToggle(me, 'finished'));
+    const end = screen.getAllByTestId('starts.group').at(-1)!;
+    expect(end.className).toContain('rounded-b-xl');
+    expect(end.className).toContain('pb-2');
+  });
+
+  it('keeps what the person opened or closed when the page reads the tree again', async () => {
+    const { t, hub } = await setup();
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+    const me = `user:${t.me.id}`;
+    // the agent's card opened, the subagents of T1 shown, the person's group "Waiting" closed
+    fireEvent.click(within(nodes().at(-1)!).getByTestId('starts.toggle'));
+    fireEvent.click(within(nodes()[1]!).getByTestId('starts.toggle'));
+    fireEvent.click(groupToggle(me, 'waiting'));
+    const before = [me, '[waiting]', `agent:${AGENT}`, '[waiting]', sid(30)];
+    expect(listed()).toEqual(before);
+    // a new read with another time of the data
+    hub.clock += 60;
+    const asOf = screen.getByTestId('starts.as-of').textContent;
+    fireEvent.click(screen.getByTestId('starts.reload'));
+    await waitFor(() => expect(screen.getByTestId('starts.as-of').textContent).not.toBe(asOf));
+    expect(starts(t.client, t)).toHaveLength(2);
+    expect(listed()).toEqual(before);
+    // T1 runs now, and the tree is read again: T1 stands in "Running", open at first, with its subagents shown as the
+    // person chose; the agent's card stays open
+    act(() => putAttentionRows(t.store, t.org, [record(T1, 'working')]));
+    hub.clock += 60;
+    const later = screen.getByTestId('starts.as-of').textContent;
+    fireEvent.click(screen.getByTestId('starts.reload'));
+    await waitFor(() => expect(screen.getByTestId('starts.as-of').textContent).not.toBe(later));
+    expect(listed()).toEqual([me, '[running]', sid(1), sid(2), sid(5), `agent:${AGENT}`, '[waiting]', sid(30)]);
+  });
+
+  it('moves a pinned task to the top of its group, the order of the creators as it is', async () => {
+    const { t, hub } = await grouped();
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
+    const me = `user:${t.me.id}`;
+    expect(listed().slice(0, 4)).toEqual([me, '[waiting]', sid(2), sid(1)]);
+    const row = () => nodes().find((item) => item.dataset.key === sid(1))!;
+    fireEvent.click(within(row()).getByTestId('starts.row.more'));
+    fireEvent.click(within(row()).getByTestId('starts.pin'));
+    await waitFor(() => expect(row().dataset.pinned).toBe('true'));
+    expect(hub.pins.has(T1)).toBe(true);
+    // first in "Waiting" now; the other groups as they were
+    expect(listed()).toEqual([me, '[waiting]', sid(1), sid(2), '[running]', sid(3), '[notstarted]', '[finished]']);
+  });
+
+  it('shows no count of a group or of the head when the read is cut (rule E-58)', async () => {
+    const { t, hub } = await grouped();
+    hub.more = 3;
+    mount(t);
+    await waitFor(() => expect(screen.getByTestId('starts.more')).toBeTruthy());
+    const me = `user:${t.me.id}`;
+    expect(groups()).toEqual([
+      [me, 'waiting', null, true],
+      [me, 'running', null, true],
+      [me, 'notstarted', null, false],
+      [me, 'finished', null, false],
+    ]);
+    expect(screen.queryByTestId('starts.started')).toBeNull();
+    expect(screen.queryByTestId('starts.head.waiting')).toBeNull();
+    expect(screen.queryByTestId('starts.head.running')).toBeNull();
+  });
+
+  it('groups the tasks below an orchestrator at the top like those below a person', async () => {
+    const { t, hub } = await grouped();
+    // T1 and T3 created by the orchestrator whose own task is not listed
+    const orchestrator = { kind: 'agent', id: AGENT, session: node(30, '0190f000-0000-7000-8000-000000000109', null) };
+    hub.tasks = hub.tasks
+      .filter((item) => item.task.task_id === T1 || item.task.task_id === T3)
+      .map((item) => ({ ...item, creator: orchestrator }));
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
+    const top = `session:${sid(30)}`;
+    expect(listed()).toEqual([top, '[waiting]', sid(1), '[running]', sid(3)]);
+    const head = screen.getAllByTestId('starts.session')[0]!;
+    expect(within(head).getByTestId('starts.started').textContent).toBe('started 2 tasks');
+    expect(within(head).getByTestId('starts.head.waiting').textContent).toBe('· 1 waiting');
   });
 });
 

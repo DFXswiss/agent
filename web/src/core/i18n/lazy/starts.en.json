@@ -28,5 +28,11 @@
   "tasks": "started {count} tasks",
   "tasks.one": "started 1 task",
   "subagent": "Subagent",
-  "open-session": "Open the session"
+  "open-session": "Open the session",
+  "group.waiting": "Waiting",
+  "group.running": "Running",
+  "group.notstarted": "Not started",
+  "group.finished": "Finished",
+  "head.waiting": "{count} waiting",
+  "head.running": "{count} running"
 }
