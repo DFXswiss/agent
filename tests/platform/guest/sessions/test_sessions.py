@@ -205,6 +205,19 @@ def test_environment_is_exactly_the_allow_list(manager: sessions.SessionManager,
         {"depth": 1},
         {"parent_session_id": PARENT},
         {"model": {"access": "subscription", "model_id": None, "env": {"ANTHROPIC_MODEL": "m"}}},
+        # CLI-355 decision 9: a credential access takes both default models of the hub or none
+        {"model": {"access": "api_key", "model_id": None, "env": {"ANTHROPIC_DEFAULT_OPUS_MODEL": "m"}}},
+        {
+            "model": {
+                "access": "subscription",
+                "model_id": None,
+                "env": {
+                    "ANTHROPIC_DEFAULT_OPUS_MODEL": "m",
+                    "ANTHROPIC_DEFAULT_SONNET_MODEL": "s",
+                    "ANTHROPIC_MODEL": "m",
+                },
+            }
+        },
         {"harness": {"context_markdown": " \n "}},
         {"harness": {"context_markdown": "a\x00b"}},
         {"initial_prompt": {"prompt_id": PROMPT_ID, "text": "a\x00b"}},
@@ -232,6 +245,9 @@ def test_subagent_session_and_subscription_access(
     manager.create(body)
     assert f"`{PARENT}` (you are a subagent session, depth 1)" in Path(session_paths.harness_file(SESSION)).read_text()
     assert manager.start(SESSION)
+    found = unit_env(session_paths)
+    # no model environment sent: the guest adds no default model of its own (CLI-355 decision 9)
+    assert not unit.DEFAULT_MODEL_KEYS & set(found)
     argv = launch(session_paths)["argv"]
     props = [argv[i + 1] for i, arg in enumerate(argv) if arg == "-p"]
     assert "RuntimeMaxSec=30min" in props
@@ -250,6 +266,20 @@ def test_subagent_session_and_subscription_access(
     assert manager.access(SESSION) == "subscription"
     with context.journal.transaction() as db:
         assert db.execute("SELECT COUNT(*) FROM prompt_registry").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("access", ["subscription", "api_key"])
+def test_a_credential_access_applies_the_default_models_of_the_hub(
+    manager: sessions.SessionManager, session_paths: sessions.Paths, access: str
+) -> None:
+    """CLI-355 decision 9: the runner passes the hub's default models of a credential access unchanged; the guest puts
+    them into the session's environment as they came."""
+    sent = {"ANTHROPIC_DEFAULT_OPUS_MODEL": "opus-of-the-hub", "ANTHROPIC_DEFAULT_SONNET_MODEL": "sonnet-of-the-hub"}
+    manager.create(request(model={"access": access, "model_id": None, "env": sent}))
+    manager.start(SESSION)
+    found = unit_env(session_paths)
+    assert {key: found[key] for key in sent} == sent
+    assert "ANTHROPIC_MODEL" not in found
 
 
 ANALYSIS = {"name": "analysis", "operations": ["human.question", "subagent.request"], "reads": "all"}

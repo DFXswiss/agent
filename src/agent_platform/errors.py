@@ -250,6 +250,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         'Another program already lies at the handler\'s place (`path`): it is not the "DFX Agent Link" of this tool, '
         "so it is left alone. Move it away, then run `agent-platform window install` again."
     ),
+    ("invalid_argument", "renewal_due"): (
+        "The access token of this login is renewed soon, and a renewal during the move would leave the moved record "
+        "with a refresh token the provider has replaced: run `agent-platform subscriptions transfer --org <org_id> "
+        "--program` again after `retry_after` (the dry run with `--dry-run` shows when)."
+    ),
+    ("invalid_argument", "program_missing"): (
+        "You hold no own subscription login of the second agent program to move (`agent-platform credentials list`); "
+        "nothing was changed."
+    ),
     ("invalid_argument", "provider_sign_in"): (
         "This mailbox signs in at its provider (no IMAP password), and the check signs in with a password: a "
         "session's `mail.find` checks it. Sign in again with `agent-platform mailbox signin --id <mailbox_id>` when it "
@@ -436,16 +445,6 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "the device that would take it, and such a device takes neither a subscription login nor the mailbox check of "
         "a subscription; an operator installs it there (runner-installation.md §1, or the next release of the device "
         "does it), then run the command again."
-    ),
-    ("no_device", "relay_missing"): (
-        "The central executor that would take the organization's login (`device_id`) has no model relay configured "
-        "(RELAY_URL and RELAY_LISTEN, ADR-538 section 3a), and only with it does it serve the organization's records; "
-        "nothing was sealed or sent. An operator configures the relay on that executor, then run the command again."
-    ),
-    ("device_request_failed", "relay_missing"): (
-        "The central executor refused the organization's login: its model relay is not configured (RELAY_URL and "
-        "RELAY_LISTEN, ADR-538 section 3a), and only with it does it serve the organization's records; nothing was "
-        "stored. An operator configures the relay on that executor, then run the command again."
     ),
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."

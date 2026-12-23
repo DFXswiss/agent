@@ -171,6 +171,23 @@
         "additionalProperties": false
       }
     },
+    "first_program_defaults": {
+      "type": "object",
+      "description": "the models the first agent program takes for its own Opus and Sonnet choice in a session on api_key or subscription access, whatever model it runs (decisions/CLI-355.md decision 9): the hub sends them to every device as decisions.default_models of its device state, and the runner passes them to the guest unchanged; each must be allowed for api_key and subscription (checked by the catalog tests); optional",
+      "properties": {
+        "opus": {
+          "$ref": "common.json#/$defs/model_id"
+        },
+        "sonnet": {
+          "$ref": "common.json#/$defs/model_id"
+        }
+      },
+      "required": [
+        "opus",
+        "sonnet"
+      ],
+      "additionalProperties": false
+    },
     "withheld": {
       "type": "object",
       "description": "models the provider does not offer to this platform at all, keyed by model ID, with the reason (ADR-641 section 4): never allowed for an access, listed so that a person who asks for one learns why; optional",

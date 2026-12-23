@@ -1,6 +1,7 @@
-"""U-HUB-subscriptions (timing, rule E-87, ADR-1191 sections 2 and 6), ADR-1882 as amended on 2026-12-21: the hub
-calls and statements the organization's subscription of the second program adds to or changes answer within 100 ms for
-each single call, at a volume like production's.
+"""U-HUB-subscriptions (timing, rule E-87, ADR-1191 sections 2 and 6), ADR-1882 as amended on 2026-12-21 and
+2026-12-23: the hub calls and statements the organization's subscription of the second program adds to or changes
+answer within 100 ms for each single call, at a volume like production's - also the move of a person's own login of it
+to the organization and back (`POST /v1/orgs/{org}/subscription-transfers` and its item).
 
 The volume: the organization holds 200 subscriptions of the first program (`test_org_owned_timing._seed`) and its
 record of the second program; `RECORDS` records of other owners (`hub.credential`, half of them other organizations'
@@ -17,20 +18,17 @@ registration of a `subagent.request`: they are measured on their own on the hub'
 whole H4b decision (`review_child.decide`). Every statement over the budget fails the test by itself
 (`tests/platform/hub/statement_budget.py`).
 
-The one central executor is real (`_central_executor`, KONZEPT E-95): a platform device certified in the verified
-platform log, joined to the organization through its log and assigned to its workgroup, holding the organization's key,
-with a root-signed central certificate the operator stored (`POST /v1/platform/central`,
-`tests/platform/hub/central/test_central.py::certificate`). Nothing replaces `central.executors` or
-`central.is_executor`: every route reads them as on the executor (the login, the device routes and the device choice),
-and both are measured on their own as well. The rotation of the organization's key (`POST /v1/orgs/{org}/credentials/
-rotate`) is measured with the organization's record of the second program and its 200 subscriptions sealed again, over
-the key holders of the volume (each rotation a single request). Every route is also taken from the hub's own figures
-(`agent_hub.http.timing`, the measure of ADR-1191 section 2), with the longest statement of its requests; the bound
-holds for both figures of every route. The release of the
-record (`access.org_relayed`) is measured with the relay simulated as `test_review_child_org._relay` does and with its
-parts on their own: the device's relay form (`relay.runs_relay`), the serving executors
-(`central_relay.executors_to_tell`, on the executor's stored certificate) and whether they hold the organization's key
-(`eligible_owners_of` at the volume)."""
+One central executor is real (`_central_executor`): a platform device certified in the verified platform log, joined
+to the organization through its log and assigned to its workgroup, holding the organization's key, with a root-signed
+central certificate the operator stored (`POST /v1/platform/central`,
+`tests/platform/hub/central/test_central.py::certificate`); since the amendment of 2026-12-23 it is one key holder
+among the others, and nothing of the record's routes asks for it. The rotation of the organization's key
+(`POST /v1/orgs/{org}/credentials/rotate`) is measured with the organization's record of the second program and its 200
+subscriptions sealed again, over the key holders of the volume (each rotation a single request). Every route is also
+taken from the hub's own figures (`agent_hub.http.timing`, the measure of ADR-1191 section 2), with the longest
+statement of its requests; the bound holds for both figures of every route. The release of the record by the one rule
+of the organization's subscriptions (`access.org_released`, `access.released_owners`: `eligible_owners` at the volume)
+is measured on its own, without any relay."""
 
 from __future__ import annotations
 
@@ -41,10 +39,9 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import relay, review_child
-from agent_hub.central import relay as central_relay
-from agent_hub.central import store as central
-from agent_hub.credentials import eligibility, records
+from agent_hub.agents import review_child
+from agent_hub.credentials import records
+from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
 from agent_hub.models import access
 from tests.platform.hub.central.test_central import certificate, post
@@ -154,44 +151,27 @@ def _slowest_run(call: Callable[[], object]) -> float:
 
 
 def _statements(studio: Studio, executor: Actor, monkeypatch: pytest.MonkeyPatch) -> dict[str, float]:
-    """The reads of the central executors behind the routes of the organization's record (`central.executors`:
-    `central.store.EXECUTORS` and the verified platform log; `central.is_executor`), the statements the access decision
-    of a session pinned to the second program adds (`access.org_record` over `ORG_RECORD`, the release
-    `access.org_relayed` and its parts, module docstring) and the whole decision of check H4b for a reviewer of the
-    preferred model (`review_child.decide` with the task's organization: the organization's record first, then the
-    owner's own)."""
+    """The statements the access decision of a session pinned to the second program adds (`access.org_record` over
+    `ORG_RECORD`, the release by the one rule `access.org_released`, module docstring) and the whole decision of check
+    H4b for a reviewer of the preferred model (`review_child.decide` with the task's organization: the organization's
+    record first, then the owner's own)."""
     _accepted(monkeypatch, accepted=True)
     org, device, owner = UUID(studio.org), UUID(executor.id), UUID(studio.scene.writer.id)
     features = studio.hub.config.features
     root = studio.hub.config.platform_root_key
     found: dict[str, float] = {}
     with studio.hub.pool.connection() as connection:
-        assert central.executors(connection, root) == [device]
-        assert central.is_executor(connection, device, root)
-        assert not central.is_executor(connection, UUID(studio.scene.device.id), root)
-        found["central.executors (EXECUTORS and the verified platform log)"] = _slowest_run(
-            lambda: central.executors(connection, root)
-        )
-        found["central.is_executor of the executor"] = _slowest_run(
-            lambda: central.is_executor(connection, device, root)
-        )
         assert access.org_record(connection, org, KIND) is not None
-        assert org in eligibility.eligible_owners_of(connection, [device], [org])
         found["GET /v1/orgs/{org}/subscriptions: records.org_program_records"] = _slowest_run(
             lambda: records.org_program_records(connection, org)
         )
         found["access decision: ORG_RECORD (access.org_record)"] = _slowest_run(
             lambda: access.org_record(connection, org, KIND)
         )
-        found["access decision: relay.runs_relay of the session's device"] = _slowest_run(
-            lambda: relay.runs_relay(connection, device)
-        )
-        online = access.relay_online(studio.hub.clock())
-        found["access decision: central_relay.executors_to_tell"] = _slowest_run(
-            lambda: central_relay.executors_to_tell(connection, root, online)
-        )
-        found["access decision: eligible_owners_of the executor and the organization"] = _slowest_run(
-            lambda: eligibility.eligible_owners_of(connection, [device], [org])
+        holder = UUID(studio.scene.device.id)
+        assert access.released_owners(connection, holder, [org]) == {org}
+        found["access decision: released_owners of a key holder and the organization"] = _slowest_run(
+            lambda: access.released_owners(connection, holder, [org])
         )
         facts = access.Facts(
             session=UUID(int=2),
@@ -208,11 +188,9 @@ def _statements(studio: Studio, executor: Actor, monkeypatch: pytest.MonkeyPatch
             now=studio.hub.clock(),
             root_key=root,
         )
-        monkeypatch.setattr(relay, "runs_relay", lambda _connection, _device: True)
-        monkeypatch.setattr(central_relay, "executors_to_tell", lambda _connection, _root, _online: [device])
-        assert access.org_relayed(connection, facts)
-        found["access decision: access.org_relayed (the release, E-95)"] = _slowest_run(
-            lambda: access.org_relayed(connection, facts)
+        assert access.org_released(connection, facts)
+        found["access decision: access.org_released (the one rule of the organization's subscriptions)"] = _slowest_run(
+            lambda: access.org_released(connection, facts)
         )
 
         def decide() -> object:
@@ -267,6 +245,96 @@ def _rotations(
     return worst
 
 
+def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[str, float]:
+    """The move of the admin's own login of the second program (`agent-platform subscriptions transfer --program`) at
+    the volume: first refused while the organization holds its record (`409 conflict` `exists`, the probe
+    `orgowned._PRIMARY_HELD`), then - the organization's record removed by the owner connection, outside the measure -
+    the job, its item, the job back and its item, each a single request (a move is no repeat)."""
+    admin = studio.scene.admin
+    own = studio.desk.record(admin, KIND, body=PROGRAM_LOGIN)
+    status(admin.browser.put(f"/v1/me/credentials/{KIND}", json={"record": own, "expected_version": 0}), 200)
+    moved_id = str(own["header"]["id"])
+    base = f"/v1/orgs/{studio.org}/subscription-transfers"
+    found: dict[str, float] = {}
+
+    def job(direction: str, filter_text: str, code: int) -> str:
+        made = str(uuid7())
+        body = {"id": made, "direction": direction, "filter": filter_text, "subscriptions": [moved_id]}
+        found[f"POST /v1/orgs/{{org}}/subscription-transfers ({direction}, {code})"] = slowest_once(
+            lambda: status(admin.browser.post(base, json=body), code)
+        )
+        return made
+
+    job("to_org", "program", 409)
+    with owner.transaction():
+        owner.execute("DELETE FROM hub.credential WHERE id = %s", (record_id,))
+    forth = job("to_org", "program", 200)
+    sealed = studio.desk.record(
+        studio.org_actor, KIND, record_id=moved_id, version=2, epoch=epoch, author=admin, key=studio.org_key(epoch),
+        body=PROGRAM_LOGIN,
+    )  # fmt: skip
+    item = {"record": sealed, "expected_version": 1}
+    found["PUT .../items/{id} (the program's login to the organization)"] = slowest_once(
+        lambda: status(admin.browser.put(f"{base}/{forth}/items/{moved_id}", json=item), 200)
+    )
+    back = job("to_user", f"back={forth}", 200)
+    returned = {"record": studio.desk.record(admin, KIND, record_id=moved_id, version=3, body=PROGRAM_LOGIN)}
+    found["PUT .../items/{id} (the program's login back to the person)"] = slowest_once(
+        lambda: status(
+            admin.browser.put(f"{base}/{back}/items/{moved_id}", json={**returned, "expected_version": 2}), 200
+        )
+    )
+    return found
+
+
+def _pinned_session(studio: Studio, record_id: str) -> str:
+    """A main session of a task of the scene's workgroup pinned to the second program's subscription, placed on the
+    scene's device (it holds the organization's key and announces the program): its order is the organization's record
+    (`shared` with its ID), so its decision names the record and `GET /v1/sessions/{id}` asks `shared.usable_by`."""
+    from agent_hub.device.features import MODEL_ACCESS_ORDER  # noqa: PLC0415
+    from tests.platform.hub.models.test_pinned import CODEX_LOGIN  # noqa: PLC0415
+    from tests.platform.hub.tasks.support import Desk as TaskDesk  # noqa: PLC0415
+
+    scene = studio.scene
+    studio.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s",
+        [MODEL_ACCESS_ORDER, "agent.codex-app-server"],
+        scene.device.id,
+    )
+    tasks = TaskDesk(scene)
+    tasks.online(scene.device)  # a presence with the capacity the placement reads
+    pinned = scene.admin.browser.put(f"/v1/workgroups/{scene.wg}/agent-default", json=CODEX_LOGIN)
+    assert pinned.status_code == 200, pinned.text
+    _task, session = tasks.started(scene.admin)
+    assert studio.rows("SELECT source, key FROM hub.session_access WHERE session_id = %s", session) == [
+        ("shared", record_id)
+    ]
+    return session
+
+
+def _member_routes(studio: Studio, member: Actor, session: str) -> dict[str, float]:
+    """The routes of a member of the organization that ask `shared.usable_by`, which names the organization's record
+    since the amendment of 2026-12-23 (one more statement, `shared.ORG_PROGRAM`, and one more row): every single
+    request measured (`slowest`)."""
+    from datetime import timedelta  # noqa: PLC0415
+
+    from agent_hub.crypto.encoding import format_time  # noqa: PLC0415
+
+    week = {"period": "week"}
+    day = {"since": format_time(studio.hub.clock() - timedelta(hours=24))}
+    return {
+        "GET /v1/me/subscriptions/usage?period=week (member)": slowest(
+            lambda: status(member.browser.get("/v1/me/subscriptions/usage", params=week), 200)
+        ),
+        "GET /v1/me/subscriptions/usage/hours?since=-24h (member)": slowest(
+            lambda: status(member.browser.get("/v1/me/subscriptions/usage/hours", params=day), 200)
+        ),
+        "GET /v1/sessions/{id} (member, the session on the organization's record)": slowest(
+            lambda: status(member.browser.get(f"/v1/sessions/{session}"), 200)
+        ),
+    }
+
+
 def _at_hub(at_hub: timing.Timings) -> dict[str, float]:
     """The slowest single request of every route the test called, as the hub measured it (`agent_hub.http.timing`,
     ADR-1191: the measure of the rule), and the longest single statement of those requests."""
@@ -306,8 +374,14 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
     credential = f"/v1/device/credentials/{studio.org}/{KIND}"
     query = {"purpose": "program_login", "org": studio.org}
     listed = admitted.browser.get("/v1/me/devices", params=query).json()
-    # the central executor alone among the HOLDERS + 2 key holders (KONZEPT E-95)
-    assert [row["device_id"] for row in listed["devices"]] == [device.id]
+    # every key holder: the HOLDERS, the scene's two devices and the executor (the rule of the first program's logins)
+    assert {row["device_id"] for row in listed["devices"]} >= {device.id, scene.device.id, scene.other_device.id}
+    assert len(listed["devices"]) == HOLDERS + 3
+    shared = member.browser.get("/v1/me/subscriptions").json()["shared"]
+    assert record_id in {item["id"] for item in shared}
+    session = _pinned_session(studio, record_id)
+    shown = member.browser.get(f"/v1/sessions/{session}").json()["subscriptions"]["decision"]["chosen"]
+    assert shown["subscription_id"] == record_id  # `usable_by` names the record to the member
     # the hub's own figures of every request and statement from here on (`agent_hub.http.timing`, ADR-1191)
     at_hub = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", at_hub)
@@ -318,7 +392,15 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
         "GET /v1/orgs/{org}/models (admin)": slowest(lambda: status(admin.browser.get(f"{base}/models"), 200)),
         "GET /v1/orgs/{org}/models (member)": slowest(lambda: status(member.browser.get(f"{base}/models"), 200)),
         "GET /v1/device/credentials/{org}/openai_subscription": slowest(lambda: status(client.get(credential), 200)),
-        "GET /v1/me/devices?purpose=program_login&org= (admitted admin, the executor among the key holders)": slowest(
+        # `shared.usable_by` names the organization's record beside its 200 subscriptions (amendment of 2026-12-23)
+        "GET /v1/me/subscriptions (member, the organization's record in shared)": slowest(
+            lambda: status(member.browser.get("/v1/me/subscriptions"), 200)
+        ),
+        "GET /v1/me/subscriptions/summary (member)": slowest(
+            lambda: status(member.browser.get("/v1/me/subscriptions/summary"), 200)
+        ),
+        **_member_routes(studio, member, session),
+        "GET /v1/me/devices?purpose=program_login&org= (admitted admin, every key holder)": slowest(
             lambda: status(admitted.browser.get("/v1/me/devices", params=query), 200)
         ),
     }
@@ -336,6 +418,7 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
     figures["POST /v1/orgs/{org}/credentials/rotate (the program's record and 200 subscriptions)"] = _rotations(
         studio, recipients, record_id, 1 + TRIES, subscriptions
     )
+    figures.update(_transfer(studio, owner, record_id, 1 + ROTATIONS))
     figures.update(_at_hub(at_hub))
     report(figures)
     assert "at the hub: POST /v1/orgs/{org}/credentials/rotate" in figures, figures

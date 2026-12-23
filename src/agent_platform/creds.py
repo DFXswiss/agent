@@ -637,11 +637,7 @@ def program_login(account: Account, args: Any, context: Context) -> dict[str, An
     a central executor that reads the organization's credential key (`org_serving_device`; KONZEPT E-95: the hub
     lists no other device for it), which stores the login as the
     organization's `openai_subscription` record under that key. Every session of the organization pinned to the
-    program's family then runs on it before its owner's own record. Such an executor serves the organization's records
-    only with its model relay configured (ADR-538 section 3a): one whose row names no relay (`central.relay`) is
-    `no_device` `relay_missing` before anything is sent, and one that answers `failed` `relay_missing` ends the command
-    at once with `device_request_failed` and that reason - never a wait until the request expires
-    (DFXswiss/intern#787)."""
+    program's family then runs on it before its owner's own record."""
     if not multi_agent_on(account):
         raise PlatformError("hub_refused", reason="multi_agent_off")
     org = getattr(args, "org", None)
@@ -655,8 +651,7 @@ def program_login(account: Account, args: Any, context: Context) -> dict[str, An
         # chooses it
         device, keys, _can = serving_device(account, args.device, PROGRAM_LOGIN_PURPOSE, assign=True)
     else:
-        # only a central executor with its model relay serves it (ADR-538 section 3a): one without fails at once
-        device, keys, _can = org_serving_device(account, org, args.device, PROGRAM_LOGIN_PURPOSE, relay=True)
+        device, keys, _can = org_serving_device(account, org, args.device, PROGRAM_LOGIN_PURPOSE)
         body["owner"] = org
     prepared = submit(account, (device, keys), PROGRAM_LOGIN, body, org=org)
     found = wait(account, prepared, args.wait, frozenset({"authorize", "done", "failed"}))

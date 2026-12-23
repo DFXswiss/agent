@@ -55,8 +55,6 @@ export const FAILURE_CODES = [
   'forbidden',
   'no_screen',
   'no_terminal',
-  // an organization's program.login on a central executor without its model relay (ADR-538 section 3a)
-  'relay_missing',
 ] as const;
 export type FailureCode = (typeof FAILURE_CODES)[number];
 /** Client code of a request the hub failed (device no longer eligible, or replaced by a newer one of its kind). */

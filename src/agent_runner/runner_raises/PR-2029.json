@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner ignores default_models of the device state's decisions and passes no default model IDs to its guests, so the program of a newer golden would pick its own default model"}
