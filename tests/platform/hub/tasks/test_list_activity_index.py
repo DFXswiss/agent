@@ -2,8 +2,9 @@
 `20261223073512_task_wg_activity`, ADR-1191, hub-call inventory V16): with 5,000 tasks in the workgroup, the statement
 `GET /v1/workgroups/{wg}/tasks?order=activity` runs for its first page and for the next page by the cursor is captured
 from the request and explained on a real PostgreSQL, in the plan of a single run and in the generic plan a prepared
-statement settles on. Before the index every page sorted every task of the workgroup (a sequential scan and a top-N
-sort, 180 to 294 ms at 100,000 tasks); with it a page is the first entries of one range of the index."""
+statement settles on. Before the index every page read and sorted every task of the workgroup (a sequential scan and
+a top-N sort, about 30 ms at 100,000 tasks and growing with the workgroup); with it a page is the first entries of one
+range of the index."""
 
 from __future__ import annotations
 

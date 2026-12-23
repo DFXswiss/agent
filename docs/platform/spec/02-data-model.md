@@ -559,7 +559,8 @@ assignee_id, …) WHERE assignee_id IS NOT NULL`, `(wg_id, topic_id, …) WHERE 
 lists.
 The index `task_wg_activity` `(wg_id, last_activity_at DESC, id DESC)` (migration `20261223073512_task_wg_activity`,
 built concurrently) bounds the plain list of a workgroup in the order of the latest activity and its next pages by the
-cursor: before it every page sorted every task of the workgroup (180 to 294 ms at 100,000 tasks, hub-call inventory
+cursor: before it every page read and sorted every task of the workgroup, a cost that grows with the workgroup (at
+100,000 tasks the request took 28.7 ms median and 75.3 ms at most, with the index 4.5 ms median; hub-call inventory
 V16).
 
 Jira-like tickets ([ADR-455](../adr/455-jira-like-tickets.md), migration `0082_task_links`): the links between two tasks
