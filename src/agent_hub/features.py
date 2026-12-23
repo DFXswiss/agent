@@ -222,8 +222,16 @@ for. Off, the job reads and writes nothing. No route is behind it."""
 E93_AGENT_DB_AUTHORITY = "e93_agent_db_authority"
 """KONZEPT E-93, ADR-1869 part 1: the job `evaluation.decide` keeps one stored decision per open pull request of a core
 repository in `hub.core_pull_decision`, assessed as the merge executor assesses (`agent_hub.mergepolicy.engine`) and
-read only from the Agent DB. No consumer reads the decision yet and the executor is unchanged. Off, the job reads and
-writes nothing. No route is behind it."""
+read only from the Agent DB. The executor is unchanged. Off, the job reads and writes nothing. No route of its own:
+only while `pull_decision_read` is on too does the answer of one pull request carry the decision."""
+PULL_DECISION_READ = "pull_decision_read"
+"""The stored decision of a pull request in the Agent API (docs/platform/pull-request-records.md, "The Agent API";
+ADR-1869 part 1): while it and `e93_agent_db_authority` are both on, the answer of
+`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` carries the field `decision`, the row of `hub.core_pull_decision` of
+that pull request read by its key (`agent_hub.pulls.read.pull`), or null without one. A stored `merge` means that the
+pull request's own rules pass and no hub-wide gate is closed, never that a merge request would be merged. With either
+off, the answer has no `decision` and the route runs the same statement as before: with `e93_agent_db_authority` off
+nothing keeps the rows fresh, and no route reads the table (ADR-1869 section 2.3)."""
 MERGE_CRITERIA_HUB = "merge_criteria_hub"
 """The owner's decision D-7 of ADR-1316 for the hub's own merges (ADR-1660 section 5): the workgroup's merge criteria,
 protected branches and separate duties live in the device-held workgroup settings, which the hub cannot read. Off, the
@@ -366,6 +374,29 @@ HUB_PULL_FACTS = "hub_pull_facts"
 request B, `agent_hub.pulls.device_pull`): the query `operation` of `GET /v1/device/core-pulls/{owner}/{name}/{number}`,
 which answers the facts of that operation's write. Off, the query is no parameter of the route and every device reads
 GitHub as before. No route of its own and nothing recorded behind it."""
+ROUNDS_FROM_HUB = "rounds_from_hub"
+"""The devices' outcome round takes a covered link from the hub's state (ADR-2032, `agent_hub.contexts.watch`): on, the
+`pull` of an assignment item of `GET /v1/device/pr-watch` whose reader's row is current names `ended_at` (GitHub's time
+of a merge, else null) and `served_until` (the row's time plus `pulls.device_pull.FRESH_S`), which a device's outcome
+round takes until then instead of reading the pull request at GitHub. Off, the assignment's statement and item are
+those of before and every device reads as before."""
+PULL_RECORDS = "pull_records"
+"""Records of a pull request in the Agent database (docs/platform/pull-request-records.md, "Records in addition"): the
+extended `review.verdict` stores a review record beside the comment and the page shows the reviews. The tables
+`hub.pull_record` and `hub.pull_finding` and the storage of `agent_hub.records.store` exist; nothing calls it yet, no
+route and no operation is behind the switch, and off nothing reads or writes them."""
+TASK_TODOS = "task_todos"
+"""The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): the table
+`hub.task_todo_item`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`; nothing
+calls it yet, no route and no operation is behind the switch, and off nothing reads or writes them."""
+FINDING_CLASSES = "finding_classes"
+"""The three classes of a finding and the harms of a merge blocker (docs/platform/pull-request-records.md, "Three
+classes of finding"): the prompts, `REVIEW.md`, the hub's writing of to-dos from a record and the changed merge
+condition. Nothing is behind the switch yet; off, the merge condition and the reviews are as before."""
+RECORDS_DECIDE = "records_decide"
+"""The record decides (docs/platform/pull-request-records.md, "Order of the work"): the hub takes reviews from records
+only and the light checks start on the record. Nothing is behind the switch yet; off, the hub reads reviews from
+comments as before."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -411,6 +442,7 @@ FEATURES = (
     HEAD_READ_INSTALLATION,
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
+    PULL_DECISION_READ,
     PULLS_AGE_FILTER,
     GITHUB_DELIVERY_LEDGER,
     PLACEMENT_FREE_FIGURE,
@@ -424,6 +456,11 @@ FEATURES = (
     GITHUB_MIRROR,
     PR_OUTCOMES_COMPARE,
     HUB_PULL_FACTS,
+    ROUNDS_FROM_HUB,
+    PULL_RECORDS,
+    TASK_TODOS,
+    FINDING_CLASSES,
+    RECORDS_DECIDE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

@@ -55,6 +55,7 @@ The open points of part 1 map onto them as follows:
 - **Success of a merge only through the database (point 8):** package S8, whose merge executor confirms a merge only by the `closed` delivery.
 - **The request-level conditions of section 3:** they come before any consumer treats a stored `merge` as mergeable; the hub's consumers move onto the Agent DB with package S8, so no consumer of S8 reads the stored decision as mergeable before it carries them (per origin and per workgroup's kept constraints) or the consumer joins them itself from the Agent DB.
 - **Serving the decision through the Agent API within 100 ms:** the read routes of section 4.4 of the inventory read the mirror with package S12; ADR-2032 names no route for the stored decision itself, so such a route is a change of its own on top of S12, with its contract, rights and read log.
+  Amendment (#2298): it is served before S12 from `hub.core_pull_decision`, as the field `decision` of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` while `pull_decision_read` and `e93_agent_db_authority` are both on; S12 moves the routes onto the mirror without changing this answer.
 - **Runtime enforcement** (a guard that refuses every GitHub call outside the synchronizer and the central executors): no package of ADR-2032 builds it; it stays an open point of E-93 for a decision after S12.
 
 ## 5. Rejected alternatives
