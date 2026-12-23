@@ -20,12 +20,20 @@ import { type TaskList, taskList, type TaskRow, type TasksState } from '../store
 import type { StoreState } from '../store/store';
 import { selectTitle } from './directory';
 import { stripped } from './fields';
-import { comesAfter, orderOf } from './filters';
+import { comesAfter, orderOf, queryOrderOf } from './filters';
 import { selectMeta } from './tickets';
 import { loadTasks, PAGE_SIZE } from './list';
 import { type ColumnFilter, matchesColumns, searchText } from './table';
 import type { TasksContext } from './pull';
-import { matches, passedOver, type Reader, type ResolvedNode, type ResolvedOrder, sortRows } from '../query/plan';
+import {
+  comesAfterInOrder,
+  matches,
+  passedOver,
+  type Reader,
+  type ResolvedNode,
+  type ResolvedOrder,
+  sortRows,
+} from '../query/plan';
 import { itemOf } from '../query/search';
 
 /** The workgroups of `org` whose tasks `user` can read (default first, then active, then archived; verified log). */
@@ -89,6 +97,9 @@ export interface Overview {
   readonly locked?: number;
 }
 
+/** A row as an item of a query's order over hub fields alone (no sealed value is read). */
+const asItem = (row: TaskRow) => ({ row: row as unknown as Readonly<Record<string, unknown>>, sealed: {} });
+
 /** A list that has not answered its first page yet. */
 const pending = (list: TaskList): boolean =>
   list.status === 'idle' || (list.status === 'loading' && list.ids.length === 0 && list.nextBefore === null);
@@ -99,7 +110,11 @@ export { searchText };
 export function overview(state: StoreState, query: OverviewQuery): Overview {
   const tasks: TasksState = state.tasks;
   const order = orderOf(query.state);
-  const after = (a: TaskRow, b: TaskRow): boolean => comesAfter(order, a, b);
+  // a query that names an order for the hub (the table's order by values the hub holds, WM-25) replaces the list's
+  // order at the hub, so the merge follows it
+  const hubOrder = queryOrderOf(query.state) as readonly ResolvedOrder[];
+  const after = (a: TaskRow, b: TaskRow): boolean =>
+    hubOrder.length > 0 ? comesAfterInOrder(asItem(a), asItem(b), hubOrder) : comesAfter(order, a, b);
   const lists = query.wgs.map((wg) => taskList(tasks, wg, query.state));
   const failed = lists.filter((list) => list.status === 'error');
   const busy = lists.some((list) => list.status === 'loading');

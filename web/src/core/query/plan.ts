@@ -1017,6 +1017,23 @@ export function compareValues(a: unknown, b: unknown): number {
   return left.length - right.length;
 }
 
+/**
+ * Whether item `a` comes after item `b` in the order of a query, as the hub orders and `sortRows` sorts: per step a
+ * row without a value after one with a value, in either direction, then the value in the step's direction; the task ID
+ * descending last. The merge of several lists that the hub ordered so keeps that order (WM-25).
+ */
+export function comesAfterInOrder(a: Item, b: Item, order: readonly ResolvedOrder[]): boolean {
+  for (const step of order) {
+    const [x, y] = [sortValue(step.field, a), sortValue(step.field, b)];
+    const [none, other] = [x === null || x === undefined, y === null || y === undefined];
+    if (none !== other) return none;
+    if (none) continue;
+    const delta = compareValues(x, y);
+    if (delta !== 0) return step.dir === 'desc' ? delta < 0 : delta > 0;
+  }
+  return compareValues(String(a.row.task_id), String(b.row.task_id)) < 0;
+}
+
 /** The rows in the order of a query, as the hub orders: a row without a value last, then the task ID descending. */
 export function sortRows<T extends Item>(items: readonly T[], order: readonly ResolvedOrder[]): T[] {
   let found = [...items].sort((a, b) => compareValues(String(b.row.task_id), String(a.row.task_id)));
