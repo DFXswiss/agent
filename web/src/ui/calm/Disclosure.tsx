@@ -100,17 +100,35 @@ function Chevron({ open }: { readonly open: boolean }) {
  * The toggle alone, controlled by its caller, for a row of a windowed list whose detail rows are its siblings in the
  * flat list (the group rows of "Who started whom"): there is no panel, so no `aria-controls`; a closed row renders no
  * detail row it could name. A button of at least 44 px with the summary at the left edge, the quiet hint and the
- * chevron after it.
+ * chevron after it; without a summary the chevron alone in a 44 × 44 px button named by `label` (a row whose name
+ * stands beside it, as a creator's or a session's row).
  */
-export function DisclosureTrigger(props: {
-  readonly open: boolean;
-  readonly onToggle: () => void;
-  readonly summary: ReactNode;
-  readonly hint?: ReactNode;
-  readonly testId: string;
-  /** Further `data-*` attributes of the caller (its own tests). */
-  readonly data?: Readonly<Record<`data-${string}`, string>>;
-}) {
+export function DisclosureTrigger(
+  props: {
+    readonly open: boolean;
+    readonly onToggle: () => void;
+    readonly testId: string;
+    /** Further `data-*` attributes of the caller (its own tests). */
+    readonly data?: Readonly<Record<`data-${string}`, string>>;
+  } & (
+    | { readonly summary: ReactNode; readonly hint?: ReactNode; readonly label?: undefined }
+    | { readonly label: string; readonly summary?: undefined; readonly hint?: undefined }
+  ),
+) {
+  if (props.label !== undefined)
+    return (
+      <button
+        type="button"
+        className={`inline-flex h-11 w-11 shrink-0 items-center justify-center ${FOCUS}`}
+        aria-expanded={props.open}
+        aria-label={props.label}
+        onClick={props.onToggle}
+        data-testid={props.testId}
+        {...props.data}
+      >
+        <Chevron open={props.open} />
+      </button>
+    );
   return (
     <button
       type="button"

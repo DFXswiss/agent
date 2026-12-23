@@ -168,6 +168,70 @@ def test_a_creator_names_the_hubs_figures_never_counted_here(tool: Tool, hub: Hu
         assert len(shown["nodes"]) == 2
 
 
+def test_a_figure_without_its_key_creator_or_groups_is_left_out(tool: Tool, hub: HubFake, account: User) -> None:
+    """`start_count` requires `creator` and `groups`: a missing key is no explicit null - the entry is left out, while
+    an explicit null of either is a figure (a creator the hub knows none of, groups it does not count)."""
+    world = World(tool, hub, account)
+    task = world.task("A task without a recorded creator")
+    hub.tasks[task]["sessions"] = [_session(task, uuid7(), 1)]
+    main = hub.tasks[task]["sessions"][0]["session"]
+    groups = {"waiting": 0, "running": 1, "noagent": 0, "finished": 0}
+
+    def figures(entry: dict[str, Any]) -> tuple[Any, Any]:
+        answer = {
+            "generated_at": "2026-12-07T12:00:00.000Z",
+            "tasks": [{"task": hub.tasks[task]["task"], "pinned_at": None, "creator": None, "group": "running"}],
+            "more": 0,
+            "sessions": [{name: main[name] for name in SESSION_FIELDS}],
+            "sessions_cut": False,
+            "creators": [entry],
+        }
+        hub.hooks[("GET", f"/v1/orgs/{world.org}/session-starts")] = _answering(answer)
+        top = tool.run("session", "starts", "--org", world.org)[1]["nodes"][0]
+        assert top["creator"] == "unknown"
+        return top["started"], top["groups"]
+
+    # explicit nulls: figures of the card "unknown"
+    assert figures({"creator": None, "tasks": 1, "groups": groups}) == (1, groups)
+    assert figures({"creator": None, "tasks": 1, "groups": None}) == (1, None)
+    # a missing key: left out
+    assert figures({"tasks": 1, "groups": groups}) == (None, None)
+    assert figures({"creator": None, "tasks": 1}) == (None, None)
+
+
+def test_a_cycle_of_two_creators_places_every_session_once(tool: Tool, hub: HubFake, account: User) -> None:
+    """Two tasks that created each other, the first with two main sessions: each session is a node exactly once, and
+    the count of sessions is the number of distinct sessions."""
+    world = World(tool, hub, account)
+    first = world.task("The first task")
+    second = world.task("The second task")
+    one, again, two = uuid7(), uuid7(), uuid7()
+    hub.tasks[first]["sessions"] = [_session(first, one, 1), _session(first, again, 2)]
+    hub.tasks[second]["sessions"] = [_session(second, two, 3)]
+    # the first task is listed first (the newest activity), so its creator's tasks are placed first
+    hub.tasks[first]["task"]["last_activity_at"] = "2026-12-07T12:00:00.000Z"
+    hub.tasks[second]["task"]["last_activity_at"] = "2026-12-07T11:00:00.000Z"
+    agent = uuid7()
+
+    def node(session: str, task: str, second_: int) -> dict[str, Any]:
+        return {
+            "session_id": session,
+            "task_id": task,
+            "parent_session_id": None,
+            "model_id": OPUS,
+            "created_at": f"2026-12-07T12:00:{second_:02d}.000Z",
+        }
+
+    starts(hub).creators[first] = {"kind": "agent", "id": agent, "session": node(two, second, 3)}
+    starts(hub).creators[second] = {"kind": "agent", "id": agent, "session": node(one, first, 1)}
+    shown = tool.run("session", "starts", "--org", world.org)[1]
+    ids = [item["session_id"] for item in shown["nodes"] if item["kind"] == "session"]
+    assert sorted(ids) == sorted([one, again, two])
+    assert len(ids) == len(set(ids))
+    assert shown["sessions"] == 3
+    assert sum(item["sessions"] for item in shown["models"]) == 3
+
+
 def test_pin_orders_the_tasks_and_is_kept_at_the_hub(tool: Tool, hub: HubFake, account: User) -> None:
     world = World(tool, hub, account)
     older = world.task("Older task")

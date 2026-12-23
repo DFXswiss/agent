@@ -15,7 +15,7 @@
   "origin.unknown": "Creator not recorded",
   "task.untitled": "Task #{number}",
   "task.unnamed": "Task without a title",
-  "pin": "Pin to the top",
+  "pin": "Pin first in its group",
   "unpin": "Remove the pin",
   "pin.failed": "The pin could not be stored: {error}",
   "more": "{count} more tasks are not shown; the {max} pinned or most recently active ones are.",

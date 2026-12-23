@@ -451,6 +451,37 @@ describe('Disclosure', () => {
     mount(<DisclosureTrigger open={false} onToggle={() => undefined} summary="Finished" testId="list.bare" />);
     expect(screen.getByTestId('list.bare')).toHaveTextContent(/^Finished$/);
   });
+
+  it('offers the chevron alone for a row whose name stands beside it: named, 44 px, aria-expanded', async () => {
+    const user = userEvent.setup();
+    function Row() {
+      const [open, setOpen] = useState(true);
+      return (
+        <DisclosureTrigger
+          open={open}
+          onToggle={() => setOpen(!open)}
+          label={open ? 'Hide what it started' : 'Show what it started'}
+          testId="list.icon"
+          data={{ 'data-row': 'x' }}
+        />
+      );
+    }
+    mount(<Row />);
+    const toggle = screen.getByTestId('list.icon');
+    expect(toggle.tagName).toBe('BUTTON');
+    expect(toggle).toHaveTextContent(/^$/);
+    expect(toggle).toHaveAttribute('aria-label', 'Hide what it started');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveAttribute('data-row', 'x');
+    expect(toggle).not.toHaveAttribute('aria-controls');
+    expect(toggle.className).toContain('h-11 w-11');
+    expect(toggle.querySelector('svg')!.getAttribute('class')).toContain('rotate-90');
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveAttribute('aria-label', 'Show what it started');
+    expect(document.activeElement).toBe(toggle);
+  });
 });
 
 describe('address hooks', () => {

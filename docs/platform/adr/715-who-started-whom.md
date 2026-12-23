@@ -6,7 +6,7 @@ Status: Proposed (2026-12-07)
 - Deviates from DESIGN.md: no
 - Summary: A page "Who started whom" (`/o/:org/starts`, category Tasks, linked from every task's tab "Sessions", which is the tree of that one task) shows a tree from the creator of each task over the task's main session down to every subagent, each with short ID, model, start time and how many it started, and a header with the time of the data and the sessions per model.
   The hub delivers the whole tree in one read (`GET /v1/orgs/{org}/session-starts`, structure only, only what the caller may read); the live channel's session frames keep it current.
-  A person may pin a task to the top; the pin is stored on the hub (`hub.task_pin`, `PUT`/`DELETE /v1/tasks/{task}/pin`).
+  A person may pin a task: the hub lists it first, so it stands first below its creator (since the addendum of 2026-12-23 first in its group) and its creator first; the pin is stored on the hub (`hub.task_pin`, `PUT`/`DELETE /v1/tasks/{task}/pin`).
   The agent tool has `session starts`, `task pin` and `task unpin`.
 
 (Numbered after its pull request, `adr/README.md`.)

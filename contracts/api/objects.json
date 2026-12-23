@@ -502,7 +502,7 @@
               "type": "null"
             }
           ],
-          "description": "contracts/changes/ATTENTION-STATE.md: the task's attention record (null while the hub has none); optional on the task row: a route whose answer carries it says so in its own response schema"
+          "description": "contracts/changes/ATTENTION-STATE.md: the task's attention record (null while the hub has none); optional on the task row: a route whose answer carries it says so in its own response schema (GET /v1/workgroups/{wg}/tasks, GET /v1/orgs/{org}/boards/{board}/view, GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards, GET /v1/orgs/{org}/boards/{board}/backlog, GET /v1/orgs/{org}/boards/{board}/backlog/tasks, GET /v1/orgs/{org}/topics/{topic}/timeline, GET /v1/orgs/{org}/session-starts)"
         },
         "pr_links": {
           "type": "integer",

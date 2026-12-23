@@ -9,16 +9,18 @@
   `session_id`, `short_id`, `model_id`, `model`, `started_at` and `started`, how many sessions it started). A node
   at the top names the hub's figures of its card (`creators` of the read): `started` its distinct tasks and `groups`
   its tasks per group (`waiting`, `running`, `noagent`, `finished`; null while a task has no group) - both null in a
-  cut read and from an older hub, never counted here;
+  cut read and from an older hub, never counted here. On a node at the top `started` meant the number of rows below it
+  before the ADR-715 addendum of 2026-12-23; it is now the hub's number of distinct tasks or null;
   a task's main session also names `task_id`, `number`, `title` (the verified title, read once per workgroup with
   `sessions.metas`) and `pinned`. A session the hub names as creator (the asking session of a task captured with
   `person.request`, `role` `asking`, or an orchestrator, `role` `orchestrator`) is the session node itself: the tasks
   it created hang below it; one whose own task no top node reaches (a cycle of creators) names its tasks at the top in
   a node `creator` `orchestrator` or `asking` (`id` and `short_id` of the session), so it is never counted twice, as
   the web client shows it. The order is the hub's (pinned tasks first, then the newest activity); the creators in the
-  order of their first task, the children of a node oldest first.
+  order of their best placed task, the children of a node oldest first.
 - `task pin --task TASK` / `task unpin --task TASK`: the pin of the user, stored on the hub (`PUT` / `DELETE
-  /v1/tasks/{task}/pin`): the task comes first in every browser and here.
+  /v1/tasks/{task}/pin`): the task comes first among its creator's tasks and its creator first, in every browser and
+  here (the web client: first in the task's group).
 
 Rows the hub sends that do not fit the API shape are left out and counted (`unverified`).
 A node of a task's main session, the answer of `--task` and the answers of pin and unpin carry the task's link `url`
@@ -90,12 +92,15 @@ def _figure(value: object, least: int) -> bool:
 
 def _counts(value: object) -> dict[str, dict[str, Any]] | None:
     """The hub's figures per creator's card by its key (`start_count`), None in a cut read, from an older hub or for an
-    answer outside the API form; an entry outside the form is left out."""
+    answer outside the API form; an entry outside the form is left out, also one without its key `creator` or
+    `groups` (the contract requires both; a missing key is no explicit null)."""
     if not isinstance(value, list):
         return None
     found: dict[str, dict[str, Any]] = {}
     for item in value:
-        if not isinstance(item, dict) or not _figure(item.get("tasks"), 1):
+        if not isinstance(item, dict) or "creator" not in item or "groups" not in item:
+            continue
+        if not _figure(item.get("tasks"), 1):
             continue
         creator, groups = _creator(item.get("creator")), item.get("groups")
         valid = groups is None or (
@@ -104,6 +109,15 @@ def _counts(value: object) -> dict[str, dict[str, Any]] | None:
         if creator is not None and valid:
             found[creator[0]] = {"tasks": item["tasks"], "groups": groups}
     return found
+
+
+def _figures_of(counts: dict[str, dict[str, Any]] | None, key: str) -> dict[str, Any]:
+    """The hub's figures of a creator's card (its distinct tasks and its tasks per group), never counted here; none in a
+    cut read, from an older hub or for a card the hub does not name."""
+    figures = (counts or {}).get(key)
+    if figures is None:
+        return {"started": None, "groups": None}
+    return {"started": figures["tasks"], "groups": figures["groups"]}
 
 
 Listed = tuple[dict[str, Any], bool, str, Any, "dict[str, Any] | None"]
@@ -235,11 +249,16 @@ def _tree(
         placed.add(str(item["session_id"]))
         node = session_node(item, level, item["parent_session_id"] is None)
         nodes.append(node)
-        below = [child for child in children.get(item["session_id"], []) if child["session_id"] not in placed]
-        below += [main for main in started.get(f"session:{item['session_id']}", []) if main["session_id"] not in placed]
-        node["started"] = len(below)
+        below = [*children.get(item["session_id"], []), *started.get(f"session:{item['session_id']}", [])]
+        # `placed` is checked right before each child: the descent into one child may place a later one (a cycle of
+        # creators), which then stays below that child alone and is counted there
+        shown = 0
         for child in below:
+            if child["session_id"] in placed:
+                continue
+            shown += 1
             visit(child, level + 1)
+        node["started"] = shown
 
     def top(key: str, creator: Any, below: list[dict[str, Any]], session: dict[str, Any] | None, inner: bool) -> None:
         nonlocal nodes
@@ -250,13 +269,10 @@ def _tree(
             if session is not None and not inner
             else _origin(creator, session, names)
         )
-        # the hub's figures of the creator's card (its distinct tasks and its tasks per group), never counted here
-        figures = (counts or {}).get(key)
-        node["started"] = None if figures is None else figures["tasks"]
-        node["groups"] = None if figures is None else figures["groups"]
-        nodes.append(node)
+        nodes.append(node | _figures_of(counts, key))
         for main in below:
-            visit(main, 1)
+            if main["session_id"] not in placed:  # the descent into an earlier one may have placed it
+                visit(main, 1)
 
     # an orchestrator that is a node of the tree takes its tasks below it; the others are at the top. One whose own
     # task no top node reaches (a cycle of creators) becomes a top node, so no listed task is left out
@@ -313,7 +329,12 @@ def register(tree: Tree) -> None:
     sub.add_argument("--task", help="only this task")
     group = tree.group("task", "tasks (sealed and opened on this computer)")
     for action, pinned, text, words in (
-        ("pin", True, "pin a task to the top of who started whom, for you on every device", "anheften oben pin top"),
+        (
+            "pin",
+            True,
+            "pin a task in who started whom: first below its creator, the creator first, for you on every device",
+            "anheften oben pin top",
+        ),
         ("unpin", False, "remove your pin of a task", "lösen nicht mehr anheften unpin"),
     ):
         sub = tree.command(

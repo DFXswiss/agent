@@ -38,8 +38,12 @@ import {
   modelLabel,
   type Origin,
   type SessionRole,
+  type Sent,
+  sentFrom,
+  sessionSince,
   SESSIONS_MAX,
   setPin,
+  ungroupedCards,
   type StartGroup,
   START_GROUPS,
   startLines,
@@ -63,6 +67,7 @@ import { useDirectory, useOrgView, useRowInfo, useTitles } from '../tasks/hooks'
 import { keyedWords, useLabeler } from '../../work/TaskName';
 import { PAGE as PAGE_FRAME, PAGE_TITLE } from '../../calm/Page';
 import { DisclosureTrigger } from '../../calm/Disclosure';
+import { HIDDEN_CODES, LoadError } from '../errors/pages';
 import { RowMenu } from '../../calm/RowMenu';
 import { initials } from '../../work/Avatar';
 import { BUTTON } from '../task/look';
@@ -92,29 +97,6 @@ const INDENT: readonly string[] = [
   'ml-9 border-l border-gray-200 pl-3',
   'ml-[60px] border-l border-gray-200 pl-3',
 ];
-
-/** The disclosure of a row whose subtree can be hidden: a 44 px target with the design's triangle. */
-function Disclosure(props: {
-  readonly open: boolean;
-  readonly label: string;
-  readonly onToggle: () => void;
-  readonly testId: string;
-}) {
-  return (
-    <button
-      type="button"
-      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100"
-      aria-expanded={props.open}
-      aria-label={props.label}
-      onClick={props.onToggle}
-      data-testid={props.testId}
-    >
-      <svg viewBox="0 0 12 12" className="h-3 w-3" aria-hidden="true" focusable="false">
-        <path d={props.open ? 'M1 3.5h10L6 9.5z' : 'M3.5 1v10L9.5 6z'} fill="currentColor" />
-      </svg>
-    </button>
-  );
-}
 
 type Status =
   { readonly kind: 'loading' } | { readonly kind: 'ready' } | { readonly kind: 'error'; readonly code: string };
@@ -320,12 +302,19 @@ function Meta(props: {
   readonly started: number;
   /** The task's state as ring and word (a task's main session); absent on every other row. */
   readonly state?: ReactNode;
+  /** On a phone the facts start at the left edge of the row's name: after the 44 px disclosure and the row's gap. */
+  readonly phoneEdge?: 'session' | 'head';
 }) {
   const { session, started } = props;
+  // a session row: 44 px disclosure + 8 px gap (`gap-x-2`); the head of a card keeps its own edge
+  const edge = props.phoneEdge === 'session' ? 'max-md:pl-[52px]' : 'max-md:pl-11';
   // the columns of the design's rows from `md` (model, time, what it started, the state): fixed widths, so the rows of a
   // card line up as a table; on a phone the facts are the row's second line
   return (
-    <span className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 max-md:order-last max-md:basis-full max-md:pl-11 md:ml-auto md:flex-nowrap md:justify-end">
+    <span
+      className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 max-md:order-last max-md:basis-full ${edge} md:ml-auto md:flex-nowrap md:justify-end`}
+      data-testid="starts.facts"
+    >
       <span className="min-w-0 max-w-40 md:w-28 md:text-right">
         {session !== null && <ModelBadge model={session.model_id} />}
       </span>
@@ -374,7 +363,8 @@ function Node({ item }: { readonly item: NodeItem }) {
     node.children.length === 0 ? (
       <span className="h-11 w-11 shrink-0" aria-hidden="true" />
     ) : (
-      <Disclosure
+      // the shared toggle of a list row, the chevron alone (one kind of icon on the page, as on the group rows)
+      <DisclosureTrigger
         open={item.open}
         label={t(item.open ? 'starts.collapse' : 'starts.expand')}
         onToggle={() => item.onToggle(node.key, item.open)}
@@ -464,6 +454,7 @@ function Node({ item }: { readonly item: NodeItem }) {
       </span>
       <Meta
         session={session}
+        phoneEdge="session"
         started={item.cut || node.role !== null ? 0 : node.children.length}
         // the ring and word from the read itself, the source of the row's group too (no state: an empty column)
         state={
@@ -527,7 +518,9 @@ const attributes = (item: Item) =>
 
 /**
  * Reads the tree once per org, and again on `reload()`; a newer read replaces an older one. `loadedAt` is when the last
- * read that ended (with an answer or a failure) was sent (client clock), null before.
+ * read that ended (with an answer or a failure) was sent (client clock), null before; `sent` what the store held when
+ * it was sent (`sentFrom`), kept also for a read that failed. A read the hub denies (`HIDDEN_CODES`: the organization
+ * is not the person's any more) drops the tree with its states and figures; any other failure keeps the last tree.
  */
 function useStarts(org: string) {
   const { app } = useAppEnv();
@@ -535,20 +528,25 @@ function useStarts(org: string) {
     readonly status: Status;
     readonly starts: Starts | null;
     readonly loadedAt: number | null;
-  }>({ status: { kind: 'loading' }, starts: null, loadedAt: null });
+    readonly sent: Sent | null;
+  }>({ status: { kind: 'loading' }, starts: null, loadedAt: null, sent: null });
   const [round, setRound] = useState(0);
   useEffect(() => {
     let live = true;
     const sentAt = app.tasks.now();
-    loadStarts(app.tasks, org).then(
-      (starts) => live && setState({ status: { kind: 'ready' }, starts, loadedAt: sentAt }),
-      (failure: unknown) =>
-        live &&
+    const sent = sentFrom(app.store.getState());
+    loadStarts(app.tasks, org, sent).then(
+      (starts) => live && setState({ status: { kind: 'ready' }, starts, loadedAt: sentAt, sent }),
+      (failure: unknown) => {
+        if (!live) return;
+        const code = sendErrorCode(failure);
         setState((previous) => ({
-          ...previous,
-          status: { kind: 'error', code: sendErrorCode(failure) },
+          status: { kind: 'error', code },
+          starts: HIDDEN_CODES.includes(code) ? null : previous.starts,
           loadedAt: sentAt,
-        })),
+          sent,
+        }));
+      },
     );
     return () => {
       live = false;
@@ -580,7 +578,7 @@ export function StartsScreen() {
   const { t, locale, error } = useI18n();
   const { state } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
-  const { status, starts, loadedAt, reload } = useStarts(org);
+  const { status, starts, loadedAt, sent, reload } = useStarts(org);
   const [pinning, setPinning] = useState<{ readonly task: string | null; readonly code: string | null }>({
     task: null,
     code: null,
@@ -589,8 +587,13 @@ export function StartsScreen() {
   const records = useStore((store) => store.attention.rows, app.store);
   // a session the read does not show (started since, also in a task created since), a changed model or a newer
   // attention record of a listed task (an `attention` frame): read again – the page shows the hub's read, never a
-  // session or record of the live channel merged into it (owner rule 2026-12-10)
-  useReadAgain(starts !== null && changedSince(starts, org, sessions, records), loadedAt, reload, app.tasks.now);
+  // session or record of the live channel merged into it (owner rule 2026-12-10); without a tree (the first read
+  // failed) a session the store did not hold when that read was sent asks once more
+  const stale =
+    starts !== null
+      ? changedSince(starts, org, sessions, records)
+      : sent !== null && status.kind === 'error' && sessionSince(sent, org, sessions);
+  useReadAgain(stale, loadedAt, reload, app.tasks.now);
   // frames missed while the live channel was down are not replayed: read again on every new connection round
   useLiveReload(app.store, reload);
   const rows = useMemo(() => (starts === null ? [] : starts.tasks.map((item) => item.task)), [starts]);
@@ -621,7 +624,12 @@ export function StartsScreen() {
   // a cut read lists only part of the tree: no row counts what it started then (rule E-58)
   const cut = starts !== null && (starts.more > 0 || starts.sessionsCut);
   const creators = starts === null ? null : starts.creators;
-  const lines = useMemo(() => startLines(roots, creators, me, isOpen), [roots, creators, me, isOpen]);
+  // a card is grouped only while every task the read lists for it has a group (also one a cut left without a row)
+  const ungrouped = useMemo(() => ungroupedCards(starts === null ? [] : starts.tasks), [starts]);
+  const lines = useMemo(
+    () => startLines(roots, creators, me, isOpen, ungrouped),
+    [roots, creators, me, isOpen, ungrouped],
+  );
   const items = useMemo(() => {
     if (starts === null) return [];
     const listed = new Set(starts.tasks.map((item) => item.task.task_id));
@@ -672,6 +680,9 @@ export function StartsScreen() {
       };
     });
   }, [starts, lines, cut, onToggle, info, org, t, directory, pinning.task, onPin, labelOf]);
+  // the hub denied the read (the organization is not the person's any more): the neutral page, no tree kept
+  if (status.kind === 'error' && HIDDEN_CODES.includes(status.code))
+    return <LoadError code={status.code} testId="starts.hidden" retry={reload} />;
   return (
     <main className={PAGE_FRAME} data-testid="starts.screen">
       {/* the design's head: the heading and "Reload", below the heading the quiet line of the data's time and the

@@ -7,7 +7,7 @@
 // inside a group, none from a cut read or an older hub, never from the shared store; a live attention frame and a new
 // connection round read again), the memo of the rows, and the tab "Sessions" of a task as the tree of that one task
 // with its link to the organization's.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -427,7 +427,7 @@ describe('who started whom', () => {
       return within(row()).getByTestId('starts.pin');
     };
     expect(row().dataset.pinned).toBe('false');
-    expect(pin().textContent).toBe('Pin to the top');
+    expect(pin().textContent).toBe('Pin first in its group');
     fireEvent.click(within(row()).getByTestId('starts.pin'));
     await waitFor(() => expect(row().dataset.pinned).toBe('true'));
     expect(hub.pins.has(T3)).toBe(true);
@@ -709,7 +709,7 @@ describe('who started whom', () => {
     await waitFor(() => expect(screen.getByTestId('starts.empty')).toBeTruthy());
   });
 
-  it('shows a failure of the read and keeps the last tree', async () => {
+  it('shows a failure of the read and keeps the last tree, but drops it when the hub denies the read', async () => {
     const { t, hub } = await setup();
     hub.failure = new HubError('unavailable', 503);
     mount(t);
@@ -718,10 +718,52 @@ describe('who started whom', () => {
     hub.failure = null;
     fireEvent.click(screen.getByTestId('starts.reload'));
     await waitFor(() => expect(opened()).toHaveLength(9));
-    hub.failure = new HubError('forbidden', 403);
+    // a failure of the hub: the last tree stays, with the note of the failure
+    hub.failure = new HubError('unavailable', 503);
     fireEvent.click(screen.getByTestId('starts.reload'));
-    await waitFor(() => expect(screen.getByTestId('starts.error').dataset.code).toBe('forbidden'));
+    await waitFor(() => expect(screen.getByTestId('starts.error').dataset.code).toBe('unavailable'));
     expect(opened()).toHaveLength(9);
+    // the hub denies the read (not found, forbidden): the neutral page, no tree, no state, no figure kept
+    for (const denied of [new HubError('not_found', 404), new HubError('forbidden', 403)]) {
+      cleanup();
+      const fresh = await setup();
+      mount(fresh.t);
+      await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+      fresh.hub.failure = denied;
+      fireEvent.click(screen.getByTestId('starts.reload'));
+      await waitFor(() => expect(screen.getByTestId('starts.hidden')).toBeTruthy());
+      expect(screen.queryByTestId('starts.screen')).toBeNull();
+      expect(screen.queryAllByTestId('starts.node')).toEqual([]);
+      expect(screen.queryAllByTestId('starts.state')).toEqual([]);
+    }
+  });
+
+  it('asks once more after a first read that failed when a session arrives, and no more', async () => {
+    const { t, hub } = await setup();
+    hub.failNext = new HubError('unavailable', 503);
+    mount(t);
+    await waitFor(() => expect(screen.getByTestId('starts.error').dataset.code).toBe('unavailable'));
+    expect(starts(t.client, t)).toHaveLength(1);
+    // a session frame of the organization after the failed read; then the window passes
+    t.clock.now += RELOAD_MS;
+    act(() =>
+      putSession(
+        t.store,
+        sessionRow(t, { session_id: sid(77), task_id: T1, created_at: at(77) }) as unknown as SessionRow,
+        [],
+        t.clock.now,
+      ),
+    );
+    await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+    // that read held the session: nothing asks again over further windows
+    for (let window = 0; window < 3; window += 1) {
+      t.clock.now += RELOAD_MS;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      });
+    }
+    expect(starts(t.client, t)).toHaveLength(2);
   });
 
   it('shows the loading state until the answer arrives', async () => {
@@ -739,6 +781,20 @@ describe('who started whom', () => {
       sessions_cut: false,
       totals: { sessions: 0, models: [] },
     });
+  });
+
+  it('writes nothing for a read that fails after the page has gone', async () => {
+    const { t } = await setup();
+    let fail: (reason: unknown) => void = () => undefined;
+    t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => new Promise((_resolve, reject) => (fail = reject)));
+    const view = mount(t);
+    expect(screen.getByTestId('starts.loading')).toBeTruthy();
+    view.unmount();
+    fail(new HubError('not_found', 404));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId('starts.hidden')).toBeNull();
   });
 });
 
@@ -809,8 +865,20 @@ describe('the groups of a creator', () => {
       ['inline-block whitespace-nowrap', false],
     ]);
     fireEvent.click(within(closed).getByTestId('starts.toggle'));
-    // a task's row: the menu right after the title, the facts after it on a phone (`order-last`)
+    // one kind of icon: the creator's and the session rows' disclosures are the shared toggle, the chevron alone
+    for (const toggle of [within(screen.getByTestId('starts.origin')).getByTestId('starts.toggle')]) {
+      expect(toggle.getAttribute('aria-label')).toBe('Hide what it started');
+      expect(toggle.className).toContain('h-11 w-11');
+      expect(toggle.querySelector('path')!.getAttribute('d')).toBe('M7 4l6 6-6 6');
+    }
+    expect(screen.queryAllByTestId('starts.group.toggle')[0]!.querySelector('path')!.getAttribute('d')).toBe(
+      'M7 4l6 6-6 6',
+    );
+    // a task's row: the menu right after the title, the facts after it on a phone (`order-last`), starting at the
+    // title's left edge (44 px disclosure + 8 px gap)
     const row = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(2))!;
+    expect(within(row).getByTestId('starts.facts').className).toContain('max-md:pl-[52px]');
+    expect(within(row).getByTestId('starts.facts').className).not.toContain('max-md:pl-11');
     const children = [...row.children];
     const menu = children.findIndex((child) => child.querySelector('[data-testid="starts.row.more"]') !== null);
     const title = children.findIndex((child) => child.querySelector('[data-testid="starts.task"]') !== null);
@@ -868,6 +936,40 @@ describe('the groups of a creator', () => {
     expect(within(unknown).queryByTestId('starts.state')).toBeNull();
     fireEvent.click(within(nodes().at(-1)!).getByTestId('starts.toggle'));
     expect(listed().slice(-3)).toEqual([`agent:${AGENT}`, '[running]', sid(6)]);
+  });
+
+  it('reads no more over several windows for a record the store held: older hub, explicit null, unknown state', async () => {
+    for (const variant of ['older hub', 'explicit null', 'unknown state', 'newer frame'] as const) {
+      cleanup();
+      const { t, hub } = await grouped();
+      // another page left a record of T1 in the store before the page was opened
+      putAttentionRows(t.store, t.org, [record(T1, 'waiting', at(5))]);
+      if (variant === 'older hub') hub.legacy = true;
+      if (variant === 'explicit null') hub.states.set(T1, null);
+      if (variant === 'unknown state') hub.states.set(T1, 'later');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const step = async (ms: number) => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      };
+      mount(t);
+      await step(10);
+      expect(nodes().length).toBeGreaterThan(1);
+      expect(starts(t.client, t)).toHaveLength(1);
+      if (variant === 'newer frame') {
+        // a really newer record of a listed task reaches the store (the live channel): exactly one further read
+        act(() => putAttentionRows(t.store, t.org, [record(T1, 'working', at(hub.clock + 10))]));
+        hub.states.set(T1, 'working');
+        hub.clock += 10;
+      }
+      for (let window = 0; window < 4; window += 1) {
+        t.clock.now += RELOAD_MS;
+        await step(RELOAD_MS);
+      }
+      expect(starts(t.client, t), variant).toHaveLength(variant === 'newer frame' ? 2 : 1);
+      vi.useRealTimers();
+    }
   });
 
   it('shows no group, ring or figure from an older hub, also with records of another page in the store', async () => {

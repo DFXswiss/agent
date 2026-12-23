@@ -209,7 +209,17 @@ def test_the_hub_counts_each_creators_tasks_and_groups(situation: Situation, mon
 
 def test_every_task_state_has_its_group() -> None:
     assert set(read.GROUP_OF_STATE) == set(WORK_STATES)
-    assert set(read.GROUP_OF_STATE.values()) == set(read.GROUPS)
+    # the exact group of every state: a state in the wrong group fails here
+    assert read.GROUP_OF_STATE == {
+        "merge": "waiting",
+        "waiting": "waiting",
+        "working": "running",
+        "noagent": "noagent",
+        "done": "finished",
+    }
+    assert read.GROUPS == ("waiting", "running", "noagent", "finished")
+    for state, group in read.GROUP_OF_STATE.items():
+        assert read.group_of({"work_state": state}) == group
     assert read.group_of(None) is None
     assert read.group_of({"work_state": None}) is None
     assert read.group_of({"work_state": "later"}) is None

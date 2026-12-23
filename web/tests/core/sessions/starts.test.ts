@@ -28,7 +28,11 @@ import {
   type StartSession,
   type Starts,
   type StartTask,
+  sentFrom,
+  sessionSince,
   startTree,
+  ungroupedCards,
+  versionKey,
 } from '../../../src/core/sessions/starts';
 import { type AttentionRow, putAttentionRows } from '../../../src/core/store/slices/attention';
 import { putSession, type SessionEntry, type SessionRow, type TaskRow } from '../../../src/core/store/slices/tasks';
@@ -88,8 +92,9 @@ const row = (task: string, overrides: Partial<TaskRow> = {}): TaskRow =>
   taskRow({ org: ORG, wg: WG, me: { id: PERSON } as never }, { task_id: task, ...overrides }) as TaskRow;
 
 /** A task of a read; its state, record and group default to none. */
-type TaskIn = Omit<StartTask, 'state' | 'record' | 'group'> & Partial<Pick<StartTask, 'state' | 'record' | 'group'>>;
-const full = (item: TaskIn): StartTask => ({ state: null, record: null, group: null, ...item });
+type TaskIn = Omit<StartTask, 'state' | 'record' | 'recorded' | 'group'> &
+  Partial<Pick<StartTask, 'state' | 'record' | 'recorded' | 'group'>>;
+const full = (item: TaskIn): StartTask => ({ state: null, record: null, recorded: true, group: null, ...item });
 
 function starts(overrides: Omit<Partial<Starts>, 'tasks'> & { readonly tasks?: readonly TaskIn[] } = {}): Starts {
   const { tasks, ...rest } = overrides;
@@ -111,6 +116,7 @@ function starts(overrides: Omit<Partial<Starts>, 'tasks'> & { readonly tasks?: r
     creators: null,
     // the session of T2 was in the store when the read was sent
     seen: new Set([id(11)]),
+    held: new Map(),
     ...rest,
   };
 }
@@ -237,6 +243,24 @@ describe('the tree', () => {
     );
     // T3 has no session (the read cut them): nothing to show for it
     expect(keys(tree)).toEqual([`user:${PERSON}`, id(1), id(9)]);
+  });
+
+  it('places every session of a cycle of two creators once, also a second main session of the first task', () => {
+    const one = session(1, T1, null);
+    const again = session(2, T1, null);
+    const two = session(3, T2, null);
+    const tree = startTree(
+      starts({
+        tasks: [
+          { task: row(T1), pinned_at: null, creator: { kind: 'agent', id: AGENT, session: two } },
+          { task: row(T2), pinned_at: null, creator: { kind: 'agent', id: AGENT, session: one } },
+        ],
+        sessions: [one, again, two],
+      }),
+    );
+    const ids = keys(tree).filter((key) => !key.startsWith('session:'));
+    expect(ids.sort()).toEqual([id(1), id(2), id(3)].sort());
+    expect(new Set(keys(tree)).size).toBe(keys(tree).length);
   });
 
   it('ignores a child of an unknown parent', () => {
@@ -413,6 +437,28 @@ describe('the groups of a creator', () => {
     });
   });
 
+  it('keeps a card ungrouped when a cut dropped the only row of its task without a group', () => {
+    // T3 of the person has no group, and the read cut its only main session: the rows that are left all have a group
+    const cut = read(
+      { ...GROUPS, 3: null },
+      {
+        sessions: ORDER.filter((n) => n !== 3).map((n) => session(30 + n, task(n), null)),
+        sessionsCut: true,
+      },
+    );
+    const tree = startTree(cut);
+    expect(keys(tree)).not.toContain(id(33));
+    expect(groupTasks(tree[0]!.children)).not.toBeNull();
+    // decided over every listed task of the creator: one list
+    const ungrouped = ungroupedCards(cut.tasks);
+    expect([...ungrouped]).toEqual([ME]);
+    const lines = startLines(tree, null, PERSON, atFirst, ungrouped);
+    expect(lines.some((line) => line.kind === 'group')).toBe(false);
+    expect(shape(lines)).toEqual([['node', ME, true], ...[5, 1, 2, 4, 6].map((n) => ['node', id(30 + n), true])]);
+    // every task with a group: no card is ungrouped
+    expect(ungroupedCards(read().tasks).size).toBe(0);
+  });
+
   it('lists the tasks of a creator with a task without a group as one list', () => {
     const tree = startTree(
       read(
@@ -587,6 +633,37 @@ describe('the live channel', () => {
     // the read keeps its own state and group meanwhile
     expect(read.tasks[0]).toMatchObject({ state: 'working', group: 'running' });
   });
+
+  it('never asks again for a record the store held in that version when the read was sent', () => {
+    const left = record(T1, 'done', 40);
+    const read = (task: TaskIn) =>
+      starts({ tasks: [task], sessions: [session(1, T1, null)], held: new Map([[T1, versionKey(left)]]) });
+    const base = { task: row(T1), pinned_at: null, creator: null };
+    // an explicit null: the record another page left in the store asks nothing; a later frame does, once
+    expect(changedSince(read(base), ORG, {}, { [T1]: left })).toBe(false);
+    expect(changedSince(read(base), ORG, {}, { [T1]: record(T1, 'done', 41) })).toBe(true);
+    // a state this client does not know: its version is the read's, the older stored one asks nothing
+    const unknown = { ...base, record: { updatedAt: at(45), seq: 1 } };
+    expect(changedSince(read(unknown), ORG, {}, { [T1]: left })).toBe(false);
+    expect(changedSince(read(unknown), ORG, {}, { [T1]: record(T1, 'done', 46) })).toBe(true);
+    // an older hub (no field `attention`): no record ever asks for a new read
+    const older = { ...base, recorded: false };
+    expect(changedSince(read(older), ORG, {}, { [T1]: left })).toBe(false);
+    expect(changedSince(read(older), ORG, {}, { [T1]: record(T1, 'done', 99) })).toBe(false);
+  });
+
+  it('takes what the store held as a read is sent, and tells a session that came after it', async () => {
+    const t = await taskWorld();
+    putSession(t.store, sessionRow(t, { session_id: id(7), task_id: T1 }) as SessionRow, [], t.clock.now);
+    putAttentionRows(t.store, t.org, [record(T1, 'done', 10)]);
+    const sent = sentFrom(t.store.getState());
+    expect([...sent.sessions]).toEqual([id(7)]);
+    expect([...sent.records]).toEqual([[T1, versionKey(record(T1, 'done', 10))]]);
+    expect(sessionSince(sent, t.org, t.store.getState().tasks.sessions)).toBe(false);
+    putSession(t.store, sessionRow(t, { session_id: id(8), task_id: T1 }) as SessionRow, [], t.clock.now);
+    expect(sessionSince(sent, t.org, t.store.getState().tasks.sessions)).toBe(true);
+    expect(sessionSince(sent, ORG, t.store.getState().tasks.sessions)).toBe(false); // another organization
+  });
 });
 
 describe('the read', () => {
@@ -622,14 +699,15 @@ describe('the read', () => {
     expect(t.client.calls.map((call) => call.target)).toEqual([`/v1/orgs/${t.org}/session-starts`]);
     expect(read).toEqual({
       generatedAt: at(100),
-      // an older hub names no state, record or group, and no figures
-      tasks: [{ ...body.tasks[0], state: null, record: null, group: null }],
+      // an older hub names no state, record or group (and no field `attention` at all), and no figures
+      tasks: [{ ...body.tasks[0], state: null, record: null, recorded: false, group: null }],
       more: 3,
       sessions: [session(1, T1, null)],
       sessionsCut: true,
       totals: body.totals,
       creators: null,
       seen: new Set([id(7)]),
+      held: new Map(),
     });
     expect(t.store.getState().tasks.tasks[T1]).toBeDefined();
     expect(t.store.getState().tasks.tasks[T2]).toBeUndefined();
@@ -665,6 +743,15 @@ describe('the read', () => {
           pinned_at: null,
           creator: null,
         },
+        // a record of a hub before the task states (no `work_state`): no state, its version kept
+        {
+          task: {
+            ...taskRow(t, { task_id: id(106) }),
+            attention: (({ work_state: _state, ...rest }) => rest)(record(id(106), 'done', 70)),
+          },
+          pinned_at: null,
+          creator: null,
+        },
       ],
       more: 0,
       sessions: [],
@@ -673,11 +760,19 @@ describe('the read', () => {
     };
     t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => body);
     const read = await loadStarts(t.context, t.org);
-    expect(read.tasks.map((item) => [item.task.task_id, item.state, item.record, item.group])).toEqual([
-      [T1, 'working', { updatedAt: at(80), seq: 4 }, 'running'],
-      [T2, null, null, null],
-      [T3, null, null, null],
-      [id(105), null, null, null],
+    expect(read.tasks.map((item) => [item.task.task_id, item.state, item.record, item.recorded, item.group])).toEqual([
+      [T1, 'working', { updatedAt: at(80), seq: 4 }, true, 'running'],
+      [T2, null, null, true, null],
+      // a state this client does not know: no state, but the record's version is kept
+      [T3, null, { updatedAt: at(80), seq: 1 }, true, null],
+      [id(105), null, null, true, null],
+      [id(106), null, { updatedAt: at(70), seq: 1 }, true, null],
+    ]);
+    // the versions the store held when the read was sent
+    expect([...read.held]).toEqual([
+      [T1, versionKey(record(T1, 'done', 10))],
+      [T2, versionKey(record(T2, 'merge', 10))],
+      [T3, versionKey(record(T3, 'working', 95))],
     ]);
     // the shared store is as it was: the read's records stay with the read
     expect(t.store.getState().attention).toBe(before);

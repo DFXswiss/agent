@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-board-backlog-tasks.response.json",
   "title": "GET /v1/orgs/{org}/boards/{board}/backlog/tasks response",
-  "description": "One page of a part of the backlog by rank; total and estimate: the part's count and its estimate in the board's unit under the same filters, over its first 1000 tasks by rank; more: true when the part holds more.",
+  "description": "One page of a part of the backlog by rank; total and estimate: the part's count and its estimate in the board's unit under the same filters, over its first 1000 tasks by rank; more: true when the part holds more. Each task row carries its attention record (`task_row.attention`, null without one).",
   "type": "object",
   "properties": {
     "tasks": {
