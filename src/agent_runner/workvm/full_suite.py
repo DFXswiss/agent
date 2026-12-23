@@ -160,9 +160,7 @@ def held_by_records(repo: str, head: str, found: review_records.Reviews) -> str 
     return HELD_RECORD.format(repo=repo, head=head[:SHORT_HEAD])[:MESSAGE_LIMIT]
 
 
-async def refusal(
-    conn: Any, task_id: str, command: str, cwd: str, *, reviews: ReviewFacts | None = None
-) -> str | None:
+async def refusal(conn: Any, task_id: str, command: str, cwd: str, *, reviews: ReviewFacts | None = None) -> str | None:
     """The refusal message of a full suite before its Review 1, or None when it may run (module docstring); `reviews`
     reads the hub's review facts of a head (`review_records.read` with the runner's context), None: the comments."""
     if not is_full_suite(command):
