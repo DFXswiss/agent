@@ -970,7 +970,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per link of a work VM's guest to the hub (ML-06, 20261223113814_guest_link), made once when its device"
             " started the VM and never deleted (E-66); grows with the work VMs started while the switch guest_hub_link is"
             " on; its newest health report is kept in the row and replaced by the next; readers load one link by its ID,"
-            " one code by its hash or the recent links of one device (indexes guest_link_enroll, guest_link_seen)",
+            " one code by its hash or the recent links of one device (indexes guest_link_enroll, guest_link_seen, guest_link_made)",
         ),
         "ci_handover": (
             "record",

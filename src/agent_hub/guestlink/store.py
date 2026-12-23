@@ -7,8 +7,8 @@ The guest of a work VM speaks to the hub itself instead of being asked by its de
    draws a single-use enrollment code of 32 random bytes, keeps only its SHA-256 (`enroll_hash`) and answers the code
    once, with the hub's address and the time the code ends (`ENROLL_TTL` after the link was made). The device hands
    the code to the VM once and keeps nothing of it; under the launcher the code is part of the VM's boot data
-   (D-2020-9, ML-09). A device makes at most `LINKS_MAX` links in `RECENT` (`rate_limited` beyond), so no device can
-   grow the table faster than it starts VMs.
+   (D-2020-9, ML-09). A device makes at most `LINKS_MAX` links in `RECENT`, counted by when they were made, whether
+   their guests report or not (`rate_limited` beyond), so no device can grow the table faster than it starts VMs.
 2. **Enrollment.** The VM creates its own Ed25519 key at its first sign-in and never lets it leave the VM. It signs in
    once with the code and its public key (`enroll`, `POST /v1/guest/enroll`), proving that it holds the key with a
    signature over `enroll_text`. The code signs in only once and only before it ends; a wrong, used or ended code is
@@ -22,12 +22,17 @@ The guest of a work VM speaks to the hub itself instead of being asked by its de
 4. **State.** The device reads the state of its recent links (`states`, `GET /v1/device/guest-links`): `live` when the
    guest was heard within `LIVE` and its job helper answered, else `pending` (no report yet, within `LIVE` of the
    link or of its enrollment) or `silent`. The hub decides the state (E-76); the device takes `live` as the VM's
-   answer and asks every other VM itself as before, so a link that fails never hides a VM that does not answer.
+   answer between its own asks of the VM every `manager.LIVE_ASK_SECONDS` and asks every other VM itself as before, so
+   a link that fails never hides a VM that does not answer. Per work VM the answer names one link: its newest enrolled
+   one, else its newest one, so a code a restarted device asked for again and that is never used (a VM that holds a
+   link signs in no more) never hides the VM's live link; `enrolled` tells the device that the VM holds a link, and it
+   asks for no new one then.
 
 Each request is one short transaction of at most three statements, each one probe of an index (the primary key,
-`guest_link_enroll` or `guest_link_seen`); no statement waits for the global audit lock, and the write log's rows of
-the three `POST` routes take the way of `agent_hub.audit.readwait.GUEST_LINK_ROUTES`. The hub stores no content of a
-VM (rule E-67): no log, no command, no output, only the figures of the report. No row is ever deleted (E-66).
+`guest_link_enroll`, `guest_link_made` or `guest_link_seen`); no statement waits for the global audit lock, and the
+write log's rows of the three `POST` routes take the way of `agent_hub.audit.readwait.GUEST_LINK_ROUTES`. The hub
+stores no content of a VM (rule E-67): no log, no command, no output, only the figures of the report. No row is ever
+deleted (E-66).
 """
 
 from __future__ import annotations
@@ -52,7 +57,8 @@ from .models import EnrollRequest, HealthRequest, LinkRequest
 Connection = psycopg.Connection[Any]
 
 ENROLL_TTL = timedelta(minutes=10)
-"""How long an enrollment code signs in after its link was made: minutes, enough for a VM that boots slowly (D-2020-9)."""
+"""How long an enrollment code signs in after its link was made: minutes, enough for a VM that boots slowly
+(D-2020-9)."""
 REPORT_S = 30
 """How often the guest reports, in seconds: the period of the device's health poll it replaces (HOT-45)."""
 LIVE = timedelta(seconds=2 * REPORT_S + 15)
@@ -73,7 +79,8 @@ _INSERT = (
     " VALUES (%(id)s, %(device)s, %(kind)s, %(vm)s, %(hash)s, %(expires)s, %(now)s, %(now)s)"
 )
 _RECENT_COUNT = (
-    "SELECT count(*) FROM (SELECT 1 FROM hub.guest_link WHERE device_id = %s AND seen_at > %s LIMIT %s) AS recent"
+    "SELECT count(*) FROM (SELECT 1 FROM hub.guest_link WHERE device_id = %s AND created_at > %s LIMIT %s)"
+    " AS recent"
 )
 _ENROLL = (
     "UPDATE hub.guest_link SET public_key = %(key)s, enrolled_at = %(now)s, seen_at = %(now)s"
@@ -186,6 +193,11 @@ class LinkState:
     heard_at: datetime | None
     helper_ok: bool | None
 
+    @property
+    def rank(self) -> tuple[bool, datetime]:
+        """The order of the links of one VM in `states`: an enrolled one before any other, then the newest."""
+        return (self.enrolled_at is not None, self.created_at)
+
     def state(self, now: datetime) -> str:
         """`live`, `pending` or `silent` (module docstring, point 4)."""
         if self.heard_at is not None and now - self.heard_at <= LIVE and self.helper_ok:
@@ -197,17 +209,25 @@ class LinkState:
 
 
 def states(connection: Connection, device: UUID, *, now: datetime) -> dict[str, Any]:
-    """The device's links made or heard within `RECENT`, newest first, one per work VM: its newest link (module
-    docstring, point 4)."""
+    """The device's links made or heard within `RECENT`, newest first, one per work VM: its newest enrolled link, else
+    its newest link (module docstring, point 4)."""
     rows = connection.execute(_STATES, (device, now - RECENT, LINKS_MAX)).fetchall()
     newest: dict[str, LinkState] = {}
     for row in rows:
         found = LinkState(*row)
         kept = newest.get(found.vm_id)
-        if kept is None or found.created_at > kept.created_at:
+        if kept is None or found.rank > kept.rank:
             newest[found.vm_id] = found
     links = sorted(newest.values(), key=lambda item: (item.created_at, item.link), reverse=True)
     return {
-        "links": [{"vm_id": item.vm_id, "link": str(item.link), "state": item.state(now)} for item in links],
+        "links": [
+            {
+                "vm_id": item.vm_id,
+                "link": str(item.link),
+                "state": item.state(now),
+                "enrolled": item.enrolled_at is not None,
+            }
+            for item in links
+        ],
         "report_s": REPORT_S,
     }

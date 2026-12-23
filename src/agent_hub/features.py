@@ -367,8 +367,10 @@ ADR-2020 D-2020-7 and D-2020-9, contracts/changes/ML-06.md, `agent_hub.guestlink
 `POST /v1/device/guest-links` (a device asks for a link of a work VM it started and gets a single-use enrollment code,
 valid for minutes), `GET /v1/device/guest-links` (the state of the device's recent links), `POST /v1/guest/enroll`
 (the VM signs in once with the code and its own new key) and `POST /v1/guest/health` (the VM's signed health report).
-A device that reads a link `live` takes it as the VM's answer instead of asking the VM through `limactl shell`. Off,
-none of the routes exists: a device gets no link and asks every work VM itself as before; the table stays."""
+A device that reads a link `live` takes it as the VM's answer instead of asking the VM through `limactl shell`, between
+its own asks 10 minutes apart. The device state names `guest_links` true to a platform device while the switch is on
+(`agent_hub.guestlink.device_state`), and a runner calls the routes only then. Off, none of the routes exists and the
+section is absent: a device calls neither route and asks every work VM itself as before; the table stays."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

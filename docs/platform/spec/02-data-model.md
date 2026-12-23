@@ -394,7 +394,7 @@ Size limits from `04-crypto.md` E8.
   - Columns `enroll_hash` bytea of 32 bytes (the SHA-256 of the single-use enrollment code, never the code) and `enroll_expires_at` (after `created_at`; the code signs in only before it).
   - Columns `public_key` bytea of 32 bytes NULL and `enrolled_at` NULL, both or neither: the guest's own Ed25519 key, created in the VM ([ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-9), and when it signed in.
   - Columns `seq` bigint >= 0 DEFAULT 0 (the newest report's number), `heard_at`, `uptime_s`, `jobs_running` (0 to 50) and `helper_ok` NULL, all set by the first report (and `seq` 0 exactly before it).
-  - UNIQUE index `guest_link_enroll` (`enroll_hash`) and index `guest_link_seen` (`device_id`,`seen_at`).
+  - UNIQUE index `guest_link_enroll` (`enroll_hash`), index `guest_link_seen` (`device_id`,`seen_at`) (the recent links of a device) and index `guest_link_made` (`device_id`,`created_at`) (the links a device made lately, counted against the bound of 128 in 10 minutes).
   - Writer gets `SELECT, INSERT, UPDATE`, no DELETE ([E-66](../KONZEPT.md#e-66)): a link stays as a row.
   - History trigger `guest_link_history`: the enrollment keeps the old `enrolled_at` in `row_history`, selected by the device, never `enroll_hash`; a report calls no trigger function.
   - Export: the rows go with the device (`agent_hub.backup.tables`, `DEVICE_ROWS`).

@@ -163,4 +163,6 @@ def test_the_image_installs_the_program_and_a_unit_that_starts_only_with_a_link(
     assert "ConditionPathExists=/var/lib/workvm-guestlink/link.json" in unit
     assert "Slice=workvm-control.slice" in unit
     assert "ExecStart=/usr/local/sbin/workvm-guestlink _report" in unit
+    assert "Restart=on-failure" in unit  # bounded: while it is down the device asks the VM itself
+    assert "RestartSec=30" in unit
     assert PROGRAM.stat().st_mode & 0o111

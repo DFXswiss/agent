@@ -16,7 +16,8 @@
 -- taken once. The newest report is kept in the row (`heard_at`, `uptime_s`, `jobs_running`, `helper_ok`): the moving
 -- figures the next report carries again, so the history keeps only the enrollment (`hub.row_history`, the code's hash
 -- left out); no content of the VM is stored (rule E-67). `seen_at` is the newest of the creation and the last report;
--- a device's recent links are read by `guest_link_seen`, a code by its unique index, a report by the primary key.
+-- a device's recent links are read by `guest_link_seen`, the links it made lately are counted by `guest_link_made`, a
+-- code is found by its unique index, a report by the primary key.
 --
 -- No request waits for the global audit lock (ADR-1191): the routes write no audit row of their own (their record is
 -- this table, `agent_hub.audit.generic_routes`), and the write log's first rows of the three `POST` routes are
@@ -53,6 +54,7 @@ CREATE TABLE hub.guest_link (
 );
 CREATE UNIQUE INDEX guest_link_enroll ON hub.guest_link (enroll_hash);
 CREATE INDEX guest_link_seen ON hub.guest_link (device_id, seen_at);
+CREATE INDEX guest_link_made ON hub.guest_link (device_id, created_at);
 REVOKE ALL ON hub.guest_link FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.guest_link TO {writer};
 

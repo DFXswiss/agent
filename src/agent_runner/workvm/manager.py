@@ -387,6 +387,10 @@ UNRESPONSIVE_SECONDS = 120
 """A running work VM whose control channel has not answered for this long raises the alarm (HOT-45)."""
 HEALTH_TIMEOUT = 20.0
 """How long the health pass waits for one VM's answer."""
+LIVE_ASK_SECONDS = 600
+"""How long the health pass takes a VM the hub reads `live` (ML-06) as answered before it asks the VM itself again
+through the job helper, as for every other VM: the guest's own reports never replace the device's own look at a VM for
+longer, so a guest that reports but hangs, or a copied key, cannot keep a hung VM out of the alarm (HOT-45)."""
 START_PHASES = ("queue", "clone", "boot", "ready")
 """Measured phases of a VM start: waiting in the capacity queue, clone (with the slot's base), boot, ready check."""
 SLOW_QUEUE_SECONDS = 60.0
@@ -658,6 +662,15 @@ class Evidence:
     relist_held: str | None = None
 
 
+@dataclass(frozen=True)
+class GuestState:
+    """The hub's state of one work VM's guest link (ML-06, `GET /v1/device/guest-links`): `live`, `pending` or
+    `silent`, and whether the VM's guest signed in with it."""
+
+    state: str
+    enrolled: bool
+
+
 @dataclass
 class Deps:
     """Collaborators (injected; production wiring in `service.py`)."""
@@ -705,13 +718,18 @@ class Deps:
     (`VolumeCheck.away_at`); `-inf`: never. `volume_gone` holds a deletion whose evidence was gathered since then."""
     alert: Callable[[WorkVm, int], Awaitable[None]] = field(default_factory=lambda: _no_alert)
     """Raises the alarm of a work VM that has not answered for `UNRESPONSIVE_SECONDS` (VM, seconds; HOT-45)."""
+    guest_links: Callable[[], bool] = field(default_factory=lambda: _no_guest_links)
+    """Whether the hub's device state names `guest_links` (ML-06, the switch `guest_hub_link`,
+    `service.guest_links_named`): only then does the health pass call `guest_link` and `guest_states`; absent (the
+    switch off, an organization's own device, an older hub) the device calls neither route. Default: no."""
     guest_link: Callable[[WorkVm], Awaitable[bytes | None]] = field(default_factory=lambda: _no_guest_link)
     """The hub's link of the VM's guest (`POST /v1/device/guest-links`, ML-06): the stdin of `jobs.link_argv`, the
     single-use code and the hub's address the device hands to the VM once and keeps nothing of (`service.HubLink`);
     None: the hub gives none (switch `guest_hub_link` off, an older hub, no answer). Default: none."""
-    guest_states: Callable[[], Awaitable[Mapping[str, str]]] = field(default_factory=lambda: _no_guest_states)
+    guest_states: Callable[[], Awaitable[Mapping[str, GuestState]]] = field(default_factory=lambda: _no_guest_states)
     """The hub's state of the device's guest links per work VM ID (`GET /v1/device/guest-links`, ML-06): `live`,
-    `pending` or `silent`; empty when the hub names none. Default: none."""
+    `pending` or `silent`, and whether the VM's guest signed in (`enrolled`); empty when the hub names none. Default:
+    none."""
     image_tag: str | None = None
     """The source tag of the runner's own `images/` tree (`image.own_tag`, HOT-60); None: the image is not compared."""
     slow_start: Callable[[str, int, str], Awaitable[None]] = field(default_factory=lambda: _no_slow_start)
@@ -778,11 +796,15 @@ def _readable() -> bool:
     return False
 
 
+def _no_guest_links() -> bool:
+    return False
+
+
 async def _no_guest_link(_vm: WorkVm) -> bytes | None:
     return None
 
 
-async def _no_guest_states() -> Mapping[str, str]:
+async def _no_guest_states() -> Mapping[str, GuestState]:
     return {}
 
 
@@ -1147,6 +1169,9 @@ class WorkVms:
         """The VMs whose alarm is raised (once per silence)."""
         self.linked: set[str] = set()
         """The running VMs whose guest link the hub was asked for once (ML-06, `health_pass`)."""
+        self.asked: dict[str, datetime] = {}
+        """Per running VM the time it last answered an ask of the health pass itself (ML-06: a VM the hub reads `live`
+        is asked again `LIVE_ASK_SECONDS` after it; a failed ask removes the time, so the VM is asked at every pass)."""
         self.allocated: dict[str, float] = {}
         """Per VM of a test or CI scope (`lifetime.SCOPES`): when it was allocated, on the host's monotonic clock
         (`Deps.monotonic`) - its row inserted with a slot, or a ready pool entry assigned - until it is deleted
@@ -4003,41 +4028,53 @@ class WorkVms:
         """Ask every running VM's job helper at once (`list`, at most `HEALTH_TIMEOUT`): an answer ends its silence,
         none extends it (`unheard`). VMs no longer running are forgotten.
 
-        The guest's own link to the hub (ML-06, first part): a VM whose link the hub reads `live` (its guest reported
-        within the hub's bound and its job helper answered, `Deps.guest_states`) answered through the hub, and this pass
-        starts no process for it. Every other VM is asked as before. The first time a running VM is asked, the hub is
-        asked for its link once (`Deps.guest_link`); when it gives one, that one ask is `jobs.link_argv` with the code on
+        The guest's own link to the hub (ML-06, first part), only while the hub's device state names `guest_links`
+        (`Deps.guest_links`; else neither route is called and nothing changes): a VM whose link the hub reads `live`
+        (its guest reported within the hub's bound and its job helper answered, `Deps.guest_states`) answered
+        through the hub, and this pass starts no process for it - until `LIVE_ASK_SECONDS` after the VM last
+        answered an ask itself, when it is asked as before; a failed ask counts as before and the VM is asked at every
+        pass until it answers. Every other VM is asked as before. The first time a running VM is asked, the hub is
+        asked for its link once (`Deps.guest_link`) - never while the hub names an enrolled link of the VM (it holds
+        one, also after a restart of the runner); when it gives one, that one ask is `jobs.link_argv` with the code on
         stdin instead of `list`: the VM's guest signs in and starts its reports, and the answer of its job helper is
-        the answer of the ask. Without a link (the switch off, an older hub or image, no answer) nothing else
-        changes."""
+        the answer of the ask. Without a link (an older hub or image, no answer) nothing else changes."""
         running = await records.live(self.deps.db, "running")
         live = {vm.id for vm in running}
         for gone in set(self.silent) - live:
             del self.silent[gone]
         self.alerted &= live
         self.linked &= live
-        states = await self._guest_states() if running else {}
+        for gone in set(self.asked) - live:
+            del self.asked[gone]
+        linking = self.deps.guest_links()
+        states = await self._guest_states() if running and linking else {}
 
         async def probe(vm: WorkVm) -> None:
-            if states.get(vm.id) == "live":
-                self.heard(vm)
-                return
+            found = states.get(vm.id)
+            asked = self.asked.get(vm.id)
+            if found is not None and found.state == "live" and asked is not None:
+                if (self.deps.now() - asked).total_seconds() < LIVE_ASK_SECONDS:
+                    self.heard(vm)
+                    return
             argv, stdin = jobs.list_argv(), None
-            if vm.id not in self.linked:
+            if linking and vm.id not in self.linked:
                 self.linked.add(vm.id)
-                stdin = await self._guest_link(vm)
+                if found is None or not found.enrolled:
+                    stdin = await self._guest_link(vm)
                 if stdin is not None:
                     argv = jobs.link_argv()
             result = await self.deps.shell_for(vm)(argv, stdin=stdin, timeout=HEALTH_TIMEOUT, limit=jobs.LIST_LIMIT)
             if result.returncode == 0:
+                self.asked[vm.id] = self.deps.now()
                 self.heard(vm)
             else:
+                self.asked.pop(vm.id, None)
                 await self.unheard(vm)
 
         # one VM whose probe fails (the shell cannot even be started) is logged; the others are still asked (HOT-59)
         await asyncio.gather(*(self._step("health_pass", f"workvm_id={vm.id}", probe(vm)) for vm in running))
 
-    async def _guest_states(self) -> Mapping[str, str]:
+    async def _guest_states(self) -> Mapping[str, GuestState]:
         """The hub's state of the device's guest links (`Deps.guest_states`); a read that fails is logged and names
         none, so every VM is asked itself as before."""
         try:

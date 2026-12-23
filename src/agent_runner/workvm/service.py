@@ -81,6 +81,7 @@ from agent_runner.workvm.manager import (
     NO_ANSWER,
     VOLUME_POLL,
     Deps,
+    GuestState,
     Identity,
     Settings,
     WorkVms,
@@ -199,9 +200,19 @@ def browsers_of(context: Any, workvms: WorkVms) -> Browsers:
     return browsers
 
 
+GUEST_LINKS_FIELD = "guest_links"
+"""The field of the hub's device state that names the switch `guest_hub_link` for this device (ML-06)."""
 GUEST_LINKS = "/v1/device/guest-links"
 """The hub's route of the guests' own links (ML-06, first part): `POST` asks for one, `GET` reads their state."""
 IMPOSSIBLE = "impossible"
+
+
+def guest_links_named(desired: Mapping[str, Any] | None) -> bool:
+    """Whether the hub's device state names `guest_links` true (ML-06, the switch `guest_hub_link`): only then does the
+    health pass call the hub's guest link routes; no device state yet, an absent field (the switch off, an
+    organization's own device, an older hub) and any other value are no, and the device asks every work VM itself as
+    before. The hub decides (rule E-76)."""
+    return desired is not None and desired.get(GUEST_LINKS_FIELD) is True
 """The hub's final answer to a work start that no device of its session can ever hold (WORK-DISK.md)."""
 IMPOSSIBLE_TEXT = "No device this session may use can ever hold the disk of this VM size. Ask for fewer cores."
 """The message of `IMPOSSIBLE` when the hub's answer names none."""
@@ -272,9 +283,10 @@ class HubLink:
             raise
         return json.dumps({"hub": found["hub"], "code": found["code"]}, separators=(",", ":")).encode("ascii")
 
-    async def guest_states(self) -> Mapping[str, str]:
-        """The hub's state of the device's guest links per work VM ID (ML-06, `GET /v1/device/guest-links`); empty
-        while the hub has no such route (`404`). The hub decides the state; this only reads it."""
+    async def guest_states(self) -> Mapping[str, GuestState]:
+        """The hub's state of the device's guest links per work VM ID (ML-06, `GET /v1/device/guest-links`): the state
+        and whether the VM's guest signed in; empty while the hub has no such route (`404`). The hub decides the state;
+        this only reads it."""
         try:
             answer = await self._env().hub.request("GET", GUEST_LINKS)
         except HubRefusal as exc:
@@ -285,7 +297,7 @@ class HubLink:
         if not isinstance(links, list):
             raise HubTransportError("guest_links_invalid")
         return {
-            str(item["vm_id"]): str(item["state"])
+            str(item["vm_id"]): GuestState(state=str(item["state"]), enrolled=item.get("enrolled") is True)
             for item in links
             if isinstance(item, dict) and isinstance(item.get("vm_id"), str) and isinstance(item.get("state"), str)
         }
@@ -1186,6 +1198,7 @@ def workvms_for(context: Any) -> WorkVms | None:
     )
     deps = Deps(
         start_request=HubLink(context).start_request,
+        guest_links=lambda: guest_links_named(service.env.desired),
         guest_link=HubLink(context).guest_link,
         guest_states=HubLink(context).guest_states,
         db=db,

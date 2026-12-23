@@ -49,7 +49,8 @@ FROM hub.principal p WHERE p.kind = 'device' AND NOT EXISTS (SELECT 1 FROM hub.d
 INSERT INTO hub.guest_link (id, device_id, vm_kind, vm_id, enroll_hash, enroll_expires_at, public_key, created_at,
   enrolled_at, seen_at, seq, heard_at, uptime_s, jobs_running, helper_ok)
 SELECT gen_random_uuid(), CASE WHEN n <= %(own)s THEN %(device)s::uuid ELSE d.a[1 + n %% cardinality(d.a)] END, 'work',
-  'wvm-' || lpad(to_hex(n), 8, '0'), sha256(int8send(n::bigint)), %(old)s - n * interval '1 second' + interval '10 minutes',
+  'wvm-' || lpad(to_hex(n), 8, '0'), sha256(int8send(n::bigint)),
+  %(old)s - n * interval '1 second' + interval '10 minutes',
   decode(repeat('03', 32), 'hex'), %(old)s - n * interval '1 second', %(old)s - n * interval '1 second',
   %(old)s - n * interval '1 second', 1, %(old)s - n * interval '1 second', 100, 0, true
 FROM (SELECT array_agg(id) AS a FROM hub.device WHERE kind = 'platform' AND id <> %(device)s) d,

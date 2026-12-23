@@ -164,17 +164,50 @@ def test_the_hub_decides_the_state_of_each_link(bench: Bench) -> None:
     assert bench.states() == {}  # neither made nor heard recently: no VM's answer any more
 
 
-def test_a_device_reads_only_its_own_links_and_the_newest_of_each_vm(bench: Bench) -> None:
+def test_a_device_reads_only_its_own_links_and_the_enrolled_one_of_each_vm(bench: Bench) -> None:
+    """Decision 4 of Review 1: a newer code of the same VM that is never used (a restarted device asked again, and a
+    VM that holds a link signs in no more) never hides the VM's enrolled, heard link."""
     old = bench.enrolled()
     bench.guest_client.post(HEALTH, json=old.health_body(bench.hub))
     bench.hub.clock.advance(1)
-    bench.linked()  # a newer link of the same VM: it decides
+    bench.linked()  # a newer, unenrolled link of the same VM
+    bench.linked("wvm-00000006")  # a VM whose guest has not signed in yet
     bench.enrolled("wvm-00000005", client=bench.other_client)
     found = bench.client.get(LINKS).json()
-    assert [item["vm_id"] for item in found["links"]] == [VM]
-    assert found["links"][0]["state"] == "pending"
+    assert {item["vm_id"]: (item["link"], item["state"], item["enrolled"]) for item in found["links"]} == {
+        VM: (old.link, "live", True),
+        "wvm-00000006": (found["links"][0]["link"], "pending", False),
+    }
     assert found["report_s"] == store.REPORT_S
     assert bench.states(bench.other_client) == {"wvm-00000005": "pending"}
+    bench.hub.clock.advance(store.ENROLL_TTL.total_seconds() + 1)  # the unused code lapses: the live link stays
+    bench.guest_client.post(HEALTH, json=old.health_body(bench.hub))
+    assert bench.states()[VM] == "live"
+
+
+def test_the_bound_counts_the_links_made_not_the_links_that_report(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix 5 of Review 1: links made more than `RECENT` ago count no more against the bound, also while their guests
+    report."""
+    monkeypatch.setattr(store, "LINKS_MAX", 3)
+    guests = [bench.enrolled(f"wvm-0000001{index}") for index in range(3)]
+    bench.hub.clock.advance(store.RECENT.total_seconds() + 1)
+    for guest in guests:  # they keep reporting, so they are recent, but they were made long ago
+        assert bench.guest_client.post(HEALTH, json=guest.health_body(bench.hub)).status_code == 200
+    bench.linked("wvm-00000019")
+    bench.linked("wvm-0000001a")
+    bench.linked("wvm-0000001b")
+    refused = bench.client.post(LINKS, json={"vm_kind": "work", "vm_id": "wvm-0000001c"})
+    assert (refused.status_code, refused.json()["error"]) == (429, "rate_limited")
+
+
+def test_the_device_state_names_the_links_to_a_platform_device(world: World, fleet: Fleet, bench: Bench) -> None:
+    """Decision 2 of Review 1: `guest_links` true to a platform device while the switch is on, absent to an
+    organization's own device, so its runner calls neither route."""
+    assert bench.client.get("/v1/device/state").json()["guest_links"] is True
+    scene = org_device_scene(world)
+    assert "guest_links" not in fleet.client(scene.device).get("/v1/device/state").json()
 
 
 # --- who may call, and the switch -------------------------------------------------------------------------------------
@@ -196,6 +229,7 @@ def test_no_route_exists_while_the_switch_is_off(bench: Bench) -> None:
     assert bench.guest_client.post(ENROLL, json=guest.enroll_body(), extensions=INVALID).status_code == 404
     assert bench.guest_client.post(HEALTH, json=guest.health_body(bench.hub), extensions=INVALID).status_code == 404
     assert bench.rows("SELECT count(*) FROM hub.guest_link") == [(0,)]
+    assert "guest_links" not in bench.client.get("/v1/device/state").json()
 
 
 # --- the models and the contract -------------------------------------------------------------------------------------

@@ -20,7 +20,8 @@
     "enroll_hash"
   ],
   "indexes": [
-    "(device_id, seen_at)"
+    "(device_id, seen_at)",
+    "(device_id, created_at)"
   ],
   "closed": [
     ["vm_kind", ["work"]]
@@ -38,7 +39,8 @@
       "a code signs in once, found by its hash (ML-06, 20261223113814_guest_link)"
     ],
     "indexes": [
-      "ML-06, migration 20261223113814_guest_link: the recent links of one device, one probe"
+      "ML-06, migration 20261223113814_guest_link: the recent links of one device and the links it made lately, each",
+      "one probe"
     ],
     "writer": [
       "a link stays (E-66, migration 20261223113814_guest_link)"
