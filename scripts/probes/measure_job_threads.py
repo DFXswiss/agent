@@ -18,6 +18,7 @@ connection, the worst the jobs can do to the pool).
 
 from __future__ import annotations
 
+import bisect
 import importlib.util
 import json
 import os
@@ -300,13 +301,26 @@ def _figures(values: list[float]) -> dict[str, Any]:
 
 LATE_WAIT_SECONDS = 150.0
 """How long `_cell` waits after its last request for the server-side records of requests the client gave up on."""
+MATCH_SLACK_SECONDS = 0.01
+"""The rounding of a record's time (1 ms) and its `ms` that `_owner` allows around a request's window at the client."""
+
+
+def _owner(attempts: list[tuple[float, float, bool]], begun: float) -> tuple[float, float, bool] | None:
+    """The request a server-side record belongs to: the last one the client sent before the record began on the server
+    (the requests are sequential, so their windows never overlap), when the record began before that request ended at
+    the client; else None."""
+    index = bisect.bisect_right([sent for sent, _, _ in attempts], begun + MATCH_SLACK_SECONDS) - 1
+    if index < 0 or begun > attempts[index][1] + MATCH_SLACK_SECONDS:
+        return None
+    return attempts[index]
 
 
 def _cell(served: Served, client: httpx.Client, path: str, count: int, seconds: float = 3600.0) -> dict[str, Any]:
     """`count` sequential requests, or as many as `seconds` allow. The client side is counted in the request loop:
     every attempted request, every answer (`answered`, with its time at the client) and every request without an
     answer within the client's timeout (`unanswered_after_s`, not retried). The server-side `hub.slow` records are
-    matched to the client's requests by the time the request began on the server (its record's time minus its `ms`):
+    matched to the client's requests by the time the request began on the server (its record's time minus its `ms`;
+    `_owner`, the last request sent before it):
     the figures of the server side are those of the answered requests; the record of a request the client gave up on
     is reported apart (`late_server_completions`), and a record within no request's window (`unmatched`)."""
     start = len(served.lines)
@@ -342,7 +356,7 @@ def _cell(served: Served, client: httpx.Client, path: str, count: int, seconds: 
             fields = dict(part.split("=", 1) for part in match.group(8).split(" "))
             moment = {name: int(match.group(index)) for index, name in enumerate(MOMENT, start=2)}
             begun = float(match.group(1)) - float(fields["ms"]) / 1000
-            owner = next((a for a in attempts if a[0] - 0.05 <= begun <= a[1] + 0.05), None)
+            owner = _owner(attempts, begun)
             if owner is None:
                 unmatched += 1
             elif owner[2]:
