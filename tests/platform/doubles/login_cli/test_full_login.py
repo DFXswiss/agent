@@ -10,7 +10,9 @@ import json
 import os
 import subprocess
 import time
+import urllib.error
 from collections.abc import Mapping
+from email.message import Message
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -49,9 +51,14 @@ def _argv(login: Login, *extra: str) -> list[str]:
 
 
 def _run(
-    argv: list[str], stdin: bytes | None, keychain: Mapping[str, int | None], **environ: str
+    argv: list[str],
+    stdin: bytes | None,
+    keychain: Mapping[str, int | None],
+    urlopen: Any = None,
+    **environ: str,
 ) -> tuple[int, list[str], list[Any]]:
-    """Run the double in process; exit code, screen rows, the calls of `run` (browser and `security`)."""
+    """Run the double in process; exit code, screen rows, the calls of `run` (browser and `security`); `urlopen`
+    replaces the token request."""
     calls: list[Any] = []
 
     def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
@@ -65,7 +72,8 @@ def _run(
     out = _Out(write_fd, stdin)
     try:
         environ = {"BROWSER": "/capture", "PATH": "/private", **environ}
-        code = main(argv, stdin_fd=read_fd, out=out, environ=environ, run=run)
+        extra = {} if urlopen is None else {"urlopen": urlopen}
+        code = main(argv, stdin_fd=read_fd, out=out, environ=environ, run=run, **extra)
     finally:
         os.close(read_fd)
         if out.fd >= 0 or stdin is None:
@@ -169,6 +177,80 @@ def test_a_refused_code_ends_the_full_login_at_once(login: Login, pasted: bytes)
     assert time.monotonic() - started < 10
     assert (code, lines[-2:]) == (1, ["Finishing sign-in…", cli.REFUSED])
     assert not any(argv[0] == "security" for argv, _ in calls)
+
+
+class _Answer:
+    """A token endpoint's answer for an injected `urlopen`."""
+
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+
+    def __enter__(self) -> _Answer:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self.body
+
+
+def _answering(body: bytes) -> Any:
+    def urlopen(_request: Any, **_kwargs: Any) -> _Answer:
+        return _Answer(body)
+
+    return urlopen
+
+
+def _refusing(status: int, error: dict[str, str]) -> Any:
+    def urlopen(request: Any, **_kwargs: Any) -> Any:
+        body = io.BytesIO(json.dumps(error).encode())
+        raise urllib.error.HTTPError(request.full_url, status, "refused", Message(), body)
+
+    return urlopen
+
+
+def _state_code() -> bytes:
+    """A pasted ``CODE#STATE`` that passes the double's own checks, so the token request is made."""
+    return f"some-code#{codes.oauth_state('s')}\n".encode()
+
+
+@pytest.mark.parametrize(
+    "urlopen",
+    [
+        _answering(b"not json"),
+        _answering(json.dumps({"token_type": "Bearer"}).encode()),
+        _answering(json.dumps({"access_token": "not-a-token"}).encode()),
+        _refusing(500, {"error": "server_error", "error_description": "injected fault"}),
+        _refusing(400, {"error": "invalid_request", "error_description": "missing field"}),
+    ],
+    ids=["invalid-json", "no-token", "malformed-token", "server-error", "other-error"],
+)
+def test_a_technical_failure_of_the_exchange_is_no_refused_code(login: Login, urlopen: Any) -> None:
+    """A token endpoint that answers with invalid JSON, no valid token or an error other than a refused grant ends the
+    full login with exit 1 and `cli.FAILED_PREFIX` and its reason, never with the refusal text (CLI-355 follow-up)."""
+    code, lines, calls = _run(_argv(login), _state_code(), {"find-generic-password": 44}, urlopen=urlopen)
+    assert code == 1
+    assert lines[-1].startswith(cli.FAILED_PREFIX)
+    assert cli.REFUSED not in lines
+    assert not any(argv[0] == "security" for argv, _ in calls)
+
+
+def test_a_failed_connection_to_the_token_endpoint_is_no_refused_code(login: Login) -> None:
+    """The token endpoint cannot be reached (nothing listens on the port): a technical failure, not a refused code."""
+    argv = [*_argv(login)]
+    argv[argv.index("--auth-url") + 1] = "https://127.0.0.1:9"
+    code, lines, _ = _run(argv, _state_code(), {"find-generic-password": 44})
+    assert code == 1
+    assert lines[-1].startswith(f"{cli.FAILED_PREFIX}token request failed")
+    assert cli.REFUSED not in lines
+
+
+def test_a_grant_the_endpoint_refuses_is_a_refused_code(login: Login) -> None:
+    """``invalid_grant`` from the token endpoint is the refused code: the refusal text and exit 1."""
+    refused = _refusing(400, {"error": cli.REFUSED_GRANT, "error_description": "Invalid 'code' in request."})
+    code, lines, _ = _run(_argv(login), _state_code(), {"find-generic-password": 44}, urlopen=refused)
+    assert (code, lines[-1]) == (1, cli.REFUSED)
 
 
 def test_a_failed_lookup_stops_login_without_a_store(login: Login, tmp_path: Path) -> None:

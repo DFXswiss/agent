@@ -34,8 +34,11 @@ measured on 2026-11-30 past the code input; 2.1.355 up to the code input and wit
 gets an authorize URL whose redirect is ``http://localhost:<port>/callback``; the screen shows "Opening browser to sign
 in…", "If the browser didn't open, visit:", the code page's authorize URL (scopes `codes.FULL_SCOPE`, ``login_hint``
 with ``--email``) and "Paste code here if prompted >", then "Finishing sign-in…". A refused code ends it at once with
-`REFUSED` ("Couldn't log in: That code wasn't accepted. …") and exit 1, as the real program does; no code before
-``--code-timeout`` or the end of the input shows "OAuth error: …" and stays open until then.
+`REFUSED` ("Couldn't log in: That code wasn't accepted. …") and exit 1, as the real program does - a code without
+its state, a wrong state, or a grant the token endpoint refuses (``invalid_grant``); a technical failure of the exchange
+(the endpoint not reached, another error answer, no valid token) ends with `FAILED_PREFIX` and its reason and exit 1,
+never with the refusal text (assumed, see `FAILED_PREFIX`); no code before ``--code-timeout`` or the end of the input
+shows "OAuth error: …" and stays open until then.
 After the code exchange it asks the keychain whether it can be used - ``security find-generic-password
 -s "Claude Code-credentials-double" -w`` through ``PATH``, a read only. A result other than 0 or 44 (found or not found)
 shows "Couldn't log in: Couldn't save your login. If your Mac's keychain is locked, unlock it and log in again." and
@@ -99,6 +102,15 @@ REFUSED = (
     "sign-in attempt. Sign in again to get a new code."
 )
 """The full login's answer to a refused code, word for word as the real program shows it before it ends."""
+FAILED_PREFIX = "Couldn't log in: "
+"""The start of the full login's answer to a technical failure of the code exchange (the token endpoint not reached, an
+answer other than a refused grant, no valid token). Measured: the real program ends a refused code with `REFUSED` and a
+failure to save the login with ``Couldn't log in: Couldn't save your login …``, each with exit 1 (2.1.330 and 2.1.355,
+CLI-355 decision 7, KOR-71). Assumed, not measured (it needs a reachable account): a technical failure of the exchange
+ends the same way, ``Couldn't log in: `` and a reason that is not the refusal, and exit 1. The double shows its own
+reason after the prefix, never the refusal text, so the relay does not read it as a refused code."""
+REFUSED_GRANT = "invalid_grant"
+"""The token endpoint's error for a code it refuses (the auth-page double answers it with 400, as OAuth does)."""
 KEYCHAIN_PROBE = ("find-generic-password", "-s", "Claude Code-credentials-double", "-w")
 KEYCHAIN_USABLE = (0, 44)
 """Lookup results that allow the write attempt: found, not found."""
@@ -107,6 +119,12 @@ NO_PROFILE_SCOPE = "user:inference user:sessions:claude_code"
 
 class LoginError(Exception):
     """Ends the run with ``OAuth error: <message>``."""
+
+
+class ExchangeFailed(LoginError):
+    """A technical failure of the code exchange, not a refused code, state or grant: the token endpoint could not be
+    reached, answered other than with a refused grant, or gave no valid token. ``setup-token`` shows it as every
+    other ``OAuth error`` (KOR-21 decision 6); the full login shows `FAILED_PREFIX` and the reason, not `REFUSED`."""
 
 
 def authorize_url(
@@ -190,7 +208,8 @@ def exchange_answer(
     context: ssl.SSLContext | None,
     urlopen: Callable[..., Any],
 ) -> dict[str, Any]:
-    """The token endpoint's answer for the pasted ``CODE#STATE``; LoginError otherwise."""
+    """The token endpoint's answer for the pasted ``CODE#STATE``; LoginError for a refused code, state or grant,
+    `ExchangeFailed` for a technical failure of the exchange."""
     code, separator, state = pasted.partition("#")
     if not code or not separator:
         raise LoginError("Invalid code")
@@ -217,15 +236,20 @@ def exchange_answer(
             answer = json.loads(response.read())
     except urllib.error.HTTPError as exc:
         try:
-            detail = json.loads(exc.read()).get("error_description")
+            error = json.loads(exc.read())
         except (ValueError, AttributeError):
-            detail = None
-        raise LoginError(detail or f"Request failed with status code {exc.code}") from None
+            error = None
+        reason = error.get("error") if isinstance(error, dict) else None
+        detail = error.get("error_description") if isinstance(error, dict) else None
+        message = detail or f"Request failed with status code {exc.code}"
+        if reason == REFUSED_GRANT:
+            raise LoginError(message) from None  # the endpoint refused the code
+        raise ExchangeFailed(message) from None
     except (urllib.error.URLError, OSError, ValueError) as exc:
-        raise LoginError(f"token request failed ({type(exc).__name__})") from None
+        raise ExchangeFailed(f"token request failed ({type(exc).__name__})") from None
     token = answer.get("access_token") if isinstance(answer, dict) else None
     if not isinstance(token, str) or not codes.TOKEN_PATTERN.fullmatch(token):
-        raise LoginError("the token response holds no valid token")
+        raise ExchangeFailed("the token response holds no valid token")
     return dict(answer)
 
 
@@ -498,6 +522,10 @@ class Flow:
             self.painter.static(["Finishing sign-in…"])
             try:
                 answer = exchange_answer(self.auth_url, args.seed, pasted, self.context, self.urlopen)
+            except ExchangeFailed as exc:
+                # assumed like the measured failures of the real program (`FAILED_PREFIX`): not the refusal text
+                self.painter.static([f"{FAILED_PREFIX}{exc}"])
+                return EXIT_FAILED
             except LoginError:
                 # the real program ends a refused code at once (2.1.355 and 2.1.330, measured without an account)
                 self.painter.static([REFUSED])

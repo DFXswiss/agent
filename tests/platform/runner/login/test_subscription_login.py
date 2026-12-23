@@ -121,6 +121,27 @@ def test_a_failed_save_of_the_full_login_stays_login_cli_failed(store_dsn: str, 
     run_request(store_dsn, tmp_path, "claude.login", body, check, config={"subscription_login_argv": argv})
 
 
+def test_a_technical_failure_of_the_full_login_stays_login_cli_failed(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
+) -> None:
+    """The login double's full login against a token endpoint that answers the code exchange with a server error (the
+    auth-page double's fault ``token``): the double ends without the refusal text, so the relay answers
+    `login_cli_failed`, not `code_invalid`, and stores nothing (CLI-355 follow-up)."""
+    login = doubles(Scenario(fault="token"))
+
+    async def check(run: Run) -> None:
+        hub = SubscriptionHub(run.env.hub).install()
+        first = await run.wait_bodies(1)
+        pasted = await asyncio.to_thread(code_for, login, first[0]["url"])
+        follow = await run.follow({"code": pasted})
+        await run.settle()
+        assert run.bodies(follow) == [{"step": "failed", "code": "login_cli_failed"}]
+        assert hub.puts == []
+
+    body = {"mode": "manual", "subscription_id": RECORD}
+    run_request(store_dsn, tmp_path, "claude.login", body, check, config={"subscription_login_argv": full_argv(login)})
+
+
 def test_a_new_login_signs_in_with_the_address_the_record_holds_and_needs_the_profile_scope(
     store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
 ) -> None:
