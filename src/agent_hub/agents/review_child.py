@@ -24,7 +24,9 @@ keep the task's pin.
   (ADR-1027 decision 6);
 - the `Combination` of the child: the program, its family and the access kind - the subscription where the task's
   organization holds one of the family (ADR-1882 as amended on 2026-12-21: the organization's `openai_subscription`,
-  held like its Claude subscriptions, ADR-1892) or the owner holds an own one, else the owner's API key.
+  held like its Claude subscriptions, ADR-1892) - for an admin's private organization also where an organization it
+  is served for holds one (ADR-1907, while the switch `admin_private_accesses` is on) - or the owner holds an own one,
+  else the owner's API key.
 
 The child is otherwise an ordinary subagent of the task (`agent_hub.operations.children.create_child`): its session's
 `requested_model` is the model, the hub records it (`session.model_id`), and the review record names it (KONZEPT E-80,
@@ -51,7 +53,7 @@ import psycopg
 
 from agent_hub.agents import combinations
 from agent_hub.agents.combinations import Combination
-from agent_hub.features import MULTI_AGENT, Switches
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 
 Connection = psycopg.Connection[Any]
 PROFILE = "review"
@@ -128,24 +130,31 @@ def decide(
     row = connection.execute(LOGS_READ, (task_id,)).fetchone()
     if row is not None and row[0]:
         return Refused(LOGS)
-    found = _held(connection, program, FAMILY_OF[program], owner, org)
+    admin_on = features.enabled(ADMIN_PRIVATE_ACCESSES)
+    found = _held(connection, program, FAMILY_OF[program], owner, org, admin_on=admin_on)
     return Refused(CREDENTIAL) if found is None else found
 
 
-def _held(connection: Connection, program: str, family: str, owner: UUID, org: UUID | None) -> Combination | None:
+def _held(
+    connection: Connection, program: str, family: str, owner: UUID, org: UUID | None, *, admin_on: bool = False
+) -> Combination | None:
     """The combination of the access the reviewer runs on (module docstring): the subscription of the family when the
-    task's organization holds one (ADR-1882 as amended, `access.org_record`) or the owner holds an own one, else the
-    owner's API key of it; None without any of them."""
+    task's organization holds one (ADR-1882 as amended, `access.org_record`) - for an admin's private organization
+    also when an organization it is served for holds one (ADR-1907: `shared.admin_orgs` without a device, the reading
+    of the views, while `admin_on`, the switch `admin_private_accesses` of the request's configuration, is on) - or the
+    owner holds an own one, else the owner's API key of it; None without any of them."""
     from agent_hub.models import access  # noqa: PLC0415 - the access module imports this package
+    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
 
     subscription = combinations.find(program, family, combinations.SUBSCRIPTION)
-    if (
-        subscription is not None
-        and org is not None
-        and access.org_record(connection, org, subscription.credential_kind) is not None
-    ):
-        # the organization's subscription of the family, held like its Claude subscriptions (ADR-1882 as amended)
-        return subscription
+    if subscription is not None and org is not None:
+        if access.org_record(connection, org, subscription.credential_kind) is not None:
+            # the organization's subscription of the family, held like its Claude subscriptions (ADR-1882 as amended)
+            return subscription
+        admin = shared.admin_orgs(connection, org, owner, on=admin_on)
+        if admin and connection.execute(access.ORG_RECORDS, (admin, subscription.credential_kind)).fetchone():
+            # that of an organization the admin's private organization is served for (ADR-1907)
+            return subscription
     for kind in (combinations.SUBSCRIPTION, combinations.API_KEY):
         found = combinations.find(program, family, kind)
         if found is not None and access.has_record(connection, owner, found.credential_kind):

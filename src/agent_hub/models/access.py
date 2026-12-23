@@ -96,6 +96,8 @@ free access:
   of it) admits such an order (`admin_served`, `Scope.admin`; the one rule `agent_hub.subscriptions.shared.admin_orgs`
   with the device, `shared.ON_DEVICE`): same
   walk, same ranking, same limits - the decision, its DFX access and its credit stay the session's organization's;
+  for a session pinned to the second program's family the same organizations' records of that family count after the
+  session's own organization's, each judged exactly as for a session of its organization (`org_program_steps`);
 - **production logs stay with Anthropic** (ADR-775 section 3, moved here from the runner's walk with the rest of
   the order): once the session's task has read production logs (`LOGS_READ`, `Facts.logs`), a step outside
   Anthropic (DFX access, `platform`) is left out for every decision, whatever the settings allow, and offered as no
@@ -1448,6 +1450,94 @@ def org_relayed(connection: Connection, facts: Facts, kept: dict[Any, Any] | Non
     return found
 
 
+ORG_RECORDS = (
+    "SELECT owner_id, id FROM hub.credential WHERE owner_id = ANY(%s::uuid[]) AND kind = %s AND owner_kind = 'org'"
+    " AND is_primary"
+)
+"""`ORG_RECORD` of several organizations in one statement (`admin_program_steps`, ADR-1907): probes of the same unique
+index `credential_owner_primary`."""
+
+
+def _admin_relayed(
+    connection: Connection, facts: Facts, orgs: Sequence[UUID], kept: dict[Any, Any] | None = None
+) -> dict[UUID, frozenset[UUID]]:
+    """`org_relayed` of the organizations `orgs` an admin's private organization is served for (ADR-1907), read
+    together: the session's device takes the relay form and a central executor that serves the relay online holds the
+    current epoch of that organization's credential key - the same condition, one `eligible_owners_of` for all of them.
+    `kept` as for `org_relayed`, by the same keys."""
+    found: dict[UUID, frozenset[UUID]] = {}
+    missing = []
+    for org in orgs:
+        key = ("org_relayed", org, facts.device)
+        if kept is not None and key in kept:
+            found[org] = kept[key]
+        else:
+            missing.append(org)
+    if missing:
+        holders: set[UUID] = set()
+        executors: list[UUID] = []
+        if relay.runs_relay(connection, facts.device):
+            executors = list(central_relay.executors_to_tell(connection, facts.root_key, relay_online(facts.now)))
+            holders = eligible_owners_of(connection, executors, missing)
+        for org in missing:
+            found[org] = frozenset(executors) if org in holders else frozenset()
+            if kept is not None:
+                kept[("org_relayed", org, facts.device)] = found[org]
+    return found
+
+
+def _record_step(connection: Connection, facts: Facts, org: UUID, record: UUID, executors: frozenset[UUID]) -> Step:
+    """The step of the record `record` of the pinned family that the organization `org` holds (`org_program_step`):
+    not usable until `RECHECK` while no relay of an executor that holds `org`'s key serves the session, else judged by
+    the rule of the owner's own subscription under the record's ID and the family's key of `org`."""
+    pinned = facts.pinned
+    assert pinned is not None
+    if not executors:
+        return Step(UNUSABLE, source=SHARED, key=str(record), until=recheck(facts.now, RECHECK, facts.waiting))
+    keys = [str(record), limits.own_key(org, pinned.family)]
+    # the relay of an executor opens the record, so the hub keeps its refusal with the executor as the device
+    # (`models.outbox.access_refused`): it bars the record like a refusal by the session's own device
+    found = _subscription_step(connection, facts, org, keys, executors)
+    return replace(found, source=SHARED, key=str(record))
+
+
+def admin_program_steps(connection: Connection, facts: Facts, admin: Sequence[UUID]) -> list[Step]:
+    """The steps of the subscriptions of the pinned family that the organizations `admin` hold, which an admin's
+    private organization is served for (ADR-1907, `admin_served`: the one rule with the device conditions of the
+    decision), in the order of `admin` (by ID): each exactly as `org_program_step` judges the record of the session's
+    own organization - released only through the relay of a central executor that holds that organization's
+    credential key (`_admin_relayed`), with the limits the hub keeps of the record and its newest reading, as for a
+    session of that organization. Nothing is read without `admin` (every other session, and every session while the
+    switch `admin_private_accesses` is off) or for an API key; one statement finds the records of all of them
+    (`ORG_RECORDS`), one reads their relays, and each organization that holds such a record adds the two reads of its
+    step (its limits, its newest reading)."""
+    pinned = facts.pinned
+    assert pinned is not None
+    if not admin or pinned.kind != "subscription":
+        return []
+    kept = None if facts.verified is None else facts.verified.shared
+    key = ("admin_records", tuple(admin), pinned.credential_kind)
+    records: dict[UUID, UUID] | None = None if kept is None else kept.get(key)
+    if records is None:
+        rows = connection.execute(ORG_RECORDS, ([str(org) for org in admin], pinned.credential_kind)).fetchall()
+        records = {UUID(str(owner)): UUID(str(record)) for owner, record in rows}
+        if kept is not None:
+            kept[key] = records
+    holding = [org for org in admin if org in records]
+    if not holding:
+        return []
+    relayed = _admin_relayed(connection, facts, holding, kept)
+    return [_record_step(connection, facts, org, records[org], relayed[org]) for org in holding]
+
+
+def org_program_steps(connection: Connection, facts: Facts, admin: Sequence[UUID] = ()) -> list[Step]:
+    """The steps of every subscription of the pinned family a session may take (`_program_order`): the record of the
+    session's own organization first (`org_program_step`), then those of the organizations `admin` an admin's private
+    organization is served for (`admin_program_steps`, ADR-1907). Without `admin` exactly `org_program_step`."""
+    own = org_program_step(connection, facts)
+    return ([] if own is None else [own]) + admin_program_steps(connection, facts, admin)
+
+
 def org_program_step(connection: Connection, facts: Facts) -> Step | None:
     """The step of the organization's subscription of the pinned family (ADR-1882 as amended on 2026-12-21: the second
     program's `openai_subscription` held by the organization like its Claude subscriptions, ADR-1892), which a session
@@ -1735,6 +1825,9 @@ class Reader:
     """The steps `_program_order` read for a session pinned to a further program's family: `ORG_PROGRAM` the
     organization's record of the family (`org_program_step`, None without one), `OWN_PROGRAM` the owner's own record
     (`program_step`); a step it did not read is absent."""
+    org_program: dict[str, Step] = field(default_factory=dict)
+    """Every record of the pinned family `_program_order` read, by its key: the session's organization's and, for an
+    admin's private organization, those of the organizations it is served for (`org_program_steps`, ADR-1907)."""
 
     def serves(self, step: str) -> bool:
         """The step can serve the session: its access kind is of the provider family the session is bound to
@@ -1849,7 +1942,11 @@ class Reader:
         label, step = kind, self.program.get(OWN_PROGRAM)
         if source == SHARED:
             label, step = OPERATOR, self.program.get(ORG_PROGRAM)
-            if ORG_PROGRAM in self.program and (step is None or step.key != key):
+            if step is None or step.key != key:
+                # for an admin's private organization the record of the order may be one of an organization it is
+                # served for, read with the others (`org_program`, ADR-1907); none for every other session
+                step = self.org_program.get(str(key))
+            if ORG_PROGRAM in self.program and step is None:
                 return moves.Former(label, moves.REMOVED)
         if step is None:
             return moves.Former(label, moves.RELEASED)
@@ -2222,7 +2319,9 @@ def figure_org(connection: Connection, facts: Facts, reader: Reader, order: Orde
     walk offers a token file only while one of them is granted, by the same verified state (`_files`, `Scope.platform`
     is `Facts.platform`). Without `Reader.admin` (every other session, and every session while the switch
     `admin_private_accesses` is off) nothing is read."""
-    if not reader.admin or order.key is None or order.source not in (SHARED, FILE):
+    if not reader.admin or _further(facts) or order.key is None or order.source not in (SHARED, FILE):
+        # a further family's session is judged by no figure of the first program's subscriptions (`_subject`), also not
+        # on a record of the family an organization it is served for holds: nothing is read for it
         return reader.org
     served = [reader.org, *reader.admin]
     if order.source == FILE:
@@ -2455,11 +2554,18 @@ def _program_order(connection: Connection, facts: Facts, reader: Reader) -> Orde
         return _pinned_order(facts, order_of(out, depth=facts.depth, credit_exhausted=False))
     # the organization's subscription of the family first (ADR-1882 as amended on 2026-12-21, `org_program_step`):
     # held like its Claude subscriptions, it serves every session of the organization; the owner's own record of the
-    # same family and model only when it is missing, not usable or used up - never another model or family
-    held = org_program_step(connection, facts)
+    # same family and model only when it is missing, not usable or used up - never another model or family. A session
+    # of an admin's private organization takes, after its own organization's record, those of the organizations it is
+    # served for (ADR-1907, `Reader.admin`), in their order, the first free one; the waits of the others count as their
+    # releases
+    steps = org_program_steps(connection, facts, reader.admin)
+    reader.org_program = {str(step.key): step for step in steps}
+    taken = [step for step in steps if step.state not in (MISSING, REFUSED)]
+    free = next((step for step in taken if step.state == FREE), None)
+    held = free or (steps[0] if steps else None)
     reader.program[ORG_PROGRAM] = held
-    if held is not None and held.state not in (MISSING, REFUSED):
-        _take(out, OPERATOR, held)
+    for step in [free] if free is not None else taken:
+        _take(out, OPERATOR, step)
     if out.found is None:
         found = program_step(connection, facts)
         reader.program[OWN_PROGRAM] = found
@@ -2648,7 +2754,9 @@ def _holds(current: Sequence[Any], order: Order, reader: Reader) -> bool:
     The organization's subscription of such a family (ADR-1882 as amended on 2026-12-21, `org_program_step`) is held
     by the same rule: a session on it (`subscription`, `shared` with the record's ID) keeps its order while its provider
     refuses exactly that record (`org_program_step` `REFUSED` with the same key) and the owner's own record gives no
-    free access - the renewed record ends the block as for the own one."""
+    free access - the renewed record ends the block as for the own one. For a session of an admin's private
+    organization the record may be one of an organization it is served for (`org_program_steps`, ADR-1907), held by
+    the same rule."""
     if order.kind is not None:
         return False
     if (current[0], current[1]) == ("subscription", SHARED):
@@ -2672,8 +2780,11 @@ def _holds_organization(current: Sequence[Any], reader: Reader) -> bool:
     pinned = facts.pinned
     if pinned is None or not pinned.further or pinned.relayed or pinned.kind != "subscription" or facts.logs:
         return False
-    held = org_program_step(reader.connection, facts)
-    if held is None or held.state != REFUSED or held.key != current[2]:
+    # the step of the very record of the order: the organization's own, or for an admin's private organization one of
+    # an organization it is served for (`org_program_steps`, ADR-1907)
+    steps = org_program_steps(reader.connection, facts, reader.admin)
+    held = next((step for step in steps if step.key == current[2]), None)
+    if held is None or held.state != REFUSED:
         return False
     return program_step(reader.connection, facts).state != FREE
 

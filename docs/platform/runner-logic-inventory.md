@@ -3138,8 +3138,9 @@ covers that.
   - Risk: medium
   - Verdict: stays
   - Kind: admit, policy-check
-  - Where: `src/agent_runner/orgs/book.py` `admin_member` (411); `src/agent_runner/model/hosted.py` `admin_private_on` (89), `admin_orgs` (96), `private_served` (116); `src/agent_runner/relay/resolver.py` `ExecutorResolver.served` (75), used in `ExecutorResolver._shared` (159); `src/agent_runner/relay/tasks.py` (88)
+  - Where: `src/agent_runner/orgs/book.py` `admin_member` (411); `src/agent_runner/model/hosted.py` `admin_private_on` (89), `admin_orgs` (96), `private_served` (116); `src/agent_runner/relay/resolver.py` `ExecutorResolver.served` (81), used in `ExecutorResolver._ordered_shared` (149) and `ExecutorResolver._shared` (199); `src/agent_runner/relay/tasks.py` (88)
   - Decides: an order of an admin's private organization on a subscription of another organization is admitted only while the hub's device state names `subscriptions.admin_private` and the verified logs entitle it (ADR-1907 section 4).
+    Such a subscription is a further subscription released for that organization, or its own subscription of the second program, which the relay opens with that organization's credential key only when its cached record is the ordered one.
     Entitled means: the session's organization is private with its owner as the only active user member, and the owner is an active admin of that organization, which the device acts in; else the runner and the central relay refuse it as before (`not_released`, `sealed_use`).
     A check that protects the device from a dishonest hub against its verified logs (ADR-820 section 3 point 3), kept by the owner's decision of 2026-12-22 (ADR-1907, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md)); the relay's part runs on the central executor, which is central (ADR-820 section 1).
   - Package: -

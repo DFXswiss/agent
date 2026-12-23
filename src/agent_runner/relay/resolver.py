@@ -12,8 +12,12 @@
   first-program subscriptions): the organization's `openai_subscription` record `subscription_id`, opened through the
   executor's credential cache with the organization's credential key - only while this executor holds that key and
   only when the cached record is exactly the ordered one -, else `unreadable`; never another record and never the
-  owner's own. Only the executor's cache of it follows the organization's change notice
-  (`credentials.identities.refresh`, `cache.ORG_KINDS`; KONZEPT E-95: no other device reads an organization's key).
+  owner's own. For a session of an admin's private organization while the hub's switch `admin_private_accesses` is on,
+  the record of an organization its owner is an active admin of by this executor's verified logs (`served`,
+  `model.hosted.private_served`, ADR-1907) serves as well, opened the same way with that organization's credential key
+  and only when its cached record is the ordered one. Only the executor's cache of it follows the organization's
+  change notice (`credentials.identities.refresh`, `cache.ORG_KINDS`; KONZEPT E-95: no other device reads an
+  organization's key).
 - `shared` (`subscription`) of the first program: the further subscription `subscription_id`, fetched and verified
   (`credentials.subscriptions`), its token current (`expires_at`), and its **sealed** use allowing the session's
   organization by the one rule of the runner (`model.operator.sealed_use_allows`: `orgs` names it, or `pool` while
@@ -149,7 +153,18 @@ class ExecutorResolver:
         if not isinstance(record, str):
             return orders.ORDER_INVALID
         if kind == ORG_KIND:
-            return await self._organization(listed.org_id, record)
+            found = await self._organization(listed.org_id, record)
+            if not isinstance(found, str):
+                return found
+            # for an admin's private organization the record of an organization its owner is an active admin of by
+            # this executor's verified logs (ADR-1907, `served`), opened with that organization's credential key and
+            # only when its cached record is exactly the ordered one; the session's own organization comes first, and
+            # nothing else is asked once it serves
+            for org in sorted(self.served(listed.org_id, listed.owner_id)):
+                other = await self._organization(org, record)
+                if not isinstance(other, str):
+                    return other
+            return found
         return await self._shared(record, listed)
 
     async def _organization(self, org: str, record_id: str) -> families.Secret | str:

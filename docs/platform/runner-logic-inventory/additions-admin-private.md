@@ -17,14 +17,16 @@ Line numbers refer to the head of #1907 that adds this file.
 
 ### AP-01  The admission of an order of an admin's private organization
 - where: `src/agent_runner/orgs/book.py` `admin_member` (411); `src/agent_runner/model/hosted.py` `admin_private_on` (89), `admin_orgs` (96), `private_served` (116), read by `served_for` (130) for the runner's check of an order.
-  The relay: `src/agent_runner/relay/resolver.py` `ExecutorResolver.served` (75), used in `ExecutorResolver._shared` (159); `src/agent_runner/relay/tasks.py` (88) binds `served` to `private_served`.
+  The relay: `src/agent_runner/relay/resolver.py` `ExecutorResolver.served` (81), used in `ExecutorResolver._ordered_shared` (149) for the organization's subscription of the second program and in `ExecutorResolver._shared` (199) for a further subscription; `src/agent_runner/relay/tasks.py` (88) binds `served` to `private_served`.
 - names: none the guard's scan flags (`admin_member`, `admin_private_on`, `admin_orgs`, `private_served` and `served` have no shape of a decision).
   So `tests/platform/runner_decisions/stays.json` holds no entry for them, and the module table names AP-01 for the four modules.
 - kind: admit, policy-check
-- decides: whether the runner and the central relay admit an order of a session of a private organization P on a record released for another organization X.
+- decides: whether the runner and the central relay admit an order of a session of a private organization P on a record released for another organization X, or - at the relay alone, which opens it - on X's own subscription of the second program (`openai_subscription`, ADR-1882 as amended), opened with X's credential key only when the executor's cached record of X is exactly the ordered one.
   Only while the hub's device state names `subscriptions.admin_private` true and the device's verified logs make P private with the session's owner as its only active user member and the owner an active admin of X, which the device acts in.
   The hub's row must still release the record for X and the sealed use must still allow X (`sealed_allows`); otherwise the order is refused as before (`not_released`, `sealed_use`).
-- inputs: the hub's device state (`subscriptions.admin_private`), the device's verified membership and platform logs (`OrgBook`), the hub's rows of the shared records, the record's sealed use.
+  X's subscription of the second program has no sealed use: the session's own organization is asked first, exactly as before, and X's record serves only while the executor holds X's credential key and the cached record has the ordered ID; otherwise `unreadable` as before.
+  This part was added on 2026-12-23 on the same ground: the owner's decision of 2026-12-22 covers the admission check of a private-organization order, and the coordinating session extended the one rule to X's subscription of the second program by the owner's order of 2026-12-21 (ADR-1907).
+- inputs: the hub's device state (`subscriptions.admin_private`), the device's verified membership and platform logs (`OrgBook`), the hub's rows of the shared records, the record's sealed use; for X's subscription of the second program the executor's cached record of X and X's credential key.
 - hub knows today: everything it needs to decide; it chooses and orders the record by the same rule (`agent_hub.subscriptions.shared.PAIRS`, `ON_DEVICE`, `RELAY_ADMITS`), only to a device that announced `model.admin_private`.
   The device's check only refuses an order its verified logs do not entitle.
 - two devices differ: only where their verified logs differ, which the hub's order already takes into account (`ASSIGNED`, `EXECUTOR_OUTSIDE`).

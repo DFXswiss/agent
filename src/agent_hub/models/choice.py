@@ -61,7 +61,9 @@
   when the catalog allows it for a Claude access, else `openrouter` -, and the models of the relayed families
   (`agent_hub.agents.programs.FAMILY_MODELS`, the one table of them) follow the catalog's (`_family_access`): for
   `openai` the caller's own `api_key` and `subscription` records under `CK`, for `subscription` also the caller's
-  organization's `openai_subscription` (ADR-1882 as amended on 2026-12-21; one indexed probe, `access.org_record`); for
+  organization's `openai_subscription` (ADR-1882 as amended on 2026-12-21; one indexed probe, `access.org_record`) -
+  for an admin's private organization also that of an organization it is served for (ADR-1907, the reading of
+  `shared.admin_orgs` without a device, as for the pool); for
   the relayed `google` only the access `api_key` (the caller's own record of the family, sealed to the central
   executor). A model is `available` while one of its accesses is usable, else `no_access`; no output limit and no
   price (null). While it is off the answer is as before ADR-1027.
@@ -444,13 +446,21 @@ def _relayed(family: str, item: programs.FamilyModel, *, usable: dict[str, bool]
 
 
 def _family_access(
-    connection: Connection, user: UUID, family: str, root_key: bytes, org: UUID | None = None
+    connection: Connection,
+    user: UUID,
+    family: str,
+    root_key: bytes,
+    org: UUID | None = None,
+    *,
+    admin: Sequence[str] = (),
 ) -> dict[str, bool]:
     """The caller's accesses of a further program's family, by access kind: for a family that is not relayed
     (`openai`) the own records of both kinds under `CK` (`access.has_record`, the first program's check of an own
     record) and, for the subscription kind, the record the organization `org` holds of it (ADR-1882 as amended on
-    2026-12-21, `access.org_record`: one indexed probe), which every session of the organization runs on; for the
-    relayed family (`google`) only the API key record sealed to a central executor
+    2026-12-21, `access.org_record`: one indexed probe), which every session of the organization runs on - for an
+    admin's private organization also the record of an organization `admin` it is served for (ADR-1907,
+    `shared.admin_orgs` without a device, as the decision places its sessions: `access.ORG_RECORDS`, one statement,
+    only when `org` holds none); for the relayed family (`google`) only the API key record sealed to a central executor
     (`agent_hub.agents.relay.has_record`)."""
     rows = [row for row in combinations.ALLOWED if row.family == family]
     if not any(row.relayed for row in rows):
@@ -459,7 +469,10 @@ def _family_access(
             or (
                 row.kind == combinations.SUBSCRIPTION
                 and org is not None
-                and access.org_record(connection, org, row.credential_kind) is not None
+                and (
+                    access.org_record(connection, org, row.credential_kind) is not None
+                    or _admin_record(connection, admin, row.credential_kind)
+                )
             )
             for row in rows
         }
@@ -467,15 +480,23 @@ def _family_access(
     return {combinations.API_KEY: relay.has_record(connection, user, pinned, root_key)}
 
 
+def _admin_record(connection: Connection, admin: Sequence[str], kind: str) -> bool:
+    """One of the organizations `admin` an admin's private organization is served for holds its primary record of
+    `kind` (ADR-1907, `access.ORG_RECORDS`); nothing is read without them."""
+    if not admin:
+        return False
+    return connection.execute(access.ORG_RECORDS, (list(admin), kind)).fetchone() is not None
+
+
 def _family_models(
-    connection: Connection, user: UUID, root_key: bytes, org: UUID | None = None
+    connection: Connection, user: UUID, root_key: bytes, org: UUID | None = None, admin: Sequence[str] = ()
 ) -> list[dict[str, Any]]:
     """The models of every further program's family (`programs.FAMILY_MODELS`), in the order of the table, each
-    available while the caller holds a usable access of the family, its own or the organization's subscription
-    (`_family_access`)."""
+    available while the caller holds a usable access of the family, its own or the organization's subscription - for
+    an admin's private organization also that of an organization `admin` it is served for (`_family_access`)."""
     listed: list[dict[str, Any]] = []
     for family, items in programs.FAMILY_MODELS.items():
-        usable = _family_access(connection, user, family, root_key, org)
+        usable = _family_access(connection, user, family, root_key, org, admin=admin)
         listed.extend(_relayed(family, item, usable=usable) for item in items)
     return listed
 
@@ -579,7 +600,7 @@ def org_models(
                 _model(connection, model, info, catalog=catalog, accesses=accesses, now=now, families=families)
                 for model, info in catalog.models().items()
             ),
-            *(_family_models(connection, user, root_key, org) if families else ()),
+            *(_family_models(connection, user, root_key, org, admin) if families else ()),
         ],
         "withheld": [
             {"model_id": model, "label": entry["label"], "reason": entry["reason"]}

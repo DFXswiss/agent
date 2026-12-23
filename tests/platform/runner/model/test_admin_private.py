@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.credentials import subscriptions
+from agent_runner.credentials import cache, subscriptions
 from agent_runner.crypto.log.state import USER
 from agent_runner.model import gateways, hosted, operator, ordered, orders
 from agent_runner.orgs.book import ATTRIBUTE as BOOK
@@ -180,6 +180,85 @@ def test_the_relay_admits_the_admins_private_organization_by_the_same_rule(
     # without a running service there is no desired state: nothing is added
     monkeypatch.setattr(gateways, "running_service", lambda _context: None)
     assert hosted.private_served(demoted.context, PRIVATE, OWNER) == frozenset()
+
+
+PROGRAM_SUBSCRIPTION = families.FAMILIES["openai"].kinds["subscription"]
+"""The injection of the second program's subscription (`openai_subscription`)."""
+LOGIN = {
+    "token": "test-not-a-real-access-token",
+    "refresh_token": "r",
+    "account_id": "test-account-1",
+    "kind": "oauth_login",
+}
+"""The login of the organization `ADMINED`'s subscription of the second program."""
+
+
+def _org_records(monkeypatch: pytest.MonkeyPatch, held: dict[str, str]) -> list[str]:
+    """The executor's cache of the organizations' subscriptions of the second program: `held` maps an organization
+    whose credential key the executor holds to the ID of its cached record; any other organization's opening is
+    refused (`key_missing`). The organizations asked are returned in their order."""
+    asked: list[str] = []
+
+    @asynccontextmanager
+    async def opened_header(_context: Any, owner: str, kind: str) -> AsyncIterator[tuple[dict[str, Any], Any]]:
+        assert kind == resolver.ORG_KIND
+        asked.append(owner)
+        if owner not in held:
+            raise cache.CredentialUnavailable("key_missing")
+        yield {"id": held[owner]}, LOGIN
+
+    monkeypatch.setattr(cache, "opened_header", opened_header)
+    return asked
+
+
+def _program_secret(found: resolver.ExecutorResolver, org: str, owner: str = OWNER) -> Any:
+    listed = relay_books.Listed("s", "d", org, owner, "A" * 43, "openai", _listed(org).access, None)
+    return asyncio.run(found.secret(listed, PROGRAM_SUBSCRIPTION))
+
+
+def test_the_relay_opens_the_admins_organizations_subscription_of_the_second_program(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-1907 with ADR-1882 as amended: an order `shared` of the second program's subscription for a session of the
+    admin's private organization opens the record of the organization `ADMINED` the owner is an active admin of by the
+    executor's verified logs (`served`), with `ADMINED`'s credential key and only when its cached record is exactly the
+    ordered one; the session's own organization is asked first, as before. A member who is no admin, another person's
+    private organization (not the owner's), a lost admin role, the hub's switch off and a key the executor does not
+    hold get `unreadable`, as before."""
+    found = _built(monkeypatch, ON)
+    asked = _org_records(monkeypatch, {ADMINED: RECORD})
+    secret = _program_secret(found, PRIVATE)
+    assert isinstance(secret, families.Secret)
+    assert secret.value == LOGIN["token"]
+    assert secret.fields == {"owner_id": ADMINED, "account_id": LOGIN["account_id"]}
+    assert asked == [PRIVATE, ADMINED]  # the session's own organization first, then the one it is served for
+    # the private organization's own record serves first: nothing else is asked
+    asked = _org_records(monkeypatch, {PRIVATE: RECORD, ADMINED: RECORD})
+    assert _program_secret(found, PRIVATE).fields["owner_id"] == PRIVATE
+    assert asked == [PRIVATE]
+    # another record of `ADMINED` than the ordered one: unreadable
+    _org_records(monkeypatch, {ADMINED: "01a269d0-0000-7000-8000-00000000000c"})
+    assert _program_secret(found, PRIVATE) == orders.UNREADABLE
+    # the executor does not hold `ADMINED`'s key
+    _org_records(monkeypatch, {})
+    assert _program_secret(found, PRIVATE) == orders.UNREADABLE
+    # a session of an organization of which the owner is a member only, and a session of the private organization of
+    # another person (`OTHER` is not its only user member): only their own organization is asked
+    asked = _org_records(monkeypatch, {ADMINED: RECORD})
+    assert _program_secret(found, MEMBER_ONLY) == orders.UNREADABLE
+    assert _program_secret(found, PRIVATE, OTHER) == orders.UNREADABLE
+    assert asked == [MEMBER_ONLY, PRIVATE]
+    # the hub's switch off: as before, only the session's organization
+    off = _built(monkeypatch, {"subscriptions": {"api": 8}})
+    asked = _org_records(monkeypatch, {ADMINED: RECORD})
+    assert _program_secret(off, PRIVATE) == orders.UNREADABLE
+    assert asked == [PRIVATE]
+    # the admin role gone from the executor's verified log
+    demoted = _built(monkeypatch, ON)
+    getattr(demoted.context, BOOK).logs[ADMINED] = log_of(private=False, users={OWNER: "member"})
+    asked = _org_records(monkeypatch, {ADMINED: RECORD})
+    assert _program_secret(demoted, PRIVATE) == orders.UNREADABLE
+    assert asked == [PRIVATE]
 
 
 def test_the_daemons_desired_state_is_read_when_none_is_given(monkeypatch: pytest.MonkeyPatch) -> None:

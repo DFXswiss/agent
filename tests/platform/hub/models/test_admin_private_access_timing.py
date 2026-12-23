@@ -47,6 +47,8 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.agents import relay as agents_relay
+from agent_hub.central import relay as central_relay
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import ADMIN_PRIVATE
 from agent_hub.http import timing
@@ -61,6 +63,7 @@ from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _further, _private_org, _session, _task
 from tests.platform.hub.models.test_access_candidates_timing import HUB_LINE, _restart
+from tests.platform.hub.models.test_admin_private_access import _holds_key, _pin, _program_record
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import usage_body
 from tests.platform.hub.quiet import quiet
@@ -517,4 +520,44 @@ def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_10
     assert placed.get(access.CHILD, 0) == TRIES, placed
     assert placed.get(access.START, 0) == 2 * TRIES, placed  # the tasks' first sessions and their follow-ups
     assert [ops.state(operation) for operation in operations] == ["accepted"] * TRIES
+    assert all(seconds < BOUND for seconds in figures.values()), figures
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_second_programs_decision_of_the_private_organization_answers_within_100_ms(
+    keys: Keys, estate: tuple[str, list[str], str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The decision of a session of the private organization pinned to the second program's subscription (ADR-1907
+    with ADR-1882 as amended): each of the `ADMIN_ORGS` organizations holds its own record of it, and the executor of
+    the relay holds each one's credential key, so the decision reads the rule with the device (`admin_served`), the
+    records of the organizations served for (`access.ORG_RECORDS`), their relays (`_admin_relayed`) and the step of
+    each record - the extra reading of this change - next to a session of one of them pinned the same way (before),
+    and the model picker of the private organization, which probes their records (`choice._admin_record`). Each single
+    call within `BOUND`."""
+    private, orgs, session, theirs = estate
+    monkeypatch.setattr(agents_relay, "runs_relay", lambda _connection, _device: True)
+    monkeypatch.setattr(central_relay, "executors_to_tell", lambda _connection, _root, _online: [UUID(keys.device.id)])
+    records = {org: _program_record(keys, org) for org in orgs}
+    for org in orgs:
+        _holds_key(keys, org, keys.device)
+    for pinned in (session, theirs):
+        _pin(keys, pinned)
+    moments = iter(T0 + timedelta(seconds=second) for second in range(10 * TRIES))
+    figures = {
+        "decide, second program, a session of the organization (before)": _slowest(
+            lambda: _decide(keys, theirs, next(moments))
+        ),
+        "decide, second program, a session of the private organization (after)": _slowest(
+            lambda: _decide(keys, session, next(moments))
+        ),
+    }
+    assert _decide(keys, theirs, next(moments)) == access.Order("subscription", access.SHARED, records[keys.org])
+    first = sorted(orgs)[0]
+    assert _decide(keys, session, next(moments)) == access.Order("subscription", access.SHARED, records[first])
+    writer = keys.bill.scene.writer
+    figures["GET /v1/orgs/{org}/models (private organization, second program)"] = _slowest(
+        lambda: _ok(writer.browser.get(f"/v1/orgs/{private}/models"))
+    )
+    print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
     assert all(seconds < BOUND for seconds in figures.values()), figures

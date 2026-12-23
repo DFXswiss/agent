@@ -22,8 +22,11 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import combinations, defaults
+from agent_hub.agents import combinations, defaults, review_child
+from agent_hub.agents import relay as agents_relay
+from agent_hub.central import relay as central_relay
 from agent_hub.config import HubConfig, load_config
+from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
 from agent_hub.health import jobs as health_jobs
@@ -42,6 +45,7 @@ from tests.platform.hub.models.test_access import (
     T0,
     _candidates,
     _child,
+    _current,
     _decide,
     _file,
     _files,
@@ -1020,3 +1024,302 @@ def test_with_the_switch_off_a_new_task_of_the_private_organization_starts_as_be
     """The same scene with the switch off: the former default, DFX access over P's key."""
     _scene_as_private(keys)
     assert _new_task_kind(keys) == (combinations.OPENROUTER, combinations.PLATFORM)
+
+
+# --- the organization's subscription of the second program (ADR-1882 as amended on 2026-12-21, ADR-1907) ---
+
+PROGRAM_KIND = "openai_subscription"
+"""The second program's subscription kind, which an organization holds one primary record of."""
+
+
+def _program_record(keys: Keys, org: str, owner_kind: str = "org") -> str:
+    """The organization's (or, with `owner_kind` `user`, a person's) primary record of the second program's
+    subscription (the migration `20261221215857_org_program_subscription` admits the organization's)."""
+    record = new_id()
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s, true)",
+        record, org, PROGRAM_KIND, b"ct", bytes(64), T0, owner_kind, T0,
+    )  # fmt: skip
+    return record
+
+
+def _holds_key(keys: Keys, org: str, device: Actor, held: bool = True) -> None:
+    """`device` holds (or no longer holds) the current epoch of the organization's credential key
+    (`eligibility.ORG_KEY_HOLDER`: a wrap of it, the device assigned to a workgroup of the organization)."""
+    if not held:
+        keys.execute("DELETE FROM hub.key_wrap WHERE scope = 'cred' AND scope_id = %s", org)
+        return
+    keys.execute(
+        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)"
+        " ON CONFLICT DO NOTHING",
+        org,
+        T0,
+    )
+    keys.execute(
+        "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
+        " VALUES ('cred', %s, 1, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+        org, device.id, b"\x00" * 80, keys.bill.scene.admin.id, b"\x00" * 64, T0,
+    )  # fmt: skip
+
+
+def _pin(keys: Keys, session: str) -> None:
+    """The session's task is pinned to the second program's subscription (`hub.task_combination`, ADR-1027)."""
+    keys.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " SELECT task_id, 'codex-app-server', 'openai', 'subscription', %s FROM hub.session WHERE id = %s",
+        T0,
+        session,
+    )
+
+
+@pytest.fixture
+def program_relay(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The relay of ADR-1892 section 6 as amended (KONZEPT E-95), simulated as `test_review_child_org` does: the
+    sessions' devices take the relay form (`agents.relay.runs_relay`), and the scene's device is the central executor
+    that serves the relay online (`central_relay.executors_to_tell`). Whether it holds an organization's credential key
+    is the hub's own statement (`eligible_owners_of`) over the wraps a test stores (`_holds_key`)."""
+    monkeypatch.setattr(agents_relay, "runs_relay", lambda _connection, _device: True)
+    monkeypatch.setattr(central_relay, "executors_to_tell", lambda _connection, _root, _online: [UUID(keys.device.id)])
+
+
+def _program_scene(keys: Keys) -> tuple[str, str, str]:
+    """`_scene` with the private organization's session pinned to the second program's subscription; the scene's
+    organization X - which the writer is an active admin of - holds the program's subscription, and the executor of the
+    relay holds X's credential key. `(private organization, X's record, the private organization's session)`."""
+    private, _claude, session = _scene(keys)
+    _pin(keys, session)
+    record = _program_record(keys, keys.org)
+    _holds_key(keys, keys.org, keys.device)
+    return private, record, session
+
+
+def _obeying(keys: Keys) -> None:
+    """The runner of the scene's device carries the hub's access orders out (`MODEL_ACCESS_ORDER`), besides its other
+    features (`model.admin_private`)."""
+    keys.execute(
+        "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [MODEL_ACCESS_ORDER], keys.device.id
+    )
+
+
+def _pinned_session(keys: Keys, **columns: Any) -> str:
+    """A further session of the scene's device pinned to the second program's subscription."""
+    session = _session(keys, keys.device, **columns)
+    if "org_id" in columns:
+        _task(keys, session, org_id=columns["org_id"])
+    _pin(keys, session)
+    return session
+
+
+def test_a_session_of_the_private_organization_runs_on_the_admins_organizations_subscription_of_the_second_program(
+    keys: Keys, bound: None, program_relay: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The coordinator's decision of 2026-12-23 on the owner's order of 2026-12-21 (every subscription of X): a session
+    of the admin's private organization pinned to the second program's subscription is ordered X's record (`shared`
+    with its ID), as a session of X is; the decision stays the private organization's. The private organization's own
+    record of the family comes first, as for every organization. The hold by urgency judges such a session by no
+    figure of the first program's subscriptions, so `figure_org` reads no release for it."""
+    private, record, session = _program_scene(keys)
+    asked: list[object] = []
+    released = access.released_in
+
+    def counted(*args: Any) -> Any:
+        asked.append(args[1])
+        return released(*args)
+
+    monkeypatch.setattr(access, "released_in", counted)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
+    assert asked == []
+    [row] = keys.rows("SELECT org_id::text FROM hub.access_decision WHERE session_id = %s", session)
+    assert row == (private,)
+    # the same record serves a session of X
+    theirs = _pinned_session(keys)
+    assert _decide(keys, theirs, T0) == Order("subscription", SHARED, record)
+    # the private organization's own record first; the record of X only while it does not serve
+    own = _program_record(keys, private)
+    _holds_key(keys, private, keys.device)
+    assert _decide(keys, session, T0 + timedelta(seconds=1)) == Order("subscription", SHARED, own)
+    _limit(keys, own, "exhausted", session, until=LATER)
+    assert _decide(keys, session, T0 + timedelta(seconds=2)) == Order("subscription", SHARED, record)
+
+
+def test_the_admins_organizations_subscription_of_the_second_program_keeps_its_limits(
+    keys: Keys, bound: None, program_relay: None
+) -> None:
+    """The same limits as for a session of X, under the record's ID: used up by a limit a session of X reported, the
+    private organization's session waits for its release on that record; while no executor of the relay holds X's key
+    (KONZEPT E-95) the record is not usable for it, as for a session of X."""
+    _private, record, session = _program_scene(keys)
+    _limit(keys, record, "exhausted", _pinned_session(keys), until=LATER)
+    order = _decide(keys, session, T0)
+    assert order is not None
+    assert order.key == record
+    assert order.wait_until is not None
+    assert order.wait_until >= LATER
+    keys.execute("UPDATE hub.access_limit SET ended_at = %s, ended_by = 'reading' WHERE access_key = %s", T0, record)
+    assert _decide(keys, session, T0 + timedelta(seconds=1)) == Order("subscription", SHARED, record)
+    _holds_key(keys, keys.org, keys.device, held=False)
+    theirs = _pinned_session(keys)
+    for decided in (session, theirs):
+        found = _decide(keys, decided, T0 + timedelta(seconds=2))
+        assert found is not None
+        assert found.source is None, found  # no access now: tried again later
+        assert found.wait_until is not None
+
+
+def test_nobody_else_gains_the_admins_organizations_subscription_of_the_second_program(
+    keys: Keys, bound: None, program_relay: None
+) -> None:
+    """A member who is no admin, another person's private organization, a lost admin role, a device whose runner does
+    not admit such an order and the switch off: the record of X serves none of them."""
+    private, record, session = _program_scene(keys)
+    reader = keys.bill.scene.reader.id
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
+    _role(keys, keys.org, keys.bill.scene.writer.id, "member")
+    assert not _served(_decide(keys, session, T0 + timedelta(seconds=1)), record)
+    _role(keys, keys.org, keys.bill.scene.writer.id, "admin")
+    other = _pinned_session(keys, org_id=private, owner_id=reader)
+    assert not _served(_decide(keys, other, T0 + timedelta(seconds=2)), record)
+    _admits(keys, keys.device, admits=False)
+    assert not _served(_decide(keys, session, T0 + timedelta(seconds=3)), record)
+    _admits(keys, keys.device)
+    settings.bind(replace(keys.hub.config, features=WITHOUT))
+    assert not _served(_decide(keys, session, T0 + timedelta(seconds=4)), record)
+    settings.bind(keys.hub.config)
+    assert _served(_decide(keys, session, T0 + timedelta(seconds=5)), record)
+    _leaves(keys, keys.org, keys.bill.scene.writer.id)
+    assert not _served(_decide(keys, session, T0 + timedelta(seconds=6)), record)
+
+
+def test_with_the_switch_off_the_second_programs_decision_reads_nothing_more(
+    keys: Keys, bound: None, program_relay: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The switched-off path runs exactly the former statements: no organization is served (`admin_served` makes no
+    statement), and the steps of the organizations served for read nothing (`admin_program_steps` with none)."""
+    _private, record, session = _program_scene(keys)
+    asked: list[tuple[UUID, ...]] = []
+    steps = access.admin_program_steps
+
+    def spy(connection: Any, facts: Any, admin: Any) -> Any:
+        asked.append(tuple(admin))
+        return steps(connection, facts, admin)
+
+    def never(*_args: Any) -> Any:
+        raise AssertionError("no relay of an organization served for is read")
+
+    monkeypatch.setattr(access, "admin_program_steps", spy)
+    monkeypatch.setattr(access, "_admin_relayed", never)
+    monkeypatch.setattr(access, "ORG_RECORDS", "SELECT 1 / 0")  # no record of an organization served for is read
+    settings.bind(replace(keys.hub.config, features=WITHOUT))
+    assert not _served(_decide(keys, session, T0), record)
+    assert asked == [()]
+
+
+def test_a_session_on_the_admins_organizations_record_keeps_its_order_while_its_provider_refuses_it(
+    keys: Keys, bound: None, program_relay: None
+) -> None:
+    """`_holds_organization` (ADR-081 section 4 point 7) for X's record: a session of the private organization on it
+    keeps its order while X's provider refuses exactly that record and the owner holds no free own record."""
+    _private, record, session = _program_scene(keys)
+    _obeying(keys)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
+    _limit(keys, record, "blocked", session)
+    _decide(keys, session, T0 + timedelta(seconds=1), trigger=access.REFUSAL, again=True)
+    assert _current(keys, session)[1:4] == ("subscription", SHARED, record)
+    # with a free own record of the family it moves there, as a session of X would
+    _program_record(keys, keys.bill.scene.writer.id, owner_kind="user")
+    _decide(keys, session, T0 + timedelta(seconds=2), trigger=access.REFUSAL, again=True)
+    assert _current(keys, session)[1:3] == ("subscription", "own")
+
+
+def test_leaving_the_admins_organizations_record_names_its_release(
+    keys: Keys, bound: None, program_relay: None
+) -> None:
+    """`Reader._former_program` judges the record the order names among every record the decision read: leaving X's
+    used-up record for the owner's own record names `exhausted` with its release, not `removed` - also while the
+    private organization's own record, used up as well, is the first step the decision read."""
+    private, record, session = _program_scene(keys)
+    own = _program_record(keys, private)
+    _holds_key(keys, private, keys.device)
+    _limit(keys, own, "exhausted", session, until=LATER + timedelta(hours=1))
+    _obeying(keys)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
+    _program_record(keys, keys.bill.scene.writer.id, owner_kind="user")
+    until = LATER.replace(microsecond=0)
+    _limit(keys, record, "exhausted", session, until=until)
+    assert _decide(keys, session, T0 + timedelta(seconds=1), trigger=access.REFUSAL, again=True) == Order(
+        "subscription", "own"
+    )
+    [(cause,)] = keys.rows("SELECT cause FROM hub.session_access WHERE session_id = %s", session)
+    assert cause["former"] == {"access": "operator", "why": "exhausted", "until": format_time(until)}
+
+
+def _program_offered(keys: Keys, org: str) -> bool:
+    """`GET /v1/orgs/{org}/models` of the writer offers the second program's models on the subscription kind."""
+    response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{org}/models")
+    assert response.status_code == 200, response.text
+    return any(
+        entry["kind"] == "subscription" and entry["available"]
+        for model in response.json()["models"]
+        if model.get("provider_family") == "openai"
+        for entry in model["access"]
+    )
+
+
+def test_the_model_picker_of_the_private_organization_offers_the_admins_organizations_subscription(
+    keys: Keys, bound: None
+) -> None:
+    """`choice._family_access`: the private organization's picker offers the second program's subscription while an
+    organization it is served for - by the reading of the views, with their device condition - holds its record; not
+    for a member who is no admin, not once no device of the private organization serves X."""
+    private, _claude, _session_id = _scene(keys)
+    assert not _program_offered(keys, private)
+    _program_record(keys, keys.org)
+    assert _program_offered(keys, private)
+    _role(keys, keys.org, keys.bill.scene.writer.id, "member")
+    assert not _program_offered(keys, private)
+    _role(keys, keys.org, keys.bill.scene.writer.id, "admin")
+    keys.execute(UNASSIGN.format(seq="assigned_seq + 1"), keys.device.id, private)
+    assert not _program_offered(keys, private)
+
+
+@without_the_switch
+def test_with_the_switch_off_the_model_picker_offers_nothing_of_the_admins_organization(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The switch off: the picker reads exactly the former statements - no record of an organization served for."""
+    private, _claude, _session_id = _scene(keys)
+    _program_record(keys, keys.org)
+    monkeypatch.setattr(access, "ORG_RECORDS", "SELECT 1 / 0")
+    assert not _program_offered(keys, private)
+
+
+def test_the_review_2_reviewer_of_the_private_organization_takes_the_admins_organizations_subscription(
+    keys: Keys,
+) -> None:
+    """`review_child._held`: the reviewer of a task of the private organization runs on the second program's
+    subscription while an organization it is served for holds its record (the reading of the views); with the switch
+    off, or for a member who is no admin, it gets none (no own record either)."""
+    private, _claude, _session_id = _scene(keys)
+    writer = UUID(keys.bill.scene.writer.id)
+    _program_record(keys, keys.org)
+    held = combinations.find(combinations.CODEX, combinations.OPENAI, combinations.SUBSCRIPTION)
+    with keys.hub.pool.connection() as connection:
+        found = review_child._held(
+            connection, combinations.CODEX, combinations.OPENAI, writer, UUID(private), admin_on=True
+        )
+        assert found == held
+        assert (
+            review_child._held(
+                connection, combinations.CODEX, combinations.OPENAI, writer, UUID(private), admin_on=False
+            )
+            is None
+        )
+    _role(keys, keys.org, str(writer), "member")
+    with keys.hub.pool.connection() as connection:
+        assert (
+            review_child._held(
+                connection, combinations.CODEX, combinations.OPENAI, writer, UUID(private), admin_on=True
+            )
+            is None
+        )

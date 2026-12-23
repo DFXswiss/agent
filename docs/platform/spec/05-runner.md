@@ -3494,6 +3494,9 @@ ordered ID, only while the executor holds the organization's credential key (els
 and never the owner's own); only the central executor's cache of that record follows the organization's change notice
 (`credentials.identities.refresh` with `cache.ORG_KINDS`, [KONZEPT E-95](../KONZEPT.md#e-95): no other device reads an organization's key),
 and the session keeps the label `subscription` (`model.ordered.label_of`).
+For a session of an admin's private organization, while the device state names `subscriptions.admin_private`, the
+record of an organization its owner is an active admin of by the executor's verified logs serves as well, after the
+session's own organization's and opened the same way with that organization's credential key (ADR-1907).
 Otherwise the runner provisions the direct form:
 
 - **Records.**
