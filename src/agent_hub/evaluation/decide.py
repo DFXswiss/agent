@@ -36,7 +36,9 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
 3. writes the decision by the key into `hub.core_pull_decision` (migration `20261222132748_e93_pull_decision`): the
    head, the head the facts named, the verdict, every failing rule (point 6, not only the first), the policy version
    the executor pins (`engine.VERSION`) and the times it read. A verdict `merge` that does not name exactly the head
-   or names a blocker is contradictory: it is stored as `unknown` with `decision_contradictory` first (fail closed);
+   or names a blocker is contradictory: it is stored as `unknown` with `decision_contradictory` first (fail closed).
+   The write replaces a stored decision only while the head, `p.changed_at` and `f.built_at` it read are still current
+   (`_WRITE`), so a computation of older inputs never replaces a newer one's and is answered `superseded`;
 4. ends, in one statement, at most `ENDED_BATCH` decisions whose pull request is no longer open or whose repository is
    no longer listed or coordinated (`verdict` `ended`, through the partial index `core_pull_decision_live`).
 
@@ -54,7 +56,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from itertools import dropwhile
 from typing import Any, cast
@@ -72,6 +74,7 @@ from agent_hub.features import (
 )
 from agent_hub.mergepolicy import contract, engine
 from agent_hub.mergepolicy.assess import assess
+from agent_hub.merging import policy
 from agent_hub.merging.policy import Pinned
 
 LOG = logging.getLogger("agent_hub.evaluation")
@@ -86,13 +89,15 @@ FIRST = (UUID(int=0), 0)
 ORIGIN = "evaluation"
 """The origin the assessment is given: no merge order, no person's request (`engine.inputs_of`)."""
 ENDED = "ended"
+SUPERSEDED = "superseded"
+"""The outcome of a computation whose write a computation of newer inputs won (`_WRITE`, `decide_switched`)."""
 VERDICTS = frozenset((*contract.VERDICTS, ENDED))
 CONTRADICTORY = "decision_contradictory"
 FAILED = "assessment_failed"
 UNASSESSED = "assessment_unavailable"
 """The reason of the fail-closed assessor `agent_hub.merging.policy.Unassessed`, in place while `merge_executor` is
 off (`gates`)."""
-FROZEN = "frozen"
+FROZEN = policy.FROZEN
 """The gate of an organization whose merges are frozen (`agent_hub.merging.freeze`), the executor's own word for it
 (`agent_hub.merging.executor.REQUEUED`); read only while the switch `records_decide` is on (`decision_of`)."""
 GATES = frozenset((FROZEN, UNASSESSED, engine.CRITERIA))
@@ -167,8 +172,18 @@ _WRITE = (
     " assessed_sha = EXCLUDED.assessed_sha, verdict = EXCLUDED.verdict, blockers = EXCLUDED.blockers,"
     " rule_version = EXCLUDED.rule_version, assessed_at = EXCLUDED.assessed_at,"
     " facts_built_at = EXCLUDED.facts_built_at, source_changed_at = EXCLUDED.source_changed_at"
+    " WHERE EXISTS (SELECT 1 FROM hub.core_pull p LEFT JOIN hub.core_pull_facts f"
+    " ON f.repo_id = p.repo_id AND f.number = p.number"
+    " WHERE p.repo_id = EXCLUDED.repo_id AND p.number = EXCLUDED.number AND p.head_sha = EXCLUDED.head_sha"
+    " AND p.changed_at IS NOT DISTINCT FROM EXCLUDED.source_changed_at"
+    " AND f.built_at IS NOT DISTINCT FROM EXCLUDED.facts_built_at)"
 )
-"""Step 3: the decision, by the pull request's key."""
+"""Step 3: the decision, by the pull request's key. It replaces a stored decision only while the inputs it was computed
+from are still the pull request's current ones - its head (`p.head_sha`), the reader's time of its newest change
+(`p.changed_at`, which every write of the reader, a check, a review comment and a review record moves) and the time
+its kept facts were built (`f.built_at`) - read in the same statement by the same key (ADR-2363). So a computation
+that read older inputs never replaces the decision of a newer one, in whichever order they write: the older one
+writes nothing (`rowcount` 0) and the newer one stays. A first decision of the pull request is inserted as before."""
 _END = (
     "UPDATE hub.core_pull_decision SET verdict = 'ended', assessed_sha = NULL, blockers = '{}', assessed_at = %s"
     " WHERE (repo_id, number) IN (SELECT d.repo_id, d.number FROM hub.core_pull_decision d"
@@ -193,6 +208,9 @@ class Decision:
     blockers: tuple[str, ...]
     method: str | None = field(default=None, compare=False)
     stage: str | None = field(default=None, compare=False)
+    stored: bool = field(default=True, compare=False)
+    """Whether `decided` stored it; false when a computation of newer inputs stored its own decision first (`_WRITE`),
+    so this one is stale and nobody may act on it."""
 
     def unread(self) -> bool:
         """The head was not judged for want of fresh facts: the verdict is `unknown` and the first blocker after the
@@ -283,7 +301,7 @@ def decided(connection: Any, repo_id: UUID, number: int, now: datetime, switches
     if row is None or row[18] != "open" or not row[19]:
         return None
     decision = decision_of(row, str(row[16]), str(row[17]), now, gates(switches), classes=classes, records=records)
-    connection.execute(
+    written = connection.execute(
         _WRITE,
         (
             repo_id,
@@ -298,8 +316,8 @@ def decided(connection: Any, repo_id: UUID, number: int, now: datetime, switches
             row[7],
             row[9],
         ),
-    )
-    return decision
+    ).rowcount
+    return decision if written == 1 else replace(decision, stored=False)
 
 
 def decide_switched(connection: Any, repo_id: UUID, number: int, now: datetime, switches: Switches) -> str:
@@ -307,10 +325,13 @@ def decide_switched(connection: Any, repo_id: UUID, number: int, now: datetime, 
     hub's `switches` for the decision - the hub-wide gates (`gates`), the rule `merge_blockers` of the switch
     `finding_classes` (ADR-2294) and the review columns and the freeze of the switch `records_decide` (the source of
     Review 1 and Review 2). The job's pass calls it for each pull request, and so does every caller that decides one
-    pull request outside the pass, so
-    the decision of every path is the one the next pass stores; its verdict, or `not_open` (`decided` None)."""
+    pull request outside the pass, so the decision of every path is the one the next pass stores; its verdict,
+    `not_open` (`decided` None) or `superseded` when a computation of newer inputs stored its decision first
+    (`Decision.stored`)."""
     found = decided(connection, repo_id, number, now, switches)
-    return "not_open" if found is None else found.verdict
+    if found is None:
+        return "not_open"
+    return found.verdict if found.stored else SUPERSEDED
 
 
 def sweep(context: Any) -> dict[str, int]:

@@ -108,10 +108,14 @@ ROWS = {decide.row_statement(classes=classes, records=records) for classes, reco
 class FakePool:
     """Answers `decide._OPEN` with `opened`, each statement of `ROWS` with `rows` by number and counts `decide._END`."""
 
-    def __init__(self, opened: list[tuple[UUID, int]], rows: dict[int, tuple[Any, ...] | None], ended: int = 0) -> None:
+    def __init__(
+        self, opened: list[tuple[UUID, int]], rows: dict[int, tuple[Any, ...] | None], ended: int = 0, written: int = 1
+    ) -> None:
         self.opened = opened
         self.rows = rows
         self.ended = ended
+        self.written_rows = written
+        """The `rowcount` of `decide._WRITE`: 0 when a computation of newer inputs stored its decision first."""
         self.asked: list[tuple[str, Any]] = []
 
     @contextmanager
@@ -129,7 +133,7 @@ class FakePool:
                     return SimpleNamespace(fetchall=lambda: pool.opened)
                 if sql in ROWS:
                     return SimpleNamespace(fetchone=lambda: pool.rows.get(params[1]))
-                return SimpleNamespace(rowcount=pool.ended if sql == decide._END else 1)
+                return SimpleNamespace(rowcount=pool.ended if sql == decide._END else pool.written_rows)
 
         yield Connection()
 
@@ -476,6 +480,26 @@ def test_decided_returns_the_decision_it_stores_and_none_for_a_pull_request_that
     written = pool.written()
     assert len(written) == 1
     assert written[0][:7] == (REPO_ID, 42, ORG_ID, HEAD, HEAD, found.verdict, list(found.blockers))
+
+
+def test_a_decision_whose_write_a_newer_computation_won_is_not_stored_and_answers_superseded() -> None:
+    """ADR-2363: `decide._WRITE` stores nothing when the inputs the computation read are no longer current
+    (`rowcount` 0); `decided` then says so (`Decision.stored` false) and the verdict is `superseded`, never the stale
+    one. The write itself on PostgreSQL is `test_decide_db.py`."""
+    switches = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB}))
+    facts = stored(feature_facts(APP, change_class="tests"))
+    lost = FakePool([], {42: row(facts)}, written=0)
+    with lost.connection() as connection:
+        found = decide.decided(connection, REPO_ID, 42, NOW, switches)
+        assert decide.decide_switched(connection, REPO_ID, 42, NOW, switches) == decide.SUPERSEDED
+    assert found is not None
+    assert (found.verdict, found.stored) == ("merge", False)
+    won = FakePool([], {42: row(facts)})
+    with won.connection() as connection:
+        kept = decide.decided(connection, REPO_ID, 42, NOW, switches)
+    assert kept is not None
+    assert kept.stored is True
+    assert "WHERE EXISTS (SELECT 1 FROM hub.core_pull p" in decide._WRITE
 
 
 def test_a_full_batch_moves_the_position_on(monkeypatch: pytest.MonkeyPatch) -> None:

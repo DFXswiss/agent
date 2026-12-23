@@ -116,6 +116,90 @@ def _versions(owner: psycopg.Connection[Any], number: int) -> int:
     return int(row[0])
 
 
+def _changed_at(owner: psycopg.Connection[Any], repo: UUID) -> Any:
+    row = owner.execute(
+        "SELECT changed_at FROM hub.core_pull WHERE repo_id = %s AND number = %s", (repo, OPEN_WITH_FACTS)
+    ).fetchone()
+    assert row is not None
+    return row[0]
+
+
+def _write(owner: psycopg.Connection[Any], repo: UUID, computed: tuple[Any, ...]) -> int:
+    """`decide._WRITE` of one computation (`computed`: head, assessed head, verdict, blockers, the facts' build time
+    and the pull request's `changed_at` it read); the rows it wrote."""
+    head, assessed, verdict, blockers, built, changed = computed
+    params = (repo, OPEN_WITH_FACTS, ORG, head, assessed, verdict, blockers, engine.VERSION, NOW, built, changed)
+    return int(owner.execute(decide._WRITE, params).rowcount)
+
+
+@pytest.mark.parametrize("newer_first", [False, True])
+def test_an_older_computation_never_replaces_the_decision_of_a_newer_one(
+    owner: psycopg.Connection[Any], newer_first: bool
+) -> None:
+    """ADR-2363: two computations of the same pull request, one on the inputs before a push (its head, `changed_at`
+    and the facts' build time) and one after it, write in either order; the decision of the newer inputs stays. A
+    write of the older computation after the newer one writes nothing (`rowcount` 0), and so does any write whose
+    inputs are no longer the pull request's current ones."""
+    repo = _seed(owner)
+    built = NOW - timedelta(minutes=1)
+    older = (HEAD, HEAD, "merge", [], built, _changed_at(owner, repo))
+    if not newer_first:
+        assert _write(owner, repo, older) == 1  # its inputs were current when it wrote
+    owner.execute(  # the push: a new head, read now (the trigger `core_pull_changed` moves `changed_at`)
+        "UPDATE hub.core_pull SET head_sha = %s, read_at = %s WHERE repo_id = %s AND number = %s",
+        ("b" * 40, NOW, repo, OPEN_WITH_FACTS),
+    )
+    newer = ("b" * 40, None, "unknown", ["facts"], built, _changed_at(owner, repo))
+    assert newer[5] != older[5]
+    assert _write(owner, repo, newer) == 1
+    assert _write(owner, repo, older) == 0  # the older computation writes last: nothing
+    assert _rows(owner, repo)[OPEN_WITH_FACTS][:4] == ("b" * 40, None, "unknown", ["facts"])
+    assert _write(owner, repo, newer) == 1  # the newer one's own repetition still writes
+
+
+class _Moving:
+    """A connection on which another writer moves the pull request's `changed_at` right before the decision's write,
+    after the decision read its inputs (a check or a review record that arrived meanwhile)."""
+
+    def __init__(self, connection: Any, owner: psycopg.Connection[Any], repo: UUID) -> None:
+        self.connection = connection
+        self.owner = owner
+        self.repo = repo
+
+    def execute(self, sql: str, params: Any = None) -> Any:
+        if sql == decide._WRITE:
+            self.owner.execute(
+                "UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second'"
+                " WHERE repo_id = %s AND number = %s",
+                (self.repo, OPEN_WITH_FACTS),
+            )
+        return self.connection.execute(sql, params)
+
+
+def test_a_decision_whose_inputs_moved_before_its_write_is_not_stored(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]]
+) -> None:
+    """ADR-2363 through `decide.decided` on PostgreSQL: the pull request changed between the decision's read and its
+    write, so the write stores nothing, `decided` says so (`stored` false, the executor then waits instead of passing,
+    `engine.held`) and the stored decision stays the earlier one until a computation of the current inputs writes."""
+    repo = _seed(owner)
+    clock = FixedClock(NOW)
+    decide.sweep(_context(hub_pool, clock, *ALL_ON))
+    before = _rows(owner, repo)[OPEN_WITH_FACTS]
+    switches = Switches("dev", frozenset(ALL_ON))
+    later = NOW + timedelta(seconds=30)
+    with hub_pool.connection() as connection, connection.transaction():
+        found = decide.decided(_Moving(connection, owner, repo), repo, OPEN_WITH_FACTS, later, switches)
+    assert found is not None
+    assert found.stored is False
+    assert _rows(owner, repo)[OPEN_WITH_FACTS] == before
+    with hub_pool.connection() as connection, connection.transaction():
+        current = decide.decided(connection, repo, OPEN_WITH_FACTS, later, switches)
+    assert current is not None
+    assert current.stored is True
+    assert _rows(owner, repo)[OPEN_WITH_FACTS][5] == later
+
+
 def test_the_job_stores_decisions_keeps_versions_and_ends_the_ended(
     owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]]
 ) -> None:

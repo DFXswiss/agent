@@ -365,9 +365,11 @@ class DecidedPool:
     """Answers the executor's statement with `found`, the decision's statement with `pulled`, keeps every statement
     and has transactions (`HubAssessor._decided`)."""
 
-    def __init__(self, found: tuple[Any, ...] | None, pulled: tuple[Any, ...] | None) -> None:
+    def __init__(self, found: tuple[Any, ...] | None, pulled: tuple[Any, ...] | None, written: int = 1) -> None:
         self.found = found
         self.pulled = pulled
+        self.written_rows = written
+        """The `rowcount` of the decision's write: 0 when a computation of newer inputs stored its decision first."""
         self.asked: list[tuple[str, Any]] = []
 
     def answer(self, sql: str) -> tuple[Any, ...] | None:
@@ -391,7 +393,7 @@ class DecidedPool:
                 def fetchone() -> tuple[Any, ...] | None:
                     return answer
 
-                return SimpleNamespace(fetchone=fetchone, rowcount=1)
+                return SimpleNamespace(fetchone=fetchone, rowcount=pool.written_rows)
 
         yield Connection()
 
@@ -408,6 +410,7 @@ def decided_pool(
     built_head: str = HEAD,
     frozen: bool | None = None,
     state: str = "open",
+    written: int = 1,
 ) -> DecidedPool:
     """The executor's row of the switch `records_decide` (the review columns of a clean record of the head) and the
     decision's row of the same pull request (`decide.row_statement`: the 15 columns after the origin, its own five,
@@ -415,7 +418,7 @@ def decided_pool(
     found = (*row(facts, origin=origin, head_ref=head_ref, built_head=built_head), *RECORDED)
     # the repository's name as the executor's statement joins it (`r.full_name = m.repo`)
     pulled = (*found[1:16], ORG_ID, request(base).repo, base, state, True, *RECORDED, frozen)
-    return DecidedPool(found, pulled)
+    return DecidedPool(found, pulled, written)
 
 
 def decided_assessor(pool: DecidedPool, *, decided: bool, criteria: engine.Criteria = held) -> engine.HubAssessor:
@@ -497,7 +500,8 @@ def test_with_decided_a_frozen_organization_is_refused_and_off_the_assessor_does
     pool = decided_pool(stored(UNREAD_FACTS), frozen=True)
     found = decided_assessor(pool, decided=decided).assess(request())
     if decided:
-        assert (found.passes, found.reasons, found.blockers) == (False, (decide.FROZEN,), (decide.FROZEN,))
+        assert (found.passes, found.reasons) == (False, (policy.FROZEN,))
+        assert decide.FROZEN == policy.FROZEN
         assert pool.written()[0][5:7] == ("blocked", [decide.FROZEN])
     else:
         assert (found.passes, found.reasons) == (True, ())
@@ -510,10 +514,37 @@ def test_with_decided_a_frozen_organization_is_refused_and_off_the_assessor_does
 @pytest.mark.parametrize("frozen", [None, True])
 def test_with_decided_unread_facts_wait_for_the_facts(decided: bool, frozen: bool | None) -> None:
     """A head without fresh facts is not judged: the decision is `unknown` with `facts` after its gates, and the
-    executor waits for the facts (`FACTS_PENDING`) as before, also behind a freeze."""
+    executor waits for the facts (`FACTS_PENDING`) as before; behind a freeze the request waits in the queue for the
+    thaw first (`policy.FROZEN`). Off, the assessor reads no freeze."""
     pool = decided_pool(stored(UNREAD_FACTS), built_head="b" * 40, frozen=frozen)
     found = decided_assessor(pool, decided=decided).assess(request())
-    assert (found.passes, found.head_sha, found.reasons) == (False, "", (FACTS_PENDING,))
+    waits = policy.FROZEN if decided and frozen else FACTS_PENDING
+    assert (found.passes, found.head_sha, found.reasons) == (False, "", (waits,))
+
+
+@pytest.mark.parametrize("facts", [UNREAD_FACTS, feature_facts(APP, change_class="tests")])
+def test_with_decided_a_decision_a_newer_computation_superseded_never_passes(facts: Any) -> None:
+    """ADR-2363: the decision's write stored nothing (`rowcount` 0) because a computation of newer inputs stored its
+    own first (`decide._WRITE`): the executor does not pass on its stale decision but waits (`FACTS_PENDING`), so the
+    request is assessed again on the newer inputs."""
+    pool = decided_pool(stored(facts), written=0)
+    found = decided_assessor(pool, decided=True).assess(request())
+    assert (found.passes, found.method, found.reasons) == (False, None, (FACTS_PENDING,))
+    assert len(pool.written()) == 1  # it tried to store its decision once
+    stored_one = decided_assessor(decided_pool(stored(facts)), decided=True).assess(request())
+    assert stored_one.passes is True  # the same decision, stored, passes
+
+
+def test_held_names_why_the_executor_waits() -> None:
+    clean = decide.Decision("person", HEAD, (), method="squash", stage="feature")
+    assert engine.held(clean, None) is None
+    assert engine.held(dataclasses.replace(clean, stored=False), None) == FACTS_PENDING
+    frozen = decide.Decision("blocked", HEAD, (decide.FROZEN, "checks"))
+    assert engine.held(frozen, None) == policy.FROZEN
+    assert engine.held(frozen, "checks_not_green") == policy.FROZEN  # the freeze waits before any refusal
+    unread = decide.Decision("unknown", None, ("facts",))
+    assert engine.held(unread, None) == FACTS_PENDING
+    assert engine.held(unread, "checks_not_green") is None
 
 
 def test_with_decided_the_workgroups_refusal_comes_first_and_the_decisions_blockers_follow() -> None:

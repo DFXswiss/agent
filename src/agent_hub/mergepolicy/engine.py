@@ -26,7 +26,9 @@
   its own (`HubAssessor._decided`, `judged`). It passes when the decision names the pinned head and its verdict is
   `merge`, or `person` for a person's request, or `person` in the feature stage for a merge order (`admitted`): the
   decision is taken without an origin, and an order changes only the authorization of the feature stage. Grant, scope,
-  pin, origin and the workgroup's kept constraints stay checks of the request. Off, the assessor is as before.
+  pin, origin and the workgroup's kept constraints stay checks of the request. A decision that a computation of newer
+  inputs superseded is never passed on: it waits as `facts_pending`; a frozen organization answers `frozen`, which the
+  executor requeues (`held`). Off, the assessor is as before.
 - `install`: the hub's start puts the assessor in place (`agent_hub.app`) when it runs its jobs and the switch
   `merge_executor` is on; the writer stays as it is - the executor's job sets the writer on the shared provider
   (`agent_hub.merging.jobs.wire`, the one App of DFX Agent as the owner decided it on 2026-12-19, ADR-1660 section 7).
@@ -65,7 +67,7 @@ from agent_hub.mergepolicy.assess import Inputs, assess
 from agent_hub.mergepolicy.constraints import UNREAD, KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY
 from agent_hub.merging import policy
-from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
+from agent_hub.merging.policy import FACTS_PENDING, FROZEN, Assessment, Pinned
 
 if TYPE_CHECKING:
     from agent_hub.evaluation.decide import Decision
@@ -232,16 +234,32 @@ def admitted(decision: Decision, origin: str) -> bool:
     return origin == PERSON or (origin == ORDER and decision.stage == "feature")
 
 
+def held(decision: Decision, refused: str | None) -> str | None:
+    """Why the executor waits instead of judging the stored decision, None when it judges it: a decision a computation
+    of newer inputs superseded (`Decision.stored` false) is stale and waits like a head without fresh facts
+    (`FACTS_PENDING`); a frozen organization (`FROZEN` first) waits in the queue (`policy.FROZEN`, the executor's
+    requeue); a head not judged for want of fresh facts waits (`FACTS_PENDING`) as before, also where the workgroup's
+    kept criteria found none to judge."""
+    if not decision.stored:
+        return FACTS_PENDING
+    if decision.blockers[:1] == (FROZEN,):
+        return FROZEN
+    if decision.unread() and refused in (None, UNREAD):
+        return FACTS_PENDING
+    return None
+
+
 def judged(decision: Decision | None, request: Pinned, origin: str, refused: str | None) -> Assessment:
     """The executor's answer on the stored decision of the request's pull request (`HubAssessor` with `decided`), with
-    the same reasons as its own assessment: None (the pull request is not open) is `pull_unknown`; a head not judged
-    for want of fresh facts waits (`FACTS_PENDING`) as before; a refusal of the workgroup's kept constraints comes
-    first; the request passes only on exactly its head with an admitted verdict (`admitted`), with the decision's
-    method; every other case is refused with the first blocker and keeps every blocker. Unknown is never met."""
+    the same reasons as its own assessment: None (the pull request is not open) is `pull_unknown`; a stale decision, a
+    freeze and a head without fresh facts wait (`held`); a refusal of the workgroup's kept constraints comes first;
+    the request passes only on exactly its head with an admitted verdict (`admitted`), with the decision's method;
+    every other case is refused with the first blocker and keeps every blocker. Unknown is never met."""
     if decision is None:
         return Assessment(False, "", VERSION, None, ("pull_unknown",))
-    if decision.unread() and refused in (None, UNREAD):
-        return Assessment(False, "", VERSION, None, (FACTS_PENDING,))
+    waits = held(decision, refused)
+    if waits is not None:
+        return Assessment(False, "", VERSION, None, (waits,))
     if refused is not None:
         return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *decision.blockers))
     if decision.assessed_sha == request.head_sha and admitted(decision, origin):
@@ -290,8 +308,10 @@ class HubAssessor:
             # ADR-1316 D-7: until the owner switched `merge_criteria_hub` on, no request of any stage passes
             # (ADR-1660 section 5)
             return Assessment(False, "", VERSION, None, (CRITERIA,))
-        if self.decided:
-            return self._decided(request)
+        return self._decided(request) if self.decided else self._assessed(request)
+
+    def _assessed(self, request: Pinned) -> Assessment:
+        """`assess` on the assessment of the request's own read, as before the stored decision (`decided` off)."""
         with self.pool.connection() as connection:
             statement = row_statement(classes=self.classes, records=self.records)
             row = connection.execute(statement, (request.id,)).fetchone()

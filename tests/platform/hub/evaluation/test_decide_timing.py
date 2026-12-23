@@ -9,13 +9,16 @@ time. The plans of the two bounded statements must use the partial indexes `core
 `core_pull_decision_live`. Measured: the read of the open pull requests from the start and from the middle, the read of
 one pull request by its key, the write of its decision (a changed verdict, so its history row is written too) and the
 end of the ended decisions - every call, never an average. The reads of the switch `records_decide` join the
-organization's freeze by its key (ADR-2363) and are measured without a freeze row, frozen and thawed.
+organization's freeze by its key (ADR-2363) and are measured without a freeze row, frozen and thawed; the write, which
+compares the inputs it was computed from with the pull request's current ones by the same key, is measured both when
+it replaces the decision and when it writes nothing.
 """
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -122,6 +125,30 @@ def _reader(
     return read
 
 
+def _writes(writer: psycopg.Connection[Any], repo: UUID, number: int, found: tuple[Any, ...], now: Any) -> None:
+    """The decision's write of the pull request `number` (`found`, its row of `decide._ROW`), each call within 100 ms:
+    with the inputs it read still current it replaces the stored decision with a changed verdict, so its history row is
+    written too; with older inputs (an earlier `changed_at`) the same statement writes nothing (ADR-2363)."""
+    verdicts = iter(["wait", "blocked"] * (CALLS + 1) * 2)
+    written: list[int] = []
+
+    def writing(changed: Any) -> Callable[[], None]:
+        """The write of a decision computed from the pull request's `changed_at` `changed` and its current facts."""
+
+        def write() -> None:
+            with writer.transaction():
+                params = (repo, number, ORG, found[2], None, next(verdicts), ["facts"], engine.VERSION, now, found[7])
+                written.append(writer.execute(decide._WRITE, (*params, changed)).rowcount)
+
+        return write
+
+    _each_call("write", writing(found[9]))
+    assert set(written) == {1}
+    written.clear()
+    _each_call("write of older inputs", writing(found[9] - timedelta(seconds=1)))
+    assert set(written) == {0}
+
+
 @pytest.mark.timing
 def test_every_statement_of_the_decision_job_stays_within_100_ms(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
@@ -159,16 +186,7 @@ def test_every_statement_of_the_decision_job_stays_within_100_ms(
         assert reading(statement)() is not None
         _each_call(name, reading(statement))
     _frozen_reads(writer, owner, repo, middle, clock)
-    verdicts = iter(["wait", "blocked"] * CALLS)
-
-    def write() -> None:
-        with writer.transaction():
-            writer.execute(
-                decide._WRITE,
-                (repo, middle, ORG, found[2], None, next(verdicts), ["facts"], engine.VERSION, now, None, None),
-            )
-
-    _each_call("write", write)
+    _writes(writer, repo, middle, tuple(found), now)
     ended: list[int] = []
 
     def end() -> None:

@@ -35,8 +35,14 @@ It amends [ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.m
    A decision `unknown` whose first blocker after the gates is `facts` waits for the facts (`FACTS_PENDING`) as before; a refusal of the workgroup's kept constraints comes first; every other case is refused with the first blocker and keeps every blocker; a pull request that is not open is `pull_unknown`.
    Unknown never counts as met.
 4. Grant, scope, pin, origin and the workgroup's kept constraints stay checks of the request in the executor; the executor still checks the freeze itself before and after the assessment and requeues a frozen request (`executor.revalidate`).
-5. Every statement stays within 100 ms (E-87, ADR-1191): the freeze is a read by its key in the decision's read by the pull request's key, and the executor's decision is one read and one write by the pull request's key.
-   `tests/platform/hub/evaluation/test_decide_timing.py` and `tests/platform/hub/merging/test_merging_timing.py` measure the reads without a freeze row, frozen and thawed.
+   A decision that names the freeze first answers `policy.FROZEN`, which the executor requeues as its own freeze check does (`executor._failed`), also when the freeze ended before its second check, so a request blocked by a freeze never ends `assessment_failed`.
+   With `decided` off the assessor reads no freeze, so only `revalidate` sees one and requeues it; that state has no such race.
+5. One writer wins by construction: the job's pass and the executor may decide the same pull request at the same time, and the write by the key (`decide._WRITE`) replaces a stored decision only while the head, `p.changed_at` and `f.built_at` the computation read are still the pull request's current ones, read in the same statement by the same key.
+   `p.changed_at` moves with every write of the reader, a check, a review comment and a review record, so a computation of older inputs writes nothing in whichever order the two write, and the newer decision stays.
+   `decided` reports a write that stored nothing (`Decision.stored` false, the pass counts it `superseded`), and the executor never passes on such a decision: it waits as `facts_pending` and decides again on the newer inputs.
+6. Every statement stays within 100 ms (E-87, ADR-1191): the freeze is a read by its key in the decision's read by the pull request's key, and the executor's decision is one read and one write by the pull request's key, whose condition reads the pull request and its facts by the same key.
+   `tests/platform/hub/evaluation/test_decide_timing.py` and `tests/platform/hub/merging/test_merging_timing.py` measure the reads without a freeze row, frozen and thawed, and the write that replaces the decision and the one that writes nothing.
+   The hub-call inventory (`docs/platform/hub-call-inventory.md`) lists API calls by their routes, so it names neither the job nor the executor's assessment, which run outside every request.
 
 ## Consequences
 
