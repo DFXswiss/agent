@@ -269,6 +269,9 @@
       "/v1/device/requests/{}": "execution:support",
       "/v1/device/requests/{}/{}": "execution:support"
     },
+    "agent_runner.rules.early_stop": {
+      "/v1/device/early-stop-rule": "execution:session"
+    },
     "agent_runner.rules.moved_target": {
       "/v1/device/moved-target-rule": "execution:session"
     },
