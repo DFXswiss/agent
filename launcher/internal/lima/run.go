@@ -120,9 +120,10 @@ func (t *tail) String() string {
 }
 
 // Run runs limactl with args within timeout. It returns the tail of the output, and ErrBudget, ErrDeadline or a
-// *Failed for a call that did not succeed.
+// *Failed for a call that did not succeed. A call the spacing of a new process holds back waits for it within ctx
+// (spawn.Budget.Wait); a call beyond a bound of the budget is refused at once (ErrBudget) and nothing is started.
 func (r *Runner) Run(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
-	release, err := r.Budget.Acquire()
+	release, err := r.Budget.Wait(ctx)
 	if err != nil {
 		return "", ErrBudget
 	}

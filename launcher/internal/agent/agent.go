@@ -90,9 +90,19 @@ type Result struct {
 	Outcome string        `json:"outcome"`
 	Fault   *orders.Fault `json:"fault"`
 	Tail    *string       `json:"tail"`
+
+	// deferred marks an order that did not begin (notBegun); it is never posted.
+	deferred bool
 }
 
 func done() Result { return Result{Schema: ResultSchema, Outcome: "done"} }
+
+// notBegun is the answer of an order whose first limactl call the spawn budget refused (4 calls at once or 60 in a
+// minute): the order did not begin, so it gets no result - the hub ends a queued order with its first result for good
+// (agent_hub.launcher.orders.record_result) - and stays queued at the hub, which hands it out again until its
+// expires_at; a later round takes it (putBack). Only a call the budget refuses after the order's first call ran fails
+// the order `budget`.
+func notBegun() Result { return Result{deferred: true} }
 
 func failed(fault orders.Fault, tail *string) Result {
 	return Result{Schema: ResultSchema, Outcome: "failed", Fault: &fault, Tail: tail}
@@ -557,8 +567,34 @@ func (a *Agent) take(ctx context.Context, raw json.RawMessage) {
 	a.mu.Unlock()
 	a.Note("order_begun", map[string]any{"order_id": id, "kind": order.Kind, "target": order.Target()})
 	go func() {
-		a.end(id, order.Target(), a.Execute(context.WithoutCancel(ctx), order))
+		result := a.Execute(context.WithoutCancel(ctx), order)
+		if result.deferred {
+			a.putBack(id, order.Target())
+			return
+		}
+		a.end(id, order.Target(), result)
 	}()
+}
+
+// putBack returns an order that did not begin (notBegun) without a result: its delete marker goes and it leaves the
+// running orders, so the next fetch that hands it out takes it again; it asks for no round at once, so a budget used up
+// for the minute never makes the loop spin.
+func (a *Agent) putBack(id, target string) {
+	a.Note("order_not_begun", map[string]any{"order_id": id, "fault": string(orders.Budget)})
+	a.unmarkDelete(id, target)
+	a.mu.Lock()
+	delete(a.running, id)
+	delete(a.busy, target)
+	a.mu.Unlock()
+}
+
+// first runs the first limactl call of an order: a call the spawn budget refuses leaves the order not begun.
+func (a *Agent) first(ctx context.Context, timeout time.Duration, args ...string) Result {
+	text, err := a.Lima.Run(ctx, timeout, args...)
+	if errors.Is(err, lima.ErrBudget) {
+		return notBegun()
+	}
+	return limaResult(text, err)
 }
 
 // Execute carries out one checked order within OrderDeadline.
@@ -656,7 +692,8 @@ func (a *Agent) start(ctx context.Context, order *orders.Order) Result {
 		if state.ReadInstance(dir, spec.VMID).State == state.Running {
 			return done()
 		}
-		return limaResult(a.Lima.Run(ctx, step(ctx, StartDeadline), "--tty=false", "start", spec.VMID))
+		// the first call of this process for the order: refused by the budget, the order waits for a later round
+		return a.first(ctx, step(ctx, StartDeadline), "--tty=false", "start", spec.VMID)
 	}
 	image := spec.Image
 	path, release, err := a.Images.Ensure(ctx, image.SHA256, image.Size, image.Address, step(ctx, FetchDeadline))
@@ -669,6 +706,7 @@ func (a *Agent) start(ctx context.Context, order *orders.Order) Result {
 	if !created {
 		return result
 	}
+	// the second call of the order, which began with its create: a refusal of the budget here fails it `budget`
 	return limaResult(a.Lima.Run(ctx, step(ctx, StartDeadline), "--tty=false", "start", spec.VMID))
 }
 
@@ -699,6 +737,10 @@ func (a *Agent) create(ctx context.Context, order *orders.Order, path string) (R
 		if _, missing := os.Lstat(dir); missing != nil {
 			_ = os.Remove(a.marker(spec.VMID))
 		}
+		if errors.Is(err, lima.ErrBudget) {
+			// the create is the order's first call: nothing was started, and the order waits for a later round
+			return notBegun(), false
+		}
 		return limaResult(text, err), false
 	}
 	if err := a.adopt(dir, spec.VMID, order.ID); err != nil {
@@ -715,7 +757,7 @@ func (a *Agent) stop(ctx context.Context, vm string) Result {
 	if state.ReadInstance(dir, vm).State == state.Stopped {
 		return done()
 	}
-	return limaResult(a.Lima.Run(ctx, step(ctx, StopDeadline), "--tty=false", "stop", vm))
+	return a.first(ctx, step(ctx, StopDeadline), "--tty=false", "stop", vm)
 }
 
 // deleteMarker is the file in the run directory that names the delete order of target (a VM, or `image:<sha>`) from
@@ -759,7 +801,7 @@ func (a *Agent) deleteVM(ctx context.Context, id, vm string) Result {
 	if err := a.markDelete(id, vm); err != nil {
 		return failed(orders.Disk, nil)
 	}
-	result := limaResult(a.Lima.Run(ctx, step(ctx, DeleteDeadline), "--tty=false", "delete", "--force", vm))
+	result := a.first(ctx, step(ctx, DeleteDeadline), "--tty=false", "delete", "--force", vm)
 	if _, err := os.Lstat(a.instanceDir(vm)); err != nil {
 		_ = os.Remove(a.marker(vm))
 	}

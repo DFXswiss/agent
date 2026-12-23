@@ -1,7 +1,7 @@
 """The launcher's shell scripts run under the bash 3.2 of macOS (ADR-2020, ML-04).
 
-The release build of the launcher runs scripts/launcher/go.sh on macOS, whose bash is 3.2; the installation, the way back
-and the stall rehearsal run under its sh. None of them may use a construct of bash 4 or later: associative arrays,
+The release build of the launcher runs scripts/launcher/go.sh on macOS, whose bash is 3.2; the installation, the way
+back and the stall rehearsal run under its sh. None of them may use a construct of bash 4 or later: associative arrays,
 mapfile/readarray, case changes in expansions, `&>>`, coproc or `|&`. Checked by reading the scripts, and every POSIX
 script is parsed by the sh of the test machine.
 """

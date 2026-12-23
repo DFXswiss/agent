@@ -1,14 +1,17 @@
 // Package spawn bounds the launcher's process creation (ADR-2020 L2): it starts only limactl, at most MaxConcurrent
-// at a time and at most PerMinute in any minute. A start beyond either bound is refused and counted (the fault
-// `budget` of the order and the counter `spawn_refusals` of the report), never queued.
+// at a time and at most PerMinute in any minute. A start beyond either bound is refused and counted (the counter
+// `spawn_refusals` of the report), never queued.
 //
 // The starts of the minute before a restart are kept nowhere (L5: no state of the launcher's own besides its log, and
 // the log holds no record per start). So a new process starts at most one call per Spacing until its first minute has
 // passed (Settle): in any 60 seconds across a restart at most PerMinute starts of the process before it and at most one
-// a second of the new one, never a fresh PerMinute at once after a crash.
+// a second of the new one, never a fresh PerMinute at once after a crash. The spacing delays a start and refuses none:
+// a start that only the spacing holds back waits for it (Wait), so no order fails for arriving in a new process's first
+// minute.
 package spawn
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"time"
@@ -77,17 +80,58 @@ func (b *Budget) prune(now time.Time) {
 	b.starts = kept
 }
 
-// Acquire admits one start: its release must be called once the process ended. Beyond a bound it returns ErrBudget
-// and counts the refusal.
+// full is whether a start now is beyond MaxConcurrent or PerMinute. The caller holds b.mu and pruned the starts.
+func (b *Budget) full() bool { return b.running >= b.max || len(b.starts) >= b.perMinute }
+
+// Acquire admits one start: its release must be called once the process ended. Beyond a bound, or within the spacing of
+// a new process, it returns ErrBudget and counts the refusal.
 func (b *Budget) Acquire() (release func(), err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
 	b.prune(now)
-	if b.running >= b.max || len(b.starts) >= b.perMinute || b.settling(now) {
+	if b.full() || b.settling(now) {
 		b.refusals++
 		return nil, ErrBudget
 	}
+	return b.admit(now), nil
+}
+
+// Wait admits one start like Acquire, except that a start the spacing of a new process alone holds back waits for it
+// (at most Spacing each time, on the real clock) instead of being refused; a start beyond MaxConcurrent or PerMinute is
+// refused at once and counted, and so is one whose ctx ends while it waits.
+func (b *Budget) Wait(ctx context.Context) (release func(), err error) {
+	for {
+		b.mu.Lock()
+		now := b.now()
+		b.prune(now)
+		switch {
+		case b.full():
+			b.refusals++
+			b.mu.Unlock()
+			return nil, ErrBudget
+		case !b.settling(now):
+			release = b.admit(now)
+			b.mu.Unlock()
+			return release, nil
+		}
+		wait := b.last.Add(Spacing).Sub(now)
+		b.mu.Unlock()
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			b.mu.Lock()
+			b.refusals++
+			b.mu.Unlock()
+			return nil, ErrBudget
+		case <-timer.C:
+		}
+	}
+}
+
+// admit counts one start now and returns its release. The caller holds b.mu.
+func (b *Budget) admit(now time.Time) func() {
 	b.running++
 	b.starts = append(b.starts, now)
 	b.last = now
@@ -98,7 +142,7 @@ func (b *Budget) Acquire() (release func(), err error) {
 			b.running--
 			b.mu.Unlock()
 		})
-	}, nil
+	}
 }
 
 // Counts are the figures of the report's health: running now, started in the last minute and refused since start.

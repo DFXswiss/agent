@@ -104,8 +104,10 @@ def test_no_network_helper_without_a_deadline() -> None:
 def test_every_order_and_step_has_its_deadline() -> None:
     agent = go_files()["internal/agent/agent.go"]
     assert "context.WithTimeout(ctx, OrderDeadline)" in functions(agent)["Execute"]
-    calls = re.findall(r"a\.Lima\.Run\(ctx, step\(ctx, (\w+)\)", agent)
+    calls = re.findall(r"a\.(?:Lima\.Run|first)\(ctx, step\(ctx, (\w+)\)", agent)
     assert sorted(set(calls)) == ["CreateDeadline", "DeleteDeadline", "StartDeadline", "StopDeadline"]
+    # an order's first call passes its step's deadline on unchanged
+    assert "a.Lima.Run(ctx, timeout, args...)" in functions(agent)["first"]
     assert "step(ctx, FetchDeadline)" in agent
     # the order's whole deadline lies within the hub's grace for a result (agent_hub.launcher.orders.RESULT_GRACE_S)
     assert int(re.search(r"OrderDeadline = (\d+) \* time.Second", agent).group(1)) < 900  # type: ignore[union-attr]

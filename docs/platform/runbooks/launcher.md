@@ -21,6 +21,10 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - It decides nothing: no retry, no queue, no clean-up by its own rule, and no stop of a VM because the hub is unreachable.
 - It opens no listening socket, keeps no database, starts only `limactl` (at most 4 at once and 60 a minute) and resolves no account.
 - The calls of the minute before a restart are not logged one by one, so a new launcher starts at most one call a second during its first minute; two launchers within one minute thus start at most 60 calls of the first and one a second of the second.
+- That spacing delays a call and fails none: a call it holds back waits for it, so no order fails for arriving in the first minute after a restart.
+- The hub ends a queued order with its first result for good (`record_result` of `src/agent_hub/launcher/orders.py`), so an order whose first `limactl` call the budget refuses (4 calls at once or 60 in a minute) gets no result.
+- Such an order leaves the running orders with its delete marker removed (`order_not_begun` in the log), stays queued at the hub, and a later round takes it while its `expires_at` has not passed.
+- Only a call the budget refuses after the order began, the `limactl start` after a start's create, fails the order `budget`.
 
 ## 2. The limits and where each is enforced
 
@@ -38,7 +42,8 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - A delete writes its order's ID before the removal (`<home>/run/<vm>.delete`, `<home>/run/image-<sha256>.delete`) and removes it once `order_ended` is in the log; after a restart between the removal and that record, the re-delivered delete finds its target gone and its marker and answers `done`, while a delete of another order answers `not_found`.
 - A result that ended but was not sent before a restart (an `order_ended` without a later `result_sent`) is sent by the next launcher, also when the hub no longer hands the order out.
 - An order that ends keeps its result and leaves the running orders under one lock, so an order the hub hands out again at that moment is either still running or answered with its result, never carried out twice.
-- An image a start uses, from its check until `limactl create` read it, is never removed: a delete of it waits within its deadline and then fails `deadline`, and starts of one image never wait for each other.
+- An image a start uses, from its check until `limactl create` read it, is never removed: a delete of it waits within its deadline and then fails `deadline`.
+- Starts of one image wait for each other only while the image is checked or fetched, and then hold it side by side until their `limactl create` has read it.
 - A check of a held image that its deadline cut short removes nothing; a fetch is admitted only when the volume has room for it, for every fetch in flight and for the reserve of 8 GiB.
 - An evidence snapshot stays pending until a report the hub accepted carried it (`evidence_sent` in the log); the snapshot the watchdog writes before it ends the process is sent by the next launcher.
 - Each round sends the report first and then at most five results (the deadlines of its calls, 30 seconds each, stay below its limit of four minutes); a call that fails for the connection ends the round, and the rest waits for the next one.

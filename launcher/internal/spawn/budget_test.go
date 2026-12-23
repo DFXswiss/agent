@@ -3,6 +3,7 @@ package spawn
 // L2 (ADR-2020 section 6): the budget refuses and reports the 5th concurrent and the 61st start in a minute.
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -129,8 +130,52 @@ func TestTwoProcessesWithinOneMinuteNeverStartAFreshMinuteAtOnce(t *testing.T) {
 	}
 }
 
-func TestTheBudgetHoldsUnderRacingStarts(t *testing.T) {
+// Wait, on the real clock: a start of a new process within the spacing waits for it and is admitted, one whose context
+// ends meanwhile is refused, and a start beyond a bound is refused at once without a wait.
+func TestAStartWithinTheSpacingWaitsAndAStartBeyondABoundIsRefusedAtOnce(t *testing.T) {
+	ctx := context.Background()
 	budget := New(nil)
+	first, err := budget.Wait(ctx)
+	if err != nil {
+		t.Fatalf("the first start of a new process was refused: %v", err)
+	}
+	first()
+	began := time.Now()
+	second, err := budget.Wait(ctx)
+	if err != nil {
+		t.Fatalf("a start within the spacing was refused: %v", err)
+	}
+	second()
+	if waited := time.Since(began); waited < Spacing/2 {
+		t.Fatalf("a start within the spacing waited only %v", waited)
+	}
+	if _, _, refusals := budget.Counts(); refusals != 0 {
+		t.Fatalf("the spacing refused %d starts", refusals)
+	}
+	short, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
+	defer cancel()
+	if _, err := budget.Wait(short); !errors.Is(err, ErrBudget) {
+		t.Fatalf("a start whose deadline ended within the spacing was admitted: %v", err)
+	}
+	if _, _, refusals := budget.Counts(); refusals != 1 {
+		t.Fatalf("refusals %d", refusals)
+	}
+	one := NewBounded(nil, 1, PerMinute)
+	hold, err := one.Wait(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	began = time.Now()
+	if _, err := one.Wait(ctx); !errors.Is(err, ErrBudget) || time.Since(began) >= Spacing/2 {
+		t.Fatalf("a start beyond the bound: %v after %v", err, time.Since(began))
+	}
+	hold()
+}
+
+// 32 starts race for the four places: exactly MaxConcurrent run at once. The budget has no spacing of a new process
+// (NewBounded), which would admit only the first of them.
+func TestTheBudgetHoldsUnderRacingStarts(t *testing.T) {
+	budget := NewBounded(nil, MaxConcurrent, PerMinute)
 	var wg, tried sync.WaitGroup
 	var mu sync.Mutex
 	admitted := 0
@@ -155,8 +200,8 @@ func TestTheBudgetHoldsUnderRacingStarts(t *testing.T) {
 	tried.Wait()
 	close(hold)
 	wg.Wait()
-	if admitted > MaxConcurrent {
-		t.Fatalf("%d starts ran at once", admitted)
+	if admitted != MaxConcurrent {
+		t.Fatalf("%d starts ran at once, not %d", admitted, MaxConcurrent)
 	}
 	if _, _, refusals := budget.Counts(); refusals != uint64(32-admitted) {
 		t.Fatalf("refusals %d for %d admitted", refusals, admitted)
