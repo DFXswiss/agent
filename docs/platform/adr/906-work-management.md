@@ -3553,7 +3553,7 @@ later reader looks for when lines have moved.
   - Place: `src/agent_hub/storage/history.py:194` (`HISTORY`), `:521` (`CLASSES`)
   - Built on by: every new table (§12, invariant 5)
 - Existing element: hub jobs
-  - Place: `src/agent_hub/jobs/runner.py:28` (`Job`)
+  - Place: `src/agent_hub/jobs/runner.py:68` (`Job`)
   - Built on by: the job that runs rules (WM-14, §8) and the one job that finds due days (WM-09, §9)
 - Existing element: content-free notifications
   - Place: `src/agent_hub/notifications/rules.py` (`TASK_REPLY`, line 458, and the kinds beside it)
