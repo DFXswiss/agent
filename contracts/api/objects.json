@@ -5338,6 +5338,31 @@
       "description": "the sealed body of a pull-request link: b64u without padding of nonce(12) || ciphertext(256) || tag(16) (04-crypto.md section 4.11a, ADR-084 section 1); the hub cannot open it",
       "pattern": "^[A-Za-z0-9_-]{378}[AEIMQUYcgkosw048]$"
     },
+    "pr_link_place": {
+      "type": "object",
+      "description": "the opaque tag of a pull request under one epoch of the workgroup (contracts/changes/PR-LINK-SAME.md)",
+      "properties": {
+        "epoch": {
+          "$ref": "../common.json#/$defs/epoch"
+        },
+        "tag": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        }
+      },
+      "required": [
+        "epoch",
+        "tag"
+      ],
+      "additionalProperties": false
+    },
+    "pr_link_aliases": {
+      "type": "array",
+      "description": "the tags of the same pull request under the workgroup's other epochs the device holds (contracts/changes/PR-LINK-SAME.md), at most one per epoch",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/pr_link_place"
+      }
+    },
     "pr_link_row": {
       "description": "one pull-request link of a workgroup (ADR-084 section 1): the opaque tag under a workgroup epoch, the sealed body (null for a link an older runner registered), the task, and exactly one of the session whose device registered it after github.create_pull_request and the user who linked it by its address; nothing about the pull request is in clear; contracts/changes/PR-LINKS.md: a device's link carries the outcome its device reported (merged or closed, with GitHub's time) or a merge the hub booked from the conflict watch before (with the hub's time of the read until the device reports), both null while the pull request is open or nothing was reported; a person's link has none",
       "oneOf": [

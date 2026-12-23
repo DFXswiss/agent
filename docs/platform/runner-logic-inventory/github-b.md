@@ -323,6 +323,7 @@
 - names: `agent_runner.github.pulls:read_pull`, `agent_runner.github.pulls:REREAD_DELAYS`
 - kind: retry-policy, threshold
 - decides: that an open pull request whose `mergeable` is null is read again after 1 s and 2 s, then null is passed on.
+- since ADR-2032: `github.get_pull_request` reads once and passes a null `mergeable` on; only the conflict watch reads again.
 - inputs: GitHub's answer.
 - hub knows today: nothing.
 - two devices differ: negligible (three counted requests instead of one).

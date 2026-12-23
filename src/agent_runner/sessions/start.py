@@ -100,7 +100,8 @@ STORE_ATTEMPTS = 3
 fails; once the guest session exists a busy store fails the start as before."""
 CLAIM_ATTEMPTS = 4
 CLAIM_PAUSE_S = 3.0
-"""A start whose claim outside Anthropic the hub did not answer (`model.access.CLAIM_UNANSWERED`, ADR-775 section 3) is
+"""A start whose claim outside the permitted provider families the hub did not answer (`model.access.CLAIM_UNANSWERED`,
+ADR-775 section 3) is
 taken up `CLAIM_ATTEMPTS` times in all, after pauses growing by `CLAIM_PAUSE_S` (18 s in all, inside its turn of the
 start queue: kept short), before it fails `model_access_unavailable`. Counted apart from `STORE_ATTEMPTS`: each
 limit holds whatever order the two causes come in."""
@@ -431,7 +432,8 @@ class Starter:
         False (logged `start_restart_failed`) when that is not possible: a session of a test workgroup (its VM is its
         task's own), no other VM, or a failed step. A step that fails for a reason a new attempt cannot help
         (`FINAL_REASONS`: the organization's skill source, ADR-433 section 5) raises its `StartFailed`, so the caller
-        ends the session with that reason instead of a retry; so does a claim of an access outside Anthropic the hub did
+        ends the session with that reason instead of a retry; so does a claim of an access outside the permitted
+        provider families the hub did
         not answer (`access.CLAIM_UNANSWERED`, ADR-775 section 3), as `model_access_unavailable` (`_final`)."""
         env = self.env
         sid, old = session.id, session.vm_id
@@ -479,7 +481,8 @@ class Starter:
         return True
 
     async def _claim_again(self, sid: str, exc: StartFailed, attempt: int) -> bool:
-        """The hub did not answer the claim of a start outside Anthropic (`access.CLAIM_UNANSWERED`, ADR-775 section
+        """The hub did not answer the claim of a start outside the permitted provider families
+        (`access.CLAIM_UNANSWERED`, ADR-775 section
         3) on the claim's `attempt` and attempts are left: nothing was created yet (the claim comes before the guest
         session), so the steps are taken up again after a pause (`CLAIM_PAUSE_S`)."""
         if exc.reason != access.CLAIM_UNANSWERED or attempt >= CLAIM_ATTEMPTS:

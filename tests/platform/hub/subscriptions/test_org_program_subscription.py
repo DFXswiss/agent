@@ -373,6 +373,23 @@ def test_the_moved_login_is_shown_as_a_subscription_of_the_organization(desk: An
         assert (entry["via"], entry["owner_id"]) == ({"pool": False, "orgs": [studio.org]}, studio.org)
 
 
+def test_a_person_of_no_organization_is_offered_no_subscription_of_one(desk: Any) -> None:
+    """`shared.usable_by` of a person who is an active member of no organization reads no record of one (`ORG_PROGRAM`
+    is not asked) and answers nothing; a member gets the organization's record of the second program."""
+    from agent_hub.subscriptions import shared  # noqa: PLC0415
+
+    studio = Studio(desk)
+    _first_key(studio)
+    record_id = _own(studio, studio.scene.admin)
+    job = _job(studio, studio.scene.admin, "to_org", record_id)
+    moved = _record(studio, studio.scene.admin, version=2, record_id=record_id)
+    assert _item(studio, studio.scene.admin, job, moved, 1).status_code == 200
+    with studio.hub.pool.connection() as connection:
+        assert shared.usable_by(connection, UUID(uuid7()), None) == []
+        found = shared.usable_by(connection, UUID(studio.scene.writer.id), None)
+    assert [(str(item.id), item.family) for item in found if item.family is not None] == [(record_id, "openai")]
+
+
 def test_the_families_of_the_shared_list_are_those_of_the_store() -> None:
     """`shared.ORG_PROGRAM_FAMILIES` (the module imports nothing of the subscriptions area) is the inverse of
     `store.FAMILY_KINDS`, and its kinds are the organization's primary kinds (`records.ORG_PRIMARY_KINDS`)."""
@@ -441,6 +458,440 @@ def test_no_move_takes_an_organization_beyond_its_one_login(desk: Any) -> None:
     assert _owner(studio, record_id) == [(scene.admin.id, "user", True, 1)]
 
 
+def test_a_pending_move_of_the_login_takes_no_place_of_the_further_subscriptions(desk: Any) -> None:
+    """Review 2 of #2227: the bound of `MAX_SUBSCRIPTIONS` counts further subscriptions only - the organization holds
+    199 of them and a pending item of the person's program login, and a job of its 200th further subscription is still
+    admitted; one more is `size_exceeded`."""
+    from agent_hub.credentials import records  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    _job(studio, admin, "to_org", _own(studio, admin))
+    now = studio.hub.clock()
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        for _ in range(records.MAX_SUBSCRIPTIONS - 1):
+            connection.execute(
+                "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+                " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, 'org', %s, false)",
+                (uuid7(), studio.org, "claude_subscription", b"x" * 28, b"s" * 64, now, now),
+            )
+    further = []
+    for _ in range(2):
+        record_id = uuid7()
+        made = studio.desk.record(admin, "claude_subscription", record_id=record_id, body={"kind": "oauth_login"})
+        stored = admin.browser.put(f"/v1/subscriptions/{record_id}", json={"record": made, "expected_version": 0})
+        assert stored.status_code == 200, stored.text
+        further.append(record_id)
+    assert _job(studio, admin, "to_org", further[0], "domain=example.com")
+    body = {"id": uuid7(), "direction": "to_org", "filter": "", "subscriptions": [further[1]]}
+    over = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
+    assert (over.status_code, over.json()["error"]) == (400, "size_exceeded")
+
+
+def test_a_login_has_at_most_one_outstanding_move(desk: Any) -> None:
+    """A second job of the same program login while the first one's item is pending is `409 conflict` `duplicate`
+    naming the first job (`transfer_id`, which the person resumes with `--job`), also for a repeat with a new job ID;
+    once the item is done, the way back is a job of its own."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    job = _job(studio, admin, "to_org", record_id)
+    for _ in range(2):
+        body = {"id": uuid7(), "direction": "to_org", "filter": "program", "subscriptions": [record_id]}
+        again = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
+        assert (again.status_code, again.json()) == (
+            409,
+            {"error": "conflict", "detail": {"reason": "duplicate", "transfer_id": job}},
+        )
+    assert studio.rows("SELECT count(*) FROM hub.subscription_transfer_item WHERE credential_id = %s", record_id) == [
+        (1,)
+    ]
+    assert _item(studio, admin, job, _record(studio, admin, version=2, record_id=record_id), 1).status_code == 200
+    assert _job(studio, admin, "to_user", record_id, f"back={job}")
+
+
+def _start(studio: Studio, person: Any, transfer_id: UUID, record_id: str, filter_text: str = "program") -> Any:
+    """`orgowned.start_transfer` of one record towards the organization, as the route calls it."""
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    def start(connection: Any) -> Any:
+        return orgowned.start_transfer(
+            connection,
+            org=UUID(studio.org),
+            user=UUID(person.id),
+            transfer_id=transfer_id,
+            direction="to_org",
+            filter_text=filter_text,
+            subscriptions=[UUID(record_id)],
+            now=studio.hub.clock(),
+        )
+
+    return start
+
+
+OWNER_RELATIONS = frozenset({"hub.principal", "hub.org"})
+"""The relations of the owners' locks (`records.lock_owner`, `orgowned._lock_owners`)."""
+
+
+def _lock_wait(studio: Studio, backend: list[int], timeout: float = 10.0) -> set[str]:
+    """Wait until the backend in `backend` (filled by the second transaction) waits on a lock
+    (`pg_stat_activity.wait_event_type` `Lock`), and the relations of the row locks it holds while it waits
+    (`pg_locks` of the kind `tuple`: the row it waits for). Fails when it never waits within `timeout`."""
+    import time  # noqa: PLC0415
+
+    deadline = time.monotonic() + timeout
+    while True:
+        if backend:
+            with studio.hub.pool.connection() as watch:
+                row = watch.execute(
+                    "SELECT wait_event_type FROM pg_stat_activity WHERE pid = %s", (backend[0],)
+                ).fetchone()
+                if row is not None and row[0] == "Lock":
+                    rows = watch.execute(
+                        "SELECT n.nspname || '.' || c.relname FROM pg_locks l JOIN pg_class c ON c.oid = l.relation"
+                        " JOIN pg_namespace n ON n.oid = c.relnamespace WHERE l.pid = %s AND l.locktype = 'tuple'",
+                        (backend[0],),
+                    ).fetchall()
+                    return {str(found[0]) for found in rows}
+        assert time.monotonic() < deadline, "the second transaction never waited on a lock"
+        time.sleep(0.005)
+
+
+def _concurrent(
+    studio: Studio,
+    first: Any,
+    second: Any,
+    *,
+    waits_on: frozenset[str] | None = None,
+    measured: list[float] | None = None,
+) -> Any:
+    """`second` runs in a transaction of its own while `first`'s transaction is open: it is shown waiting on a lock
+    (`_lock_wait`, with `waits_on`: on a row of one of those relations) before `first` commits, and its answer (or
+    `HubError`) is returned once it ended. `measured` (a test marked `timing` only) gets the seconds from the first
+    one's commit to the second one's end."""
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    from agent_hub.errors import HubError  # noqa: PLC0415
+
+    pool, found, backend = studio.hub.pool, [], []
+
+    def other() -> None:
+        with pool.connection() as connection, connection.transaction():
+            backend.append(connection.info.backend_pid)
+            try:
+                found.append(second(connection))
+            except HubError as error:
+                found.append(error)
+
+    with pool.connection() as connection, connection.transaction():
+        first(connection)
+        waiting = threading.Thread(target=other)
+        waiting.start()
+        held = _lock_wait(studio, backend)
+        assert found == []
+        if waits_on is not None:
+            assert held & waits_on, held
+    released = time.perf_counter()
+    waiting.join(timeout=10.0)
+    if measured is not None:
+        measured.append(time.perf_counter() - released)
+    [result] = found
+    return result
+
+
+def test_two_concurrent_starts_of_the_same_login_reserve_it_once(desk: Any) -> None:
+    """Both owners of a start are locked before its records' owners are read (`orgowned._lock_owners`): a second start
+    of the same login waits for the first one's transaction and then finds its pending item (`duplicate`, naming the
+    job)."""
+    from agent_hub.errors import HubError  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    first = UUID(uuid7())
+    again = _start(studio, admin, UUID(uuid7()), record_id)
+    result = _concurrent(studio, _start(studio, admin, first, record_id), again, waits_on=OWNER_RELATIONS)
+    assert isinstance(result, HubError)
+    assert (result.code, result.detail) == ("conflict", {"reason": "duplicate", "transfer_id": str(first)})
+
+
+def _further(studio: Studio, person: Any) -> str:
+    record_id = uuid7()
+    made = studio.desk.record(person, "claude_subscription", record_id=record_id, body={"kind": "oauth_login"})
+    stored = person.browser.put(f"/v1/subscriptions/{record_id}", json={"record": made, "expected_version": 0})
+    assert stored.status_code == 200, stored.text
+    return record_id
+
+
+def test_a_concurrent_identical_start_is_answered_with_the_stored_job(desk: Any) -> None:
+    """Review 2 of #2266: two identical starts under the same job ID at the same time (a client's retry): the second
+    one waits on the record's lock, finds the job the first one committed (`orgowned._repeat` after the lock) and is
+    answered with it - never `duplicate`, and the login is reserved once."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    job = UUID(uuid7())
+    result = _concurrent(studio, _start(studio, admin, job, record_id), _start(studio, admin, job, record_id))
+    assert isinstance(result, dict)
+    assert (result["transfer"]["id"], [item["state"] for item in result["items"]]) == (str(job), ["pending"])
+    assert studio.rows("SELECT count(*) FROM hub.subscription_transfer_item WHERE credential_id = %s", record_id) == [
+        (1,)
+    ]
+    # and the same repeat afterwards, through the route: the stored job again
+    body = {"id": str(job), "direction": "to_org", "filter": "program", "subscriptions": [record_id]}
+    again = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
+    assert (again.status_code, again.json()["transfer"]["id"]) == (200, str(job))
+
+
+@pytest.mark.parametrize("other", ["filter", "records"])
+def test_a_concurrent_other_start_under_the_same_id_is_an_id_conflict(desk: Any, other: str) -> None:
+    """Another body under the ID of a job that commits at the same time is `409 id_conflict`
+    (`03-api.md`): another filter of the same record waits on its lock and then compares the stored job; another record
+    takes no common lock, and the job's insert waits on the first one's ID (`ON CONFLICT`). The same refusal
+    afterwards: the comparison names the records too."""
+    from agent_hub.errors import HubError  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    job = UUID(uuid7())
+    if other == "filter":
+        second = _start(studio, admin, job, record_id, "program=again")
+    else:
+        second = _start(studio, admin, job, _further(studio, admin), "domain=example.com")
+    result = _concurrent(studio, _start(studio, admin, job, record_id), second)
+    assert isinstance(result, HubError)
+    assert result.code == "id_conflict"
+    later = {"id": str(job), "direction": "to_org", "filter": "program", "subscriptions": [_further(studio, admin)]}
+    refused = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=later)
+    assert (refused.status_code, refused.json()["error"]) == (409, "id_conflict")
+    assert studio.rows("SELECT count(*) FROM hub.subscription_transfer WHERE id = %s", str(job)) == [(1,)]
+
+
+def test_a_job_of_the_same_id_committed_while_the_start_waited_is_an_id_conflict(desk: Any) -> None:
+    """A job of the same ID that another writer inserts without the owners' locks (a start of another organization
+    with a colliding ID) and commits while this start inserts its own: the insert waits for it, finds the ID taken
+    (`ON CONFLICT (id) DO NOTHING`) and answers `409 id_conflict` - never a unique violation."""
+    from agent_hub.errors import HubError  # noqa: PLC0415
+
+    studio = Studio(desk)
+    scene = studio.scene
+    admin = scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    job, other = UUID(uuid7()), str(uuid7())
+    # another organization (its job takes its own owners' rows, never this start's, so nothing but the ID collides)
+    studio.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " VALUES (%s, false, %s, %s, now(), 0, 'h')",
+        other,
+        scene.wg,
+        scene.writer.id,
+    )
+
+    def other_writer(connection: Any) -> None:
+        connection.execute(
+            "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, created_at,"
+            " updated_at) VALUES (%s, %s, %s, 'to_org', 'other', 1, now(), now())",
+            (job, other, scene.writer.id),
+        )
+
+    result = _concurrent(studio, other_writer, _start(studio, admin, job, record_id))
+    assert isinstance(result, HubError)
+    assert result.code == "id_conflict"
+    assert studio.rows("SELECT count(*) FROM hub.subscription_transfer_item WHERE credential_id = %s", record_id) == [
+        (0,)
+    ]
+
+
+def test_a_start_names_each_record_once(desk: Any) -> None:
+    """A record named twice in `subscriptions` is `request_invalid` at `/subscriptions` before anything is read (the
+    request contract's `uniqueItems` refuses it at the route already; `start_transfer` itself refuses it too)."""
+    from agent_hub.errors import HubError  # noqa: PLC0415
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = UUID(_own(studio, admin))
+    with studio.hub.pool.connection() as connection, connection.transaction(), pytest.raises(HubError) as refused:
+        orgowned.start_transfer(
+            connection,
+            org=UUID(studio.org),
+            user=UUID(admin.id),
+            transfer_id=UUID(uuid7()),
+            direction="to_org",
+            filter_text="program",
+            subscriptions=[record_id, record_id],
+            now=studio.hub.clock(),
+        )
+    assert (refused.value.code, refused.value.detail) == ("request_invalid", {"pointers": ["/subscriptions"]})
+    assert studio.rows("SELECT count(*) FROM hub.subscription_transfer") == [(0,)]
+
+
+def _demote(studio: Studio, person: Any, role: str = "member") -> None:
+    draft = studio.scene.draft
+    draft.add("role", studio.scene.admin, subject=person.id, role=role)
+    response = draft.post(studio.scene.admin)
+    assert response.status_code == 200, response.text
+
+
+def test_a_reservation_older_than_its_time_is_released_by_a_new_start(desk: Any) -> None:
+    """Review 2 of #2266: a pending item whose job was left (the tool stopped after the start and never printed the
+    job) reserves the login for `orgowned.RESERVATION_S` only: a new start afterwards ends it `failed` (`released`,
+    audited) and moves the login by its own job; the old job's write is refused (`transfer_item_moved`) - one record,
+    never two live copies."""
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    left = _job(studio, admin, "to_org", record_id)
+    studio.hub.clock.advance(orgowned.RESERVATION_S - 1)
+    body = {"id": uuid7(), "direction": "to_org", "filter": "program", "subscriptions": [record_id]}
+    early = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
+    assert (early.status_code, early.json()["detail"]) == (409, {"reason": "duplicate", "transfer_id": left})
+    studio.hub.clock.advance(1)
+    fresh = _job(studio, admin, "to_org", record_id)
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{left}").json()
+    assert ([item["state"] for item in view["items"]], view["items"][0]["reason"]) == (["failed"], "released")
+    assert (view["transfer"]["failed"], view["transfer"]["state"]) == (1, "finished")
+    moved = _record(studio, admin, version=2, record_id=record_id)
+    stale = _item(studio, admin, left, moved, 1)
+    assert (stale.status_code, stale.json()["detail"]) == (409, {"reason": "transfer_item_moved"})
+    assert _item(studio, admin, fresh, moved, 1).json() == {"state": "done", "version": 2}
+    assert _owner(studio, record_id) == [(studio.org, "org", True, 2)]
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(1,)]
+    released = [row for row in studio.audit("subscription.transfer_item") if "released" in str(row)]
+    assert len(released) == 1
+
+
+def test_a_starter_who_lost_the_admin_right_resumes_after_regaining_it(desk: Any) -> None:
+    """Review 2 of #2266: the person started the move as an admin and lost the right before the item's write. Nothing
+    of the job can be written then (`403`), and no new start either; the login stays the person's own. Once the
+    person is an admin again the pending job resumes - a new start names it (`duplicate` with its `transfer_id`) - and
+    moves the one record."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    record_id = _own(studio, second)
+    job = _job(studio, second, "to_org", record_id)
+    _demote(studio, second)
+    moved = _record(studio, second, version=2, record_id=record_id)
+    assert _item(studio, second, job, moved, 1).status_code in (403, 404)
+    body = {"id": uuid7(), "direction": "to_org", "filter": "program", "subscriptions": [record_id]}
+    assert second.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body).status_code in (403, 404)
+    assert _owner(studio, record_id) == [(second.id, "user", True, 1)]
+    _demote(studio, second, "admin")
+    again = second.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
+    assert (again.status_code, again.json()["detail"]) == (409, {"reason": "duplicate", "transfer_id": job})
+    assert _item(studio, second, job, moved, 1).json() == {"state": "done", "version": 2}
+    assert _owner(studio, record_id) == [(studio.org, "org", True, 2)]
+
+
+def test_a_reservation_nobody_can_finish_is_released_by_a_new_start(desk: Any) -> None:
+    """A pending item whose job's starter is no admin of its organization any more (`rights.ORG_ADMIN`) can never be
+    written: the next start of the login releases it at once (`released`) and reserves the login for its own job. Here
+    the job's starter is a member that is no admin (the state after a demotion of the job's starter)."""
+    studio = Studio(desk)
+    scene = studio.scene
+    admin = scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    left = _job(studio, admin, "to_org", record_id)
+    studio.execute("UPDATE hub.subscription_transfer SET started_by = %s WHERE id = %s", scene.writer.id, left)
+    fresh = _job(studio, admin, "to_org", record_id)
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{left}").json()
+    assert [(item["state"], item["reason"]) for item in view["items"]] == [("failed", "released")]
+    # the release is audited as the act of the caller whose start released it, not of the old job's starter
+    assert studio.rows(
+        "SELECT actor_id::text FROM hub.audit WHERE action = 'subscription.transfer_item' AND detail->>'failed' = %s",
+        "released",
+    ) == [(admin.id,)]
+    assert _item(studio, admin, fresh, _record(studio, admin, version=2, record_id=record_id), 1).status_code == 200
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(1,)]
+
+
+def test_a_reservation_towards_another_organization_is_released_by_a_start_in_this_one(desk: Any) -> None:
+    """A person who administers two organizations starts the move of the own login to the second one and then to
+    this one: the second job's pending item can never finish once the person moves the login here, so the start here
+    releases it (`released`) and reserves the login for its own job; the login is still the person's one record. The
+    second organization is the projection of its log (its row and the person's active admin membership)."""
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    studio = Studio(desk)
+    scene = studio.scene
+    admin = scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    other = str(uuid7())
+    studio.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " VALUES (%s, false, %s, %s, now(), 0, 'h')",
+        other,
+        scene.wg,
+        admin.id,
+    )
+    studio.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq, consented)"
+        " VALUES (%s, %s, 'user', 'admin', 0, true)",
+        other,
+        admin.id,
+    )
+    elsewhere = UUID(uuid7())
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        orgowned.start_transfer(
+            connection,
+            org=UUID(other),
+            user=UUID(admin.id),
+            transfer_id=elsewhere,
+            direction="to_org",
+            filter_text="program",
+            subscriptions=[UUID(record_id)],
+            now=studio.hub.clock(),
+        )
+    here = _job(studio, admin, "to_org", record_id)
+    rows = studio.rows(
+        "SELECT transfer_id::text, state, reason FROM hub.subscription_transfer_item WHERE credential_id = %s"
+        " ORDER BY transfer_id",
+        record_id,
+    )
+    assert sorted(rows) == sorted([(str(elsewhere), "failed", "released"), (here, "pending", None)])
+    assert _owner(studio, record_id) == [(admin.id, "user", True, 1)]
+
+
+def test_an_item_of_a_record_that_is_gone_is_refused_as_moved(desk: Any) -> None:
+    """The record of a pending item was deleted (`DELETE /v1/subscriptions/{id}`): `orgowned._kind_of` reads it as a
+    further subscription, and its write is `409 conflict` `transfer_item_moved`; nothing is stored."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _further(studio, admin)
+    job = _job(studio, admin, "to_org", record_id, "domain=example.com")
+    assert admin.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
+    made = studio.desk.record(
+        studio.org_actor,
+        "claude_subscription",
+        version=2,
+        epoch=1,
+        author=admin,
+        key=studio.org_key(1),
+        body={"kind": "oauth_login"},
+        record_id=record_id,
+    )
+    gone = _item(studio, admin, job, made, 1)
+    assert (gone.status_code, gone.json()) == (409, {"error": "conflict", "detail": {"reason": "transfer_item_moved"}})
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE id = %s", record_id) == [(0,)]
+
+
 def test_nobody_moves_another_persons_login(desk: Any) -> None:
     """Only the person's own record of the kind moves, and only by the person as an admin: another admin's job naming
     it is `request_invalid`, and a member that is no admin starts no job."""
@@ -453,3 +904,434 @@ def test_nobody_moves_another_persons_login(desk: Any) -> None:
     refused = second.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
     assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
     assert _owner(studio, record_id) == [(scene.admin.id, "user", True, 1)]
+
+
+def test_only_the_jobs_starter_writes_or_fails_its_items_and_each_once(desk: Any) -> None:
+    """The item's write and its failure take both owners' locks first, then the job's and the item's
+    (`orgowned._lock_owners`): another admin writes and fails nothing of the job (`403 forbidden`); an item the job
+    does not have is `404`; a record whose header names another ID or version is `400 request_invalid`
+    (`/record/header`); and a failure of an item that is no longer pending changes nothing and answers the item's
+    state (Review 2 of #2266: it answered `failed` for a moved item before, with no audit row)."""
+    studio = Studio(desk)
+    scene = studio.scene
+    admin = scene.admin
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    record_id = _own(studio, admin)
+    job = _job(studio, admin, "to_org", record_id)
+    moved = _record(studio, admin, version=2, record_id=record_id)
+    base = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items"
+    assert _item(studio, second, job, moved, 1).json()["error"] == "forbidden"
+    failed = second.browser.put(f"{base}/{record_id}", json={"failed": "other"})
+    assert (failed.status_code, failed.json()["error"]) == (403, "forbidden")
+    stranger = admin.browser.put(f"{base}/{uuid7()}", json={"record": moved, "expected_version": 1})
+    assert (stranger.status_code, stranger.json()["error"]) == (404, "not_found")
+    skipped = _item(studio, admin, job, _record(studio, admin, version=3, record_id=record_id), 1)
+    assert (skipped.status_code, skipped.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/record/header"]}},
+    )
+    assert _item(studio, admin, job, moved, 1).json() == {"state": "done", "version": 2}
+    late = admin.browser.put(f"{base}/{record_id}", json={"failed": "late"})
+    assert (late.status_code, late.json()) == (200, {"state": "done"})  # it moved: the failure changes nothing
+    unknown = admin.browser.put(f"{base}/{uuid7()}", json={"failed": "late"})
+    assert (unknown.status_code, unknown.json()["error"]) == (404, "not_found")
+    for body in ({"record": moved}, {"failed": "x", "record": moved, "expected_version": 1}):
+        both = admin.browser.put(f"{base}/{record_id}", json=body)
+        assert (both.status_code, both.json()) == (
+            400,
+            {"error": "request_invalid", "detail": {"pointers": ["/record"]}},
+        )
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
+    assert ([item["state"] for item in view["items"]], view["transfer"]["failed"]) == (["done"], 0)
+    assert _owner(studio, record_id) == [(studio.org, "org", True, 2)]
+
+
+def test_a_release_ends_only_an_item_that_is_still_pending(desk: Any) -> None:
+    """`orgowned._fail_pending` counts an item in its job only while it is pending: a second end of the same item
+    changes neither the item nor the job's count."""
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    job = _job(studio, admin, "to_org", record_id)
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        now = studio.hub.clock()
+        assert orgowned._fail_pending(connection, UUID(job), UUID(record_id), orgowned.RELEASED, now) is True
+        assert orgowned._fail_pending(connection, UUID(job), UUID(record_id), "again", now) is False
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
+    assert ([(item["state"], item["reason"]) for item in view["items"]], view["transfer"]["failed"]) == (
+        [("failed", "released")],
+        1,
+    )
+
+
+# --- one lock order for every write of a record (Review 2 of #2266 at 9974eb5) ----------------------------------------
+
+
+def _author(connection: Any, person: Any) -> Any:
+    from agent_hub.credentials import records  # noqa: PLC0415
+
+    key = records.identity_key(connection, UUID(person.id))
+    assert key is not None
+    return records.Author(id=UUID(person.id), kind="user", sig_public=key)
+
+
+def _put_item(studio: Studio, person: Any, job: str, record: Json, expected: int) -> Any:
+    """`orgowned.put_item` of one record, as the route calls it."""
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    def put(connection: Any) -> Any:
+        return orgowned.put_item(
+            connection,
+            org=UUID(studio.org),
+            user=UUID(person.id),
+            transfer_id=UUID(job),
+            record_id=UUID(record["header"]["id"]),
+            record=record,
+            expected_version=expected,
+            author=_author(connection, person),
+            now=studio.hub.clock(),
+            root_key=studio.hub.config.platform_root_key,
+        )
+
+    return put
+
+
+def _renewal(studio: Studio, record: Json, expected: int) -> Any:
+    """`records.put_record` of the person's own login by the elected device (the renewal of `PUT /v1/device/...`)."""
+    from agent_hub.credentials import records  # noqa: PLC0415
+
+    device = studio.scene.device
+
+    def renew(connection: Any) -> Any:
+        key = records.device_key(connection, UUID(device.id))
+        author = records.Author(id=UUID(device.id), kind="device", sig_public=key)
+        return records.put_record(
+            connection,
+            owner=UUID(studio.scene.admin.id),
+            kind=KIND,
+            record=record,
+            expected_version=expected,
+            author=author,
+            now=studio.hub.clock(),
+            root_key=studio.hub.config.platform_root_key,
+        )
+
+    return renew
+
+
+def _rotation(studio: Studio, epoch: int, record_list: list[Json]) -> Any:
+    """`orgowned.rotate_org` of the organization's key to `epoch` by the scene's admin."""
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    scene = studio.scene
+    wraps = [studio.wrap(scene.admin, epoch, reader) for reader in (scene.device, scene.other_device, scene.admin)]
+
+    def rotate(connection: Any) -> Any:
+        return orgowned.rotate_org(
+            connection,
+            org=UUID(studio.org),
+            user=UUID(scene.admin.id),
+            author=_author(connection, scene.admin),
+            epoch=epoch,
+            wraps=wraps,
+            record_list=record_list,
+            now=studio.hub.clock(),
+            root_key=studio.hub.config.platform_root_key,
+        )
+
+    return rotate
+
+
+def _demotion(studio: Studio, person: Any) -> Any:
+    """The demotion of `person` as the organization's log writes it: the org row locked (`orgs.append.append_batch`)
+    and the member's role changed by the projection (`orgs.projection`), in one transaction."""
+
+    def demote(connection: Any) -> None:
+        connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (studio.org,))
+        connection.execute(
+            "UPDATE hub.org_member SET role = 'member' WHERE org_id = %s AND principal_id = %s", (studio.org, person.id)
+        )
+
+    return demote
+
+
+def _fail_item(studio: Studio, person: Any, job: str, record_id: str) -> Any:
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    def fail(connection: Any) -> Any:
+        return orgowned.fail_item(
+            connection,
+            org=UUID(studio.org),
+            user=UUID(person.id),
+            transfer_id=UUID(job),
+            record_id=UUID(record_id),
+            reason="stopped",
+            now=studio.hub.clock(),
+        )
+
+    return fail
+
+
+@pytest.mark.parametrize("write", ["start", "item", "failure"])
+def test_a_demotion_committed_while_a_transfer_write_waited_refuses_it(desk: Any, write: str) -> None:
+    """Review 2 of #2266 at 64ec091: the admin right is checked again under the owners' locks
+    (`orgowned._lock_owners`). A demotion of the job's starter holds the organization's row and commits while the
+    start, the item's write or its failure waits on it (shown in `pg_locks`): the write is refused, and the record's
+    owner and the item's state are as before."""
+    from agent_hub.errors import HubError  # noqa: PLC0415
+
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    record_id = _own(studio, second)
+    job = None if write == "start" else _job(studio, second, "to_org", record_id)
+    if job is None:
+        waiting = _start(studio, second, UUID(uuid7()), record_id)
+    elif write == "item":
+        waiting = _put_item(studio, second, job, _record(studio, second, version=2, record_id=record_id), 1)
+    else:
+        waiting = _fail_item(studio, second, job, record_id)
+    result = _concurrent(studio, _demotion(studio, second), waiting, waits_on=OWNER_RELATIONS)
+    assert isinstance(result, HubError)
+    assert result.code in ("forbidden", "not_found")
+    assert _owner(studio, record_id) == [(second.id, "user", True, 1)]
+    items = studio.rows("SELECT state FROM hub.subscription_transfer_item WHERE credential_id = %s", record_id)
+    assert items == ([] if job is None else [("pending",)])
+
+
+def test_a_rotation_that_waited_for_a_demotion_of_its_admin_is_refused(desk: Any) -> None:
+    """`orgowned.rotate_org` checks the admin right again under the organization's lock: a demotion of the rotating
+    admin holds the organization's row and commits while the rotation waits behind it, and the rotation is refused -
+    the epoch stays."""
+    from agent_hub.errors import HubError  # noqa: PLC0415
+    from agent_hub.wraps.rules import cred_epoch  # noqa: PLC0415
+
+    studio = Studio(desk)
+    _first_key(studio)
+    result = _concurrent(
+        studio, _demotion(studio, studio.scene.admin), _rotation(studio, 2, []), waits_on=OWNER_RELATIONS
+    )
+    assert isinstance(result, HubError)
+    assert result.code in ("forbidden", "not_found")
+    with studio.hub.pool.connection() as connection:
+        assert cred_epoch(connection, studio.org) == 1
+
+
+def test_a_device_that_may_not_write_for_the_organization_takes_no_lock_of_it(desk: Any) -> None:
+    """`PUT /v1/device/credentials/{org}/...` checks the writer before it takes the owner's lock: a device that does
+    not hold the organization's key is refused `403` at once while another transaction holds the organization's row -
+    it never waits on that row (nothing waits behind it in `pg_locks`), so no device stalls the writes of an owner it
+    may not write for."""
+    import threading  # noqa: PLC0415
+
+    studio = Studio(desk)
+    _first_key(studio)
+    stranger = desk.stranger_device()
+    record = _record(studio, stranger)
+    answers: list[Any] = []
+
+    def write() -> None:
+        body = {"record": record, "expected_version": 0, "request_id": str(uuid7())}
+        answers.append(desk.client(stranger).put(f"/v1/device/credentials/{studio.org}/{KIND}", json=body))
+
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (studio.org,))
+        mine = connection.info.backend_pid
+        writer = threading.Thread(target=write)
+        writer.start()
+        writer.join(timeout=10)
+        assert not writer.is_alive(), "the refused device waited on the organization's row"
+        waiting = connection.execute(
+            "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE l.locktype = 'tuple'"
+            " AND c.relname = 'org' AND l.pid <> %s",
+            (mine,),
+        ).fetchone()
+        assert waiting == (0,)
+    [answer] = answers
+    assert answer.status_code == 403
+
+
+def test_a_device_write_that_waited_for_a_demotion_of_the_requesting_admin_is_refused(desk: Any) -> None:
+    """The device's write of the organization's record answering an admin's `program.login`
+    (`PUT /v1/device/credentials/{org}/openai_subscription`) is authorized under the owner's lock
+    (`writer` first, then `records.lock_owner`, then the writer, the request and its admin again): a demotion of the
+    requesting admin holds the organization's row and commits while the write waits behind it (shown in `pg_locks`),
+    and the write is refused - no record of the organization is stored."""
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    record = _record(studio, scene.device)
+    answers: list[Any] = []
+    writer = threading.Thread(target=lambda: answers.append(_store(studio, record, 0, request_id=request_id)))
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        _demotion(studio, second)(connection)
+        mine = connection.info.backend_pid
+        writer.start()
+        deadline = time.monotonic() + 10
+        while True:
+            with studio.hub.pool.connection() as watch:
+                waiting = watch.execute(
+                    "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation"
+                    " JOIN pg_stat_activity a ON a.pid = l.pid WHERE l.locktype = 'tuple' AND c.relname = 'org'"
+                    " AND l.pid <> %s AND a.wait_event_type = 'Lock'",
+                    (mine,),
+                ).fetchone()
+            if waiting is not None and int(waiting[0]) > 0:
+                break
+            assert time.monotonic() < deadline, "the device's write never waited on the organization's row"
+            time.sleep(0.005)
+        assert answers == []
+    writer.join(10)
+    [answer] = answers
+    assert answer.status_code == 403
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE owner_id = %s AND kind = %s", studio.org, KIND) == [
+        (0,)
+    ]
+
+
+def test_a_deletion_that_waited_for_a_transfer_of_its_record_is_refused(desk: Any) -> None:
+    """Review 2 of #2266 at 64ec091 (a risk before this pull request): `DELETE /v1/subscriptions/{id}` authorizes the
+    deletion for the owner it read (`orgowned.manageable`) before the owner's lock. A transfer that moves the record to
+    the organization commits while the deletion waits on that lock (shown in `pg_locks`): the deletion finds the record
+    under another owner and is `404 not_found` (`records.delete_identity` deletes only for the authorized owner) - the
+    moved record stays."""
+    from agent_hub.credentials import records  # noqa: PLC0415
+    from agent_hub.errors import HubError  # noqa: PLC0415
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _further(studio, admin)
+    job = _job(studio, admin, "to_org", record_id, "domain=example.com")
+    moved = studio.desk.record(
+        studio.org_actor,
+        "claude_subscription",
+        version=2,
+        epoch=1,
+        author=admin,
+        key=studio.org_key(1),
+        body={"kind": "oauth_login"},
+        record_id=record_id,
+    )
+
+    def delete(connection: Any) -> Any:
+        identity = orgowned.manageable(connection, UUID(record_id), UUID(admin.id), enabled=True)
+        actor = records.Author(id=UUID(admin.id), kind="user", sig_public=b"")
+        return records.delete_identity(
+            connection, identity, actor=actor, now=studio.hub.clock(), root_key=studio.hub.config.platform_root_key
+        )
+
+    result = _concurrent(studio, _put_item(studio, admin, job, moved, 1), delete, waits_on=OWNER_RELATIONS)
+    assert isinstance(result, HubError)
+    assert result.code == "not_found"
+    assert studio.rows("SELECT owner_kind, version FROM hub.credential WHERE id = %s", record_id) == [("org", 2)]
+
+
+@pytest.mark.parametrize("first", ["renewal", "item"])
+def test_an_item_and_a_renewal_of_its_login_wait_for_each_other_and_check_again(desk: Any, first: str) -> None:
+    """The item's write and the renewal of the login (`records.put_record`) both take the person's lock before the
+    record's: whichever runs second waits and then reads the record again - an item after a renewal is
+    `version_conflict` (the client seals the renewed version), a renewal after the move finds no own record to renew.
+    Never a deadlock, never two copies."""
+    from agent_hub.errors import HubError  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    job = _job(studio, admin, "to_org", record_id)
+    _online(studio, studio.scene.device)
+    renewed = studio.desk.record(admin, KIND, author=studio.scene.device, version=2, record_id=record_id)
+    item = _put_item(studio, admin, job, _record(studio, admin, version=2, record_id=record_id), 1)
+    if first == "renewal":
+        result = _concurrent(studio, _renewal(studio, renewed, 1), item, waits_on=OWNER_RELATIONS)
+        assert isinstance(result, HubError)
+        assert (result.code, result.detail) == ("version_conflict", {"expected": 2})
+        assert _owner(studio, record_id) == [(admin.id, "user", True, 2)]
+        sealed = _record(studio, admin, version=3, record_id=record_id)
+        assert _item(studio, admin, job, sealed, 2).json() == {"state": "done", "version": 3}
+    else:
+        result = _concurrent(studio, item, _renewal(studio, renewed, 1), waits_on=OWNER_RELATIONS)
+        assert isinstance(result, HubError)
+        assert result.code == "version_conflict"
+        assert _owner(studio, record_id) == [(studio.org, "org", True, 2)]
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(1,)]
+
+
+@pytest.mark.parametrize("first", ["rotation", "item"])
+def test_an_item_and_a_rotation_of_the_organizations_key_wait_for_each_other_and_check_again(
+    desk: Any, first: str
+) -> None:
+    """The rotation of the organization's key (`orgowned.rotate_org`) takes the organization's lock before its records,
+    the item both owners' locks first: the second one waits and checks again - an item sealed under the epoch the
+    rotation replaced is refused and moves nothing (sealed under the new epoch it moves), and a rotation that lists
+    the organization's records without the login the item just moved is `version_conflict`."""
+    from agent_hub.errors import HubError  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    job = _job(studio, admin, "to_org", record_id)
+    item = _put_item(studio, admin, job, _record(studio, admin, version=2, record_id=record_id), 1)
+    if first == "rotation":
+        result = _concurrent(studio, _rotation(studio, 2, []), item, waits_on=OWNER_RELATIONS)
+        assert isinstance(result, HubError)
+        assert _owner(studio, record_id) == [(admin.id, "user", True, 1)]
+        sealed = _record(studio, admin, version=2, record_id=record_id, epoch=2)
+        assert _item(studio, admin, job, sealed, 1).json() == {"state": "done", "version": 2}
+    else:
+        result = _concurrent(studio, item, _rotation(studio, 2, []), waits_on=OWNER_RELATIONS)
+        assert isinstance(result, HubError)
+        assert result.code == "version_conflict"
+        from agent_hub.wraps.rules import cred_epoch  # noqa: PLC0415
+
+        with studio.hub.pool.connection() as connection:
+            assert cred_epoch(connection, studio.org) == 1  # the rotation wrote nothing
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(1,)]
+
+
+def test_items_of_both_directions_take_the_owners_in_one_order(desk: Any) -> None:
+    """A move to the organization and a move back of another record of the same person at the same time: both items
+    lock the person and the organization in the order of their IDs, whatever their direction, so the second waits for
+    the first and both end done - never a deadlock."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    forth, back = _further(studio, admin), _further(studio, admin)
+    first = _job(studio, admin, "to_org", back, "domain=example.com")
+
+    def org_sealed(record_id: str, version: int) -> Json:
+        return studio.desk.record(
+            studio.org_actor,
+            "claude_subscription",
+            version=version,
+            epoch=1,
+            author=admin,
+            key=studio.org_key(1),
+            body={"kind": "oauth_login"},
+            record_id=record_id,
+        )
+
+    assert _item(studio, admin, first, org_sealed(back, 2), 1).json() == {"state": "done", "version": 2}
+    to_org = _job(studio, admin, "to_org", forth, "domain=example.com")
+    to_user = _job(studio, admin, "to_user", back, f"back={first}")
+    returned = studio.desk.record(admin, "claude_subscription", record_id=back, version=3, body={"kind": "oauth_login"})
+    towards = _put_item(studio, admin, to_org, org_sealed(forth, 2), 1)
+    # the second item waits on an owner's row (`hub.principal` or `hub.org`), never on the other item's record
+    result = _concurrent(studio, towards, _put_item(studio, admin, to_user, returned, 2), waits_on=OWNER_RELATIONS)
+    assert result.version == 3
+    owners = studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE id = ANY(%s::uuid[])", [forth, back])
+    assert sorted(owners) == sorted([(forth, "org"), (back, "user")])
