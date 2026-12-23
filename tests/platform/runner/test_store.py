@@ -399,6 +399,9 @@ TABLES = {
     # 0059_moved_target (ADR-497): the last turn end of a session checked for a moved target branch as its reason;
     # 0062_moved_target_turn_start: the start of the turn that check read, confirmed by a second check
     "moved_target": ["session_id", "message_id", "final", "answers", "pulls", "updated_at", "turn_start", "confirmed"],
+    # 20261223111312_session_question_rule (ADR-2194): what the newest start of a main session handed its guest of the
+    # hub's question rule
+    "session_question_rule": ["session_id", "reasons", "updated_at"],
     # 0054 (HOT-53): what became of the pull requests of this device's tasks and the hub's answer for their task
     "pr_outcome": [
         "operation_id",

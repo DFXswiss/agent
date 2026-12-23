@@ -2377,6 +2377,10 @@ wipe never changes the identity (legacy rule).
   - Notes: `failure_detail` text NULL (same migration): for a start refused for capacity the refused resource (`details.capacity`, e.g. `disk`); a parent's `get_subagent_result` names both (`subagents.retries`).
   - Notes: `retry_decided` text NULL CHECK in (`attempt`,`none`) (same migration): the hub's decision about a child refused for capacity, kept once the device first saw it in `refused_children` (the hub lists it while the child's parent has not ended); NULL: not decided yet.
   - Notes: the same runner migration adds `remote_child.retry_of` uuid NULL: for the hub's next attempt of a child a device refused for capacity, the first child of the chain, the session ID the parent holds.
+- Table: `session_question_rule` (ADR-2194, runner migration `20261223111312_session_question_rule`)
+  - Columns: `session_id` uuid PK, `reasons` jsonb NULL (CHECK an array), `updated_at` timestamptz default `now()`
+  - Notes: per main session of this device, the reasons of the hub's question rule its newest start handed to the guest (`question_rule` of the device state), or NULL when that start handed none; written again by every start, also of a resumed session.
+    The pre-check of `human.question`, `human.approval` and `person.request` (`agent_runner.rules.questions.check`) refuses a question whose `reason` is none of these reasons and checks nothing for a session with NULL or without a row; the row holds no content of the session.
 - Table: `prompt_delivery`
   - Columns: `event_id` PK, `session_id`, `state` CHECK in (`pending`,`registered`,`typed`,`accepted`,`refused`,`failed`,`withdrawn`), `via_agent` bool (the hub reported the author's agent, KOR-46), `updated_at`
   - Notes: `withdrawn`: final, never handed to a guest (ADR-083 §3)

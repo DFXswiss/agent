@@ -973,6 +973,14 @@ class Estate:
                 (org, wg, new_id(), new_id(), now, now, new_id()),
             ),
             (
+                # a case of the early-stop check, as the guest's report stored it (#2194), with the kind of the early
+                # stop and the `seq` of the turn's end the table's check asks of a `found` row
+                "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause,"
+                " turn_at, turn_seq, at) SELECT c, c, %s, %s, %s, %s, 'found', 1, 'question', %s, 1, %s"
+                " FROM (SELECT %s::uuid AS c) k",
+                (org, wg, new_id(), new_id(), now, now, new_id()),
+            ),
+            (
                 # the merge freeze of the organization (ADR-1660 section 6)
                 "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, %s)",
                 (org, writer.id, now),
