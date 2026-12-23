@@ -48,7 +48,7 @@ carry it, so each slow statement is told apart as a test's own SQL or as hub wor
 **Machine.** The same line names the pressure of the machine when the record was made (`pressure`): the share of the
 last 10 s in which a task waited for a CPU or for I/O (Linux's pressure stall information) and the load of the last
 minute. It decides nothing and exempts nothing; it shows whether a slow statement met a machine whose CPUs or disk
-were saturated (the shards run four workers beside the PostgreSQL service on one runner), so its cause is told apart by
+were saturated (the shards run two workers beside the PostgreSQL service on one runner), so its cause is told apart by
 evidence.
 
 Only a test of the timing machinery itself makes a statement slow on purpose (`pg_sleep` on the server) to prove that

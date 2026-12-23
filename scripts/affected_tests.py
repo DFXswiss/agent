@@ -103,20 +103,28 @@ WHOLE_READ = ("contracts", "images")
 DATA_SUFFIXES = (".json", ".md", ".txt", ".toml", ".yaml", ".yml", ".sql", ".sh", ".in")
 """Source files besides modules that can name other files (`ORIGIN.json` names the hub files the runner copies)."""
 DATA_LIMIT = 1_000_000
-SHARD_SECONDS = 360.0
+SHARD_SECONDS = 180.0
 """The measured worker-seconds of `tests/platform/shard_seconds/` (under coverage, `scripts/pytest_shard.py`) one
-platform shard may hold. GitHub's runners differ in speed by up to 1.6 times: in the pull request run of 9 December
+platform shard may hold: 90 per worker of `SHARD_WORKERS`, as many as each of the four workers of a shard held when the
+figures below were measured (360 per shard of four), so a shard of two workers takes no longer than one of four did on
+the same runner. GitHub's runners differ in speed by up to 1.6 times: in the pull request run of 9 December
 (48185335087, nineteen shards dealt by the table of 8 December) a shard of 627 worker-seconds (by the table renewed that
 day) took 467 s of tests and ran out of its 9 minutes, one of 586 took 305 s, and one of 811 passed. On 14 December the
 runners were slower still: in the manual run 49291998056 on staging, thirty-nine shards of 484 worker-seconds each (490
 held 0.745 s per worker-second within the 390 s the job leaves after its setup) took 419 to 441 s of tests where they
 finished, 0.87 to 0.91 s per worker-second, and thirty-three ran out of their 9 minutes, most of them past 95 % of their
-tests (465 s for 96 %: about 1.0 s per worker-second), after 87 to 144 s of setup. 360 take at most 360 s at that rate,
+tests (465 s for 96 %: about 1.0 s per worker-second), after 87 to 144 s of setup. 360 took at most 360 s at that rate,
 504 s with the longest setup seen, 7 % below the 9 minutes; on the 8 December fit (112 s + 0.313 s per worker-second)
-they take about 225 s."""
-SHARD_WORKERS = 4
-"""The xdist workers of a shard (`-n 4` in the job `runner` of `platform-runner.yml`), whose worker-seconds
-`SHARD_SECONDS` bounds."""
+they took about 225 s. Those figures are of four workers; two workers with half the worker-seconds each hold the same
+90 per worker, so the same bounds hold for them at most."""
+SHARD_WORKERS = 2
+"""The xdist workers of a shard (`-n 2` in the job `runner` of `platform-runner.yml`), whose worker-seconds
+`SHARD_SECONDS` bounds. Four workers beside the PostgreSQL service on a runner's four CPUs made the hub's statements
+wait for a CPU and the disk, as in the job `realhub` (`REALHUB_WORKERS`): in the release suites of staging 43e2a805
+(run 51277376431) `COMMIT`, the pool's reset (`RESET ALL; SET ROLE NONE`) and an `INSERT INTO hub.audit` took 100 to
+600 ms in the shards at a load of up to 6.1, a CPU stall of up to 32 % and an I/O stall of up to 44 %, and four shards
+ran out of their 9 minutes. The 100 ms statement budget stays as it is; the shards run half the workers each
+instead."""
 REALHUB_WORKERS = 2
 """The xdist workers of a part of the job `realhub` (`-n 2`): the tests of `tests/platform/tool/realhub` serve a hub,
 the agent tool and device doubles in one test process each, and four of them beside the PostgreSQL service on a
@@ -153,14 +161,15 @@ TIMING_MARK = re.compile(r"^[ \t]*@?pytest\.mark\.timing\b|^pytestmark\b.*\btimi
 """A test file with a test marked `timing`: a line that starts with the decorator `@pytest.mark.timing`, with the mark
 as an item of a `pytestmark` list, or is a one-line `pytestmark` that names it (a mention inside a string or a comment
 is none)."""
-MAX_SHARDS = 128
-"""The most shards a run gets, also the whole suite (`.github/workflows/platform-runner.yml`, a manual run): half of
-the 256 jobs GitHub allows in one matrix, and about seven rounds of the organization's 20 concurrent GitHub jobs; the
-rest wait for a runner, which no job's time limit counts (ADR-552). No constant names the count of the whole suite:
-`plan` computes it from the committed table on every run (`shard_count`), so a new test file raises it by itself. A
-pinned count goes stale as test files are added: on 14 December the table renewed from 10 December lacked 388 test
-files, which put each of twenty-eight shards at up to 672 worker-seconds, and every shard of the manual run 49248094058
-on develop ran out of its 9 minutes."""
+MAX_SHARDS = 192
+"""The most shards a run gets, also the whole suite (`.github/workflows/platform-runner.yml`, a manual run): three
+quarters of the 256 jobs GitHub allows in one matrix, and about ten rounds of the organization's 20 concurrent GitHub
+jobs; the rest wait for a runner, which no job's time limit counts (ADR-552). It was 128 while a shard ran four workers;
+with two (`SHARD_WORKERS`) the whole suite of develop 4ef743ad needs 125 shards instead of 64. No constant names the
+count of the whole suite: `plan` computes it from the committed table on every run (`shard_count`), so a new test file
+raises it by itself. A pinned count goes stale as test files are added: on 14 December the table renewed from 10
+December lacked 388 test files, which put each of twenty-eight shards at up to 672 worker-seconds, and every shard of
+the manual run 49248094058 on develop ran out of its 9 minutes."""
 LEGACY_PACKAGES = ("agent_cli", "agent_core")
 """Packages of the legacy suite (`test.yml`): a platform test runs for them only when it uses them (`dependents`)."""
 PLATFORM_SOURCES = (

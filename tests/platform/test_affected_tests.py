@@ -5,6 +5,7 @@ old state: there was no such selection, every develop merge into a branch was fo
 from __future__ import annotations
 
 import importlib.util
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -359,6 +360,13 @@ def test_the_whole_suite_gets_the_fewest_shards_its_measured_seconds_allow() -> 
         room = (count - len(alone)) * SCRIPT.SHARD_SECONDS - rest
         added = [f"new/test_{index}.py" for index in range(int(room // SCRIPT.SHARD_PLUGIN.DEFAULT_SECONDS) + 1)]
         assert SCRIPT.shard_count([*files, *added], seconds) > count
+    # the bounds below were measured with four workers per shard; a shard of `SHARD_WORKERS` holds no more per worker
+    # than each of those four did (360 / 4), and the job `runner` starts exactly that many workers
+    assert SCRIPT.SHARD_SECONDS / SCRIPT.SHARD_WORKERS <= 360 / 4
+    workflow = (REPO_ROOT / ".github/workflows/platform-runner.yml").read_text(encoding="utf-8")
+    assert re.findall(r"-p pytest_shard -n (\d+)\s+--ignore=tests/platform/tool/realhub", workflow) == [
+        str(SCRIPT.SHARD_WORKERS)
+    ]
     # 10 % below the 360 s of tests estimated on 8 December, by the fit and by the plain ratio of that day
     assert max(112 + 0.313 * SCRIPT.SHARD_SECONDS, 0.442 * SCRIPT.SHARD_SECONDS) <= 0.9 * 360
     # within the 390 s of tests a 9-minute job leaves after 2.5 minutes of setup, also on the slowest runner of

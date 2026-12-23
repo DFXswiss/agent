@@ -29,7 +29,7 @@ A shard collects only its own test files where it can know them before collectio
 (`SECONDS_FILE` lies in the rootdir, `tests/platform`), `pytest_configure` lists the test files below the arguments of
 the run (`python_files`, the list `scripts/affected_tests.py` counts the shards of) and deals them out with `assign`,
 and `pytest_ignore_collect` skips every listed file of another shard below a directory argument. Collecting a file
-imports it with pytest's assertion rewriting, under the tracer of `coverage run`, in each of the four xdist workers:
+imports it with pytest's assertion rewriting, under the tracer of `coverage run`, in each xdist worker of a shard:
 without the listing the workers of a shard would collect the whole suite for its own files before the first test, and
 pytest prints nothing until then (its header waits for the collection). The listing depends only on the checkout, the
 arguments and the table, so every runner and every worker computes the same assignment. A collected file the listing
