@@ -6,6 +6,8 @@
 // workgroup with their full list; a member's page without actions, a failed read, an unknown rule and a reader
 // without the organization's scope.
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, MemoryRouter, Outlet, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -37,6 +39,7 @@ import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { putSealed, sealed, setSwitch } from '../../core/work/fixtures';
 import { taskRow, taskWorld, type TaskWorld } from '../../core/tasks/world';
 import { appStandIn } from '../app-stand-in';
+import { WEB_DIR } from '../../helpers';
 
 // a reader of two workgroups: the choice of the runs' workgroup is shown (`readableWorkgroups` of the log otherwise)
 const readable = vi.hoisted(() => ({ extra: null as string | null, none: false }));
@@ -437,6 +440,37 @@ describe('the organization page of the rules', () => {
     expect(await screen.findByTestId('automation.org.not-open')).toBeInTheDocument();
     // nothing of the organization is read for such a reader
     expect(t.client.calls.length).toBe(before);
+  });
+});
+
+describe('the controls the volume gate waits for', () => {
+  it('render on both landing pages with more than ten rules, as the volume spec names them', async () => {
+    // `primary` of the two landing views of `e2e/volume/automation.spec.ts`, which cannot run on one core here: each
+    // must stand on the page, or the gate waits for a control that never appears
+    const spec = readFileSync(join(WEB_DIR, 'e2e/volume/automation.spec.ts'), 'utf8');
+    const primary = new Map(
+      [...spec.matchAll(/id: '(route:[^']+)',[\s\S]*?primary: \(page\) => page\.getByTestId\('([^']+)'\)/g)].map(
+        (found) => [found[1]!, found[2]!],
+      ),
+    );
+    const views = [
+      ['route:/o/:org/settings/automation', (t: World) => org(t), 'automation.org'],
+      [
+        'route:/o/:org/topics/:topic/automation',
+        (t: World) => `/o/${t.org}/topics/${TOPIC}/automation`,
+        'automation.topic',
+      ],
+    ] as const;
+    for (const [route, path, testId] of views) {
+      const control = primary.get(route);
+      expect(control, route).toBeDefined();
+      const t = await world();
+      hub(t, { live: Array.from({ length: 12 }, (_, index) => rule(t, id(index))) });
+      mount(t, path(t));
+      await ready(testId);
+      expect(screen.getByTestId(control!)).toHaveAttribute('href');
+      cleanup();
+    }
   });
 });
 
