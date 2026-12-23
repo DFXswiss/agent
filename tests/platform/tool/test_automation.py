@@ -254,9 +254,16 @@ def test_a_replace_without_a_version_reads_the_rules_version_first(monkeypatch: 
     assert hub.calls[-1][2]["expected_version"] == 7
     for version in (None, True, "7", -1, 2**31):
         hub = Hub({"GET /v1/orgs/": {"rule": {"rule_id": RULE, "version": version}}})
-        assert _refused(
-            lambda hub=hub: automation.rule_save(hub, ORG, rule=RULE, trigger="task_created", actions=['{"kind": "offer"}'])  # type: ignore[arg-type]
-        )[1] == "response_invalid"
+        refused = _refused(
+            lambda hub=hub: automation.rule_save(
+                hub,  # type: ignore[arg-type]
+                ORG,
+                rule=RULE,
+                trigger="task_created",
+                actions=['{"kind": "offer"}'],
+            )
+        )
+        assert refused[1] == "response_invalid"
         assert [call[0] for call in hub.calls] == ["GET"]
 
 

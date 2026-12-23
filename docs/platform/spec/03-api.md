@@ -2338,7 +2338,8 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
   - Body / response: `{}` → `{type}`: an archived type stays on its tasks and is offered no more; restoring needs room among the live types
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/types`
   - Right: org:member
-  - Body / response: → `{topic: {topic_id, listed, types:[{issue_type, type_id|null, hidden}], offered, hidden, version}}`: the types the topic offers in their order (`listed` false: no list, the five built-in types); `offered` and `hidden` are the hub's numbers; `version` the version of the list (`hub.topic_type_list`, counted once per transaction that changed it; 0: no list); at most 105 entries (the query's LIMIT).
+  - Body / response: → `{topic: {topic_id, listed, types:[{issue_type, type_id|null, hidden}], offered, hidden, version}}`: the types the topic offers in their order (`listed` false: no list, the five built-in types); `offered` and `hidden` are the hub's numbers; at most 105 entries (the query's LIMIT).
+    `version` is the version of the list (`hub.topic_type_list`, counted once per transaction that changed it; 0: no list), which a write names as `expected_version`.
     A route of its own beside `GET …/topics/{topic}/work`: the list is read and written whole by admins and grows to 105 entries, while `topic_work` is the small summary of a topic that `GET …/topics/work` pages through
 - Endpoint: `PUT /v1/orgs/{org}/topics/{topic}/types`
   - Right: org:admin

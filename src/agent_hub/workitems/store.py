@@ -390,6 +390,15 @@ def _list_version(connection: Connection, topic: UUID) -> int:
     return 0 if found is None else int(found[0])
 
 
+def _checked_version(connection: Connection, topic: UUID, expected: int | None) -> int:
+    """The stored version of the topic's list, read under the writer's locks; another one than `expected` (when named)
+    is `409 version_conflict` with the stored one (`put_topic_types`)."""
+    version = _list_version(connection, topic)
+    if expected is not None and expected != version:
+        raise HubError("version_conflict", detail={"expected": version})
+    return version
+
+
 def _topic_types_json(topic: UUID, rows: Sequence[tuple[Any, ...]], version: int) -> dict[str, Any]:
     if not rows:
         items = [{"issue_type": code, "type_id": None, "hidden": False} for code in BUILT_IN]
@@ -446,9 +455,7 @@ def put_topic_types(
         raise HubError("not_found")
     _lock_config(connection, org)
     rows = _topic_rows(connection, topic, " FOR UPDATE")
-    version = _list_version(connection, topic)
-    if expected_version is not None and expected_version != version:
-        raise HubError("version_conflict", detail={"expected": version})
+    version = _checked_version(connection, topic, expected_version)
     stored = {
         (issue_type, type_id): (row_id, position, hidden_at)
         for row_id, issue_type, type_id, position, hidden_at in rows

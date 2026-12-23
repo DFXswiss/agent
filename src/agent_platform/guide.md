@@ -818,7 +818,8 @@ A rule offers an agent but starts none: the person it offers it to answers the o
 Names and descriptions of rules are encrypted here.
 A save replaces the version it names (`--expected-version`, the one `automation show` answered; without it the version
 read right before the save): a rule saved since is refused with hub_refused/version_conflict and nothing is written;
-read it again. `topic types --offer` takes `--expected-version` the same way.
+read it again.
+`topic types --offer` takes `--expected-version` the same way.
 
 ```sh
 agent-platform automation catalog --org <org_id>              # triggers, actions and the three ready rules

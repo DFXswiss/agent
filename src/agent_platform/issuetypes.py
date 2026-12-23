@@ -497,9 +497,7 @@ def register(tree: Tree) -> None:
         tree,
         topics,
         "types",
-        lambda account, args, _context: topic_types(
-            account, args.org, args.topic, args.offer, args.expected_version
-        ),
+        lambda account, args, _context: topic_types(account, args.org, args.topic, args.offer, args.expected_version),
         "the issue types a topic offers; --offer writes the list (admins)",
         writes=True,
         example="agent-platform topic types --org <org_id> --topic <topic_id> --offer story,bug,-task",
