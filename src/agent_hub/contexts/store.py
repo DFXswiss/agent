@@ -732,8 +732,10 @@ def link_pr(
         raise _invalid("/epoch")
     places = [(epoch, tag), *aliases]
     # the rows of the pull request's links are locked before the audit lock of the link's own audit (the lock order of
-    # the link writers, `watch._reread`); after it only this request's link is marked (`same.join`: the row the insert,
-    # or `_link_pr`'s lock before its audit, holds), and the `pr.same` rows are appended last
+    # the link writers, `watch._reread`); after it only rows this request holds are marked: its own link (`same.join`:
+    # the row the insert, or `_link_pr`'s lock before its audit, holds) and the links `same.marked` or `same.group`
+    # locked (`same.settle`); the `pr.same` rows are appended last, one per link whose mark the request changed in the
+    # end (`same.net`)
     # without `aliases` the link's own group is locked too (`same.group`): replacing a person's link gives it the time
     # of now, so the oldest of the held links is chosen again afterwards (`same.settle`, the invariant of `same`)
     found = (
@@ -742,9 +744,9 @@ def link_pr(
         else same.group(connection, session.wg_id, (epoch, tag))
     )
     replayed = _link_pr(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects)
-    joined = same.join(connection, session.wg_id, (epoch, tag), found)
-    settled = same.settle(connection, session.wg_id, found.held | {(epoch, tag)})
-    changes = [*found.changes, *joined, *settled]
+    same.join(connection, session.wg_id, (epoch, tag), found)
+    same.settle(connection, session.wg_id, found.held | {(epoch, tag)})
+    changes = same.net(connection, session.wg_id, found, found.held | {(epoch, tag)})
     if changes:
         actor = same.Actor("device", device, session.org_id, session_id=session.session_id, device_id=device)
         same.audit(connection, session.wg_id, actor, changes, now=now)

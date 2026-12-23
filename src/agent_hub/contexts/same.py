@@ -60,8 +60,8 @@ change the time of a stored link, so they cannot break the invariant.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -127,12 +127,13 @@ request wait for each other instead of deadlocking): by the primary key and the 
 
 @dataclass(frozen=True)
 class Recorded:
-    """What `marked` did: the links it changed, the oldest link of the pull request it found (None: no link) and the
-    links it holds locked."""
+    """What `marked` did: the links it changed, the oldest link of the pull request it found (None: no link), the
+    links it holds locked and their marks before it changed any (`net`)."""
 
     changes: list[Change]
     root: tuple[int, str] | None
     held: frozenset[tuple[int, str]]
+    before: Mapping[tuple[int, str], tuple[int, str] | None] = field(default_factory=dict)
 
 
 def record(connection: Connection, wg_id: UUID, places: Sequence[tuple[int, str]]) -> list[Change]:
@@ -187,12 +188,13 @@ def marked(connection: Connection, wg_id: UUID, places: Sequence[tuple[int, str]
     serialize(connection, wg_id)
     rows = _locked(connection, wg_id, named)
     held = frozenset((int(row[0]), str(row[1])) for row in rows)
+    before = _marks(rows)
     if not rows:
-        return Recorded([], None, held)
+        return Recorded([], None, held, before)
     oldest = min(rows, key=_age)
     root = (int(oldest[0]), str(oldest[1]))
     if len(rows) < 2:
-        return Recorded([], root, held)
+        return Recorded([], root, held, before)
     changes: list[Change] = []
     for row in rows:
         key = (int(row[0]), str(row[1]))
@@ -205,7 +207,7 @@ def marked(connection: Connection, wg_id: UUID, places: Sequence[tuple[int, str]
             (None if target is None else target[0], None if target is None else target[1], wg_id, *key),
         )
         changes.append(Change(epoch=key[0], tag=key[1], task_id=row[2], same=target))
-    return Recorded(changes, root, held)
+    return Recorded(changes, root, held, before)
 
 
 def group(connection: Connection, wg_id: UUID, key: tuple[int, str]) -> Recorded:
@@ -219,7 +221,29 @@ def group(connection: Connection, wg_id: UUID, key: tuple[int, str]) -> Recorded
     if not rows:
         return Recorded([], None, held)
     oldest = min(rows, key=_age)
-    return Recorded([], (int(oldest[0]), str(oldest[1])), held)
+    return Recorded([], (int(oldest[0]), str(oldest[1])), held, _marks(rows))
+
+
+def _marks(rows: Sequence[tuple[Any, ...]]) -> dict[tuple[int, str], tuple[int, str] | None]:
+    """The mark of each locked link, as it was before the request changed any (`Recorded.before`)."""
+    return {(int(row[0]), str(row[1])): None if row[5] is None else (int(row[4]), str(row[5])) for row in rows}
+
+
+def net(connection: Connection, wg_id: UUID, found: Recorded, keys: frozenset[tuple[int, str]]) -> list[Change]:
+    """The changes a request made to the marks of `keys` - the links `marked` or `group` locked and the request's own
+    link - as they stand now against the marks before it (`found.before`; a link the request inserted had none): one
+    change per link whose mark differs, none for a link marked and marked back. The request audits these alone, so a
+    mark that a later step of the same request replaced (`settle` after `marked`) is never audited."""
+    rows = connection.execute(
+        _HELD, {"wg": wg_id, "epochs": [key[0] for key in keys], "tags": [key[1] for key in keys]}
+    ).fetchall()
+    changes: list[Change] = []
+    for row in sorted(rows, key=lambda row: (int(row[0]), str(row[1]).encode())):
+        key = (int(row[0]), str(row[1]))
+        now = None if row[5] is None else (int(row[4]), str(row[5]))
+        if now != found.before.get(key):
+            changes.append(Change(epoch=key[0], tag=key[1], task_id=row[2], same=now))
+    return changes
 
 
 _HELD = (

@@ -592,6 +592,28 @@ def test_a_device_replacing_the_oldest_person_link_keeps_the_oldest_link_counted
     assert (page["counts"]["open"], page["counts"]["stale"]) == (1, 1)
 
 
+def test_a_replacement_audits_only_the_final_mark_of_each_link(ops: Ops) -> None:
+    """Review 2 at 4ea07767: a person's link is the oldest, a device's newer link under the other epoch is not marked
+    yet, and a device registers the person's tag naming the other one. The request first marks the device's link with
+    the person's, then the replacement makes the device's link the oldest and `settle` marks the other way round: one
+    `pr.same` row, for the one link whose mark changed in the end, and none for the mark that never committed."""
+    scene, desk = ops.scene, ops.desk
+    rotate(ops, 2)
+    task, _session = ops.session()
+    person = {"epoch": 2, "tag": tag(2), "sealed": body(task, scene.writer.id, scene.wg, 2), "task_id": task}
+    assert error(scene.writer.browser.post(f"/v1/workgroups/{scene.wg}/pr-links", json=person))[0] == 201
+    made(ops, 2, 3 * DAY)
+    _second, device = ops.session()
+    assert link(ops, device, 1) == (200, {"replayed": False})
+    made(ops, 1, 2 * DAY)
+    assert stored(ops) == [(1, tag(1), None, None), (2, tag(2), None, None)]
+    assert link(ops, device, 2, aliases=aliases(1)) == (200, {"replayed": False})
+    assert stored(ops) == [(1, tag(1), None, None), (2, tag(2), 1, tag(1))]
+    assert [(row[0], row[2], row[3]) for row in audit_rows(desk, same.SAME)] == [
+        ("device", tag(2), {"epoch": 2, "same_epoch": 1, "same_tag": tag(1)})
+    ]
+
+
 class _EveryWorkgroup:
     """A device view that reads every workgroup (`store.own_session` asks only that)."""
 
@@ -620,6 +642,35 @@ def _told_after(step: str, before: dict[Any, Any], after: dict[Any, Any], told: 
     return told and set(after) <= set(before)
 
 
+def _last_seq(connection: Any) -> int:
+    found = connection.execute("SELECT coalesce(max(seq), 0) FROM hub.audit").fetchone()
+    return int(found[0])
+
+
+def _check_audit(connection: Any, since: int, before: dict[Any, Any], after: dict[Any, Any], path: list[str]) -> None:
+    """The `pr.same` rows of one step are exactly the changes of the marks between before and after it: one row per
+    stored link whose mark differs (a new link had none), with the mark it has now, and none for any other link."""
+
+    def mark(row: tuple[Any, ...] | None) -> tuple[int, str] | None:
+        return None if row is None or row[4] is None else (int(row[3]), str(row[4]))
+
+    expected = sorted(
+        (str(key[1]), key[0], mark(row)) for key, row in after.items() if mark(row) != mark(before.get(key))
+    )
+    rows = connection.execute(
+        "SELECT target_id, detail FROM hub.audit WHERE action = %s AND seq > %s ORDER BY seq", (same.SAME, since)
+    ).fetchall()
+    written = sorted(
+        (
+            str(row[0]),
+            int(row[1]["epoch"]),
+            None if row[1]["same_tag"] is None else (int(row[1]["same_epoch"]), str(row[1]["same_tag"])),
+        )
+        for row in rows
+    )
+    assert written == expected, (path, "the pr.same rows are not the changes of the marks", written, expected)
+
+
 def _check_invariant(connection: Any, wg: UUID, told: bool, path: list[str]) -> None:
     """The invariant of `same` over the stored links of the pull request (module docstring of `same`)."""
     found = _links(connection, wg)
@@ -643,7 +694,8 @@ def _check_invariant(connection: Any, wg: UUID, told: bool, path: list[str]) -> 
 def test_the_invariant_holds_after_every_sequence_of_up_to_three_writes(ops: Ops) -> None:
     """The invariant of `same` (its module docstring) after every step of every sequence of up to three of `STEPS`
     (399 steps), each at its own later time: no mark points to a missing or a marked link, the counted link of each
-    group of marked links is its oldest, and the links the hub was told name one pull request are one counted link.
+    group of marked links is its oldest, and the links the hub was told name one pull request are one counted link;
+    the `pr.same` rows of each step are exactly the changes of the marks of that step, one per link.
     Every sequence runs on one connection and is rolled back to its prefix (savepoints), so the test stays short."""
     scene = ops.scene
     rotate(ops, 2)
@@ -688,13 +740,15 @@ def test_the_invariant_holds_after_every_sequence_of_up_to_three_writes(ops: Ops
         steps = 0
         for step in STEPS:
             with connection.transaction(force_rollback=True):
-                before = _links(connection, wg)
+                before, since = _links(connection, wg), _last_seq(connection)
                 try:
                     with connection.transaction():
                         write(connection, step, start + timedelta(minutes=depth + 1))
                 except HubError:
                     pass  # a refused write (an unlink of no person's link) changes nothing
-                now_told = _told_after(step, before, _links(connection, wg), told)
+                after = _links(connection, wg)
+                _check_audit(connection, since, before, after, [*path, step])
+                now_told = _told_after(step, before, after, told)
                 _check_invariant(connection, wg, now_told, [*path, step])
                 steps += 1
                 if depth < 2:

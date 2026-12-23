@@ -262,8 +262,10 @@ def register(
             connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects
         )
     if links is not None:
-        joined = same.join(connection, session.wg_id, (epoch, tag), links) if inserted else []
-        _mark(connection, session, device, [*links.changes, *joined], now=now)
+        _joined = same.join(connection, session.wg_id, (epoch, tag), links) if inserted else []
+        # one `pr.same` row per link whose mark the request changed in the end (`same.net`)
+        changes = same.net(connection, session.wg_id, links, links.held | {(epoch, tag)})
+        _mark(connection, session, device, changes, now=now)
     return False
 
 
