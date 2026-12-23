@@ -31,7 +31,9 @@ if pgrep -U "$uid" > /dev/null 2>&1; then
 	exit 1
 fi
 rm -rf "$home"
-left=$(find / -xdev -user "$uid" -print -quit 2>/dev/null || true)
+# `/` alone never reaches the Data volume of current macOS (a firmlink to another device, which -xdev does not cross),
+# where the files of an account lie: both are searched
+left=$(find / /System/Volumes/Data -xdev -user "$uid" -print -quit 2>/dev/null || true)
 if [ -n "$left" ]; then
 	echo "uninstall.sh: files of UID $uid are left (first: $left); the account stays" >&2
 	exit 1

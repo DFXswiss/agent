@@ -125,6 +125,26 @@ func TestAStartWithTheImagesAddressIsAccepted(t *testing.T) {
 	}
 }
 
+// The address follows AddressPattern of the contract: https, 1 to 2,040 printable characters without a space.
+func TestTheAddressFollowsTheContractsPattern(t *testing.T) {
+	longest := "https://x/" + strings.Repeat("a", 2038)
+	accepted := []string{"https://executor.example/archive/v1/images/x", longest}
+	refused := []string{longest + "a", "https://", "https://x/a b", "https://x/\x7f", "http://x/a", "https://x/é", " https://x/a"}
+	for _, text := range accepted {
+		if !matchesAddressPattern(text) {
+			t.Errorf("%q was refused", text)
+		}
+	}
+	for _, text := range refused {
+		if matchesAddressPattern(text) {
+			t.Errorf("%q was accepted", text)
+		}
+	}
+	if len(longest) != 2048 || AddressPattern != "^https://[!-~]{1,2040}$" {
+		t.Fatal("the bound is 2,048 characters in all")
+	}
+}
+
 // Boot data of any bytes pass: the launcher checks only the pattern and the length of their b64u and decodes nothing.
 func TestBootDataOfAnyBytesAreAcceptedUnchanged(t *testing.T) {
 	f := load(t)

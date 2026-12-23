@@ -64,9 +64,31 @@ var (
 	imageKeys     = []string{"sha256", "size_bytes"}
 	addressKeys   = []string{"sha256", "size_bytes", "address"}
 	maxImageBytes = int64(1) << 40
-	// addressPattern is the image address of the contract (#2231, ML-05: `$defs/image` address, https only).
-	addressPattern = regexp.MustCompile(`^https://[^\s]{1,2000}$`)
 )
+
+// AddressPattern is the image address of the contract (#2231, ML-05: `$defs/image` address): https and 1 to 2,040
+// printable ASCII characters without a space, at most 2,048 characters in all. RE2 bounds a repetition at 1,000, so
+// validAddress checks it by hand (tests/platform/launcher/test_order_vectors.py compares this text with the contract).
+const AddressPattern = "^https://[!-~]{1,2040}$"
+
+const (
+	addressPrefix  = "https://"
+	addressRestMax = 2040
+)
+
+// matchesAddressPattern is AddressPattern.
+func matchesAddressPattern(text string) bool {
+	rest, ok := strings.CutPrefix(text, addressPrefix)
+	if !ok || len(rest) < 1 || len(rest) > addressRestMax {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		if rest[i] < '!' || rest[i] > '~' {
+			return false
+		}
+	}
+	return true
+}
 
 // Image is an image by its digest and size and, where the hub names one, the address it is fetched from.
 type Image struct {
@@ -90,7 +112,7 @@ type Start struct {
 
 // validAddress is an https address with a host and no user information or fragment.
 func validAddress(text string) bool {
-	if !addressPattern.MatchString(text) {
+	if !matchesAddressPattern(text) {
 		return false
 	}
 	parsed, err := url.Parse(text)

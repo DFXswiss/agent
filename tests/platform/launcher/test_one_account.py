@@ -45,5 +45,6 @@ def test_the_uninstallation_removes_the_one_account() -> None:
     # the account goes only with --vms, after its processes and files: nothing is left to an orphaned UID
     vms = text.index('if [ "${1:-}" != --vms ]')
     assert text.index('dscl . -delete "/Users/$name"') > text.index('rm -rf "$home"') > vms
-    assert 'find / -xdev -user "$uid"' in text
+    # the leftover check searches the Data volume too: `/` alone never reaches it on current macOS (firmlinks)
+    assert 'find / /System/Volumes/Data -xdev -user "$uid" -print -quit' in text
     assert 'pgrep -U "$uid"' in text

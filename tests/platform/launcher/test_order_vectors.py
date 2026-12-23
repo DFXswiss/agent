@@ -13,17 +13,21 @@ anew.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import pytest
+
 from agent_core.signing import HubSigner
-from agent_hub.launcher import orders
+from agent_hub.launcher import models, orders
 from agent_hub.launcher.models import PARAMS
 
 ROOT = Path(__file__).resolve().parents[3]
+CONTRACT = ROOT / "contracts" / "launcher" / "objects.json"
 VECTORS = ROOT / "launcher" / "internal" / "orders" / "testdata" / "vectors.json"
 SEED = bytes(range(32)).hex()
 """A test key of these vectors only; no hub uses it."""
@@ -99,13 +103,69 @@ def test_the_committed_vectors_are_the_hubs_signed_orders() -> None:
     assert json.loads(VECTORS.read_text(encoding="utf-8")) == vectors()
 
 
+def _checked(kind: str, spec: dict[str, Any], boot: bytes | None) -> dict[str, Any]:
+    checked = orders.checked_params(kind, {**spec, **({} if boot is None else {"boot": orders.b64u_encode(boot)})})
+    checked.pop("boot", None)
+    return checked
+
+
+def hub_knows_the_address() -> bool:
+    """Whether the hub's contract has the image's address (#2231, ML-05, adds it to `models.Image`)."""
+    return "address" in models.Image.model_fields
+
+
 def test_the_hubs_contract_admits_every_order_of_a_known_kind() -> None:
+    """Every order of a known kind is one the hub would queue, the start with the image's address included once the
+    hub's contract has the address (#2231); until then the hub refuses that one order, which is asserted, so the state
+    of the contract is visible and nothing is skipped."""
     for name, kind, spec, boot in SPECS:
         if kind not in PARAMS:
             continue
-        checked = orders.checked_params(kind, {**spec, **({} if boot is None else {"boot": orders.b64u_encode(boot)})})
-        checked.pop("boot", None)
-        assert checked == spec, name
+        if "address" in spec.get("image", {}) and not hub_knows_the_address():
+            with pytest.raises(ValueError, match="out of the contract"):
+                _checked(kind, spec, boot)
+            continue
+        assert _checked(kind, spec, boot) == spec, name
+
+
+ADDRESS_PATTERN = "^https://[!-~]{1,2040}$"
+"""The image address of the contract (`$defs/image` `address`, #2231): https and at most 2,048 characters."""
+_GO_PATTERN = re.compile(r'^const AddressPattern = "([^"]+)"$', re.M)
+
+
+def _contract_address_pattern() -> str | None:
+    """The pattern of `$defs/image.address` of contracts/launcher/objects.json, None while the field is not there."""
+    image = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]["image"]
+    address = image.get("properties", {}).get("address")
+    if address is None:
+        return None
+    found: list[str] = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            if isinstance(node.get("pattern"), str):
+                found.append(node["pattern"])
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(address)
+    assert len(found) == 1, address
+    return found[0]
+
+
+def test_the_launchers_address_pattern_is_the_contracts() -> None:
+    match = _GO_PATTERN.search((ROOT / "launcher/internal/orders/orders.go").read_text(encoding="utf-8"))
+    assert match, "orders.go names no AddressPattern"
+    launcher = match.group(1)
+    contract = _contract_address_pattern()
+    if contract is None:
+        # before #2231 is merged: the pattern #2231 adds
+        assert launcher == ADDRESS_PATTERN
+    else:
+        assert launcher == contract
 
 
 def test_the_vectors_cover_every_kind_and_one_kind_the_launcher_refuses() -> None:
