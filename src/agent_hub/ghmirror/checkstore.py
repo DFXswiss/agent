@@ -21,10 +21,9 @@ fixed number of statements, each by GitHub's identifier through a primary key (`
 **The CI state** (`ci_state`): the rule of `agent_hub.pulls.derive.rollup` over the conclusions, `pending` while a
 run has none and for a status `pending`. `ci` counts the newest run of each App and name - the run with the highest ID
 of one `app_id` and `name` on the commit, the rule "the latest check run of a name" of plan section 4.1 - and every
-status; `ci_all` counts every run, as `filter=all` lists them. Which of the two GitHub and the reader follow is what the
-comparison measures (`agent_hub.ghmirror.compare`, cause `rule_all`). A check suite counts in neither, as GitHub's
-rollup counts only runs and statuses. A check is joined to its pull requests by its commit (`gh_pull.head_sha`), never
-by the pull requests its payload names (cap 8: none for a fork's push).
+status. A check suite does not count, as GitHub's rollup counts only runs and statuses. A check is joined to its pull
+requests by its commit (`gh_pull.head_sha`), never by the pull requests its payload names (cap 8: none for a fork's
+push). A consumer reads the state through `agent_hub.ghmirror.ci.head_ci`, never this table directly.
 """
 
 from __future__ import annotations
@@ -102,9 +101,9 @@ HEAD_ROWS = (
 """The runs and statuses of one commit with whether each has an open reason; a status's result is its state, none
 while `pending`."""
 WRITE_CI = (
-    "INSERT INTO hub.gh_ci_head (repository_id, head_sha, ci, ci_counts, ci_all, runs, statuses, unsettled, as_of, seq,"
-    " written_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (repository_id, head_sha) DO UPDATE"
-    " SET ci = EXCLUDED.ci, ci_counts = EXCLUDED.ci_counts, ci_all = EXCLUDED.ci_all, runs = EXCLUDED.runs,"
+    "INSERT INTO hub.gh_ci_head (repository_id, head_sha, ci, ci_counts, runs, statuses, unsettled, as_of, seq,"
+    " written_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (repository_id, head_sha) DO UPDATE"
+    " SET ci = EXCLUDED.ci, ci_counts = EXCLUDED.ci_counts, runs = EXCLUDED.runs,"
     " statuses = EXCLUDED.statuses, unsettled = EXCLUDED.unsettled, as_of = EXCLUDED.as_of, seq = EXCLUDED.seq,"
     " written_at = EXCLUDED.written_at"
 )
@@ -239,11 +238,9 @@ def ci_state(rows: Sequence[Sequence[Any]]) -> dict[str, Any]:
         return row[5] if row[4] == "completed" else None
 
     ci, counts = derive.rollup(result(row) for row in counted)
-    ci_all, _ = derive.rollup(result(row) for row in rows)
     return {
         "ci": ci,
         "ci_counts": counts,
-        "ci_all": ci_all,
         "runs": len(newest),
         "statuses": len(counted) - len(newest),
         "unsettled": sum(1 for row in counted if row[7]),
@@ -264,7 +261,6 @@ def derive_head(step: _Step, repository_id: int, sha: str) -> None:
             sha,
             state["ci"],
             Jsonb(state["ci_counts"]),
-            state["ci_all"],
             state["runs"],
             state["statuses"],
             state["unsettled"],

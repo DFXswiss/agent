@@ -54,12 +54,7 @@ STATE = (
     "SELECT seq, replay_until, clearing, rebuild_requested_at IS NOT NULL, clear_table, cleared_through"
     " FROM hub.gh_position WHERE name = 'projector'"
 )
-NEXT = (
-    "SELECT seq, event, body, received_at, hook_id FROM hub.github_delivery_raw WHERE seq > %s ORDER BY seq LIMIT 1"
-)
-HOOK = "SELECT kind, app_id FROM hub.github_hook WHERE id = %s"
-"""The kind and App of a delivery's hook by its primary key, which S4's answers are counted by
-(`agent_hub.ghmirror.checks.answers`); read only for a delivery of S4's events while its switch is on."""
+NEXT = "SELECT seq, event, body, received_at FROM hub.github_delivery_raw WHERE seq > %s ORDER BY seq LIMIT 1"
 ADVANCE = (
     "UPDATE hub.gh_position SET seq = %s, moved_at = %s,"
     " replay_until = CASE WHEN replay_until <= %s THEN NULL ELSE replay_until END"
@@ -78,8 +73,6 @@ COUNT = (
 totals`) in one statement: a name the outcome's total does not hold yet is added as its own while the outcome holds
 fewer than `totals.NAMES_MAX` names, else to `totals.OTHER`; both reads go by the primary key of `hub.gh_total`."""
 STATEMENTS = (LOCK, STATE, NEXT, ADVANCE, COUNT)
-CHECK_STATEMENTS = (HOOK,)
-"""The projector's own statement of S4 (`tests/platform/hub/ghmirror/test_checks_timing.py` times it)."""
 """The projector's own statements beside those of `store.STATEMENTS`."""
 DATABASE_ERRORS: tuple[type[Exception], ...] = (
     psycopg.OperationalError,
@@ -197,8 +190,8 @@ def _project(
 def project_one(connection: Any, now: datetime, *, checks_on: bool = False) -> Step | None:
     """Take the next step in the caller's transaction: a rebuild's start or a batch of its clearing
     (`agent_hub.ghmirror.rebuild`), else the next stored delivery; None when none waits or another projector runs.
-    `checks_on` (the switch `github_mirror_checks_model`) projects the events of S4 as well and counts their answers
-    (`checks.answers`, outcome `answer`); off, they are skipped as S3a skips them."""
+    `checks_on` (the switch `github_mirror_checks_model`) projects the events of S4 as well
+    (`agent_hub.ghmirror.checks`); off, they are skipped as S3a skips them."""
     if not connection.execute(LOCK).fetchone()[0]:
         return None
     position, replay_until, clearing, requested, table, after = connection.execute(STATE).fetchone()  # seeded
@@ -216,11 +209,6 @@ def project_one(connection: Any, now: datetime, *, checks_on: bool = False) -> S
     outcome, name = _project(connection, delivery, event, body, now, record=not replaying, checks_on=checks_on)
     if not replaying:
         count(connection, outcome, name, now)
-        if checks_on and event in checks.EVENTS and (payload := payload_of(body)) is not None:
-            hook = connection.execute(HOOK, (row[4],)).fetchone()
-            kind, app_id = (None, None) if hook is None else (hook[0], hook[1])
-            for answer in checks.answers(event, payload, kind, app_id):
-                count(connection, "answer", answer, now)
     connection.execute(ADVANCE, (seq, now, seq, seq))
     return Step(seq, "replayed" if replaying else outcome, name)
 

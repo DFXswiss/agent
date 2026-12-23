@@ -5,8 +5,6 @@
     ["context", "text"],
     ["id", "bigint"],
     ["state", "text"],
-    ["sender_id", "bigint"],
-    ["sender_login", "text"],
     ["created_at", "timestamp with time zone"],
     ["fact_digest", "bytea"],
     ["seq", "bigint"],

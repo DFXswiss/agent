@@ -50,13 +50,12 @@ from uuid import UUID
 NAMES_MAX = 60
 """Names of events or actions the total of one outcome keeps; every further name is added to `OTHER`."""
 OTHER = "other"
-OUTCOMES = ("projected", "skipped", "failed", "unreadable", "answer")
-"""The outcomes counted by the name of an event, an action or an answer: a delivery's four, and S4's answers to V1, V4
-and V5 (`agent_hub.ghmirror.checks.answers`)."""
-ROWS_MAX = len(OUTCOMES) * (NAMES_MAX + 1) + 9 + 4 * 8 + 4 * 9 + 10 * 5
-"""Rows `hub.gh_total` holds at most: the names of the five outcomes with `OTHER`, the ties of nine tables, the
-differences found of four subjects by eight causes, the rows of `hub.gh_compare` by four subjects and nine causes and
-the open reasons of ten kinds by five causes (S3a's and S4's)."""
+OUTCOMES = ("projected", "skipped", "failed", "unreadable")
+"""The outcomes of a delivery, counted by the name of its event or action."""
+ROWS_MAX = len(OUTCOMES) * (NAMES_MAX + 1) + 9 + 2 * 7 + 2 * 8 + 10 * 5
+"""Rows `hub.gh_total` holds at most: the names of the four outcomes with `OTHER`, the ties of nine tables (S4 adds
+five), the differences found of two subjects by seven causes, the rows of `hub.gh_compare` by two subjects and eight
+causes and the open reasons of ten kinds (S4 adds five) by five causes."""
 PAGE = 5_000
 """Rows one statement of the check reads."""
 

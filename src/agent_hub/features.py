@@ -355,12 +355,11 @@ them with the pull reader's tables and counts each difference by cause, and the 
 Off, both jobs read and write nothing, and neither the textfile nor the route names the mirror; the rows written while
 it was on stay, and the projector goes on from its position when it is on again."""
 GITHUB_MIRROR_CHECKS_MODEL = "github_mirror_checks_model"
-"""The mirror's checks, statuses, workflow runs and jobs, in comparison (ADR-2032 package S4,
-`agent_hub.ghmirror.checks`): with `github_mirror` on, the job `ghmirror.project` also projects the stored deliveries
-`check_suite`, `check_run`, `status`, `workflow_run` and `workflow_job` into the mirror and derives the CI state of each
-head, counting the answers to V1, V4 and V5 of webhook-facts.md, and the job `ghmirror.compare` compares them with
-`hub.core_check` and the CI state of `hub.core_pull`. Nothing reads them yet, and no route is behind it. Off, these
-events are skipped as before, and the rows written while it was on stay; a rebuild of the mirror
+"""The mirror's checks, statuses, workflow runs and jobs (ADR-2032 package S4, `agent_hub.ghmirror.checks`): with
+`github_mirror` on, the job `ghmirror.project` also projects the stored deliveries `check_suite`, `check_run`, `status`,
+`workflow_run` and `workflow_job` into the mirror and derives the CI state of each head, which a consumer on the hub
+reads through `agent_hub.ghmirror.ci.head_ci`; no route is behind it. Off, these events are skipped as before,
+`head_ci` answers `unknown`, and the rows written while it was on stay; a rebuild of the mirror
 (`agent-hub ghmirror rebuild`) projects the deliveries stored while it was off."""
 PR_OUTCOMES_COMPARE = "pr_outcomes_compare"
 """The outcomes of a task's pull requests from the hub's own state, compared first (ADR-1316 P8, first slice,

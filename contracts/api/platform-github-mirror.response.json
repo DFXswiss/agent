@@ -327,30 +327,6 @@
           "$ref": "#/$defs/differences",
           "description": "Each change of a row to a difference, counted so far by subject and cause."
         },
-        "answers": {
-          "type": "array",
-          "maxItems": 61,
-          "description": "ADR-2032 S4, while the switch github_mirror_checks_model is on (empty while it is off): the stored deliveries of checks and workflow runs and jobs counted by what they answer to V1, V4 and V5 of webhook-facts.md (agent_hub.ghmirror.checks.answers), by name; at most 60 names, every further one under the name other.",
-          "items": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string",
-                "pattern": "^[a-z][a-z0-9_.]{0,128}$"
-              },
-              "count": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 9007199254740991
-              }
-            },
-            "required": [
-              "name",
-              "count"
-            ],
-            "additionalProperties": false
-          }
-        },
         "rebuild": {
           "enum": [
             "none",
@@ -370,7 +346,6 @@
         "reasons",
         "differences",
         "differences_found",
-        "answers",
         "rebuild"
       ],
       "additionalProperties": false
@@ -379,16 +354,14 @@
   "$defs": {
     "differences": {
       "type": "array",
-      "maxItems": 32,
+      "maxItems": 14,
       "items": {
         "type": "object",
         "properties": {
           "subject": {
             "enum": [
               "pull",
-              "review",
-              "check",
-              "ci"
+              "review"
             ]
           },
           "cause": {
@@ -399,8 +372,7 @@
               "core_behind",
               "projection",
               "ended",
-              "tie",
-              "rule_all"
+              "tie"
             ]
           },
           "count": {

@@ -1,29 +1,26 @@
 """The mirror's checks, statuses, workflow runs and jobs on a real PostgreSQL (ADR-2032 S4, `agent_hub.ghmirror.checks`,
-`.checkstore` and `.checkcompare`; plan section 8 "S4").
+`.checkstore` and `.ci`; plan section 8 "S4").
 
 The payloads are written in GitHub's documented shape (webhook-facts.md tables E and F), with the invented repository of
 `support.double`. Every sequence is applied in every order of its deliveries and over both kinds of hook and must end in
 the same rows (plan section 5.2); the order rules of section 4.1, a re-run with a new attempt, a fork's check without a
-pull request, the different actions of the two hook kinds (caps 9 and 10), the derived CI state of a head, the
-rebuild, the comparison with the pull reader's rows and the answers to V1, V4 and V5 are each checked."""
+pull request, the different actions of the two hook kinds (caps 9 and 10), the derived CI state of a head and what a
+consumer reads of it (`unknown` while missing or not current) and the rebuild are each checked."""
 
 from __future__ import annotations
 
 import itertools
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
 
 import pytest
-from psycopg.types.json import Jsonb
 
-from agent_hub.ghmirror import checkcompare, checks, cli, compare, projector, rebuild
+from agent_hub.ghmirror import ci, cli, projector, rebuild
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.ghmirror.support import (
     APP_HOOK,
     INSTALLATION,
     MARKER,
-    ORG_HOOK,
     Connection,
     Sent,
     one,
@@ -35,7 +32,6 @@ REPO_ID = 7
 HEAD = "a" * 40
 FORK_HEAD = "f" * 40
 ACTIONS_APP = 15368
-OWN_APP = 777
 REPOSITORY = {
     "repository": {
         "id": REPO_ID,
@@ -204,7 +200,7 @@ MIRROR = {
     "gh_check_run": "SELECT id, repository_id, head_sha, name, suite_id, app_id, app_slug, status, conclusion,"
     " started_at, completed_at, pull_numbers, annotations, fact_digest, as_of, source FROM hub.gh_check_run"
     " ORDER BY id",
-    "gh_status": "SELECT repository_id, sha, context, id, state, sender_id, sender_login, created_at, fact_digest,"
+    "gh_status": "SELECT repository_id, sha, context, id, state, created_at, fact_digest,"
     " as_of, source FROM hub.gh_status ORDER BY repository_id, sha, context",
     "gh_workflow_run": "SELECT id, attempt, repository_id, head_sha, head_ref, head_repository_id, workflow_id, name,"
     " workflow_file, trigger_event, run_number, check_suite_id, status, conclusion, pull_numbers, actor_login,"
@@ -213,7 +209,7 @@ MIRROR = {
     "gh_workflow_job": "SELECT id, run_id, attempt, repository_id, head_sha, head_ref, name, workflow_name,"
     " check_run_id, status, conclusion, created_at, started_at, completed_at, fact_digest, as_of, source"
     " FROM hub.gh_workflow_job ORDER BY id",
-    "gh_ci_head": "SELECT repository_id, head_sha, ci, ci_counts, ci_all, runs, statuses, unsettled, as_of"
+    "gh_ci_head": "SELECT repository_id, head_sha, ci, ci_counts, runs, statuses, unsettled, as_of"
     " FROM hub.gh_ci_head ORDER BY repository_id, head_sha",
     "open_reasons": "SELECT kind, object_id, repository_id, cause, detail FROM hub.gh_sync_reason"
     " WHERE closed_at IS NULL ORDER BY kind, object_id, cause",
@@ -268,7 +264,7 @@ def test_a_head_s_life_ends_in_its_rows_and_ci_state(writer: Connection) -> None
     ]
     assert [(row[0], row[8], row[9], row[10]) for row in rows["gh_workflow_job"]] == [(40, 41, "completed", "success")]
     # the newest run of each App and name and the status: lint, the re-run of test and agent/hub
-    assert [row[2:8] for row in rows["gh_ci_head"]] == [("success", {"success": 3}, "failure", 2, 1, 0)]
+    assert [row[2:7] for row in rows["gh_ci_head"]] == [("success", {"success": 3}, 2, 1, 0)]
     assert rows["open_reasons"] == []
 
 
@@ -419,154 +415,71 @@ def test_a_rebuild_ends_in_the_rows_the_projector_wrote(writer: Connection, monk
     assert mirror(writer) == before
 
 
-def _hooks(writer: Connection) -> None:
-    writer.execute(
-        "INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by, kind, app_id) VALUES"
-        " (%s, 'invented-org', %s, %s, %s, 'owner', NULL), (%s, 'invented-org', %s, %s, %s, 'app', %s)",
-        (ORG_HOOK, b"\x01" * 32, NOW, UUID(int=1), APP_HOOK, b"\x02" * 32, NOW, UUID(int=1), OWN_APP),
-    )
+def head_ci(writer: Connection, sha: str = HEAD, now: datetime = NOW, *, enabled: bool = True) -> ci.HeadCi:
+    return ci.head_ci(writer, REPO_ID, sha, now, enabled=enabled)
 
 
-def test_the_answers_to_v1_v4_and_v5_are_counted_from_the_deliveries(writer: Connection) -> None:
-    with writer.transaction(force_rollback=True):
-        _hooks(writer)
-        deliver(
-            writer,
-            [
-                Sent("check_run", run(1, "completed", 3, conclusion="success")),
-                Sent("check_run", run(2, "completed", 3, conclusion="success", app=OWN_APP), APP_HOOK),
-                Sent("check_run", run(3, "completed", 3, conclusion="success", app=99), APP_HOOK),
-                Sent("workflow_run", workflow_run(2, "completed", 6, conclusion="success")),
-                Sent("workflow_run", workflow_run(1, "completed", 6, conclusion="success", fork=True)),
-                Sent("workflow_job", job(40, 1, "completed", 5, conclusion="success")),
-            ],
-        )
-        found = {
-            str(name): int(count)
-            for name, count in writer.execute(
-                "SELECT name, count FROM hub.gh_count WHERE outcome = 'answer'"
-            ).fetchall()
-        }
-    assert found == {
-        "v1.owner.completed.actions": 1,
-        "v1.app.completed.own": 1,
-        "v1.app.completed.other": 1,
-        "v4.workflow_run.completed.later": 1,
-        "v4.workflow_run.completed.first": 1,
-        "v5.same.pull_request.with_pulls": 1,
-        "v5.fork.pull_request.without_pulls": 1,
-        "v4.workflow_job.completed.first": 1,
-    }
-
-
-ORG = UUID("01a2a000-0000-7000-8000-0000000000d0")
-CORE_REPO = UUID("01a2a000-0000-7000-8000-000000000001")
-
-
-def _reader(
-    writer: Connection, ci: str, counts: dict[str, int], checks_of: list[tuple[str, str, str, str | None, int]]
-) -> None:
-    """The pull reader's rows of the head: the repository, the pull request with its CI and its checks."""
-    writer.execute(
-        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (%s, %s, 'invented-org/mirror', %s)",
-        (CORE_REPO, ORG, NOW),
-    )
-    writer.execute(
-        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head,"
-        " head_sha, created_at, updated_at, ci, ci_counts, class, counted, merge_ready, release, read_at, written_by)"
-        " VALUES (%s, %s, %s, 12, 'Invented', 'dev-one', false, '{}', 'open', 'develop', 'feature', %s, %s, %s, %s,"
-        " %s, 'waiting', true, false, false, %s, 'reconcile')",
-        (UUID(int=12), ORG, CORE_REPO, HEAD, NOW, NOW, ci, Jsonb(counts), NOW),
-    )
-    for index, (kind, name, state, conclusion, github_id) in enumerate(checks_of):
-        writer.execute(
-            "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id,"
-            " updated_at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            (UUID(int=100 + index), ORG, CORE_REPO, HEAD, kind, name, state, conclusion, github_id, NOW, NOW),
-        )
-
-
-def _results(writer: Connection) -> dict[str, list[tuple[str, list[str]]]]:
-    for subject in ("check", "ci"):
-        compare.compare_page(writer, subject, NOW)
-    rows = writer.execute("SELECT subject, cause, fields FROM hub.gh_compare ORDER BY subject, id").fetchall()
-    found: dict[str, list[tuple[str, list[str]]]] = {}
-    for subject, cause, fields in rows:
-        found.setdefault(str(subject), []).append((str(cause), list(fields)))
-    return found
-
-
-def test_the_comparison_counts_each_difference_by_its_cause(writer: Connection) -> None:
+def test_a_consumer_reads_the_ci_state_of_a_head_with_its_time(writer: Connection) -> None:
     with writer.transaction(force_rollback=True):
         deliver(writer, life())
-        _reader(
-            writer,
-            "success",
-            {"success": 3},
-            [
-                ("check_run", "lint", "completed", "success", 1),  # equal
-                ("check_run", "test", "in_progress", None, 2),  # the mirror holds its completion: core_behind
-                ("status", "agent/hub", "completed", "failure", 72),  # a newer status the mirror lacks: mirror_behind
-                ("check_suite", "GitHub Actions", "completed", "success", 500),  # equal
-                ("check_run", "deploy", "completed", "success", 99),  # no delivery of it: not_projected
-            ],
-        )
-        found = _results(writer)
-        assert found["check"] == [
-            ("equal", []),
-            ("core_behind", ["status", "conclusion"]),
-            ("mirror_behind", ["conclusion"]),
-            ("equal", []),
-            ("not_projected", []),
-        ]
-        assert found["ci"] == [("equal", [])]
-        rows = writer.execute("SELECT name, count FROM hub.gh_count WHERE outcome = 'check'").fetchall()
-        counted = {str(name): int(count) for name, count in rows}
-        assert counted == {"core_behind": 1, "mirror_behind": 1, "not_projected": 1}
+        found = head_ci(writer)
+        assert (found.state, found.counts, found.reasons) == ("success", {"success": 3}, ())
+        assert found.as_of == datetime(2026, 12, 23, 10, 6, tzinfo=UTC)
+        assert head_ci(writer, HEAD.upper()).state == "success"
 
 
-def test_the_ci_comparison_tells_the_rule_of_every_run_apart(writer: Connection) -> None:
+def test_a_failing_or_pending_head_is_never_green(writer: Connection) -> None:
     with writer.transaction(force_rollback=True):
-        deliver(writer, life())
-        _reader(writer, "failure", {"success": 3, "failure": 1}, [])
-        assert _results(writer)["ci"] == [("rule_all", ["ci", "ci_counts"])]
-
-
-def test_a_head_without_a_delivered_check_is_not_projected_unless_the_reader_has_none(writer: Connection) -> None:
-    with writer.transaction(force_rollback=True):
-        _reader(writer, "pending", {"pending": 1}, [])
-        writer.execute(
-            "INSERT INTO hub.gh_repo (id, owner_id, owner_login, full_name, private, fork, archived, fact_digest, seq,"
-            " as_of, written_at, source) VALUES (7, 70, 'invented-org', 'invented-org/mirror', false, false, false,"
-            " %s, 1, %s, %s, 'delivery')",
-            (b"\x00" * 32, NOW, NOW),
-        )
-        assert _results(writer)["ci"] == [("not_projected", [])]
-        writer.execute("UPDATE hub.core_pull SET ci = 'none', ci_counts = '{}'")
-        writer.execute("UPDATE hub.gh_position SET after_id = NULL WHERE name = 'compare_ci'")
-        assert _results(writer)["ci"] == [("equal", [])]
-
-
-def test_the_ci_key_differs_from_the_pull_request_s_own_result() -> None:
-    assert checkcompare.ci_key(UUID(int=12)) != UUID(int=12)
-    assert checkcompare.ci_key(UUID(int=12)) == checkcompare.ci_key(UUID(int=12))
+        deliver(writer, [Sent("check_run", run(1, "completed", 3, conclusion="failure"))])
+        assert head_ci(writer).state == "failure"
+        deliver(writer, [Sent("status", status(70, "pending", 4))])
+        assert head_ci(writer).state == "failure"
+        deliver(writer, [Sent("check_run", run(2, "completed", 5, conclusion="success"))])  # a re-run of lint
+        assert (head_ci(writer).state, head_ci(writer).counts) == ("pending", {"success": 1, "pending": 1})
 
 
 @pytest.mark.parametrize(
-    ("sender", "creator", "cause"),
+    ("case", "reasons"),
     [
-        ("dev-one", "Dev-One", "equal"),
-        (None, "x", "sender_unknown"),
-        ("x", None, "creator_unknown"),
-        ("a", "b", "differs"),
+        ("not_held", ("not_held",)),
+        ("switch_off", ("switch_off",)),
+        ("unsettled", ("unsettled",)),
+        ("projector_behind", ("projector_behind",)),
+        ("rebuilding", ("rebuilding",)),
     ],
 )
-def test_the_rule_for_a_status_s_sender_against_its_creator(
-    sender: str | None, creator: str | None, cause: str
-) -> None:
-    assert checkcompare.sender_cause(sender, creator) == cause
+def test_missing_or_outdated_data_is_unknown(writer: Connection, case: str, reasons: tuple[str, ...]) -> None:
+    """E-93: a fact that is missing or not current is `unknown` with its reason, never green."""
+    with writer.transaction(force_rollback=True):
+        if case != "not_held":
+            deliver(writer, [Sent("status", status(70, "success", 5))])
+        now, enabled = NOW, case != "switch_off"
+        if case == "unsettled":  # a second fact of the same status ID at the same time: a tie
+            deliver(writer, [Sent("status", status(70, "failure", 5))])
+        if case == "projector_behind":
+            stored(writer, Sent("status", status(71, "failure", 6)), NOW)
+            now = NOW + timedelta(seconds=ci.LAG_SECONDS + 1)
+        if case == "rebuilding":
+            cli.request_rebuild(writer, NOW)
+        found = head_ci(writer, now=now, enabled=enabled)
+        assert (found.state, found.reasons) == ("unknown", reasons)
 
 
-def test_the_answers_name_only_what_the_counter_takes() -> None:
-    names = checks.answers("check_run", {"action": "Weird-Action!", "check_run": {}}, "strange", None)
-    assert names == ("v1.unknown.unknown.other",)
+def test_a_delivery_that_waits_less_than_the_lag_leaves_the_state_current(writer: Connection) -> None:
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("status", status(70, "success", 5))])
+        stored(writer, Sent("status", status(71, "failure", 6)), NOW)
+        assert head_ci(writer, now=NOW + timedelta(seconds=ci.LAG_SECONDS)).state == "success"
+
+
+def test_the_consumer_s_switches_are_both_needed() -> None:
+    class Features:
+        def __init__(self, *on: str) -> None:
+            self.on = set(on)
+
+        def enabled(self, name: str) -> bool:
+            return name in self.on
+
+    assert ci.enabled(Features("github_mirror", "github_mirror_checks_model"))
+    assert not ci.enabled(Features("github_mirror_checks_model"))
+    assert not ci.enabled(Features("github_mirror"))

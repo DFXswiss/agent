@@ -4,7 +4,6 @@
     ["head_sha", "text"],
     ["ci", "text"],
     ["ci_counts", "jsonb"],
-    ["ci_all", "text"],
     ["runs", "integer"],
     ["statuses", "integer"],
     ["unsettled", "integer"],

@@ -23,8 +23,7 @@ projector records it and a later version learns the word.
   `updated_at`).
 
 Texts are no facts: the output of a check run, the description of a status, a commit's message and every URL stay in
-the stored delivery. `answers(event, payload, hook_kind, hook_app_id)` names the counters that answer V1, V4 and V5 of
-webhook-facts.md from the stored deliveries (`hub.gh_count`, outcome `answer`).
+the stored delivery.
 """
 
 from __future__ import annotations
@@ -80,7 +79,6 @@ OBJECTS: Mapping[str, str] = {
 NAME_BYTES = 1024
 """The longest name of a check, a context, a run or a job the mirror keeps, in UTF-8 bytes."""
 APP_SLUG_BYTES = 100
-ACTIONS_SLUG = "github-actions"
 
 
 @dataclass(frozen=True)
@@ -138,8 +136,6 @@ class StatusFact:
     context: str
     id: int
     state: str
-    sender_id: int | None
-    sender_login: str | None
     created_at: datetime | None
     as_of: datetime
 
@@ -312,15 +308,12 @@ def _status_fact(payload: Mapping[str, Any], repository_id: int) -> StatusFact:
         return _need(value, field, "status", status_id)
 
     state = payload.get("state")
-    sender = _obj(payload.get("sender"))
     return StatusFact(
         repository_id,
         need(_sha(payload.get("sha")), "sha"),
         need(_text(payload.get("context"), NAME_BYTES), "context"),
         status_id,
         need(state if state in STATUS_STATES else None, "state"),
-        _id(sender.get("id")),
-        _text(sender.get("login"), 100),
         _time(payload.get("created_at")),
         need(_time(payload.get("updated_at")), "updated_at"),
     )
@@ -447,42 +440,3 @@ def read_all(event: str, payload: Mapping[str, Any], *, enabled: bool) -> Facts:
         return Facts(repo=repo, skipped=f"{event}.{name}")
     found = _need(repo, "repository")
     return Facts(repo=found, checks=read(event, payload, found.id))
-
-
-# --- the answers to V1, V4 and V5 ----------------------------------------------------------------------------------
-
-
-def answers(event: str, payload: Mapping[str, Any], hook_kind: str | None, hook_app_id: int | None) -> tuple[str, ...]:
-    """The names a delivery is counted by under the outcome `answer` (`hub.gh_count`), each a question of
-    webhook-facts.md and what this delivery answers to it:
-
-    - V1, whether an App's webhook gets the check runs of other Apps: `v1.<hook kind>.<action>.<whose>` of every
-      `check_run`, `<whose>` `own` for a run of the hook's own App, `actions` for one of GitHub Actions, else `other`;
-    - V4, whether a re-run sends new events: `v4.<event>.<action>.<first|later>` of every `workflow_run` and
-      `workflow_job`, `later` for an attempt above 1;
-    - V5, whether `workflow_run.pull_requests` is filled for a fork's run:
-      `v5.<fork|same>.<trigger>.<with|without>_pulls` of every `workflow_run`.
-
-    The hook kind is `app` or `owner` (`hub.github_hook.kind`), `unknown` for a delivery whose hook the hub no longer
-    names."""
-    action = payload.get("action")
-    act = action if isinstance(action, str) and _trigger(action) is not None else "unknown"
-    kind = hook_kind if hook_kind in ("app", "owner") else "unknown"
-    if event == "check_run":
-        app_id, slug = _app(_obj(payload.get("check_run")))
-        whose = (
-            "own" if app_id is not None and app_id == hook_app_id else "actions" if slug == ACTIONS_SLUG else "other"
-        )
-        return (f"v1.{kind}.{act}.{whose}",)
-    if event not in ("workflow_run", "workflow_job"):
-        return ()
-    item = _obj(payload.get(event))
-    attempt = _number(item.get("run_attempt"))
-    found = [f"v4.{event}.{act}.{'later' if attempt is not None and attempt > 1 else 'first'}"]
-    if event == "workflow_run":
-        head, own = _id(_obj(item.get("head_repository")).get("id")), _id(_obj(payload.get("repository")).get("id"))
-        fork = "fork" if head is not None and own is not None and head != own else "same"
-        trigger = _trigger(item.get("event")) or "unknown"
-        pulls = "with_pulls" if _numbers(item.get("pull_requests")) else "without_pulls"
-        found.append(f"v5.{fork}.{trigger}.{pulls}")
-    return tuple(found)

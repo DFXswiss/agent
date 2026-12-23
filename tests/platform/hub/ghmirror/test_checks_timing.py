@@ -5,24 +5,23 @@ Seeded beside the volume of `test_timing._seed` (50 repositories, 50 000 pull re
 of checks - the peak hour had 2 654 `check_run`, 2 134 `workflow_run` and 927 `check_suite` deliveries
 (plan section 9), so `HEADS` commits with `RUNS_PER_HEAD` check runs each (75 peak hours of runs),
 `STATUSES_PER_HEAD` statuses, a suite and a workflow run per head with `ATTEMPTS` attempts and `JOBS_PER_RUN` jobs per
-attempt, the CI state of every head, the reader's `hub.core_check` rows of every run and status, `REASONS` reasons of
-S4's kinds of which every tenth is open, and `HOOKS` webhooks. Measured: every statement of `checkstore.STATEMENTS`,
-`checkcompare.STATEMENTS`, `projector.CHECK_STATEMENTS` and S4's batches of `rebuild.CLEAR`, each call, never an
-average; the plan of each reads by its index or key and no table whole but `hub.gh_total`."""
+attempt, the CI state of every head and `REASONS` reasons of S4's kinds of which every tenth is open. Measured: every
+statement of `checkstore.STATEMENTS`, the consumer's `ci.STATEMENTS` and S4's batches of `rebuild.CLEAR`, each call,
+never an average; the plan of each reads by its index or key and no table whole but `hub.gh_total`."""
 
 from __future__ import annotations
 
+import functools
 from datetime import timedelta
 from typing import Any
-from uuid import UUID
 
 import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.ghmirror import checkcompare, checkstore, projector, rebuild
+from agent_hub.ghmirror import checkstore, ci, rebuild
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
-from tests.platform.hub.ghmirror.test_timing import ORG, PULLS, REPOS, SEEDED, SLOWEST, _each_call, _seed, _uses
+from tests.platform.hub.ghmirror.test_timing import REPOS, SEEDED, SLOWEST, _each_call, _seed, _uses
 from tests.platform.hub.quiet import quiet
 
 NOW = FIXED_NOW
@@ -32,7 +31,6 @@ STATUSES_PER_HEAD = 3
 ATTEMPTS = 2
 JOBS_PER_RUN = 4
 REASONS = 100_000
-HOOKS = 2_000
 SHA = "lpad(to_hex(h), 40, '0')"
 DIGEST = "sha256(n::text::bytea)"
 S4_TABLES = (
@@ -42,8 +40,6 @@ S4_TABLES = (
     "hub.gh_workflow_run",
     "hub.gh_workflow_job",
     "hub.gh_ci_head",
-    "hub.core_check",
-    "hub.github_hook",
     "hub.gh_sync_reason",
 )
 
@@ -71,8 +67,8 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
         (RUNS_PER_HEAD, NOW, NOW, NOW, NOW, HEADS, RUNS_PER_HEAD),
     )
     owner.execute(
-        "INSERT INTO hub.gh_status (repository_id, sha, context, id, state, sender_id, sender_login, fact_digest, seq,"
-        f" as_of, written_at, source) SELECT {repo}, {SHA}, 'context-' || k, h * 10 + k, 'success', 5, 'dev-one',"
+        "INSERT INTO hub.gh_status (repository_id, sha, context, id, state, fact_digest, seq, as_of,"
+        f" written_at, source) SELECT {repo}, {SHA}, 'context-' || k, h * 10 + k, 'success',"
         " sha256((h * 10 + k)::text::bytea), 1, %s, %s, 'delivery' FROM generate_series(1, %s) h,"
         " generate_series(1, %s) k",
         (NOW, NOW, HEADS, STATUSES_PER_HEAD),
@@ -92,8 +88,8 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
         (NOW, NOW, HEADS, ATTEMPTS, JOBS_PER_RUN),
     )
     owner.execute(
-        "INSERT INTO hub.gh_ci_head (repository_id, head_sha, ci, ci_counts, ci_all, runs, statuses, unsettled, as_of,"
-        f" seq, written_at) SELECT {repo}, {SHA}, 'success', %s, 'success', %s, %s, 0, %s, 1, %s"
+        "INSERT INTO hub.gh_ci_head (repository_id, head_sha, ci, ci_counts, runs, statuses, unsettled, as_of,"
+        f" seq, written_at) SELECT {repo}, {SHA}, 'success', %s, %s, %s, 0, %s, 1, %s"
         " FROM generate_series(1, %s) h",
         (Jsonb({"success": RUNS_PER_HEAD + STATUSES_PER_HEAD}), RUNS_PER_HEAD, STATUSES_PER_HEAD, NOW, NOW, HEADS),
     )
@@ -103,20 +99,6 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
         " 'tie', 1, %s, CASE WHEN n %% 10 = 0 THEN NULL ELSE %s END, CASE WHEN n %% 10 = 0 THEN NULL ELSE 2 END"
         " FROM generate_series(1, %s) n",
         (NOW, NOW, REASONS),
-    )
-    owner.execute(
-        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id,"
-        " updated_at, read_at) SELECT gen_random_uuid(), %s, ('01a2a000-0000-7000-8000-' ||"
-        f" lpad(to_hex({_repository('h')}), 12, '0'))::uuid, {SHA}, 'check_run', 'check-' || k, 'completed',"
-        " 'success', h * 100 + k, %s, %s FROM generate_series(1, %s) h, generate_series(1, %s) k",
-        (ORG, NOW, NOW, HEADS, RUNS_PER_HEAD),
-    )
-    owner.execute(
-        "INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by, kind, app_id) SELECT"
-        " ('01a2a000-0000-7000-8000-' || lpad(to_hex(i), 12, '0'))::uuid, 'seed-' || i,"
-        " decode(md5(i::text) || md5(i::text || 'x'), 'hex'), %s, %s, CASE WHEN i %% 10 = 0 THEN 'app' ELSE 'owner'"
-        " END, CASE WHEN i %% 10 = 0 THEN 900000 + i END FROM generate_series(1, %s) i",
-        (NOW, UUID(int=1), HOOKS),
     )
     owner.execute("ANALYZE " + ", ".join(S4_TABLES))
 
@@ -134,7 +116,7 @@ def test_every_statement_of_s4_stays_within_100_ms(
     _seed_checks(owner)
     quiet(migrated_db, *SEEDED, *S4_TABLES)
     _store(writer)
-    _compare(writer)
+    _consumer(writer)
     _clear(writer)
     for label, slowest in sorted(SLOWEST.items(), key=lambda item: -item[1]):
         print(f"slowest {slowest:6.1f} ms  {label}")
@@ -151,7 +133,6 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         checkstore.FIND_WORKFLOW_RUN: ((MIDDLE, 1), ("gh_workflow_run_pkey",)),
         checkstore.FIND_JOB: (((MIDDLE * 10 + 1) * 10 + 1,), ("gh_workflow_job_pkey",)),
         checkstore.HEAD_ROWS: (head, ("gh_check_run_head", "gh_status_pkey", "gh_sync_reason_open")),
-        projector.HOOK: ((UUID("01a2a000-0000-7000-8000-000000000010"),), ("github_hook_pkey",)),
     }
     for statement, (params, indexes) in finds.items():
         _uses(writer, statement, params, *indexes)
@@ -165,8 +146,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
             later, [12], 0, digest, 2, later, later,
         ),
         checkstore.WRITE_STATUS: (
-            MIDDLE_REPO, MIDDLE_SHA, "context-1", MIDDLE * 10 + 9, "success", 5, "dev-one", NOW, digest, 2, later,
-            later,
+            MIDDLE_REPO, MIDDLE_SHA, "context-1", MIDDLE * 10 + 9, "success", NOW, digest, 2, later, later,
         ),
         checkstore.WRITE_WORKFLOW_RUN: (
             MIDDLE, 1, MIDDLE_REPO, MIDDLE_SHA, "feature", None, 90, "CI", ".github/workflows/ci.yml", "pull_request",
@@ -177,35 +157,32 @@ def _store(writer: psycopg.Connection[Any]) -> None:
             "completed", "success", NOW, NOW, later, digest, 2, later, later,
         ),
         checkstore.WRITE_CI: (
-            MIDDLE_REPO, MIDDLE_SHA, "success", Jsonb({"success": 13}), "success", 10, 3, 0, later, 2, later,
+            MIDDLE_REPO, MIDDLE_SHA, "success", Jsonb({"success": 13}), 10, 3, 0, later, 2, later,
         ),
     }  # fmt: skip
     for statement, params in writes.items():
         _uses(writer, statement, params)
-    assert set(checkstore.STATEMENTS) == set(finds) - {projector.HOOK} | set(writes)
-    assert set(projector.CHECK_STATEMENTS) == {projector.HOOK}
+    assert set(checkstore.STATEMENTS) == set(finds) | set(writes)
     with writer.transaction(force_rollback=True):
         for statement, (params, _) in finds.items():
-            _each_call(statement[:40], lambda s=statement, p=params: writer.execute(s, p).fetchall())
+            _each_call(statement[:40], functools.partial(_fetch, writer, statement, params))
         for statement, params in writes.items():
-            _each_call(statement[:40], lambda s=statement, p=params: writer.execute(s, p))
+            _each_call(statement[:40], functools.partial(_fetch, writer, statement, params, rows=False))
 
 
-def _compare(writer: psycopg.Connection[Any]) -> None:
-    """S4's pages of the comparison: `PAGE` rows of the reader by its primary key, each with the mirror's fact."""
-    first = UUID(int=0)
-    _uses(writer, checkcompare.CHECKS, (first, 200), "core_check_pkey", "gh_check_run_pkey")
-    _uses(writer, checkcompare.CIS, (first, 200), "core_pull_pkey", "gh_ci_head_pkey")
-    with writer.transaction(force_rollback=True):
-        for statement in checkcompare.STATEMENTS:
-            middle = writer.execute(
-                "SELECT id FROM hub.core_check ORDER BY id OFFSET %s LIMIT 1"
-                if statement == checkcompare.CHECKS
-                else "SELECT id FROM hub.core_pull ORDER BY id OFFSET %s LIMIT 1",
-                (HEADS * RUNS_PER_HEAD // 2 if statement == checkcompare.CHECKS else PULLS // 2,),
-            ).fetchone()
-            assert middle is not None
-            _each_call(statement[:40], lambda s=statement, m=middle[0]: writer.execute(s, (m, 200)).fetchall())
+def _fetch(writer: psycopg.Connection[Any], statement: str, params: Any, *, rows: bool = True) -> object:
+    """Run one statement, with its rows unless `rows` is False."""
+    cursor = writer.execute(statement, params)
+    return cursor.fetchall() if rows else None
+
+
+def _consumer(writer: psycopg.Connection[Any]) -> None:
+    """The consumer's read of the CI state of one commit: by the primary keys of `gh_position` and `gh_ci_head` and the
+    next stored delivery by the primary key of `github_delivery_raw`."""
+    params = (MIDDLE_REPO, MIDDLE_SHA)
+    _uses(writer, ci.HEAD_CI, params, "gh_position_pkey", "gh_ci_head_pkey", "github_delivery_raw_pkey")
+    assert set(ci.STATEMENTS) == {ci.HEAD_CI}
+    _each_call("ci.HEAD_CI", lambda: writer.execute(ci.HEAD_CI, params).fetchone())
 
 
 def _clear(writer: psycopg.Connection[Any]) -> None:
@@ -221,6 +198,4 @@ def _clear(writer: psycopg.Connection[Any]) -> None:
         statement = rebuild.CLEAR[table]
         _uses(writer, statement, (start, rebuild.BATCH), f"{table}_pkey" if table != "gh_status" else "gh_status_id")
         with writer.transaction(force_rollback=True):
-            _each_call(
-                f"rebuild.CLEAR[{table}]", lambda s=statement, a=start: writer.execute(s, (a, rebuild.BATCH)).fetchone()
-            )
+            _each_call(f"rebuild.CLEAR[{table}]", functools.partial(_fetch, writer, statement, (start, rebuild.BATCH)))
