@@ -383,7 +383,14 @@ def offered(connection: Connection, topic: UUID | None, org: UUID) -> set[tuple[
     return listed or {(code, None) for code in BUILT_IN} | {(CUSTOM, type_id) for type_id in live}
 
 
-def _topic_types_json(topic: UUID, rows: Sequence[tuple[Any, ...]]) -> dict[str, Any]:
+def _list_version(connection: Connection, topic: UUID) -> int:
+    """The version of the topic's list (`hub.topic_type_list`, counted by its trigger once per transaction that changed
+    the list): 0 for a topic without a list."""
+    found = connection.execute("SELECT version FROM hub.topic_type_list WHERE topic_id = %s", (topic,)).fetchone()
+    return 0 if found is None else int(found[0])
+
+
+def _topic_types_json(topic: UUID, rows: Sequence[tuple[Any, ...]], version: int) -> dict[str, Any]:
     if not rows:
         items = [{"issue_type": code, "type_id": None, "hidden": False} for code in BUILT_IN]
     else:
@@ -402,6 +409,7 @@ def _topic_types_json(topic: UUID, rows: Sequence[tuple[Any, ...]]) -> dict[str,
         "types": items,
         "offered": len(items) - hidden,
         "hidden": hidden,
+        "version": version,
     }
 
 
@@ -411,20 +419,36 @@ def get_topic_types(connection: Connection, user: UUID, org: UUID, topic: UUID) 
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
-    return {"topic": _topic_types_json(topic, _topic_rows(connection, topic))}
+    return {"topic": _topic_types_json(topic, _topic_rows(connection, topic), _list_version(connection, topic))}
 
 
 def put_topic_types(
-    connection: Connection, user: UUID, org: UUID, topic: UUID, *, items: Sequence[OfferedType], now: datetime
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    topic: UUID,
+    *,
+    items: Sequence[OfferedType],
+    now: datetime,
+    expected_version: int | None = None,
 ) -> dict[str, Any]:
-    """`PUT /v1/orgs/{org}/topics/{topic}/types` `{types: [{issue_type, type_id, hidden}]}` (module docstring): each
-    entry a built-in code or an own type of the organization (a new entry only a live one), each once, at least one
-    not hidden; the stored entries all named. Repeating the stored list changes nothing."""
+    """`PUT /v1/orgs/{org}/topics/{topic}/types` `{types: [{issue_type, type_id, hidden}], expected_version?}` (module
+    docstring): each entry a built-in code or an own type of the organization (a new entry only a live one), each once,
+    at least one not hidden; the stored entries all named. Repeating the stored list changes nothing.
+
+    `expected_version`, as the workflows and boards take it: the version of the list the caller read (0: no list yet);
+    another one is `409 version_conflict` with `detail.expected`, the stored version, and nothing is written. It is
+    read under the organization's configuration lock and the list's row locks, so of two saves that read the same list
+    the second finds the first one's version. Without it the list is written as before (a page or an agent tool of
+    before the version, during a rolling deploy and until they send it)."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
     _lock_config(connection, org)
     rows = _topic_rows(connection, topic, " FOR UPDATE")
+    version = _list_version(connection, topic)
+    if expected_version is not None and expected_version != version:
+        raise HubError("version_conflict", detail={"expected": version})
     stored = {
         (issue_type, type_id): (row_id, position, hidden_at)
         for row_id, issue_type, type_id, position, hidden_at in rows
@@ -453,7 +477,7 @@ def put_topic_types(
     )
     if same:
         unchanged()
-        return {"topic": _topic_types_json(topic, rows)}
+        return {"topic": _topic_types_json(topic, rows, version)}
     for index, item in enumerate(items):
         held = stored.get((item.issue_type, item.type_id))
         if held is None:
@@ -468,7 +492,8 @@ def put_topic_types(
             connection.execute(
                 "UPDATE hub.topic_type SET position = %s, hidden_at = %s WHERE id = %s", (index, hidden_at, held[0])
             )
-    answer = _topic_types_json(topic, _topic_rows(connection, topic))
+    # the trigger of `hub.topic_type` counted the version once for this transaction's writes
+    answer = _topic_types_json(topic, _topic_rows(connection, topic), _list_version(connection, topic))
     _audit(
         connection,
         user,

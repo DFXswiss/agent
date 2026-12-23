@@ -1,0 +1,21 @@
+# The version of the whole-object PUTs of automation rules and topic types
+
+Additive change of two requests and one answer of work management (ADR-906 sections 2 and 8), so that a save over a
+change made since the caller's read is refused instead of overwriting it.
+It follows the convention of the workflows and the boards (`PUT /v1/orgs/{org}/workflows/{workflow}`,
+`PUT /v1/orgs/{org}/boards/{board}`): the body names `expected_version`, 0 for an object that does not exist yet, and
+another stored version is `409 version_conflict` with `detail.expected`, the stored version; nothing is written then.
+
+- `api/org-rule-put.request.json`: optional `expected_version` (0 to 2147483647), compared with the rule's `version`
+  (`automation_rule.version`, which every changing save counts up).
+- `api/org-topic-types-put.request.json`: optional `expected_version`, compared with the list's version.
+- `api/objects.json` `topic_types`: required `version`, the version of the topic's list (`hub.topic_type_list`,
+  migration `20261223132236_topic_type_list_version`), 0 for a topic without a list; the reads and the `PUT` answer it.
+
+Unlike the workflows and the boards, `expected_version` is optional on these two routes: a body without it is saved
+without the check, as before.
+The web pages of #2182 and #2241 and an agent tool of before this change send none, and a rolling deploy runs the
+previous hub code beside the new one; the agent tool of this change sends it on both routes.
+A later change may make it required once every client sends it.
+An older client reads the answer's `version` as an unknown field it ignores; the web client's reads of the topic's
+types take only the fields they know.

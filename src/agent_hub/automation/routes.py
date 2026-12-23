@@ -7,7 +7,7 @@ served_routes`), so each path is answered like an unknown one.
 | `GET /v1/orgs/{org}/rule-catalog` | `org:member` | the catalogs and the three ready rules → `{catalog}` |
 | `GET /v1/orgs/{org}/rules?topic&archived&before&limit` | `org:member` | → `{rules, next_before}` |
 | `GET /v1/orgs/{org}/rules/{rule}` | `org:member` | → `{rule}` |
-| `PUT /v1/orgs/{org}/rules/{rule}` | `org:admin` (write) | a whole rule → `{rule}` |
+| `PUT /v1/orgs/{org}/rules/{rule}` | `org:admin` (write) | a whole rule, `expected_version` optional → `{rule}` |
 | `POST /v1/orgs/{org}/rules/{rule}/archive` | `org:admin` (write) | `{}` → `{rule}` |
 | `GET /v1/orgs/{org}/rules/{rule}/runs?workgroup&before&limit` | `org:member` | → `{runs, next_before}` |
 | `GET /v1/tasks/{task}/rule-runs?before&limit` | `task:read` | → `{runs, next_before}` |
@@ -29,7 +29,7 @@ from collections.abc import Callable
 from typing import Annotated, Any, cast
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, StrictInt
 
 from agent_hub.auth.fields import Empty, Strict
 from agent_hub.automation import catalog, store
@@ -45,6 +45,9 @@ from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
 
+VERSION_MAX = 2**31 - 1
+"""The highest `expected_version` a request names, as the workflows take it (`agent_hub.workflows.routes`)."""
+
 
 class RuleRequest(Strict):
     """Body of `PUT /v1/orgs/{org}/rules/{rule}`; its parts are checked by `agent_hub.automation.catalog`."""
@@ -54,6 +57,9 @@ class RuleRequest(Strict):
     condition: dict[str, Any]
     actions: list[Any] = Field(max_length=catalog.ACTIONS_MAX)
     enabled: bool
+    # the version the caller read (0: a new rule), as the workflows and boards take it; absent: no check (module
+    # docstring of `agent_hub.automation.store`, "The version")
+    expected_version: StrictInt | None = Field(default=None, ge=0, le=VERSION_MAX)
 
 
 class AnswerRequest(Strict):
@@ -169,6 +175,7 @@ async def put_rule(
         topic=topic,
         spec=spec,
         enabled=body.enabled,
+        expected_version=body.expected_version,
     )
 
 

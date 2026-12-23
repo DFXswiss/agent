@@ -1,0 +1,190 @@
+"""U-HUB-workitems-versions (ADR-906 section 2; the version of `PUT /v1/orgs/{org}/topics/{topic}/types`): the list of
+a topic's types names its version (`hub.topic_type_list`), a write names the version it replaces (`expected_version`,
+the convention of the workflows and boards), another stored version is `409 version_conflict` with the stored one and
+writes nothing; a write without it keeps the behaviour of before; the trigger counts every transaction that changed
+the list once, also one of a writer that knows no version; of two writes of one version at once exactly one is
+written; and migration `20261223132236_topic_type_list_version` counts the lists stored before it once."""
+
+from __future__ import annotations
+
+import shutil
+import threading
+import time
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.db import migrate
+from agent_hub.db.migrate import load_migrations, run_migrate
+from agent_hub.db.pool import transaction
+from agent_hub.errors import HubError
+from agent_hub.workitems import store
+from tests.platform.hub.conftest import HubDatabase, uuid7
+from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.workitems.support import audited, own_type, refusal, topic
+
+MIGRATIONS = Path(migrate.__file__).with_name("migrations")
+NAME = "20261223132236_topic_type_list_version"
+BUG, STORY, TASK = {"issue_type": "bug"}, {"issue_type": "story"}, {"issue_type": "task"}
+
+
+def _put(desk: Desk, subject: str, entries: list[dict[str, Any]], version: int | None = None) -> Any:
+    body: dict[str, Any] = {"types": entries}
+    if version is not None:
+        body["expected_version"] = version
+    return desk.scene.admin.browser.put(f"/v1/orgs/{desk.org}/topics/{subject}/types", json=body)
+
+
+def _read(desk: Desk, subject: str) -> dict[str, Any]:
+    response = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/types")
+    assert response.status_code == 200, response.text
+    return dict(response.json()["topic"])
+
+
+def _codes(found: dict[str, Any]) -> list[tuple[str, bool]]:
+    return [(item["issue_type"], item["hidden"]) for item in found["types"]]
+
+
+def test_a_write_names_the_version_it_replaces(desk: Desk) -> None:
+    subject = topic(desk)
+    assert _read(desk, subject)["version"] == 0
+    # a topic without a list: 0, never another number
+    assert refusal(_put(desk, subject, [BUG], 1)) == (409, "version_conflict", {"expected": 0})
+    assert (_read(desk, subject)["listed"], audited(desk, "topic.types")) == (False, [])
+    assert _put(desk, subject, [BUG, STORY], 0).json()["topic"]["version"] == 1
+    assert _put(desk, subject, [STORY, BUG], 1).json()["topic"]["version"] == 2
+    # a write over the version it read: refused with the stored one, nothing of it written or audited
+    stale = _put(desk, subject, [STORY, {**BUG, "hidden": True}], 1)
+    assert refusal(stale) == (409, "version_conflict", {"expected": 2})
+    assert (_codes(_read(desk, subject)), _read(desk, subject)["version"]) == ([("story", False), ("bug", False)], 2)
+    assert len(audited(desk, "topic.types")) == 2
+    # the stored list again with its version changes nothing; the version stays
+    assert _put(desk, subject, [STORY, BUG], 2).json()["topic"]["version"] == 2
+    assert len(audited(desk, "topic.types")) == 2
+    # a write without the version is the write of before (a page or an agent tool of before the version)
+    assert _put(desk, subject, [STORY, BUG, TASK]).json()["topic"]["version"] == 3
+    # an entry added, one moved and one hidden in one write count once
+    kept = own_type(desk)
+    entries = [TASK, {"issue_type": "custom", "type_id": kept}, {**STORY, "hidden": True}, BUG]
+    assert _put(desk, subject, entries, 3).json()["topic"]["version"] == 4
+    assert desk.rows("SELECT version FROM hub.topic_type_list WHERE topic_id = %s", subject) == [(4,)]
+    # another topic counts its own list
+    other = topic(desk)
+    assert _put(desk, other, [BUG], 0).json()["topic"]["version"] == 1
+    assert _read(desk, subject)["version"] == 4
+
+
+@pytest.mark.parametrize("version", [-1, 2**31, "1", 1.5, True])
+def test_a_version_out_of_form_is_refused(desk: Desk, version: Any) -> None:
+    response = desk.scene.admin.browser.put(
+        f"/v1/orgs/{desk.org}/topics/{topic(desk)}/types",
+        json={"types": [BUG], "expected_version": version},
+        extensions={"contract": False},
+    )
+    assert refusal(response) == (400, "request_invalid", {"pointers": ["/expected_version"]})
+
+
+def test_a_writer_that_knows_no_version_moves_it_too(desk: Desk) -> None:
+    """The previous hub code during a rollout writes the rows without reading or naming a version: the trigger counts
+    its transaction once however many rows it writes, so a caller holding the version from before is refused."""
+    subject = topic(desk)
+    assert _put(desk, subject, [BUG, STORY], 0).json()["topic"]["version"] == 1
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.topic_type SET position = 1 - position WHERE topic_id = %s", (subject,))
+        connection.execute(
+            "UPDATE hub.topic_type SET hidden_at = now() WHERE topic_id = %s AND issue_type = 'bug'", (subject,)
+        )
+    assert _read(desk, subject)["version"] == 2
+    assert refusal(_put(desk, subject, [BUG, STORY], 1)) == (409, "version_conflict", {"expected": 2})
+    assert _codes(_read(desk, subject)) == [("story", False), ("bug", True)]
+
+
+def test_two_writes_of_one_version_at_once(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two writes that read version 1: the first holds the organization's configuration lock and the list's rows until
+    the second waits for the lock, then writes version 2; the second then finds version 2 and is refused. Exactly one
+    is written; the other leaves no row, no audit row and no half of its list."""
+    subject = topic(desk)
+    assert _put(desk, subject, [BUG, STORY], 0).status_code == 200
+    admin, org = UUID(desk.scene.admin.id), UUID(desk.org)
+    entered = threading.Event()
+    original = store._list_version
+
+    def waiting() -> bool:
+        found = desk.rows(
+            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'"
+        )
+        return bool(found[0][0])
+
+    def version(connection: Any, held: UUID) -> int:
+        found = original(connection, held)
+        if threading.current_thread().name == "first" and not entered.is_set():
+            entered.set()
+            deadline = time.monotonic() + 20
+            while not waiting() and time.monotonic() < deadline:
+                time.sleep(0.002)
+        return found
+
+    monkeypatch.setattr(store, "_list_version", version)
+    results: dict[str, Any] = {}
+
+    def put(items: list[store.OfferedType]) -> None:
+        name = threading.current_thread().name
+        try:
+            with transaction(desk.hub.pool) as connection:
+                store.put_topic_types(
+                    connection, admin, org, UUID(subject), items=items, now=desk.hub.clock(), expected_version=1
+                )
+            results[name] = "saved"
+        except HubError as error:
+            results[name] = (error.code, error.detail)
+
+    hide = [store.OfferedType("bug", None, True), store.OfferedType("story")]
+    add = [store.OfferedType("bug"), store.OfferedType("story"), store.OfferedType("task")]
+    threads = [
+        threading.Thread(target=put, args=(hide,), name="first"),
+        threading.Thread(target=put, args=(add,), name="second"),
+    ]
+    threads[0].start()
+    assert entered.wait(20)
+    threads[1].start()
+    for thread in threads:
+        thread.join(60)
+    assert results == {"first": "saved", "second": ("version_conflict", {"expected": 2})}
+    found = _read(desk, subject)
+    assert (_codes(found), found["version"]) == ([("bug", True), ("story", False)], 2)
+    assert len(audited(desk, "topic.types")) == 2
+
+
+def test_the_migration_counts_the_lists_stored_before_it(hub_db: HubDatabase, tmp_path: Path) -> None:
+    previous = tmp_path / "previous"
+    previous.mkdir()
+    files = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.stem < NAME]
+    for path in files:
+        shutil.copy(path, previous / path.name)
+    assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(files)}", 0)
+    org, one, two, none = (uuid7() for _ in range(4))
+    insert = (
+        "INSERT INTO hub.topic_type (id, topic_id, org_id, issue_type, type_id, position, hidden_at)"
+        " VALUES (%s, %s, %s, %s, NULL, %s, NULL)"
+    )
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        for subject, codes in ((one, ("bug", "story", "task")), (two, ("epic",))):
+            for position, code in enumerate(codes):
+                writer.execute(insert, (uuid7(), subject, org, code, position))
+        before = writer.execute("SELECT * FROM hub.topic_type ORDER BY id").fetchall()
+
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        assert writer.execute("SELECT * FROM hub.topic_type ORDER BY id").fetchall() == before
+        counted = writer.execute("SELECT topic_id, org_id, version FROM hub.topic_type_list").fetchall()
+        assert sorted(counted) == sorted([(one, org, 1), (two, org, 1)])
+        # the statements of the previous release on the new schema: each transaction counts once
+        with writer.transaction():
+            writer.execute("UPDATE hub.topic_type SET position = position + 10 WHERE topic_id = %s", (one,))
+            writer.execute(insert, (uuid7(), one, org, "epic", 20))
+        writer.execute(insert, (uuid7(), none, org, "bug", 0))
+        found = dict(writer.execute("SELECT topic_id, version FROM hub.topic_type_list").fetchall())
+    assert found == {one: 2, two: 1, none: 1}

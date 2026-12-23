@@ -1,0 +1,48 @@
+-- 20261223132236_topic_type_list_version: the version of a topic's list of types, for the optimistic check of its whole-list PUT
+-- requires: 20261212172315_issue_types
+--
+-- `PUT /v1/orgs/{org}/topics/{topic}/types` writes a topic's whole list (`hub.topic_type`, ADR-906 section 2). It now
+-- takes the version the caller read (`expected_version`, as the workflows and boards take theirs) and refuses another
+-- one with `409 version_conflict`. A topic has no row of its own at the hub (a topic is a sealed event of its
+-- organization), and no stored value counts the changes of its list, so this adds one:
+--
+-- - `hub.topic_type_list`: one row per topic whose list was ever stored, `version` the number of transactions that
+--   changed the list - 0, no row, for a topic without a list.
+-- - The trigger `topic_type_list_version` counts it after every insert and update of `hub.topic_type`, once per
+--   transaction (`xact`, the transaction that counted last): whoever writes the list - this hub, the previous hub code
+--   during a rollout (ADR-906 section 12, invariant 6), a repair by hand - counts it, so a list changed by a writer that
+--   knows no version still moves the version a later check compares with. A save that changes no entry writes no row
+--   and so counts nothing (`put_topic_types` returns early for the stored list).
+-- - The rows of the lists stored before this migration are counted once here (version 1).
+--
+-- Nothing is deleted (E-66): `hub.topic_type` keeps every entry, and a counter row only ever grows. The writer of a
+-- list holds the organization's configuration lock and the list's rows `FOR UPDATE` before it reads the version, so two
+-- saves of one list count one after the other. IDs and numbers only.
+
+CREATE TABLE hub.topic_type_list (
+  topic_id uuid    PRIMARY KEY,
+  org_id   uuid    NOT NULL,
+  version  integer NOT NULL CHECK (version BETWEEN 1 AND 2147483647),
+  xact     bigint  NOT NULL
+);
+CREATE INDEX topic_type_list_org ON hub.topic_type_list (org_id, topic_id DESC);
+
+INSERT INTO hub.topic_type_list (topic_id, org_id, version, xact)
+  SELECT topic_id, min(org_id::text)::uuid, 1, txid_current() FROM hub.topic_type GROUP BY topic_id;
+
+CREATE FUNCTION hub.topic_type_list_version() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO hub.topic_type_list AS held (topic_id, org_id, version, xact)
+    VALUES (NEW.topic_id, NEW.org_id, 1, txid_current())
+    ON CONFLICT (topic_id) DO UPDATE
+      SET version = held.version + 1, xact = EXCLUDED.xact
+      WHERE held.xact <> EXCLUDED.xact;
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION hub.topic_type_list_version() FROM PUBLIC;
+CREATE TRIGGER topic_type_list_version AFTER INSERT OR UPDATE ON hub.topic_type
+  FOR EACH ROW EXECUTE FUNCTION hub.topic_type_list_version();
+
+REVOKE ALL ON hub.topic_type_list FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON hub.topic_type_list TO {writer};

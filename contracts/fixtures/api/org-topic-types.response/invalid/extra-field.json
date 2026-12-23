@@ -15,7 +15,8 @@
       }
     ],
     "offered": 1,
-    "hidden": 1
+    "hidden": 1,
+    "version": 3
   },
   "unknown": true
 }

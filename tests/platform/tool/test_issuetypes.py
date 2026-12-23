@@ -126,6 +126,37 @@ def test_a_level_changed_alone_keeps_the_name_and_a_prefix_is_read(monkeypatch: 
     )
 
 
+def test_an_offer_names_the_version_of_the_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`topic types --offer` sends the version given, else the one the hub answers right before the write; a version
+    out of form, given or answered, refuses before anything is written, and a version without `--offer` too."""
+    monkeypatch.setattr(issuetypes, "_type_names", lambda _account, _org: {})
+    path = f"/v1/orgs/{ORG}/topics/{TOPIC}/types"
+
+    def hub(version: Any) -> Any:
+        return Hub({path: lambda body: {"topic": {"types": [], "version": version if body is None else 5}}})
+
+    given = hub(4)
+    assert issuetypes.topic_types(given, ORG, TOPIC, "story", 4)["topic"]["version"] == 5
+    assert [(method, body) for method, _path, body in given.calls] == [
+        ("PUT", {"types": [{"issue_type": "story", "hidden": False}], "expected_version": 4})
+    ]
+    read = hub(3)
+    issuetypes.topic_types(read, ORG, TOPIC, "-bug,story")
+    assert [method for method, _path, _body in read.calls] == ["GET", "PUT"]
+    assert read.calls[-1][2]["expected_version"] == 3
+    for version in (None, False, "3", -1, 2**31):
+        broken = hub(version)
+        with pytest.raises(PlatformError) as refused:
+            issuetypes.topic_types(broken, ORG, TOPIC, "story")
+        assert refused.value.fields.get("reason") == "response_invalid"
+        assert [method for method, _path, _body in broken.calls] == ["GET"]
+    for offer, version, reason in (("story", -1, "expected_version"), (None, 1, "expected_version_needs_offer")):
+        nothing = hub(1)
+        with pytest.raises(PlatformError) as refused:
+            issuetypes.topic_types(nothing, ORG, TOPIC, offer, version)
+        assert (refused.value.fields.get("reason"), nothing.calls) == (reason, [])
+
+
 def test_a_locked_prefix_is_not_overwritten(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(taskkeys, "topic_keys", lambda _account, _org: {TOPIC: None})
     with pytest.raises(PlatformError) as locked:

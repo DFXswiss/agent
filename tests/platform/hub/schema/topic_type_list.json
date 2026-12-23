@@ -1,0 +1,9 @@
+{
+  "columns": [
+    ["topic_id", "uuid"],
+    ["org_id", "uuid"],
+    ["version", "integer"],
+    ["xact", "bigint"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

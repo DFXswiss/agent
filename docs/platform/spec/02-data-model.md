@@ -933,6 +933,11 @@ has `SELECT`, `INSERT`, `UPDATE` on the four tables, and every overwritten value
   - Columns: `id` uuid PK (the hub's), `topic_id` uuid NOT NULL, `org_id` uuid NOT NULL, `issue_type` text NOT NULL CHECK in (`epic`,`story`,`task`,`bug`,`subtask`,`custom`), `type_id` uuid NULL FK `issue_type`, `position` integer NOT NULL CHECK ≥ 0, `hidden_at` timestamptz NULL; CHECK `topic_type_custom` (`type_id` set exactly for `custom`);
     unique index `topic_type_one` (`topic_id`, `issue_type`, COALESCE(`type_id`, the nil UUID)); index `topic_type_topic` (`topic_id`, `position`, `id`)
   - Notes: the types a topic offers, in their order; a topic without rows offers the five built-in types; a type taken out of the offer is hidden, never removed; at most 105 rows per topic (one per built-in and stored own type)
+- Table: `topic_type_list` (migration `20261223132236_topic_type_list_version`, `-- requires: 20261212172315_issue_types`)
+  - Columns: `topic_id` uuid PK, `org_id` uuid NOT NULL, `version` integer NOT NULL CHECK 1 to 2147483647, `xact` bigint NOT NULL (the transaction that counted last, `txid_current()`); index `topic_type_list_org` (`org_id`, `topic_id` DESC)
+  - Notes: the version of a topic's list, which `PUT …/topics/{topic}/types` compares with `expected_version`; no row: version 0, no list.
+    The trigger `topic_type_list_version` (AFTER INSERT OR UPDATE on `topic_type`, for each row) counts it once per transaction that writes the list, whoever writes it - also the previous hub code during a rollout -; the migration counted each list stored before it once (version 1).
+    A cursor: it only grows, its history is the audit rows `topic.types`; derived from `topic_type`, so a backup leaves it out and a restore counts each list once again (§2.10)
 - Table: `topic_key_counter`
   - Columns: `topic_id` uuid PK, `org_id` uuid NOT NULL, `last` bigint NOT NULL DEFAULT 0 CHECK 0 to 999999999, `adopted` integer NOT NULL DEFAULT 0 CHECK ≥ 0, `started_by` uuid NOT NULL, `started_at` timestamptz NOT NULL; index `topic_key_counter_org` (`org_id`, `topic_id` DESC)
   - Notes: exists from the start of a topic's keys; `last` is the highest number given, `adopted` the number of tasks the start named with their numbers; a cursor, its history is `task_key`

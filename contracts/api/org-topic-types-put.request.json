@@ -34,6 +34,12 @@
         ],
         "additionalProperties": false
       }
+    },
+    "expected_version": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647,
+      "description": "the version of the list the caller read (0: no list yet), as the workflows and boards take theirs: another stored version is 409 version_conflict with detail.expected, the stored one, and nothing is written; absent: the list is written without this check (a client of before the version)"
     }
   },
   "required": [

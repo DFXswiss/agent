@@ -56,13 +56,32 @@ def open_numbers(database: HubDatabase) -> list[tuple[Any, ...]]:
         return connection.execute(OPEN_NUMBERS).fetchall()
 
 
+RESTARTED_LISTS = (
+    "SELECT t.topic_id::text, t.org_id::text, l.version FROM (SELECT DISTINCT topic_id, org_id FROM hub.topic_type) t"
+    " LEFT JOIN hub.topic_type_list l ON l.topic_id = t.topic_id ORDER BY 1"
+)
+"""The version of every topic's list of types (migration `20261223132236_topic_type_list_version`): its trigger counts
+each list the restore inserts once, in the restore's transaction - every restored list has version 1 (a caller holding
+a higher version of before the restore is refused and reads the list again, `tables.EXCLUDED`)."""
+
+
 def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: str) -> None:
     """A restored hub holds of a table no export carries the source's open numbers for a recounted table (non-empty:
-    the estate has open sessions, one of them on a VM), else the seeded rows."""
+    the estate has open sessions, one of them on a VM), version 1 of every restored list of a topic's types (non-empty:
+    the estate stores one), else the seeded rows."""
     if table in RECOUNTED_EXCLUDED:
         expected = open_numbers(source)
         assert any(row[1] != "" for row in expected), table
         assert open_numbers(target) == expected, table
+    elif table == "topic_type_list":
+        with source.admin() as connection:
+            lists = [(topic, org) for topic, org, _version in connection.execute(RESTARTED_LISTS).fetchall()]
+        with target.admin() as connection:
+            found = connection.execute(RESTARTED_LISTS).fetchall()
+            extra = connection.execute("SELECT count(*) FROM hub.topic_type_list").fetchone()
+        assert lists != [], table
+        assert found == [(topic, org, 1) for topic, org in lists], table
+        assert extra == (len(lists),), table
     else:
         assert table_rows(target, table) == SEEDED_EXCLUDED_ROWS.get(table, []), table
 

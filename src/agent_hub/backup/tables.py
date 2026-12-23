@@ -833,6 +833,12 @@ EXCLUDED: Mapping[str, str] = {
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
         " hub.session: a restore inserts the sessions, and the triggers count them again as delta rows"
     ),
+    "topic_type_list": (
+        "the version of a topic's list of types (migration 20261223132236_topic_type_list_version), derived from"
+        " hub.topic_type: a restore inserts the lists, and the trigger counts each restored list once again (version"
+        " 1); a caller holding a higher version of before the restore is refused and reads the list again, one holding"
+        " version 1 is not told"
+    ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"
         " transitions, audit rows and prompt events of the restored tasks: a restored hub stores them again (the job"

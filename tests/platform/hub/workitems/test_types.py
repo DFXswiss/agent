@@ -159,7 +159,7 @@ def test_the_types_a_topic_offers(desk: Desk) -> None:
     subject = topic(desk)
     built_in = [{"issue_type": code, "type_id": None, "hidden": False} for code in codes.BUILT_IN]
     assert reader.get(f"/v1/orgs/{org}/topics/{subject}/types").json() == {
-        "topic": {"topic_id": subject, "listed": False, "types": built_in, "offered": 5, "hidden": 0}
+        "topic": {"topic_id": subject, "listed": False, "types": built_in, "offered": 5, "hidden": 0, "version": 0}
     }
     kept = own_type(desk)
     answer = offer(desk, subject, [{"issue_type": "bug"}, {"issue_type": "custom", "type_id": kept}])
@@ -172,6 +172,7 @@ def test_the_types_a_topic_offers(desk: Desk) -> None:
         ],
         "offered": 2,
         "hidden": 0,
+        "version": 1,
     }
     # a task of the topic takes an offered type only; a type it holds stays
     task = capture(desk)

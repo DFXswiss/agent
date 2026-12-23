@@ -4,7 +4,8 @@ belongs to the feature `work_management`: while it is off in the hub's environme
 
 - `GET /v1/orgs/{org}/issue-types` (`org:member`), `PUT /v1/orgs/{org}/issue-types/{type}` and `POST …/archive`,
   `POST …/unarchive` (`org:admin`): the built-in and the own types of an organization.
-- `GET /v1/orgs/{org}/topics/{topic}/types` (`org:member`), `PUT …` (`org:admin`): the types a topic offers.
+- `GET /v1/orgs/{org}/topics/{topic}/types` (`org:member`), `PUT …` (`org:admin`): the types a topic offers, with the
+  list's `version`, which a `PUT` may name (`expected_version`, `409 version_conflict` for another one).
 - `POST /v1/orgs/{org}/topics/{topic}/keys/start` (`org:admin`): the start of a topic's keys, with the adoption of an
   existing number list.
 - `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (`org:member`): the task a key names, for a caller who reads it.
@@ -39,6 +40,8 @@ router = HubRouter()
 NUMBER_MAX = store.KEY_NUMBER_MAX
 NUMBER_DIGITS = len(str(NUMBER_MAX))
 """The most digits of a key number of the path; a longer text is refused before it is converted."""
+VERSION_MAX = 2**31 - 1
+"""The highest `expected_version` a request names, as the workflows take it (`agent_hub.workflows.routes`)."""
 
 
 class TypeRequest(BaseModel):
@@ -64,6 +67,8 @@ class TopicTypesRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     types: list[OfferedBody] = Field(min_length=1, max_length=store.TOPIC_TYPES_MAX)
+    # the version of the list the caller read (0: none yet), as the workflows and boards take it; absent: no check
+    expected_version: StrictInt | None = Field(default=None, ge=0, le=VERSION_MAX)
 
 
 class StartItem(BaseModel):
@@ -207,7 +212,14 @@ async def put_topic_types(
         for index, item in enumerate(body.types)
     ]
     return await asyncio.to_thread(
-        _write, context, store.put_topic_types, _user(principal), path_id(org), path_id(topic), items=items
+        _write,
+        context,
+        store.put_topic_types,
+        _user(principal),
+        path_id(org),
+        path_id(topic),
+        items=items,
+        expected_version=body.expected_version,
     )
 
 

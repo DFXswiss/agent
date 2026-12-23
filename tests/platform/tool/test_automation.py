@@ -95,6 +95,7 @@ def test_save_from_options_seals_the_name_and_sends_codes_only(monkeypatch: pyte
         hub,  # type: ignore[arg-type]
         ORG,
         rule=RULE,
+        expected_version=3,
         topic=TOPIC,
         trigger="field_changed",
         field="urgency",
@@ -113,6 +114,7 @@ def test_save_from_options_seals_the_name_and_sends_codes_only(monkeypatch: pyte
         "actions": [{"kind": "assign", "to": "actor"}],
         "topic_id": TOPIC,
         "enabled": False,
+        "expected_version": 3,
     }
     assert posted == [
         ("rule.profile", {"name": "Urgent to me", "description": "Assign an urgent task to whoever raised it"}, RULE)
@@ -133,6 +135,7 @@ def test_save_from_a_template_of_the_hub(monkeypatch: pytest.MonkeyPatch) -> Non
     sent = hub.calls[-1][2]
     assert sent["trigger"] == {"kind": "pull_merged"}
     assert sent["enabled"] is True
+    assert sent["expected_version"] == 0  # a new rule: no read before the save
     assert _refused(lambda: automation.rule_save(hub, ORG, template="nope", name="X")) == (  # type: ignore[arg-type]
         "invalid_argument",
         "template_unknown",
@@ -151,6 +154,8 @@ def test_save_from_a_template_of_the_hub(monkeypatch: pytest.MonkeyPatch) -> Non
             {"name": "X", "description": "", "trigger": "task_created", "actions": ['{"kind": "offer"}']},
             "rule_description",
         ),
+        ({"name": "X", "expected_version": -1}, "expected_version"),
+        ({"name": "X", "expected_version": 2**31}, "expected_version"),
     ],
 )
 def test_arguments_out_of_form(monkeypatch: pytest.MonkeyPatch, options: dict[str, Any], reason: str) -> None:
@@ -161,7 +166,12 @@ def test_arguments_out_of_form(monkeypatch: pytest.MonkeyPatch, options: dict[st
 
 def test_a_description_alone_keeps_the_stored_name(monkeypatch: pytest.MonkeyPatch) -> None:
     posted = _events(monkeypatch, [{"ref": RULE, "body": {"name": "Done"}}])
-    hub = Hub({"PUT /v1/orgs/": lambda body: {"rule": {"rule_id": RULE, **body}}})
+    hub = Hub(
+        {
+            "GET /v1/orgs/": {"rule": {"rule_id": RULE, "version": 1}},
+            "PUT /v1/orgs/": lambda body: {"rule": {"rule_id": RULE, **body}},
+        }
+    )
     automation.rule_save(
         hub,  # type: ignore[arg-type]
         ORG,
@@ -222,8 +232,54 @@ def test_lists_stop_after_their_most_pages(monkeypatch: pytest.MonkeyPatch) -> N
 def test_a_save_without_a_name_or_a_description_seals_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     posted = _events(monkeypatch, [])
     hub = Hub({"PUT /v1/orgs/": lambda body: {"rule": {"rule_id": RULE, **body}}})
-    automation.rule_save(hub, ORG, rule=RULE, trigger="task_created", actions=['{"kind": "offer"}'])  # type: ignore[arg-type]
+    automation.rule_save(hub, ORG, rule=RULE, trigger="task_created", actions=['{"kind": "offer"}'], expected_version=2)  # type: ignore[arg-type]
     assert (posted, [call[0] for call in hub.calls]) == ([], ["PUT"])
+
+
+def test_a_replace_without_a_version_reads_the_rules_version_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`automation save --rule` without `--expected-version` names the version the hub answers right before the save;
+    an answer without a version in form refuses before anything is written."""
+    _events(monkeypatch, [])
+    hub = Hub(
+        {
+            "GET /v1/orgs/": {"rule": {"rule_id": RULE, "version": 7}},
+            "PUT /v1/orgs/": lambda body: {"rule": {"rule_id": RULE, **body}},
+        }
+    )
+    automation.rule_save(hub, ORG, rule=RULE, trigger="task_created", actions=['{"kind": "offer"}'])  # type: ignore[arg-type]
+    assert [(call[0], call[1]) for call in hub.calls] == [
+        ("GET", f"/v1/orgs/{ORG}/rules/{RULE}"),
+        ("PUT", f"/v1/orgs/{ORG}/rules/{RULE}"),
+    ]
+    assert hub.calls[-1][2]["expected_version"] == 7
+    for version in (None, True, "7", -1, 2**31):
+        hub = Hub({"GET /v1/orgs/": {"rule": {"rule_id": RULE, "version": version}}})
+        assert _refused(
+            lambda hub=hub: automation.rule_save(hub, ORG, rule=RULE, trigger="task_created", actions=['{"kind": "offer"}'])  # type: ignore[arg-type]
+        )[1] == "response_invalid"
+        assert [call[0] for call in hub.calls] == ["GET"]
+
+
+def test_a_version_conflict_of_the_hub_seals_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub's 409 `version_conflict` reaches the caller as the hub's refusal; the name is not sealed then."""
+    posted = _events(monkeypatch, [])
+
+    def refused(_body: Any) -> Any:
+        raise PlatformError("hub_refused", hub_error="version_conflict", detail={"expected": 4})
+
+    hub = Hub({"PUT /v1/orgs/": refused})
+    with pytest.raises(PlatformError) as failed:
+        automation.rule_save(
+            hub,  # type: ignore[arg-type]
+            ORG,
+            rule=RULE,
+            expected_version=3,
+            trigger="task_created",
+            actions=['{"kind": "offer"}'],
+            name="Late",
+        )
+    assert failed.value.fields.get("hub_error") == "version_conflict"
+    assert posted == []
 
 
 def test_show_archive_runs_offers_and_answers(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -300,7 +356,7 @@ def test_every_command_runs_its_function_with_its_arguments(monkeypatch: pytest.
     ]
     save = {"rule": RULE, "template": None, "topic": TOPIC, "trigger": "task_created", "field": None,
             "where": None, "actor": None, "action": ['{"kind": "offer"}'], "disabled": True, "name": "N",
-            "description": None}  # fmt: skip
+            "description": None, "expected_version": 5}  # fmt: skip
     args = argparse.Namespace(
         org=ORG, rule=RULE, topic=TOPIC, archived=True, workgroup=OTHER, task=TASK, offer=OFFER, answer="taken",
         **{key: value for key, value in save.items() if key not in ("rule", "topic")},
@@ -336,7 +392,7 @@ RUNS: dict[str, Callable[[Any, argparse.Namespace], Any]] = {
     "automation save": lambda hub, args: automation.rule_save(
         hub, args.org, rule=args.rule, template=args.template, topic=args.topic, trigger=args.trigger,
         field=args.field, where=args.where, actor=args.actor, actions=args.action, disabled=args.disabled,
-        name=args.name, description=args.description,
+        name=args.name, description=args.description, expected_version=args.expected_version,
     ),
     "automation archive": lambda hub, args: automation.rule_archive(hub, args.org, args.rule),
     "automation runs": lambda hub, args: automation.rule_runs(hub, args.org, args.rule, args.workgroup),
@@ -382,7 +438,7 @@ def test_every_example_of_the_guide_is_accepted_up_to_the_hub(monkeypatch: pytes
             "GET /v1/orgs/" + ORG + "/rule-catalog": {"catalog": {"templates": [template]}},
             "GET /v1/orgs/" + ORG + "/rules/" + RULE + "/runs": {"runs": [], "next_before": None},
             "GET /v1/orgs/" + ORG + "/rules?": {"rules": [], "next_before": None},
-            "GET /v1/orgs/" + ORG + "/rules/": {"rule": {"rule_id": RULE}},
+            "GET /v1/orgs/" + ORG + "/rules/": {"rule": {"rule_id": RULE, "version": 2}},
             "PUT /v1/orgs/": saved,
             "POST /v1/orgs/": {"rule": {"rule_id": RULE, "state": "archived"}},
             "GET /v1/tasks/": {"runs": [], "offers": [], "next_before": None},

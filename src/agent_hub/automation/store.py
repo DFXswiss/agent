@@ -12,6 +12,15 @@ ID or replaces its trigger, condition, actions and state; each save counts its `
 (a topic of the organization, active members of the organization); a status is judged at run time, per topic
 (ADR-906 section 8).
 
+**The version.** A save may name the version it read (`expected_version`, as the workflows and boards take it: 0
+for a new rule, else the stored `version`); another one is `409 version_conflict` with `detail.expected`, the stored
+version (0: no rule of that ID), and nothing is written. The rule's `version` is the value to compare: every save that
+changes the rule counts it up in the same transaction, under the rule's row lock and the organization's configuration
+lock, and a save that changes nothing leaves the rule as it is, so equal versions mean an unchanged rule. An archive
+does not count it, but an archived rule is never saved again. A save without `expected_version` is not checked: the
+web pages and the agent tool of before this rule, during a rolling deploy and until the pages send it, keep their
+behaviour.
+
 **Runs** (`hub.automation_run`) are listed newest first, per workgroup the reader reads as a member (invariant 2):
 neither a page nor its cursor tells of a run on a task of another workgroup.
 
@@ -235,8 +244,9 @@ def put_rule(
     spec: catalog.Spec,
     enabled: bool,
     now: datetime,
+    expected_version: int | None = None,
 ) -> dict[str, Any]:
-    """`PUT /v1/orgs/{org}/rules/{rule}` (module docstring)."""
+    """`PUT /v1/orgs/{org}/rules/{rule}` (module docstring; `expected_version`: "The version")."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
     # the organization's lock of its configuration (`agent_hub.workitems.store.LOCK_ORDER`, the writes of
     # configuration): the bounds are counted under it, so two saves at once never pass them together
@@ -249,6 +259,11 @@ def put_rule(
     if held is not None and held[1] != org:
         # the ID is taken by a rule of another organization: told like any taken ID, never which one
         raise HubError("id_conflict")
+    stored_version = 0 if held is None else int(held[8])
+    if expected_version is not None and expected_version != stored_version:
+        # checked under the rule's row lock and the organization's configuration lock: of two saves that read the
+        # same version, the second one finds the first one's version and is refused, nothing of it written
+        raise HubError("version_conflict", detail={"expected": stored_version})
     detail = {
         "topic_id": _id(topic),
         "trigger": spec.trigger,

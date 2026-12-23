@@ -440,6 +440,8 @@ the contract changes `contracts/changes/WM-03.md`).
   An own type's level is set once.
   A topic's offer is
   `hub.topic_type`, a full list written whole; a type is hidden, never removed.
+  Its version (`hub.topic_type_list`, counted by a trigger once per transaction that changed the list) is named by a
+  write that read it (`expected_version`), and another stored one is `409 version_conflict` (hub follow-up of WM-03).
   A type a task does not hold yet must be
   offered by its topic; a type it holds stays.
   A list whose every offered entry is an own type archived since offers
@@ -2126,6 +2128,9 @@ What it settled beyond the decision above:
   The three rules the order names are the templates of `GET /v1/orgs/{org}/rule-catalog`.
 - **Who** (D-906-2 and D-906-7 by their recommendations): an admin of the organization saves and archives a rule
   (`PUT /v1/orgs/{org}/rules/{rule}`, `POST …/archive`) and becomes its `saved_by`; every member reads the rules.
+  A save names the rule's `version` it read (`expected_version`, 0 for a new rule, as the workflows and boards do), and
+  another stored version is `409 version_conflict` with the stored one and writes nothing; a save without it is taken
+  as before, for the clients of before the version (amendment of the hub follow-up of WM-14a, `contracts/changes/work-put-versions.md`).
   At every run the hub asks the saver's rights as they are then: an admin of the organization, read access to the
   task's workgroup as a member (else `no_access`, the condition not judged), write access for an action (an archived
   workgroup is read only).
@@ -3192,6 +3197,9 @@ of work management").
      wait until the page's read after the write answered.
      A write that lands between that read and the page's write is still lost; only a version on the hub route
      `PUT /v1/orgs/{org}/topics/{topic}/types` closes that window, a hub follow-up outside this package.
+     That follow-up gave the route the list's `version` and `expected_version` (`hub.topic_type_list`, migration
+     `20261223132236_topic_type_list_version`; `contracts/changes/work-put-versions.md`); the window stays open for
+     this page until it sends the version it read, in a web follow-up.
   4. **The prefix as the agent tool writes it**: typed in any case and stored in capitals, the old prefix kept as the
      newest former one (at most ten), refused in words when another topic holds or held it, and a key this browser
      cannot open is refused instead of replaced (`locked`).
