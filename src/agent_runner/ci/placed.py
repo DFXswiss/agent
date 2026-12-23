@@ -552,9 +552,8 @@ async def step(hub: Hub, keys: Keys, orders: Sequence[Mapping[str, Any]], kept: 
         found = kept.checks.get(ident)
         if isinstance(cancel, str) and found is not None and found.cancel is None:
             await kept.area.cancel({"check_id": found.check_id, "reason": cancel})
-        if ident in kept.outcomes and ident not in kept.tasks:
-            # again, until the hub no longer lists it; while its carrier still runs (it reported the end itself and
-            # is still deleting the check's VM) the next pass after it ended sends it again (`_settled`)
+        if ident in kept.outcomes:
+            # again, until the hub no longer lists it
             await _report(hub, kept.outcomes[ident], None if kept.area is None else kept.area.log)
         elif ident in kept.tasks:
             continue
