@@ -470,6 +470,25 @@ def test_row_marks_of_another_cluster_are_written_over(
     _exact(scene)
 
 
+def test_the_state_route_tells_no_other_organization_s_activity(scene: Desk) -> None:
+    """Writes in one organization are no figure of the state route of another: `marked` counts the marked tasks of
+    the workgroups the caller reads, and the job's part names its health only (its failed steps, when and of what
+    class), no count of rounds and no time of the last change, which every tenant's writes move."""
+    _settle(scene)
+    other = scene.scene.world.public_org()
+    scene.execute(
+        "UPDATE hub.task SET urgency = CASE urgency WHEN 'low' THEN 'high' ELSE 'low' END WHERE number %% 7 = 1"
+    )
+    own = scene.scene.reader.browser.get(f"/v1/orgs/{scene.org}/tasks/counts/status")
+    assert own.status_code == 200, own.text
+    assert own.json()["job"]["marked"] > 0
+    theirs = other.founder.browser.get(f"/v1/orgs/{other.id}/tasks/counts/status")
+    assert theirs.status_code == 200, theirs.text
+    job = theirs.json()["job"]
+    assert job["marked"] == 0
+    assert set(job) == {"attempts", "failed_at", "error", "marked"}
+
+
 def test_a_day_that_starts_off_a_quarter_hour_takes_the_present_read() -> None:
     """The closed tasks are kept per quarter hour of UTC: a day that started elsewhere cannot be read from them."""
     start = kept.SLOT_ORIGIN + timedelta(days=9000)
