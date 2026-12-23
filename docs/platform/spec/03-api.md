@@ -4657,7 +4657,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     `counts:{open_blockers, todos_left, contained_open_todos}` and `head_records`: the
     review record of each run and the newest record of every other kind at the head (`pull_record`,
     `contracts/api/objects.json`); three rows by key and one statement of at most seven rows; `open_blockers` counts
-    the merge blockers of those review records.
+    the merge blockers of those review records, the sum of each record's own count: a finding has no identity across
+    records, so a blocker both runs name counts once in each, and the merge condition reads only whether it is above 0.
     The records are those of the `head_sha` of the same answer, the head the route's own read returned: a push that
     moves the head between the two reads never mixes the records of the new head into the answer of the old one.
 - Method and path: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records?before` **(pull request records, switch `pull_records`)**

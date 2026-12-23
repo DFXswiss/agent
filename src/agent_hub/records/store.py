@@ -175,7 +175,9 @@ PULL_COUNTS: LiteralString = (
     " WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
 )
 """The counts of the pull request whose row `LOCK_PULL` holds (key `core_pull_repo_id_number_key`; each run one probe
-of `pull_record_review`, read in this statement's snapshot, taken after the lock)."""
+of `pull_record_review`, read in this statement's snapshot, taken after the lock). `open_blockers` is the sum of the
+two records' counts: a finding has no identity across records, so a blocker both runs name counts twice, and the merge
+condition `merge_blockers` reads only whether it is above 0."""
 INSERT_TODO: LiteralString = (
     "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, session_id, created_by, created_at,"
     " state, state_at) VALUES (%(id)s, %(org)s, %(wg)s, %(task)s, %(position)s, %(origin)s, %(session)s, %(by)s,"
