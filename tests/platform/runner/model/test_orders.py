@@ -2673,45 +2673,57 @@ def renewal_of_all(monkeypatch: pytest.MonkeyPatch, env: Any, sessions: list[Any
     return renewed
 
 
-@pytest.mark.parametrize("holder", ["kept", "changed"])
+@pytest.mark.parametrize(
+    ("holder", "failing"),
+    [("kept", "_current"), ("changed", "_current"), ("replaced", "_current"), ("kept", "_withdraw")],
+)
 def test_a_deferred_purge_that_failed_is_decided_by_the_next_renewal_of_all_sessions(
-    monkeypatch: pytest.MonkeyPatch, holder: str
+    monkeypatch: pytest.MonkeyPatch, holder: str, failing: str
 ) -> None:
     """Review 2 of #2266 at 7b4bf2a0, finding 9: a purge left to a task of its own (`gateways._later`) fails before it
-    decided the session - here its read of the session's row under the lock (`gateways._current`) fails once, as a
-    store error would. The cache deleted the record already, so no second deletion calls the listener again: the
-    failed purge stays as the session's obligation (`Provisions.purges`), and the next `refresh_all` decides it under
-    the session's lock before its renewal (`retry_purges`), with the real `_purge_one`. A gateway that still holds the
-    purged owner's record is withdrawn (`kept`); one whose holder changed before the retry - the organization's record
-    installed meanwhile - keeps what it holds now (`changed`). Either way the obligation is gone afterwards, and no
-    cache deletion happens again."""
+    decided the session - its read of the session's row under the lock (`gateways._current`) fails once, as a store
+    error would, or (Review 2 of #2375, finding 1) its withdrawal (`gateways._withdraw`) fails once after the session
+    was marked withdrawn and before anything reached the guest, which takes the mark back. The cache deleted the
+    record already, so no second deletion calls the listener again: the failed purge stays as the session's obligation
+    (`Provisions.purges`, bound to the record the stamp named), and the next `refresh_all` decides it under the
+    session's lock before its renewal (`retry_purges`), with the real `_purge_one`. A gateway that still holds the
+    purged record is withdrawn (`kept`); one whose holder changed before the retry - the organization's record
+    installed meanwhile (`changed`), or another record of the same owner, family and kind (`replaced`, Review 2 of
+    #2375, finding 2) - keeps what it holds now. Either way the obligation is gone afterwards, and no cache deletion
+    happens again."""
     owner, org = OWNER, "01930001-0000-7000-8000-0000000000a1"
     session: Any = SimpleNamespace(id="s1", owner_id=owner, model_access="subscription", state="working")
-    context, done = _purge_world(monkeypatch, access.Stamp(access="subscription", owner_id=owner), sessions=[session])
+    stamp = access.Stamp(access="subscription", owner_id=owner, record="record-a")
+    context, done = _purge_world(monkeypatch, stamp, sessions=[session])
     service = gateways.running_service(context)
     assert service is not None
-    real_current, failures = gateways._current, [RuntimeError("store")]
+    real, failures = getattr(gateways, failing), [RuntimeError("store")]
 
-    async def current(env: Any, found: Any) -> Any:
+    async def once(*args: Any) -> Any:
         if failures:
             raise failures.pop()
-        return await real_current(env, found)
+        return await real(*args)
 
     async def no_second_deletion(*_args: Any) -> bool:
         raise AssertionError("the record was deleted once")
 
-    monkeypatch.setattr(gateways, "_current", current)
+    monkeypatch.setattr(gateways, failing, once)
     monkeypatch.setattr(cache, "purge", no_second_deletion)
     monkeypatch.setattr(gateways, "_line", lambda *_args: None)
-    purged = (owner, OPENAI, "subscription")  # the owner and `(family, access kind)` the listener names
+    purged = (owner, OPENAI, "subscription", "record-a")  # the listener's owner and `(family, kind)`, the record
+    after = {
+        "changed": access.Stamp(access="subscription", owner_id=org),
+        "replaced": access.Stamp(access="subscription", owner_id=owner, record="record-b"),
+    }
 
     async def scene() -> list[Any]:
-        gateways._later(context, service.env, session, owner, purged[1:])
+        gateways._later(context, service.env, session, owner, (OPENAI, "subscription"))
         await asyncio.gather(*access.provisions(context).later, return_exceptions=True)
         await asyncio.sleep(0)
         assert (done, access.provisions(context).purges) == ([], {"s1": {purged}})
-        if holder == "changed":
-            access.provisions(context).stamps["s1"] = access.Stamp(access="subscription", owner_id=org)
+        assert access.provisions(context).withdrawn == set()  # an interrupted withdrawal keeps no mark
+        if holder in after:
+            access.provisions(context).stamps["s1"] = after[holder]
         renewed = renewal_of_all(monkeypatch, service.env, [session], done)
         await gateways.refresh_all(service.env, set())
         return renewed
@@ -2737,13 +2749,13 @@ def test_a_kept_purge_of_an_ended_session_is_dropped_and_one_that_fails_again_st
     lines: list[str] = []
     decided: list[str] = []
 
-    async def broken(_context: Any, _env: Any, found: Any, *_args: Any) -> None:
+    async def broken(_context: Any, _env: Any, found: Any, *_args: Any, **_kwargs: Any) -> None:
         decided.append(found.id)
         raise RuntimeError("store")
 
     monkeypatch.setattr(gateways, "_purge_one", broken)
     monkeypatch.setattr(gateways, "_line", lambda _env, text: lines.append(text))
-    purged = (OWNER, OPENAI, "subscription")
+    purged: tuple[str, str, str, str | None] = (OWNER, OPENAI, "subscription", None)
     kept = access.provisions(context).purges
     kept.update({"ended": {purged}, "s1": {purged}})
     renewed = renewal_of_all(monkeypatch, service.env, [session], done)

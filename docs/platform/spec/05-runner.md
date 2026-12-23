@@ -3568,6 +3568,8 @@ Otherwise the runner provisions the direct form:
   row names - an unknown holder from a purge of its owner or of its organization.
   A purge left to a task of its own (one listener inside another session's renewal) that fails before it decided its session stays as that session's obligation (`model.access.Provisions.purges`), because the cache deleted the record already and calls no listener for it again.
   The next renewal of all sessions decides it under the session's lock before that session's renewal, on the holder installed then, and drops it once decided (`model.gateways.retry_purges`, Review 2 of #2266, finding 9).
+  Such a purge is bound to the record the installed stamp named when it was left (`Stamp.record`), so another record of the same owner, family and kind delivered before the decision is kept (Review 2 of #2375, finding 2).
+  A purge's withdrawal that fails takes the session's withdrawn mark back, so the retry and the renewal still decide the session (Review 2 of #2375, finding 1).
   An unknown holder (NULL: a session provisioned before this change) is withdrawn on a failed delivery as well, and a
   further family's session with it keeps its credential without an order until its next delivery - a one-time limit
   of the roll-out, which ends with the next delivery of each session.

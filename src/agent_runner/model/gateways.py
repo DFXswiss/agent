@@ -1079,16 +1079,21 @@ def _later(context: Any, env: SessionEnv, session: LocalSession, owner: str, fou
     in a fresh context, so it does not inherit the listener's held locks (`_HELD`) and takes `session`'s lock itself.
     A task that fails before it decided the session (a store error, for example) leaves the purge as an obligation of
     the session (`Provisions.purges`): the cache deleted the record already and calls no listener for it again, so the
-    next `refresh_all` decides it under the session's lock (`retry_purges`, Review 2 of #2266, finding 9)."""
+    next `refresh_all` decides it under the session's lock (`retry_purges`, Review 2 of #2266, finding 9). The purge is
+    bound to the record the installed stamp names when the listener leaves it (`Stamp.record`), so another record of
+    the same owner, family and kind delivered before the decision is kept (Review 2 of #2375, finding 2)."""
     held = provisions(context)
+    stamp = held.stamps.get(session.id)
+    record = None if stamp is None else stamp.record
     loop = asyncio.get_running_loop()
-    task = loop.create_task(_purge_one(context, env, session, owner, found), context=contextvars.Context())
+    decided = _purge_one(context, env, session, owner, found, record=record)
+    task = loop.create_task(decided, context=contextvars.Context())
     held.later.add(task)
 
     def done(finished: asyncio.Task[None]) -> None:
         held.later.discard(finished)
         if not finished.cancelled() and finished.exception() is not None:
-            held.purges.setdefault(session.id, set()).add((owner, *found))
+            held.purges.setdefault(session.id, set()).add((owner, *found, record))
             _line(env, f"purge_failed session_id={session.id} error={type(finished.exception()).__name__} retry=true")
 
     task.add_done_callback(done)
@@ -1096,36 +1101,54 @@ def _later(context: Any, env: SessionEnv, session: LocalSession, owner: str, fou
 
 async def retry_purges(env: SessionEnv, session: LocalSession) -> None:
     """Decide the purges of `session` a failed task left (`_later`, `Provisions.purges`) as the listener does
-    (`_purge_one`: under the session's lock, on the holder and access kinds installed now), so a session whose holder
-    changed meanwhile keeps what it holds now; each is dropped once decided, and one that fails again stays for the
-    next run of `refresh_all`."""
+    (`_purge_one`: under the session's lock, on the holder, access kinds and record installed now), so a session whose
+    holder or record changed meanwhile keeps what it holds now; each is dropped once decided, and one that fails again
+    stays for the next run of `refresh_all`."""
     held = provisions(env.context)
-    for owner, family, kind in sorted(held.purges.get(session.id, set())):
-        await _purge_one(env.context, env, session, owner, (family, kind))
-        held.purges[session.id].discard((owner, family, kind))
+    for kept in sorted(held.purges.get(session.id, set()), key=lambda p: (*p[:3], p[3] or "")):
+        owner, family, kind, record = kept
+        await _purge_one(env.context, env, session, owner, (family, kind), record=record)
+        held.purges[session.id].discard(kept)
     if not held.purges.get(session.id, True):
         del held.purges[session.id]
 
 
-async def _purge_one(context: Any, env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str]) -> None:
+async def _purge_one(
+    context: Any,
+    env: SessionEnv,
+    session: LocalSession,
+    owner: str,
+    found: tuple[str, str],
+    *,
+    record: str | None = None,
+) -> None:
     """Withdraw the purged credential of `owner` from `session` under its lock (`on_purge`), when its gateway holds it
     now: the session's row is read again under the lock (`_current`: a resume that moved it to another VM may have
     ended meanwhile), the holder and the access kinds from the provisioning installed at this moment (`holder_of`,
     `Stamp.access`; without a stamp the holder and kind the session's row keeps, `_kinds_now`), the family after them,
-    and the withdrawal names the purged kind. A binding to the pool (`operator.bound`) never keeps the session: an
-    order writes it before its delivery, so only the installed holder decides - a matching or an unknown one
-    withdraws."""
+    and the withdrawal names the purged kind. A purge bound to a record (`record`, `_later`) keeps a stamp of another
+    record. A binding to the pool (`operator.bound`) never keeps the session: an order writes it before its delivery,
+    so only the installed holder decides - a matching or an unknown one withdraws. The session counts as withdrawn only
+    once the withdrawal ended: one that fails leaves it to a retry and to the renewal (Review 2 of #2375, finding 1)."""
     family, kind = found
     held = provisions(context)
     async with session_lock(context, session.id):
         current = await _current(env, session)
         if current is None or session.id in held.withdrawn or not await _holds(env, current, owner):
             return
+        stamp = held.stamps.get(session.id)
+        if record is not None and stamp is not None and stamp.record not in (None, record):
+            return  # another record of the same owner was delivered after the purge
         if kind not in await _kinds_now(env, current) or await family_of_session(env, current) != family:
             return
+        # marked before the withdrawal, so a purge listener inside it does not withdraw the session twice
         held.withdrawn.add(session.id)
         now = current if current.model_access == kind else replace(current, model_access=kind)
-        await _withdraw(env, now, "credential_deleted")
+        try:
+            await _withdraw(env, now, "credential_deleted")
+        except BaseException:
+            held.withdrawn.discard(session.id)
+            raise
 
 
 async def _kinds_now(env: SessionEnv, session: LocalSession) -> frozenset[str]:

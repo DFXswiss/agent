@@ -1485,7 +1485,7 @@ def test_a_purge_left_to_a_task_that_fails_is_logged(monkeypatch: pytest.MonkeyP
     assert service is not None
     lines: list[str] = []
 
-    async def broken(*_args: Any) -> None:
+    async def broken(*_args: Any, **_kwargs: Any) -> None:
         raise RuntimeError("store")
 
     monkeypatch.setattr(gateways, "_line", lambda _env, text: lines.append(text))
@@ -1500,13 +1500,13 @@ def test_a_purge_left_to_a_task_that_fails_is_logged(monkeypatch: pytest.MonkeyP
     assert lines == ["purge_failed session_id=s1 error=RuntimeError retry=true"]
     assert access.provisions(context).later == set()
     # the purge stays as the session's obligation for the next renewal of all sessions (`gateways.retry_purges`)
-    assert access.provisions(context).purges == {"s1": {(OWNER, provision.OPENAI, "subscription")}}
+    assert access.provisions(context).purges == {"s1": {(OWNER, provision.OPENAI, "subscription", None)}}
     access.provisions(context).purges.clear()
 
     # the task starts in a fresh context: it inherits none of the listener's held locks (`gateways._HELD`)
     seen: list[frozenset[str]] = []
 
-    async def record(*_args: Any) -> None:
+    async def record(*_args: Any, **_kwargs: Any) -> None:
         seen.append(gateways._HELD.get())
 
     monkeypatch.setattr(gateways, "_purge_one", record)
