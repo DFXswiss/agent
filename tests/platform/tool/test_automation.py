@@ -14,8 +14,8 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automation import catalog
-from agent_platform import automation, taskhistory
+from agent_hub.automation import catalog, store
+from agent_platform import automation, issuetypes, taskhistory
 from agent_platform import work as platform_work
 from agent_platform.account import Account
 from agent_platform.cli import build_parser
@@ -333,6 +333,84 @@ def test_a_switch_sends_the_switch_alone_with_its_version(monkeypatch: pytest.Mo
         )
         assert refused == ("invalid_argument", "expected_version")
         assert nothing.calls == []
+
+
+def test_the_rule_version_bound_is_the_hubs() -> None:
+    """The tool bounds a rule's version as the hub's table and the contract do (1,000,000), not as a topic's list
+    (`agent_platform.issuetypes.VERSION_MAX`, 2,147,483,647), which stays separate."""
+    assert automation.VERSION_MAX == store.VERSION_MAX == 1_000_000
+    assert issuetypes.VERSION_MAX == 2**31 - 1
+    for name in ("org-rule-put.request.json", "org-rule-switch.request.json"):
+        schema = json.loads((Path(__file__).parents[3] / "contracts" / "api" / name).read_text(encoding="utf-8"))
+        assert schema["properties"]["expected_version"]["maximum"] == automation.VERSION_MAX
+
+
+def test_a_given_version_outside_the_rule_bound_sends_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`automation save` takes 0 (a new rule) to 1,000,000 and `automation switch` 1 to 1,000,000: each boundary is
+    sent as given, one beyond it refuses before any request."""
+    _events(monkeypatch, [])
+    for version, sent in ((-1, False), (0, True), (1, True), (1_000_000, True), (1_000_001, False), (2**31 - 1, False)):
+        hub: Any = Hub({"PUT /v1/orgs/": lambda body: {"rule": {"rule_id": RULE, **body}}})
+        work = functools.partial(
+            automation.rule_save,
+            hub,
+            ORG,
+            rule=RULE,
+            trigger="task_created",
+            actions=['{"kind": "offer"}'],
+            expected_version=version,
+        )
+        if sent:
+            work()
+            assert [(call[0], call[2]["expected_version"]) for call in hub.calls] == [("PUT", version)]
+        else:
+            assert _refused(work) == ("invalid_argument", "expected_version")
+            assert hub.calls == []
+    for version, sent in ((0, False), (1, True), (1_000_000, True), (1_000_001, False), (2**31 - 1, False)):
+        hub = Hub({"POST /v1/orgs/": lambda body: {"rule": {"rule_id": RULE}}})
+        work = functools.partial(automation.rule_switch, hub, ORG, RULE, enabled=True, expected_version=version)
+        if sent:
+            work()
+            assert hub.calls == [
+                ("POST", f"/v1/orgs/{ORG}/rules/{RULE}/switch", {"enabled": True, "expected_version": version})
+            ]
+        else:
+            assert _refused(work) == ("invalid_argument", "expected_version")
+            assert hub.calls == []
+
+
+@pytest.mark.parametrize("command", ["save", "switch"])
+def test_a_stored_rule_version_is_read_within_the_rule_bound(monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    """Without `--expected-version` both commands read the rule's version first: a stored rule holds 1 to 1,000,000
+    (`automation_rule_version`), so 1 and 1,000,000 are sent and an answer of 0, 1,000,001 or another malformed value is
+    `response_invalid` before anything is written."""
+    _events(monkeypatch, [])
+
+    def run(hub: Any) -> None:
+        if command == "save":
+            automation.rule_save(hub, ORG, rule=RULE, trigger="task_created", actions=['{"kind": "offer"}'])
+        else:
+            automation.rule_switch(hub, ORG, RULE, enabled=False)
+
+    for version in (1, 1_000_000):
+        hub: Any = Hub(
+            {
+                "GET /v1/orgs/": {"rule": {"rule_id": RULE, "version": version}},
+                "PUT /v1/orgs/": lambda body: {"rule": {"rule_id": RULE, **body}},
+                "POST /v1/orgs/": lambda body: {"rule": {"rule_id": RULE}},
+            }
+        )
+        run(hub)
+        assert [call[0] for call in hub.calls] == ["GET", "PUT" if command == "save" else "POST"]
+        assert hub.calls[-1][2]["expected_version"] == version
+    for broken in (0, 1_000_001, 2**31 - 1, -1, None, True, 1.0, "1"):
+        hub = Hub({"GET /v1/orgs/": {"rule": {"rule_id": RULE, "version": broken}}})
+        assert _refused(functools.partial(run, hub))[1] == "response_invalid"
+        assert [call[0] for call in hub.calls] == ["GET"]
+    for answer in ({"rule": {"rule_id": RULE}}, {"rule": None}, {}):
+        hub = Hub({"GET /v1/orgs/": answer})
+        assert _refused(functools.partial(run, hub))[1] == "response_invalid"
+        assert [call[0] for call in hub.calls] == ["GET"]
 
 
 def test_an_answer_out_of_form_is_response_invalid(monkeypatch: pytest.MonkeyPatch) -> None:
