@@ -200,6 +200,39 @@ def test_every_model_names_its_family_and_the_relayed_families_models_follow(
                 assert (access["api_key"], access["subscription"]) == ((False, "no_access", None), (True, None, None))
 
 
+def test_a_member_without_an_own_record_may_choose_the_organizations_subscription_of_the_second_program(
+    keys: Keys,
+) -> None:
+    """ADR-1882 as amended on 2026-12-21: the organization's subscription of the second program serves every session of
+    the organization, so a member without an own record of the family sees its models selectable on the subscription
+    kind (`choice._family_access` with `access.org_record`); the API key stays the member's own. Another organization's
+    record makes nothing selectable here."""
+    model = next(item.model_id for item in programs.FAMILY_MODELS["openai"])
+    other = new_id()
+    now = keys.hub.clock()
+    keys.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " VALUES (%s, false, %s, %s, %s, 0, '')",
+        other,
+        new_id(),
+        keys.bill.scene.writer.id,
+        now,
+    )
+    for owner in (other, keys.org):
+        keys.execute(
+            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+            " owner_kind, created_at, is_primary) VALUES (%s, %s, 'openai_subscription', 1, 1, '{}', %s, %s, %s,"
+            " 'org', %s, true)",
+            uuid7(), owner, secrets.token_bytes(28), secrets.token_bytes(64), now, now,
+        )  # fmt: skip
+        found = _models(keys)
+        if owner == other:
+            assert _summary(found, model) == ("no_access", None, False)
+    assert _summary(found, model) == ("available", None, True)
+    held = _access(found, model)
+    assert (held["subscription"], held["api_key"]) == ((True, None, None), (False, "no_access", None))
+
+
 def test_off_the_list_is_the_catalogs_without_families(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1027 section 8: while the feature `multi_agent` is off no model names a family and no model of a relayed
     family is listed - the answer is the one before ADR-1027. (The route asks the hub's switches for the feature by

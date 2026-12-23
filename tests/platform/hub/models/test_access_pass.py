@@ -91,6 +91,21 @@ def test_a_pass_answers_an_owners_record_from_what_it_read(keys: Keys) -> None:
         assert access.has_record(connection, owner, SUBSCRIPTION) is first
 
 
+def test_a_pass_answers_an_organizations_record_from_what_it_read(keys: Keys) -> None:
+    """`access.org_record` (ADR-1882 as amended): within a pass the organization's record of a kind is read once and
+    then answered from what the pass kept, also when it has none; without a pass it is read every time."""
+    org = UUID(keys.org)
+    kind = "openai_subscription"
+    kept: dict[Any, Any] = {}
+    with keys.hub.pool.connection() as connection:
+        assert access.org_record(connection, org, kind, kept) is None
+        assert kept == {("org_record", org, kind): None}
+        held = uuid4()
+        kept[("org_record", org, kind)] = held  # the pass reads it no more: what it kept is the answer
+        assert access.org_record(connection, org, kind, kept) == held
+        assert access.org_record(connection, org, kind) is None
+
+
 def test_a_pass_that_fails_keeps_nothing_it_read(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     session = _placed(keys)
     verified = access.platform_once(keys.hub.config.platform_root_key)

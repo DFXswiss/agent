@@ -2,12 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/requests/program.login.request.json",
   "title": "device request body program.login",
-  "description": "Plaintext body of the device request kind program.login inside the HPKE ciphertext (04-crypto.md section 4.5). The owner decision of 2026-12-14 (ADR-1027 section 3, amendment): the subscription login of the second agent program, routed like claude.login - to the device the client chose for a subscription login (the central executor where one exists, else a runner device); the device runs the program's device-code login and stores the result as the owner's openai_subscription record under CK. A request kind of its own so that the hub sees in the signed header which login it routes; model.login stays the held family's login.",
+  "description": "Plaintext body of the device request kind program.login inside the HPKE ciphertext (04-crypto.md section 4.5). The owner decision of 2026-12-14 (ADR-1027 section 3, amendment): the subscription login of the second agent program, routed like claude.login - to the device the client chose for a subscription login (the central executor where one exists, else a runner device); the device runs the program's device-code login and stores the result as the owner's openai_subscription record under CK. A request kind of its own so that the hub sees in the signed header which login it routes; model.login stays the held family's login. owner (ADR-1882 as amended on 2026-12-21, ADR-1892): the organization whose subscription of the second program is logged in; the device stores it as the organization's openai_subscription record under the organization's credential key.",
   "type": "object",
   "properties": {
     "kind": {
       "type": "string",
       "const": "openai_subscription"
+    },
+    "owner": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the organization that holds the subscription (ADR-1882 as amended, ADR-1892): the sender is an active admin of it, the device holds its credential key"
     }
   },
   "required": [

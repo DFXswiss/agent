@@ -1,7 +1,7 @@
 """`scripts/pytest_shard.py` (ADR-552): the shards of a matrix are disjoint, together the whole suite, keep each test
-file whole and are dealt out by the measured seconds of `tests/platform/shard_seconds.json` (the longest first to the
-shard with the fewest seconds, a file the table lacks with the default); without `PYTEST_SHARD` every test runs, an
-invalid value or a broken table stops the run."""
+file whole and are dealt out by the measured seconds of `tests/platform/shard_seconds/`, one file per test file (the
+longest first to the shard with the fewest seconds, a file the table lacks with the default); without `PYTEST_SHARD`
+every test runs, an invalid value or a broken table stops the run."""
 
 from __future__ import annotations
 
