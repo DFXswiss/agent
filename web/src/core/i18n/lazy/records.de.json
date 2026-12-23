@@ -103,7 +103,10 @@
   "todo.done.note": "Der Hub hält den Pull Request mit dem Head fest, den er für ihn führt.",
   "todo.drop": "Verwerfen",
   "todo.drop.question": "Das To-do „{text}“ verwerfen? Es bleibt als verworfen mit deinem Namen auf der Liste.",
+  "todo.pull_number": "Pull Request #{number}",
+  "todo.done_by": "Erledigt durch {pull}",
   "reason.todo_state": "Das To-do hat sich inzwischen geändert; lies die Liste neu.",
+  "reason.todo_exists": "Dieses To-do ist bereits hinzugefügt; lies die Liste neu.",
   "reason.open_todos_limit": "Der Task hat bereits 200 offene To-dos.",
   "reason.pull_address_invalid": "Das ist keine Adresse eines Pull Requests."
 }

@@ -12,12 +12,14 @@
 //   session and task of its header, and in its body the type `review.verdict`, repository, number, head and the run of
 //   its `record`. A finding has no words of its own in the sealed parameters (`review_record.findings` holds class,
 //   harm and the reopened to-do only), so the page shows a finding by its clear facts.
-// - The text of a to-do is an event of kind `task.todo` of the workgroup whose `ref` is the to-do and whose `task` is
-//   its task (the concept: "Its text is a sealed event of the workgroup"). A person seals it here when adding one
-//   (`sealTodo`) and sends it with the request that writes the to-do.
+// - The text of a to-do is an event of the workgroup whose `ref` is the to-do and whose `task` is its task
+//   (`contracts/ops/objects.json` `task_todo`): a person's to-do the event `task.todo`, which a person seals here when
+//   adding one (`sealTodo`) and stores through the event route before the to-do itself; a session's to-do the
+//   `operation.params` of its `task.todo_add`, whose operation ID is the to-do's ID.
 //
 // Each read is one bounded walk back over newest-first pages (`TEXT_PAGES` pages of `PAGE_MAX` events at most) and stops
-// as soon as every wanted text is in the store.
+// as soon as every wanted text is in the store. A record whose text a walk did not find is remembered for the sign-in,
+// so the page's next check reads no pages for it.
 import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
 import { uuid7 } from '../encoding/ids';
@@ -38,6 +40,8 @@ export const OPERATION_PARAMS = 'operation.params';
 export const TASK_TODO = 'task.todo';
 /** The type of the operation whose parameters hold the text of a review record. */
 const REVIEW_VERDICT = 'review.verdict';
+/** The type of the operation whose parameters hold the text of a session's to-do. */
+const TASK_TODO_ADD = 'task.todo_add';
 
 /** The most characters of a to-do's text; a summary is bounded by its writer (`review.verdict`: 4000). */
 export const TODO_MAX = 300;
@@ -61,8 +65,8 @@ function fail(code: string): never {
   throw new SendError(code);
 }
 
-/** The text of the to-do `todo` of the task `task` of the workgroup `wg`, sealed for the request that adds it (module
- *  comment). */
+/** The text of the to-do `todo` of the task `task` of the workgroup `wg`, sealed as the event `task.todo` the event
+ *  route stores before the to-do is added (module comment). */
 export async function sealTodo(
   context: TasksContext,
   org: string,
@@ -186,25 +190,56 @@ export async function readRecordTexts(
     if (known === undefined) sessions.set(key, { wg, task: record.task_id, records: [record] });
     else known.records.push(record);
   }
+  const missing = missingOf(context);
   for (const { wg, task, records: own } of sessions.values()) {
     const session = own[0]!.session_id!;
+    // a record whose text one walk did not find is not looked for again: the next check of the page reads no pages
     const all = (state: StoreState) => {
       const entries = verified(state, wg, OPERATION_PARAMS);
-      return own.every((record) => summaryOf(entries, repo, record) !== null);
+      return own.every((record) => missing.has(record.id) || summaryOf(entries, repo, record) !== null);
     };
     const query = { kinds: [OPERATION_PARAMS], session, ...(task !== null && { task }) };
+    // only a walk that ended without a failure says a text is not there
+    let walked = !all(context.store.getState());
     try {
       await pullUntil(context, org, wg, query, all);
     } catch {
       // the texts of this session stay unopened; the records are shown by their clear facts
+      walked = false;
     }
     const entries = verified(context.store.getState(), wg, OPERATION_PARAMS);
     for (const record of own) {
       const summary = summaryOf(entries, repo, record);
       if (summary !== null) found.set(record.id, { summary });
+      else if (walked) missing.add(record.id);
     }
   }
   return found;
+}
+
+/** The records whose text a finished walk did not find, per store and sign-in (a new sign-in starts empty). */
+const MISSING = new WeakMap<object, { generation: number; ids: Set<string> }>();
+/** The most record IDs remembered as not found; beyond it the set starts again. */
+const MISSING_MAX = 1000;
+
+function missingOf(context: TextContext): Set<string> {
+  const known = MISSING.get(context.store);
+  if (known !== undefined && known.generation === context.store.generation && known.ids.size < MISSING_MAX)
+    return known.ids;
+  const ids = new Set<string>();
+  MISSING.set(context.store, { generation: context.store.generation, ids });
+  return ids;
+}
+
+/** The words of a to-do in an opened body: `{text}` of a `task.todo`, or the parameters of a session's
+ *  `task.todo_add` (`{operation_id, type, params: {text}}`, the to-do's ID the operation's). */
+function todoWords(entry: EventEntry, ref: string): string | null {
+  const body = entry.body;
+  if (!isRecord(body)) return null;
+  if (entry.header!.kind === TASK_TODO) return text(body.text, TODO_MAX);
+  if (body.type !== TASK_TODO_ADD || !isRecord(body.params)) return null;
+  if (body.operation_id !== undefined && body.operation_id !== ref) return null;
+  return text(body.params.text, TODO_MAX);
 }
 
 /** The text of each to-do of `todos` of the task `task` among `entries`, the newest event of each. */
@@ -213,8 +248,8 @@ function todoTexts(entries: readonly EventEntry[], task: string, todos: Readonly
   for (const entry of entries) {
     const header = entry.header!;
     const ref = header.ref as string;
-    if (header.task !== task || !todos.has(ref) || !isRecord(entry.body)) continue;
-    const words = text(entry.body.text, TODO_MAX);
+    if (header.task !== task || !todos.has(ref)) continue;
+    const words = todoWords(entry, ref);
     const known = newest.get(ref);
     if (words !== null && (known === undefined || entry.scopeSeq > known.seq))
       newest.set(ref, { seq: entry.scopeSeq, text: words });
@@ -232,11 +267,12 @@ export async function readTodoTexts(
 ): Promise<Map<string, string>> {
   const wanted = new Set(todos);
   if (wanted.size === 0) return new Map();
-  const all = (state: StoreState) => todoTexts(verified(state, wg, TASK_TODO), task, wanted).size === wanted.size;
+  const of = (state: StoreState) => [...verified(state, wg, TASK_TODO), ...verified(state, wg, OPERATION_PARAMS)];
+  const all = (state: StoreState) => todoTexts(of(state), task, wanted).size === wanted.size;
   try {
-    await pullUntil(context, org, wg, { kinds: [TASK_TODO], task }, all);
+    await pullUntil(context, org, wg, { kinds: [TASK_TODO, OPERATION_PARAMS], task }, all);
   } catch {
     // the texts stay unopened; the to-dos are shown by their clear facts
   }
-  return todoTexts(verified(context.store.getState(), wg, TASK_TODO), task, wanted);
+  return todoTexts(of(context.store.getState()), task, wanted);
 }

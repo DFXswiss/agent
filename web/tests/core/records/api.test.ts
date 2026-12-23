@@ -1,7 +1,7 @@
 // The hub calls of the records of a pull request and the to-dos of a task (`core/records/api.ts`), against a scripted
-// client: the records' answers are the valid contract fixtures of DFXswiss/agent#2293 and #2298 (`fixtures.ts`), the
-// to-dos follow the concept's "Shapes" (#2291 has no contract yet). Tested: the paths, queries and bodies, the checks
-// of every answer, the texts taken from the workgroup's events, and the reasons of a refused write.
+// client: the answers are the valid contract fixtures of DFXswiss/agent#2293 and #2298 for the records and of #2291
+// for the to-dos (`fixtures.ts`). Tested: the paths, queries and bodies, the checks of every answer, the texts taken
+// from the workgroup's events, and the reasons of a refused write.
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
@@ -16,7 +16,7 @@ import {
   todoErrorReason,
 } from '../../../src/core/records/api';
 import { blockersFirst, type Finding, HEAD_RECORDS, isTodo, leftBy } from '../../../src/core/records/model';
-import { TASK_TODO, todoValid } from '../../../src/core/records/sealed';
+import { OPERATION_PARAMS, TASK_TODO, todoValid } from '../../../src/core/records/sealed';
 import { taskWorld } from '../tasks/world';
 import findingsBasic from './contract/findings-basic.json';
 import pullDecision from './contract/pull-decision.json';
@@ -24,6 +24,14 @@ import pullDecisionNone from './contract/pull-decision-none.json';
 import pullWithRecords from './contract/pull-with-records.json';
 import recordsBasic from './contract/records-basic.json';
 import recordsMore from './contract/records-more.json';
+import todoDone from './contract/todo-done.json';
+import todoDoneRequest from './contract/todo-done-request.json';
+import todoDrop from './contract/todo-drop.json';
+import todoDropRequest from './contract/todo-drop-request.json';
+import todoPost from './contract/todo-post.json';
+import todoPostRequest from './contract/todo-post-request.json';
+import todosBasic from './contract/todos-basic.json';
+import todosEmpty from './contract/todos-empty.json';
 import {
   AT,
   counts,
@@ -37,8 +45,10 @@ import {
   OLD,
   otherRecord,
   pullAnswer,
+  putTodoAddText,
   putTodoText,
   putVerdict,
+  putVerified,
   R1,
   R2,
   R3,
@@ -49,7 +59,10 @@ import {
   TASK,
   TODO1,
   TODO2,
+  TODO3,
   todoRow,
+  todosAnswer,
+  writtenAnswer,
 } from './fixtures';
 
 const REF = { repo: REPO, number: NUMBER };
@@ -133,6 +146,9 @@ describe('readPull', () => {
     expect(read).toContain('kinds=operation.params');
     expect(read).toContain(`session=${SESSION}`);
     expect(read).toContain(`task=${TASK}`);
+    // the next check of the page walks no event pages again for a text not found
+    await readPull(t.context, t.org, REF, () => t.wg);
+    expect(t.client.of(eventsRoute(t.wg))).toHaveLength(1);
   });
 
   it('never shows the decision of another head as the head decision', async () => {
@@ -232,30 +248,85 @@ describe('readRecords and readFindings', () => {
 });
 
 describe('the to-dos of a task', () => {
-  it('reads a page by position with the texts of the workgroup events and pages with before and next', async () => {
+  it('takes the list answer of the contract fixtures with the hub count of open to-dos (#2291)', async () => {
     const t = await taskWorld();
-    putTodoText(t, TODO1, 'Add the test');
+    const task = todosBasic.todos[0]!.task_id;
     t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
-    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => ({ todos: [todoRow(TODO1, 1), reviewTodo(TODO2, 2)], next: 2 }));
-    const page = await readTaskTodos(t.context, t.org, t.wg, TASK, null);
-    expect(t.client.calls[0]!.target).toBe(`/v1/tasks/${TASK}/todos`);
-    expect(page.rows.map((row) => row.text)).toEqual(['Add the test', null]);
-    // the text of the second to-do was not in the store: one read of the task's to-do texts
-    expect(t.client.calls[1]!.target).toContain(`kinds=${TASK_TODO}`);
-    expect(t.client.calls[1]!.target).toContain(`task=${TASK}`);
-    expect(page.nextCursor).toBe('2');
-    await readTaskTodos(t.context, t.org, t.wg, TASK, '2');
-    expect(t.client.calls.at(-2)!.target).toBe(`/v1/tasks/${TASK}/todos?before=2`);
+    t.client.on(`GET /v1/tasks/${task}/todos`, () => todosBasic);
+    const page = await readTaskTodos(t.context, t.org, t.wg, task, null);
+    expect(t.client.calls[0]!.target).toBe(`/v1/tasks/${task}/todos`);
+    expect(page.rows.map((row) => row.todo.state)).toEqual(['open', 'open', 'done']);
+    expect(page).toMatchObject({ nextAfter: null, openTodos: 2 });
+    t.client.on(`GET /v1/tasks/${task}/todos`, () => todosEmpty);
+    expect(await readTaskTodos(t.context, t.org, t.wg, task, null)).toEqual({
+      rows: [],
+      nextAfter: null,
+      openTodos: 0,
+    });
   });
 
-  it('refuses a to-do of another task, a state without its facts and an answer without next', async () => {
+  it('reads a page by position with the texts of the workgroup events and pages with after and next_after', async () => {
+    const t = await taskWorld();
+    putTodoText(t, TODO1, 'Add the test');
+    putTodoAddText(t, TODO3, 'A session wrote this');
+    t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () =>
+      todosAnswer([todoRow(TODO1, 1), reviewTodo(TODO2, 2), todoRow(TODO3, 3, { origin: 'session' })], 3, 3),
+    );
+    const page = await readTaskTodos(t.context, t.org, t.wg, TASK, null);
+    expect(t.client.calls[0]!.target).toBe(`/v1/tasks/${TASK}/todos`);
+    // a person's text from its task.todo, a session's from the operation.params of its task.todo_add
+    expect(page.rows.map((row) => row.text)).toEqual(['Add the test', null, 'A session wrote this']);
+    // the text of the second to-do was not in the store: one read of the task's to-do texts of both kinds
+    const read = decodeURIComponent(t.client.calls[1]!.target);
+    expect(read).toContain(TASK_TODO);
+    expect(read).toContain(OPERATION_PARAMS);
+    expect(read).toContain(`task=${TASK}`);
+    expect(page).toMatchObject({ nextAfter: 3, openTodos: 3 });
+    await readTaskTodos(t.context, t.org, t.wg, TASK, 3);
+    expect(t.client.of(`GET /v1/tasks/${TASK}/todos`).at(-1)!.target).toBe(`/v1/tasks/${TASK}/todos?after=3`);
+  });
+
+  it('takes no task.todo_add of another operation or type as the text of a to-do', async () => {
+    const t = await taskWorld();
+    putVerified(
+      t,
+      OPERATION_PARAMS,
+      { ref: TODO1, session: SESSION, task: TASK },
+      {
+        operation_id: TODO2,
+        type: 'task.todo_add',
+        params: { text: 'Not this one' },
+      },
+    );
+    putVerified(
+      t,
+      OPERATION_PARAMS,
+      { ref: TODO2, session: SESSION, task: TASK },
+      {
+        operation_id: TODO2,
+        type: 'task.todo_done',
+        params: { text: 'Nor this one' },
+      },
+    );
+    t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([todoRow(TODO1, 1), todoRow(TODO2, 2)], 2));
+    const page = await readTaskTodos(t.context, t.org, t.wg, TASK, null);
+    expect(page.rows.map((row) => row.text)).toEqual([null, null]);
+  });
+
+  it('refuses a to-do of another task, a state without its facts and an answer without next_after or open_todos', async () => {
     const t = await taskWorld();
     const bad = [
-      { todos: [todoRow(TODO1, 1, { task_id: '0190f000-0000-7000-8000-000000000009' })], next: null },
-      { todos: [todoRow(TODO1, 1, { state: 'done' })], next: null },
-      { todos: [todoRow(TODO1, 1, { state: 'dropped' })], next: null },
-      { todos: [todoRow(TODO1, 1, { origin: 'robot' })], next: null },
-      { todos: [] },
+      todosAnswer([todoRow(TODO1, 1, { task_id: '0190f000-0000-7000-8000-000000000009' })], 1),
+      todosAnswer([todoRow(TODO1, 1, { state: 'done' })], 0),
+      todosAnswer([todoRow(TODO1, 1, { state: 'dropped' })], 0),
+      todosAnswer([todoRow(TODO1, 1, { origin: 'robot' })], 1),
+      { todos: [], open_todos: 0 },
+      { todos: [], next_after: null },
+      todosAnswer([], 201),
+      todosAnswer([], 0, 0),
+      { todos: [], next: null, open_todos: 0 },
     ];
     for (const answer of bad) {
       t.client.on(`GET /v1/tasks/${TASK}/todos`, () => answer);
@@ -264,48 +335,95 @@ describe('the to-dos of a task', () => {
     expect(isTodo(todoRow(TODO1, 1, { state: 'dropped', dropped_by: t.me.id }))).toBe(true);
   });
 
-  it('adds a to-do with its text sealed as an event of the task in its workgroup and names the organization', async () => {
+  it('takes a pull request without a named repository (#2291 task_todo)', () => {
+    const todo = reviewTodo(TODO1, 1, { pull: { repo: null, number: NUMBER } });
+    expect(isTodo(todo)).toBe(true);
+    expect(leftBy(todo as never, REPO, NUMBER)).toBe(false);
+    const done = { repo: null, number: NUMBER, head_sha: HEAD, session_id: null, by: TODO3 };
+    expect(isTodo(todoRow(TODO1, 1, { state: 'done', done }))).toBe(true);
+    expect(isTodo(todoRow(TODO1, 1, { pull: { repo: 'no slash', number: 1 } }))).toBe(false);
+  });
+
+  it('stores the sealed text through the event route first, then adds the to-do by its ID alone', async () => {
     const t = await taskWorld();
+    t.client.on('POST /v1/events', () => ({ results: [{ scope_id: t.wg, scope_seq: 900 }] }));
     t.client.on(`POST /v1/tasks/${TASK}/todos`, (body) => ({
-      todo: todoRow((body as { id: string }).id, 3, { created_by: t.me.id }),
+      todo: todoRow((body as { todo_id: string }).todo_id, 3, { created_by: t.me.id }),
+      open_todos: 4,
     }));
-    const row = await addTodo(t.context, t.org, t.wg, TASK, 'Write the docs');
-    const body = t.client.calls[0]!.body as { org_id: string; id: string; event: { header: Record<string, unknown> } };
-    expect(body.org_id).toBe(t.org);
-    expect(row.todo.id).toBe(body.id);
-    expect(row.text).toBe('Write the docs');
-    expect(body.event.header).toMatchObject({
+    const added = await addTodo(t.context, t.org, t.wg, TASK, 'Write the docs');
+    expect(t.client.calls.map((call) => `${call.method} ${call.target}`)).toEqual([
+      'POST /v1/events',
+      `POST /v1/tasks/${TASK}/todos`,
+    ]);
+    const stored = t.client.calls[0]!.body as { events: { event: { header: Record<string, unknown> } }[] };
+    const body = t.client.calls[1]!.body as { todo_id: string };
+    // exactly the keys of the contract's request
+    expect(Object.keys(body)).toEqual(Object.keys(todoPostRequest));
+    expect(added).toMatchObject({ text: 'Write the docs', openTodos: 4 });
+    expect(added.todo.id).toBe(body.todo_id);
+    expect(stored.events[0]!.event.header).toMatchObject({
       kind: TASK_TODO,
       scope: 'wg',
       scope_id: t.wg,
       task: TASK,
-      ref: body.id,
+      ref: body.todo_id,
       author: t.me.id,
     });
+    // the stored event is read into the store at once
+    expect(t.ingested.at(-1)!.items[0]!.scope_seq).toBe(900);
   });
 
-  it('marks done with a pull request and head, and drops, naming organization and task', async () => {
+  it('adds no to-do when the event route refuses the text', async () => {
+    const t = await taskWorld();
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('kind_not_allowed', 400);
+    });
+    expect(await rejects(addTodo(t.context, t.org, t.wg, TASK, 'Write the docs'))).toBe('kind_not_allowed');
+    expect(t.client.of(`POST /v1/tasks/${TASK}/todos`)).toHaveLength(0);
+  });
+
+  it('takes the write answers of the contract fixtures (#2291)', async () => {
+    const t = await taskWorld();
+    const task = todoPost.todo.task_id;
+    const id = todoPost.todo.id;
+    t.client.on(`POST /v1/tasks/${task}/todos/${id}/done`, () => todoDone);
+    t.client.on(`POST /v1/tasks/${task}/todos/${id}/drop`, () => todoDrop);
+    const by = { repo: todoDoneRequest.repo, number: todoDoneRequest.number, headSha: todoDoneRequest.head_sha };
+    expect(await finishTodo(t.context, task, id, by)).toMatchObject({ openTodos: 0, todo: { state: 'done' } });
+    expect(t.client.calls[0]!.body).toEqual(todoDoneRequest);
+    expect(await dropTodo(t.context, task, id)).toMatchObject({ openTodos: 0, todo: { state: 'dropped' } });
+    expect(t.client.calls[1]!.body).toEqual(todoDropRequest);
+  });
+
+  it('marks done with a pull request and head, and drops, without naming the organization', async () => {
     const t = await taskWorld();
     const done = { repo: REPO, number: NUMBER, head_sha: HEAD, session_id: null, by: t.me.id };
-    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/done`, () => ({
-      todo: todoRow(TODO1, 1, { state: 'done', done, state_at: AT }),
-    }));
+    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/done`, () =>
+      writtenAnswer(todoRow(TODO1, 1, { state: 'done', done, state_at: AT }), 1),
+    );
+    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/drop`, () =>
+      writtenAnswer(todoRow(TODO1, 1, { state: 'dropped', dropped_by: t.me.id }), 0),
+    );
+    const finished = await finishTodo(t.context, TASK, TODO1, { repo: REPO, number: NUMBER, headSha: HEAD });
+    expect(finished.todo.done?.head_sha).toBe(HEAD);
+    expect(finished.openTodos).toBe(1);
+    expect(t.client.calls[0]!.body).toEqual({ repo: REPO, number: NUMBER, head_sha: HEAD });
+    expect((await dropTodo(t.context, TASK, TODO1)).todo.state).toBe('dropped');
+    expect(t.client.calls[1]!.body).toEqual({});
+    // an answer of another to-do, or without the count, is refused
+    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/drop`, () => writtenAnswer(todoRow(TODO2, 1), 0));
+    expect(await rejects(dropTodo(t.context, TASK, TODO1))).toBe('unavailable');
     t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/drop`, () => ({
       todo: todoRow(TODO1, 1, { state: 'dropped', dropped_by: t.me.id }),
     }));
-    const finished = await finishTodo(t.context, t.org, TASK, TODO1, { repo: REPO, number: NUMBER, headSha: HEAD });
-    expect(finished.done?.head_sha).toBe(HEAD);
-    expect(t.client.calls[0]!.body).toEqual({ org_id: t.org, repo: REPO, number: NUMBER, head_sha: HEAD });
-    expect((await dropTodo(t.context, t.org, TASK, TODO1)).state).toBe('dropped');
-    expect(t.client.calls[1]!.body).toEqual({ org_id: t.org });
-    // an answer of another to-do is refused
-    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/drop`, () => ({ todo: todoRow(TODO2, 1) }));
-    expect(await rejects(dropTodo(t.context, t.org, TASK, TODO1))).toBe('unavailable');
+    expect(await rejects(dropTodo(t.context, TASK, TODO1))).toBe('unavailable');
   });
 
   it('names the reasons of a refusal that have words', () => {
     expect(todoErrorReason(new HubError('conflict', 409, { reason: 'todo_state' }))).toBe('todo_state');
-    expect(todoErrorReason(new HubError('quota_exceeded', 429, { reason: 'open_todos_limit' }))).toBe(
+    expect(todoErrorReason(new HubError('conflict', 409, { reason: 'todo_exists' }))).toBe('todo_exists');
+    expect(todoErrorReason(new HubError('quota_exceeded', 413, { reason: 'open_todos_limit' }))).toBe(
       'open_todos_limit',
     );
     expect(todoErrorReason(new HubError('conflict', 409, { reason: 'other' }))).toBeNull();

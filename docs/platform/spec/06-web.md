@@ -2599,21 +2599,29 @@ The task list links here
 - **To-dos** (`task.details.todos`, [pull request records](../pull-request-records.md) "The to-do list of a task"; only
   while the hub has the switch `task_todos` on, off nothing is rendered or read): the card "To-dos" in the side column
   with the task's list (`ui/records/TodoList.tsx`), read from `GET /v1/tasks/{task}/todos` at every visit, by position,
-  each to-do with its text, its origin, its state in words and when it changed.
-  The text is the event `task.todo` of the task's workgroup whose `ref` is the to-do, read from the workgroup's events
-  (`kinds=task.todo&task=…`) into the event reader and opened there; one that is not found or does not open reads
-  "This to-do cannot be opened here.".
+  each to-do with its text, its origin (a pull request the hub names without its repository by its number, without a
+  link), its state in words, for a done one the pull request that did it, and when it changed.
+  The answer is `{todos, next_after, open_todos}` ([03-api](03-api.md), the to-dos of a task); the summary shows the
+  hub's `open_todos`, from the list and from every write's answer, never a count of the loaded rows.
+  The text is read from the workgroup's events (`kinds=task.todo,operation.params&task=…`) into the event reader and
+  opened there: a person's to-do the event `task.todo` whose `ref` is the to-do, a session's the `operation.params` of
+  its `task.todo_add`, whose operation is the to-do; one that is not found or does not open reads "This to-do cannot be
+  opened here.".
   The first ten stand on the page, the rest of the hub's page of 50 on request (`todos.all`) with "Load more", which
-  hands the answer's `next` back as `before`.
-  A writer of the task's workgroup adds a to-do (its text sealed here under the workgroup's key, `POST
-  /v1/tasks/{task}/todos {org_id, id, event}`), marks an open one done with a pull request it names, whose head is read
-  from the hub (`POST …/todos/{todo}/done {org_id, repo, number, head_sha}`), and drops an open one behind the
-  confirmation of destructive changes (`POST …/todos/{todo}/drop {org_id}`); a reader sees the list without controls,
+  hands the answer's `next_after` back as `after`.
+  A writer of the task's workgroup adds a to-do: its text sealed here under the workgroup's key as the event
+  `task.todo` with `ref` = a new ID and stored through the event route (`POST /v1/events`) first, then `POST
+  /v1/tasks/{task}/todos {todo_id}` with that ID.
+  It marks an open one done with a pull request it names, whose head is read from the hub (`POST
+  …/todos/{todo}/done {repo, number, head_sha}`), and drops an open one behind the confirmation of destructive changes
+  (`POST …/todos/{todo}/drop {}`); every write answers `{todo, open_todos}`; a reader sees the list without controls,
   and the hub decides every right again.
-  A refusal names its reason in words (`todo_state`, `open_todos_limit`).
+  A refusal names its reason in words (`409 conflict` with `todo_state` or `todo_exists`, `413 quota_exceeded` with
+  `open_todos_limit`).
   Test IDs: `task.details.todos`, `todos` (`data-task`, `data-status`), `todos.loading`, `todos.failed`, `todos.retry`,
   `todos.summary` (`data-open`), `todos.list`, `todos.row` (`data-todo`, `data-state`, `data-left`), `todos.text`,
-  `todos.sealed`, `todos.left`, `todos.origin`, `todos.origin.pull`, `todos.state`, `todos.at`, `todos.actions`,
+  `todos.sealed`, `todos.left`, `todos.origin`, `todos.origin.pull`, `todos.origin.number`, `todos.state`,
+  `todos.done_by`, `todos.at`, `todos.actions`,
   `todos.done`, `todos.drop`, `todos.all`, `todos.rest`, `todos.more`, `todos.add` (`.text`, `.submit`, `.error`),
   `todos.no_write`, `todos.done.dialog`, `todos.done.pull`, `todos.drop.dialog`, `todos.drop.question`.
 - **People** (tab `people`, `ui/task-tabs/participants/`): the people of the task from what the page holds - who

@@ -21,6 +21,7 @@ import { formatNumber } from '../../core/i18n';
 import { parsePullAddress, pullLabel, type PullRef } from '../../core/pulls/address';
 import { deepLinkPath } from '../../core/pulls/deeplink';
 import {
+  type Added,
   addTodo,
   dropTodo,
   finishTodo,
@@ -29,8 +30,9 @@ import {
   TODO_REASONS,
   todoErrorReason,
   type TodoRow,
+  type Written,
 } from '../../core/records/api';
-import { leftBy, type Todo, type TodoState } from '../../core/records/model';
+import { leftBy, type TodoState } from '../../core/records/model';
 import { TODO_MAX, todoValid } from '../../core/records/sealed';
 import { requestErrorCode } from '../../core/requests/client';
 import { SendError } from '../../core/tasks/send';
@@ -62,7 +64,13 @@ export interface PagePull {
 type Load =
   | { readonly kind: 'loading' }
   | { readonly kind: 'failed'; readonly code: string }
-  | { readonly kind: 'ready'; readonly rows: readonly TodoRow[]; readonly next: string | null };
+  | {
+      readonly kind: 'ready';
+      readonly rows: readonly TodoRow[];
+      readonly next: number | null;
+      /** The task's count of open to-dos as the hub's newest answer named it. */
+      readonly open: number;
+    };
 
 /** What a row needs besides its to-do. */
 interface Item {
@@ -130,10 +138,17 @@ function useColumns(): readonly Column<Item>[] {
         return (
           <span className="flex min-w-0 flex-col" data-testid="todos.origin" data-origin={row.todo.origin}>
             <span>{t(`records.origin.${row.todo.origin}`)}</span>
-            {pull !== null && (
-              <Link className={LINK} to={deepLinkPath(pull)} data-testid="todos.origin.pull">
-                {pullLabel(pull)}
+            {pull !== null && pull.repo !== null && (
+              <Link
+                className={LINK}
+                to={deepLinkPath({ repo: pull.repo, number: pull.number })}
+                data-testid="todos.origin.pull"
+              >
+                {pullLabel({ repo: pull.repo, number: pull.number })}
               </Link>
+            )}
+            {pull !== null && pull.repo === null && (
+              <span data-testid="todos.origin.number">{t('records.todo.pull_number', { number: pull.number })}</span>
             )}
           </span>
         );
@@ -143,14 +158,29 @@ function useColumns(): readonly Column<Item>[] {
       id: 'state',
       header: t('records.todo.col.state'),
       kind: 'status',
-      cell: ({ row }) => (
-        <StateLabel
-          label={t(`records.todo.state.${row.todo.state}`)}
-          ring={STATE_RING[row.todo.state]}
-          wrap
-          testId="todos.state"
-        />
-      ),
+      cell: ({ row }) => {
+        const done = row.todo.done;
+        return (
+          <span className="flex min-w-0 flex-col gap-1">
+            <StateLabel
+              label={t(`records.todo.state.${row.todo.state}`)}
+              ring={STATE_RING[row.todo.state]}
+              wrap
+              testId="todos.state"
+            />
+            {done !== null && (
+              <span className="text-xs text-gray-600 [overflow-wrap:anywhere]" data-testid="todos.done_by">
+                {t('records.todo.done_by', {
+                  pull:
+                    done.repo === null
+                      ? t('records.todo.pull_number', { number: done.number })
+                      : pullLabel({ repo: done.repo, number: done.number }),
+                })}
+              </span>
+            )}
+          </span>
+        );
+      },
     },
     {
       id: 'at',
@@ -196,14 +226,16 @@ function DoneDialog({
   readonly task: string;
   readonly row: TodoRow;
   readonly pull: PagePull | null;
-  readonly onDone: (todo: Todo) => void;
+  readonly onDone: (written: Written) => void;
   readonly onClose: () => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const errorText = useWriteError();
   const field = useId();
-  const suggested = pull?.ref ?? row.todo.pull;
+  const origin = row.todo.pull;
+  const suggested =
+    pull?.ref ?? (origin !== null && origin.repo !== null ? { repo: origin.repo, number: origin.number } : null);
   const [address, setAddress] = useState(suggested === null ? '' : pullLabel(suggested));
   const run = async () => {
     const ref = parsePullAddress(address);
@@ -212,10 +244,9 @@ function DoneDialog({
     const same =
       pull !== null && pull.headSha !== null && pullLabel(pull.ref).toLowerCase() === pullLabel(ref).toLowerCase();
     const headSha = same ? pull.headSha! : (await readPull(app.tasks, org, ref)).headSha;
-    const todo = await withReason(() =>
-      finishTodo(app.tasks, org, task, row.todo.id, { repo: ref.repo, number: ref.number, headSha }),
+    onDone(
+      await withReason(() => finishTodo(app.tasks, task, row.todo.id, { repo: ref.repo, number: ref.number, headSha })),
     );
-    onDone(todo);
   };
   return (
     <ActionDialog
@@ -251,16 +282,14 @@ function DoneDialog({
 
 /** The confirmation of dropping an open to-do (a person only, C13). */
 function DropDialog({
-  org,
   task,
   row,
   onDone,
   onClose,
 }: {
-  readonly org: string;
   readonly task: string;
   readonly row: TodoRow;
-  readonly onDone: (todo: Todo) => void;
+  readonly onDone: (written: Written) => void;
   readonly onClose: () => void;
 }) {
   const { app } = useAppEnv();
@@ -272,7 +301,7 @@ function DropDialog({
       testId="todos.drop.dialog"
       confirmLabel={t('merge.confirm.yes')}
       danger
-      run={async () => onDone(await withReason(() => dropTodo(app.tasks, org, task, row.todo.id)))}
+      run={async () => onDone(await withReason(() => dropTodo(app.tasks, task, row.todo.id)))}
       onDone={onClose}
       onClose={onClose}
       errorText={errorText}
@@ -294,7 +323,7 @@ function AddForm({
   readonly org: string;
   readonly wg: string;
   readonly task: string;
-  readonly onAdded: (row: TodoRow) => void;
+  readonly onAdded: (added: Added) => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -373,7 +402,7 @@ export function TodoList({
   useEffect(() => {
     let live = true;
     readTaskTodos(app.tasks, org, wg, task, null).then(
-      (page) => live && setLoad({ kind: 'ready', rows: page.rows, next: page.nextCursor }),
+      (page) => live && setLoad({ kind: 'ready', rows: page.rows, next: page.nextAfter, open: page.openTodos }),
       (caught: unknown) => live && setLoad({ kind: 'failed', code: requestErrorCode(caught) }),
     );
     return () => {
@@ -386,25 +415,36 @@ export function TodoList({
     setMore({ busy: true, code: null });
     try {
       const page = await readTaskTodos(app.tasks, org, wg, task, load.next);
-      setLoad({ kind: 'ready', rows: [...load.rows, ...page.rows], next: page.nextCursor });
+      setLoad({ kind: 'ready', rows: [...load.rows, ...page.rows], next: page.nextAfter, open: page.openTodos });
       setMore({ busy: false, code: null });
     } catch (caught) {
       setMore({ busy: false, code: requestErrorCode(caught) });
     }
   };
 
-  /** A to-do as the hub answered a write: in its place, its text kept. */
-  const replace = useCallback((todo: Todo) => {
+  /** A to-do as the hub answered a write: in its place, its text kept, with the hub's count of open to-dos. */
+  const replace = useCallback(({ todo, openTodos }: Written) => {
     setLoad((current) =>
       current.kind !== 'ready'
         ? current
-        : { ...current, rows: current.rows.map((row) => (row.todo.id === todo.id ? { ...row, todo } : row)) },
+        : {
+            ...current,
+            rows: current.rows.map((row) => (row.todo.id === todo.id ? { ...row, todo } : row)),
+            open: openTodos,
+          },
     );
   }, []);
-  /** A new to-do at the end of what is loaded; with a further page it comes with that page instead. */
-  const added = useCallback((row: TodoRow) => {
+  /** A new to-do at the end of what is loaded (with a further page it comes with that page instead), with the hub's
+   *  count of open to-dos. */
+  const added = useCallback(({ todo, text, openTodos }: Added) => {
     setLoad((current) =>
-      current.kind !== 'ready' || current.next !== null ? current : { ...current, rows: [...current.rows, row] },
+      current.kind !== 'ready'
+        ? current
+        : {
+            ...current,
+            rows: current.next !== null ? current.rows : [...current.rows, { todo, text }],
+            open: openTodos,
+          },
     );
   }, []);
   const act = useCallback((kind: 'done' | 'drop', row: TodoRow) => setActing({ kind, row }), []);
@@ -420,7 +460,8 @@ export function TodoList({
       : [];
   const first = items.slice(0, OVERVIEW_LIMIT);
   const rest = items.slice(first.length);
-  const open = items.filter((item) => item.row.todo.state === 'open').length;
+  // the count the hub keeps for the task, of every page, never a count of the loaded rows
+  const open = load.kind === 'ready' ? load.open : 0;
 
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="todos" data-task={task} data-status={load.kind}>
@@ -448,7 +489,7 @@ export function TodoList({
       {load.kind === 'ready' && (
         <>
           <p className="m-0 text-sm text-gray-700" data-testid="todos.summary" data-open={open}>
-            {items.length === 0
+            {items.length === 0 && open === 0
               ? t('records.todos.none')
               : t(open === 1 ? 'records.todos.open.one' : 'records.todos.open', {
                   count: formatNumber(open, locale),
@@ -523,7 +564,7 @@ export function TodoList({
         />
       )}
       {acting?.kind === 'drop' && (
-        <DropDialog org={org} task={task} row={acting.row} onDone={replace} onClose={() => setActing(null)} />
+        <DropDialog task={task} row={acting.row} onDone={replace} onClose={() => setActing(null)} />
       )}
     </div>
   );

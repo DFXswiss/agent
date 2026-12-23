@@ -103,7 +103,10 @@
   "todo.done.note": "The hub records the pull request with the head it keeps for it.",
   "todo.drop": "Drop",
   "todo.drop.question": "Drop the to-do \"{text}\"? It stays on the list as dropped, with your name.",
+  "todo.pull_number": "Pull request #{number}",
+  "todo.done_by": "Done by {pull}",
   "reason.todo_state": "The to-do has changed in the meantime; read the list again.",
+  "reason.todo_exists": "This to-do was added already; read the list again.",
   "reason.open_todos_limit": "The task already has 200 open to-dos.",
   "reason.pull_address_invalid": "This is not a pull request address."
 }

@@ -357,8 +357,10 @@ What the web client decides for the page and for the list of a task (behind `pul
 
 - The summary of a review record is opened from the sealed parameters of the `review.verdict` that gave it: the browser reads the `operation.params` events of the reviewing session from the workgroup's events and takes the one whose body names the record's repository, number, head and run.
 - A finding is shown by its position, class, harm and to-do, because the sealed parameters hold no words of a finding.
-- The text of a to-do is the event `task.todo` of the task's workgroup whose `ref` is the to-do and whose `task` is the task; a person who adds one in the web client seals it and sends it with the request that writes the to-do.
-- A text read walks back at most three pages of the workgroup's events and stops once every wanted text is held; a text not found says that it cannot be opened here.
+- The text of a to-do is read as "How the to-do list is built" names it: a person's to-do the event `task.todo` of the task's workgroup whose `ref` is the to-do, a session's the `operation.params` of its `task.todo_add`.
+- A person who adds one in the web client seals the text, stores it through the event routes and then adds the to-do under the same ID.
+- The list shows the hub's count of open to-dos of the task, never a count of the rows it loaded.
+- A text read walks back at most three pages of the workgroup's events and stops once every wanted text is held; a text not found says that it cannot be opened here, and a record's text not found is not looked for again during the sign-in.
 - The stored decision is shown only while its `on_head` is true.
 - The page marks the to-dos a pull request left by their pull request of origin, so it needs no read of `…/pulls/{owner}/{name}/{number}/todos`.
 - The earlier heads show the records by their clear facts and hold at most 200 records; older ones stay at the hub.

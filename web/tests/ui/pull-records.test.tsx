@@ -1,7 +1,6 @@
 // The records of a pull request on its page in jsdom (docs/platform/pull-request-records.md, "The page";
 // `ui/records/PullRecords.tsx`) against a scripted hub in the shapes of the contracts of DFXswiss/agent#2293 (the
-// records, their findings and the head's records and counts) and #2298 (the stored decision); the to-dos follow the
-// concept's "Shapes" (#2291 has no contract yet). With `pull_records` and `task_todos` off nothing is rendered or read
+// records, their findings and the head's records and counts), #2298 (the stored decision) and #2291 (the to-dos). With `pull_records` and `task_todos` off nothing is rendered or read
 // (the page's own tests, `github-pull.test.tsx`, run with both off and stay as they were). On: the stored decision only
 // when the answer carries one of the head, worded "the pull request's own rules pass" and never "can merge"; the reviews
 // of the head with models, passes, counts and the summary of their `review.verdict`, the findings on request with merge
@@ -40,7 +39,10 @@ import {
   TODO1,
   TODO2,
   todoRow,
+  todosAnswer,
+  writtenAnswer,
 } from '../core/records/fixtures';
+import todosEmpty from '../core/records/contract/todos-empty.json';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 
@@ -88,7 +90,7 @@ describe('the switches', () => {
 
   it('shows only the to-dos with task_todos on and pull_records off', async () => {
     const t = await taskWorld();
-    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => ({ todos: [], next: null }));
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosEmpty);
     features(t, { task_todos: true });
     show(t);
     expect(await screen.findByTestId('todos.summary')).toBeVisible();
@@ -225,10 +227,9 @@ describe('the tasks and their to-dos', () => {
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [] }));
     putTodoText(t, TODO1, 'From the order');
     putTodoText(t, TODO2, 'Add the missing test');
-    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => ({
-      todos: [todoRow(TODO1, 1, { origin: 'order' }), reviewTodo(TODO2, 2)],
-      next: null,
-    }));
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () =>
+      todosAnswer([todoRow(TODO1, 1, { origin: 'order' }), reviewTodo(TODO2, 2)], 2),
+    );
     features(t, { pull_records: true, task_todos: true });
     show(t);
     const rows = await screen.findAllByTestId('todos.row');
@@ -240,13 +241,16 @@ describe('the tasks and their to-dos', () => {
   it('marks a to-do done with this pull request at the head the hub keeps, without another read', async () => {
     const t = await taskWorld();
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [] }));
-    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => ({ todos: [todoRow(TODO1, 1)], next: null }));
-    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/done`, () => ({
-      todo: todoRow(TODO1, 1, {
-        state: 'done',
-        done: { repo: REPO, number: NUMBER, head_sha: HEAD, session_id: null, by: t.me.id },
-      }),
-    }));
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([todoRow(TODO1, 1)], 1));
+    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/done`, () =>
+      writtenAnswer(
+        todoRow(TODO1, 1, {
+          state: 'done',
+          done: { repo: REPO, number: NUMBER, head_sha: HEAD, session_id: null, by: t.me.id },
+        }),
+        0,
+      ),
+    );
     features(t, { pull_records: true, task_todos: true });
     show(t);
     await screen.findByTestId('records.reviews');
@@ -255,7 +259,11 @@ describe('the tasks and their to-dos', () => {
     expect(screen.getByTestId('todos.done.pull')).toHaveValue(`${REPO}#${NUMBER}`);
     fireEvent.click(screen.getByTestId('todos.done.dialog.confirm'));
     await waitFor(() => expect(screen.getByTestId('todos.row')).toHaveAttribute('data-state', 'done'));
-    expect(t.client.of(`POST /v1/tasks/${TASK}/todos/${TODO1}/done`)[0]!.body).toMatchObject({ head_sha: HEAD });
+    expect(t.client.of(`POST /v1/tasks/${TASK}/todos/${TODO1}/done`)[0]!.body).toEqual({
+      repo: REPO,
+      number: NUMBER,
+      head_sha: HEAD,
+    });
     expect(t.client.of(PULL_ROUTE(t))).toHaveLength(1);
   });
 });

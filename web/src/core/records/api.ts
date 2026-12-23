@@ -16,19 +16,22 @@
 // - `readFindings`: `GET /v1/orgs/{org}/records/{record}/findings` - the record and its findings, at most 50, by
 //   position (`{record, findings}`).
 //
-// The to-dos (DFXswiss/agent#2291 has no contract yet: the concept's "Shapes", the paging named like the records'):
-// - `readTaskTodos`: `GET /v1/tasks/{task}/todos?before=` - the to-dos of a task by position, 50 a page
-//   (`{todos, next}`).
+// The to-dos (the contracts of DFXswiss/agent#2291, `contracts/api/task-todo*.json`; the task names the organization):
+// - `readTaskTodos`: `GET /v1/tasks/{task}/todos?after=` - the to-dos of a task by position, 50 a page, `after` the
+//   `next_after` of the page before, and the task's count of open to-dos the hub keeps (`{todos, next_after,
+//   open_todos}`).
 //
-// Writes of a person (each names the organization and the task beside the to-do, "Shapes"; the hub decides the rights
-// of the table "The to-do list of a task" and answers the to-do as it stored it):
-// - `addTodo`: `POST /v1/tasks/{task}/todos {org_id, id, event}` - the ID chosen here is the `ref` of its sealed text.
-// - `finishTodo`: `POST …/todos/{todo}/done {org_id, repo, number, head_sha}` - done by that pull request at that head.
-// - `dropTodo`: `POST …/todos/{todo}/drop {org_id}` - a person only.
+// Writes of a person (the hub decides the rights of the table "The to-do list of a task" and answers the to-do as it
+// stored it with the task's count of open to-dos, `{todo, open_todos}`):
+// - `addTodo`: first the sealed text, the event `task.todo` of the task's workgroup with `ref` = the to-do's ID, through
+//   the event route (`POST /v1/events`); then `POST /v1/tasks/{task}/todos {todo_id}` with that ID.
+// - `finishTodo`: `POST …/todos/{todo}/done {repo, number, head_sha}` - done by that pull request at that head.
+// - `dropTodo`: `POST …/todos/{todo}/drop {}` - a person only.
 import { uuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
 import type { PullRef } from '../pulls/address';
 import { isRecord } from '../registry';
+import { postEvent } from '../tasks/org-events';
 import type { TasksContext } from '../tasks/pull';
 import {
   type Decision,
@@ -46,7 +49,7 @@ import {
   type PullRecord,
   type Todo,
 } from './model';
-import { readRecordTexts, readTodoTexts, type RecordText, sealTodo, type TextContext } from './sealed';
+import { readRecordTexts, readTodoTexts, type RecordText, sealTodo, TASK_TODO, type TextContext } from './sealed';
 
 type Client = TextContext;
 
@@ -188,21 +191,37 @@ export interface TodoRow {
 
 export interface TodoPage {
   readonly rows: readonly TodoRow[];
-  readonly nextCursor: string | null;
+  /** The position the next page starts after (`next_after`), null at the end. */
+  readonly nextAfter: number | null;
+  /** The task's count of open to-dos the hub keeps, of every page. */
+  readonly openTodos: number;
 }
 
-/** One page of the to-dos of the task `task` of the workgroup `wg`, by position (module comment). */
+/** The most open to-dos a task holds (`open_todos` of the contracts). */
+export const OPEN_TODOS_MAX = 200;
+const POSITION_MAX = 2147483647;
+
+const isOpenTodos = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= OPEN_TODOS_MAX;
+
+/** One page of the to-dos of the task `task` of the workgroup `wg`, by position, after the position `after` (null: the
+ *  first page; module comment). */
 export async function readTaskTodos(
   context: Client,
   org: string,
   wg: string,
   task: string,
-  cursor: string | null,
+  after: number | null,
 ): Promise<TodoPage> {
-  const answer = await context.client.request('GET', `${todosPath(task)}${pageQuery(cursor)}`);
+  const answer = await context.client.request('GET', `${todosPath(task)}${after === null ? '' : `?after=${after}`}`);
   if (!isRecord(answer) || !Array.isArray(answer.todos) || answer.todos.length > PAGE) return invalid();
   if (!answer.todos.every(isTodo) || answer.todos.some((todo) => todo.task_id !== task)) return invalid();
-  if (answer.next === undefined) return invalid();
+  const next = answer.next_after;
+  if (
+    !(next === null || (Number.isSafeInteger(next) && (next as number) >= 1 && (next as number) <= POSITION_MAX)) ||
+    !isOpenTodos(answer.open_todos)
+  )
+    return invalid();
   const todos: Todo[] = answer.todos;
   const texts = await readTodoTexts(
     context,
@@ -213,28 +232,49 @@ export async function readTaskTodos(
   );
   return {
     rows: todos.map((todo) => ({ todo, text: texts.get(todo.id) ?? null })),
-    nextCursor: cursorOf(answer.next),
+    nextAfter: next as number | null,
+    openTodos: answer.open_todos,
   };
 }
 
-/** The to-do of a write's answer (`{todo}`), checked against the to-do and task the write named. */
-function written(answer: unknown, task: string, id: string): Todo {
-  const todo = isRecord(answer) ? answer.todo : null;
-  return isTodo(todo) && todo.id === id && todo.task_id === task ? todo : invalid();
+/** A write's answer: the to-do as the hub left it and the task's count of open to-dos. */
+export interface Written {
+  readonly todo: Todo;
+  readonly openTodos: number;
 }
 
-/** Adds a to-do with its sealed text (module comment); answers it as the hub stored it. */
+/** The answer of a write (`{todo, open_todos}`), checked against the to-do and task the write named. */
+function written(answer: unknown, task: string, id: string): Written {
+  if (!isRecord(answer) || !isOpenTodos(answer.open_todos)) return invalid();
+  const todo = answer.todo;
+  return isTodo(todo) && todo.id === id && todo.task_id === task ? { todo, openTodos: answer.open_todos } : invalid();
+}
+
+/** A to-do a person added, with its text and the task's count of open to-dos. */
+export interface Added extends Written {
+  readonly text: string;
+}
+
+/** Adds a to-do (module comment): stores its sealed text through the event route, reads it into the store, then
+ *  registers the to-do under the same ID; answers it as the hub stored it. */
 export async function addTodo(
   context: TasksContext,
   org: string,
   wg: string,
   task: string,
   text: string,
-): Promise<TodoRow> {
+): Promise<Added> {
+  const generation = context.store.generation;
   const id = uuid7(context.now());
   const event = await sealTodo(context, org, wg, task, id, text);
-  const answer = await context.client.request('POST', todosPath(task), { body: { org_id: org, id, event } });
-  return { todo: written(answer, task, id), text };
+  const stored = await postEvent(context, TASK_TODO, event);
+  const result = isRecord(stored) && Array.isArray(stored.results) ? stored.results[0] : null;
+  if (!isRecord(result) || result.scope_id !== wg || !Number.isSafeInteger(result.scope_seq)) return invalid();
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation === generation)
+    await context.ingest(org, wg, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
+  const answer = await context.client.request('POST', todosPath(task), { body: { todo_id: id } });
+  return { ...written(answer, task, id), text };
 }
 
 /** The pull request and head a to-do is marked done with. */
@@ -247,34 +287,26 @@ export interface DoneBy {
 /** Marks an open to-do done by a pull request at a head (module comment). */
 export async function finishTodo(
   context: Pick<Client, 'client'>,
-  org: string,
   task: string,
   todo: string,
   by: DoneBy,
-): Promise<Todo> {
+): Promise<Written> {
   const answer = await context.client.request('POST', `${todosPath(task)}/${enc(todo)}/done`, {
-    body: { org_id: org, repo: by.repo, number: by.number, head_sha: by.headSha },
+    body: { repo: by.repo, number: by.number, head_sha: by.headSha },
   });
   return written(answer, task, todo);
 }
 
 /** Drops an open to-do (a person only, module comment). */
-export async function dropTodo(
-  context: Pick<Client, 'client'>,
-  org: string,
-  task: string,
-  todo: string,
-): Promise<Todo> {
-  const answer = await context.client.request('POST', `${todosPath(task)}/${enc(todo)}/drop`, {
-    body: { org_id: org },
-  });
+export async function dropTodo(context: Pick<Client, 'client'>, task: string, todo: string): Promise<Written> {
+  const answer = await context.client.request('POST', `${todosPath(task)}/${enc(todo)}/drop`, { body: {} });
   return written(answer, task, todo);
 }
 
 /** The reasons of a refused to-do write that have words of their own (`records.reason.<reason>`). */
-export const TODO_REASONS = ['todo_state', 'open_todos_limit'] as const;
+export const TODO_REASONS = ['todo_state', 'todo_exists', 'open_todos_limit'] as const;
 
-/** The reason of a refusal the hub names (`detail.reason` of `409 conflict` or `429 quota_exceeded`), else null. */
+/** The reason of a refusal the hub names (`detail.reason` of `409 conflict` or `413 quota_exceeded`), else null. */
 export function todoErrorReason(error: unknown): string | null {
   if (!(error instanceof HubError) || !isRecord(error.detail)) return null;
   const reason = error.detail.reason;

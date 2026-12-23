@@ -10,10 +10,22 @@
 //   - `contract/findings-basic.json` = `…/pull-record-findings.response/valid/basic.json` (#2293)
 //   - `contract/pull-decision.json`, `pull-decision-none.json` = `…/pull.response/valid/decision.json`,
 //     `decision-none.json` (#2298)
-// - The to-dos: #2291 has no contract yet; the answers follow the concept's "Shapes", paged like the records.
+// - The to-dos: the contract of DFXswiss/agent#2291 (`contracts/api/task-todos.response.json`,
+//   `task-todo-post.*.json`, `task-todo-done.*.json`, `task-todo-drop.*.json`, `contracts/ops/objects.json`
+//   `task_todo`). Its valid fixtures are copied unchanged into `contract/` (names below); the helpers here build answers
+//   of the same form for the cases the fixtures do not hold.
+//   - `contract/todos-basic.json`, `todos-empty.json` = `contracts/fixtures/api/task-todos.response/valid/basic.json`,
+//     `empty.json`
+//   - `contract/todo-post-request.json`, `todo-post.json` = `…/task-todo-post.request/valid/basic.json`,
+//     `…/task-todo-post.response/valid/basic.json`
+//   - `contract/todo-done-request.json`, `todo-done.json` = `…/task-todo-done.request/valid/basic.json`,
+//     `…/task-todo-done.response/valid/basic.json`
+//   - `contract/todo-drop-request.json`, `todo-drop.json` = `…/task-todo-drop.request/valid/basic.json`,
+//     `…/task-todo-drop.response/valid/basic.json`
 // - The texts: a verified event as the reader stores it (`putEvents`), as the operation tests do: the reader's own
 //   verification is tested where it is written. A review's text is the `operation.params` event of its
-//   `review.verdict`, a to-do's text an event `task.todo`.
+//   `review.verdict`; a person's to-do's text an event `task.todo`, a session's the `operation.params` event of its
+//   `task.todo_add`.
 import { putEvents, type EventEntry } from '../../../src/core/store/slices/events';
 import { OPERATION_PARAMS, TASK_TODO } from '../../../src/core/records/sealed';
 import type { TaskWorld } from '../tasks/world';
@@ -98,6 +110,25 @@ export function putVerdict(
 /** The text of the to-do `todo` of the task `task`. */
 export const putTodoText = (t: TaskWorld, todo: string, text: string, task: string = TASK): EventEntry =>
   putVerified(t, TASK_TODO, { ref: todo, task, author: t.me.id }, { text });
+
+/** The text of a session's to-do `todo` of the task `task`: the sealed parameters of its `task.todo_add`. */
+export const putTodoAddText = (t: TaskWorld, todo: string, text: string, task: string = TASK): EventEntry =>
+  putVerified(
+    t,
+    OPERATION_PARAMS,
+    { ref: todo, session: SESSION, task },
+    { operation_id: todo, type: 'task.todo_add', params: { text } },
+  );
+
+/** The list answer of the to-dos (`{todos, next_after, open_todos}`, #2291). */
+export const todosAnswer = (todos: readonly unknown[], open_todos: number, next_after: number | null = null) => ({
+  todos,
+  next_after,
+  open_todos,
+});
+
+/** The answer of a write (`{todo, open_todos}`, #2291). */
+export const writtenAnswer = (todo: unknown, open_todos: number) => ({ todo, open_todos });
 
 /** A review record as the hub serves it. */
 export function reviewRecord(

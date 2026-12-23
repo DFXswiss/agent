@@ -1,15 +1,15 @@
 // The to-do list of a task in jsdom (docs/platform/pull-request-records.md, "The to-do list of a task";
-// `ui/records/TaskTodos.tsx`, `TodoList.tsx`) against a scripted hub in the concept's "Shapes" (DFXswiss/agent#2291,
-// which builds the routes, has no contract yet; the pages are named like the records' of #2293, `before` and `next`):
-// nothing is rendered or read while the hub has `task_todos` off; on, the list with its texts taken from the
-// workgroup's events, its states in words, at most ten rows on the page and the rest on request, "Load more" with the
-// hub's `next`, and the actions of a person by the rights of the concept's table - add, done with a pull request and
-// its head, drop behind a confirmation -, none for a reader.
+// `ui/records/TaskTodos.tsx`, `TodoList.tsx`) against a scripted hub in the form of the contracts of DFXswiss/agent#2291
+// (`{todos, next_after, open_todos}`, writes `{todo, open_todos}`; `core/records/fixtures.ts`): nothing is rendered or
+// read while the hub has `task_todos` off; on, the list with its texts taken from the workgroup's events, its states in
+// words, the hub's count of open to-dos, at most ten rows on the page and the rest on request, "Load more" with the
+// hub's `next_after`, and the actions of a person by the rights of the concept's table - add (the text stored through
+// the event route first), done with a pull request and its head, drop behind a confirmation -, none for a reader.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { pullPath } from '../../src/core/records/api';
-import { TASK_TODO } from '../../src/core/records/sealed';
+import { OPERATION_PARAMS, TASK_TODO } from '../../src/core/records/sealed';
 import { TaskTodos } from '../../src/ui/records/TaskTodos';
 import {
   AT,
@@ -25,6 +25,8 @@ import {
   TODO1,
   TODO2,
   todoRow,
+  todosAnswer,
+  writtenAnswer,
 } from '../core/records/fixtures';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
@@ -50,10 +52,12 @@ function show(t: TaskWorld, writer = true, locale: 'en' | 'de' = 'en') {
   );
 }
 
-/** The to-dos as the hub answers them, their texts as the event reader holds them. */
-function serve(t: TaskWorld, todos: unknown[], extra: Record<string, unknown> = {}) {
+/** The to-dos as the hub answers them (the count of open ones the open rows unless named), their texts as the event
+ *  reader holds them. */
+function serve(t: TaskWorld, todos: unknown[], open?: number) {
   for (const todo of todos as { id: string }[]) putTodoText(t, todo.id, `Text ${todo.id.slice(-2)}`);
-  t.client.on(TODOS, () => ({ todos, next: null, ...extra }));
+  const count = open ?? (todos as { state: string }[]).filter((todo) => todo.state === 'open').length;
+  t.client.on(TODOS, () => todosAnswer(todos, count));
 }
 
 describe('the switch task_todos', () => {
@@ -93,26 +97,49 @@ describe('the list', () => {
     // the task view marks nothing as left by a pull request
     expect(rows.every((row) => row.getAttribute('data-left') === 'false')).toBe(true);
     expect(screen.getByTestId('todos.summary')).toHaveTextContent('1 open to-do');
+    expect(within(rows[1]!).getByTestId('todos.done_by')).toHaveTextContent(`Done by ${REPO}#${NUMBER}`);
+  });
+
+  it('shows the pull request of a to-do without a named repository by its number, without a link', async () => {
+    const t = await taskWorld();
+    const done = { repo: null, number: NUMBER, head_sha: HEAD, session_id: null, by: t.me.id };
+    serve(t, [reviewTodo(TODO1, 1, { pull: { repo: null, number: 7 }, state: 'done', done })]);
+    feature(t, true);
+    show(t);
+    const row = await screen.findByTestId('todos.row');
+    expect(within(row).queryByTestId('todos.origin.pull')).toBeNull();
+    expect(within(row).getByTestId('todos.origin.number')).toHaveTextContent('Pull request #7');
+    expect(within(row).getByTestId('todos.done_by')).toHaveTextContent(`Done by Pull request #${NUMBER}`);
+  });
+
+  it('shows the count of open to-dos the hub keeps, not a count of the loaded rows', async () => {
+    const t = await taskWorld();
+    serve(t, [todoRow(TODO1, 1)], 120);
+    feature(t, true);
+    show(t);
+    expect(await screen.findByTestId('todos.summary')).toHaveTextContent('120 open to-dos');
+    expect(screen.getByTestId('todos.summary')).toHaveAttribute('data-open', '120');
   });
 
   it('says that a text cannot be opened instead of showing an ID', async () => {
     const t = await taskWorld();
-    t.client.on(TODOS, () => ({ todos: [todoRow(TODO1, 1)], next: null }));
+    t.client.on(TODOS, () => todosAnswer([todoRow(TODO1, 1)], 1));
     feature(t, true);
     show(t);
     expect(await screen.findByTestId('todos.sealed')).toHaveTextContent('This to-do cannot be opened here.');
-    // the text was looked for among the task's to-do texts of the workgroup
-    const read = t.client.of(eventsRoute(t.wg))[0]!.target;
-    expect(read).toContain(`kinds=${TASK_TODO}`);
+    // the text was looked for among the task's to-do texts of the workgroup, a person's and a session's
+    const read = decodeURIComponent(t.client.of(eventsRoute(t.wg))[0]!.target);
+    expect(read).toContain(TASK_TODO);
+    expect(read).toContain(OPERATION_PARAMS);
     expect(read).toContain(`task=${TASK}`);
   });
 
-  it('shows ten rows and the rest on request, and loads the next page with before', async () => {
+  it('shows ten rows and the rest on request, and loads the next page with after', async () => {
     const t = await taskWorld();
     const id = (n: number) => `0190f000-0000-7000-8000-0000000001${String(n).padStart(2, '0')}`;
     const first = Array.from({ length: 12 }, (_, n) => todoRow(id(n), n + 1));
     t.client.on(TODOS, (_body, target) =>
-      target.includes('before=12') ? { todos: [todoRow(id(50), 51)], next: null } : { todos: first, next: 12 },
+      target.includes('after=12') ? todosAnswer([todoRow(id(50), 51)], 13) : todosAnswer(first, 13, 12),
     );
     feature(t, true);
     show(t);
@@ -124,7 +151,7 @@ describe('the list', () => {
     expect(screen.queryByTestId('todos.more')).toBeNull();
     expect(t.client.of(TODOS).map((call) => call.target)).toEqual([
       `/v1/tasks/${TASK}/todos`,
-      `/v1/tasks/${TASK}/todos?before=12`,
+      `/v1/tasks/${TASK}/todos?after=12`,
     ]);
   });
 
@@ -154,12 +181,13 @@ describe('the actions of a person', () => {
     expect(screen.getByTestId('todos.no_write')).toBeVisible();
   });
 
-  it('adds a to-do with its sealed text at the end of the list', async () => {
+  it('adds a to-do: its sealed text through the event route first, then the to-do by its ID, at the end of the list', async () => {
     const t = await taskWorld();
     serve(t, []);
-    t.client.on(`POST /v1/tasks/${TASK}/todos`, (body) => ({
-      todo: todoRow((body as { id: string }).id, 1, { created_by: t.me.id }),
-    }));
+    t.client.on('POST /v1/events', () => ({ results: [{ scope_id: t.wg, scope_seq: 900 }] }));
+    t.client.on(`POST /v1/tasks/${TASK}/todos`, (body) =>
+      writtenAnswer(todoRow((body as { todo_id: string }).todo_id, 1, { created_by: t.me.id }), 1),
+    );
     feature(t, true);
     show(t);
     const field = await screen.findByTestId('todos.add.text');
@@ -168,39 +196,55 @@ describe('the actions of a person', () => {
     fireEvent.click(screen.getByTestId('todos.add.submit'));
     await waitFor(() => expect(screen.getAllByTestId('todos.row')).toHaveLength(1));
     expect(screen.getByTestId('todos.text')).toHaveTextContent('Measure the call');
-    const body = t.client.of(`POST /v1/tasks/${TASK}/todos`)[0]!.body as {
-      id: string;
-      org_id: string;
-      event: { header: Record<string, unknown> };
-    };
-    expect(body.org_id).toBe(t.org);
-    expect(body.event.header).toMatchObject({ kind: TASK_TODO, scope_id: t.wg, task: TASK, ref: body.id });
+    // the count the write answered
+    expect(screen.getByTestId('todos.summary')).toHaveTextContent('1 open to-do');
+    const writes = t.client.calls.filter((call) => call.method === 'POST').map((call) => call.target);
+    expect(writes).toEqual(['/v1/events', `/v1/tasks/${TASK}/todos`]);
+    const body = t.client.of(`POST /v1/tasks/${TASK}/todos`)[0]!.body as { todo_id: string };
+    expect(Object.keys(body)).toEqual(['todo_id']);
+    const stored = t.client.of('POST /v1/events')[0]!.body as { events: { event: { header: object } }[] };
+    expect(stored.events[0]!.event.header).toMatchObject({
+      kind: TASK_TODO,
+      scope_id: t.wg,
+      task: TASK,
+      ref: body.todo_id,
+    });
   });
 
-  it('says the limit of open to-dos in words', async () => {
+  it('says the limit of open to-dos and a to-do added already in words', async () => {
     const t = await taskWorld();
     serve(t, []);
+    t.client.on('POST /v1/events', () => ({ results: [{ scope_id: t.wg, scope_seq: 900 }] }));
     t.client.on(`POST /v1/tasks/${TASK}/todos`, () => {
-      throw new HubError('quota_exceeded', 429, { reason: 'open_todos_limit' });
+      throw new HubError('quota_exceeded', 413, { reason: 'open_todos_limit' });
     });
     feature(t, true);
     show(t);
     fireEvent.change(await screen.findByTestId('todos.add.text'), { target: { value: 'One more' } });
     fireEvent.click(screen.getByTestId('todos.add.submit'));
     expect(await screen.findByTestId('todos.add.error')).toHaveTextContent('The task already has 200 open to-dos.');
+    t.client.on(`POST /v1/tasks/${TASK}/todos`, () => {
+      throw new HubError('conflict', 409, { reason: 'todo_exists' });
+    });
+    fireEvent.click(screen.getByTestId('todos.add.submit'));
+    await waitFor(() => expect(screen.getByTestId('todos.add.error')).toHaveAttribute('data-code', 'todo_exists'));
+    expect(screen.getByTestId('todos.add.error')).toHaveTextContent('This to-do was added already');
   });
 
   it('marks a to-do done with the pull request named and the head the hub keeps', async () => {
     const t = await taskWorld();
     serve(t, [todoRow(TODO1, 1)]);
     t.client.on(`GET ${pullPath(t.org, { repo: REPO, number: NUMBER })}`, () => pullAnswer());
-    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/done`, (body) => ({
-      todo: todoRow(TODO1, 1, {
-        state: 'done',
-        state_at: AT,
-        done: { ...(body as object), head_sha: HEAD, session_id: null, by: t.me.id, repo: REPO, number: NUMBER },
-      }),
-    }));
+    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/done`, () =>
+      writtenAnswer(
+        todoRow(TODO1, 1, {
+          state: 'done',
+          state_at: AT,
+          done: { repo: REPO, number: NUMBER, head_sha: HEAD, session_id: null, by: t.me.id },
+        }),
+        0,
+      ),
+    );
     feature(t, true);
     show(t);
     fireEvent.click(await screen.findByTestId('todos.actions.more'));
@@ -213,13 +257,13 @@ describe('the actions of a person', () => {
     fireEvent.click(screen.getByTestId('todos.done.dialog.confirm'));
     await waitFor(() => expect(screen.getByTestId('todos.row')).toHaveAttribute('data-state', 'done'));
     expect(t.client.of(`POST /v1/tasks/${TASK}/todos/${TODO1}/done`)[0]!.body).toEqual({
-      org_id: t.org,
       repo: REPO,
       number: NUMBER,
       head_sha: HEAD,
     });
-    // a done to-do offers no action
+    // a done to-do offers no action, and the count is the one the write answered
     expect(screen.queryByTestId('todos.actions.more')).toBeNull();
+    expect(screen.getByTestId('todos.summary')).toHaveAttribute('data-open', '0');
   });
 
   it('drops a to-do only after the confirmation and says a changed to-do in words', async () => {
@@ -238,11 +282,12 @@ describe('the actions of a person', () => {
     expect(await screen.findByTestId('todos.drop.dialog.error')).toHaveTextContent(
       'The to-do has changed in the meantime',
     );
-    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/drop`, () => ({
-      todo: todoRow(TODO1, 1, { state: 'dropped', dropped_by: t.me.id }),
-    }));
+    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/drop`, () =>
+      writtenAnswer(todoRow(TODO1, 1, { state: 'dropped', dropped_by: t.me.id }), 0),
+    );
     fireEvent.click(screen.getByTestId('todos.drop.dialog.confirm'));
     await waitFor(() => expect(screen.getByTestId('todos.row')).toHaveAttribute('data-state', 'dropped'));
+    expect(t.client.of(`POST /v1/tasks/${TASK}/todos/${TODO1}/drop`).at(-1)!.body).toEqual({});
   });
 
   it('speaks German', async () => {

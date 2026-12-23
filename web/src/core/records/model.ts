@@ -73,9 +73,10 @@ export interface Finding {
   readonly todo_id: string | null;
 }
 
-/** A pull request a to-do names, by `owner/name` as the route names it. */
+/** A pull request a to-do names, by `owner/name` as the route names it; `repo` null when the hub does not name the
+ *  repository (`contracts/ops/objects.json` `task_todo`), then the pull request is shown by its number alone. */
 export interface TodoPull {
-  readonly repo: string;
+  readonly repo: string | null;
   readonly number: number;
 }
 
@@ -166,7 +167,9 @@ export function isFinding(value: unknown): value is Finding {
 }
 
 const isPull = (value: unknown): value is TodoPull =>
-  isRecord(value) && typeof value.repo === 'string' && REPO.test(value.repo) && isNumber(value.number);
+  isRecord(value) &&
+  (value.repo === null || (typeof value.repo === 'string' && REPO.test(value.repo))) &&
+  isNumber(value.number);
 
 function isDone(value: unknown): value is TodoDone {
   return (
@@ -216,6 +219,10 @@ export function blockersFirst(findings: readonly Finding[]): Finding[] {
   );
 }
 
-/** Whether `todo` was left by the pull request `repo#number` (its pull request of origin), compared without case. */
+/** Whether `todo` was left by the pull request `repo#number` (its pull request of origin), compared without case; a
+ *  pull request without a named repository is no match. */
 export const leftBy = (todo: Todo, repo: string, number: number): boolean =>
-  todo.pull !== null && todo.pull.number === number && todo.pull.repo.toLowerCase() === repo.toLowerCase();
+  todo.pull !== null &&
+  todo.pull.repo !== null &&
+  todo.pull.number === number &&
+  todo.pull.repo.toLowerCase() === repo.toLowerCase();
