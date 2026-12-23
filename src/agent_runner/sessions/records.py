@@ -307,6 +307,29 @@ async def advance(
     return updated
 
 
+_TURN_BEGAN = (
+    "INSERT INTO runner.session_turn (session_id, turn, updated_at) VALUES (%s, 1, now())"
+    " ON CONFLICT (session_id) DO UPDATE SET turn = runner.session_turn.turn + 1, updated_at = now()"
+)
+_TURN = "SELECT turn FROM runner.session_turn WHERE session_id = %s"
+
+
+async def turn_began(conn: AsyncConnection[Any], session_id: str) -> int:
+    """Count one more turn the session's guest began (`runner.session_turn`, migration `20261223165530_session_turn`),
+    in the caller's transaction: the journal calls it with every `prompt_accepted` it applies, whatever started the
+    turn. The number of the turn that began."""
+    await conn.execute(_TURN_BEGAN, (session_id,))
+    return await turn_of(conn, session_id)
+
+
+async def turn_of(conn: AsyncConnection[Any], session_id: str) -> int:
+    """How many turns the session's guest began (`turn_began`); 0 before the first one. The number of the newest turn:
+    the identity of a turn end the hub's continuation of an early stop answers (`notices.delivery`, #2310)."""
+    cur = await conn.execute(_TURN, (session_id,))
+    row = await cur.fetchone()
+    return 0 if row is None else int(row[0])
+
+
 async def known_ids(conn: AsyncConnection[Any], ids: Sequence[str]) -> set[str]:
     cur = await conn.execute("SELECT id::text FROM runner.session WHERE id = ANY(%s::uuid[])", (list(ids),))
     return {str(row[0]) for row in await cur.fetchall()}
