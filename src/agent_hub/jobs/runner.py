@@ -15,7 +15,9 @@ requests (`agent_hub.http.timing.TimedExecutor`). Measured before: while 35 pass
 in a copy of the caller's context, as `asyncio.to_thread` runs it, so `timing.attributed` still names the job as the
 owner of its statements. The jobs share the general pool of connections with the requests
 (`agent_hub.db.pool.GENERAL_POOL_MAX`), so the runner has at most `JOB_WORKERS_MAX` threads, half of that pool: with
-one connection per pass the jobs never hold every connection, as the 12 threads of a host of 8 cores did. A pass that
+one connection per pass the jobs never hold every connection, as the 12 threads of a host of 8 cores did. The bound
+counts every pass that still runs, also one a stop left behind after its grace period, and no job runs two passes at
+once (`JobRunner._admit`). A pass that
 holds two connections at once can take more; the bound does not count that, and whether a job does it is not measured.
 
 **Start offset**: the first pass of each loop waits its `initial_delay_seconds` plus an offset of the job's own
@@ -151,8 +153,11 @@ class JobRunner:
         self.workers = job_workers() if workers is None else workers
         self.offsets = dict(start_offsets(self.jobs))
         self._executor: ThreadPoolExecutor | None = None
-        self._passes: set[Future[object]] = set()
-        """Every pass handed to the threads that has not ended, of a loop or of a direct `run_once`."""
+        self._passes: dict[Future[object], str] = {}
+        """Every pass handed to the threads that has not ended, of a loop or of a direct `run_once`, with its job's
+        name; it outlives the threads that run it (`_end_threads`), so `_admits` counts it across generations."""
+        self._waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+        """The passes that wait to be admitted (`_admit`), woken when a pass ends or the runner stops."""
         self._passes_lock = threading.Lock()  # a pass leaves the set on its own thread
 
     @property
@@ -164,13 +169,19 @@ class JobRunner:
 
     async def run_once(self, job: Job) -> bool:
         """One pass of `job` on the runner's threads, in a copy of this context with the job as the owner of its
-        statements (`agent_hub.http.timing.attributed`); False when it failed (logged)."""
+        statements (`agent_hub.http.timing.attributed`), once `_admit` lets it in; False when it failed (logged)."""
+        return await self._pass(job, stoppable=False)
+
+    async def _pass(self, job: Job, *, stoppable: bool) -> bool:
+        """`run_once`; a loop's pass (`stoppable`) that waits to be admitted gives up when the runner stops (False)."""
+        if not await self._admit(job, stoppable=stoppable):
+            return False
         try:
             with timing.attributed(job.name):
                 context = contextvars.copy_context()
                 future: Future[object] = self.executor.submit(context.run, job.run, self._context)
                 with self._passes_lock:
-                    self._passes.add(future)
+                    self._passes[future] = job.name
                 future.add_done_callback(self._ended)
                 await asyncio.wrap_future(future)
         except Exception:
@@ -178,9 +189,46 @@ class JobRunner:
             return False
         return True
 
+    def _admits(self, name: str) -> bool:
+        """True when a pass of job `name` may begin (under `_passes_lock`): fewer passes run than the runner has
+        workers, and no pass of that job runs, counted over every generation of threads. A stop whose grace period
+        expired leaves its passes running beside the threads of the next start; without this count the next start
+        would run a second pass of a stuck job and more passes at once than `workers`, each with its connection."""
+        running = [job for future, job in self._passes.items() if not future.done()]
+        return len(running) < self.workers and name not in running
+
+    async def _admit(self, job: Job, *, stoppable: bool) -> bool:
+        """Wait, without blocking the event loop, until `_admits` lets a pass of `job` in; False when `stoppable` and
+        the runner stopped meanwhile. The check and the submit of `_pass` follow without an await between them, so
+        no other pass of this loop slips in; a pass that ends on its thread wakes the waiters (`_ended`)."""
+        loop = asyncio.get_running_loop()
+        while True:
+            if stoppable and self._stop.is_set():
+                return False
+            woken = asyncio.Event()
+            with self._passes_lock:
+                if self._admits(job.name):
+                    return True
+                waiter = (loop, woken)
+                self._waiters.append(waiter)
+            try:
+                await woken.wait()
+            finally:
+                with self._passes_lock, contextlib.suppress(ValueError):
+                    self._waiters.remove(waiter)
+
+    def _wake(self) -> None:
+        """Wake every waiting pass (`_admit`) on its own event loop; called on any thread."""
+        with self._passes_lock:
+            waiters = list(self._waiters)
+        for loop, woken in waiters:
+            with contextlib.suppress(RuntimeError):  # a closed loop has no waiter left to wake
+                loop.call_soon_threadsafe(woken.set)
+
     def _ended(self, future: Future[object]) -> None:
         with self._passes_lock:
-            self._passes.discard(future)
+            self._passes.pop(future, None)
+        self._wake()
 
     def _running(self) -> bool:
         """True while a pass handed to the threads has not ended (also one of a direct `run_once`)."""
@@ -197,7 +245,7 @@ class JobRunner:
         if await self._wait(job.initial_delay_seconds + self.offsets.get(job.name, 0.0)):
             return
         while True:
-            await self.run_once(job)
+            await self._pass(job, stoppable=True)
             if await self._wait(job.interval_seconds):
                 return
 
@@ -217,15 +265,17 @@ class JobRunner:
     def _end_threads(self, *, wait: bool) -> None:
         """End the runner's threads: `wait` until they ended, but only when no pass runs any more, so the event loop
         is never blocked by a join (a pass of a cancelled loop or of a direct `run_once` still runs); else each thread
-        ends after its pass. A pass still queued is cancelled (`cancel_futures`): a loop hands over its next pass only
-        after its last one ended, so only a direct `run_once` beyond the threads can be cut, and its caller gets the
-        cancellation."""
+        ends after its pass. A pass still queued would be cancelled (`cancel_futures`), but `_admit` hands the threads
+        no more passes than `workers`, so none waits in their queue. The passes that still run stay counted in
+        `_passes`, so the threads of a later `start` admit no pass beside them beyond `workers` or of the same job."""
         executor, self._executor = self._executor, None
         if executor is not None:
             executor.shutdown(wait=wait and not self._running(), cancel_futures=True)
 
     def start(self) -> None:
-        """Start one loop per job (on the running loop)."""
+        """Start one loop per job (on the running loop). The hub starts its runner once per process (`app` lifespan:
+        `prepare`, `start`, `stop` at shutdown); a start after a stop whose grace period expired is allowed and safe:
+        each new pass waits (`_admit`) until the stuck pass of its job ended and a worker of the bound is free."""
         self._stop.clear()
         self._tasks = [asyncio.create_task(self._loop(job), name=f"agent-hub-job-{job.name}") for job in self.jobs]
 
@@ -233,6 +283,7 @@ class JobRunner:
         """Stop the loops; a job still running after the grace period is cancelled (its thread finishes alone). Then
         the runner's threads end: at once when every pass ended, else each after its pass, without a wait here."""
         self._stop.set()
+        self._wake()  # a loop that waits to be admitted ends at once
         tasks, self._tasks = self._tasks, []
         pending: set[asyncio.Task[None]] = set()
         if tasks:
