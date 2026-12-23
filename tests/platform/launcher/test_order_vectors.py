@@ -272,8 +272,9 @@ def test_the_launchers_figures_follow_the_hubs() -> None:
     """The figures of the launcher that the hub or the contract also names: the report period is the hub's `report_s`
     and the contract's (the launcher applies the hub's value and starts with this one); an order's deadline ends before
     the hub's grace for its result; a marker outlives the time the hub hands its order out plus the order's deadline;
-    the recorded results cover a full queue of the hub; at most as many calls run at once as the report may show; and
-    the launcher's faults are the hub's and the contract's, in the contract's order."""
+    the recorded results cover a full queue of the hub; at most as many calls run at once as the report may show and
+    the hub's `RUNNING_MAX` allows; and the launcher's faults are the hub's and the contract's, in the contract's
+    order."""
     agent = (ROOT / "launcher/internal/agent/agent.go").read_text(encoding="utf-8")
     budget = (ROOT / "launcher/internal/spawn/budget.go").read_text(encoding="utf-8")
     response = json.loads((ROOT / "contracts/api/device-launcher-orders.response.json").read_text(encoding="utf-8"))
@@ -285,6 +286,7 @@ def test_the_launchers_figures_follow_the_hubs() -> None:
     assert int(_go_value(agent, "Remembered")) >= orders.QUEUE_MAX
     running = health["spawns_running"]["maximum"]
     assert int(_go_value(budget, "MaxConcurrent")) == int(_go_value(agent, "MaxRunning")) == running
+    assert running == models.RUNNING_MAX
     faults = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]["fault"]["enum"]
     assert list(models.FAULTS) == faults
     source = (ROOT / "launcher/internal/orders/orders.go").read_text(encoding="utf-8")
@@ -294,13 +296,40 @@ def test_the_launchers_figures_follow_the_hubs() -> None:
     assert [values[name.strip()] for name in listed.group(1).split(",")] == faults
 
 
+def _go_int(value: str) -> int:
+    """A Go integer constant as orders.go writes one: `16384`, `int64(1) << 40`."""
+    match = re.fullmatch(r"(?:int64\()?(\d+)\)?(?: << (\d+))?", value)
+    assert match, value
+    return int(match.group(1)) << int(match.group(2) or 0)
+
+
+def _image_size_bounds(node: object, definitions: dict[str, Any]) -> list[tuple[int, int]]:
+    """The bounds of `size_bytes` of a start's image, found by the contract's own references: `$defs/image` before
+    #2231, `$defs/start_image` after it, so the guard holds in either shape."""
+    if not isinstance(node, dict):
+        return []
+    found: list[tuple[int, int]] = []
+    ref = node.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/$defs/"):
+        found += _image_size_bounds(definitions[ref.removeprefix("#/$defs/")], definitions)
+    size = node.get("properties", {}).get("size_bytes")
+    if isinstance(size, dict):
+        found.append((size["minimum"], size["maximum"]))
+    for key in ("allOf", "anyOf", "oneOf"):
+        for item in node.get(key, []):
+            found += _image_size_bounds(item, definitions)
+    return found
+
+
 def test_the_launchers_bounds_are_the_contracts() -> None:
     """The bounds the launcher checks itself are the contract's and the hub's: the sizes of a start (`vm_cpus` of
-    `contracts/common.json`, the memory and the disk of `start_params`), the boot data, the tail of a result and the
-    bounds of an evidence snapshot. The launcher has no size of its own: each VM gets the size its order names."""
+    `contracts/common.json`, the memory, the disk and the reserve of `start_params`), the size of its image, the boot
+    data (the hub's `BOOT_MAX`), the tail of a result and the bounds of an evidence snapshot. The launcher has no size
+    of its own: each VM gets the size its order names."""
     source = (ROOT / "launcher/internal/orders/orders.go").read_text(encoding="utf-8")
     common = json.loads((ROOT / "contracts/common.json").read_text(encoding="utf-8"))["$defs"]
-    start = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]["start_params"]["properties"]
+    definitions = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]
+    start = definitions["start_params"]["properties"]
     assert start["cpus"] == {"$ref": "../common.json#/$defs/vm_cpus"}
     cpus = [int(size) for size in re.findall(r"(\d+): true", _go_value(source, "cpusAllowed"))]
     assert cpus == common["vm_cpus"]["enum"]
@@ -309,6 +338,10 @@ def test_the_launchers_bounds_are_the_contracts() -> None:
     assert bounds["cpus"] == (min(cpus), max(cpus))
     for name in ("memory_mib", "disk_gib", orders.RESERVED):
         assert bounds[name] == (start[name]["minimum"], start[name]["maximum"]), name
+    image = re.search(r'number\(image, "size_bytes", (\d+), maxImageBytes\)', source)
+    assert image, "orders.go checks no size of a start's image"
+    launcher_size = (int(image.group(1)), _go_int(_go_value(source, "maxImageBytes")))
+    assert _image_size_bounds(start["image"], definitions) == [launcher_size]
     assert _go_value(source, "BootMax") == str(models.BOOT_MAX)
     run = (ROOT / "launcher/internal/lima/run.go").read_text(encoding="utf-8")
     assert _go_value(run, "TailMax") == str(models.TAIL_MAX)
