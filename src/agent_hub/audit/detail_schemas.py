@@ -3025,6 +3025,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "setting", "github_approvals", "checks", "quiet_minutes"],
     },
+    "pr.ci_start": {
+        "properties": {
+            "event": [{"type": "string", "enum": ["requested", "refused", "taken"]}],
+            "state": [{"type": "string", "enum": ["open", "taken", "refused"]}],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": ["not_open", "not_the_head", "review1_missing", "duplicate", "unknown_check"],
+                },
+                {"type": "null"},
+            ],
+            "checks": [{"type": "integer", "minimum": 0, "maximum": 20}],
+        },
+        "required": ["event", "state", "reason", "checks"],
+    },
     "pr.conflict": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -3175,6 +3190,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.deploy_target": {"properties": {}, "required": []},
     "read.device.attachment.chunk": {"properties": {}, "required": []},
     "read.device.central_secrets": {"properties": {}, "required": []},
+    "read.device.ci_starts": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
     "read.device.core_pull": {"properties": {}, "required": []},
@@ -3596,6 +3612,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.attachment.chunk": {"properties": {}, "required": []},
     "read.workgroup.auto_merge": {"properties": {}, "required": []},
     "read.workgroup.charges": {"properties": {}, "required": []},
+    "read.workgroup.ci_starts": {"properties": {}, "required": []},
     "read.workgroup.deploy_targets": {"properties": {}, "required": []},
     "read.workgroup.device_candidates": {"properties": {}, "required": []},
     "read.workgroup": {"properties": {}, "required": []},

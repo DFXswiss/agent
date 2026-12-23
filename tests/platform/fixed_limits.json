@@ -2743,6 +2743,15 @@
   "src/agent_hub/records/routes.py": {
    "NUMBER_MAX": "integer",
    "POSITION_MAX": "integer"
+  },
+  "src/agent_hub/cistart/models.py": {
+   "CHECKS_MAX": "answer"
+  },
+  "src/agent_runner/ci/starts.py": {
+   "NAMES_MAX": "answer",
+   "NAME_MAX": "size",
+   "REPO_MAX": "size",
+   "STARTS_MAX": "answer"
   }
  },
  "slices": {
@@ -5543,6 +5552,24 @@
    "/properties/next_after/anyOf/0/maximum": "integer",
    "/properties/open_todos/maximum": "open",
    "/properties/todos/maxItems": "page"
+  },
+  "contracts/api/workgroup-ci-starts.response.json": {
+   "/properties/starts/maxItems": "page",
+   "/properties/starts/items/properties/checks/maxItems": "answer"
+  },
+  "contracts/api/workgroup-ci-starts-post.request.json": {
+   "/properties/number/maximum": "integer",
+   "/properties/checks/maxItems": "answer"
+  },
+  "contracts/api/workgroup-ci-starts-post.response.json": {
+   "/properties/checks/maxItems": "answer"
+  },
+  "contracts/api/device-ci-starts.response.json": {
+   "/properties/starts/maxItems": "page",
+   "/properties/starts/items/properties/checks/maxItems": "answer"
+  },
+  "contracts/audit/pr.ci_start.json": {
+   "/properties/checks/maximum": "answer"
   }
  }
 }
