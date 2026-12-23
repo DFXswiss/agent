@@ -158,6 +158,25 @@ describe('the answers of the rules', () => {
     expect(parseRule(null)).toBeNull();
   });
 
+  it('reads the figures and the bound of a page of rules as the hub names them, null where it names none', () => {
+    const figures = { enabled: 30, disabled: 5, archived: 1800 };
+    expect(parseRules({ rules: [rule(A)], next_before: null, figures, full: true })).toMatchObject({
+      figures,
+      full: true,
+    });
+    // a hub of before the figures (a rolling deploy) names none: nothing is counted in their place
+    expect(parseRules({ rules: [rule(A)], next_before: null })).toMatchObject({ figures: null, full: null });
+    for (const extra of [
+      { figures: { enabled: 1, disabled: 0 } },
+      { figures: { enabled: -1, disabled: 0, archived: 0 } },
+      { figures: { enabled: 1.5, disabled: 0, archived: 0 } },
+      { figures: 'many' },
+      { full: 'yes' },
+    ]) {
+      expect(parseRules({ rules: [], next_before: null, ...extra })).toBeNull();
+    }
+  });
+
   it('reads the pages of rules and runs and the contract fixtures', () => {
     expect(parseRules(rulesFixture)?.items).toHaveLength(1);
     expect(parseRuns(runsFixture)).toMatchObject({ next: '0193a000-0000-7000-8000-000000001408' });

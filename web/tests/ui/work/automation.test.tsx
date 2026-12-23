@@ -147,10 +147,17 @@ function hub(
     one?: unknown;
     runs?: unknown[];
     runsPage?: number;
+    /** The hub's figures and `full` of every page; absent: a hub that names none. */
+    figures?: { enabled: number; disabled: number; archived: number };
+    full?: boolean;
   } = {},
 ) {
   const state = { live: options.live ?? [], archived: options.archived ?? [], one: options.one ?? rule(t, RULE) };
   const page = options.page ?? 200;
+  const told = {
+    ...(options.figures !== undefined && { figures: options.figures }),
+    ...(options.full !== undefined && { full: options.full }),
+  };
   t.client.on(`GET /v1/orgs/${t.org}/rules`, (_body, target) => {
     const query = new URL(target, 'https://hub').searchParams;
     const list = query.get('archived') === 'true' ? state.archived : state.live;
@@ -158,7 +165,7 @@ function hub(
     const from = before === null ? 0 : list.findIndex((item) => (item as { rule_id: string }).rule_id === before) + 1;
     const items = list.slice(from, from + page);
     const next = from + page < list.length ? (items.at(-1) as { rule_id: string }).rule_id : null;
-    return { rules: items, next_before: next };
+    return { rules: items, next_before: next, ...told };
   });
   t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => ({ rule: state.one }));
   t.client.on(`GET /v1/orgs/${t.org}/rule-catalog`, () => ({
@@ -264,7 +271,8 @@ describe('the organization page of the rules', () => {
     const live = Array.from({ length: 12 }, (_, index) =>
       rule(t, id(index), index % 3 === 0 ? { state: 'disabled' } : index === 1 ? { topic_id: TOPIC } : {}),
     );
-    hub(t, { live });
+    // the hub's figures, never a count of the rows the page holds (8 on and 4 off here; invariant 7)
+    hub(t, { live, figures: { enabled: 1234, disabled: 56, archived: 7 }, full: false });
     names(t, [
       [RULE_KIND, id(1), { name: 'Done when merged' }],
       [TOPIC_KIND, TOPIC, { name: 'Payments' }],
@@ -272,8 +280,8 @@ describe('the organization page of the rules', () => {
     mount(t, org(t));
     await ready('automation.org');
     expect(screen.getByTestId('automation.org.head')).toHaveTextContent('Automation');
-    expect(screen.getByTestId('automation.org.overview.figure.enabled')).toHaveTextContent('8');
-    expect(screen.getByTestId('automation.org.overview.figure.disabled')).toHaveTextContent('4');
+    expect(screen.getByTestId('automation.org.overview.figure.enabled')).toHaveTextContent('1,234');
+    expect(screen.getByTestId('automation.org.overview.figure.disabled')).toHaveTextContent('56');
     const items = screen.getAllByTestId('automation.org.list.item');
     expect(items).toHaveLength(10);
     // the enabled rules first: id(1) is the first enabled one
@@ -301,18 +309,47 @@ describe('the organization page of the rules', () => {
     expect(screen.getByTestId('automation.org.empty')).toHaveTextContent('There is no rule yet.');
     expect(screen.getByTestId('automation.org.overview.remainder')).toHaveTextContent('the archived ones too');
     cleanup();
+    // `full` is the hub's, counted over the whole organization: a short list can be full, a long one not
     const u = await world();
-    hub(u, { live: Array.from({ length: 200 }, (_, index) => rule(u, id(index))) });
+    hub(u, { live: [rule(u, id(1))], figures: { enabled: 1, disabled: 0, archived: 0 }, full: true });
     mount(u, org(u), 'de');
     await ready('automation.org');
     expect(screen.getByTestId('automation.org.full')).toHaveTextContent('200 Regeln');
     expect(screen.queryByTestId('automation.new.open')).toBeNull();
+    cleanup();
+    const w = await world();
+    hub(w, { live: Array.from({ length: 200 }, (_, index) => rule(w, id(index))), full: false });
+    mount(w, org(w));
+    await ready('automation.org');
+    expect(screen.queryByTestId('automation.org.full')).toBeNull();
+    expect(screen.getByTestId('automation.new.open')).toBeInTheDocument();
     cleanup();
     const v = await world();
     hub(v);
     mount(v, org(v));
     await ready('automation.org');
     expect(screen.getByTestId('automation.org.empty')).toHaveTextContent('"New rule"');
+  });
+
+  it('shows the figures the hub names for a topic, and no figure where the hub names none', async () => {
+    const t = await world({ member: true });
+    hub(t, { live: [rule(t, id(1), { topic_id: TOPIC })], figures: { enabled: 9, disabled: 3, archived: 2 } });
+    mount(t, `/o/${t.org}/topics/${TOPIC}/automation`);
+    await ready('automation.topic');
+    expect(screen.getByTestId('automation.topic.overview.figure.enabled')).toHaveTextContent('9');
+    expect(screen.getByTestId('automation.topic.overview.figure.disabled')).toHaveTextContent('3');
+    expect(t.client.of(`GET /v1/orgs/${t.org}/rules`)[0]!.target).toContain(`topic=${TOPIC}`);
+    cleanup();
+    // a hub of before the figures names none: the page counts nothing in their place, and offers a new rule
+    const u = await world();
+    hub(u, { live: [rule(u, id(1)), rule(u, id(2), { state: 'disabled' })] });
+    mount(u, org(u));
+    await ready('automation.org');
+    expect(screen.getAllByTestId('automation.org.list.item')).toHaveLength(2);
+    expect(screen.queryByTestId('automation.org.overview.figure.enabled')).toBeNull();
+    expect(screen.queryByTestId('automation.org.overview.figure.disabled')).toBeNull();
+    expect(screen.queryByTestId('automation.org.full')).toBeNull();
+    expect(screen.getByTestId('automation.new.open')).toBeInTheDocument();
   });
 
   it('says a failed read with its reason, reads again, and keeps the list when a re-read fails', async () => {
