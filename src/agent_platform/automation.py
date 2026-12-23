@@ -64,8 +64,10 @@ TRIGGERS = (
     "due_reached",
 )
 """The triggers of a rule (`agent_hub.automation.catalog.TRIGGERS`; a test compares them)."""
-VERSION_MAX = 2**31 - 1
-"""The highest version a save names (`agent_hub.automation.routes.VERSION_MAX`)."""
+VERSION_MAX = 1_000_000
+"""The highest version of a rule (`agent_hub.automation.store.VERSION_MAX`, the CHECK `automation_rule_version` and
+`expected_version` of `org-rule-put` and `org-rule-switch`; a test compares them). A topic's list of types has its own
+bound (`agent_platform.issuetypes.VERSION_MAX`)."""
 
 
 def invalid(reason: str, **fields: Any) -> PlatformError:
@@ -156,9 +158,10 @@ def rule_show(account: Account, org: str, rule: str) -> dict[str, Any]:
 
 
 def _version(account: Account, org: str, rule: str) -> int:
-    """The stored version of a rule, for a save without `--expected-version`."""
+    """The stored version of a rule, for a save or switch without `--expected-version`: a stored rule holds 1 to
+    `VERSION_MAX`, so any other answer is `response_invalid`."""
     found = _object(account.call("GET", _path(org, "rules", segment(rule))).get("rule")).get("version")
-    if not isinstance(found, int) or isinstance(found, bool) or not 0 <= found <= VERSION_MAX:
+    if not isinstance(found, int) or isinstance(found, bool) or not 1 <= found <= VERSION_MAX:
         raise unverified("response_invalid")
     return found
 
