@@ -325,6 +325,53 @@ def test_the_bound_of_live_logs(board: Board, monkeypatch: pytest.MonkeyPatch) -
     assert board.rows("SELECT count(*) FROM hub.work_log WHERE task_id = %s AND voided_at IS NULL", task) == [(2,)]
 
 
+def _stored(board: Board, task: str) -> int:
+    return int(board.rows("SELECT spent_seconds FROM hub.task WHERE id = %s", task)[0][0])
+
+
+def test_the_task_row_keeps_the_sum_of_its_live_logs(board: Board, migrated_db: Any) -> None:
+    """`task.spent_seconds` (the trigger `work_log_spent`, migration 20261222131500_task_spent_seconds) equals the sum
+    of the task's live logs after every change a log may take - a log, an edit, a void, a log written straight into
+    the table, a void of the owner, an update that changes nothing -, and a restore (`agent_hub.restoring`) adds
+    nothing to the exported value. The row (`time.spent`) and the query field `time_spent` read that column."""
+    scene = board.scene
+    task, other = capture(board, scene.writer), capture(board, scene.writer)
+    assert (_stored(board, task), spent(board, task)) == (0, 0)
+    first = log(board, scene.writer, task, 1800)["worklog"]["worklog_id"]
+    assert _stored(board, task) == spent(board, task) == 1800
+    second = log(board, scene.writer, task, 600)["worklog"]["worklog_id"]
+    log(board, scene.writer, task, 900, replaces_id=first)
+    assert _stored(board, task) == spent(board, task) == 1500
+    void(board, scene.writer, task, second)
+    assert _stored(board, task) == spent(board, task) == 900
+    now = scene.world.hub.clock()
+    straight = new_id()
+    insert = (
+        "INSERT INTO hub.work_log (id, org_id, task_id, user_id, started_at, seconds, created_at, created_by,"
+        " voided_at, voided_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    )
+    execute(board, insert, straight, scene.org, task, scene.writer.id, now, 120, now, scene.writer.id, None, None)
+    execute(
+        board, insert, new_id(), scene.org, task, scene.writer.id, now, 240, now, scene.writer.id, now, scene.writer.id
+    )
+    assert _stored(board, task) == spent(board, task) == 1020
+    execute(board, "UPDATE hub.work_log SET voided_at = NULL WHERE id = %s", straight)  # changes nothing
+    assert _stored(board, task) == 1020
+    with psycopg.connect(migrated_db.owner_url, autocommit=True) as owner:
+        owner.execute(
+            "UPDATE hub.work_log SET voided_at = %s, voided_by = %s WHERE id = %s", (now, scene.writer.id, straight)
+        )
+        assert _stored(board, task) == spent(board, task) == 900
+        with owner.transaction():
+            owner.execute("SELECT pg_catalog.set_config('agent_hub.restoring', 'on', true)")
+            owner.execute(
+                insert, (new_id(), scene.org, other, scene.writer.id, now, 300, now, scene.writer.id, None, None)
+            )
+        assert (_stored(board, other), spent(board, other)) == (0, 300)
+    listed = scene.writer.browser.get(f"/v1/workgroups/{scene.wg}/tasks", params={"limit": "200"})
+    assert {row["task_id"]: row["time"]["spent"] for row in listed.json()["tasks"]}[task] == 900
+
+
 def test_the_bounds_are_one_value_everywhere(board: Board) -> None:
     """The database refuses what the route refuses: the CHECKs carry the same bounds as the store."""
     scene = board.scene

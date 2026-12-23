@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-follow-retry.request.json",
+  "title": "POST /v1/tasks/{task}/follow/retry request",
+  "description": "Body of POST /v1/tasks/{task}/follow/retry (03-api.md section 4.6.9, ADR-906 section 2): empty. The failed follow of the task's sub-tasks is taken up again for the job workitems.follow; the right is that of a move of the task (task:write).",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

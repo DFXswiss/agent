@@ -793,7 +793,16 @@ def test_the_contract_names_the_reasons_and_the_load_figures() -> None:
         assert defs["capacity"]["properties"][key]["$ref"] == "#/$defs/load_pct"
     assert (defs["load_pct"]["minimum"], defs["load_pct"]["maximum"]) == (0, LOAD_FULL_PCT)
     row = defs["device_load"]["anyOf"][1]
-    assert row["required"] == ["score_pct", "cpu_pct", "memory_pct", "measured_at", "fresh"]
+    assert row["required"] == [
+        "score_pct",
+        "cpu_pct",
+        "memory_pct",
+        "measured_at",
+        "fresh",
+        "free",
+        "free_binding",
+        "free_shares",
+    ]
     both = Capacity.of({**M6, "memory_free_mib": 0, "memory_measured_free_mib": 0})
     assert both.reasons == ("memory",)
 

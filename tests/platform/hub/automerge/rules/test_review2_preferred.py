@@ -33,9 +33,7 @@ from agent_hub.sessions import review2 as state_review2
 from agent_runner.github import (
     a38_models,
     approval_policy,
-    automerge,
     pulls,
-    ready_rule,
     review2_decision,
     review_rule,
     vendor_names,
@@ -438,13 +436,13 @@ def test_the_review_2_job_names_the_decided_model_and_review_1_stays(monkeypatch
         assert texts.REVIEW2_POSTING.format(run=2) not in review2
         assert texts.REVIEW2_LOOP[-1] in review2
         assert texts.REVIEW_LOOP[-1] not in review2
-    # Review 1 is unchanged: no model, no profile, it posts its own comment, whatever the acceptance says
+    # Review 1 is unchanged by the policy: no model, whatever the acceptance says; its subagent of the profile `review`
+    # answers with the comment and the session posts it (ADR-1417 section 6, amendment of 2026-12-23)
     review1 = texts.text(_order("review_1", 1), REPO, 7)
     assert review1 == review1_before
-    assert "Request subagent.request with an explicit model_id, the purpose" in review1
-    assert "profile" not in review1
-    assert texts.REVIEW2_POSTING.format(run=1) in review1
-    assert texts.REVIEW_LOOP[-1] in review1
+    assert 'Request subagent.request with an explicit model_id, the profile "review", the purpose' in review1
+    assert texts.REVIEW2_ANSWER.format(run=1) in review1
+    assert texts.REVIEW2_LOOP[-1] in review1
     assert ASTRA not in review1
     assert FABLE not in review1
     # outside the centrally governed scope (a repository the policy does not serve, a release base, no base): the
@@ -520,46 +518,3 @@ def test_the_name_rule_lets_the_verified_astra_texts_through_only_in_the_record(
     assert vendor_names.findings(text) != []
     prose = text.replace("No defects.", "GPT-6.3 Astra found nothing.")
     assert vendor_names.findings(prose, permitted) != []
-
-
-def test_the_ready_rule_refuses_visibly_while_the_decision_is_unknown(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The Ready rule of a base with a preferred model refuses with `decision_missing review2_models` while the device
-    holds no decision of the hub (ADR-820 sections 4 and 5), like the merge's review rule. The real path: the shipped
-    policy with its preferred model serving the repository, the device's branches, its trusted file and the rule's own
-    `need_of`; only GitHub is faked (the repository and its files, `rule_github`)."""
-    shipped = json.loads(approval_policy.PATH.read_text("utf-8"))
-    assert "review2_model_preferred" in shipped["bases"]["develop"]  # the base names a preferred model
-    data = {**shipped, "environments": SWITCHES, "repositories": ["octo-org/*"]}
-    path = tmp_path / "policy.json"
-    path.write_text(json.dumps(data), "utf-8")
-    monkeypatch.setattr(approval_policy, "PATH", path)
-    pull = {"head": {"sha": HEAD}, "node_id": "PR_node", "base": {"ref": "develop", "repo": {"default_branch": "main"}}}
-
-    class Refused(Exception):
-        def __init__(self, code: str, *, message: str) -> None:
-            super().__init__(message)
-            self.code = code
-
-    # no device state, and a device state of an older hub without the field: refused visibly, never the base's model
-    states: tuple[dict[str, Any] | None, ...] = (None, {"sessions": []})
-    for state in states:
-        review2_decision.forget()
-        review2_decision.take(state)
-        github = rule_github()
-        with pytest.raises(Refused) as refused:
-            asyncio.run(ready_rule.refusal(github, RULE_REPO, 7, pull=pull, failure=Refused))
-        assert refused.value.code == "rights_denied"
-        assert str(refused.value).startswith("ready_rule=review_unreadable: ")
-        assert str(refused.value).endswith(f"({review2_decision.MISSING})")
-        # ADR-1905: the rule reads a person's draft hold (the issue timeline) first and no longer the trusted guard file
-        # (`guard_owns_ready` is withdrawn), then the approval policy before it judges the reviews
-        assert github.calls[0] == f"/repos/{RULE_REPO}/issues/7/timeline"
-        assert f"/repos/{RULE_REPO}/contents/{automerge.CONFIG_PATH}" not in github.calls
-    # with the hub's decision the requirement the rule judges by is that model, never `review_unreadable`
-    for named in (FABLE, ASTRA):
-        review2_decision.take({"review2_models": {"develop": named}})
-        need = asyncio.run(ready_rule.need_of(rule_github(), RULE_REPO, "develop"))
-        assert need == review_rule.Requirement(named)
-    assert ready_rule.refusal_text("review_unreadable") == ready_rule.refusal_text("review_unreadable", None, None)

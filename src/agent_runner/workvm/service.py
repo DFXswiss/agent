@@ -17,14 +17,14 @@ The lease of the tools with internet egress (`Deps.hub_lease`, ADR-087 section 4
 daemon's hub client and the last desired state.
 
 Test runs (`testruns_for`, KOR-43): the daemon's `testrun.TestRuns` over the same work VMs; the host mirror of a run's
-output keeps at most `LOG_MAX_MIB` (its last part, for the tail). No log leaves the device: the hub stores no full log
-(ADR-080, addendum of 2026-12-12). On a platform device an exhausted organization (`billing.state.exhausted` of the
-last desired state) gets no new VM.
+output keeps at most `decisions.log_max_mib` (its last part, for the tail). No log leaves the device: the hub stores no
+full log (ADR-080, addendum of 2026-12-12). On a platform device an exhausted organization (`billing.state.exhausted` of
+the last desired state) gets no new VM.
 
 The platform browser (`browsers_for`, KOR-44): the daemon's `browser.Browsers` over the same work VMs with
-`BROWSER_IDLE_SECONDS` and `BROWSER_SEARCH_URL`, and its live picture (`browser_live.LiveStreams`, capped by
-`BROWSER_LIVE_MAX_KBPS`) that posts sealed frames to the hub with the device's signed client and the workgroup's
-current key (`HubLink`) and runs the screencast over the slot's `limactl shell`.
+`decisions.idle.browser_s` and `decisions.browser.search_url`, and its live picture (`browser_live.LiveStreams`, capped
+by `decisions.browser.live_max_kbps`) that posts sealed frames to the hub with the device's signed client and the
+workgroup's current key (`HubLink`) and runs the screencast over the slot's `limactl shell`.
 
 Work images: in self mode the stopped image instance in the runner's Lima home is the clone base of every slot. With
 slot accounts each slot keeps its own base `<prefix>wbase-<image hash>` in its Lima home, created from the image's
@@ -134,9 +134,37 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
         workvms=workvms,
         store=Store(db=deps.db, emit=deps.emit, now=deps.now, log=deps.log),
         spool_keep=int(context.config.log_max_mib) * MIB,
+        placed=_placed_source,
+        served=_placed_served,
+        cancel_placement=_placement_cancel(context),
     )
     setattr(context, RUNS_ATTRIBUTE, runs)
     return runs
+
+
+def _placed_source(context: Any) -> Any:
+    """The session's side of a placed run (rule E-92, ADR-1776, `agent_runner.runplace.wiring.source_for`)."""
+    from agent_runner.runplace.wiring import source_for  # noqa: PLC0415 - the placed runs import the work VMs
+
+    return source_for(context)
+
+
+def _placed_served(context: Any) -> bool | None:
+    """Whether the hub's newest desired state places this device's test runs (`agent_runner.runplace.wiring.served`)."""
+    from agent_runner.runplace.wiring import served  # noqa: PLC0415 - the placed runs import the work VMs
+
+    return served(context)
+
+
+def _placement_cancel(context: Any) -> Any:
+    """Tell the hub to end the attempt of a placed run that ended in a restart (`TestRuns.reconcile`)."""
+
+    async def cancel(placement: str) -> None:
+        await HubLink(context).post(
+            "/v1/device/run-placements/cancel", {"placement_id": placement, "reason": "restart"}
+        )
+
+    return cancel
 
 
 def browsers_for(context: Any) -> Browsers | None:
@@ -874,8 +902,12 @@ def disk_measured_of(
             for name, gib, base in entries:
                 shared = None if base is None else found.get(base)
                 disks.append(diskfit.Disk(gib * GIB_BYTES, found.get(name), work_volume=on_work, shared_bytes=shared))
+        # the container's size from the same read (FREE-FIGURE.md): the whole of the hub's disk share, measured only
         return diskfit.figures(
-            None if container is None else container[1], work[1] if limited and work is not None else None, disks
+            None if container is None else container[1],
+            work[1] if limited and work is not None else None,
+            disks,
+            None if container is None else container[0],
         )
 
     async def disk_measured_now(pool_gib: int) -> diskfit.Figures | None:

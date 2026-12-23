@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, cast
 
 from agent_hub.automerge.rules import draft_hold, guard_reviews, policy
@@ -57,6 +57,9 @@ class Guarded:
     review2: str = "missing"
     people: frozenset[int] | None = None
     bodies: tuple[str | None, str | None] = (None, None)
+    ready_hold: Mapping[str, Any] = field(default_factory=lambda: dict(draft_hold.UNREAD))
+    """A person's draft hold as the hub's Ready rule reads it (`draft_hold.ready_hold`, ADR-1905 and ADR-1939), from
+    the same timeline as `draft_hold`."""
 
 
 @dataclass(frozen=True)
@@ -209,7 +212,9 @@ async def guarded(read: GitHubRead, repo: str, number: int, pull: Mapping[str, A
         first_head=reviews.first_head,
         first_created_at=reviews.first_created_at,
     )
-    return Guarded(hold, reviews.review1, reviews.review2, reviews.people, reviews.bodies)
+    return Guarded(
+        hold, reviews.review1, reviews.review2, reviews.people, reviews.bodies, draft_hold.ready_hold(events)
+    )
 
 
 def _base_ref(pull: Mapping[str, Any]) -> object:

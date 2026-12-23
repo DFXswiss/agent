@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["operation_id", "uuid"],
+    ["expires_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["wg_id", "epoch", "tag"],
+  "indexes": [
+    "(wg_id, epoch, tag)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

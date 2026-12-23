@@ -105,6 +105,38 @@ def configure(connection: psycopg.Connection[Any]) -> None:
     _session(connection, SESSION)
 
 
+WARM_LOCK_TIMEOUT: LiteralString = "10ms"
+"""The longest the warm-up waits for the lock of one table (`WARM`)."""
+
+
+WARM: LiteralString = (
+    "DO $warm$ DECLARE t regclass; BEGIN"
+    " PERFORM set_config('lock_timeout', '" + WARM_LOCK_TIMEOUT + "', true);"
+    " FOR t IN SELECT c.oid::regclass FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+    " WHERE n.nspname = 'hub' AND c.relkind IN ('r', 'p') ORDER BY c.oid"
+    " LOOP BEGIN EXECUTE format('EXPLAIN SELECT 1 FROM %s', t);"
+    " EXCEPTION WHEN lock_not_available THEN NULL; END; END LOOP; END $warm$"
+)
+"""Plan one read of every table of the schema `hub` (as #1894 proposes it for the device lane; V7 of
+docs/platform/hub-call-inventory.md, ADR-1191): planning opens each table and all of its indexes, so the backend's
+relation and catalog caches hold the hub's schema before the connection is lent. A fresh backend otherwise built them
+in its first requests: the first `POST /v1/tasks` after a restart took 15 to 20 ms longer on one CPU. `EXPLAIN` without
+`ANALYZE` reads no row and takes no lock beyond the planner's `AccessShareLock`, which ends with the block.
+
+The warm-up never waits for a lock longer than `WARM_LOCK_TIMEOUT` per table (ADR-1191 section 7): it runs in the pool's
+worker threads, which also return every lent connection, so a wait behind an `ACCESS EXCLUSIVE` lock (for example
+`VACUUM FULL` of `agent-hub storage-reclaim`) would stop the lane. A table whose lock is not granted in time is left
+cold: its first statement on this connection builds its caches as without the warm-up. `lock_timeout` is set for the
+block's own transaction only (`set_config` with `is_local`), so the connection keeps the hub's settings."""
+
+
+def configure_warm(connection: psycopg.Connection[Any]) -> None:
+    """`configure`, then `WARM` (one simple query, outside a transaction, under `thread pool`): the connections of the
+    general lane of the served hub (`open_served_pool`), all opened before the hub serves."""
+    configure(connection)
+    _session(connection, WARM)
+
+
 def reset(connection: psycopg.Connection[Any]) -> None:
     """Undo what a borrower changed in the session (settings, role) before the connection is lent again."""
     _session(connection, "RESET ALL; " + SESSION)
@@ -160,7 +192,35 @@ def open_pool(
     return pool
 
 
-def _open(dsn: ConnectionString, *, min_size: int, max_size: int, timeout: float, name: str) -> HubPool:
+DEVICE_POOL_MAX = 10
+"""The connections of the served hub's device pool (`open_served_pool`, `open_pool`'s default `max_size`)."""
+
+
+def open_served_pool(dsn: ConnectionString, *, timeout: float = 30.0) -> ConnectionPool[psycopg.Connection[Any]]:
+    """The pools of the served hub (`agent_hub.app`): the device lane as `open_pool` opens it, and the general lane -
+    the browser's calls, the jobs and the threads of the process - with all of its `GENERAL_POOL_MAX` connections
+    opened before the hub serves, each warmed (`configure_warm`). So no browser call waits for a connection to be opened
+    or for a fresh backend's caches (V7, ADR-1191): before, the lane started with one connection and the first requests
+    opened the others. The number of connections stays as it was: at most `GENERAL_POOL_MAX` in that lane."""
+    pool = _open(dsn, min_size=1, max_size=DEVICE_POOL_MAX, timeout=timeout, name="agent-hub")
+    try:
+        pool.general = _open(
+            dsn,
+            min_size=GENERAL_POOL_MAX,
+            max_size=GENERAL_POOL_MAX,
+            timeout=timeout,
+            name="agent-hub-general",
+            warm=True,
+        )
+    except BaseException:
+        pool.close()
+        raise
+    return pool
+
+
+def _open(
+    dsn: ConnectionString, *, min_size: int, max_size: int, timeout: float, name: str, warm: bool = False
+) -> HubPool:
     pool = HubPool(
         "",
         connection_class=TimedConnection,
@@ -169,7 +229,7 @@ def _open(dsn: ConnectionString, *, min_size: int, max_size: int, timeout: float
         max_size=max_size,
         timeout=timeout,
         name=name,
-        configure=configure,
+        configure=configure_warm if warm else configure,
         reset=reset,
         check=check,
         open=False,

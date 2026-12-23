@@ -203,7 +203,8 @@ def test_revoking_another_agent_removes_it_and_rotates_the_credential_key(monkey
     assert (every["revoked"], every["this_agent_revoked"], every["left"]) == (2, True, [])
     # the journal is checked before the hub, and its state goes, journaled first (ADR-082 section 9.14)
     assert deleted == [("checked",), ({}, SELF_REVOKED_REASON)]
-    assert stub.calls == [("DELETE", "/v1/me/agents")]
+    # the switch of the person's step confirmation is read first (#1840, `revoke._person_confirms`): off here
+    assert stub.calls == [("GET", revoke.CONFIG), ("DELETE", "/v1/me/agents")]
     assert rotations == ["x", "x"]
 
 

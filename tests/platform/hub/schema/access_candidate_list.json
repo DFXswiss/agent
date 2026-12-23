@@ -1,0 +1,24 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["platform", "boolean"],
+    ["log_seq", "integer"],
+    ["platform_seq", "integer"],
+    ["uses", "integer"],
+    ["uses_set_at", "timestamp with time zone"],
+    ["releases", "integer"],
+    ["mac", "bytea"],
+    ["key_id", "text"],
+    ["built_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["org_id", "platform"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the versions of the prepared candidate lists, derived rows (ADR-1963, migration 20261222133005_access_candidate)"
+    ],
+    "primary_key": [
+      "one list per organization and mode (ADR-1963, migration 20261222133005_access_candidate)"
+    ]
+  }
+}

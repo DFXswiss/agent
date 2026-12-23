@@ -1,7 +1,8 @@
 """The direct message commands against the real hub (ADR-1050 C7): an answer of the hub out of its contract is not
 taken, simulated on top of the real hub's answers. A file of its own: these cases hold most of the seconds of the
 direct message tests, and together with `test_messages_realhub.py` they hold more than one platform shard may
-(`SHARD_SECONDS` of `scripts/affected_tests.py`)."""
+(`SHARD_SECONDS` of `scripts/affected_tests.py`); the second half of the cases runs in
+`test_messages_answers_rest_realhub.py` (`HALF`)."""
 
 from __future__ import annotations
 
@@ -83,7 +84,13 @@ ANSWER_CHANGES: tuple[tuple[tuple[str, ...], str, Callable[[dict[str, Any]], Any
 )
 
 
-@pytest.mark.parametrize(("argv", "method", "change"), ANSWER_CHANGES)
+HALF = 20
+"""The cases of this file (`ANSWER_CHANGES[:HALF]`); the others run in `test_messages_answers_rest_realhub.py`, so each
+case runs exactly once and neither file holds more measured seconds than one part of the job `realhub` may
+(`REALHUB_SECONDS` of `scripts/affected_tests.py`)."""
+
+
+@pytest.mark.parametrize(("argv", "method", "change"), ANSWER_CHANGES[:HALF])
 def test_an_answer_out_of_contract_is_not_taken(
     real: RealHub,
     monkeypatch: pytest.MonkeyPatch,
@@ -91,6 +98,17 @@ def test_an_answer_out_of_contract_is_not_taken(
     method: str,
     change: Callable[[dict[str, Any]], Any],
 ) -> None:
+    not_taken(real, monkeypatch, argv, method, change)
+
+
+def not_taken(
+    real: RealHub,
+    monkeypatch: pytest.MonkeyPatch,
+    argv: tuple[str, ...],
+    method: str,
+    change: Callable[[dict[str, Any]], Any],
+) -> None:
+    """One case: the hub's answer to the command `argv`, changed by `change` on its way to the tool, is refused."""
     ada, bob, _carol, org = three_members(real)
     run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "erste")
     sent = run_ok(bob.tool, "message", "send", "--org", org, "--to", ada.id, "--text", "zweite")

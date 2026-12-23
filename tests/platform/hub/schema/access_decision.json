@@ -1,0 +1,30 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["session_id", "uuid"],
+    ["seq", "integer"],
+    ["org_id", "uuid"],
+    ["device_id", "uuid"],
+    ["trigger", "text"],
+    ["kind", "text"],
+    ["source", "text"],
+    ["chosen", "text"],
+    ["wait", "jsonb"],
+    ["reason", "text"],
+    ["candidates", "jsonb"],
+    ["applied", "boolean"],
+    ["decided_at", "timestamp with time zone"]
+  ],
+  "unique": [
+    "session_id, seq"
+  ],
+  "indexes": [
+    "(org_id, decided_at)"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "unique": [
+      "one decision per order, ADR-818, 20261210100509_access_decisions"
+    ]
+  }
+}

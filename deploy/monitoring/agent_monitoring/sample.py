@@ -74,7 +74,6 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
             "agent_runner_device_reads_slow_total": 0,
             "agent_runner_device_loop_stalls_total": 2 + step,
             "agent_runner_device_task_wipe_failures_total": 0,
-            "agent_runner_device_target_moved_idle_total": 0,
             "agent_runner_github_identity_foreign_total": 0,
             "agent_runner_workvm_starts_total": 3 + step,
             "agent_runner_workvm_cold_starts_total": 1 + step,
@@ -210,7 +209,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         workvm_slots=slots,
         store=store,
         starts=QueueState(running=1 if step else 0, waiting=0, longest_wait_s=0.0),
-        # GitHub's quota of one account (HOT-52): requests of a task's operation and of the branch keeper
+        # GitHub's quota of one account (HOT-52): requests of a task's operation and of the watch (type `keeper`)
         github=Sample(
             calls=(("github.commit", "contents", "counted", 4 + step), ("keeper", "pulls", "not_modified", 9 + step)),
             sessions=((WORKING, 4 + step),),

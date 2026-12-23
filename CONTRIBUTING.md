@@ -97,7 +97,11 @@ The review does not change files.
   What the built state still does differently is an implementation gap in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never an exception; older statements that contradict the rule are superseded by it, and the limits of E-87 stay.
 - **No work below the minimum runner version** ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a rule of the owner, in the owner's words: „wenn eine Maschine nicht die erwartete Mindestversion lokal am Laufen hat, dann darf der Hub dieser Maschine keine Aufträge geben.“
   Every release has one runner version, `agent_runner.sync.ws.RUNNER_VERSION`, and its hub expects a minimum that is never above it (`agent_hub.device.runner_version.MINIMUM`).
-  A change that gives the runner something new raises `RUNNER_VERSION` and records why in `runner_version.RAISES`, with the kind `vm` or `rule`.
+  A change that gives the runner something new raises `RUNNER_VERSION` and records why, with the kind `vm` or `rule`: in a raise file of its own (below), or in `runner_version.RAISES` for the released raises 2 to 11 and the raises a freeze moved there.
+  Since the amendment of 2026-12-22 to ADR-1299 the raises 2 to 11 are frozen in `RAISES`, and a change raises `RUNNER_VERSION` by adding one file `src/agent_runner/runner_raises/ADR-<n>.json` (or `PR-<n>.json`) and the same bytes in `src/agent_hub/runner_raises/`, holding only its kind and reason, never a number.
+  The runner version is 11 plus the number of these files, so two pull requests that each add one merge without a conflict; a raise file is never removed or renamed.
+  Only the pull request that raises `MINIMUM` freezes raise files into `RAISES`, in merge order and with the same kind and reason; `scripts/runner_raises.py` checks this in the light check.
+  A raise the minimum must follow is merged as a file by an earlier pull request; a later pull request freezes it and raises `MINIMUM`.
   The minimum rises only for VM operation, in the owner's words of 2026-12-21: „runner sind lim vm runner, sie lassen eine lim vm laufen“ ([ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
   It rises when a runner that ignores a new order would run, stop, size or connect a Lima VM wrong; a business rule never raises it, and `tests/platform/hub/device/test_runner_minimum_vm_only.py` refuses a minimum of the kind `rule`.
   A release that raises `MINIMUM` releases its runners first and then its hub ([platform-release.md §1.2](docs/platform/runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); name it in the pull request's `Deploy concerns`.
@@ -293,6 +297,9 @@ The review does not change files.
   The one narrow exception is the owner's decision of 2026-12-17 ([ADR-1478](docs/platform/adr/1478-coordinator-light-checks-on-push.md)), in the owner's words "macht das alles sinn? falls ja dann go".
   While the switch `coordinator_light_on_push` is on, a task in the working mode `coordinator` starts the light workflows of its own pull request's branch (never a fork's) with `github.workflow_dispatch` on push, in parallel with Review 1.
   The platform refuses that dispatch to every other task (`light_not_coordinated`), and heavy suites stay after Review 1.
+  GitHub lists no check run of a dispatched run in a pull request's checks, so every dispatched light check and heavy suite posts a commit status `... (workflow_dispatch)` on its head, `pending` first and its result last ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
+  The gate posts that `pending` of a light check right before its dispatch, and `error` when GitHub refuses the dispatch.
+  It posts neither for a head whose copy of the workflow posts no such status itself (a branch from before ADR-2111), which it dispatches without a status.
 - **Merge queue of develop** ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)): no merge queue of `develop` is applied, and none is applied again (owner order of 2026-12-21, the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
   A required merge queue would also block a person's direct merge into `develop`.
   `platform-pr-check` and `platform-static` still name the event `merge_group`; each first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone, but GitHub sends no such event while no ruleset requires a queue.
@@ -314,7 +321,8 @@ The review does not change files.
   That status links its run, whose job summary lists every light check, heavy suite and record with its state, progress and link, and every job that did not pass with its log ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 10).
   The release automation opens the release pull request with the workflow token, whose events start no workflow, so a person first closes and reopens it; the required runs then end green and the status `release gate` holds the merge.
   The gate starts no suite: a person starts the heavy suites on the newest staging head, and the gate stays pending until each passed on exactly that head ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8 as amended 2026-12-19 for the default CI budget).
-  A person starts them as the called workflows of one run of `release suites` (`gh workflow run platform-release-suites.yml --ref staging`), so every job shows live in the Checks of the release pull request with its duration, result and log; no push and no gate run dispatches it ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 9).
+  A person starts them as the called workflows of one run of `release suites` (`gh workflow run platform-release-suites.yml --ref staging`); no push and no gate run dispatches it ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 9).
+  The suites show on the release pull request as commit statuses `... (workflow_dispatch)`, one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`, each linking its run with every job's log, since GitHub lists no check run of a dispatched run there ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
   The gate's required run of the release pull request judges like every other run and ends green; only a run that breaks ends red, and the status `release gate`, accepted only from the source GitHub Actions, holds the merge.
   No run of the gate is cancelled: a run that finds a newer judging run ends green as superseded, so the newest commit shows no cancelled check.
 - **No required checks on `develop`** (owner order of 2026-12-21, the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)), in the owner's words: „das will ich nicht, ich habe diese pflicht prüfungen nie entschieden und nie gewollt, sofort entfernen“.
@@ -405,7 +413,7 @@ The review does not change files.
   Refer to a migration everywhere by its full stem.
   A numbered series takes the next free number `NNNN_<name>.sql`.
   A series that `.agent/migration-ids.json` names takes an ID: create the file with `python scripts/new_migration.py <series> <name> --purpose "<one line>"` (the UTC time in 14 digits) and name a migration it builds on in a header line `-- requires: <stem>`.
-  The status `agent/migrations` and the branch keeper name what to change; `--convert` and `--restamp` rename only your branch's own migrations.
+  The status `agent/migrations` and the refusal of `github.merge` name what to change; `--convert` and `--restamp` rename only your branch's own migrations.
   A duplicate that reached `develop` is repaired by moving only migrations no release shipped (`released.txt` of the series lists the shipped ones; `--restamp <file>... --repair`); the pull request names the duplicate, the release commits it compared with and the dependencies of the moved files.
 
 ## Internal content belongs in DFXswiss/intern
@@ -484,7 +492,8 @@ Owner rule of 2026-12-14 ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-11
 - Such a bug is a priority 1 defect and is never concealed with a timeout, an error response or a raised limit; longer work leaves the request path and the Agent API shows its status ("Priority 1 owner rules" above).
 - Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
 - The inventory [hub-call-inventory.md](docs/platform/hub-call-inventory.md) lists every route of the hub with its state and every known violation with its figures and the pull request that repairs it (ADR-1191 section 7).
-  `tests/platform/test_hub_call_inventory.py` fails on a route it does not list; a pull request that measures or repairs a call updates the call's entry there.
+  It keeps one file per entry and one file per route and method in [hub-call-inventory/](docs/platform/hub-call-inventory/README.md), so pull requests that change different calls change different files.
+  `tests/platform/test_hub_call_inventory.py` fails on a route it does not list; a pull request that measures or repairs a call updates the call's entry file and route file there.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory
@@ -561,7 +570,7 @@ Every call reads a scene that is production-like for the tables the copy fills, 
 A call writes only objects of its own unless its reads need the production-like workgroup; such a call (today `POST /v1/tasks`) is measured last, which the test asserts.
 Before each measured request every device is online and the objects the reading calls read are asserted as built (one shared order, of the session starts' page, is restored first).
 Every row of `KNOWN_OVER` names its entry and the evidence of a run that showed it over (date, head, k of n), not necessarily the newest run.
-The light test `tests/platform/test_volume_known_over.py` fails unless the entry is a `### Vn` of the inventory's section "Violations", its section "Routes" marks that method and route `violation Vn`, and the entry names the evidence's head; only a person removes a row, after a re-measurement shows the call holding.
+The light test `tests/platform/test_volume_known_over.py` fails unless the entry is a violation entry `Vn.md` of the inventory, the route file of that method and route marks it `violation Vn`, and the entry names the evidence's head; only a person removes a row, after a re-measurement shows the call holding.
 A failure of the hub's measurement itself (`Timings.failures`) fails the test.
 It builds millions of rows and needs the machine alone, so it is heavy and runs only where `-m` names it: by hand with `make platform-volume`, never in a shard, a `timing` part or `make platform-ci` (`tests/platform/conftest.py`, `deselect_volume`).
 No workflow runs it yet; until one does, a person runs it before a merge that changes a call of its table.
@@ -601,7 +610,8 @@ The release gate requires all three jobs on exactly the release head before the 
 Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of a feature branch cancels it.
 On develop, staging or main a newer commit cancels no heavy suite: the suite runs to its end and reports on the commit it started on, and the new head needs its own run.
 Staging is no exception: the release gate requires every heavy suite on the newest staging head and starts none, and a person's run there replaces a run of an older staging head in the suite's group ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19).
-There a person starts them as the called workflows of `release suites`, whose jobs show in the Checks of the release pull request ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 9).
+There a person starts them as the called workflows of `release suites` ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 9).
+The suites show on the release pull request as commit statuses `... (workflow_dispatch)`, one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`, each linking its run, since GitHub lists no check run of a dispatched run there ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
 No pull request event, label, ready for review, Review 1 comment, push or schedule starts one, and an agent starts one only when a person asks for it.
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
@@ -620,7 +630,8 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The legacy suite (`src/agent_cli`, `src/agent_core`) in four shards with PostgreSQL and line and branch coverage, the `timing` tests, and the job `pytest` with the coverage floor.
   - Start by hand: `gh workflow run test.yml --ref <branch>` (Actions -> test -> Run workflow)
 - Suite: `platform-runner`
-  - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the `timing` tests one at a time in parts of their own by their measured seconds, the Linux guest tests (`platform-guest-linux`) and the job `combine` with the 100 % gate.
+  - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the `timing` tests one at a time in parts of their own by their measured seconds, the job `realhub`, the Linux guest tests (`platform-guest-linux`) and `combine` with the 100 % gate.
+  - The job `realhub`: the tests of `tests/platform/tool/realhub` (a hub, the agent tool and device doubles in one test process) with two workers per part, in as many parts as `plan` computes from their measured seconds (`realhub_parts`); the shards `--ignore` that directory, and their count leaves it out.
   - Start by hand: `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow)
 - Suite: `platform-guest-linux`
   - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root; also part of `platform-runner`.

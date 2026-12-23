@@ -26,9 +26,9 @@ from ..operations.kit import TASK, WG
 from . import light_answers
 from .conftest import REPO
 from .run10_kit import R10, run10
-from .test_keeper import SIGNED, guest
 from .test_merge_base import world
 from .test_watch import Hub, assign, checked_out, with_hub
+from .watch_kit import SIGNED, guest
 
 HEAD = "a" * 40
 OTHER = "b" * 40
@@ -723,18 +723,6 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
             return False
         return True
 
-    async def ready(env: Any, target: Any, ordered: Any, wanted: Any, told: Any = None) -> bool:
-        started.append((target.tag, {"ready": wanted}))
-        if wanted.get("fail"):  # the mutation failed, e.g. GitHub's 403 for a merge account without the right
-            key, sha = wanted["head_key"], wanted["head_sha"]
-            told.append(
-                {"event": automerge.NOT_READY, "reason": None, "code": "GitHub 403", "head_key": key, "head_sha": sha}
-            )
-            return False
-        return True
-
-    monkeypatch.setattr(automerge, "ready", ready)
-
     async def hand(deliverer: Any, session_id: str, prompt_id: str, text: str, actor: Any) -> bool:
         handed.append((session_id, prompt_id, text))
         return takes[0]
@@ -742,7 +730,7 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
     monkeypatch.setattr(automerge, "dispatch", dispatch)
     monkeypatch.setattr(watch, "_hand", hand)
 
-    async def body(r: R10) -> None:  # noqa: PLR0915 - one answer, its orders in turn
+    async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
         tag = await candidate(r, hub, sid)
         assert await watch.run_once(deliverer) == 1
@@ -781,13 +769,10 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
         broken = replace(link, auto_merge={"identity_id": IDENTITY})
         await watch.answered(deliverer.env, [broken], items, answer(dispatch=start))
         assert len(started) == 2
-        # the Ready step: a finished draft is marked ready first, then the start of its checks (owner decision of
-        # 2026-12-14, "Ready"); a link whose order is out of form marks nothing
+        # an older hub's `ready` order is left alone (WP-29b of ADR-1932: the hub marks a draft ready itself)
         marked: dict[str, Any] = {"head_key": HEAD_KEY, "head_sha": HEAD}
         await watch.answered(deliverer.env, [link], items, answer(ready=marked, dispatch=start))
-        assert started[2:] == [(tag, {"ready": marked}), (tag, start)]
-        await watch.answered(deliverer.env, [broken], items, answer(ready=marked))
-        assert len(started) == 4
+        assert started[2:] == [(tag, start)]
         # a repository without the ordered workflow (GitHub's 404 of the start): the task is told, not only a log line
         takes[0] = True
         missing = {**start, "workflow": "missing.yml"}
@@ -795,19 +780,17 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0
         assert started[-1] == (tag, missing)
         assert "has no workflow missing.yml" in handed[-1][2]
         assert handed[-1][0] == sid
-        # Review 2 at 7d03ccb: the hub's `readied` is handed only when the draft was marked ready in this round; a
-        # failed mutation drops it and hands the device's own notice that the pull request is still a draft
+        # the hub's `readied` (a hub of WP-29b wrote Ready itself) is handed; with an older hub's `ready` order beside
+        # it nobody marked the draft, so it is not handed
         readied = {"event": "readied", "reason": "draft", "code": None, "head_key": HEAD_KEY, "head_sha": HEAD}
-        await watch.answered(deliverer.env, [link], items, answer(ready=marked, tell=readied), deliverer)
+        await watch.answered(deliverer.env, [link], items, answer(tell=readied), deliverer)
         assert "had the draft marked ready for review" in handed[-1][2]
         count = len(handed)
-        failing = {**marked, "fail": True}
-        await watch.answered(deliverer.env, [link], items, answer(ready=failing, tell=readied), deliverer)
-        assert started[-1] == (tag, {"ready": failing})
-        assert len(handed) == count + 1
-        assert "so it is still a draft" in handed[-1][2]
-        assert "(GitHub 403)" in handed[-1][2]
-        assert all("had the draft marked ready" not in entry[2] for entry in handed[count:])
+        await watch.answered(deliverer.env, [link], items, answer(ready=marked, tell=readied), deliverer)
+        # the device writes no notice of its own for an older hub's order (E-88, Review 1 of #1939): the updated hub
+        # finds the head without a hub Ready and writes it itself (`readying.failed`, `orphaned`)
+        await watch.answered(deliverer.env, [link], items, answer(ready=marked), deliverer)
+        assert len(handed) == count
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 

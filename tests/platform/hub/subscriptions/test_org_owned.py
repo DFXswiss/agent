@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import httpx
+import pytest
 
 from agent_hub.credentials import eligibility, records
 from agent_hub.crypto import credential as credential_format
@@ -24,6 +26,7 @@ from agent_hub.models import candidate_rows
 from agent_hub.orgs.logs import platform_state
 from agent_hub.requests import purposes
 from agent_hub.requests import store as requests_store
+from agent_hub.subscriptions import routes as subscription_routes
 from agent_hub.subscriptions import store
 from agent_hub.usage import polling
 from agent_hub.vnc import routes as vnc_routes
@@ -41,6 +44,8 @@ MAILBOX = {
     "email": "seat@example.com",
 }
 Json = dict[str, Any]
+NOT_CONTRACT = {"contract": False}
+ROOT = Path(__file__).resolve().parents[4]
 
 
 def _studio(desk: Any) -> Studio:
@@ -833,6 +838,132 @@ def test_the_rotation_takes_every_reader_and_every_record(desk: Any) -> None:
     assert studio.rows("SELECT version, epoch FROM hub.credential WHERE id = %s", record_id) == [(2, 2)]
     (_, actor, _device, _kind, _target, detail) = studio.audit("credential.rotate")[-1]
     assert (str(actor), detail) == (scene.admin.id, {"epoch": 2, "records": 1, "owner_kind": "org"})
+
+
+def _rotation_state(studio: Studio) -> tuple[Any, ...]:
+    """The organization's epochs, wraps and records and its rotation audit rows: a refused rotation changes none."""
+    return (
+        studio.rows("SELECT epoch FROM hub.scope_epoch WHERE scope = 'cred' AND scope_id = %s ORDER BY 1", studio.org),
+        studio.rows(
+            "SELECT recipient_id::text, epoch FROM hub.key_wrap WHERE scope = 'cred' AND scope_id = %s ORDER BY 1, 2",
+            studio.org,
+        ),
+        studio.rows(
+            "SELECT id::text, kind, version, epoch, header_text FROM hub.credential WHERE owner_id = %s ORDER BY 1",
+            studio.org,
+        ),
+        studio.audit("credential.rotate"),
+    )
+
+
+def _resealed(studio: Studio, record_id: str, *, kind: str = KIND, version: int = 2) -> Json:
+    """The organization's record `record_id` sealed under epoch 2 by the scene's admin."""
+    return studio.desk.record(
+        studio.org_actor,
+        kind,
+        record_id=record_id,
+        version=version,
+        epoch=2,
+        author=studio.scene.admin,
+        key=studio.org_key(2),
+        body=_body(),
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "status", "body"),
+    [
+        ("epoch_skip", 409, {"error": "version_conflict", "detail": {"expected": 2}}),
+        ("wrap_of_another_scope", 400, {"error": "request_invalid", "detail": {"pointers": ["/wraps/1"]}}),
+        ("wrap_of_another_scope_id", 400, {"error": "request_invalid", "detail": {"pointers": ["/wraps/1"]}}),
+        ("wrap_of_another_epoch", 400, {"error": "request_invalid", "detail": {"pointers": ["/wraps/1"]}}),
+        ("unknown_kind", 400, {"error": "header_invalid"}),
+        ("no_header", 400, {"error": "header_invalid"}),
+        ("unknown_id", 409, {"error": "version_conflict"}),
+        ("other_kind", 409, {"error": "version_conflict"}),
+        ("stale_version", 409, {"error": "version_conflict"}),
+        ("skipped_version", 409, {"error": "version_conflict"}),
+    ],
+)
+def test_a_refused_part_of_the_organizations_rotation_changes_nothing(
+    desk: Any, case: str, status: int, body: Json
+) -> None:
+    """`rotate_org` refuses every malformed part before it writes: an epoch that is not the current one + 1, a wrap of
+    another scope, scope ID or epoch (its pointer), a record whose header names no credential kind, and a record of an
+    unknown ID, of another kind than the stored one or with a version other than the stored one + 1."""
+    studio = _studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    record_id = _created(studio)
+    before = _rotation_state(studio)
+    epoch = 2
+    wraps = [studio.wrap(scene.admin, 2, recipient) for recipient in (scene.device, scene.other_device, scene.admin)]
+    sealed = [_resealed(studio, record_id)]
+    if case == "epoch_skip":
+        epoch = 3
+    elif case == "wrap_of_another_scope":
+        wraps[1] = {**wraps[1], "scope": "wg"}
+    elif case == "wrap_of_another_scope_id":
+        wraps[1] = studio.wrap(scene.admin, 2, scene.other_device, scope_id=scene.admin.id)
+    elif case == "wrap_of_another_epoch":
+        wraps[1] = studio.wrap(scene.admin, 3, scene.other_device)
+    elif case == "unknown_kind":
+        sealed[0] = {**sealed[0], "header": {**sealed[0]["header"], "kind": "ssh"}}
+    elif case == "no_header":
+        sealed[0] = {"ct": sealed[0]["ct"], "sig": sealed[0]["sig"]}
+    elif case == "unknown_id":
+        sealed[0] = _resealed(studio, uuid7())
+    elif case == "other_kind":
+        sealed[0] = _resealed(studio, record_id, kind="mailbox")
+    elif case == "stale_version":
+        sealed[0] = _resealed(studio, record_id, version=1)
+    else:
+        sealed[0] = _resealed(studio, record_id, version=3)
+    answer = scene.admin.browser.post(
+        f"/v1/orgs/{studio.org}/credentials/rotate",
+        json={"epoch": epoch, "wraps": wraps, "records": sealed},
+        extensions=NOT_CONTRACT,
+    )
+    assert (answer.status_code, answer.json()) == (status, body)
+    assert _rotation_state(studio) == before
+
+
+ROTATION_RECORDS = records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_PRIMARY_KINDS)
+"""Every record an organization can hold: its subscriptions, its `github` records and one primary record per kind of
+`records.ORG_PRIMARY_KINDS`, which every rotation must carry."""
+
+
+def test_the_organizations_rotation_takes_every_record_the_organization_can_hold(desk: Any) -> None:
+    """`RotateBody.records` and the contract admit `ROTATION_RECORDS` records (validation lets them through to
+    `rotate_org`, which refuses the repeated record as `version_conflict`); one more is `request_invalid` at
+    `/records`, and nothing changes."""
+    studio = _studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    record_id = _created(studio)
+    before = _rotation_state(studio)
+    wraps = [studio.wrap(scene.admin, 2, recipient) for recipient in (scene.device, scene.other_device, scene.admin)]
+    sealed = _resealed(studio, record_id)
+    url = f"/v1/orgs/{studio.org}/credentials/rotate"
+    at_bound = scene.admin.browser.post(url, json={"epoch": 2, "wraps": wraps, "records": [sealed] * ROTATION_RECORDS})
+    assert (at_bound.status_code, at_bound.json()) == (409, {"error": "version_conflict"})
+    beyond = scene.admin.browser.post(
+        url,
+        json={"epoch": 2, "wraps": wraps, "records": [sealed] * (ROTATION_RECORDS + 1)},
+        extensions=NOT_CONTRACT,
+    )
+    assert (beyond.status_code, beyond.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/records"]}},
+    )
+    assert _rotation_state(studio) == before
+
+
+def test_the_contract_bounds_the_organizations_rotation_like_the_hub() -> None:
+    contract = json.loads((ROOT / "contracts" / "api" / "org-credentials-rotate.request.json").read_text("utf-8"))
+    bound = subscription_routes.RotateBody.model_fields["records"].metadata
+    assert contract["properties"]["records"]["maxItems"] == ROTATION_RECORDS
+    assert [item.max_length for item in bound if hasattr(item, "max_length")] == [ROTATION_RECORDS]
 
 
 @switched_off

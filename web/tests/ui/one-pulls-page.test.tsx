@@ -12,7 +12,8 @@ import { loadFigures, loadLinks, refreshCounts, setAssignee } from '../../src/co
 import { addLink, figuresKey, isPersonListOf, linkList, listKey, personListKey } from '../../src/core/pulls/state';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { featureOn, PULLS_ONE_PAGE } from '../../src/core/work/features';
-import { onePageAddress, sectionOf } from '../../src/ui/screens/open-pulls/onePage';
+import { ONE_PAGE_MAX_ROWS, onePageAddress, sectionOf } from '../../src/ui/screens/open-pulls/onePage';
+import { PULLS_MAX_ROWS } from '../../src/ui/screens/pulls/PullsAllScreen';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
 import { setQueue } from '../../src/core/store/slices/jobs';
@@ -114,6 +115,11 @@ describe('the one page "Pull Requests" (switch on)', () => {
     expect(within(choice).getByTestId('pulls.one.person.stale')).toHaveTextContent('older than 24 h 1 · should be 0');
     expect(within(choice).getByTestId('pulls.one.person.stale')).toHaveAttribute('data-tone', 'bad');
     expect(screen.getByTestId('pulls.one.person.all')).toHaveAttribute('aria-current', 'true');
+    // "All" is a 44 px target below `md` also as a short word (`devices/pulls.spec.ts`), its word in the middle; jsdom
+    // has no layout, so its classes
+    const all = screen.getByTestId('pulls.one.person.all');
+    for (const name of ['min-h-11', 'min-w-11', 'justify-center']) expect(all.classList).toContain(name);
+    expect(all.classList).not.toContain('min-w-0');
     expect(screen.getByTestId('open-pulls.person.hint')).toHaveTextContent('filters everything this page shows');
     expect(screen.queryByTestId('pulls.stale.people.table')).toBeNull();
     // the whole list; the merged ones with reviews or fixes pending; the lookup, the release and the link
@@ -205,6 +211,47 @@ describe('the one page "Pull Requests" (switch on)', () => {
     expect(await screen.findByTestId('open-pulls.repo')).toBeInTheDocument();
     expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls/repos/example-org/r1`);
   });
+});
+
+describe('the windows of the one page (KOR-35)', () => {
+  it('renders at most ONE_PAGE_MAX_ROWS rows of the linked and of the merged list, below PULLS_MAX_ROWS', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    const items: Record<string, unknown>[] = [];
+    for (let number = 1; number <= 3 * ONE_PAGE_MAX_ROWS; number += 1)
+      items.push({ ...(await sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number } })), person_id: t.me.id });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) =>
+      target.includes('state=obligation')
+        ? { items, next_cursor: null }
+        : {
+            items,
+            next_cursor: null,
+            counts: { open: items.length, conflict: 0, untold: 0, waiting: 0, stale: 0 },
+            stale_people: [],
+            open_people: [{ person_id: t.me.id, count: items.length }],
+          },
+    );
+    switches(t, true);
+    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    // the page stacks heavy lists: each renders two pages of 25, below the 100 of the linked list on a page of its own
+    expect(ONE_PAGE_MAX_ROWS).toBe(50);
+    expect(ONE_PAGE_MAX_ROWS).toBeLessThan(PULLS_MAX_ROWS);
+    for (const list of ['pulls.all', 'pulls.obligations']) {
+      const section = await screen.findByTestId(list);
+      const shown = () => within(section).getAllByTestId('pulls.item');
+      await waitFor(() => expect(shown().length).toBeGreaterThan(0));
+      let moves = 0;
+      while (within(section).queryByTestId(`${list}.rows.older`) !== null && moves < 10) {
+        fireEvent.click(within(section).getByTestId(`${list}.rows.older`));
+        moves += 1;
+        expect(shown().length).toBeLessThanOrEqual(ONE_PAGE_MAX_ROWS);
+      }
+      expect(moves).toBeGreaterThan(0);
+      expect(shown()).toHaveLength(ONE_PAGE_MAX_ROWS);
+      expect(within(section).getByTestId(`${list}.rows`)).toHaveAttribute('data-shown', String(ONE_PAGE_MAX_ROWS));
+    }
+    // 150 sealed links in two lists and their windows take longer than the default bound in jsdom
+  }, 60_000);
 });
 
 describe('the states of the one page', () => {

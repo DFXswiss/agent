@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["session_id", "uuid"],
+    ["kind", "text"],
+    ["level", "text"],
+    ["ref", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["delivered_at", "timestamp with time zone"]
+  ],
+  "closed": [
+    ["kind", ["whiteboard.entry", "subagent.finished", "operation.finished"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

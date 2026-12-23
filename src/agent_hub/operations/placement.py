@@ -18,7 +18,8 @@ already holds the global audit lock (`agent_hub.operations.register`), so two re
   warning is on has no room - and is not strained (`agent_hub.scheduler.core.room_key`, ADR-1284: VMs wait in its
   queue, or it has no free VM slot and no ready pool VM), since every work VM of the child would start and wait there -
   and is as little occupied as the best other candidate with room (ADR-1452: `balance_key`, the strain and then the
-  occupancy once it takes the child; a tie keeps the child with its parent);
+  occupancy once it takes the child, then - while the switch `placement_free_figure` is on and every eligible device
+  has a free figure - that figure, ADR-2020 D-2020-15, ML-22; a tie keeps the child with its parent);
 - else the first other candidate with room, the least strained first (`room_key`) and the scheduler's order among
   equals (the smallest occupancy once it takes the child, ADR-1452); with none, the parent's device as today.
 
@@ -83,7 +84,7 @@ from agent_hub.capacity import room as capacity_room
 from agent_hub.device import runner_version
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, TASK_MODEL, announced, outdated_devices
 from agent_hub.scheduler import load, occupancy
-from agent_hub.scheduler.core import NOT_STRAINED, Candidate, Fit, room_key
+from agent_hub.scheduler.core import NOT_STRAINED, Candidate, Fit, free_key, free_ordered, room_key
 from agent_hub.sessions.taskstate import TaskRow
 
 Connection = psycopg.Connection[Any]
@@ -105,6 +106,22 @@ def booked_mib(connection: Connection, device_id: UUID | str) -> int:
         (device_id,),
     ).fetchone()
     return int(cast(tuple[int], row)[0]) * CHILD_MIB
+
+
+def booked_many(connection: Connection, device_ids: list[str]) -> dict[str, int]:
+    """`booked_mib` of several devices in one statement (`agent_hub.capacity.room.booked_many`): the same children,
+    counted per device; a device without one is absent."""
+    if not device_ids:
+        return {}
+    rows = connection.execute(
+        "SELECT c.device_id::text, count(*) FROM hub.session c LEFT JOIN hub.device_presence d"
+        " ON d.device_id = c.device_id WHERE c.device_id = ANY(%s::uuid[]) AND c.parent_session_id IS NOT NULL"
+        " AND c.state NOT IN ('stopping', 'stopped', 'failed') AND NOT EXISTS (SELECT 1 FROM hub.session_transition t"
+        " WHERE t.session_id = c.id AND t.state = 'vm_ready' AND d.last_heartbeat_at > t.received_at)"
+        " GROUP BY c.device_id",
+        (device_ids,),
+    ).fetchall()
+    return {str(row[0]): int(row[1]) * CHILD_MIB for row in rows}
 
 
 def room(connection: Connection, item: Candidate, now: datetime) -> bool:
@@ -205,6 +222,8 @@ def device_for(
     # once it takes the child (ADR-1452) - (the sort is stable)
     judged = sorted(capacity_room.eligible(candidates, now), key=lambda pair: room_key(*pair))
     weights = occupancy.weights({item.device_id: item.cores for item, _fit in judged})
+    # ML-22: among equal occupancies the freer device, while every eligible one has a free figure (`core.free_ordered`)
+    by_free = free_ordered(item for item, _fit in judged)
     own = str(parent_device)
     parent = next(
         (
@@ -224,15 +243,23 @@ def device_for(
         ),
         None,
     )
-    if parent is not None and (other is None or balance_key(parent, weights) <= balance_key(other, weights)):
+    if parent is not None and (
+        other is None or balance_key(parent, weights, by_free=by_free) <= balance_key(other, weights, by_free=by_free)
+    ):
         return parent_device  # the parent's device is as little occupied as any other: the child stays with it
     if other is not None:
         return UUID(other[0].device_id)
     return None if old or not parent_runs else parent_device
 
 
-def balance_key(pair: tuple[Candidate, Fit], weights: Mapping[str, int]) -> tuple[tuple[int, int, int], Fraction]:
-    """How strained a device is for the child (`room_key`) and its occupancy once it takes the child (ADR-1452,
-    `occupancy.after`): the parent's device keeps the child unless another device is less strained or less occupied."""
+def balance_key(
+    pair: tuple[Candidate, Fit], weights: Mapping[str, int], *, by_free: bool = False
+) -> tuple[tuple[int, int, int], Fraction, int]:
+    """How strained a device is for the child (`room_key`), its occupancy once it takes the child (ADR-1452,
+    `occupancy.after`) and, when the decision orders by the free figure (`by_free`, `core.free_ordered`, ADR-2020
+    D-2020-15, ML-22), that figure, the freer first: the parent's device keeps the child unless another device is less
+    strained, less occupied or, at equal occupancy, freer. Without `by_free` the last place is 0 for every device, so
+    the parent keeps the child at equal occupancy, as before."""
     item, fit = pair
-    return room_key(item, fit), occupancy.after(item.occupancy, weights.get(item.device_id, 1))
+    free = free_key(item, 0, by_free=by_free)
+    return room_key(item, fit), occupancy.after(item.occupancy, weights.get(item.device_id, 1)), free

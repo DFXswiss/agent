@@ -34,6 +34,8 @@ this module, with the organization it acts for.
   executor's token source (`InstallationTokens`) where no shared provider is configured; without it the executor's
   writer is wired only on the shared provider, whose scope is that of its own installation (`merging.jobs`), never
   this installation's.
+- **The App's own webhook** (`AppHookDeliveries`, ADR-2032 S1a): the list of the deliveries of the installation's
+  App's webhook with the App's JWT, for the job `deliveryledger.compare` only; no token is minted.
 """
 
 from __future__ import annotations
@@ -58,6 +60,14 @@ NOT_FOUND = "not_found"
 _ORIGIN_RE = re.compile(r"https?://[a-z0-9.-]+(?::[0-9]{1,5})?")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _KEY_RE = re.compile(r"[0-9a-f]{64}")
+_NUMBER_RE = re.compile(r"[0-9]{1,15}")
+HOOK_TIMEOUT_SECONDS = 10.0
+"""The reader App's client timeout of each phase of a request (`_AppHttp`)."""
+HOOK_BODY_SECONDS = HOOK_TIMEOUT_SECONDS
+"""The time the body of a list answer of `AppHookDeliveries` may take from its headers on; checked after each piece."""
+HOOK_PAGE_SECONDS = 4 * HOOK_TIMEOUT_SECONDS + HOOK_BODY_SECONDS + HOOK_TIMEOUT_SECONDS
+"""The longest one list request of `AppHookDeliveries` lasts (60 s): pool, connect, send and headers, the body's
+deadline, and the one read of a piece that began before the deadline and may take the client's timeout."""
 RECORD_FIELDS = ("origin", "org", "key", "api", "writer")
 _REPO_PATH_RE = re.compile(r"/repos/(?P<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?P<name>[A-Za-z0-9._-]{1,100})(?:/|$)")
 IN_EFFECT = (
@@ -328,13 +338,20 @@ class _AppHttp:
         self._client = github_calls.counted(  # every request counted (ADR-2032 S0); the client is as before
             httpx.Client(
                 base_url=installation.api_url,
-                timeout=10.0,
+                timeout=HOOK_TIMEOUT_SECONDS,
                 transport=transport,
                 follow_redirects=False,
                 headers={"Accept": "application/vnd.github+json", "User-Agent": "agent-hub-installation"},
             ),
             github_calls.INSTALLATION,
         )
+
+    @property
+    def meter_identity(self) -> str | None:
+        """The installation as the hub's meter names it (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a)."""
+        from agent_hub.github_budgets.hub_meter import identity_of  # noqa: PLC0415 - as the client module above
+
+        return identity_of(self._installation.credentials.installation_id)
 
     def _jwt(self) -> str:
         from agent_hub.pulls.github_app import app_jwt  # noqa: PLC0415 - the client module imports the configuration
@@ -349,8 +366,39 @@ class _AppHttp:
         if repo is not None:
             body["repositories"] = [repo.split("/", 1)[1]]
         path = f"/app/installations/{self._installation.credentials.installation_id}/access_tokens"
-        answer = self._client.post(path, json=body, headers={"Authorization": f"Bearer {self._jwt()}"})
+        from agent_hub import github_calls  # noqa: PLC0415 - as the client library of `__init__`
+
+        answer = self._client.post(  # the App's JWT: the App's own bucket, never the installation's
+            path,
+            json=body,
+            headers={"Authorization": f"Bearer {self._jwt()}"},
+            extensions=github_calls.identified(self.app_meter_identity),
+        )
+        self._measure(answer, app=True)
         return _minted(answer.json() if answer.status_code == 201 else None, permissions, repo, self._clock())
+
+    @property
+    def app_meter_identity(self) -> str | None:
+        """The App's own bucket as the hub's meter names it (`app:<id>`): every answer to a request with its JWT."""
+        from agent_hub.github_budgets.hub_meter import app_identity_of  # noqa: PLC0415 - as the client module above
+
+        return app_identity_of(self._installation.credentials.app_id)
+
+    def _measure(self, answer: Any, *, app: bool = False) -> None:
+        """An answer of the installation's own client in the hub's meter (`hub_meter.measure`, lane `read`, ADR-1914
+        section 2a): GitHub's word and a held request for GitHub's rate limit (the request itself ADR-2032 S0 counts
+        under the credential the request names); with `app` (a request with the App's JWT, the mint) under the App's
+        own bucket, else under the installation."""
+        from agent_hub.github_budgets import hub_meter  # noqa: PLC0415 - as the client module above
+
+        hub_meter.measure(
+            self.app_meter_identity if app else self.meter_identity,
+            answer.status_code,
+            answer.headers,
+            lane=hub_meter.READ,
+            resource=hub_meter.CORE,
+            now=self._clock(),
+        )
 
     def close(self) -> None:
         """Close the connections."""
@@ -399,6 +447,8 @@ class InstalledRepositories(_AppHttp):
     def __call__(self) -> frozenset[str] | None:
         import httpx  # noqa: PLC0415
 
+        from agent_hub import github_calls  # noqa: PLC0415 - as the client library above
+
         try:
             minted = self._mint({"metadata": "read"})
             if minted is None:
@@ -410,7 +460,9 @@ class InstalledRepositories(_AppHttp):
                     "/installation/repositories",
                     params={"per_page": 100, "page": page},
                     headers={"Authorization": f"token {token}"},
+                    extensions=github_calls.identified(self.meter_identity),
                 )
+                self._measure(answer)
                 data = answer.json() if answer.status_code == 200 else None
                 repos = data.get("repositories") if isinstance(data, dict) else None
                 if not isinstance(repos, list):
@@ -425,6 +477,73 @@ class InstalledRepositories(_AppHttp):
             return frozenset(found)
         except (httpx.HTTPError, ValueError):
             return None
+
+
+class AppHookDeliveries(_AppHttp):
+    """The list of deliveries of the installation's App's own webhook, with the App's JWT, which needs no permission
+    (ADR-2032 S1a, `agent_hub.deliveryledger.listing.Source`): `page` answers GitHub's status, body and `Link` header.
+    One request lasts at most `HOOK_PAGE_SECONDS` (60 s): the client's 10 seconds for each of the pool, the connect, the
+    send and the headers, the body's deadline of 10 seconds from the headers, checked after each piece and so passed by
+    at most one read of the client's 10 seconds, the body bounded by `MAX_BODY_BYTES` as the shared provider reads it. A
+    request that GitHub does not answer is `listing.Failed` (`unreachable`, `timeout`, counted as `no_answer` by S0's
+    counter), a body too large or too slow `invalid_answer` or `timeout`. Counted as every request of this client
+    (`github_calls.INSTALLATION`, resource `app`). It keeps the reading of the App's JWT limit its own answers name
+    (`budget`; a reset at most `github_app.MAX_WAIT_SECONDS` ahead, as the provider bounds it) and holds itself, sending
+    nothing, until the time a rate limit answer names (`throttled`): the reader's guard is never touched."""
+
+    kind = "app"
+    _remaining: int | None = None
+    _reset_at: float | None = None
+    _hold_until: float = 0.0
+
+    @property
+    def hook(self) -> str:
+        """`app:<App ID>`: the App has one webhook."""
+        return f"app:{self._installation.credentials.app_id}"
+
+    def budget(self, now: float) -> int | None:
+        """The points the last answer left at `now`: 0 while held, None without a reading of the current window."""
+        if self._hold_until > now:
+            return 0
+        if self._remaining is None or self._reset_at is None or now >= self._reset_at:
+            return None
+        return self._remaining
+
+    def page(self, cursor: str | None) -> tuple[int, bytes, str | None]:
+        import httpx  # noqa: PLC0415
+
+        from agent_hub.deliveryledger import listing  # noqa: PLC0415 - the ledger imports this module
+        from agent_hub.pulls.github_app import MAX_BODY_BYTES, _bounded, _hold_until  # noqa: PLC0415 - the bounds
+
+        if self._hold_until > self._clock():
+            raise listing.Failed("throttled")
+        params: dict[str, str | int] = {"per_page": listing.PER_PAGE}
+        if cursor is not None:
+            params["cursor"] = cursor
+        body = bytearray()
+        try:
+            with self._client.stream(
+                "GET", listing.DELIVERIES_PATH, params=params, headers={"Authorization": f"Bearer {self._jwt()}"}
+            ) as answer:
+                deadline = self._clock() + HOOK_BODY_SECONDS
+                for chunk in answer.iter_bytes():
+                    body += chunk
+                    if len(body) > MAX_BODY_BYTES:
+                        raise listing.Failed("invalid_answer")
+                    if self._clock() > deadline:
+                        raise listing.Failed("timeout")
+                status, headers = answer.status_code, answer.headers
+        except httpx.TimeoutException:
+            raise listing.Failed("timeout") from None
+        except httpx.HTTPError:
+            raise listing.Failed("unreachable") from None
+        remaining, reset = headers.get("x-ratelimit-remaining", ""), headers.get("x-ratelimit-reset", "")
+        if _NUMBER_RE.fullmatch(remaining) and _NUMBER_RE.fullmatch(reset):
+            self._remaining, self._reset_at = int(remaining), _bounded(float(reset), self._clock())
+        until = _hold_until(status, headers, bytes(body), self._clock())
+        if until is not None and status in (403, 429):
+            self._hold_until = until
+        return status, bytes(body), headers.get("link")
 
 
 class _Process:

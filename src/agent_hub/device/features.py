@@ -84,8 +84,9 @@ setting for subagents (ADR-1032 section 6) while the requesting device has not a
 (`agent_hub.operations.placement.device_for`), as for a task's model and `task.model`: an older runner would start the
 child on another model.
 
-`ci.checks`: the device has a CI area that runs checks (`ci/area.json` with a spool). A fact the hub keeps; since the
-ADR-631 addendum of 2026-12-12 no check is handed to another device, so no choice of the hub reads it.
+`ci.checks`: the device has a CI area that runs checks (`ci/area.json` with a spool). A fact the hub keeps; no choice of
+the hub reads it: since ML-20 (spec 16 section 18.1a) the hub places a CI check on another device with room only by
+`ci.placed_check` (`agent_hub.ciplace.store.FEATURE`).
 
 `telegram` (ADR-706): the runner has the Telegram bridge of the hosted orchestrator and handles `telegram.link`. The
 hub refuses a `telegram.link` to a device that has not announced it (`agent_hub.requests.store`, `409 peer_outdated`
@@ -196,6 +197,12 @@ field only to such a device, whose parser takes it."""
 REVIEW_ONCE = "review.once"
 """The runner names `review_once` in every registration of a type that can write a review comment (ADR-1145): the hub
 refuses such a registration without it only from a device that announced it (`agent_hub.operations.reviews`)."""
+READY_HUB = "ready.hub"
+"""The runner decides no Ready and writes none (WP-29b of ADR-1932, ADR-1939): it names `ready_target` in every
+registration of `github.update_pull_request` that passed its checks, and the hub decides Ready from its own facts and
+writes it (`agent_hub.operations.readying`, check H3e). Only for such a device; an older runner, which still decides
+Ready with its own rule, is never refused for the missing field - only by its runner version, below
+`agent_hub.automerge.rules.policy.GATE_WORK_MINIMUM` (`features_and_version`, ADR-1932)."""
 PROGRAM_LOGIN = "login.program"
 """The runner runs the second agent program's subscription login (`program.login`, the owner decision of 2026-12-14):
 its login area handles the kind and the program's device-code login command resolves exactly as the login starts it:
@@ -222,11 +229,26 @@ on it with the first child's session ID and names the reason in `get_subagent_re
 takes an instruction that names the first child (`sessions[].retry_of`). The hub creates an attempt only for a parent
 whose device announced it, places it only on a device that announced it and lists the fields only to such a device:
 the parser of an older runner refuses unknown fields of the device state."""
+WORK_PLACED = "work.placed"
+"""The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
+docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer
+`placed` of `POST /v1/device/work-start` and sends the session's calls over the placement's stream, as the target it
+carries out `work_placements` of its desired state. While the switch `work_vm_anywhere` is on the hub places a work
+start of such a caller on any eligible device that announced it as well (`agent_hub.workplace.store`), and every other
+runner keeps today's answers: the parser of an older runner refuses the state `placed`."""
 CENTRAL_HOST = "host.central_executor"
 """The device is the central executor's Linux host (`agent_runner.sync.ws.CENTRAL_HOST`, ADR-538 sections 1 and 2): a
 VM on the hub host, never a runner device, so the platform's device list leaves it out (`agent_hub.platform.fleet`)."""
-MAX_FEATURES = 48
-"""Room for every token a runner announces (at most 44 since `central.revocation`, ADR-538 step P4,
+RUN_PLACED = "run.placed"
+"""The runner takes part in placed runs (rule E-92, ADR-1774 gaps V2 and V3, ADR-1776): as a source it asks the hub for
+the VM of a `test.run` with a work start of kind `run` and follows the answer `placed` (the export is sealed to the
+target and sent as `run.*` frames on the device socket, which the hub hands on and keeps nothing of,
+`agent_hub.runplace.stream`), and as a target it carries out the `run_placements` of its desired state. The hub places
+a run only on a device that announced it - a certified platform device or an own device of the task's organization,
+the session's own device by the same path (`agent_hub.runplace.store.PARTICIPANT_SQL`) - and never grants such a
+runner a run's VM locally; a runner without it obtains its test runs' VMs as before."""
+MAX_FEATURES = 56
+"""Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
 `profile.tools`, ADR-1012, `agent.codex-app-server` and `agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 to P4:
@@ -236,7 +258,23 @@ GitHub ways and `ci.checks` after a CI area, ADR-631, the two `agent_runner.sync
 with the relay's settings, the three `agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces, the
 two runtime features of an attested golden and `login.program` of a device that runs the second program's login) and
 some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's
-full announcement whole."""
+full announcement whole.
+
+52 since `run.placed` (ADR-1776): the largest valid announcement - a central executor with every GitHub way, a CI area,
+the relay's settings, both attested programs and the second program's login - was then 48 tokens (the 33 of
+`agent_runner.sync.ws.FEATURES`, the three GitHub ways, `ci.checks`, `ci.central_build`, `login.program`, the two
+`RELAY_FEATURES`, the three `CENTRAL_FEATURES`, the two runtime features, `central.builds` and `central.builds.socket`),
+which left no room under 48; 52 leaves room for four. Since `ready.hub` (ADR-1939, WP-29b) `FEATURES` holds 34, so that
+announcement is 49 tokens and 52 still leaves room for three. A protocol size, no latency or resource budget: the hub
+stores at most this many tokens of at most 32 characters each (`hub.device.features`, at most 1,715 bytes of header
+value; the 48 of today are 719), and `devices[].features` of `GET /v1/me/devices` takes as many (`maxItems` of
+`contracts/api/me-devices.response.json`). Rollout: a hub of 48 keeps every announcement of 48 tokens or fewer whole and
+cuts only `vnc`, the last sorted token, of a fully configured central executor's 49.
+
+56 since `ci.placed_check` (ML-20, the checks the hub places on the device) beside `run.placed` and `ready.hub`: the
+largest valid announcement is 50 tokens, 56 leaves room for six; at most 1,847 bytes of header value (the 50 of today
+are 745), and `devices[].features` of `GET /v1/me/devices` takes as many (`maxItems` 56). A hub of 52 keeps all 50
+tokens of a runner of this release whole as well; a hub of 48 cuts the last two sorted tokens, `vm.cpus` and `vnc`."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
@@ -277,3 +315,20 @@ def features_of(connection: Connection, device_id: object) -> frozenset[str]:
     (ADR-1191)."""
     row = connection.execute("SELECT features FROM hub.device WHERE id = %s", (device_id,)).fetchone()
     return frozenset() if row is None or row[0] is None else frozenset(str(token) for token in row[0])
+
+
+FEATURES_AND_VERSION = "SELECT features, runner_version FROM hub.device WHERE id = %s"
+"""The statement of `features_and_version`: a probe of `device_pkey`."""
+
+
+def features_and_version(connection: Connection, device_id: object) -> tuple[frozenset[str], int | None]:
+    """`features_of` together with the runner version the device reported on its last connection
+    (`hub.device.runner_version`, `agent_hub.device.runner_version.record`; None: unknown, or no such device), in the
+    same one statement (a probe of the primary key): a route that refuses gate work to a runner below
+    `agent_hub.automerge.rules.policy.GATE_WORK_MINIMUM` reads the version with the features it reads anyway, so it
+    gains no statement (ADR-1191, ADR-1932 amendment of 2026-12-22 point 3)."""
+    row = connection.execute(FEATURES_AND_VERSION, (device_id,)).fetchone()
+    if row is None:
+        return frozenset(), None  # no such device: no feature, an unknown version
+    # `features` is NOT NULL (migration 0013_admit); `runner_version` is NULL for a runner that named none
+    return frozenset(str(token) for token in row[0]), None if row[1] is None else int(row[1])

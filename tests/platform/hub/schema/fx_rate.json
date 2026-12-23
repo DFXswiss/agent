@@ -1,0 +1,27 @@
+{
+  "columns": [
+    ["n", "integer"],
+    ["day", "date"],
+    ["chf_per_usd_e8", "bigint"],
+    ["source", "text"],
+    ["set_at", "timestamp with time zone"],
+    ["actor", "text"],
+    ["reason", "text"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "n": 1,
+    "day": {"date": "today"},
+    "chf_per_usd_e8": 84860000,
+    "source": "BAZG",
+    "set_at": {"time": "now"},
+    "actor": "operator",
+    "reason": null
+  },
+  "notes": {
+    "append_only_sample": [
+      "billing (KOR-31, ADR-062)"
+    ]
+  }
+}

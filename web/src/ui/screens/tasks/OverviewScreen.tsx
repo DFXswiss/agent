@@ -35,6 +35,7 @@
 // The situation (`?situation=mine|blocked|working|done`, `core/attention/situation.ts`): chosen, the list shows
 // exactly the tasks of that situation, as the hub's attention list of the route's organization (across the readable
 // workgroups, paged by the hub), searched by the title of the filter card; the other filters give way to it.
+import '../../../core/i18n/lazy/home';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { QUERY_TEXT_KEY, SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';

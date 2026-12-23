@@ -664,6 +664,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "(the `event_id` that `agent-platform whiteboard add` answers); nobody was mentioned. To write the text now, "
         "use `--text` instead."
     ),
+    ("invalid_argument", "follow_wait"): (
+        "`task subtasks-follow --wait` and `task subtasks-follow-retry --wait` take 0 to 600 seconds; nothing was "
+        "asked. Run it again with a wait in that range."
+    ),
+    ("hub_refused", "follow_not_failed"): (
+        "The follow of the task's sub-tasks did not end failed: a running one is being worked by the hub, a done one "
+        "needs nothing; nothing was changed. See its state with `agent-platform task subtasks-follow --task "
+        "<task_id>`."
+    ),
     ("invalid_argument", "mention_arguments"): (
         "`task mention` names one to twenty members and takes exactly one of `--event` (a text you wrote already) "
         "and `--text` (a prompt to send now); nothing was sent."

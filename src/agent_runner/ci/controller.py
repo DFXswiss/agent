@@ -144,7 +144,11 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   commits were each reviewed in their own pull request.
 - **queued**: started only while a CI VM of its cores (`cpus`) would start now (`capacity`, the device's admission):
   the controller takes a check only for capacity there is (spec 16 section 6.6); otherwise it waits
-  (`agent_ci_checks_deferred_total`). A check is never handed to another device (ADR-631, addendum of 2026-12-12).
+  (`agent_ci_checks_deferred_total`). Since ML-20 (spec 16 section 18.1a, `agent_runner.ci.placed`,
+  `agent_hub.ciplace`) a check whose device has no room may run on another device of the workgroup with room: while the
+  hub's switch `ci_check_anywhere` is on, `capacity` answers `elsewhere`, the controller names the head's download
+  link and the area hands the check to the hub, which places it; the target's CI VM downloads the head from GitHub
+  itself, so no copy of code passes the hub (ADR-631, addendum of 2026-12-12).
   A check that may start but does not is never a silent "queued": its status - and the aggregate's - names why and
   since when (`_wait`, `WAITS`, `agent_ci_checks_waiting_by_reason{reason}`): `no room for a 4-core CI VM on this
   device (memory) since 11:50 UTC` (`capacity` names what keeps the VM, `area.ROOM_REASONS`: `cpu`, `memory`, `disk`,
@@ -2775,6 +2779,28 @@ class Controller:
         reason = answer.get("reason")
         return WAIT_ROOM, room_text(cpus, reason if isinstance(reason, str) else None)
 
+    async def _elsewhere(self, head: Head, size: Mapping[str, Any]) -> str | None:
+        """ML-20: the head's download link when this device has no room for the check but another device of the pull
+        request's workgroup has (the runner's `capacity` with the owner answers `elsewhere`); None otherwise - also for
+        a head without its owner or archive, a GitHub client without the link and a link GitHub did not give, so the
+        check waits for room here as before."""
+        fetcher = getattr(self.github, "archive_url", None)
+        if fetcher is None or head.attribution is None or head.archive is None:
+            return None
+        try:
+            answer = await self._call("capacity", **size, owner=head.attribution.owner.body())
+        except (LinkDown, LinkRefused):
+            return None
+        if answer.get("elsewhere") is not True:
+            return None
+        try:
+            url = await fetcher(head.repository, head.sha)
+        except GitHubUnavailable as error:
+            self.metrics.github["archive"] += 1
+            self.log(f"ci.github_failed call=archive_url error={error.kind}")
+            return None
+        return url if isinstance(url, str) else None
+
     async def _start(self, head: Head, run: Run, fits: dict[int, tuple[str, str] | None]) -> tuple[str, str] | None:
         """Start the check when a VM of its cores fits; its wait `(WAITS code, text)` when it waits for room or for the
         runner's answer to `capacity` (`advance` then starts no check of a later head in this tick, and their status
@@ -2785,6 +2811,10 @@ class Controller:
         if cpus not in fits:
             fits[cpus] = await self._room(cpus, size)
         kept = fits[cpus]
+        url = None
+        if kept is not None and kept[0] == WAIT_ROOM:
+            url = await self._elsewhere(head, size)
+            kept = None if url is not None else kept
         if kept is not None:
             self.metrics.deferred += 1
             self._wait(run, *kept)
@@ -2796,7 +2826,8 @@ class Controller:
             else:
                 self._wait(run, WAIT_GITHUB, github_text(head.archive_error))
             return None  # nothing this head could start: it holds no room the heads after it need
-        fits.pop(cpus)  # this check takes the room: the next one asks again
+        if url is None:
+            fits.pop(cpus)  # this check takes the room: the next one asks again
         check = run.check
         try:
             answer = await self._call(
@@ -2812,6 +2843,8 @@ class Controller:
                     **size,
                     "timeout_seconds": check.timeout_seconds,
                 },
+                # ML-20: no room here, another device has: the head's download link goes with the check
+                **({} if url is None else {"fetch": {"url": url}}),
             )
         except LinkDown as error:
             # the runner is away or did not answer in time: asked again on the next tick under the same key, which joins

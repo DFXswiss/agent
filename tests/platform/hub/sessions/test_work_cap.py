@@ -87,6 +87,8 @@ def test_the_start_cap_holds_for_work_only_with_the_switch_of_all() -> None:
     assert work_cap.start_cap(ALL, "work") == 1
     assert work_cap.start_cap(BOTH, "work") == 1
     assert work_cap.start_cap(ALL, "ci") is None
+    assert work_cap.start_cap(ALL, "run") == 1  # the placed test run of #1776 (ADR-1776): the test VM of `test.run`
+    assert work_cap.start_cap(ON, "run") is None
     assert work_cap.start_cap(ON, "work") is None
     assert work_cap.start_cap(None, "work") is None
 

@@ -17,6 +17,7 @@ the executor model (`session.requested_by_role`); both are preferences, not choi
 section 2 as amended (any eligible device, also one without `task.model`) and are not required, so the access
 fallback applies; only a person's model is required and filters the placement.
 Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the hub switch `AGENT_HUB_CAPACITY_MOVE` named below is removed; the refusal of a subagent of an outdated parent holds as before, and a child is always placed by ADR-631 §7.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the idle time of a session (`SESSION_IDLE_SECONDS`) is the hub's `idle.session_s`, sent in the device state's `decisions`.
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-56](../KONZEPT.md#e-56), [E-50](../KONZEPT.md#e-50), [E-30](../KONZEPT.md#e-30)
 - Deviates from DESIGN.md: no
