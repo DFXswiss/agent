@@ -869,7 +869,7 @@ Each is a read-only query; none was guessed.
 
 - **F1, the background requests of type `keeper` by endpoint.**
   `sum by (endpoint, outcome) (increase(agent_runner_github_requests_total{type="keeper"}[1h]))` over all platform devices.
-  The type `keeper` counts the conflict watch's and the moved-target check's reads (the branch keeper, which it named, left with ADR-1316 P9a, #1965); it splits the background lane into the GraphQL batches and the REST reads of pull requests, branch tips, `CONTRIBUTING.md` and file lists - no compare and no merge preparation is left in it.
+  The type `keeper` counts the conflict watch's reads (the branch keeper, which it named, left with ADR-1316 P9a, #1965, and the moved-target check, which read under it too, with P9b); it splits the background lane into the GraphQL batches and the REST reads of pull requests, branch tips, `CONTRIBUTING.md` and file lists - no compare and no merge preparation is left in it.
 - **F2, the CI controller's requests.**
   The installation's read lane of `hub.github_budget_count` minus `sum(increase(agent_runner_github_requests_total{outcome="counted"}[1h]))` of the operation types; the controller has no counter per call until S0.
 - **F3, requests per operation type.**
@@ -897,7 +897,7 @@ Each is a read-only query; none was guessed.
 
 - **F11, the background lanes by the anchor's scope.**
   `sum by (endpoint) (increase(agent_runner_github_requests_total{type="keeper", outcome="counted"}[1h]))` split by the repository, which the metric does not carry today; S0 adds the label "in the anchor's scope or not".
-  It is the share of the conflict watch's and the moved-target check's reads (type `keeper`; the branch keeper's until ADR-1316 P9a, #1965) that stays for repositories outside the anchor's scope.
+  It is the share of the conflict watch's reads (type `keeper`; the branch keeper's until ADR-1316 P9a, #1965, the moved-target check's too until P9b) that stays for repositories outside the anchor's scope.
   Amended on 2026-12-22, because the code is the fact: S0 (#2065) adds no label "in the anchor's scope or not" - a device does not hold the anchor's scope - but the counter `agent_runner_github_owner_requests_total{type,hooked}` by the owner's live hook, which is not F11:
   `hooked="yes"` also holds reads for repositories of hooked owners outside the scope, and `hooked="no"` also holds reads for listed repositories whose owner has no live hook;
   the split by the anchor's scope comes with S11 on the hub (section 8, S0).

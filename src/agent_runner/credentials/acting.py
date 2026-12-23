@@ -64,9 +64,11 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
   (`prompts.speaker`). `continued(...)` is its audit row `session.continued`, naming the person taken over
   (`triggered_by`). The continuation after a model rate limit (`model.retry`, FIX-02, cause `retry`), the renewal
   sentence after a refused model access (`model.fallback`, HOT-26, cause `model`; HOT-51 point 7) and the notices of
-  the moved-target check and the instruction of a merge obligation have no pause row: they take the session's
-  `turn_actor` and its typed flag when they are handed over (`continue_turn`; both stay after `idle`), so the audit
-  names the person of the continued turn.
+  the instruction of a merge obligation have no pause row: they take the session's `turn_actor` and its typed flag
+  when they are handed over (`continue_turn`; both stay after `idle`), so the audit names the person of the continued
+  turn. The moved-target check is no longer the runner's: the hub runs it since ADR-1316 P9b
+  (`agent_hub.movedtarget`), and its answer is a hub notice of the kind `moved_target`
+  (`agent_runner.notices.delivery`).
   Every prompt the runner writes itself goes through `continuation` (a structural test keeps it so).
 - **Still acting** (ADR-070, ADR-089, for the audit since ADR-636): the person a continuation of the platform names
   (the session's `turn_actor`, a pause's recorded person, the chooser of a working mode) is remembered from an earlier
@@ -76,8 +78,9 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
   repeated hand-over of a continuation the guest has not accepted yet stores the person of its own check
   (`continuation`). Every caller of `continuation` passes its person through `still_acting` first (a structural test
   keeps it so), in the transaction that stores it, and names the checked person in `session.continued`. The conflict
-  watch, the moved-target check and the pull-request outcomes act with the task owner's records and ask no person of
-  a turn - only while the owner still writes in the workgroup (`writing_owner`, the same check).
+  watch and the pull-request outcomes act with the task owner's records and ask no person of a turn - only while the
+  owner still writes in the workgroup (`writing_owner`, the same check); the moved-target check reads no GitHub on the
+  runner since ADR-1316 P9b (the hub runs it, `agent_hub.movedtarget`).
 - `stamp(conn, session)`: the acting user at the receipt of an operation request (journal handler) and of a forwarded
   read (ADR-089), for the audit: the turn's acting user of a main session; of a child session (`depth` > 0) the acting
   user of its turn once it accepted an instruction, before that (and for a child older than the instructions) the
@@ -390,8 +393,9 @@ async def _owner_writes_in(context: Any, org_id: str, wg_id: str, owner: str) ->
 
 async def writing_owner(context: Any, conn: AsyncConnection[Any], session: OwnedSession) -> str | None:
     """The task owner while the owner still writes in the session's workgroup (`still_acting`), else None: the person
-    whose records the background GitHub work of a task (conflict watch, moved-target check, pull-request outcomes) may
-    open - a removed owner's token never acts for the task any more (ADR-636)."""
+    whose records the background GitHub work of a task (conflict watch, pull-request outcomes) may open - a removed
+    owner's token never acts for the task any more (ADR-636). The moved-target check is the hub's since ADR-1316 P9b
+    (`agent_hub.movedtarget`)."""
     return await still_acting(context, conn, session.id, task_owner(session))
 
 

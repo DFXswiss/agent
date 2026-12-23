@@ -263,7 +263,8 @@ The second live test of the mode (task 01a2977e, DFXswiss/agent#1880) found two 
     The device keeps them (`runner.task_mode.turns`, runner migration `20261221181125_task_mode_turns`) and carries them out; it holds no mode name and no list of its own, and every other mode gets null, for which it does as before.
   - The turn-end guard answers no turn end of such a task (`answer_turn_end` false): the hub's next job continues a session that stopped early, because a review of its head finds the unfinished work and the job `fix_review` follows.
     A case of ADR-497 is still counted (metric) and reported (`runner.alert`) as that ADR decides; only the answer is left out (`unanswered` in the log).
-    Amended by the addendum "The hand-back": a task that keeps a hand-back while the machine drives no open pull request of it gets no turn rules (null), so its turn ends are answered as for a task without the mode.
+    Since ADR-1316 P9b the hub decides such a case `final` `unanswered` (`agent_hub.movedtarget.store`): it is counted by the guest's report `session.target_moved` and audited as `session.moved_target`, and the device carries out only `quiet_operations` and `wake_on_stopped_child` (see ADR-497, amendment of 2026-12-21).
+    Amended by the addendum "The hand-back": a task that keeps a hand-back while the machine drives no open pull request of it gets no turn rules (null), so its turn ends are answered as for a task without the mode (since ADR-1316 P9b by the hub's moved-target decision, which reads the same condition, `coordinator.store.normal_turns`).
   - Neither the end of a quiet operation nor the end of a child the session stopped itself wakes the session (`agent_runner.pings.wake`, `pings.note.quiet`); the ping stays and the session sees it with its next prompt.
     The end of a child it waits for, its reviewer above all, and of every other operation wakes it as before.
 - **Runner version.**

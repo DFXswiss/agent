@@ -1581,6 +1581,12 @@ audit row.
   - Columns: `wg_id`, `epoch`, `tag` (the link of `pr_link`), `seq`, `at`, `review1` NULL and `review2` NULL (both or neither; `none` for a base without A38 reviews)
   - Keys: PK (`wg_id`, `epoch`, `tag`, `seq`)
   - Notes: the review facts a device reported with a merged link: a first row without words while it has read none (the link waits for its facts and keeps its task open, `agent_hub.tasks.obligations.waits_for_facts`), then every change of the read words; append-only (`hub.refuse_change()`, E-66).
+- Table: `moved_target_event` [AO] **(new, ADR-1316 P9b)**
+  - Columns: `id` PK, `case_id` (the `found` row's `id`), `org_id`, `wg_id`, `task_id`, `session_id`, `event` (`found`, `final`, `ordered`, `delivered`), `rule` NULL, `turn_at` NULL and `turn_seq` NULL (exactly for `found`: the rule's version and the end of the turn the guest matched -
+    the session's `idle` or `suspended` transition the hub held when the report came, its device time and its `seq`, by which the hub orders turns),
+    `reason` NULL (exactly for `final`), `answers` NULL (`ordered`, `final`), `heads` jsonb NULL (exactly for `ordered`: per open pull request its `core_pull.id`), `device_id` NULL (exactly for `delivered`), `at`
+  - Keys: UNIQUE (`case_id`) WHERE `event` IN (`final`, `ordered`), UNIQUE (`case_id`) WHERE `event` = `delivered`, index (`at`, `id`) WHERE `event` = `found`, index (`session_id`, `at` DESC) WHERE `event` = `ordered` OR (`event` = `final` AND `reason` = `exhausted`)
+  - Notes: the cases of the moved-target check (hub migration `20261221212136_moved_target_event`, `agent_hub.movedtarget`, ADR-497): a main session's guest matched the final text of a turn against the hub's rule (`session.target_moved`), the hub's decision and the delivery of its answer; never the text; append-only (`hub.refuse_change()`, E-66).
 - Table: `task_supervision` [AO] **(new, ADR-1490)**
   - Columns: `id` PK, `org_id`, `task_id`, `session_id`, `event` (`woken`, `delivered`, `escalated`, `cleared`, `resolved`; `resolved` hub migration `20261217214854_core_repo_reconciled`), `key` (SHA-256 of the unfinished heads), `person_at` NULL (the newest input of a person the case is under),
     `heads` jsonb array (per core pull request its `core_pull.id`, head commit and review results), `wake_id` NULL (exactly for `delivered`), `reason` NULL (`no_progress`, `undelivered`, `limit`; exactly for `escalated`), `at`
@@ -2474,11 +2480,14 @@ read, or of another outcome an older runner's keeper wrote, is replaced by the n
 `merge_sha`, `conflicts` and `notified_at` cleared); the watch clears `notified_at` of a conflict row whose notice the
 session's agent will not take any more (the session ended, or the notice was withdrawn), and the columns of the
 keeper's outcomes stay for the rows an older runner wrote; and the cause
-`branch` of `platform_prompt` (also the answer of `github.moved_target`, ADR-497); ADR-497 (migration
-`0059_moved_target`): `moved_target` - per main session the last turn end checked for a moved target branch as its
-reason (the ID of its last assistant message), whether that check is final, the answers in a row, the pull requests
-named in the answer and, since migration `0062_moved_target_turn_start`, the start of the turn the check read and
-whether a second check confirmed it (`confirmed`); review
+`branch` of `platform_prompt` (also the hub's answer of the moved-target check, a notice of the kind `moved_target`,
+ADR-497; since ADR-1316 P9b the hub runs that check, `agent_hub.movedtarget`, and before it this was the answer of the
+runner's `github.moved_target`); ADR-497 (migration `0059_moved_target`): `moved_target` - the runner's former record
+of that check, no longer read or written since ADR-1316 P9b (the table stays in the device's store): per main session
+the last turn end checked for a moved target branch as its reason (the ID of its last assistant message), whether
+that check was final, the answers in a row, the pull requests named in the answer and, since migration
+`0062_moved_target_turn_start`, the start of the turn the check read and whether a second check confirmed it
+(`confirmed`); review
 of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
 the build artefacts the remembered tree tracks; ADR-776 (migration `0081_task_wipe`): `task_wipe` – one row per task
 the desired state named closed whose traces the device has not wiped yet (`task_id` PK, `closed_at`, `state`

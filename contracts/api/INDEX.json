@@ -2442,6 +2442,23 @@
       "owner": "ADR-1316"
     },
     {
+      "method": "GET",
+      "path": "/v1/device/moved-target-rule",
+      "name": "device-moved-target-rule",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-moved-target-rule.request.json",
+      "response": "api/device-moved-target-rule.response.json",
+      "read_resource": "device.moved_target_rule",
+      "streaming": false,
+      "owner": "ADR-1316"
+    },
+    {
       "method": "POST",
       "path": "/v1/device/platform-join",
       "name": "device-platform-join-post",

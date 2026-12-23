@@ -133,8 +133,9 @@ both):
   `github.workflow_dispatch`: `actions` write, `contents` read and `pull_requests` read (the task's pull requests,
   the workflow file on the head, the comparisons with the default branch, the branch's tip, the dispatch, its run and a cancel; ADR-1259);
   `github.checkout`, `github.bundle`: `contents` read; the background readers: the pull
-  status with its migration check `contents` and `pull_requests` read, the outcomes and the moved-target check
-  `pull_requests` read, the keeper's watch of a pull request from a fork and the conflict watch `contents` and
+  status with its migration check `contents` and `pull_requests` read, the outcomes
+  `pull_requests` read (the moved-target check read so too until ADR-1316 P9b; the hub runs it now,
+  `agent_hub.movedtarget`), the keeper's watch of a pull request from a fork and the conflict watch `contents` and
   `pull_requests` read, an upstream's tip `contents` read; any
   other type, and a token without repository (`github.list_repositories` reads `GET /installation/repositories`):
   `metadata` read alone.

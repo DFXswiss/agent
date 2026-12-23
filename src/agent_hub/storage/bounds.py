@@ -624,6 +624,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the pinned answer of a session's github.merge, one per accepted operation, kept by decision (E-66,"
             " ADR-1905), append-only",
         ),
+        "moved_target_event": (
+            "record",
+            "one per step of a case of the moved-target check: a guest's report of a matched turn end of a main"
+            " session, the hub's one decision and at most one delivery, kept by decision (E-66, ADR-1316 P9b),"
+            " append-only",
+        ),
         "merge_freeze": ("latest", "one per organization: its merge freeze (ADR-1660)"),
         "access_pending": (
             "latest",
