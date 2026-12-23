@@ -5597,7 +5597,8 @@ a condition `web/src/core/work/rule-text.ts`.
 - **What the rule's page shows.**
   The rule's name and description; what it applies to (the whole organization or a topic by its name), its state, its
   trigger, its condition and its actions, each in whole sentences (`words.ts`): a person by the name the directory gives,
-  a topic, a status or a resolution by its sealed name, and a name not known here in words of its own, never an ID.
+  a topic, a status or a resolution by its sealed name, and a name not known here in words of its own, never an ID; a
+  number and a day an action sets as the reader's language writes them (`Intl`, the day as the UTC day it is).
   The condition is the actor ("only when a person caused the change", "no person", or one person) and the query the task
   must match, written as text of the query language (`conditionText`), an ID by its name or "(not known here)"; the text
   is shown, never sent.
@@ -5619,6 +5620,14 @@ a condition `web/src/core/work/rule-text.ts`.
   refused in words, never replaced); "Switch off" and "Switch on" read the rule right before the write and send it whole
   with only the switch changed, and say in words when it was archived meanwhile or already is as asked; "Archive" asks
   first and archives (`POST …/archive`); an archived rule is read only.
+  A switch is a save of the whole rule: the admin who switches becomes its last saver, so the rule then acts with that
+  admin's rights, and the facts say so after the read that follows.
+  The page sends no version yet, so a save another admin or the agent tool makes between the switch's read and its
+  write is overwritten; that window is the time between the two requests and closes when the page sends the version the
+  hub's `PUT` takes (#2277) or switches through a route of its own, in a follow-up.
+  The hub checks every person a rule names as an active member on every save, the switch's too: a rule that names a
+  person who left the organization cannot be switched here, and the page says so in words with what an admin can do
+  (archive the rule, or change it with the agent tool).
   What a rule does is not changed here yet: the editor of a trigger, a condition and actions follows in WM-15b, and until
   then the agent tool changes it.
   A member reads every page and is told that only an admin adds, changes and archives rules.
@@ -5637,7 +5646,8 @@ a condition `web/src/core/work/rule-text.ts`.
 - **The switch** (invariants 10 and 11).
   Off, and on a hub from before it, no page or view is offered, their addresses are the not-found page and nothing of
   them is read; a reader whose verified log gives no right on the organization's scope is told that the configuration
-  is open to members only, and nothing is read.
+  is open to members only, and nothing is read - also not the runs of a workgroup such a reader reads through a support
+  release, and no workgroup is offered.
 
 ### 12.2 Performance budget
 

@@ -3245,6 +3245,14 @@ of work management").
   task page, with "Start an agent" and "Dismiss"; and the sentences and the preference entries of the notification kinds
   `task.agent_offer` and `automation.notice` in the registry of WM-17.
   Until then the agent tool changes what a rule does (`automation save`) and answers an offer (`task offer-answer`).
+  The rest is split in two: WM-15b, the runs and the offer on the task page, and WM-15c, the rule editor.
+  The owner's answers for them (2026-12-23):
+  1. the rule editor waits for the version of `PUT /v1/orgs/{org}/rules/{rule}` (#2277), so that follow-up comes first;
+  2. the sprint field stays out of the editor until V31 is repaired; a rule that already names sprints shows them read
+     only;
+  3. no "taken" without starting an agent there: the task page offers "Start an agent" and "Dismiss" only;
+  4. a rule of the whole organization offers the status categories only, a topic's rule the statuses of its topic's
+     workflow.
 - *Settled here because the design left it open.*
   1. **A switch reads the rule right before its write.**
      `PUT /v1/orgs/{org}/rules/{rule}` replaces a rule whole and takes no version, so a switch built from the page's
@@ -3252,7 +3260,12 @@ of work management").
      "Switch off" and "Switch on" read the rule again, send its stored parts with only `enabled` changed, and say in
      words when it was archived meanwhile or already is as asked; the page's actions wait until its read after the write.
      A save landing between that read and the write is still lost; only a version on the hub route closes that window, a
-     hub follow-up outside this package.
+     hub follow-up outside this package (#2277: the version of the `PUT` and a switch route of its own, which the page
+     adopts in a follow-up).
+     A switch is a save of the whole rule, so the switching admin becomes the rule's last saver and the rule then acts
+     with that admin's rights; the facts say so after the read that follows.
+     The hub re-checks every person a rule names on every save, the switch's too, so a rule naming a person who left
+     cannot be switched here: the page reads the refusal's pointer and says so in words, with what an admin can do.
   2. **A new rule is one of the ready rules.**
      The dialog offers the catalog's templates (section 8: all sub-tasks done moves the parent to done, a merged pull
      request moves its task to done, a task in progress without an agent gets the offer), for the whole organization on
@@ -3879,17 +3892,17 @@ reused element of the web client a file of the package imports it and uses it be
   - For: ten rows at most with "Show all", the full lists with their search and "Load more", the facts of a rule, the times, the dialogs, the switch, the pages as lazy chunks, the ID of a new rule chosen once
 - Added: `RULE_KIND`, `RULE_NAME_MAX`, `RULE_DESCRIPTION_MAX`, `RULES_LIVE_MAX`, `PAGE_MAX`, `RUNS_SHOWN`, `TRIGGERS`, `OUTCOMES`, `RULE_STATES`, `CATEGORIES`, `SET_FIELDS`, `NOTIFY_WORDS` (`web/src/core/work/automation.ts:21`, `:24`, `:25`, `:29`, `:30`, `:33`, `:35`, `:46`, `:59`, `:63`, `:65`, `:78`)
 - Added: `Trigger`, `Condition`, `Action`, `RuleSpec`, `Rule`, `Run`, `Template`, `Paged`, `parseRule`, `parseRun`, `parseRules`, `parseRuns`, `parseTemplates` (`web/src/core/work/automation.ts:80`, `:87`, `:93`, `:103`, `:112`, `:128`, `:140`, `:146`, `:219`, `:248`, `:274`, `:276`, `:279`)
-- Added: `RulesQuery`, `readRulesPage`, `readRule`, `readTemplates`, `readRuns`, `putRule`, `archiveRule`, `specOf`, `SwitchRefusal`, `switchRule` (`web/src/core/work/automation.ts:308`, `:315`, `:329`, `:336`, `:342`, `:358`, `:370`, `:377`, `:382`, `:388`)
-  - For: the rules, the catalog's ready rules and the runs read and checked against their contracts, a rule stored under the client's ID, archived, and switched on the rule read right before the write
-- Added: `RuleProfile`, `ruleProfile`, `ruleProfiles`, `checkedRuleName`, `checkedDescription`, `readRuleNames`, `writeRuleProfile`, `shownOrder` (`web/src/core/work/automation.ts:402`, `:415`, `:426`, `:434`, `:440`, `:446`, `:452`, `:464`)
+- Added: `RulesQuery`, `readRulesPage`, `readRule`, `readTemplates`, `readRuns`, `putRule`, `archiveRule`, `specOf`, `SwitchRefusal`, `namesFormerMember`, `switchRule` (`web/src/core/work/automation.ts:308`, `:315`, `:329`, `:336`, `:342`, `:358`, `:370`, `:377`, `:383`, `:391`, `:404`)
+  - For: the rules, the catalog's ready rules and the runs read and checked against their contracts, a rule stored under the client's ID, archived, and switched on the rule read right before the write, a switch refused for a person who left said in words
+- Added: `RuleProfile`, `ruleProfile`, `ruleProfiles`, `checkedRuleName`, `checkedDescription`, `readRuleNames`, `writeRuleProfile`, `shownOrder` (`web/src/core/work/automation.ts:423`, `:436`, `:447`, `:455`, `:461`, `:467`, `:473`, `:485`)
   - For: the name and description of a rule as the reader sees them, counted in code points as the contract counts them
 - Added: `ValueName`, `conditionText` (`web/src/core/work/rule-text.ts:29`, `:75`)
   - For: a rule's condition shown as text of the query language, an ID by its name or in words
 - Added: `RulesRead`, `useRulesRead`, `useRuleProfiles`, `useLaterPages`, `useMoreRules`, `useReadableWorkgroups`, `RunsRead`, `useRuns`, `useActionNames` (`web/src/ui/screens/automation/hooks.ts:33`, `:40`, `:52`, `:73`, `:98`, `:105`, `:111`, `:120`, `:153`)
   - For: every read guarded per request, the later pages of a full list belonging to the first page they follow
-- Added: `fieldWord`, `ruleLabel`, `stateWord`, `outcomeWord`, `RuleWords`, `useRuleWords` (`web/src/ui/screens/automation/words.ts:50`, `:55`, `:61`, `:64`, `:73`, `:86`)
+- Added: `fieldWord`, `ruleLabel`, `stateWord`, `outcomeWord`, `RuleWords`, `useRuleWords` (`web/src/ui/screens/automation/words.ts:53`, `:58`, `:64`, `:67`, `:76`, `:89`)
 - Added: `automationPath`, `automationAllPath`, `rulePath`, `runsPath`, `RuleItem`, `ruleItems`, `ruleKey`, `RuleRow`, `templateWords`, `NewRuleDialog`, `ProfileDialog` (`web/src/ui/screens/automation/parts.tsx:30`, `:31`, `:32`, `:33`, `:37`, `:46`, `:59`, `:62`, `:154`, `:171`, `:338`)
-- Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:35`, `:296`, `:312`, `:327`, `:343`), `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:455`, `:545`)
+- Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:35`, `:296`, `:312`, `:327`, `:343`), `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:459`, `:557`)
 - Added: `nav` (`web/src/ui/screens/automation/nav.ts:9`), `routes` (`web/src/ui/screens/automation/routes.tsx:17`), `topicViews` (`web/src/ui/screens/automation/topic-views.ts:7`), the texts of the area automation, from `title` on (`web/src/core/i18n/lazy/automation.en.json:2`, `web/src/core/i18n/lazy/automation.de.json:2`)
 - Added: `page.automation` (`web/src/core/i18n/catalog/shell.en.json:59`) and `view.automation` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`)
 - Added: the list IDs `work.rules`, `work.rule-runs` (`web/src/core/lists/ids.ts:65`)

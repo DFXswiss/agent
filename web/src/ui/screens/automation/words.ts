@@ -13,6 +13,7 @@ import {
   type RuleState,
   type Trigger,
 } from '../../../core/work/automation';
+import { formatDay, isDay } from '../../../core/work/days';
 import { selectMoveNames, selectWorkNames } from '../../../core/work/names';
 import { conditionText } from '../../../core/work/rule-text';
 import type { Directory } from '../../../core/tasks/directory';
@@ -86,7 +87,7 @@ export interface RuleWords {
 /** The names of `org` and the sentences of a rule (module comment); `readable`: the reader opens the organization's
  *  sealed events (invariant 16), else no name is pulled and the neutral words stand. */
 export function useRuleWords(org: string, readable: boolean): RuleWords {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { app } = useAppEnv();
   // the topics' names are pulled only for a reader of the organization's scope: another reader reads nothing
   useEffect(() => {
@@ -121,8 +122,12 @@ export function useRuleWords(org: string, readable: boolean): RuleWords {
     };
     const fieldValue = (field: string, value: string | number): string => {
       if (typeof value === 'number') {
-        return field === 'estimate_seconds' || field === 'remaining_seconds' ? durationWords(t, value) : String(value);
+        return field === 'estimate_seconds' || field === 'remaining_seconds'
+          ? durationWords(t, value)
+          : new Intl.NumberFormat(locale).format(value);
       }
+      // a day as the reader's language writes it, the UTC day it is (invariant 15)
+      if ((field === 'start_date' || field === 'due_date') && isDay(value)) return formatDay(value, locale);
       if (field === 'urgency') return t(`automation.urgency.${value}`);
       if (field === 'topic_id') return topicName(value) ?? t('automation.value.topic');
       if (field === 'resolution_id') return resolutionName(value) ?? t('automation.value.resolution');
@@ -187,5 +192,5 @@ export function useRuleWords(org: string, readable: boolean): RuleWords {
       person,
       directory,
     };
-  }, [t, topics, directory, names, moves]);
+  }, [t, locale, topics, directory, names, moves]);
 }

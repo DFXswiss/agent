@@ -779,7 +779,7 @@ describe('the page of a rule', () => {
       'Das Feld "Lösung" auf "eine Lösung, deren Name hier nicht bekannt ist" setzen.',
       'Das Feld "Sprint" auf "ein gewählter Sprint" setzen.',
       'Das Feld "Story Points" auf "5" setzen.',
-      'Das Feld "Startdatum" auf "2026-12-24" setzen.',
+      'Das Feld "Startdatum" auf "24. Dez. 2026" setzen.',
       'Die Person, die die Änderung verursacht hat, als Beobachter hinzufügen.',
       'Die Beobachter benachrichtigen.',
       'Diese Person benachrichtigen: Bob.',
