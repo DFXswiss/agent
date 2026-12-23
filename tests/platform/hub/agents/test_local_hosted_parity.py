@@ -203,6 +203,10 @@ TOOL_EQUIVALENT: dict[str, list[str]] = {
     "task.complete": ["task", "close", "--task", "t"],
     "task.mode": ["task", "mode", "on", "--task", "t", "--mode", "auto_merge"],
     "task.set_title": ["task", "edit", "--task", "t", "--title", "x"],
+    "task.todo_add": ["todo", "add", "--task", "t", "--text", "x"],
+    "task.todo_done": ["todo", "done", "--task", "t", "--todo", "d", "--pr", "o/r#1", "--head", "0" * 40],
+    "task.todo_drop": ["todo", "drop", "--task", "t", "--todo", "d"],
+    "task.todo_list": ["todo", "list", "--task", "t"],
 }
 """Operation types the hosted orchestrator's profile refuses whose platform action a local agent reaches through an
 agent tool command: the hosted orchestrator runs the same command (gap G3, no difference)."""

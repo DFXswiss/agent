@@ -222,8 +222,16 @@ for. Off, the job reads and writes nothing. No route is behind it."""
 E93_AGENT_DB_AUTHORITY = "e93_agent_db_authority"
 """KONZEPT E-93, ADR-1869 part 1: the job `evaluation.decide` keeps one stored decision per open pull request of a core
 repository in `hub.core_pull_decision`, assessed as the merge executor assesses (`agent_hub.mergepolicy.engine`) and
-read only from the Agent DB. No consumer reads the decision yet and the executor is unchanged. Off, the job reads and
-writes nothing. No route is behind it."""
+read only from the Agent DB. The executor is unchanged. Off, the job reads and writes nothing. No route of its own:
+only while `pull_decision_read` is on too does the answer of one pull request carry the decision."""
+PULL_DECISION_READ = "pull_decision_read"
+"""The stored decision of a pull request in the Agent API (docs/platform/pull-request-records.md, "The Agent API";
+ADR-1869 part 1): while it and `e93_agent_db_authority` are both on, the answer of
+`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` carries the field `decision`, the row of `hub.core_pull_decision` of
+that pull request read by its key (`agent_hub.pulls.read.pull`), or null without one. A stored `merge` means that the
+pull request's own rules pass and no hub-wide gate is closed, never that a merge request would be merged. With either
+off, the answer has no `decision` and the route runs the same statement as before: with `e93_agent_db_authority` off
+nothing keeps the rows fresh, and no route reads the table (ADR-1869 section 2.3)."""
 MERGE_CRITERIA_HUB = "merge_criteria_hub"
 """The owner's decision D-7 of ADR-1316 for the hub's own merges (ADR-1660 section 5): the workgroup's merge criteria,
 protected branches and separate duties live in the device-held workgroup settings, which the hub cannot read. Off, the
@@ -379,8 +387,12 @@ extended `review.verdict` stores a review record beside the comment and the page
 route and no operation is behind the switch, and off nothing reads or writes them."""
 TASK_TODOS = "task_todos"
 """The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): the table
-`hub.task_todo_item`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`; nothing
-calls it yet, no route and no operation is behind the switch, and off nothing reads or writes them."""
+`hub.task_todo_item`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`. Behind
+the switch: the operation types `task.todo_list`, `task.todo_add`, `task.todo_done` and `task.todo_drop`
+(`agent_hub.records.operations`), the routes of `agent_hub.records.routes`, the sealed kind `task.todo`, and the second
+condition of a finished task - an open to-do holds `task.complete` and the hub's own booking
+(`agent_hub.tasks.completion`). Off, the types are unknown, the routes do not exist, the kind is refused, and a task
+finishes as before; nothing reads or writes the to-dos."""
 FINDING_CLASSES = "finding_classes"
 """The three classes of a finding and the harms of a merge blocker (docs/platform/pull-request-records.md, "Three
 classes of finding"): the prompts, `REVIEW.md`, the hub's writing of to-dos from a record and the changed merge
@@ -406,6 +418,16 @@ for a merge (ADR-1153). The claim of the one review comment of a head
 registration of review records (the operation that stores them and calls `decide_review`) is merged: until then no
 record is written, while the reader already stops parsing review comments and the claim stops, so no review would
 count. Off, every path is as before: the comments decide."""
+WORK_THROUGH = "work_through"
+"""Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
+the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
+`human.approval` or `person.request` of a main session whose `reason` is not one of the rule's reasons with
+`question_needs_reason`, and the guest refuses `AskUserQuestion` of a main session with the same text instead of passing
+it on. The continuation of an early stop of a main session (`agent_hub.earlystop`) is behind it as well: the route
+`GET /v1/device/early-stop-rule` (`feature=WORK_THROUGH`), the device-state field `early_stop_rule_version`, the job
+`earlystop.decide` and the notice kind `early_stop` (`agent_hub.notices.early_stop`). Off, the device state names
+`question_rule` null and leaves out `early_stop_rule_version`, the route does not exist (`404`), the job reads and
+writes nothing and no notice of the kind is listed: every question is passed and every turn end left as before."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -451,6 +473,7 @@ FEATURES = (
     HEAD_READ_INSTALLATION,
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
+    PULL_DECISION_READ,
     PULLS_AGE_FILTER,
     GITHUB_DELIVERY_LEDGER,
     PLACEMENT_FREE_FIGURE,
@@ -469,6 +492,7 @@ FEATURES = (
     TASK_TODOS,
     FINDING_CLASSES,
     RECORDS_DECIDE,
+    WORK_THROUGH,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
@@ -481,6 +505,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "board.profile": WORK_MANAGEMENT,
         "milestone.profile": MILESTONES,
         "milestone.item": MILESTONES,
+        "task.todo": TASK_TODOS,
         "task.worklog": WORK_MANAGEMENT,
         "sprint.profile": WORK_MANAGEMENT,
         "pr.fix_instruction": AUTO_FIX_CONFLICTS,

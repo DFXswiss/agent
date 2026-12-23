@@ -261,6 +261,44 @@
             "accepted"
           ],
           "additionalProperties": false
+        },
+        "todo": {
+          "description": "task.todo_list, task.todo_add and task.todo_done (pull-request-records.md, switch task_todos): the hub's answer, computed when it accepted the registration; the executor returns it as the result, or fails with its error. task.complete with task_todo: the refusal while the task has open to-dos (params_invalid, reason open_todos, with their count), absent otherwise",
+          "anyOf": [
+            {
+              "$ref": "../ops/objects.json#/$defs/result_task_todo_list"
+            },
+            {
+              "$ref": "../ops/objects.json#/$defs/result_task_todo"
+            },
+            {
+              "type": "object",
+              "description": "the work was refused: no such to-do of the task or no listed core repository (not_found), the to-do is not open (params_invalid, reason todo_state), 200 open to-dos (limit_exceeded, reason open_todos_limit), or the parameters do not fit (params_invalid); for task.complete params_invalid with reason open_todos and open_todos",
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "enum": [
+                    "not_found",
+                    "limit_exceeded",
+                    "params_invalid"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z_]{0,31}$"
+                },
+                "open_todos": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 200
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       },
       "required": [

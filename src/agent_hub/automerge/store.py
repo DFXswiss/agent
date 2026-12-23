@@ -663,8 +663,9 @@ setting `on`, or `inherit` with or without the task's mode - `Link.wanted` or `L
 (a candidate shows `waiting`/`unread`, a link the workgroup holds `waiting` with its `blocker`) or a stored `waiting`;
 a stored `merging` (`outcome_pending`), `merged` or `stopped` (`done`) shows itself. Neither the workgroup's switch
 nor its merge account nor the task's mode changes whether it shows `waiting`, only its reason.
-`agent_hub.contexts.store.open_counts` counts the open links of a workgroup by it in one aggregate (ADR-1191 section
-6), so the figure never reads `view` of every open link; a test compares it with `view` link by link."""
+`agent_hub.contexts.store.open_counts` counts the counted open links of a workgroup (one per pull request,
+`agent_hub.contexts.same.counted_link`) by it in one aggregate (ADR-1191 section 6), so the figure never reads `view` of
+every open link; a test compares it with `view` link by link."""
 
 
 def assignment(link: Link) -> dict[str, Any] | None:
