@@ -8,6 +8,7 @@ refusal before the guest made a session writes no journal record and so never ma
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -21,9 +22,12 @@ from agent_runner.contexts import restore as restore_module
 from agent_runner.contexts.checkpoint import Checkpointer
 from agent_runner.contexts.restore import NOTE_MAX, RESTORE_FAILED_LINE, Restored, fit_note, refused_object
 from agent_runner.guestlink.errors import GuestError, GuestRefused, checked_pointers
-from agent_runner.sessions import failure
+from agent_runner.sessions import events, failure
+from agent_runner.sessions import start as starting
 from agent_runner.sessions.extensions import InitialPrompt
+from agent_runner.sessions.service import SessionService
 from agent_runner.sessions.start import Starter, without_speaker
+from agent_runner.startguard import reconcile
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
@@ -565,6 +569,71 @@ def test_a_restored_start_whose_credential_is_refused_marks_the_checkpoint_as_we
         assert "restore" not in await start(ck, 3)
 
     run(rig, body)
+
+
+def test_a_restored_start_set_up_again_on_a_golden_without_its_model_leaves_the_checkpoint_alone(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """decisions/CLI-355.md decision 9, amendment of 2026-12-23: a start that restored a checkpoint is set up
+    again on a VM whose golden lacks the guest change of the session's required model. It ends visibly
+    (`agent_start_failed` with the details `step: model`, `model_guest_change`), but the checkpoint did not cause
+    it: it is neither marked on the device nor named to the hub, and the next start restores it. A genuine start
+    failure of a session that restored a checkpoint still marks it and names it."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        object_id = forge(ck)
+        name_reporting(ck, 2, object_id)
+        assert (await start(ck))["restore"]["object_id"] == object_id  # its agent has not run: `agent_starting`
+
+        async def unknown(_env: Any, _desired: Any, _choice: Any, _vm_id: str | None) -> Any:
+            raise starting._unknown_model("claude-opus-5-6", "CLI-355-default-models")
+
+        monkeypatch.setattr(starting, "known_model", unknown)
+        service = SessionService(ck.pk.kit.session_env)
+        await reconcile._start_again(env.context, service, await ck.pk.kit.stored(session_id(2)))
+        await asyncio.gather(*getattr(env.context, reconcile.STOPS, set()))
+        monkeypatch.undo()
+        assert (await ck.pk.kit.transitions(session_id(2)))[-1] == ("failed", "agent_start_failed")
+        [failed] = [item for item in await ck.pk.kit.of_kind("session_transition") if item["state"] == "failed"]
+        assert "restored_object" not in failed
+        expected = f"start_restart_failed session_id={session_id(2)} code=agent_start_failed"
+        assert any(expected in line for line in ck.lines), ck.lines
+        details = (await status_events(ck, 2))[-1]["details"]
+        assert (details["step"], details["model_guest_change"]) == ("model", "CLI-355-default-models")
+        async with env.pool.connection() as conn:
+            assert await store.restore_failures(conn, TASK, object_id) == 0
+            assert await store.unstarted_restore(conn, session_id(2)) == object_id
+        # the next start restores the same checkpoint
+        name_reporting(ck, 3, object_id)
+        assert (await start(ck, 3))["restore"]["object_id"] == object_id
+        # a genuine start failure of that session marks the checkpoint and names it to the hub
+        session_env = ck.pk.kit.session_env
+        async with session_env.transaction() as tx:
+            await events.fail(
+                tx, session_env.outbox, session_id(3), "agent_start_failed", at=session_env.at(), report_restore=True
+            )
+        third = [
+            item.get("restored_object")
+            for item in await ck.pk.kit.of_kind("session_transition")
+            if item["state"] == "failed" and item["session_id"] == session_id(3)
+        ]
+        assert third == [object_id]
+        async with env.pool.connection() as conn:
+            assert await store.restore_failures(conn, TASK, object_id) == 1
+
+    run(rig, body)
+
+
+def test_only_a_failure_at_the_model_step_is_decided_before_the_guest() -> None:
+    """`failure.model_step`: the golden's missing guest change and the hub's missing decision of a model; no other
+    failure, and no failure without details."""
+    assert failure.model_step(failure.model_details("claude-opus-5-6", "CLI-355-default-models"))
+    assert failure.model_step({"step": "model", "decision_missing": "model_guest_changes"})
+    assert not failure.model_step(failure.vm_details("capacity_exhausted", "disk"))
+    refused = GuestRefused("credential", 500, "sandbox_failed")
+    assert not failure.model_step(failure.guest_details("credential", refused))
+    assert not failure.model_step(None)
 
 
 def test_a_refusal_at_another_field_is_no_older_guest() -> None:

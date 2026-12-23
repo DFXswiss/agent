@@ -98,6 +98,10 @@ RESULTS: list[bool] = []
 
 def test_a_notice_is_read_only_in_its_form() -> None:
     assert delivery.notice_of(NOTICE) == delivery.Notice(KEY, "monitor", SESSION, PROMPT, TEXT, LINE, (OLDER, KEY))
+    # #2310: the turn a notice answers is read with it, from 1 to the contract's largest
+    for turn in (1, delivery.TURN_MAX):
+        read = delivery.Notice(KEY, "monitor", SESSION, PROMPT, TEXT, LINE, (OLDER, KEY), turn)
+        assert delivery.notice_of({**NOTICE, "turn": turn}) == read
     broken = [
         "x",
         {**NOTICE, "id": "x"},
@@ -111,6 +115,12 @@ def test_a_notice_is_read_only_in_its_form() -> None:
         {**NOTICE, "line": "a\nb"},
         {**NOTICE, "line": ""},
         {**NOTICE, "line": None},
+        # #2310: a turn outside the contract (`delivery.TURN_MAX`): not an integer of 1 to 2**31 - 1
+        {**NOTICE, "turn": 0},
+        {**NOTICE, "turn": True},
+        {**NOTICE, "turn": "4"},
+        {**NOTICE, "turn": 2**31},
+        {**NOTICE, "turn": -1},
     ]
     assert [delivery.notice_of(value) for value in broken] == [None] * len(broken)
 

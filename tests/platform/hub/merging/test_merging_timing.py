@@ -349,6 +349,12 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
             {"org": org, "repo": "dfxswiss/wallet-api", "base": "b-7", "recheck": now},
         ),
         "mergepolicy.engine._ROW": (merge_engine._ROW, (MEASURED_REQUEST,)),
+        # the same read with the review columns, while the switch `records_decide` is on
+        "mergepolicy.engine._ROW_RECORDED": (merge_engine._ROW_RECORDED, (MEASURED_REQUEST,)),
+        # with the pull request's open merge blockers, while the switch `finding_classes` is on (ADR-2294), alone and
+        # beside the review columns
+        "mergepolicy.engine._ROW_BLOCKERS": (merge_engine._ROW_BLOCKERS, (MEASURED_REQUEST,)),
+        "mergepolicy.engine._ROW_RECORDED_BLOCKERS": (merge_engine._ROW_RECORDED_BLOCKERS, (MEASURED_REQUEST,)),
         # the refusal of a running request with every blocker it may keep (ADR-1822), rolled back after each call
         "executor._end (refused, 20 blockers)": (
             executor._UPDATE.format(sets=executor.END_SETS),

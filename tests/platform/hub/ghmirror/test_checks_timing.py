@@ -27,7 +27,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.ghmirror import checkstore, ci, projector, rebuild
+from agent_hub.ghmirror import checkstore, ci, projector, rebuild, store
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.ghmirror.support import retotal
 from tests.platform.hub.ghmirror.test_timing import RAW, REPOS, SEEDED, SLOWEST, _each_call, _name, _seed, _uses
@@ -200,7 +200,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
             HEADS * 10 + 9, MIDDLE_REPO, MIDDLE_SHA, "context-1", "success", "hub[bot]", 2, later, later,
         ),
         # a replay's close of an object's reasons up to its delivery, by the partial index of the open reasons
-        checkstore.REPLAY_CLOSE: (later, 2, "check_run", 70, 2),
+        store.REPLAY_CLOSE: (later, 2, "check_run", 70, 2),
     }  # fmt: skip
     for statement, params in writes.items():
         _uses(writer, statement, params)
@@ -251,7 +251,9 @@ def _unheld(writer: psycopg.Connection[Any]) -> None:
     cases = {"closed_reasons": ((1, f"{WORST:040x}"), False), "record": ((1, MATCH_SHA), True)}
     for label, (params, held) in cases.items():
         _uses(writer, ci.UNHELD, params, "gh_sync_reason_head")
-        assert writer.execute(ci.UNHELD, params).fetchone()[0] is held
+        found = writer.execute(ci.UNHELD, params).fetchone()
+        assert found is not None
+        assert found[0] is held
         _each_call(f"ci.UNHELD {label}", functools.partial(_fetch, writer, ci.UNHELD, params))
     newest = writer.execute(ci.WORKFLOW_RUNS, (1, f"{WORST:040x}", ci.MAX_ROWS + 1)).fetchall()
     assert len(newest) == ci.MAX_ROWS + 1

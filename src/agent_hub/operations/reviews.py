@@ -17,6 +17,12 @@ is owed, not a repetition: a Review 2 is no repetition of a posted one with the 
 known and differ (`other_model`). An unknown model on either side keeps it a repetition (fail closed); a Review 1 names
 no model, its result stays its `defects` alone.
 
+While the switch `finding_classes` is on (ADR-2294), a Review 2 names `merge_blockers` in place of `blocks_merge`, equal
+to its `defects`, so its result is its `defects` and its claim keeps `blocks_merge` null (`result_flag`). Only a posted
+review the guard reads in the switch's current state is compared (`readable`): one of the other shape - posted before
+the switch turned on or off on the same head - holds no result, so its replacement is owed, never a repetition, and the
+live claim of the other shape (`blocks_merge` true or false against null) never holds it either.
+
 The hub never sees the parameters of an operation (they travel in the encrypted `operation.params` event) and does not
 read GitHub, so it decides on the facts the registering device read at GitHub and names in plaintext (`review_once` of
 the registration, `contracts/api/device-operations.request.json`):
@@ -87,7 +93,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import psycopg
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, model_validator
 
 from agent_hub.auth.fields import B64u32, Strict
 from agent_hub.operations import dedupe
@@ -119,13 +125,28 @@ may send a registration built from the comments it read (`agent_runner.operation
 registration whose facts predate that comment arrives after it."""
 
 
+def _one_signal(item: Strict) -> None:
+    """Exactly one of `blocks_merge` and `merge_blockers` (the contract's `oneOf`, ADR-2294): facts without either, or
+    with both, are outside the contract (`request_invalid`), as facts without `blocks_merge` were before."""
+    named = item.model_fields_set
+    if ("blocks_merge" in named) == ("merge_blockers" in named):
+        raise ValueError("exactly one of blocks_merge and merge_blockers")
+
+
 class PostedReview(Strict):
-    """A review comment of the same kind and head the pull request already holds."""
+    """A review comment of the same kind and head the pull request already holds: `blocks_merge`, or while the switch
+    `finding_classes` is on either it or `merge_blockers` (`shaped`, ADR-2294)."""
 
     comment_id: Annotated[int, Field(ge=1, le=2**53 - 1)]
     defects: Count | None
-    blocks_merge: bool | None
+    blocks_merge: bool | None = None
+    merge_blockers: Count | None = None
     model: Model | None = None
+
+    @model_validator(mode="after")
+    def _signal(self) -> PostedReview:
+        _one_signal(self)
+        return self
 
 
 class PullTag(Strict):
@@ -143,16 +164,74 @@ class ReviewFacts(Strict):
     run: Literal["first", "second"] | None
     head: Sha | None
     defects: Count | None
-    blocks_merge: bool | None
+    blocks_merge: bool | None = None
     posted: Annotated[list[PostedReview], Field(max_length=POSTED_MAX)] | None
     pull: PullTag | None
     model: Model | None = None
+    merge_blockers: Count | None = None
+
+    @model_validator(mode="after")
+    def _signal(self) -> ReviewFacts:
+        _one_signal(self)
+        return self
 
 
 def blocks(run: str | None, blocks_merge: bool | None) -> bool | None:
     """The `blocks_merge` that is part of a review's result: that of Review 2 (null: its block names none), never one of
     Review 1, whose result is its `defects` alone (module docstring)."""
     return blocks_merge if run == "second" else None
+
+
+def counted(item: ReviewFacts | PostedReview) -> bool:
+    """The review's block carries the count `merge_blockers` in place of `blocks_merge` (ADR-2294)."""
+    return "merge_blockers" in item.model_fields_set
+
+
+def _shaped(item: ReviewFacts, classes: bool, *, second: bool = False) -> bool:
+    """`blocks_merge` alone while the switch `finding_classes` is off, as before ADR-2294. While it is on a new
+    Review 2 (`second`) names `merge_blockers` alone, in place of `blocks_merge`, equal to its `defects` when read (the
+    guard's rule, so its count is its result, `result_flag`); every other review exactly one of the two (Review 1
+    names `blocks_merge` null as before)."""
+    named = item.model_fields_set
+    if not classes:
+        return "blocks_merge" in named and "merge_blockers" not in named
+    if second:
+        known = item.merge_blockers is None or item.defects is None or item.merge_blockers == item.defects
+        return "merge_blockers" in named and "blocks_merge" not in named and known
+    return ("blocks_merge" in named) != ("merge_blockers" in named)
+
+
+def shaped(facts: ReviewFacts, *, classes: bool) -> bool:
+    """The facts of a registration name the merge signal in the shape of the switch `finding_classes` (`_shaped`); a
+    registration of another shape is refused with `OUTDATED_CODE` (`refusal`). A posted review may be of either shape
+    (each names exactly one signal, `_one_signal`): a comment of the other shape was posted while the switch was in its
+    other state, and `readable` leaves it out instead of refusing the registration that replaces it."""
+    return _shaped(facts, classes, second=facts.run == "second")
+
+
+def readable(item: PostedReview, run: str | None, classes: bool) -> bool:
+    """A posted review the guard reads in the switch's current state (ADR-2294), so `repeated` compares it: while
+    `finding_classes` is on, a Review 2 block with a boolean `blocks_merge` (a v2 block of before the switch) is no
+    review the guard counts, and one with `merge_blockers` only when the count equals its `defects` (or is unread: fail
+    closed); while it is off, a block with `merge_blockers` is no review the guard counts. A posted review of the other
+    shape is left out: it holds no result, so the review that replaces it on the same head is no repetition of it.
+    A Review 2 that names neither (schema v1, `blocks_merge` null) is read in both states, and so is every Review 1,
+    whose result is its `defects` alone."""
+    if run != "second":
+        return True
+    if counted(item):
+        known = item.merge_blockers is None or item.defects is None or item.merge_blockers == item.defects
+        return classes and known
+    return not (classes and item.blocks_merge is not None)
+
+
+def result_flag(run: str | None, item: ReviewFacts | PostedReview) -> bool | None:
+    """The flag that is part of a review's result, as `repeated` compares it and the claim keeps it
+    (`hub.review_claim.blocks_merge`): `blocks_merge` of a Review 2 of the older shape (`blocks`); null for a Review 2
+    that carries `merge_blockers`, whose count equals its `defects` (`_shaped`, `readable`), so `defects` alone is its
+    result and its claim never matches a live claim of the older shape with the same `defects` (true or false) - the
+    switch can turn on or off on an unchanged head without a stranded review; null for Review 1."""
+    return None if counted(item) else blocks(run, item.blocks_merge)
 
 
 def model_of(run: str | None, model: str | None) -> str | None:
@@ -167,22 +246,50 @@ def other_model(run: str | None, new: str | None, posted: str | None) -> bool:
     return first is not None and second is not None and first != second
 
 
-def repeated(facts: ReviewFacts) -> bool:
-    """A review whose repetition cannot be ruled out: a fact that was not read, or a posted review of the same kind and
-    head with the same result - the same number of defects and, for Review 2, the same `blocks_merge` - that is not a
-    Review 2 of another known model (`other_model`), or with an unknown number of defects."""
-    if facts.run is None or facts.head is None or facts.defects is None or facts.posted is None or facts.pull is None:
+def _unread_count(run: str | None, item: ReviewFacts | PostedReview) -> bool:
+    """A Review 2 that carries `merge_blockers` whose count did not read (null): its result is unknown."""
+    return run == "second" and counted(item) and item.merge_blockers is None
+
+
+def repeated(facts: ReviewFacts, *, classes: bool = False) -> bool:
+    """A review whose repetition cannot be ruled out: a fact that was not read (also a count of merge blockers), or a
+    posted review the guard reads in the switch's state `classes` (`readable`; one of the other shape is left out) of
+    the same kind and head with the same result - the same number of defects and, for Review 2, the same flag
+    (`result_flag`) - that is not a Review 2 of another known model (`other_model`), or with an unknown number of
+    defects or count."""
+    unread = facts.run is None or facts.head is None or facts.defects is None or facts.pull is None
+    posted_reviews = facts.posted
+    if posted_reviews is None:
+        return True  # the device did not read the posted reviews: a repetition cannot be ruled out (fail closed)
+    if unread or _unread_count(facts.run, facts):
         return True
-    flag = blocks(facts.run, facts.blocks_merge)
+    flag = result_flag(facts.run, facts)
     return any(
         posted.defects is None
+        or _unread_count(facts.run, posted)
         or (
             posted.defects == facts.defects
-            and blocks(facts.run, posted.blocks_merge) == flag
+            and result_flag(facts.run, posted) == flag
             and not other_model(facts.run, facts.model, posted.model)
         )
-        for posted in facts.posted
+        for posted in posted_reviews
+        if readable(posted, facts.run, classes)
     )
+
+
+RECORDED_PULL = (
+    "SELECT 1 FROM hub.pr_link_watch w JOIN hub.core_repo r ON r.id = w.repo_id"
+    " WHERE w.wg_id = %s AND w.epoch = %s AND w.tag = %s AND r.unlisted_at IS NULL AND r.coordinated"
+)
+"""The pull request of a review comment's link tag is one of a listed coordinated core repository: the watch of the
+workgroup's link with that tag names it (`hub.pr_link_watch.repo_id`, primary key), so its review is a record while
+the switch `records_decide` is on (`claim`)."""
+
+
+def recorded(connection: Connection, pull: PullTag, wg_id: UUID) -> bool:
+    """The review comment's pull request is one whose review the record decides (`RECORDED_PULL`); a tag no link of the
+    workgroup names, or a pull request of another repository, is not (its comment still decides)."""
+    return connection.execute(RECORDED_PULL, (wg_id, pull.epoch, pull.tag)).fetchone() is not None
 
 
 def claim(
@@ -193,6 +300,7 @@ def claim(
     wg_id: UUID,
     operation: UUID,
     now: datetime,
+    records: bool = False,
 ) -> bool:
     """Record the review of an operation the hub accepts (module docstring, "Two registrations"): one live row of
     `hub.review_claim` per workgroup, pull request, head, kind, result - `defects` and, for Review 2, `blocks_merge`
@@ -204,10 +312,17 @@ def claim(
     and kind, so two such registrations are serialized), so this one is refused with `CODE`. A live row whose model
     was never recorded (`model_read` false) stops holding a Review 2 of a known model once its operation succeeded
     `SETTLED` ago or earlier (module docstring); a row without its operation holds. Every other operation claims
-    nothing (True)."""
+    nothing (True). With `records` (the switch `records_decide`), a review comment of a pull request whose review the
+    record decides (`recorded`) claims nothing either: the uniqueness of the review record of its run and head
+    (`hub.pull_record`, `agent_hub.records.store.insert_record`, `review_recorded`) takes the claim's place, and the
+    comment decides nothing."""
     if operation_type not in REVIEW_TYPES or facts is None or not facts.review or facts.pull is None:
         return True  # no review, or one `refusal` refused already (`repeated`: a review without `pull`)
-    flag = blocks(facts.run, facts.blocks_merge)
+    if records and recorded(connection, facts.pull, wg_id):
+        return True
+    # ADR-2294: null for a review that carries `merge_blockers` (its count is its `defects`), so a live claim of the
+    # other shape on the same head never holds it (`result_flag`)
+    flag = result_flag(facts.run, facts)
     model = model_of(facts.run, facts.model)
     read = "model" in facts.model_fields_set
     pull = facts.pull
@@ -264,15 +379,18 @@ def release_ended(connection: Connection, operation: UUID, now: datetime) -> Non
     release(connection, operation, now)
 
 
-def refusal(operation_type: str, facts: ReviewFacts | None, *, announced: bool) -> str | None:
+def refusal(operation_type: str, facts: ReviewFacts | None, *, announced: bool, classes: bool = False) -> str | None:
     """The error code of the hub's refusal for a repeated review comment, None when it does not refuse (module
     docstring): `OUTDATED_CODE` without facts from a device that `announced` the feature `review.once` (none from
-    another device, older than ADR-1145), `CODE` for a review that repeats one of the same kind and head - whatever the
-    device announced."""
+    another device, older than ADR-1145) and for facts whose merge signal is not in the shape of the switch
+    `finding_classes` (`classes`, `shaped`, ADR-2294), `CODE` for a review that repeats one of the same kind and head -
+    whatever the device announced."""
     if operation_type not in REVIEW_TYPES:
         return None
     if facts is None:
         return OUTDATED_CODE if announced else None
+    if not shaped(facts, classes=classes):
+        return OUTDATED_CODE
     if not facts.review:
         return None
-    return CODE if repeated(facts) else None
+    return CODE if repeated(facts, classes=classes) else None

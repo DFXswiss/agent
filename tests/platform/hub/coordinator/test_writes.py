@@ -20,6 +20,7 @@ from agent_hub import github_access
 from agent_hub.coordinator import machine, texts, writes
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.features import Switches
 from agent_hub.merging import jobs as merging_jobs
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
@@ -148,7 +149,8 @@ def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(ops: Ops
     kind, target, body = writer.calls[-1]
     assert (kind, body) == ("comment", texts.hub_closing_comment(closing, REPO, NUMBER))
     # the job function takes the executor's writer of the process
-    assert writes.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now)) == {}
+    off = SimpleNamespace(features=Switches("dev"))
+    assert writes.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=off)) == {}
 
 
 def test_a_write_that_no_longer_applies_is_stale_and_a_refusal_is_kept(ops: Ops, writer: Writer) -> None:

@@ -344,6 +344,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_need": ("latest", "one row per subscription record while it needs something (SUB-NEED)"),
         "subscription_transfer": ("entity", "one row per transfer job an admin started (ADR-1892)"),
         "subscription_transfer_item": ("entity", "one row per record of a transfer job, at most 200 (ADR-1892)"),
+        "subscription_address": (
+            "record",
+            "the sealed addresses of a subscription per organization, appended by a writer only where one is missing"
+            " or another and by a person's login with a new account, append-only (ADR-1892 section 6c)",
+        ),
         "hosted_orchestrator": (
             "latest",
             "one row per user: the task of the user's hosted orchestrator, for the previous hub code (ADR-320)",
@@ -659,6 +664,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "merge_request": (
             "entity",
             "one per merge a person or the hub asked for, at most one live per pull request (ADR-1660)",
+        ),
+        "ci_start": (
+            "entity",
+            "one per start of heavy checks a member asked for, at most one open per pull request head",
         ),
         "merge_operation": (
             "record",
@@ -1010,6 +1019,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per device: the newest report of its minimal VM launcher (ML-03), replaced by the next every 15 s;"
             " a replaced version, instances, images or evidence snapshot is kept in row_history, the moving figures of"
             " capacity and health are not",
+        ),
+        "guest_link": (
+            "record",
+            "one per link of a work VM's guest to the hub (ML-06, 20261223113814_guest_link), made once when its"
+            " device started the VM and never deleted (E-66); grows with the work VMs started while the switch"
+            " guest_hub_link is on; its newest health report is kept in the row and replaced by the next; readers load"
+            " one link by its ID, one code by its hash, the recent links of one device or the links it made lately"
+            " (indexes guest_link_enroll, guest_link_seen, guest_link_made)",
         ),
         "ci_handover": (
             "record",

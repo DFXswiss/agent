@@ -43,6 +43,7 @@ from agent_runner.ci.link import serve
 from agent_runner.ci.links import HubPulls
 from agent_runner.ci.placed import Placer, keys_of
 from agent_runner.ci.repos import repo_name
+from agent_runner.ci.starts import HubStarts
 from agent_runner.github import budgets as github_budgets
 from agent_runner.registry import TaskSpec
 from agent_runner.sessions.events import session_event
@@ -148,6 +149,17 @@ def placer_for(context: Any, env: Any) -> Placer | None:
     return Placer(contexts.hub, keys_of(env.db, env.storage_key), lambda text: _line(context, text))
 
 
+def starts_for(context: Any) -> HubStarts | None:
+    """The hub's starts of heavy checks of the device's organizations (`ci.starts`,
+    docs/platform/pull-request-records.md "The comments end"); None while the device is not enrolled."""
+    from agent_runner.contexts.env import contexts_for  # noqa: PLC0415 - the context area imports the session service
+
+    contexts = contexts_for(context)
+    if contexts is None:
+        return None
+    return HubStarts(contexts.hub, lambda text: _line(context, text))
+
+
 async def run_ci(context: Any) -> None:
     found = settings(context.config.home)
     if found is None:
@@ -195,6 +207,7 @@ async def run_ci(context: Any) -> None:
         emit=emit,
         budgets=lambda body: github_budgets.exchange(context, body),  # ADR-1051: the controller's budgets
         placer=placer_for(context, env),  # ML-20: a check without room here goes to a device with room
+        starts=starts_for(context),  # the hub's starts of heavy checks (agent_hub.cistart)
     )
     server = await serve(found.socket, area.handle, gid=found.gid, failed=failed)
     setattr(context, AREA_ATTRIBUTE, area)
