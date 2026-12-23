@@ -280,7 +280,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "device_vm_queue": ("latest", "one row per device: its newest VM start queue (at most 100 entries)"),
         "metric_latest": (
             "latest",
-            "one row per sampled device, VM, session and work VM: the key of its newest sample",
+            "one row per sampled device, VM, session and work VM: the key and six figures of its newest sample",
         ),
         "task_counter": ("latest", "one row per org: the next task number"),
         "session_open_count": (
