@@ -305,7 +305,8 @@ The rules of the code the order rests on:
 - The switch `github_hook_kinds` changes nothing for a delivery signed with an `owner` hook (`agent_hub.webhooks.routes._app_path`), and every hook of production is one today.
   While it is off, an `app` hook is checked as an `owner` hook of the account the App belongs to.
 - The binding an `app` hook's delivery needs (`store.BOUND_LOCK`) is no binding of a webhook: it is an organization's choice of the installation the hub acts with through the App (`hub.github_app.installation_id` and `account_id`, ADR-1759 section 1, `agent_hub.dfx_app.binding`), and an `app` hook's delivery of an installation no public organization chose is refused with the reason `installation`.
-  For the provider's organization (the hub's setting `AGENT_HUB_CORE_REPOS_ORG`) the provider checks that choice at every verification: no choice (`installation_unbound`), two different choices (`installation_ambiguous`) or a choice other than the setting `AGENT_HUB_DFX_APP_INSTALLATION_ID` (`installation_mismatch`) refuses every operation of the provider - the merges, the coordination writes, the approval check and the ledger's reads through it (`agent_hub.dfx_app.provider.DfxAppProvider.verify`).
+  For the provider's organization (the hub's setting `AGENT_HUB_CORE_REPOS_ORG`) the provider checks that choice at every verification (`agent_hub.dfx_app.provider.DfxAppProvider.verify`).
+  No choice (`installation_unbound`), two different choices (`installation_ambiguous`) or a choice other than the setting `AGENT_HUB_DFX_APP_INSTALLATION_ID` (`installation_mismatch`) refuses every operation of the provider: the merges, the coordination writes, the approval check and the ledger's reads through it.
   The provider accepts only an installation on an account of type Organization.
 - The alarm `agent-hub-github-hook-silent` counts only `owner` hooks: an owner with open pull requests none of whose active `owner` hooks had a delivery for 30 minutes - a hook without any delivery counted from its creation - is alarmed (`agent_hub.github_budgets.store.owners`, `view.HOOK_SILENT_S`).
   An `app` hook is not part of it.
@@ -388,7 +389,8 @@ It keeps the App's webhook on an `owner` hook; its only deadline is the one betw
 
 Never:
 
-- change or clear the installation choice of the provider's organization (`PUT /v1/github-identities/{id}/installation` on its company record of the App), and never give that organization a second company record of the App with another choice: a missing, different or ambiguous choice refuses every operation of the provider - merges, coordination writes, the approval check and the ledger's reads through it (`DfxAppProvider.verify`);
+- change or clear the installation choice of the provider's organization (`PUT /v1/github-identities/{id}/installation` on its company record of the App), and never give that organization a second company record of the App with another choice;
+  a missing, different or ambiguous choice refuses every operation of the provider - merges, coordination writes, the approval check and the ledger's reads through it (`DfxAppProvider.verify`);
 - retire or let lapse the `owner` hook the main organization's organization webhook or the App's webhook is signed with, and never create another `owner` hook of the main organization without entering its secret in every webhook signed with the older one within 86 400 seconds;
 - move the App's webhook to the `app` hook before S5 is active in production, because the `app` hook's copies, among them the `check_run` and `check_suite` actions only the App receives, do not reach the pull reader before S5;
 - retire the older `owner` hook by hand before step 3a's check holds;
