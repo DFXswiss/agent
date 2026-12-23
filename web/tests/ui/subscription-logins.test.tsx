@@ -16,6 +16,7 @@ import { actor } from '../core/log/world';
 import type { CredWorld } from '../core/credentials/world';
 import { A, body, ORG, reading, SubHub, TOKEN, world } from '../core/credentials/sub-hub';
 import { mount } from './chat-world';
+import { adminPrivateTexts, configured } from './admin-private';
 
 interface Sent {
   id: string;
@@ -76,7 +77,9 @@ function device(t: CredWorld) {
   return { sent, respond, refuse: (error: HubError | null) => (refuse = error) };
 }
 
-async function page(options: { features?: string[]; seed?: (hub: SubHub, t: CredWorld) => Promise<void> } = {}) {
+async function page(
+  options: { features?: string[]; seed?: (hub: SubHub, t: CredWorld) => Promise<void>; locale?: 'en' | 'de' } = {},
+) {
   const { t, hub } = await world();
   await options.seed?.(hub, t);
   t.client.on('GET /v1/me/devices', () => ({
@@ -93,7 +96,7 @@ async function page(options: { features?: string[]; seed?: (hub: SubHub, t: Cred
     ],
   }));
   const d = device(t);
-  mount(t, [{ path: '/s', element: <SubscriptionManager /> }], '/s');
+  mount(t, [{ path: '/s', element: <SubscriptionManager /> }], '/s', options.locale);
   return { t, hub, d };
 }
 
@@ -591,3 +594,29 @@ describe('the login dialog', () => {
     expect(within(card).getByTestId('subuse.pool')).toBeChecked();
   });
 });
+
+describe("the note on a release for an admin's private organization (ADR-1907)", () => {
+  for (const [locale, text] of adminPrivateTexts) {
+    it(`editing the use shows it only while the hub has the switch on (${locale})`, async () => {
+      const { t } = await withCardIn(locale);
+      const card = await screen.findByTestId(`subcard.${A}`);
+      choose(card, 'use');
+      fireEvent.click(within(card).getByTestId('subuse.shared'));
+      expect(within(card).getByTestId(`subuse.org.${t.org}`)).toBeVisible();
+      // an older hub's configuration names no such switch, and a hub with it off: no note
+      for (const on of [undefined, false] as const) {
+        configured(t, on);
+        expect(within(card).queryByTestId('subuse.admin-private')).toBeNull();
+      }
+      configured(t, true);
+      expect(within(card).getByTestId('subuse.admin-private')).toHaveTextContent(text);
+      configured(t, false);
+      expect(within(card).queryByTestId('subuse.admin-private')).toBeNull();
+    });
+  }
+});
+
+/** `withCard` in the locale `locale`. */
+function withCardIn(locale: 'en' | 'de') {
+  return page({ seed: (hub) => hub.add(A, body({ name: 'Team' }), { reading: reading(10) }), locale });
+}
