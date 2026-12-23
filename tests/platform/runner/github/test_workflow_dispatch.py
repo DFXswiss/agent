@@ -603,15 +603,36 @@ def test_the_executor_holds_the_checked_head() -> None:
     error, _posted = dispatch_with(started, run=(200, {"id": 77, "head_sha": "c" * 40}), cancel=(409, {"message": "x"}))
     assert isinstance(error, OperationFailed)
     assert error.message == dispatch.NOT_CANCELLED.format(run_id=77, head="c" * 40, url=url)
-    # the run's head cannot be read (no run, no head): cancelled as well
-    for run in ((404, {"message": "Not Found"}), (200, {"id": 77, "head_sha": None})):
-        error, _posted = dispatch_with(started, run=run)
-        assert isinstance(error, OperationFailed)
-        assert error.message == dispatch.OTHER_HEAD.format(run_id=77, head="an unreadable head")
-        assert CANCELS == ["/repos/octo-org/hello/actions/runs/77/cancel"]
     # a GitHub without the run details (204): only the read of the tip holds the head, no run is read or cancelled
     found, posted = dispatch_with(httpx.Response(204), run=(500, {}))
     assert (found["run_id"], found["note"], len(posted), CANCELS) == (None, dispatch.NO_RUN_ID, 1, [])
+
+
+def test_a_run_whose_head_github_does_not_name_yet_is_kept_and_named_unconfirmed() -> None:
+    """Evidence run of #2149 (2026-12-22, 22:57Z): GitHub answers the dispatch before every replica lists the run, so
+    the one read right after it found no run, and a run on the checked head was refused as one on "an unreadable head"
+    (its cancel failed and it ran to its success). Such a run is neither refused nor cancelled and the device reads it
+    no second time (E-76, E-93): the operation succeeds and names the run unconfirmed in `note`. A run of another head
+    is still cancelled and refused (ADR-1259 section 4, amendment of 2026-12-23)."""
+    url = "https://github.example/octo-org/hello/actions/runs/77"
+    started = httpx.Response(200, json={"workflow_run_id": 77, "html_url": url})
+    for run in ((404, {"message": "Not Found"}), (200, {"id": 77, "head_sha": None}), (500, {})):
+        found, posted = dispatch_with(started, run=run)
+        assert found == {
+            "run_id": 77,
+            "html_url": url,
+            "workflow": VISUAL,
+            "ref": "feature",
+            "head_sha": CHECKED,
+            "note": dispatch.UNCONFIRMED.format(run_id=77),
+        }
+        assert (len(posted), CANCELS) == (1, [])
+        assert READS.count("/repos/octo-org/hello/actions/runs/77") == 1  # one read, never a second
+    assert not hasattr(dispatch, "RUN_READ_DELAYS")  # no retry schedule of the device
+    error, _posted = dispatch_with(started, run=(200, {"id": 77, "head_sha": "c" * 40}))
+    assert isinstance(error, OperationFailed)
+    assert error.message == dispatch.OTHER_HEAD.format(run_id=77, head="c" * 40)
+    assert READS.count("/repos/octo-org/hello/actions/runs/77") == 1
 
 
 # -- the pipeline with the GitHub double (the hub's check H4c emulated: `run10_kit.Links`) --------------------------

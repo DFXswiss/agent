@@ -37,10 +37,12 @@ REVIEW_PROMPT = (
     ' review comment of run {run} for exactly this head with github.comment and "a38_review": true and give'
     " review.verdict passed for exactly this head. If the pull request's head is no longer {head}, stop and say so."
 )
-"""The fixed prompt of a review run: Review 1 runs until it finds no defect and only then posts its comment, as today
-(images/harness/RULES.md before ADR-1417). Review 2 runs the same way under the rights profile `review` (ADR-1882):
-that profile writes nothing on GitHub, so its subagent answers with the comment and the session posts it
-(`REVIEW2_POSTING`, `REVIEW2_LOOP`)."""
+"""The fixed prompt of a review run: Review 1 runs until it finds no defect and only then gives its comment, as today
+(images/harness/RULES.md before ADR-1417). Review 1, and Review 2 where the central policy governs it (ADR-1882), run
+under the rights profile `review`, which writes nothing on GitHub, so the subagent answers with the comment and the
+session posts it (`REVIEW2_ANSWER`, `REVIEW2_LOOP`; for Review 1 the amendment of 2026-12-23 of ADR-1417 section 6:
+in the evidence run of #2149 the job told the subagent to post, which its profile refused). A Review 2 outside the
+policy keeps the job before it: its subagent posts its own comment (`REVIEW2_POSTING`, `REVIEW_LOOP`)."""
 REVIEW2_POSTING = (
     ' review comment of run {run} for exactly this head with github.comment and "a38_review": true and give'
     " review.verdict passed for exactly this head."
@@ -49,7 +51,8 @@ REVIEW2_ANSWER = (
     " review comment of run {run} for exactly this head as your whole answer, unchanged, and give review.verdict passed"
     " for exactly this head; post nothing on GitHub yourself (your rights profile review writes nothing there)."
 )
-"""Review 2's replacement of the posting sentence (`REVIEW2_POSTING`) of `REVIEW_PROMPT` (ADR-1882)."""
+"""The replacement of the posting sentence (`REVIEW2_POSTING`) of `REVIEW_PROMPT` for a subagent of the profile
+`review` (`answers`): Review 1, and Review 2 where the policy governs it (ADR-1882)."""
 REVIEW2_PROFILE = "review"
 """The rights profile of the Review 2 subagent (ADR-1882, `agent_hub.agents.review_child.PROFILE`): it reads, reviews
 and runs, writes nothing, and only with it does the preferred model of an accepted program get its own combination,
@@ -132,8 +135,9 @@ RERUN_STEPS = (
 """The job `rerun` (ADR-1467): the cheapest bounded job that re-runs a red run once, as long as the hub cannot re-run it
 itself (ADR-1417 section 6, open decision D-1 of ADR-1316)."""
 REVIEWING_STEP = (
-    "2. {title} of this head may still be running in your review subagent: let it run to its end - when it posted its"
-    " review comment there is nothing more to do; when it lists defects, fix them and push as its review job says."
+    "2. {title} of this head may still be running in your review subagent: let it run to its end - when it answers with"
+    ' its review comment, post that text unchanged with github.comment and "a38_review": true, and when it posted the'
+    " comment itself there is nothing more to do; when it lists defects, fix them and push as its review job says."
     " Change nothing else and read no logs: the hub reads the result of the re-run and gives a fix job only when a"
     " check of this head fails again."
 )
@@ -181,7 +185,16 @@ def _printable(path: str) -> str:
 
 
 def _conflict(order: Order, call: str) -> list[str]:
-    """The conflict job: with the hub's list of the files both sides changed (ADR-1469), else that of ADR-1417."""
+    """The conflict job: with the hub's list of the files both sides changed (ADR-1469), else that of ADR-1417; or the
+    base merge of a head whose merge state stayed unknown (`machine.MERGE_UNKNOWN`, point 4a)."""
+    if order.reason == machine.MERGE_UNKNOWN:
+        minutes = int(machine.MERGE_WAIT.total_seconds() // 60)
+        first = (
+            f"1. GitHub has not reported whether this head merges into its base for {minutes} minutes, so the hub"
+            f" orders no review: call github.merge_base with {call}. When it answers up_to_date, change nothing, say so"
+            " and end your turn."
+        )
+        return [first, CLEAN.replace("3. ", "2. ", 1), CLEAN_COMMIT.replace("4. ", "3. ", 1)]
     if order.paths is None:
         return [f"1. GitHub reports a merge conflict: call github.merge_base with {call}.", *CONFLICT_STEPS]
     paths, total = order.paths, cast(int, order.overlap)
@@ -281,11 +294,7 @@ def review_prompt(order: Order, repo: str, number: int) -> str:
     """The fixed prompt of the review run of `order`; for a scoped Review 1 the fixed prompt with the hub's scope
     (`SCOPE_PROMPT`, the moved merge base, the earlier findings, the record line and the touched files, one a line)."""
     run = cast(int, order.run)
-    prompt = REVIEW_PROMPT.format(title=RUN_TITLE[run], run=run, repo=repo, number=number, head=order.head)
-    if run == 2 and review2_model(repo, order.base) is not None:
-        # ADR-1882, only where the central policy governs Review 2 of the base: the subagent of the profile `review`
-        # answers with the comment, the session posts it
-        prompt = prompt.replace(REVIEW2_POSTING.format(run=run), REVIEW2_ANSWER.format(run=run))
+    prompt = run_prompt(run, repo, number, order.head, order.base)
     scope = order.scope
     if scope is None:
         return prompt
@@ -390,13 +399,16 @@ def _review(order: Order, repo: str, number: int) -> list[str]:
                 "0b. Run the full suite of this head and post its local CI report as your rules say (agent a38 run on"
                 " a clone of github.bundle)."
             )
-    # ADR-1882: the model, the profile `review` and the session's posting only where the central policy governs Review 2
-    # of the base; everywhere else the job is the one before
+    # ADR-1882: the model of Review 2 only where the central policy governs Review 2 of the base. The profile `review`
+    # and the session's posting for Review 1 (amendment of 2026-12-23) and for such a Review 2; a Review 2 outside the
+    # policy keeps the job before it
     model = review2_model(repo, order.base) if run == 2 else None
-    if model is None:
-        chosen = "an explicit model_id"
-    else:
+    if model is not None:
         chosen = f'the model_id "{model}" (the Review 2 model of the base now), the profile "{REVIEW2_PROFILE}"'
+    elif run == 1:
+        chosen = f'an explicit model_id, the profile "{REVIEW2_PROFILE}"'
+    else:
+        chosen = "an explicit model_id"
     steps.extend(
         (
             f'1. Request subagent.request with {chosen}, the purpose "{RUN_TITLE[run]} of {repo}#{number}'
@@ -404,10 +416,17 @@ def _review(order: Order, repo: str, number: int) -> list[str]:
             "---",
             prompt,
             "---",
-            *(REVIEW_LOOP if model is None else REVIEW2_LOOP),
+            *(REVIEW2_LOOP if answers(run, repo, order.base) else REVIEW_LOOP),
         )
     )
     return steps
+
+
+def answers(run: int, repo: str, base: str | None) -> bool:
+    """The subagent of review run `run` runs under the profile `review` and answers with its comment, which the session
+    posts (`REVIEW2_ANSWER`, `REVIEW2_LOOP`): Review 1 always (amendment of 2026-12-23 of ADR-1417 section 6), Review 2
+    where the central policy governs it for the base (ADR-1882)."""
+    return run == 1 or review2_model(repo, base) is not None
 
 
 REVIEW_LOOP = (
@@ -498,10 +517,10 @@ CONFIRMED = "Auto-merge class confirmed: {klass}"
 
 
 def run_prompt(run: int, repo: str, number: int, head: str, base: str | None) -> str:
-    """The fixed prompt of review run `run` for exactly `head` (`REVIEW_PROMPT`, with Review 2's answering sentence
-    where the central policy governs Review 2 of the base, ADR-1882), as the record of the hub names it."""
+    """The fixed prompt of review run `run` for exactly `head` (`REVIEW_PROMPT`, with the answering sentence where the
+    subagent runs under the profile `review`, `answers`), as the job gives it and the record of the hub names it."""
     prompt = REVIEW_PROMPT.format(title=RUN_TITLE[run], run=run, repo=repo, number=number, head=head)
-    if run == 2 and review2_model(repo, base) is not None:
+    if answers(run, repo, base):
         prompt = prompt.replace(REVIEW2_POSTING.format(run=run), REVIEW2_ANSWER.format(run=run))
     return prompt
 

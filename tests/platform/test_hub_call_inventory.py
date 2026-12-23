@@ -22,7 +22,8 @@ from tests.platform import test_docs
 
 ROOT = inventory.ROOT
 SCRIPT = ROOT / "scripts" / "hub_routes.py"
-ENTRY = r"(violation|holds|partly measured) \[([VMP]\d+)\]\(\.\./([VMP]\d+)\.md\)"
+ENTRY_ID = r"[VMP](?:\d+|-PR\d+(?:-[b-z])?)"
+ENTRY = rf"(violation|holds|partly measured) \[({ENTRY_ID})\]\(\.\./({ENTRY_ID})\.md\)"
 STATE = re.compile(rf"^(not measured|open, section 5|{ENTRY}|open, section 5; {ENTRY})$")
 PREFIX = {"violation": "V", "holds": "M", "partly measured": "P"}
 OPEN = inventory.OPEN
@@ -212,51 +213,57 @@ def _write(directory: Path, files: dict[str, str]) -> Path:
 
 
 ROUTE_FILE = (
-    f"{inventory.HEADER}\n{inventory.SEPARATOR}\n| GET | `/x/{{task}}` | anon | plain | holds [M8](../M8.md) |\n"
+    f"{inventory.HEADER}\n{inventory.SEPARATOR}\n| GET | `/x/{{task}}` | anon | plain | holds [M9](../M9.md) |\n"
 )
 
 
 def test_an_entry_file_is_named_by_its_id_and_opens_with_it(tmp_path: Path) -> None:
-    """One ID has one file: the file name is the ID (a kind of `KINDS`, a number without a leading zero), so a second
-    entry of the same ID cannot exist; a malformed name, a heading of another ID and an entry without a list item
-    fail."""
-    good = {"M8.md": "# M8\n\n- Call: `GET /x/{task}`.\n", "routes/GET_x_task.md": ROUTE_FILE, "README.md": "# x\n"}
+    """One ID has one file: the file name is the ID (a kind of `KINDS` and a numbered ID of before the rule or the
+    number of its pull request), so a second entry of the same ID cannot exist; a malformed name, a heading of another
+    ID and an entry without a list item fail."""
+    good = {"M9.md": "# M9\n\n- Call: `GET /x/{task}`.\n", "routes/GET_x_task.md": ROUTE_FILE, "README.md": "# x\n"}
     found = inventory.load(_write(tmp_path / "good", good))
-    assert found.entries == {"M8": "- Call: `GET /x/{task}`."}
-    assert found.routes == {("GET", "/x/{task}", "anon", "plain"): "holds [M8](../M8.md)"}
-    assert found.next_free("M") == "M9"
-    assert found.next_free("V") == "V1"
+    assert found.entries == {"M9": "- Call: `GET /x/{task}`."}
+    assert found.routes == {("GET", "/x/{task}", "anon", "plain"): "holds [M9](../M9.md)"}
     cases = {
-        "M08.md": "no entry file name",
-        "m8.md": "no entry file name",
-        "M8a.md": "no entry file name",
-        "X8.md": "no entry file name",
-        "M8.txt": "no entry file name",
+        "M09.md": "no entry file name",
+        "m9.md": "no entry file name",
+        "M9a.md": "no entry file name",
+        "X9.md": "no entry file name",
+        "M9.txt": "no entry file name",
+        "M-PR0.md": "no entry file name",
+        "M-PR02142.md": "no entry file name",
+        "M-pr2142.md": "no entry file name",
+        "M-PR2142b.md": "no entry file name",
+        "M-PR2142-a.md": "no entry file name",
+        "M-PR2142-B.md": "no entry file name",
+        "M-PR.md": "no entry file name",
+        "MPR2142.md": "no entry file name",
     }
     for index, (name, reason) in enumerate(cases.items()):
-        directory = _write(tmp_path / f"name{index}", {**good, name: "# M8\n\n- Call: `GET /y`.\n"})
+        directory = _write(tmp_path / f"name{index}", {**good, name: "# M9\n\n- Call: `GET /y`.\n"})
         with pytest.raises(inventory.InventoryError, match=reason):
             inventory.load(directory)
-    for index, text in enumerate(("# M9\n\n- Call: x.\n", "## M8\n\n- Call: x.\n", "# M8\n- Call: x.\n")):
-        with pytest.raises(inventory.InventoryError, match="does not open with the line '# M8'"):
-            inventory.load(_write(tmp_path / f"head{index}", {**good, "M8.md": text}))
-    with pytest.raises(inventory.InventoryError, match=re.escape("M8.md: no list item")):
-        inventory.load(_write(tmp_path / "bare", {**good, "M8.md": "# M8\n\nA call.\n"}))
+    for index, text in enumerate(("# M10\n\n- Call: x.\n", "## M9\n\n- Call: x.\n", "# M9\n- Call: x.\n")):
+        with pytest.raises(inventory.InventoryError, match="does not open with the line '# M9'"):
+            inventory.load(_write(tmp_path / f"head{index}", {**good, "M9.md": text}))
+    with pytest.raises(inventory.InventoryError, match=re.escape("M9.md: no list item")):
+        inventory.load(_write(tmp_path / "bare", {**good, "M9.md": "# M9\n\nA call.\n"}))
     (tmp_path / "dir" / "V1.md").mkdir(parents=True)
     with pytest.raises(inventory.InventoryError, match=re.escape("V1.md: neither an entry file nor routes/")):
         inventory.load(_write(tmp_path / "dir", good))
 
 
 def test_a_route_file_holds_one_row_of_the_row_format_and_is_named_by_it(tmp_path: Path) -> None:
-    good = {"M8.md": "# M8\n\n- Call: x.\n"}
+    good = {"M9.md": "# M9\n\n- Call: x.\n"}
     assert inventory.route_file("GET", "/") == "GET_.md"
     assert inventory.route_file("GET", "/{rest:path}") == "GET_rest-path.md"
     assert inventory.route_file("PUT", "/v1/tasks/{task}/modes/{mode}") == "PUT_v1_tasks_task_modes_mode.md"
     with pytest.raises(inventory.InventoryError, match="a path of other characters"):
         inventory.route_file("GET", "/x y")
-    row = "| GET | `/x/{task}` | anon | plain | holds [M8](../M8.md) |"
+    row = "| GET | `/x/{task}` | anon | plain | holds [M9](../M9.md) |"
     cases = {
-        ROUTE_FILE.replace(row, "| GET | /x/{task} | anon | plain | holds [M8](../M8.md) |"): "without the row format",
+        ROUTE_FILE.replace(row, "| GET | /x/{task} | anon | plain | holds [M9](../M9.md) |"): "without the row format",
         ROUTE_FILE.replace(row, "| GET | `/x/{task}` | anon | plain |"): "without the row format",
         ROUTE_FILE + row + "\n": "not the table header, the separator and one row",
         ROUTE_FILE.removesuffix("\n"): "not the table header, the separator and one row",
@@ -319,29 +326,35 @@ def test_the_counts_are_printed(capsys: pytest.CaptureFixture[str]) -> None:
     assert inventory.main() == 0
     printed = capsys.readouterr().out.splitlines()
     assert printed[0] == f"routes: {len(_listed())}"
-    assert printed[-len(inventory.KINDS) :] == [
-        f"next free {kind}: {inventory.load().next_free(kind)}" for kind in inventory.KINDS
-    ]
+    assert printed == [f"{name}: {number}" for name, number in inventory.counts(inventory.load()).items()]
 
 
-def test_the_id_of_a_removed_top_entry_is_never_given_again(tmp_path: Path) -> None:
-    """An entry never outlives its call, so the highest entry of a kind can be removed; its ID stays named in other
-    entries, the index or the frozen counts, and the next free ID counts those names too."""
-    route = ROUTE_FILE.replace("[M8](../M8.md)", "[M7](../M7.md)")
-    files = {"M7.md": "# M7\n\n- Call: `GET /x/{task}`.\n", "routes/GET_x_task.md": route}
-    assert inventory.load(_write(tmp_path / "plain", files)).next_free("M") == "M8"
-    named = {**files, "M7.md": "# M7\n\n- Call: `GET /x/{task}`, until #2 in M9.\n"}
-    assert inventory.load(_write(tmp_path / "entry", named)).next_free("M") == "M10"
-    history = {**files, inventory.HISTORY: "# History\n\n- Since #3: M12 holds.\n"}
-    assert inventory.load(_write(tmp_path / "history", history)).next_free("M") == "M13"
-    index = _write(tmp_path / "index" / "hub-call-inventory", files)
-    index.with_name("hub-call-inventory.md").write_text("# Index\n\nUntil #4 the held entry M15.\n", encoding="utf-8")
-    assert inventory.load(index).next_free("M") == "M16"
-    assert inventory.load(index).next_free("V") == "V1"
-    found = inventory.load()
-    removed = {ident for ident in found.mentioned if ident not in found.entries}
-    assert all(int(found.next_free(ident[0])[1:]) > int(ident[1:]) for ident in removed)
-    assert "M26" in removed  # held until #1851 (now V60)
+def test_a_new_entry_is_named_after_its_pull_request(tmp_path: Path) -> None:
+    """A new entry takes its pull request's number (`M-PR2142`, a further one of the same kind `M-PR2142-b`), so two
+    pull requests never add the same file; a numbered entry of before the rule keeps its ID, and a new numbered ID such
+    as the next free `M74` is refused."""
+    route = ROUTE_FILE.replace("[M9](../M9.md)", "[M-PR2142](../M-PR2142.md)")
+    files = {
+        "M-PR2142.md": "# M-PR2142\n\n- Call: `GET /x/{task}`.\n",
+        "M-PR2142-b.md": "# M-PR2142-b\n\n- Calls of `GET /x/{task}`: see [M-PR2142](M-PR2142.md).\n",
+        "V1.md": "# V1\n\n- Call: x.\n",
+        "routes/GET_x_task.md": route,
+    }
+    found = inventory.load(_write(tmp_path / "named", files))
+    assert set(found.entries) == {"M-PR2142", "M-PR2142-b", "V1"}
+    assert set(found.of_kind("M")) == {"M-PR2142", "M-PR2142-b"}
+    assert inventory.entry_problems("M-PR2142", found.entries["M-PR2142"]) == []
+    assert found.routes == {("GET", "/x/{task}", "anon", "plain"): "holds [M-PR2142](../M-PR2142.md)"}
+    for index, ident in enumerate(("M74", "M56", "M8", "V13", "V68", "P3", "A13", "C5", "F5")):
+        directory = _write(tmp_path / f"new{index}", {**files, f"{ident}.md": f"# {ident}\n\n- Call: x.\n"})
+        reason = f"{ident}.md: a new entry is named after its pull request ({ident[0]}-PR<number>.md)"
+        with pytest.raises(inventory.InventoryError, match=re.escape(reason)):
+            inventory.load(directory)
+    with pytest.raises(inventory.InventoryError, match=re.escape("does not open with the line '# M-PR2142-b'")):
+        inventory.load(_write(tmp_path / "head", {**files, "M-PR2142-b.md": "# M-PR2142\n\n- Call: x.\n"}))
+    numbered = {ident for ident in inventory.load().entries if "-" not in ident}
+    assert numbered <= {f"{kind}{number}" for kind, numbers in inventory.NUMBERED.items() for number in numbers}
+    assert inventory.INDEX_ENTRY.match("### M-PR2142-b")
 
 
 def test_the_index_holds_no_entry_and_no_route_row() -> None:

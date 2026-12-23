@@ -5179,7 +5179,8 @@ Pipeline for every `request_operation`:
     the hub decides (H4c, rule E-76): a `changed` or `new` workflow, or no link of the task among the tags, is `rights_denied` with its reason (`dispatch_pull:{refused}`, whose sentence the pipeline names), else it answers the tag it matched, which the pipeline keeps with the checks ·
     executor: the hub's tag is one of the registration's (else `upstream_error`, `decision_missing`, nothing read or started) →
     `GET /git/ref/heads/{ref}` (a tip other than the checked head → `rights_denied`) → `POST /actions/workflows/{workflow}/dispatches` with `ref` as `refs/heads/<ref>` (a bare name GitHub may resolve to a tag), `inputs` and `return_run_details: true` (`204` → `run_id` null with `note`); `403` without an access step, `409`, `422` → `rights_denied` →
-    with a run ID `GET /actions/runs/{id}`: a run of another head (or an unreadable one) → `POST /actions/runs/{id}/cancel` and `rights_denied` naming the run
+    with a run ID `GET /actions/runs/{id}`: a run of another head → `POST /actions/runs/{id}/cancel` and `rights_denied` naming the run
+    a run whose head GitHub does not name yet is kept, read once and named in `note` (`UNCONFIRMED`; ADR-1259 amendment of 2026-12-23)
 - Type: `subagent.request`
   - Steps: hub returns `child_session_id`; runner starts the child (§13)
 - Type: `task.set_title`
