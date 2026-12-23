@@ -116,6 +116,14 @@ A record has two halves.
 - What people write there by hand; the hub keeps reading it, and no rule depends on a comment.
 - Records posted before the change stay where they are; the hub has parsed them already and keeps their rows.
 
+### Who can merge on GitHub
+
+- The hub writes no commit status for its decision: GitHub does not learn whether a pull request may merge.
+- Write access to the coordinated repositories is held by admins only.
+  Every employee works and merges through the platform, where the stored decision binds.
+- An admin can merge on GitHub by hand; that is intended and is no gap of this concept.
+  The hub learns of such a merge through its delivery, as of every other.
+
 ### Repositories that run a guard workflow
 
 Two of the coordinated repositories run a review bot of their own as a workflow, and the guard workflow reads review comments where it is installed.
@@ -301,8 +309,6 @@ Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `findin
 
 ## Decisions the owner still has
 
-- Whether one commit status per head stays on GitHub as the lock against a merge made by hand that passes the hub.
-  Recommended: yes, one status without text other than the page's address, because it is the only thing on GitHub's side that keeps the database's decision binding.
 - Whether a missing test is a to-do when the checks are green, as written above, or always a merge blocker, as the quality rules say today.
 - Whether a release into production is held by open to-dos of the tasks it contains.
   Recommended: no; the release page shows their count.
