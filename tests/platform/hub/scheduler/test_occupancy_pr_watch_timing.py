@@ -32,6 +32,7 @@ NOTICE = "D" * 400
 @without_auto_fix  # the conflict watch as ADR-608 specifies it (`tests/platform/hub/contexts/test_pr_watch.py`)
 def test_a_conflict_that_starts_a_session_of_a_failed_task_is_recorded(
     world: World,
+    *,
     fleet: Fleet,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,

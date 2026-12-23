@@ -168,6 +168,7 @@ def estate(world: World, fleet: Fleet, migrated_db: HubDatabase) -> tuple[Desk, 
 @pytest.mark.timeout(1800)
 def test_the_calls_of_placed_runs_answer_within_100_ms_at_production_volume(
     world: World,
+    *,
     fleet: Fleet,
     estate: tuple[Desk, list[str], dict[str, str]],
     monkeypatch: pytest.MonkeyPatch,

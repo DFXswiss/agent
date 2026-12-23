@@ -27,6 +27,7 @@ KIND = "claude_subscription"
 @pytest.mark.timeout(900)
 def test_a_stored_login_that_continues_a_failed_task_is_recorded(
     world: World,
+    *,
     fleet: Fleet,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,

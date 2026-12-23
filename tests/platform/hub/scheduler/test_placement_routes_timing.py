@@ -187,6 +187,7 @@ def _seed(desk: Desk, owner: psycopg.Connection[Any]) -> None:
 @pytest.mark.timeout(1200)
 def test_the_calls_that_place_a_main_session_answer_within_100_ms_at_production_volume(
     world: World,
+    *,
     fleet: Fleet,
     migrated_db: HubDatabase,
     owner: psycopg.Connection[Any],

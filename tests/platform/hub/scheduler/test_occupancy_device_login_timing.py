@@ -27,6 +27,7 @@ KIND = "claude_subscription"
 @pytest.mark.timeout(900)
 def test_a_device_login_that_continues_a_failed_task_answers_within_100_ms(
     world: World,
+    *,
     fleet: Fleet,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
