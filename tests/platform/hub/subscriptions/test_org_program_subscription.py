@@ -1122,6 +1122,40 @@ def test_a_rotation_that_waited_for_a_demotion_of_its_admin_is_refused(desk: Any
         assert cred_epoch(connection, studio.org) == 1
 
 
+def test_a_device_that_may_not_write_for_the_organization_takes_no_lock_of_it(desk: Any) -> None:
+    """`PUT /v1/device/credentials/{org}/...` checks the writer before it takes the owner's lock: a device that does
+    not hold the organization's key is refused `403` at once while another transaction holds the organization's row -
+    it never waits on that row (nothing waits behind it in `pg_locks`), so no device stalls the writes of an owner it
+    may not write for."""
+    import threading  # noqa: PLC0415
+
+    studio = Studio(desk)
+    _first_key(studio)
+    stranger = desk.stranger_device()
+    record = _record(studio, stranger)
+    answers: list[Any] = []
+
+    def write() -> None:
+        body = {"record": record, "expected_version": 0, "request_id": str(uuid7())}
+        answers.append(desk.client(stranger).put(f"/v1/device/credentials/{studio.org}/{KIND}", json=body))
+
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (studio.org,))
+        mine = connection.info.backend_pid
+        writer = threading.Thread(target=write)
+        writer.start()
+        writer.join(timeout=10)
+        assert not writer.is_alive(), "the refused device waited on the organization's row"
+        waiting = connection.execute(
+            "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE l.locktype = 'tuple'"
+            " AND c.relname = 'org' AND l.pid <> %s",
+            (mine,),
+        ).fetchone()
+        assert waiting == (0,)
+    [answer] = answers
+    assert answer.status_code == 403
+
+
 def test_a_device_write_that_waited_for_a_demotion_of_the_requesting_admin_is_refused(desk: Any) -> None:
     """The device's write of the organization's record answering an admin's `program.login`
     (`PUT /v1/device/credentials/{org}/openai_subscription`) is authorized under the owner's lock

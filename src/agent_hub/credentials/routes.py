@@ -419,9 +419,12 @@ async def put_device_credential(
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
         effects = Effects()
         owner_kind = records.ORG if is_org(connection, owner_id) else records.USER
-        # the owner's lock first (the write takes it next as well, `records.put_record`), then the checks: a change of
-        # the owner's key holders, of a requesting admin's right (the organization's log holds the same row) or of the
-        # renewal's election that committed while this write waited is seen by them
+        # a device that may not write for the owner takes no lock of it: the writer is checked first, then the owner's
+        # lock is taken (the write takes it next as well, `records.put_record`) and the writer and the request checked
+        # again under it - a change of the owner's key holders, of a requesting admin's right (the organization's log
+        # holds the same row) or of the renewal's election that committed while this write waited is seen by them
+        if not writer(connection, owner_kind):
+            raise HubError("forbidden")
         records.lock_owner(connection, owner_id, owner_kind)
         if not writer(connection, owner_kind) or not allowed(connection, owner_kind):
             raise HubError("forbidden")
