@@ -1288,6 +1288,9 @@
   "src/agent_runner/github/pull_list.py": {
    "MAX_PULLS": "page"
   },
+  "src/agent_runner/github/pull_text.py": {
+   "LISTING_MAX": "external"
+  },
   "src/agent_runner/github/pullbatch.py": {
    "MAX_PULLS": "answer"
   },
@@ -5367,6 +5370,7 @@
    "/properties/value/anyOf/1/maximum": "integer"
   },
   "contracts/api/device-core-pull.response.json": {
+   "/$defs/facts/properties/number/maximum": "integer",
    "/$defs/pull/properties/number/maximum": "integer"
   },
   "contracts/api/device-ci-placements-poll-post.request.json": {
