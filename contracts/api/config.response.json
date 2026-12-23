@@ -378,6 +378,10 @@
         "pr_outcomes_compare": {
           "type": "boolean",
           "description": "ADR-1316 P8, first slice: the hub's job derives the outcome of every covered link - a link a session made for which the watch serves its reader's state, also a closed task's link an open task adopted - and keeps it beside the booked outcome with the kind of their difference and the day's count of each new kind; it books, closes and answers nothing; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pr_outcomes_book": {
+          "type": "boolean",
+          "description": "ADR-1316 P8, second slice: the comparison's pass books the hub's own outcome of each covered link of an open task whose kind differs, and the device's report of a link the hub booked is counted per day as agreeing or differing instead of written; off, every device report books as before; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

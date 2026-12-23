@@ -448,6 +448,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "pr_outcomes_book": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
     }
   }
 }
