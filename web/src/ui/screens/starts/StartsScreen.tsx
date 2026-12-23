@@ -16,8 +16,9 @@
 // again (`useLiveReload`: missed frames are not replayed). A pin is stored on the hub for the person (E-50) and the
 // tree is read again. Starting any read cancels the timer of the automatic one. The page is keyed by the organization;
 // what the person may no longer read is not shown: a read or a live channel ended by a final refusal (`DROPPED`) and a
-// workgroup lost in the verified organization state (read or released to support) drop the tree at once, and the
-// first arrival of that state checks the tree once; a discarded answer writes nothing. No ID stands on the page or in
+// workgroup lost in the verified organization state (from the workgroups the person reads or from those released to
+// support, two sets kept apart) drop the tree at once, and the first arrival of that state checks the listed tasks once
+// against the workgroups the person reads; a discarded answer writes nothing. No ID stands on the page or in
 // a tooltip, and nothing only a tooltip carries (the start time is the shared `TimeLabel`); where no link leads to it,
 // an ID is behind a copy control (`NameWithId`). The rows go through `WindowedList` (`starts.tree`), memoized on their
 // content.
@@ -534,10 +535,15 @@ const attributes = (item: Item) =>
  *  `session_expired`, after which the person signs in again without leaving the page (`RenewalNotice`). */
 const DROPPED: ReadonlySet<string> = new Set([...FATAL_CODES].filter((code) => code !== 'session_expired'));
 
-/** The workgroups whose tasks the page may show the person: those the verified state lets them read, and those released
- *  to support (`canRead` does not include a release). */
+/** The two sets of workgroups the page watches, kept apart as keys (`read:<wg>`, `released:<wg>`): those the verified
+ *  state lets the person read (`canRead`; the hub lists tasks only by this access) and those released to support (the
+ *  hub names a creator's session also through a release, `canRead` does not include one). A key lost from either set
+ *  is a loss, even while the workgroup stays in the other set. */
 const watched = (state: OrgState, user: string): string[] =>
-  workgroupOrder(state).filter((wg) => state.canRead(user, WG, wg) || state.supportRelease(wg) !== null);
+  workgroupOrder(state).flatMap((wg) => [
+    ...(state.canRead(user, WG, wg) ? [`read:${wg}`] : []),
+    ...(state.supportRelease(wg) !== null ? [`released:${wg}`] : []),
+  ]);
 
 /**
  * Reads the tree of `org` once, and again on `reload()` or `retry()` (the one automatic retry of a failed attempt); a
@@ -640,9 +646,9 @@ function OrgStarts({ org }: { readonly org: string }) {
     readAgain(attempt, org, { sessions, records, orgs: recordOrgs }, starts);
   useReadAgain(again ? attempt.sentAt : null, attempt?.failed && !attempt.retry ? retry : reload, app.tasks.now);
   // what the person may no longer read is not shown: the workgroups the verified organization state lets the person
-  // read, or that are released to support (the hub names a creator's session also through a release, `TASK_READ`;
-  // for a person who is not support this costs at most an extra read); one lost drops the tree at once and reads
-  // again, one gained reads again and keeps the tree; the first arrival of the state after the page opened is neither
+  // read and, apart from them, those released to support (`watched`; for a person who is not support a release costs
+  // at most an extra read); one lost from either set drops the tree at once and reads again, one gained in either set
+  // reads again and keeps the tree; the first arrival of the state after the page opened is neither
   const readable = useMemo(() => (state === null || userId === null ? null : watched(state, userId)), [state, userId]);
   const known = useRef<readonly string[] | null>(null);
   // the newest read started when the first state arrived, and the last read checked against it
@@ -660,13 +666,14 @@ function OrgStarts({ org }: { readonly org: string }) {
     else if (readable.some((wg) => !before.includes(wg))) reload();
   }, [readable, round, drop, reload]);
   // once, against the first state: the tree on the page and an answer sent before that state; a task of a workgroup
-  // outside it drops the tree and reads again. A read sent later is not checked (the hub may know a newer grant than
-  // the browser), so this never loops
+  // the person does not read (`canRead` only: the hub lists tasks by the person's own access, a release counts only for
+  // a creator's session) drops the tree and reads again. A read sent later is not checked (the hub may know a newer
+  // grant than the browser), so this never loops
   useEffect(() => {
     if (readable === null || first.current === null || attempt === null || starts === null) return;
     if (attempt.round > first.current || attempt.round === checked.current) return;
     checked.current = attempt.round;
-    if (starts.tasks.some((item) => !readable.includes(item.task.wg_id))) drop(null);
+    if (starts.tasks.some((item) => !readable.includes(`read:${item.task.wg_id}`))) drop(null);
   }, [readable, starts, attempt, drop]);
   // the live channel of this organization ended with a final refusal: no new round comes, so drop the tree now
   const ended = useStore(

@@ -17,9 +17,10 @@ and the pins of a person (a pinned task is listed first).
   the listed tasks oldest first (`created_at, id`) with what the tree needs and nothing else: ID, task, parent, model
   and start time (`start_session`), at most `SESSIONS_MAX`, taken task by task in the order of the list, so a cut
   (`sessions_cut`) leaves out the sessions of the last tasks, never of the pinned or most active ones.
-  `generated_at` is the time of the data. `totals` are the figures of the page's head, counted by the database over
-  every session of the listed tasks, the cut ones included (owner rule 2026-12-10: the client counts nothing): the
-  number of sessions and per model (`model` null: none known) its number, most used first, then by model.
+  `generated_at` is the time of the data. `totals` are the figures of the page's head, counted by the hub over every
+  session of the listed tasks, the cut ones included (owner rule 2026-12-10: the client counts nothing): the number of
+  sessions and per model (`model` null: none known) its number, most used first, then by model. An uncut read counts
+  them from the sessions it took; only a cut read asks the database for them (one statement more).
 - The creator of a task: a task a session captured with `person.request` (`task.request_operation_id`,
   `agent_hub.tasks.requests`) was created by that session for the person it acts for, the task's owner - `kind`
   `user`, the owner's ID, and the asking session (`hub.operation.session_id`) as `session`. Every other task's
@@ -42,6 +43,7 @@ Rows hold metadata only; the titles stay in the tasks' sealed `task.meta` events
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -91,10 +93,12 @@ _CREATOR = (
 workgroup (`scope_seq` counts per scope, so another scope's events never decide it); not looked up for a captured
 task."""
 _SESSIONS = (
-    f"SELECT {_SESSION_COLUMNS} FROM unnest(%s::uuid[]) WITH ORDINALITY AS l(task_id, rank)"
+    "SELECT s.id::text, s.task_id::text, s.parent_session_id::text, s.model_id, s.created_at"
+    " FROM unnest(%s::uuid[]) WITH ORDINALITY AS l(task_id, rank)"
     " JOIN hub.session s ON s.task_id = l.task_id ORDER BY l.rank, s.created_at, s.id LIMIT %s"
 )
-"""The sessions of the listed tasks task by task in the order of the list (a cut leaves out the last tasks')."""
+"""The sessions of the listed tasks task by task in the order of the list (a cut leaves out the last tasks'); the IDs
+as text, as the answer carries them (the text of a UUID sorts like the UUID)."""
 _LISTED = (
     "t.org_id = %(org)s AND t.wg_id = ANY(%(wgs)s) AND EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id)"
     " AND {scope}"
@@ -180,12 +184,18 @@ def starts(connection: Connection, org: UUID, user: UUID, *, task: UUID | None, 
     # each listed task's row carries its attention record as the rows of a task list do (`with_attention`: one read
     # for the page, null without a record), so the page shows the hub's state of every task from this read alone
     task_rows = with_attention(connection, [rows.task_row_json(row[4:]) for row in found])
-    # the figures of the page's head, counted by the database over every session of the listed tasks (also those the
-    # cut left out of `sessions`): the client counts nothing (owner rule 2026-12-10)
-    by_model = connection.execute(
-        "SELECT s.model_id, count(*) FROM hub.session s WHERE s.task_id = ANY(%s::uuid[]) GROUP BY s.model_id",
-        (listed,),
-    ).fetchall()
+    # the figures of the page's head, counted by the hub over every session of the listed tasks (also those the cut
+    # left out of `sessions`): the client counts nothing (owner rule 2026-12-10). Uncut, `taken` holds every one of
+    # them and the hub counts them here; only a cut read asks the database
+    cut = len(taken) > SESSIONS_MAX
+    by_model: list[Any]
+    if cut:
+        by_model = connection.execute(
+            "SELECT s.model_id, count(*) FROM hub.session s WHERE s.task_id = ANY(%s::uuid[]) GROUP BY s.model_id",
+            (listed,),
+        ).fetchall()
+    else:
+        by_model = list(Counter(row[3] for row in taken).items())
     models = sorted(
         ({"model": model, "count": int(count)} for model, count in by_model),
         key=lambda item: (-item["count"], item["model"] or ""),
@@ -199,7 +209,7 @@ def starts(connection: Connection, org: UUID, user: UUID, *, task: UUID | None, 
         }
         for row, task_row in zip(found, task_rows, strict=True)
     ]
-    more, cut = total - len(found), len(taken) > SESSIONS_MAX
+    more = total - len(found)
     return {
         "generated_at": format_time(now),
         "tasks": tasks,

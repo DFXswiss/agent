@@ -3227,12 +3227,15 @@ starting any read ("Reload", a new connection round, a pin) cancels that timer, 
 sets again.
 What the person may no longer read is not shown: the page starts anew for another organization (keyed by it); a read or
 the live channel of the organization ended by a final refusal (the channel's `FATAL_CODES` but `session_expired`, after
-which the person signs in again on the page) drops the tree for the neutral page; a workgroup the verified organization
-state no longer lets the person read or no longer releases to support drops the tree at once and reads again, a gained
-one reads again and keeps the tree; an answer still on its way then writes nothing, not even its task rows into the
-shared store.
+which the person signs in again on the page) drops the tree for the neutral page.
+The page watches two sets of workgroups of the verified organization state, kept apart: those the person reads (the hub
+lists tasks only by this access) and those released to support (through which the hub may name a creator's session);
+a workgroup lost from either set drops the tree at once and reads again, also while it stays in the other set, and one
+gained in either set reads again and keeps the tree; an answer still on its way then writes nothing, not even its task
+rows into the shared store.
 The first arrival of that state is checked once: the tree on the page and an answer sent before it that lists a task of
-a workgroup outside it drop the tree and read again; a later answer is not checked (the hub may know a newer grant).
+a workgroup the person does not read (a release does not count) drop the tree and read again; a later answer is not
+checked (the hub may know a newer grant).
 Any other failure keeps the last tree with the note of the failure.
 The rows are a windowed list
 `starts.tree` (100 rows at first, 50 per move, at most 200), indented by depth up to four levels (deeper rows name their

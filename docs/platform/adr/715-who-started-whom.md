@@ -73,13 +73,15 @@ None of them shows the start relation across tasks, nor who created a task.
    timer, which only the attempt that ended last sets again.
    What the person may no longer read is not shown: the page starts anew for another organization; a read or the live
    channel of the organization ended by a final refusal (the channel's `FATAL_CODES` but `session_expired`, after which
-   the person signs in again on the page) drops the tree, and so does a workgroup the verified organization state no
-   longer lets the person read or no longer releases to support (then the page reads again; a gained workgroup reads
-   again and keeps the tree); an answer still on its way then writes nothing, not even its task rows into the shared
-   store.
+   the person signs in again on the page) drops the tree.
+   The page watches two sets of workgroups in the verified organization state, kept apart: those the person reads
+   (the hub lists tasks only by this access) and those released to support (through which the hub may name a creator's
+   session); a workgroup lost from either set drops the tree and reads again, also one that stays in the other set (a
+   member who loses a workgroup that is released at that moment), and one gained in either set reads again and keeps
+   the tree; an answer still on its way then writes nothing, not even its task rows into the shared store.
    Once, against the first verified organization state, the tree on the page and an answer sent before that state
-   are checked: a task of a workgroup outside it drops the tree and reads again; a later answer is not checked, as the
-   hub may know a newer grant than the browser.
+   are checked: a listed task of a workgroup the person does not read (a release does not count here) drops the tree
+   and reads again; a later answer is not checked, as the hub may know a newer grant than the browser.
    Any other failure keeps the last tree.
 5. **Pin.**
    `PUT`/`DELETE /v1/tasks/{task}/pin` (`task:read`) store the person's pin in `hub.task_pin` (hub migration

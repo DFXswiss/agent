@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -395,6 +395,58 @@ def test_the_totals_name_every_model_most_used_first(situation: Situation) -> No
         "sessions": 6,
         "models": [{"model": OPUS, "count": 3}, {"model": FABLE, "count": 2}, {"model": None, "count": 1}],
     }
+
+
+class _Counted:
+    """A connection that counts its statements (`execute`) and hands everything else on."""
+
+    def __init__(self, connection: Any) -> None:
+        self.connection = connection
+        self.statements = 0
+
+    def execute(self, *args: Any, **kwargs: Any) -> Any:
+        self.statements += 1
+        return self.connection.execute(*args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.connection, name)
+
+
+def test_the_totals_are_the_same_uncut_and_cut_and_an_uncut_read_asks_once_less(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Uncut, the hub counts the head's figures from the sessions it took; cut, the database counts them over every
+    session of the listed tasks: the same figures in the same order, a session without a model included, and the uncut
+    read runs one statement less (no time is measured)."""
+    now = situation.hub.clock()
+    created = task(situation, at=now)
+    main = session(situation, created, model=FABLE, at=now - timedelta(minutes=9))
+    for minutes, model in ((8, OPUS), (7, None), (6, FABLE), (5, OPUS), (4, OPUS)):
+        session(situation, created, parent=main, model=model, at=now - timedelta(minutes=minutes))
+    original = read.starts
+    statements: list[int] = []
+
+    def counted(connection: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        wrapped = _Counted(connection)
+        body = original(cast(Any, wrapped), *args, **kwargs)
+        statements.append(wrapped.statements)
+        return body
+
+    monkeypatch.setattr(read, "starts", counted)
+    monkeypatch.setattr(read, "SESSIONS_MAX", 6)  # every session taken: uncut
+    uncut = tree(situation, situation.scene.reader)
+    monkeypatch.setattr(read, "SESSIONS_MAX", 5)  # one left out: cut
+    cut = tree(situation, situation.scene.reader)
+    assert (uncut["sessions_cut"], cut["sessions_cut"]) == (False, True)
+    expected = {
+        "sessions": 6,
+        "models": [{"model": OPUS, "count": 3}, {"model": FABLE, "count": 2}, {"model": None, "count": 1}],
+    }
+    assert uncut["totals"] == expected
+    assert cut["totals"] == expected
+    # the sessions in the same order (the IDs as text sort like the UUIDs), the cut one left out
+    assert _ids(cut, "sessions") == _ids(uncut, "sessions")[:5]
+    assert statements[1] - statements[0] == 1
 
 
 def _audit(situation: Situation, created: str) -> list[tuple[str, str]]:

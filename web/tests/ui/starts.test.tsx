@@ -990,12 +990,12 @@ describe('who started whom', () => {
     const { t, hub } = await setup();
     const log = t.store.getState().orgs.byId[t.org]!.log!;
     // the verified organization state without the person's right to read the workgroup of the test
-    const lost = rights(log, t.wg, { read: false });
+    const lost = rights(log, { [t.wg]: { read: false } });
     const held = hold(t);
     mount(t);
     await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
     // a new organization state with the same readable workgroups: nothing to do
-    act(() => setLog(t.store, t.org, rights(log, t.wg, {})));
+    act(() => setLog(t.store, t.org, rights(log, {})));
     expect(starts(t.client, t)).toHaveLength(1);
     expect(nodes().length).toBeGreaterThan(0);
     // a read is on its way ("Reload") when the workgroup is taken away
@@ -1074,8 +1074,9 @@ describe('who started whom', () => {
         });
       mount(t, '', store, { ...t.context, store, client });
       if (when === 'shown') await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
-      // the first state does not let the person read the workgroup of the listed tasks
-      act(() => setLog(store, t.org, rights(log, t.wg, { read: false })));
+      // the first state does not let the person read the workgroup of the listed tasks; it is only released to
+      // support, which counts for a creator's session, never for a listed task
+      act(() => setLog(store, t.org, rights(log, { [t.wg]: { read: false, release: 'read' } })));
       if (when === 'on its way') {
         // the answer sent before that state arrives after it
         await act(async () => {
@@ -1096,15 +1097,34 @@ describe('who started whom', () => {
   it('watches the workgroups released to support too: a revoked release drops the tree and reads again', async () => {
     const { t } = await setup();
     const log = t.store.getState().orgs.byId[t.org]!.log!;
-    // the person reads the workgroup only through a support release
-    act(() => setLog(t.store, t.org, rights(log, t.wg, { read: false, release: 'read' })));
+    // the listed tasks are of the workgroup the person reads (the hub lists no others); another workgroup is released
+    // to support, through which the hub may name a creator's session
+    const RELEASED = '0190f000-0000-7000-8000-0000000000e1';
+    act(() => setLog(t.store, t.org, rights(log, { [RELEASED]: { read: false, release: 'read' } })));
     const held = hold(t);
     mount(t);
     await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
-    // the first check holds: the released workgroup counts
+    // the first check holds: every listed task is of a workgroup the person reads
     expect(starts(t.client, t)).toHaveLength(1);
     held.start();
-    act(() => setLog(t.store, t.org, rights(log, t.wg, { read: false, release: null })));
+    act(() => setLog(t.store, t.org, rights(log, { [RELEASED]: { read: false, release: null } })));
+    expect(screen.queryAllByTestId('starts.node')).toEqual([]);
+    expect(starts(t.client, t)).toHaveLength(2);
+    held.release();
+  });
+
+  it('drops the tree when a member loses a workgroup that stays released to support', async () => {
+    const { t } = await setup();
+    const log = t.store.getState().orgs.byId[t.org]!.log!;
+    // the person reads the workgroup of the listed tasks, and it is released to support as well
+    act(() => setLog(t.store, t.org, rights(log, { [t.wg]: { release: 'read' } })));
+    const held = hold(t);
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+    expect(starts(t.client, t)).toHaveLength(1);
+    // the person loses the workgroup while its release stays active: no support person, so the tree goes at once
+    held.start();
+    act(() => setLog(t.store, t.org, rights(log, { [t.wg]: { read: false, release: 'read' } })));
     expect(screen.queryAllByTestId('starts.node')).toEqual([]);
     expect(starts(t.client, t)).toHaveLength(2);
     held.release();
@@ -1164,20 +1184,31 @@ async function copied(control: HTMLElement): Promise<string> {
   return written.join('\n');
 }
 
-/** The verified log `log` with the person's rights on the workgroup `wg` changed: `read` (absent: as it is) and its
- *  support release (`release`, absent: as it is). */
-function rights(log: VerifiedLog, wg: string, change: { readonly read?: boolean; readonly release?: string | null }) {
+type Rights = { readonly read?: boolean; readonly release?: string | null };
+
+/** The verified log `log` with the person's rights on workgroups changed, per workgroup: `read` (absent: as it is) and
+ *  its support release (`release`, absent: as it is); a workgroup the log does not know yet is added to it. */
+function rights(log: VerifiedLog, changes: Readonly<Record<string, Rights>>) {
   const own = (target: object, name: string | symbol) => {
     const value: unknown = Reflect.get(target, name, target);
     return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
   };
-  const state = new Proxy(log.state, {
-    get: (target, name) => {
-      if (name === 'canRead' && change.read !== undefined)
-        return (user: string, kind: string, id: string) =>
-          id === wg ? change.read : target.canRead(user, kind as never, id);
-      if (name === 'supportRelease' && change.release !== undefined)
-        return (id: string) => (id === wg ? change.release : target.supportRelease(id));
+  const workgroups = new Map(log.state.workgroups);
+  for (const wg of Object.keys(changes))
+    if (!workgroups.has(wg)) workgroups.set(wg, [...log.state.workgroups.values()][0]!);
+  // the target is an empty object over the state (the state's own properties are frozen, so a proxy of it could not
+  // answer another `workgroups`); every other property is the state's own
+  const target = log.state;
+  const state = new Proxy(Object.create(target) as typeof target, {
+    get: (_empty, name) => {
+      if (name === 'workgroups') return workgroups;
+      if (name === 'canRead')
+        return (user: string, kind: string, id: string) => changes[id]?.read ?? target.canRead(user, kind as never, id);
+      if (name === 'supportRelease')
+        return (id: string) => {
+          const change = changes[id];
+          return change !== undefined && change.release !== undefined ? change.release : target.supportRelease(id);
+        };
       return own(target, name);
     },
   });

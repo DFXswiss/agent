@@ -458,6 +458,7 @@ def test_answers_outside_the_api_shape(tool: Tool, hub: HubFake, account: User) 
         session | {"created_at": None},
         session | {"created_at": "soon"},
         session | {"model_id": "a model"},
+        session | {"model_id": "claude-opus-5-5\n"},
         session | {"task_id": uuid7()},
     ]
     answer = {
