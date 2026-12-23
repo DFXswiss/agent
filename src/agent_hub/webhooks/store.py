@@ -232,7 +232,7 @@ RECORD = (
 """The feed's one write: the row of the feed and, in the same statement, its hook's kept figures
 (`hub.github_hook_delivered`, migration `20261222203238_github_hook_delivered`): one more delivery and the newest time
 of arrival, one keyed upsert, so the operator's list reads them by key (`LISTED_HOOKS`) instead of counting the feed
-(the violation V68 of `docs/platform/hub-call-inventory.md`)."""
+(the violation V-PR2114 of `docs/platform/hub-call-inventory.md`)."""
 
 
 def record(connection: Any, delivery_id: str, hook: UUID, found: Delivery, now: datetime) -> int | None:
@@ -313,8 +313,8 @@ LISTED_HOOKS = (
     " ORDER BY h.created_at DESC, h.id DESC LIMIT %s"
 )
 """The operator's list (`hooks`): each hook's deliveries and newest delivery read by its key from the figures the feed's
-write keeps (`RECORD`), so the list no longer grows with the feed (V68 of `docs/platform/hub-call-inventory.md`; until
-then it counted every feed row of each hook: 126 to 152 ms at 975,000 feed rows)."""
+write keeps (`RECORD`), so the list no longer grows with the feed (V-PR2114 of `docs/platform/hub-call-inventory.md`;
+until then it counted every feed row of each hook: 126 to 152 ms at 975,000 feed rows)."""
 
 
 def hooks(connection: Any, now: datetime) -> tuple[list[dict[str, Any]], bool]:

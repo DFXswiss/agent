@@ -1,7 +1,7 @@
 """U-HUB-webhooks: the feed `hub.github_delivery` has one writer, `agent_hub.webhooks.store.RECORD`, which moves its
-hook's kept figures (`hub.github_hook_delivered`: deliveries and newest delivery, read by the operator's list, V68 of
-`docs/platform/hub-call-inventory/V68.md`) in the same statement. A second statement that inserts into the feed would
-leave those figures behind for good, so it fails here until it moves them in its own statement as well.
+hook's kept figures (`hub.github_hook_delivered`: deliveries and newest delivery, read by the operator's list,
+V-PR2114 of `docs/platform/hub-call-inventory/V-PR2114.md`) in the same statement. A second statement that inserts into
+the feed would leave those figures behind for good, so it fails here until it moves them in its own statement as well.
 
 A net, not a proof: it reads the string constants of each statement of every module of `agent_hub` (an assignment, a
 return or an expression, with its f-strings and concatenations) and finds `INSERT INTO hub.github_delivery` of exactly
