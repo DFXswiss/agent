@@ -219,7 +219,9 @@ function TypeDialog({
           <label htmlFor={`${id}-level`} className="text-sm font-medium text-theme-text">
             {t('workconfig.type.level')}
           </label>
-          {row === undefined ? (
+          {/* a choice only while the type's row is not stored: once stored (also when its name failed after it) the
+              level is the hub's and set once */}
+          {row === undefined && stored === null ? (
             <select
               id={`${id}-level`}
               className={INPUT}
@@ -237,7 +239,7 @@ function TypeDialog({
           ) : (
             <>
               <output id={`${id}-level`} className="text-sm text-theme-text" data-testid="workconfig.type.level-fixed">
-                {t(`workconfig.level.${row.level}`)}
+                {t(`workconfig.level.${row?.level ?? level}`)}
               </output>
               <p className="text-xs text-theme-text-muted">{t('workconfig.type.level.fixed')}</p>
             </>
