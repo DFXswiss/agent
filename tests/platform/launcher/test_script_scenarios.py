@@ -4,7 +4,7 @@ images/launcher/install.sh, uninstall.sh and stall-rehearsal.sh run here on Linu
 programs of macOS they call (dscl, id, install, chown, launchctl, pgrep, pkill, ps, find, sleep and limactl). Each
 stand-in records its call and answers from a state directory the test writes, so a test can make the directory service
 fail, an ID collide, a process stay alive or a file be left. LAUNCHER_TEST_ROOT puts every path the scripts write below
-the test's directory.
+the test's directory, where the scene builds the directories of macOS the scripts write into but never create.
 """
 
 from __future__ import annotations
@@ -27,6 +27,14 @@ ORDER = "0193002d-0000-7000-8000-000000000a01"
 OLD = "2020-01-01T00:00:00.000Z"
 LAUNCHER_HOME = "var/db/dfx-agent-launcher"
 SETTINGS = "Library/Application Support/DFXAgentLauncher"
+DAEMONS = "Library/LaunchDaemons"
+PLIST = f"{DAEMONS}/swiss.dfx.agent-launcher.plist"
+# the directories of macOS the scripts write into and never create; the scene builds them as macOS has them
+SYSTEM_DIRS = (DAEMONS, "Library/Application Support", "var/db")
+# the account's record in the directory service (the path dscl takes, no home directory), joined from its parts
+ACCOUNT_RECORD = "/".join(("", "Users", "_agentlauncher"))
+# a file the search finds outside the launcher's home
+LEFT = "/private/var/tmp/left-behind"
 ARGS = ("https://hub.example", "/opt/lima/bin/limactl", "4", "user")
 ACCOUNT = "_agentlauncher 470\n"
 SYSTEM_USERS = "root 0\nnobody -2\n_www 70\n"
@@ -202,6 +210,8 @@ def device(tmp_path: Path) -> Iterator[Device]:
     found = Device(root=tmp_path / "root", bin=tmp_path / "bin", state=tmp_path / "state")
     for path in (found.root, found.bin, found.state):
         path.mkdir()
+    for system in SYSTEM_DIRS:
+        (found.root / system).mkdir(parents=True)
     for name, body in STANDINS.items():
         script = found.bin / name
         script.write_text("#!/bin/sh\n" + RECORD + "\n" + body.lstrip("\n"), encoding="utf-8")
@@ -239,8 +249,8 @@ def test_a_clean_installation_creates_the_one_account_and_writes_its_files(devic
     assert result.returncode == 0, result.stderr
     made = created(device)
     assert "dscl . -create /Groups/_agentlauncher PrimaryGroupID 470" in made
-    assert "dscl . -create /Users/_agentlauncher UniqueID 470" in made
-    assert "dscl . -create /Users/_agentlauncher PrimaryGroupID 470" in made
+    assert f"dscl . -create {ACCOUNT_RECORD} UniqueID 470" in made
+    assert f"dscl . -create {ACCOUNT_RECORD} PrimaryGroupID 470" in made
     config = json.loads((device.root / SETTINGS / "config.json").read_text(encoding="utf-8"))
     assert config["home"] == "/var/db/dfx-agent-launcher"
     assert config["ca_file"] == "/Library/Application Support/DFXAgentLauncher/hub-roots.pem"
@@ -248,7 +258,7 @@ def test_a_clean_installation_creates_the_one_account_and_writes_its_files(devic
     assert (device.root / "opt/dfx-agent-launcher/bin/agent-launcher").is_file()
     for sub in ("identity/keys", "lima", "images", "run"):
         assert (device.root / LAUNCHER_HOME / sub).is_dir(), sub
-    plist = device.root / "Library/LaunchDaemons/swiss.dfx.agent-launcher.plist"
+    plist = device.root / PLIST
     assert plist.is_file()
     assert f"launchctl bootstrap system {plist}" in device.calls()
 
@@ -283,7 +293,20 @@ def test_a_collision_refuses_before_anything_changes(
     assert "nothing was changed" in result.stderr
     assert created(device) == []
     assert not (device.root / "opt").exists()
-    assert not (device.root / "Library").exists()
+    assert not (device.root / SETTINGS).exists()
+    assert not (device.root / PLIST).exists()
+
+
+def test_a_root_without_the_launch_daemons_of_macos_refuses_the_installation(device: Device, tmp_path: Path) -> None:
+    directory(device, SYSTEM_USERS, SYSTEM_PRIMARY, SYSTEM_GROUPS)
+    (device.root / DAEMONS).rmdir()
+    result = install(device, tmp_path)
+    assert result.returncode == 3, result
+    assert "the system directory /Library/LaunchDaemons is missing" in result.stderr
+    assert "nothing was changed" in result.stderr
+    assert device.calls() == ["id -u"]
+    assert not (device.root / DAEMONS).exists()
+    assert not (device.root / "opt").exists()
 
 
 @pytest.mark.parametrize("answer", ["fails", "empty"])
@@ -304,7 +327,7 @@ def installed(device: Device) -> None:
     for path in (
         "opt/dfx-agent-launcher/bin/agent-launcher",
         f"{SETTINGS}/config.json",
-        "Library/LaunchDaemons/swiss.dfx.agent-launcher.plist",
+        PLIST,
         f"{LAUNCHER_HOME}/lima/vm-0000abcd/lima.yaml",
     ):
         target = device.root / path
@@ -332,7 +355,7 @@ def test_the_way_back_with_vms_removes_the_account_after_its_processes_and_files
         calls.index("pkill -KILL -U 470"),
         calls.index("pgrep -U 470"),
         calls.index("find / /System/Volumes/Data -xdev -user 470 -print -quit"),
-        calls.index("dscl . -delete /Users/_agentlauncher"),
+        calls.index(f"dscl . -delete {ACCOUNT_RECORD}"),
         calls.index("dscl . -delete /Groups/_agentlauncher"),
     ]
     assert order == sorted(order)
@@ -368,7 +391,7 @@ def test_the_way_back_ends_no_process_of_another_account(device: Device, setup: 
         ("pgrep-status", "0", "processes of UID 470 are still alive"),
         ("pgrep-status", "3", "the processes of UID 470 cannot be listed"),
         ("find-fails", "", "the search for files of UID 470 failed"),
-        ("left", "/Users/Shared/left-behind\n", "files of UID 470 are left (first: /Users/Shared/left-behind)"),
+        ("left", f"{LEFT}\n", f"files of UID 470 are left (first: {LEFT})"),
     ],
     ids=["pkill-error", "alive", "pgrep-error", "find-error", "residual-file"],
 )

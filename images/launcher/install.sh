@@ -10,8 +10,9 @@
 # (UID and GID), and nothing else: no sudo rule, no wrapper, no slot account. The directory service is asked here, at
 # the installation, never at run time. The way back is uninstall.sh.
 #
-# It fails closed before it changes anything: a directory that cannot be read, a UID or GID held by another account or
-# group, or an account or group `_agentlauncher` with other IDs refuse the installation (exit 3). Every holder of an ID
+# It fails closed before it changes anything: a missing /Library/LaunchDaemons, a directory that cannot be read, a UID
+# or GID held by another account or group, or an account or group `_agentlauncher` with other IDs refuse the
+# installation (exit 3). Every holder of an ID
 # is examined, not only the first. LAUNCHER_TEST_ROOT (tests only, tests/platform/launcher/test_script_scenarios.py)
 # puts every written path below a scratch directory; the configuration still names the device's paths.
 set -eu
@@ -33,6 +34,8 @@ refuse() {
 
 [ "$(id -u)" = 0 ] || { echo "install.sh: run as root" >&2; exit 2; }
 case "$network" in user | vznat) ;; *) echo "install.sh: network is user or vznat" >&2; exit 2 ;; esac
+# the LaunchDaemons directory belongs to macOS: it is never created here, so its owner and mode stay the system's
+[ -d "$root${plist%/*}" ] || refuse "the system directory ${plist%/*} is missing"
 
 # every account and group of the local directory with its numeric IDs; a directory that cannot be read refuses
 users=$(dscl . -list /Users UniqueID) || refuse "the accounts of the directory cannot be read"

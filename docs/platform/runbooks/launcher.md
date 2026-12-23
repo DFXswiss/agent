@@ -84,6 +84,7 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 
 - Check first: the signature of `launcher-release.json` with a listed release key, then the SHA-256 of the three files against it.
 - Install as root: `images/launcher/install.sh <release dir> https://<hub origin> <limactl path> <max VMs of the class table> user`.
+- Before it changes anything it stops (exit 3) when `/Library/LaunchDaemons` is missing, because that directory belongs to macOS and the script never creates it or changes its owner or mode.
 - Before it changes anything it reads every account and group with its numeric IDs and stops (exit 3) when the directory cannot be read, when UID or GID 470 is held by anything else (every holder is examined) or when an account or group `_agentlauncher` exists with other IDs.
 - It creates the one account `_agentlauncher` (UID and GID 470), the program at `/opt/dfx-agent-launcher/bin/agent-launcher`, the home `/var/db/dfx-agent-launcher` (0700, the account's), the configuration, the pinned roots `hub-roots.pem` beside it as the configuration's `ca_file`, and the LaunchDaemon `swiss.dfx.agent-launcher`.
 - The pinned roots: with `ca_file` (required by the launcher's configuration) Go verifies the certificates of the hub and of the image addresses itself, so no system service (Security.framework, `trustd`) takes part in a request.
