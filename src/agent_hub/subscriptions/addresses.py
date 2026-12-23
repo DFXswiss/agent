@@ -147,7 +147,7 @@ def annotate(connection: Connection, wanted: Sequence[Wanted]) -> list[dict[str,
     orgs = {org for item in wanted for org in item.orgs}
     held = current(connection, (item.record for item in wanted), orgs)
     members = _members(connection, (item.owner for item in wanted), orgs)
-    found = []
+    found: list[dict[str, Any]] = []
     for item in wanted:
         stored = held.get(str(item.record), {})
         sealed = next((stored[org] for org in item.orgs if org in stored and stored[org].sealed is not None), None)
