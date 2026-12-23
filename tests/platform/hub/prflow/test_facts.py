@@ -301,6 +301,44 @@ def test_the_hub_s_own_status_through_the_webhook_hand_off_moves_no_change_but_c
     assert facts.FactsAssessor().assess(owner, pull) is None
 
 
+def _columns(first: Any = None, first_on: Any = None, second: Any = None, second_on: Any = None, **rest: Any) -> Any:
+    """A row of `facts._FACTS` with only the review columns, the author and the waiver list (`row[13:19]`)."""
+    return (None,) * 13 + (first, first_on, second, second_on, rest.get("author", "dev-one"), rest.get("authors"))
+
+
+def test_with_records_the_review_columns_decide_the_reviews() -> None:
+    """Switch `records_decide` (docs/platform/pull-request-records.md, "The record decides"): Review 1 and Review 2 of
+    the assessment are those of the pull request's review columns, which only the review records set then; the
+    review comments the build read decide nothing."""
+    assert (facts.from_records(CLASSED, _columns()).review1, CLASSED.review1) == ("missing", "clean")
+    found = facts.from_records(CLASSED, _columns("no_defect", True, "defects", True))
+    assert (found.review1, found.review2) == ("clean", "defects")
+    # a run of another head, an invalid one or an unknown result is no review of the head
+    found = facts.from_records(CLASSED, _columns("no_defect", False, "invalid", True))
+    assert (found.review1, found.review2) == ("missing", "missing")
+    found = facts.from_records(CLASSED, _columns("defects", None, None, None))
+    assert (found.review1, found.review2) == ("missing", "missing")
+    # the one-review waiver: a clean Review 1 of a listed author stands for Review 2, as the reader derives it
+    waived = _columns("no_defect", True, author="Dev-One", authors=["dev-one"])
+    assert facts.from_records(CLASSED, waived).review2 == "clean"
+    assert facts.from_records(CLASSED, _columns("no_defect", True, authors=["dev-two"])).review2 == "missing"
+    assert facts.from_records(CLASSED, _columns("defects", True, authors=["dev-one"])).review2 == "missing"
+    found = facts.from_records(CLASSED, _columns("no_defect", True, "defects", True, authors=["dev-one"]))
+    assert found.review2 == "defects"  # a Review 2 with defects is never waived away
+    assert facts.from_records(CLASSED, _columns("no_defect", True)).review2 == "missing"  # no list read yet
+
+
+def test_with_records_the_assessor_reads_the_review_columns(owner: psycopg.Connection[Any]) -> None:
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    built = facts.FactsAssessor().assess(owner, pull)
+    recorded = facts.FactsAssessor(records=True).assess(owner, pull)
+    assert built is not None
+    assert recorded is not None
+    assert (built.review1, built.review2, built.merge_allowed) == ("clean", "clean", True)
+    # the seed's row has no review of the head: without a record nothing is reviewed and nothing is merged
+    assert (recorded.review1, recorded.review2, recorded.merge_allowed) == ("missing", "missing", False)
+
+
 def test_a_pull_request_the_reader_no_longer_keeps_is_no_assessment(owner: psycopg.Connection[Any]) -> None:
     pull = _seed(owner, built_ago=timedelta(seconds=1))
     gone = replace(pull, repo_id=UUID(int=1))

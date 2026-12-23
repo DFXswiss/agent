@@ -125,7 +125,7 @@ A record has two halves.
   Its review record is refused with its reason, and its review stays a comment, until a session of a task pushes to it through the platform, which fills the row.
 - The hub checks the clear facts: the head is the head it keeps for the pull request, the session may review this pull request, and no other review record of the same run exists for the head.
   For a pull request outside the core repositories, from the last step on, the head checked is the head of its row in `hub.pull_record_pull`, and the right to review follows from the task of that row and the task of the session.
-- In the transaction that accepts the registration the hub writes the record row, one row per finding and, for a core repository, the row of `hub.core_review` and the review columns of `hub.core_pull`.
+- In the transaction that accepts the registration the hub writes the record row, one row per finding and, for a core repository, the row of `hub.core_review` and the review columns of `hub.core_pull`; the last two from the step "The record decides" on (section "Order of the work"), so a record in addition to its comment does not count the same review twice.
   The rows are those the reader writes today from a parsed comment, with the record as their source instead of a comment ID.
   Everything that reads them today, the merge assessment, the plan of the pull request flow, the coordinator and the Pull Requests page, reads the same columns and does not change.
 - The rights profile `review` may give this operation.
@@ -134,11 +134,16 @@ A record has two halves.
 
 ### What follows a record instead of a comment
 
-- The light checks of a head start when the hub stored the Review 1 record of that head: the hub's flow plans the dispatch as it plans every other step ([hub orchestration](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md)), and the workflow that listens for the comment ends.
+- The review facts come from the records: the record of a review writes its row of `hub.core_review` (no comment, the pull request's author) and the review columns of `hub.core_pull` with their change rows, in the transaction that stores it; the reader parses no review comment into them any more.
+  Rows of comments parsed before keep counting.
+- The light checks of a head start when the hub stored the Review 1 record of that head without a merge blocker: the hub's flow plans the dispatch as it plans every other step ([hub orchestration](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md)).
+  It records the dispatch as its intent in the same transaction; the job that carries out the flow's intents sends it, and no request waits for GitHub.
+  The workflow that listens for the comment ends with the comments, repository by repository.
   The rule itself does not change: no check with a runner before Review 1 of the current head.
-- The stored decision of the pull request is recomputed by the job that recomputes it today, queued in the same transaction.
-- The sessions of the pull request are told through the events they already read.
-- The claim that reserves the one review comment of a head becomes the uniqueness of the record row.
+- The stored decision of the pull request is recomputed in the same transaction, by the step of the job that recomputes it today for one pull request; the job's periodic pass stays.
+- The sessions of the pull request are told through the events they already read: the change rows of the pull request and its frame.
+- The claim that reserves the one review comment of a head becomes the uniqueness of the record row, for every pull request whose records the hub stores; elsewhere the claim stays.
+- The switch `records_decide` is one line for the hub, like every switch; it acts on the listed coordinated core repositories, the only ones whose records the hub stores until the step for all other repositories.
 
 ### What stays on GitHub
 

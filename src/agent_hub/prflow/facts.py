@@ -10,6 +10,9 @@ base the view names (`base_ref`); otherwise the answer is None and the job plans
 The mapping:
 
 - `review1`, `review2`: the facts' `clean` and `defects` as they are; anything else (`missing`, unknown) is `missing`.
+  While the switch `records_decide` is on (`FactsAssessor.records`), both come from the review columns of the pull
+  request's row instead (`from_records`), which only review records set then (docs/platform/pull-request-records.md,
+  "The record decides"); the rest of the facts stays as built.
 - `light`: the facts the CI gate of ADR-902 decides by - a check that failed but the verdicts on A38 (`red_checks`
   exactly true) failed, a required workflow without any run of the head (`light_missing` exactly true) missing, every
   check passed (`checks` `success`) passed, anything else pending. The hub's own status `agent/hub` is no check
@@ -40,6 +43,7 @@ reads only what auto-merge reads, so the orchestration never acts on facts the h
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
 
@@ -50,11 +54,33 @@ from .store import Pull
 
 _FACTS = (
     "SELECT p.head_sha, f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
-    " r.read_error, r.read_failure, f.checks_read, now(), f.base_ref"
+    " r.read_error, r.read_failure, f.checks_read, now(), f.base_ref,"
+    " p.review1_result, p.review1_on_head, p.review2_result, p.review2_on_head, p.author, r.one_review_authors"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
 )
+
+
+def _kept(result: object, on_head: object) -> str:
+    """A run of the review columns of `hub.core_pull` as a review fact: `clean` or `defects` of exactly the head, else
+    `missing`."""
+    if on_head is not True:
+        return "missing"
+    return "clean" if result == "no_defect" else "defects" if result == "defects" else "missing"
+
+
+def from_records(facts: conditions.Facts, row: Any) -> conditions.Facts:
+    """`facts` with Review 1 and Review 2 taken from the review columns of the pull request's row (`row[13:19]` of
+    `_FACTS`, switch `records_decide`): the record decides, not the comment the build read. A Review 2 of the author of
+    the one-review waiver counts as clean once Review 1 is (`hub.core_repo.one_review_authors`, as the reader derives
+    `merge_ready`); a waiver list the reader has not read yet waives nothing."""
+    first, second = _kept(row[13], row[14]), _kept(row[15], row[16])
+    authors = row[18]
+    waived = authors is not None and str(row[17]).lower() in {str(login).lower() for login in authors}
+    if waived and first == "clean" and second == "missing":
+        second = "clean"
+    return replace(facts, review1=first, review2=second)
 
 
 def _review(value: object) -> ReviewState:
@@ -108,8 +134,12 @@ def assessment_of(facts: conditions.Facts, now: datetime, kept: Mapping[str, Any
     )
 
 
+@dataclass(frozen=True)
 class FactsAssessor:
-    """The assessor of the hub's own facts of the head (module docstring)."""
+    """The assessor of the hub's own facts of the head (module docstring); with `records` (the switch
+    `records_decide`) its reviews are those of the pull request's review columns (`from_records`)."""
+
+    records: bool = False
 
     def assess(self, connection: Any, pull: Pull) -> Assessment | None:
         """The assessment of the head, None without fresh facts of exactly it and of the base the view names (a pull
@@ -123,4 +153,7 @@ class FactsAssessor:
         if not hubfacts.fresh(row[:10], now) or row[12] != pull.view.base:
             return None
         kept = hubfacts.Kept(pull.repo_id, pull.view.number, str(row[1]), dict(row[2]), bool(row[10]), ())
-        return assessment_of(hubfacts.facts_of(kept, conditions.Conditions()), now, kept.facts)
+        facts = hubfacts.facts_of(kept, conditions.Conditions())
+        if self.records:
+            facts = from_records(facts, row)
+        return assessment_of(facts, now, kept.facts)
