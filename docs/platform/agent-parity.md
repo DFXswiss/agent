@@ -1284,7 +1284,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: work-navigation
   - Screen: screens/topics, shell/header/work, shell/Nav (the navigation of work management, WM-18: the topics of an organization (`/o/:org/topics`, `/o/:org/topics/all`, the sealed `topic.profile` and `topic.key` of `GET /v1/scopes/{scope}/events`) and the shell of a topic with its views (`/o/:org/topics/:topic`);
-    the header search - a key (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`, `GET /v1/tasks/{task}`), a number (`GET /v1/orgs/{org}/tasks/counts` with `query` and `group=workgroup`, then the task list of the one workgroup it names), a title (the task overview's title search);
+    the header search - a key (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`, `GET /v1/tasks/{task}`), a number (`GET /v1/orgs/{org}/tasks/counts` with `query` and `group=workgroup`, then the task list of the one workgroup it names), a title (the task overview's title search),
+    a query (WM-11b: resolved with the sealed names of `GET /v1/scopes/{scope}/events` that the query field reads, then led to the task overview's query field, `#query=`);
     "Create" - the capture form preset from the page (`POST /v1/tasks`) with type and parent (`GET /v1/orgs/{org}/issue-types`, `GET /v1/orgs/{org}/topics/{topic}/types`, the task list with `query`, `PUT /v1/tasks/{task}/fields`); behind the feature `work_management`; ADR-906 §§2, 10, 06-web.md §12.1a)
   - Command: `topic list --org`, `task key --key --org`, `task search --org --query`, `task overview --search`, `task capture --wg --topic` followed by `task hierarchy --task --type --parent`
   - State: done
@@ -1363,11 +1364,13 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task log-work --task --time --started --user --remaining --leave --replaces --note`, `task worklogs --task --limit --before --void --remaining`, `task estimate --task --original --remaining`
   - State: done
 - Action: task-dates
-  - Screen: – (agent only until the web package WM-22 builds the dates on the task page: set or clear the start and the due date of a task and read whether it is overdue on the reader's day, for the time zone the command names - `--tz`, else the machine's; work management, behind its switch; ADR-906 §5, work package WM-09)
+  - Screen: screens/task, screens/tasks, screens/timeline (the section "Dates" of the task page's detail column and the dates of "Create", WM-22: the start and the due date in words and the hub's overdue state for the reader's day (`GET /v1/tasks/{task}` with `tz`),
+    set or cleared with `PUT /v1/tasks/{task}/fields`, also by moving a bar of the timeline; the web takes the browser's zone, the command `--tz` or the machine's; behind the feature `work_management`; ADR-906 §5, 06-web.md §12.1b)
   - Command: `task dates --task --start --due --tz`
   - State: done
 - Action: topic-timeline
-  - Screen: – (agent only until the web package WM-22 builds the timeline page: the epics of a topic by rank or the children of one epic, each with its span, the progress of its children and whether it is overdue, the late `blocks` links between them and the three figures of the summary, page by page; work management, behind its switch; ADR-906 §5, work package WM-09)
+  - Screen: screens/timeline (the timeline of a topic, WM-22: `/o/:org/topics/:topic/timeline` with its full list `/o/:org/topics/:topic/timeline/all` and `?parent=`, `GET /v1/orgs/{org}/topics/{topic}/timeline` -
+    the epics by rank or the children of one epic, each with its span as a bar, the progress of its children and whether it is overdue, the `blocks` links as arrows and in words, a late one marked, and the three figures of the summary, by week, month or quarter and page by page; behind the feature `work_management`; ADR-906 §5, 06-web.md §12.1b)
   - Command: `timeline show --org --topic --epic --from --to --tz --cursor --limit --all`
   - State: done
 - Action: task-import
@@ -1375,7 +1378,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task import --wg --topic --file --apply --key --repo-owner --create-labels --ignore-column --map`
   - State: done
 - Action: task-query
-  - Screen: screens/tasks (`/o/:org/tasks`, the query field under the filter card since WM-11a: the hub part as the filter `query` of the task list and the counters with `tz`, the rest over the loaded rows; saved filters, sealed `filter.profile`; behind the feature `work_management`; ADR-906 §6; the header search follows with WM-11b)
+  - Screen: screens/tasks (`/o/:org/tasks`, the query field under the filter card since WM-11a: the hub part as the filter `query` of the task list and the counters with `tz`, the rest over the loaded rows; saved filters, sealed `filter.profile`; behind the feature `work_management`; ADR-906 §6; the header search takes a query and leads it here since WM-11b)
   - Command: `task search --org --wg --query --filter --tz --state --group-by`, `task filter save --org --name --query --filter --shared`, `task filter list --org`, `task filter rename --org --filter --name`, `task filter share --org --filter --private`, `task filter delete --org --filter`
   - State: done
 - Action: milestones-overview
@@ -1876,7 +1879,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `POST /v1/tasks`
   - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling, work-navigation
 - Route: `PUT /v1/tasks/{task}/fields`
-  - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy, work-navigation
+  - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy, work-navigation, task-dates
 - Route: `GET /v1/orgs/{org}/issue-types`
   - Actions: issue-types, work-parts, work-navigation
 - Route: `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`

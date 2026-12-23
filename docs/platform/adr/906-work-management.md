@@ -1133,6 +1133,78 @@ What it settled beyond the decision above:
   "Create", and the sentence of `task.due` (WM-22); the table columns, groups and import columns of the dates (WM-25);
   the trigger "a due day reached" (WM-14).
 
+**Built by WM-22: the timeline, and the dates on the task page and in "Create"** (pull request #2179; the
+specification is 06-web.md §12.1b).
+
+- *What it is.*
+  The view `timeline` of a topic, `/o/:org/topics/:topic/timeline` (`web/src/ui/screens/timeline/topic-views.ts`, the
+  extension point of section 10, "Built by WM-18"), with its full list `/o/:org/topics/:topic/timeline/all` (also with
+  `?parent=<epic>`); the section `dates` of the task page's detail column (`DatesField.tsx`); the start and the due date
+  in the one capture form (`CaptureWork.tsx`, `captureFields`).
+  The client reads WM-09's route `GET /v1/orgs/{org}/topics/{topic}/timeline` and writes the dates with
+  `PUT /v1/tasks/{task}/fields`; it adds no hub route, table, migration, event kind, audit action, notification kind or
+  command, and no hub call changes (agent-parity.md, row `work-timeline`).
+  The sentence of `task.due` that WM-09 named for this package was built by WM-17 already
+  (`web/src/core/notifications/work-kinds.ts`, section 10, "Built by WM-17"); this package adds none.
+- *Settled here because the design left it open.*
+  1. The reader's day is the hub's: the client computes no "today".
+     A read without a period gets the hub's 91 days from
+     the reader's day (WM-09), and the page takes the start of that window as "today" - for the mark on the axis and
+     for "Today", which drops the period from the address again.
+     The read names the reader's zone in `tz` and is made again for the UTC day once the hub refused the zone, as every
+     read of the per-reader object does (`core/work/zone.ts`).
+     Only the newest read of a page writes its answer: each read of the epics or of an epic's children takes a ticket,
+     and an older read answered after a newer one - another period, a read again after a move - or after the page went
+     is dropped.
+     The topic shell already starts anew for another organization or topic (`TopicShell`, WM-18), so both screens
+     are mounted anew then; only a change of `?parent=` keeps the full list mounted, so the full list is keyed by its
+     epic as well and starts again from its first page.
+     The organization and topic part of both screens' keys is a second guard that does not rely on the shell.
+  2. The zooms are a number of days shown at once - weeks 28, months 91 (the hub's default window), quarters 364 - and
+     the period is `?from=` in the address (`?zoom=` for a zoom other than months), so a period is a link.
+     "Earlier" and "Later" page by a whole period; nothing scrolls sideways (C12), also on a phone, where the bars
+     stand below the names.
+  3. The landing page shows the hub's first ten epics by rank (C3) with "Show all {n}" to the full list; an epic's
+     children are closed until asked for (C6) and then show the first ten of the period with "Show all {n} children"
+     to the full list of that epic.
+     The full list reads pages of 100 by the hub's cursor ("Load more"), searches key and title (titles are sealed,
+     D-906-11 case 1) and orders by rank, or by start once every page is read - an order of the pages read so far would
+     look like an order of the whole list.
+  4. A bar has two handles: the one at its start moves the whole bar (both dates by the same days, one write), the one
+     at its end moves the due date.
+     They are the shared drag and drop of WM-06 with the days of the period as its places: Space lifts, the arrows go
+     day by day, Space or Enter drops, Escape puts it back, by pointer and touch the same.
+     A span the hub derives from the children is no date of the epic: it is drawn dashed, has no handle and is changed
+     on the children.
+     A bar shows its drop place with the pending mark until the hub answered; then every page shown is read again, so
+     the spans and the links are the hub's, or the bar stands at its old place with the refusal in words - a start
+     after the due date in its own sentence, every other refusal in the shared one.
+     An item of the drag and drop is named by its task first ("PAY-1 Payments revamp (due date)"), so every shared
+     sentence that starts or ends with it reads right.
+  5. The arrows are drawn between the bars the chart shows, measured where they stand; each row also names its
+     dependencies in words (the link's description), a late one as late, so no arrow is the only way to know one.
+     On a phone, where the bars stand below the names and an arrow would cross them, the words are shown instead of
+     the arrows.
+     The axis names every second Monday in the month view, the months in the quarter view (the period names the
+     years), and every second mark on a phone; each mark is a short line below the names.
+  6. The dates of the task page change in a small form of two native date fields (1900 to 2999), opened by "Change
+     dates"; "Save" sends only what changed, an emptied field clears its date; the form says a start after the due date
+     before it sends anything, and the focus goes back to "Change dates" at once and stays there while the write waits.
+     The capture form takes the two dates in the same write as type and parent, sends none while the start is after the
+     due date, and keeps them when the type changes; the failed write after a capture names the dates as well.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, the two routes are the not-found page, the view is not in the topic's navigation,
+  the task page has no section `dates`, the capture form has no date fields, and nothing of this package is read.
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full list uses the sub-page shell and is entered into the one-place
+  check; both pages are measured by the volume gate (`web/e2e/volume/timeline.spec.ts`; the data set gives the first
+  topic 150 epics with their dates and 100 `blocks` links, `timeline_*` of `scripts/hub_test_volume.py`).
+  They enter the page budget (`HELD`) with the numbers of a run of the volume gate, which only a person starts.
+  The view, its full list and the area `timeline` of the texts load on first use.
+- *Design acceptance.* [design-acceptance/WM-22](../design-acceptance/WM-22/README.md).
+- *Reused and added:* section 13, "Reused and added by WM-22".
+- *Exceptions to the invariants:* none.
+
 ### 6. The query language
 
 **Decision.**
@@ -1835,6 +1907,49 @@ What it settled:
   Only a query the organization's names resolve now is saved, as the agent tool's `task filter save` refuses any other (`query_invalid`): the page offers "Save query as filter" only for an applied query without a refusal whose keys the hub has resolved, and a new query of a filter is checked the same way; a rename or a share keeps the stored query as it is.
 - **Design acceptance.** [design-acceptance/WM-11a](../design-acceptance/WM-11a/README.md).
 - **Left to WM-11b:** the query in the header search of WM-18 (`ui/shell/header`), which does not exist on develop yet.
+
+**Built by the package WM-11b** (pull request #2056; the rest of WM-11: the query in the header search of WM-18, section 10 "Top bar": "a search, which takes a key, a title or a query").
+With it WM-11 is complete: its parser against the shared vectors, the query field with completion, which sends the reader's zone, and the saved filters came with WM-11a; the query in the header search comes here.
+What it settled:
+
+- **No route, no table, no contract, no command, no new hub call.**
+  The header search reads, for a query, the organization's sealed names that the query field of the task overview reads
+  (`GET /v1/scopes/{scope}/events` of the kinds of topics, labels, custom fields, key prefixes, types, workflows,
+  resolutions and the profiles of people and workgroups), each read shared with that field, and the key of a task a
+  query writes through the resolution the field uses; it asks the hub for no task list and no count.
+  These reads start only while the text is a query the parser takes (`QueryResolver`, mounted only then), also one
+  without a mark, whose query option depends on them; a field at rest, a title, a key and a number read none of them.
+- **A query is the fifth kind of a search text** (`classifySearch` of `core/work/search.ts`, beside empty, key, number and title): a text the parser of WM-11a takes, or a text it refuses that holds an operator of the language or one of its keywords written in capitals as a word of its own (`queryMarked`).
+  Any other text the parser refuses is a title, as before; a key or a number keeps its own search.
+  A text the parser takes without such a mark (`urgency is empty`, `order by urgency`, `topic in (Payments)`) may as
+  well be a title, since the parser takes the keywords in lower case too: its title search stays the first option, so
+  Enter does what it did before WM-11b, the query is the second option once the resolver takes it, and a text the
+  resolver refuses is simply a title, never said as a refused query.
+  The rule keeps a title that holds an English word such as "is", "and" or "in" a title first, and says a mistyped
+  marked query as a refused query instead of searching it as a title in silence.
+- **The header search leads a query on, it runs none.**
+  A marked query the resolver takes with the organization's names (`useQuery` of WM-11a) is the one option, "Find the
+  tasks of this query on the task overview" (an unmarked one the second, above), which leads it to the query field of the overview with the text in the fragment
+  (`#query=`, `overviewQueryPath`): the overview is the one place that applies a query - its hub part with the reader's
+  zone, the rest over the loaded rows, one zone for both - and the place of its saved filters, so the header shows no
+  second list of tasks.
+  The text never reaches a request address, a log or storage.
+- **A refused marked query is said and never led on.**
+  The refusal of the parser or the resolver stands in the status of the search with the character or the field it
+  concerns, in the words of the query field ("This is no query: …"), the field is marked invalid, the polite live
+  region of the search says it once the typing rests, and the one option is the title search of the same text, which
+  may have been a title; Escape closes the listbox and nothing else.
+  While the names are read or the keys a query writes are resolved, no query is offered: a query resolved before its
+  names are read would be refused for a name not read yet; the title search of an unmarked text is offered at once,
+  and its status counts it meanwhile.
+  Names that could not be read - a failed read, or a log of the organization the browser refused, which is never
+  verified - end the wait: a marked query says so and offers the title search, an unmarked text stays a title.
+  So does a log not verified yet once the names are read (a failed read of the log is tried again with a pause):
+  the status says that the names are still being checked, beside the title search, and the query is offered once the
+  log is verified.
+- **No completion in the header.**
+  Section 6 puts the completion of fields, operators, values and functions on the task overview; the header search jumps, and a query is completed and changed in the query field it is led to.
+- **Design acceptance.** [design-acceptance/WM-11b](../design-acceptance/WM-11b/README.md).
 
 ### 7. Reports and dashboards
 
@@ -3443,6 +3558,50 @@ reused element of the web client a file of the package imports it and uses it be
 - New beside an existing element: the header search
   - Existing element: the title search of the task overview (`web/src/ui/screens/tasks/OverviewScreen.tsx`, 06-web.md §5.1a)
   - Its different job: the header search jumps to one task from anywhere (a key, a number) and leads a title to the overview's search; the overview's search filters that page's list
+
+**Reused and added by WM-22** (pull request #2179; places as on its branch).
+
+- Reused: the hub's timeline of WM-09 (`GET /v1/orgs/{org}/topics/{topic}/timeline`), read with the reader's zone `readerZone`, `servedZone`, `markRefused` and `zoneRefused` (`web/src/core/work/zone.ts:36`, `:59`, `:51`, `:41`), its rows and readers stored with `putTasks`, `isTaskRow` and `putListReaders` (`web/src/core/store/slices/tasks.ts:371`, `:249`, `web/src/core/work/reader.ts:67`)
+  - For: the timeline's read, the same zone rule as every read of the per-reader object
+- Reused: the one write of the hub fields `putFields` and `WorkFields` (`web/src/core/tasks/tickets.ts:279`, `:170`), on the task page through `useFieldWrite` (`web/src/ui/screens/task/work/useFieldWrite.ts:20`) with `DetailItem`, `refusedText` and `useTaskWords` (`web/src/ui/screens/task/work/parts.tsx:60`, `:39`, `:17`)
+  - For: the dates of a moved bar, of the section "Dates" and of "Create"; `WorkFields` gains `start_date` and `due_date`
+- Reused: the one drag and drop of WM-06 `useDragDrop`, `DragHandle`, `dropZone`, `PendingMark`, `Refusal`, `RefusalBox`, `Announcer` and `refusalText` (`web/src/ui/work/DragDrop.tsx:146`, `:419`, `:404`, `:738`, `:781`, `:823`, `:733`, `:393`) with `placeOf` and `refusalOf` (`web/src/core/work/dnd.ts:76`, `:84`)
+  - For: moving a bar or its due date, the days of the period as its places; no second behaviour
+- Reused: the shared parts `Progress` (`web/src/ui/work/Progress.tsx:48`), `TaskKey` (`web/src/ui/work/TaskName.tsx:50`), `taskWords` (`web/src/core/work/label.ts:32`),
+  `RowTypeIcon` (`web/src/ui/work/TicketParts.tsx:21`), `useReader` (`web/src/ui/work/hooks.ts:127`), `selectRowsOf` (`web/src/core/work/children.ts:78`), `useOrgView`, `useTitle` and `useTitles` (`web/src/ui/screens/tasks/hooks.ts:28`, `:44`, `:127`)
+  - For: a row of the timeline and of its full list: the key before the title, the type, the overdue state and the progress of the children, the writer's right
+- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:184`), `ToggleGroup` (`web/src/ui/responsive/ToggleGroup.tsx:24`), `FailedRead` (`web/src/ui/screens/task/work/TaskOfPage.tsx:24`)
+  - For: the timeline, its zoom, its failed reads and its full list
+- Reused: the extension point of a topic's views `topicViews` (`web/src/ui/work/topicViews.tsx:51`) with `useTopicView` (`web/src/ui/screens/topics/context.ts:19`),
+  the detail column's `DETAIL_SECTIONS` (`web/src/ui/screens/task/work/DetailColumn.tsx:125`), the capture form `CaptureForm` and `CaptureWork` (`web/src/ui/screens/tasks/CaptureForm.tsx:134`, `web/src/ui/screens/tasks/CaptureWork.tsx:78`) with `captureFields` (`web/src/core/work/capture.ts:75`), the closed list ids `LIST_IDS` (`web/src/core/lists/ids.ts:3`)
+  - For: the view `timeline`, the section `dates`, the dates of "Create" (`captureFields` takes them, `captureDatesProblem` at `web/src/ui/screens/tasks/CaptureWork.tsx:288` holds the capture while they are out of order) and the list id `topic.timeline`
+- Changed: the look of a button and a field of the time section `BUTTON` and `FIELD` (`web/src/ui/screens/task/work/TimeField.tsx:73`, `:75`) are exported, unchanged
+  - For: the section "Dates" in the same look as the section beside it, no copy
+- Added: the calendar days `isDay`, `dayNumber`, `addDays`, `daysBetween`, `weekday`, `formatDay`, `formatMonth`, `fieldDay` and `datesProblem` (`web/src/core/work/days.ts:16`, `:22`, `:33`, `:36`, `:39`, `:42`, `:71`, `:55`, `:62`)
+- Added: the timeline's read and writes `timelineOf`, `timelinePath`, `loadTimeline`, `windowOf`, `movedDates`, `ownDates` and `writeDates` (`web/src/core/work/timeline.ts:109`, `:149`, `:163`, `:193`, `:199`, `:208`, `:214`)
+- Added: the timeline `TimelineScreen`, `useTimelinePage`, `TimelineChart`, `Arrows` and `measureArrows` (`web/src/ui/screens/timeline/TimelineScreen.tsx:248`, `:190`, `:456`, `:989`, `:958`),
+  its parts `shownSpan`, `placeSpan`, `ticksOf` and `spanWords` (`web/src/ui/screens/timeline/TimelineScreen.tsx:111`, `:137`, `:153`, `:168`), its full list `TimelineAllScreen` (`web/src/ui/screens/timeline/TimelineAllScreen.tsx:115`),
+  the discovery files `routes` and `topicViews` (`web/src/ui/screens/timeline/routes.tsx:13`, `web/src/ui/screens/timeline/topic-views.ts:7`), the lazy text area `timeline` (`web/src/core/i18n/lazy/timeline.ts`)
+- Added: the section `DatesSection` (`web/src/ui/screens/task/work/DatesField.tsx:25`)
+- Added: the data of the tests `seedTimeline` (`web/e2e/helpers/work.ts:208`) and of the volume gate `timeline` (`scripts/hub_test_volume.py:1471`)
+
+**Reused and added by WM-11b** (pull request #2056; places as on its branch).
+
+- Reused: the parser of WM-11a, `parsedQuery` and `isProblem` (`web/src/core/query/search.ts:118`, `:129`), with its tokens `tokens` and operators `COMPARE` (`web/src/core/query/parse.ts:167`, `:44`)
+  - For: whether a search text is a query, and the refusal of a text that is none
+- Reused: the query of the task overview `useQuery` (`web/src/ui/screens/tasks/useQuery.ts:39`), its words of a refusal `useProblemText` (`web/src/ui/screens/tasks/QueryBar.tsx:52`) and the query field's key in the fragment `QUERY_TEXT_KEY` (`web/src/core/calm/query.ts:14`)
+  - For: a query resolved with the organization's names and its keys as the query field resolves it, said in the query field's words, and led to that field
+- Reused: the reads of the names `loadTopics` (`web/src/core/tasks/tickets.ts:495`), `loadLabels` (`web/src/core/tasks/labels.ts:83`), `loadFieldDefs` (`web/src/core/tasks/fields.ts:237`),
+  `loadWorkNames` and `loadResolutionNames` (`web/src/core/work/names.ts:125`, `:186`), the shared pull `pullOnce` (`web/src/core/tasks/pull.ts:91`) of `PROFILE_KINDS` (`web/src/core/tasks/directory.ts:27`),
+  and the verified log `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`)
+  - For: whether the names a query reads are read (`useNamesRead`), each read shared with the query field, no read of its own
+- Reused: the search of WM-18, `SearchBox` with its listbox, status and `LiveRegion` (`web/src/ui/work/HeaderWork.tsx:191`, `web/src/ui/a11y/LiveRegion.tsx:14`), `overviewSearchPath` and `optionsForm` (`web/src/core/work/search.ts:85`, `:96`)
+  - For: the option of a query, the refusal in the status and its announcement, the title search of a refused or an unmarked query, the first option of an unmarked one
+- Changed: `SearchText` and `classifySearch` (`web/src/core/work/search.ts:32`, `:71`): the fifth kind `query`, with `marked`; a key, a number and a title keep their search
+- Added: `queryMarked` with `MARK_WORDS` (`web/src/core/work/search.ts:56`, `:49`), `overviewQueryPath` (`web/src/core/work/search.ts:90`)
+- Added: `useNamesRead` with `NamesRead` (`web/src/ui/work/HeaderWork.tsx:122`, `:112`), `QueryResolver` with `Resolution` (`web/src/ui/work/HeaderWork.tsx:162`, `:147`), mounted only while the text is a query the parser takes, so the names are read for a query alone
+- Added: the texts `search.query`, `search.query-refused`, `search.query-unread` and `search.query-unverified` of the area
+  `worknav` (`web/src/core/i18n/lazy/worknav.en.json:29`, `web/src/core/i18n/lazy/worknav.de.json:29`); changed: `search.placeholder` (`web/src/core/i18n/lazy/worknav.en.json:25`)
 
 ## 14. Open decisions of the owner
 

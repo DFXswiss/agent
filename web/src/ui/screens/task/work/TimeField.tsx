@@ -69,9 +69,10 @@ import '../../../../core/i18n/lazy/watching';
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
-const BUTTON =
+/** The look of a button and of a field of the sections of the detail column that edit in place (also the dates, WM-22). */
+export const BUTTON =
   'inline-flex min-h-11 items-center rounded-lg border border-theme-border px-4 text-sm font-medium text-theme-text hover:bg-theme-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus disabled:opacity-50 md:min-h-8';
-const FIELD =
+export const FIELD =
   'min-h-11 w-full min-w-0 rounded border border-theme-border bg-theme-surface px-2 text-sm text-theme-text md:min-h-8';
 
 /** An estimate in words: its duration, or "none". */

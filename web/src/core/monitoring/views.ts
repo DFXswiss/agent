@@ -138,6 +138,8 @@ export const VIEW_PATTERNS = {
     '/o/:org/topics',
     '/o/:org/topics/all',
     '/o/:org/topics/:topic',
+    // the full list of the timeline of a topic (WM-22)
+    '/o/:org/topics/:topic/timeline/all',
     // the public page of the offers and prices (KONZEPT E-84 point 8)
     '/offers',
     // the GitHub-shaped deep link of one pull request (PR-DEEP-LINK)

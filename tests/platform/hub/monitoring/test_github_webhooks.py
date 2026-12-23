@@ -513,9 +513,9 @@ def test_a_stored_delivery_of_an_unknown_hook_is_relayed_as_an_owner_hook_s(watc
     raw = store.Raw("unknown-1", UUID(uuid7()), "ping", None, None, None, {}, body, store.body_digest(body))
     with watch.hub.pool.connection() as connection, connection.transaction():
         store.store_raw(connection, raw, watch.now())
-        found = store.next_raw(connection)
+        position, found = store.next_step(connection)
     assert found is not None
-    assert (found.delivery_id, found.kind) == ("unknown-1", store.OWNER)
+    assert (position, found.delivery_id, found.kind) == (0, "unknown-1", store.OWNER)
 
 
 @pytest.mark.parametrize(("kind", "owner_kind"), [("github", "user"), ("claude_subscription", "org")])

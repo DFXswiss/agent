@@ -2226,7 +2226,7 @@ Below the field stand the saved filters of the organization (`filter.profile`): 
 Choosing one applies its query; "Save query as filter" saves the applied query under a name, private or shared with the organization.
 It is offered only for a query without a refusal whose keys the hub has resolved (anything else is refused `query_invalid`, as by the agent tool); the reader's own applied filter can be renamed, shared or made private and deleted after a confirmation, a named alert dialog.
 A name is 1-100 characters on one line, and one person's filters never share a name in the rule of case of the query language.
-The query in the header search follows with WM-11b.
+The header search takes a query as well and leads it here, with the text in the fragment (WM-11b, §12.1a).
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
@@ -5315,6 +5315,28 @@ there.
   the title search.
   The arrow keys move between the options, Enter opens the chosen one, Escape closes the listbox, the field keeps the
   focus, and a polite live region says the state of a search once the typing rests.
+  **A query** of the query language (WM-11b, ADR-906 §6) is the fifth kind of text: one the parser takes, or one it
+  refuses that holds an operator of the language or one of its keywords written in capitals as a word of its own; any
+  other text the parser refuses is a title.
+  The header search resolves a query with the organization's sealed names, the same reads as the query field of the task
+  overview (§5.1a, "The query field"), each shared with it, and runs no query itself: a marked query the resolver takes
+  is the one option, "Find the tasks of this query on the task overview", which leads it to that query field with the
+  text in the fragment (`/o/:org/tasks#query=<text>`), the one place that applies a query; no request names the text.
+  A text the parser takes without such a mark (`urgency is empty`, `order by urgency`) may as well be a title: the title
+  search of the text is its first option at once, so Enter searches the titles as before, and the query is the second
+  option once the resolver takes it ("2 results"); a text the resolver refuses is simply a title and is never said as a
+  refused query, and names that could not be read leave the title search alone.
+  A refused marked query is said in the status with the character or the field it concerns ("This is no query: …"), the
+  field is marked invalid, the polite live region says it, and the one option is the title search of the same text: a
+  refused query is never led to the query field.
+  While the names are read or the keys a query writes are resolved, the status of a marked query says the search is
+  running and no query is offered; the title search of an unmarked text is offered at once and the status counts it, so
+  the status never says "Searching" beside an option; names that could not be read - a failed read,
+  or a log of the organization the browser refused - end the wait: they are said for a marked query, with the title
+  search; a log not verified yet once the names are read ends it as well ("The names of the organization are still
+  being checked, so the query cannot be checked yet."), and the query is offered once the log is verified.
+  The names are read only while the text is a query the parser takes, also an unmarked one; the field at rest, a title,
+  a key and a number read none of the organization's profiles.
 - **"Create"** (`web/src/ui/work/CreateDialog.tsx`, `web/src/core/work/capture.ts`).
   The prominent button of the header opens the one capture form (§5.1a, `CaptureForm.tsx`) in the dialog, preset from
   the page it was opened on: the workgroup of a workgroup's pages, the topic of a topic's pages or of the overview's
@@ -5379,6 +5401,55 @@ there.
   answer a waiting dialog followed - takes it at its title, or at its first enabled control for a captured task.
   The capture form of the task overview and of a workgroup's task list gains the same two fields while the switch is
   on.
+
+### 12.1b The timeline and the dates of a task (WM-22; [ADR-906](../adr/906-work-management.md) §§5, 10)
+
+Everything of this section exists only while the hub has the feature `work_management` on; off, and on a hub from
+before it, its routes are the not-found page, the view is not in the topic's navigation, the task page has no section
+of the dates, the capture form has no date fields, and nothing of it is read.
+
+- **The timeline.**
+  `/o/:org/topics/:topic/timeline` is the view `timeline` of a topic's shell (§12.1a, after its summary).
+  It reads `GET /v1/orgs/{org}/topics/{topic}/timeline` at every visit with the reader's zone in `tz` (read again for
+  the UTC day once the hub refused the zone): the hub's three figures of the topic (the open epics, the tasks due in the
+  period, the late dependencies), the zoom - "Weeks" (28 days), "Months" (91 days, the default) or "Quarters" (364
+  days), `?zoom=` - and the period (`?from=`), paged by whole periods with "Earlier", "Today" and "Later"; nothing
+  scrolls sideways.
+  "Today" is the hub's: a read without a period gets the 91 days from the reader's day, and the page takes the start of
+  that window as today (the mark on the axis); the client computes no day of its own.
+  The rows are the hub's first ten epics by rank, each with its key and title as the link to the task, its dates in
+  words ("No dates yet", or "…, from its children" for a span the hub derives) and its bar; a bar outside the period says
+  on which side it lies; the hub's overdue state marks the bar and is said in words.
+  An epic with children offers "Show the children ({n})" (closed by default, C6): the first ten of the period with "Show
+  all {n} children".
+  With more than ten epics "Show all {n}" leads to `/o/:org/topics/:topic/timeline/all`.
+  Each `blocks` link between two bars shown is an arrow from the end of the blocking bar to the start of the blocked
+  one, a late one in the colour of a danger, and each row names its dependencies in words as its link's description;
+  on a phone, where the bars stand below the names, the words are shown instead of the arrows.
+  A failed read is said by the shared read state (§9.3), a failed read again above the rows that stay.
+- **Editing on the timeline** (a writer of the task's workgroup, a bar of the task's own dates).
+  The handle at the start of a bar moves the bar (both dates by the same days, in one `PUT /v1/tasks/{task}/fields`),
+  the handle at its end moves the due date: the shared drag and drop of §12.3a with the days of the period as its places,
+  by pointer, touch and keyboard (Space lifts, the arrows go day by day, Space or Enter drops, Escape puts it back).
+  The bar shows its drop place with the pending mark until the hub answered; then every page shown is read again, or
+  the bar stands at its old place with the refusal in words - a start after the due date in its own sentence.
+  The focus stays on the handle.
+  A span from the children is drawn dashed and has no handle.
+- **The full list** `/o/:org/topics/:topic/timeline/all` (list id `topic.timeline`, the sub-page shell): every epic in
+  the hub's order, or with `?parent=<epic>` every child of that epic, read in pages of 100 ("Load more"), each with its
+  dates in words and the overdue state; a search over key and title and an order by rank or, once every page is read,
+  by start (a row without dates last).
+- **The dates on the task page.**
+  The section "Dates" of the detail column (§5.2e): the start and the due date in words, or "none", and the hub's
+  overdue state; for a writer "Change dates" opens two date fields (1900 to 2999) with "Save" and "Cancel" (Escape as
+  well).
+  The form says a field that holds no day and a start after the due date before it sends; "Save" sends only what
+  changed, an emptied field clears its date; the write waits with the pending mark, a refusal is said in words with
+  "Dismiss", and the focus is on "Change dates" after every outcome.
+- **The dates in "Create".**
+  The capture form (§12.1a) takes the start and the due date; they follow the capture in the same write as type and
+  parent, the form sends nothing while the start is after the due date, a change of the type keeps them, and a failed
+  write after the capture names them with type and parent.
 
 ### 12.2 Performance budget
 

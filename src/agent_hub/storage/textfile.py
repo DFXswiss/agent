@@ -437,7 +437,7 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
     durations of requests and statements are those since the copy behind the file written before: the copy taken here
     starts the next interval, which the next file shows once this one was written, and a failed write keeps them for
     the next one (`agent_hub.http.timing.Timings.written`)."""
-    from agent_hub import github_calls  # noqa: PLC0415 - the counters of ADR-2032 S0, imported where they are written
+    from agent_hub import github_calls, github_echo  # noqa: PLC0415 - the counters of ADR-2032 S0 and S1b, as below
     from agent_hub.webhooks import sizes  # noqa: PLC0415 - as above
 
     now = datetime.fromtimestamp(wall, UTC)
@@ -461,7 +461,7 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             pulls_reads=[*pull_metrics.READ_SECONDS.lines(), *pull_metrics.READ_FAILURES.lines()],
             timings=taken,
             holds=urgency_holds(connection),
-            github_counts=[*github_calls.CALLS.lines(), *sizes.SIZES.lines()],
+            github_counts=[*github_calls.CALLS.lines(), *sizes.SIZES.lines(), *github_echo.ECHO.lines()],
             starts=restarts.prom_lines(restarts.STATE, now),
             mirror=figures.lines(figures.measured(connection, now)),
         ),

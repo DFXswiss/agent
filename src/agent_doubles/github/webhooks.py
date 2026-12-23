@@ -151,13 +151,28 @@ def check_suite(
 
 
 def workflow_run(
-    repo: Repo, sha: str, action: str, at: int, *, conclusion: str | None = None, pulls: list[int] | None = None
+    repo: Repo,
+    sha: str,
+    action: str,
+    at: int,
+    *,
+    conclusion: str | None = None,
+    pulls: list[int] | None = None,
+    event: str = "push",
+    branch: str = "main",
+    run_id: int = 1,
 ) -> dict[str, Any]:
-    """`workflow_run` (`requested`, `in_progress`, `completed`)."""
+    """`workflow_run` (`requested`, `in_progress`, `completed`) of the workflow `.github/workflows/ci.yml` (ID 1),
+    started by `event` on `branch`."""
     return {
         "action": action,
         "workflow_run": {
-            "id": 1,
+            "id": run_id,
+            "workflow_id": 1,
+            "path": ".github/workflows/ci.yml",
+            "event": event,
+            "head_branch": branch,
+            "run_attempt": 1,
             "head_sha": sha,
             "status": "completed" if action == "completed" else action,
             "conclusion": conclusion,
@@ -198,6 +213,7 @@ def pull_object(repo: Repo, pull: Pull, at: int, merged_by: str | None = None) -
     source = pull.source or repo
     return {
         "id": pull.id,
+        "node_id": f"PR_{pull.id}",
         "number": pull.number,
         "title": pull.title,
         "body": pull.body,
@@ -226,17 +242,22 @@ def pull_request(
     merged_by: str | None = None,
     *,
     sender: str = "octocat",
+    label: str | dict[str, Any] | None = None,
     **extra: Any,
 ) -> dict[str, Any]:
-    """`pull_request` (`opened`, `synchronize`, `closed`, ...); `sender` the account that acted and `extra` the
-    action's own fields (`label` of `labeled`, `before` and `after` of `synchronize`, `changes` of `edited`)."""
-    return {
+    """`pull_request` (`opened`, `synchronize`, `closed`, ...); `sender` the account that acted, `label` the label of
+    `labeled` and `unlabeled` (a name or the whole label object) and `extra` the action's other fields (`before` and
+    `after` of `synchronize`, `changes` of `edited`)."""
+    payload: dict[str, Any] = {
         "action": action,
         "number": pull.number,
         "pull_request": pull_object(repo, pull, at, merged_by),
         **extra,
         **repository(repo, sender=sender),
     }
+    if label is not None:
+        payload["label"] = {"name": label} if isinstance(label, str) else label
+    return payload
 
 
 def label(repo: Repo, found: str, action: str, *, color: str = "ededed", previous: str | None = None) -> dict[str, Any]:
@@ -283,17 +304,19 @@ def issue_comment(
     *,
     pull: bool = True,
     comment: int = 1,
+    comment_id: int | None = None,
     body: str | None = None,
     user: str = "octocat",
     created: int | None = None,
 ) -> dict[str, Any]:
     """`issue_comment` (`created`, `edited`, `deleted`) on an issue, or on a pull request's issue (`pull`): the comment
-    `comment` of `user`, written at `created` (else `at`) and last changed at `at`, with its text `body`."""
+    `comment` (or `comment_id`, the same) of `user`, written at `created` (else `at`) and last changed at `at`, with its
+    text `body`."""
     issue: dict[str, Any] = {"number": number, "state": "open"}
     if pull:
         issue["pull_request"] = {"url": f"https://api.github.com/repos/{repo.owner}/{repo.name}/pulls/{number}"}
     item: dict[str, Any] = {
-        "id": comment,
+        "id": comment if comment_id is None else comment_id,
         "body": body,
         "created_at": iso(at if created is None else created),
         "updated_at": iso(at),
@@ -313,6 +336,7 @@ def push(repo: Repo, ref: str, before: str, after: str, at: int) -> dict[str, An
         "ref": ref,
         "before": before,
         "after": after,
+        "deleted": after == "0" * 40,
         "head_commit": {"id": after, "timestamp": iso(at)},
         **repository(repo),
     }
