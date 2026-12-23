@@ -36,10 +36,6 @@
     - A tree GitHub refuses (not for a moment) or builds otherwise with inline texts is followed by one `POST …/git/blobs` per inline content and a second `POST …/git/trees`.
   - commit: the parent's tree and files come from that one listing of the parent commit, its tree the answer's `sha` (ADR-2032);
   - commit: that `sha` counts only when the listed entries make it, every subtree as listed (`gitobj.listing_root`), else `upstream_error` before anything is written, also for an empty commit;
-  - E2E-21 (also run by E2E-09 and E2E-32) expects the account check `GET /user` of the new connection, the read of the repository itself at the checkout and the rule reads of the pull request text (`pull_text.contributing`);
-  - E2E-21 accepts the read of the repository itself at most once at the start of every later pre-check, which sends it only when the kept answer is no longer fresh (ADR-798);
-  - LIVE-02 expects the account's list `GET /user/repos` after the refused `GET /user/installations`, every page of it, and the rule reads of the test repository's own layout;
-  - LIVE-02 accepts the read of the repository itself at most once at the start of every pre-check but the listing, `200` or `304`;
   - push: new branch (`POST …/git/refs`), fast-forward (`GET …/compare/{head}...{sha}` then `PATCH` with
     `force:false`), identical branch (no write), backwards and diverged (`non_fast_forward`), a commit of no
     `github.commit` of the task (`not_found`), protected branch; lost races on create and update settled by reading the

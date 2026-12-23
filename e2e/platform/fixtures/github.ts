@@ -57,32 +57,6 @@ export async function githubRoutes(orchestrator: Orchestrator, from = 0): Promis
   return (await githubJournal(orchestrator)).slice(from).map((call) => call.route ?? `${call.method} ${call.path}`);
 }
 
-/** The repository's own read: the device gives a kept answer of it again while it is fresh (ADR-798, `quota.fresh_for`;
- * a write of content leaves it fresh), so whether a later pre-check sends it depends on the time since the last one. */
-export const REPO_READ = 'GET /repos/{owner}/{repo}';
-
-/** A place of an expected sequence where a pre-check sends `REPO_READ` once or not at all (`expectedRoutes`). */
-export const MAYBE_REPO_READ = `${REPO_READ} (when not fresh)`;
-
-/** `expected` as `routes` must equal it: each `MAYBE_REPO_READ` becomes the one `REPO_READ` that `routes` holds at its
- * place, or nothing. A second read at one place, or one at another place, makes the two differ. */
-export function expectedRoutes(routes: readonly string[], expected: readonly string[]): string[] {
-  const found: string[] = [];
-  for (const want of expected) {
-    if (want !== MAYBE_REPO_READ) found.push(want);
-    else if (routes[found.length] === REPO_READ) found.push(REPO_READ);
-  }
-  return found;
-}
-
-/** The reads of a pull request text's rule at a base without `.github` (`pull_text.contributing`, the pre-check of
- * `github.create_pull_request`): the listing of `.github`, then `CONTRIBUTING.md` and `docs/CONTRIBUTING.md`. */
-export const RULE_READS = [
-  'GET /repos/{owner}/{repo}/contents/{path}',
-  'GET /repos/{owner}/{repo}/contents/{path}',
-  'GET /repos/{owner}/{repo}/contents/{path}',
-] as const;
-
 /** Refs, issues, pull requests and comments of a repository as the double holds them. */
 export const githubRepo = (orchestrator: Orchestrator, repo: string) =>
   control<{
