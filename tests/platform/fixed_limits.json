@@ -2950,6 +2950,10 @@
    "/$defs/follow/properties/pending/maximum": "open",
    "/$defs/follow/properties/subtasks/maximum": "open"
   },
+  "contracts/api/org-topic-move.response.json": {
+   "/$defs/move/properties/attempts/maximum": "retry",
+   "/$defs/move/properties/pending/maximum": "page"
+  },
   "contracts/api/workgroup-logs.response.json": {
    "/properties/queries/items/properties/attempt/maximum": "retry",
    "/properties/queries/items/properties/limit/maximum": "page",
