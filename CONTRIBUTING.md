@@ -858,12 +858,12 @@ Do not squash the feature branch.
 
 A task opens only the pull requests of its job; side findings are recorded and reported, not built.
 An answer of the orchestrator is not an owner decision and is never named one.
-A side finding is recorded where this repository keeps it, in the pull request of the task's job when that pull request is in this repository, otherwise in the task's answer, and in every case it is also reported on the pull request of the task's job, as rule 5 of the pull request quality rules of [docs/a38.md](docs/a38.md) asks.
+A side finding is recorded where this repository keeps it, in the pull request of the task's job when that pull request is in this repository and its scope allows a document change, otherwise (another repository, or a switch pull request that changes only its switch lines) in the task's answer, and in every case it is also reported on the pull request of the task's job, as rule 5 of the pull request quality rules of [docs/a38.md](docs/a38.md) asks.
 Its repair starts only when a person or the orchestrator orders it as a job of its own, and an answer to a task's question is no such order.
 This does not narrow the job's own work: a bug found while working on the pull request, by its author or a review, is reported on it, and the reviewer decides in writing whether it is fixed in it or deferred (A38 rules 4 and 5).
 The 100 ms rule of this repository stays fully strict; owner, 2026-12-23, verbatim: „in agent, wallet-api, front-api ist die 100ms Regel vollständig strikt umzusetzen“.
 A call over the bound is no side finding to leave: it is repaired as "Every hub call within 100 ms" above and ADR-1191 say, and this section changes nothing of that rule.
-A task that finds one beside its job records it in [hub-call-inventory.md](docs/platform/hub-call-inventory.md) as that file says, in the pull request of its job when that pull request is in this repository, otherwise it names the call and its figures in its answer and on the pull request of its job.
+A task that finds one beside its job records it in [hub-call-inventory.md](docs/platform/hub-call-inventory.md) as that file says, in the pull request of its job when that pull request is in this repository and its scope allows a document change, otherwise it names the call and its figures in its answer and on the pull request of its job.
 It reports it at once, and a person or the orchestrator orders the repair at once as a job of its own (priority 1).
 The finding task does not open the repair pull request itself.
 A review decides in writing whether such a recorded violation, found in code the pull request does not change, is deferred to its ordered repair pull request; it lists a deferral it grants under `Set aside:` with its reason (A38 rules 4 and 5).
