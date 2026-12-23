@@ -1593,8 +1593,10 @@ describe('the page', () => {
     expect(within(total).getByRole('button', { name: 'Copy the ID of team-71@example.com' })).toBeInTheDocument();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     const pooled = within(account(id(70)));
-    // the operator's pool without a stored address: exactly that, with its ID and who stores it - never a name
-    const missing = `Address not stored yet (subscription ${id(70)}) – the operator opens “My subscriptions”, which stores it for the members.`;
+    // the operator's pool without a stored address: exactly that, with its ID and the step that works - never a name;
+    // the operator is a member of none of the reader's organizations here, so only an admin's invitation lets it store
+    // the address (Review 1 of pull request 2260, D3)
+    const missing = `No address can be stored here (subscription ${id(70)}) – it comes from the operator's pool, and the operator is a member of none of your organizations; an admin invites the operator, who then opens “My subscriptions”, which stores it for the members.`;
     expect(pooled.getByTestId('subscriptions.account.title')).toHaveTextContent(missing);
     expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(missing);
     expect(pooled.getByTestId('subscriptions.account.free')).toHaveTextContent('net 50% free');
@@ -1637,9 +1639,10 @@ describe('the page', () => {
     expect(within(details).getAllByRole('list')).toHaveLength(2);
     expect(within(details).queryByText(/most recently changed/)).toBeNull();
     expect(within(details).getAllByTestId('subscriptions.account')).toHaveLength(2);
-    // its address came from its owner, whom the older hub does not name: only the operator's word would count
+    // its address came from its owner, whom the older hub does not name: only the operator's word would count, and
+    // the operator is a member of none of the reader's organizations here (Review 1 of pull request 2260, D3)
     expect(within(account(id(71))).getByTestId('subscriptions.account.title')).toHaveTextContent(
-      `Address not stored yet (subscription ${id(71)}) – the operator opens`,
+      `No address can be stored here (subscription ${id(71)}) – it comes from the operator's pool`,
     );
   });
 
@@ -2566,7 +2569,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     // every subscription by its address (the records of this world all name the same one), a token file says that
     // it has none (owner order of 2026-12-23)
     const file = (label: string) =>
-      `Token file ${label} – it has no address; add the subscription under “Add subscription” to show its address.`;
+      `Token file ${label} (subscription operator:${label}) – it has no address; add the subscription under “Add subscription” to show its address.`;
     expect(texts(why, 'subscriptions.why.item')).toEqual([
       'claude@example.com: 5%',
       'claude@example.com: 40%',

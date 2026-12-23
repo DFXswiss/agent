@@ -375,12 +375,13 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
         " “My subscriptions”, which stores it for the members."
     )
     assert middle["use"] == {"pool": True, "orgs": [beta, acme]}
-    # the operator's pool names nobody: its operator stores the address
+    # the operator's pool names nobody; the operator is a member of none of the user's organizations here, so nobody
+    # can store its address there - the step that works is an admin's invitation (Review 1 of pull request 2260, D3)
     assert (other["owner_id"], other["address_missing"], second["owner_id"], second["address_missing"]) == (
         stranger,
         "person",
         None,
-        "operators",
+        "outside",
     )
     assert (second["label"], second["use"]) == (f"shared-{pooled[-8:]}", {"pool": True, "orgs": []})
     assert (second["week_percent"], second["state"]["usable"]) == (70.0, True)
@@ -398,7 +399,7 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     older = tool.run("subscriptions", "list")[1]
     assert _ids(older) == [(acme, [org_share]), (None, [pooled])]
     older_entry = older["shared"][0]["subscriptions"][0]
-    assert (older_entry["owner_id"], older_entry["address_missing"]) == (None, "operators")
+    assert (older_entry["owner_id"], older_entry["address_missing"]) == (None, "outside")
     # only shared ones: no own record is opened
     del state_of(hub).records[own]
     assert _ids(tool.run("subscriptions", "list")[1]) == [(acme, [org_share]), (None, [pooled])]
@@ -463,8 +464,10 @@ def test_the_names_of_shared_subscriptions_are_read_only_for_list_and_never_brea
     hub.restore("r_events")
     assert code == 0, partly
     assert [group["org"] for group in partly["shared"]] == ["Acme", None]
-    # an organization whose events cannot be read names no address of it: the titles say so, the list stands
-    assert [entry["address_missing"] for entry in _entries(partly)] == ["person", "person"]
+    # an organization whose events cannot be read names no address of it: the titles say that the address is not
+    # loaded (a person's share could stand in it; never "not stored", D8 of Review 1 of pull request 2260), the list
+    # stands
+    assert [entry["address_missing"] for entry in _entries(partly)] == ["unloaded", "unloaded"]
 
 
 def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(

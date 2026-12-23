@@ -10,18 +10,27 @@
 // `member.name`, ADR-906 `topic.key`). Every member opens it in the browser; the hub stores ciphertext and never sees
 // the address; a member of another organization holds no key of that scope and gets none of its events.
 //
-// - Who may write it (`Writer`): the hub takes the kind from any member, so a reader accepts the newest verified event
-//   of a ref only from an author who may open the record - an active admin of the scope's organization for one the
-//   organization owns (its `owner_id` is that organization), the owner itself for one a person shares (or an agent of
-//   the owner, ADR-082), a holder of the platform role `operator` by the verified platform log for one of the
-//   operator's pool whose owner the hub does not name. Every other author is ignored, so a member cannot rename
-//   another's subscription.
-// - Reading (`loadAddresses`): the newest pages of the kind of every organization the reader opens (one request per
-//   organization, `ADDRESS_PAGES` pages at most), at every visit of a page that names subscriptions.
+// - Who may write it (`Writer`): the hub takes the kind only from an author who may open the record its `ref` names
+//   (`agent_hub.events.addresses`: an active admin of the organization for a record it owns, the owner or the owner's
+//   agent for a person's, which includes the operator for a record of its pool) and at most `ADDRESSES_PER_REF` of it
+//   per record and scope. A reader checks the same once more as a second line: it accepts the newest verified event of
+//   a ref only from an active admin of the scope's organization for one the organization owns, the owner itself (or an
+//   agent of the owner, ADR-082) for one a person shares, a holder of the platform role `operator` by the verified
+//   platform log for one of the operator's pool whose owner the hub does not name. Whether a row is an
+//   organization's, a person's or the pool's the reader takes from the hub's `owner_id` (null for the pool), as the
+//   grouping of ADR-754 does: the reader relies on the hub for that fact. Every other author is ignored.
+// - Reading (`loadAddresses`): up to `ADDRESS_PAGES` requests per organization the reader opens, newest first, at the
+//   first visit of a page that names subscriptions in a sign-in. The hub's bound per record keeps a flood from pushing
+//   trusted events out of them. A read that fails stays failed (`unloaded`): its rows say so, with the reload.
 // - Writing (`addressWrites`, `writeAddresses`): the owner's browser for its opened records the organizations their
 //   use names (and, for a holder of the role `operator`, the organizations its pool reaches); an admin's browser for
 //   the organization's records it opens with the organization's key (`orgAddressWrites`). Only an address that is
-//   missing or differs from the newest trusted one is written, every event of one organization in one request.
+//   missing or differs from the newest trusted one is written, one request per `EVENTS_PER_POST` events of an
+//   organization.
+// - The operator's pool reaches organizations the operator is no member of: an organization's scope has no public
+//   key a non-member could seal to (its key is wrapped only for its members, 04-crypto.md section 6), and the hub
+//   takes an event only from a member, so nobody can store the address of such a row there; the row says so with the
+//   step that works - an admin invites the operator, who then opens "My subscriptions" (`outside`).
 import { uuid7 } from '../encoding/ids';
 import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
@@ -42,8 +51,10 @@ import { orgSealed } from '../work/names';
 import { actorOf, keyRing, refuse } from '../org/batch';
 
 export const ADDRESS_KIND = 'subscription.address';
-/** Pages of the kind read per organization, newest first (`PAGE_MAX` events each; an organization holds at most a few
- *  hundred subscriptions, each written again only when its address changes). */
+/** Pages of the kind read per organization, newest first (`PAGE_MAX` events each): the hub keeps at most 10 events per
+ *  record and scope (`agent_hub.events.addresses.ADDRESSES_PER_REF`) and takes them only from who may open the record,
+ *  so these hold every trusted address of an organization with up to 500 subscriptions even when each was written to
+ *  the bound. */
 export const ADDRESS_PAGES = 5;
 /** Address events one `POST /v1/events` carries at most: half of what the route takes (100,
  *  `events-post.request.json`), so the hub's check of every event stays well within 100 ms (ADR-1191; measured in
@@ -93,11 +104,28 @@ export type Writer =
   | { readonly kind: 'person'; readonly id: string }
   | { readonly kind: 'operators' };
 
-/** The writer of a subscription by its owner as the hub names it (`owner_id`): an organization the reader belongs to
- *  (`orgs`) - its admins -, a person, or nobody named (the operator's pool). */
+/** The writer of a subscription by its owner as the hub names it (`owner_id`): an organization (one of `orgs`, the
+ *  organizations the reader knows by ID: `knownOrgs`) - its admins -, a person, or nobody named (the operator's
+ *  pool). The hub's list names no kind of owner; a row is usable through the reader's own organizations, so an
+ *  organization that owns one is one the reader knows. */
 export function writerOf(owner: string | null, orgs: readonly string[]): Writer {
   if (owner === null) return { kind: 'operators' };
   return orgs.includes(owner) ? { kind: 'admins', org: owner } : { kind: 'person', id: owner };
+}
+
+/** Every organization the reader knows by ID, sorted: its own (`me.profile`) and every one whose log the browser
+ *  holds - also one whose sealed events it does not open (an organization, never a person, for `writerOf`). */
+export function knownOrgs(state: StoreState): string[] {
+  return [...new Set([...meOrgs(state.me.profile).map((item) => item.org_id), ...Object.keys(state.orgs.byId)])].sort();
+}
+
+/** Whether a holder of the platform role `operator` is an active member of `org` by its verified log: only then can
+ *  the address of a pool's subscription be stored there (module comment). */
+export function operatorIn(state: StoreState, org: string): boolean {
+  const log = orgEntry(state.orgs, org).log?.state ?? null;
+  const platform = state.orgs.platform?.state ?? null;
+  if (log === null || platform === null) return false;
+  return [...log.principals.keys()].some((id) => log.member(id) !== null && isPlatformOperator(platform, id));
 }
 
 interface Written {
@@ -163,7 +191,7 @@ export function readableOrgs(state: StoreState): string[] {
  */
 export function findAddress(state: StoreState, ref: string, owner: string | null): string | null {
   const orgs = readableOrgs(state);
-  const writer = writerOf(owner, orgs);
+  const writer = writerOf(owner, knownOrgs(state));
   for (const org of writer.kind === 'admins' ? [writer.org] : orgs) {
     const found = addressIn(state, org, ref, writer);
     if (found !== null) return found;
@@ -171,12 +199,19 @@ export function findAddress(state: StoreState, ref: string, owner: string | null
   return null;
 }
 
-/** Reads the addresses of `orgs` (one request per organization, newest pages first; module comment); an organization
- *  whose read fails is left out (its rows then say that the address is missing, with the way to repair it). */
-export async function loadAddresses(context: TasksContext, orgs: readonly string[]): Promise<void> {
-  await Promise.all(
-    orgs.map((org) => pullEvents(context, org, org, { kinds: [ADDRESS_KIND], pages: ADDRESS_PAGES }).catch(() => 0)),
+/** Reads the addresses of `orgs` (up to `ADDRESS_PAGES` requests per organization, newest first; module comment) and
+ *  returns the organizations whose read failed, which stay unread: their rows say that the address is not loaded,
+ *  with the reload, and the next page that names subscriptions reads them again. */
+export async function loadAddresses(context: TasksContext, orgs: readonly string[]): Promise<string[]> {
+  const failed = await Promise.all(
+    orgs.map((org) =>
+      pullEvents(context, org, org, { kinds: [ADDRESS_KIND], pages: ADDRESS_PAGES }).then(
+        () => null,
+        () => org,
+      ),
+    ),
   );
+  return failed.filter((org) => org !== null);
 }
 
 /** One address to write: the record `ref` in the org scope of `org`. */
@@ -251,8 +286,8 @@ export async function ownProgramRecord(context: TasksContext): Promise<OwnRecord
   }
 }
 
-/** Writes `addressWrites` of the owner's opened records, one request per organization; an organization whose write
- *  fails is left out (its members' rows keep saying that the address is missing). Returns the number written. The
+/** Writes `addressWrites` of the owner's opened records, one request per `EVENTS_PER_POST` events of an organization;
+ *  an organization whose write fails is left out (its members' rows keep saying that the address is missing). Returns the number written. The
  *  organizations' addresses must have been read first (`loadAddresses`), so nothing is written twice. */
 export async function syncOwnAddresses(
   context: TasksContext,

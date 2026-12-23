@@ -8,14 +8,19 @@ Every subscription is named by its e-mail address, never by its owner's member n
 - an own record by the address its opened record names (`subscriptions list` opens it);
 - a subscription of another owner - an organization's, a person's share or own one, one of the operator's pool - by
   the address sealed for the organization's members as the org-scope event `subscription.address` (`ref` the record
-  ID, body `{email}`), read and opened with the organization's key (`Account.subscription_addresses`). A reader takes
-  the newest such event of a `ref` only from an author who may open the record (`trusted`): an active admin of the
-  scope's organization for a subscription the organization owns (the hub's `owner_id` is that organization), the owner
-  or an agent of the owner for a person's, a holder of the platform role `operator` by the verified platform log for
-  one of the pool whose owner the hub does not name. Every other author is ignored.
+  ID, body `{email}`), read and opened with the organization's key (`Account.subscription_addresses`). The hub takes
+  the kind only from an author who may open the record (`agent_hub.events.addresses`); a reader checks it once more
+  (`trusted`): the newest such event of a `ref` only from an active admin of the scope's organization for a
+  subscription the organization owns, the owner or an agent of the owner for a person's, a holder of the platform role
+  `operator` by the verified platform log for one of the pool. Whether a subscription is an organization's, a
+  person's or the pool's the reader takes from the hub's `owner_id` (an organization the reader knows, a person, none
+  for the pool), as the grouping of ADR-754 does. Every other author is ignored.
 
 Where no address can be shown the entry says exactly that with the subscription's ID and the step that repairs it
-(`missing`, the English texts of the web's catalog) and carries `address_missing` with the reason.
+(`missing`, the English texts of the web's catalog) and carries `address_missing` with the reason - also `outside`
+for one of the pool where the operator is a member of none of the reader's organizations (nobody can store it there:
+an organization's scope has no key a non-member could seal to), and `unloaded` when the organization it would stand
+in could not be read.
 """
 
 from __future__ import annotations
@@ -46,6 +51,11 @@ MISSING = {
         "Address not stored yet (subscription {id}) - the operator opens “My subscriptions”, which stores it for the"
         " members."
     ),
+    "outside": (
+        "No address can be stored here (subscription {id}) - it comes from the operator's pool, and the operator is a"
+        " member of none of your organizations; an admin invites the operator, who then opens “My subscriptions”, which"
+        " stores it for the members."
+    ),
     "none": (
         "No address stored (subscription {id}) - log the subscription in again, which stores its account's address."
     ),
@@ -57,6 +67,8 @@ MISSING = {
     ),
 }
 """The sentence of each reason no address can be shown (the web's `subscriptions.address.missing.*`, English)."""
+TOOL_MISSING = {"unloaded": "Address not loaded (subscription {id}) - run the command again."}
+"""The tool's own sentence where the web's names a step of the page (its reload)."""
 
 
 def is_address(value: object) -> bool:
@@ -93,11 +105,30 @@ class Book:
     events: dict[str, list[tuple[str, str, str]]] = field(default_factory=dict)
     logs: dict[str, OrgState] = field(default_factory=dict)
     platform: PlatformState | None = None
+    failed: list[str] = field(default_factory=list)
+    """The reader's organizations whose addresses could not be read (not in `orgs`)."""
+
+    @property
+    def known(self) -> list[str]:
+        """Every organization of the reader, read or not: an owner among them is an organization (`writer_of`)."""
+        return sorted({*self.orgs, *self.failed})
+
+    def operator_reachable(self) -> bool:
+        """Whether a holder of the platform role `operator` is an active member of one of the read organizations (an
+        unverified platform log: unknown, taken as yes); else nobody can store a pool's address for the reader."""
+        if self.platform is None:
+            return True
+        platform = self.platform
+        return any(
+            log.member(principal) is not None and platform.has_role(principal, OPERATOR)
+            for log in self.logs.values()
+            for principal in log.principals
+        )
 
     def address(self, ref: str, owner: str | None) -> str | None:
         """The newest trusted address of `ref` (module docstring): in the organization that owns it, else in every
         organization the reader opens, sorted - the first one found."""
-        writer = writer_of(owner, self.orgs)
+        writer = writer_of(owner, self.known)
         scopes = [writer[1]] if writer[0] == "admins" else self.orgs
         for org in scopes:
             log = self.logs.get(str(org))
@@ -137,6 +168,8 @@ def read_book(account: Any) -> Book:
             book.events[org] = account.subscription_addresses(org)
             book.logs[org] = account.org_log(org).state
         except (PlatformError, CryptoError, KeyError):
+            book.events.pop(org, None)
+            book.failed.append(org)
             continue
         book.orgs.append(org)
     book.orgs.sort()
@@ -145,16 +178,23 @@ def read_book(account: Any) -> Book:
 
 def missing(reason: str, record_id: str) -> dict[str, Any]:
     """The title of a subscription without an address to show: the sentence with its ID and repair, and the reason."""
-    return {"title": MISSING[reason].format(id=record_id), "address_missing": reason}
+    text = MISSING.get(reason) or TOOL_MISSING[reason]
+    return {"title": text.format(id=record_id), "address_missing": reason}
 
 
 def named(book: Book, record_id: str, owner: str | None) -> dict[str, Any]:
     """The title of a subscription of another owner known by its ID and owner (module docstring): `{title}` with its
-    address, else `missing` with who stores it."""
+    address, else `missing` with who stores it - `unloaded` while an organization it would stand in could not be
+    read, `outside` for one of the pool the operator cannot reach."""
     email = book.address(record_id, owner)
     if email is not None:
         return {"title": email, "email": email}
-    return missing(writer_of(owner, book.orgs)[0], record_id)
+    kind, org = writer_of(owner, book.known)
+    if (org in book.failed) if kind == "admins" else bool(book.failed):
+        return missing("unloaded", record_id)
+    if kind == "operators" and not book.operator_reachable():
+        return missing("outside", record_id)
+    return missing(kind, record_id)
 
 
 def own_title(entry: dict[str, Any]) -> dict[str, Any]:

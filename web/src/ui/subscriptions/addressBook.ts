@@ -9,7 +9,9 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { appStore, type Store, type StoreState } from '../../core/store';
 import {
   findAddress,
+  knownOrgs,
   loadAddresses,
+  operatorIn,
   type OwnRecord,
   ownProgramRecord,
   readableOrgs,
@@ -27,8 +29,16 @@ import { useAppEnvOrNull } from '../shell/context';
 export type Address =
   | { readonly status: 'found'; readonly email: string }
   | { readonly status: 'loading' }
-  /** No trusted address: `writer` says who writes it (the repair), `org` the organization of an organization's one. */
-  | { readonly status: 'missing'; readonly writer: 'admins' | 'person' | 'operators'; readonly org: string | null };
+  /** The read of an organization it would stand in failed: the reload repairs it. */
+  | { readonly status: 'unloaded' }
+  /** No trusted address: `writer` says who writes it (the repair) - `outside` for one of the operator's pool where no
+   *  organization of the reader has the operator as a member, so nobody can store it -, `org` the organization of an
+   *  organization's one. */
+  | {
+      readonly status: 'missing';
+      readonly writer: 'admins' | 'person' | 'operators' | 'outside';
+      readonly org: string | null;
+    };
 
 /** The address of a subscription by its record ID and its owner as the hub names it (null: the operator's pool, `SELF`:
  *  the signed-in person). */
@@ -38,6 +48,8 @@ interface Reads {
   generation: number;
   readonly read: Set<string>;
   readonly loading: Set<string>;
+  /** Organizations whose read failed in this sign-in (read again by the next `ensureAddresses`). */
+  readonly failed: Set<string>;
   readonly listeners: Set<() => void>;
   version: number;
   /** Whether this sign-in's admin writes ran (`syncAddresses`). */
@@ -53,6 +65,7 @@ function readsOf(store: Store): Reads {
       generation: store.generation,
       read: new Set(),
       loading: new Set(),
+      failed: new Set(),
       listeners: new Set(),
       version: 0,
       synced: false,
@@ -63,6 +76,7 @@ function readsOf(store: Store): Reads {
     found.generation = store.generation;
     found.read.clear();
     found.loading.clear();
+    found.failed.clear();
     found.synced = false;
     found.version += 1;
   }
@@ -74,7 +88,8 @@ const notify = (reads: Reads): void => {
   for (const listener of [...reads.listeners]) listener();
 };
 
-/** Reads the addresses of the organizations of `orgs` not read in this sign-in yet (`loadAddresses`). */
+/** Reads the addresses of the organizations of `orgs` not read in this sign-in yet (`loadAddresses`); one whose read
+ *  fails is marked failed, not read (its rows say `unloaded`), and read again by the next call. */
 export async function ensureAddresses(context: TasksContext, orgs: readonly string[]): Promise<void> {
   const reads = readsOf(context.store);
   const generation = context.store.generation;
@@ -96,11 +111,15 @@ export async function ensureAddresses(context: TasksContext, orgs: readonly stri
   }
   for (const org of wanted) reads.loading.add(org);
   notify(reads);
-  await loadAddresses(context, wanted);
+  const failed = new Set(await loadAddresses(context, wanted));
   if (context.store.generation !== generation) return;
   for (const org of wanted) {
     reads.loading.delete(org);
-    reads.read.add(org);
+    if (failed.has(org)) reads.failed.add(org);
+    else {
+      reads.failed.delete(org);
+      reads.read.add(org);
+    }
   }
   notify(reads);
 }
@@ -135,6 +154,10 @@ const bookSelector = cachedSelector(
     const orgs = readableOrgs(state);
     return {
       orgs,
+      known: knownOrgs(state),
+      // whether the operator is a member of one of the reader's organizations: else nobody stores a pool's address
+      // (unknown while the platform log is not verified: then the operator's step is named)
+      operatorReachable: (state.orgs.platform?.state ?? null) === null || orgs.some((org) => operatorIn(state, org)),
       me: state.me.userId,
       find: (ref: string, owner: string | null) => findAddress(state, ref, owner),
     };
@@ -169,11 +192,15 @@ export function useAddressBook(): AddressOf {
       if (named === SELF && owner === null) return { status: 'loading' };
       const email = book.find(id, owner);
       if (email !== null) return { status: 'found', email };
-      const writer = writerOf(owner, book.orgs);
-      const needed = writer.kind === 'admins' ? [writer.org] : book.orgs;
-      if (needed.some((org) => reads.loading.has(org) || (!reads.read.has(org) && env !== null))) {
-        return { status: 'loading' };
-      }
+      const writer = writerOf(owner, book.known);
+      // the organizations it would stand in that the reader opens (an organization it cannot open says nothing)
+      const needed = writer.kind === 'admins' ? book.orgs.filter((org) => org === writer.org) : book.orgs;
+      if (needed.some((org) => reads.loading.has(org))) return { status: 'loading' };
+      // a failed read is no answer: the reload repairs it (never "not stored" while it is unknown)
+      if (needed.some((org) => reads.failed.has(org))) return { status: 'unloaded' };
+      if (needed.some((org) => !reads.read.has(org) && env !== null)) return { status: 'loading' };
+      if (writer.kind === 'operators' && !book.operatorReachable)
+        return { status: 'missing', writer: 'outside', org: null };
       return { status: 'missing', writer: writer.kind, org: writer.kind === 'admins' ? writer.org : null };
     };
     // `version` changes with every read that started or ended

@@ -75,6 +75,40 @@ def test_a_pool_subscription_takes_only_an_operators_address() -> None:
     )
 
 
+def test_a_pool_subscription_where_the_operator_is_no_member_says_who_can_make_it_stored() -> None:
+    # Review 1 of pull request 2260 (D3): an organization's scope has no key a non-member could seal to, so the operator
+    # cannot store the address where it is no member; the row names the step that works
+    class Members:
+        def __init__(self) -> None:
+            self.principals: dict[str, object] = {ADMIN: object(), MEMBER: object()}
+
+        def member(self, principal: str) -> object | None:
+            return self.principals.get(principal)
+
+    members = Members()
+    found = Book(orgs=[ORG], events={ORG: []}, logs={ORG: members})  # type: ignore[dict-item]
+    found.platform = Platform()  # type: ignore[assignment]
+    outside = subaddresses.named(found, REC, None)
+    assert outside["address_missing"] == "outside"
+    assert outside["title"].startswith(f"No address can be stored here (subscription {REC}) - it comes from the")
+    # once the operator is a member, its step is named again
+    members.principals[OPERATOR] = object()
+    assert subaddresses.named(found, REC, None)["address_missing"] == "operators"
+
+
+def test_an_organization_that_could_not_be_read_says_not_loaded_never_not_stored() -> None:
+    found = book({OTHER_ORG: []})
+    found.failed = [ORG]
+    # an organization's subscription of the unread organization (an owner the reader knows: an organization, D9)
+    unread = subaddresses.named(found, REC, ORG)
+    assert unread == {
+        "title": f"Address not loaded (subscription {REC}) - run the command again.",
+        "address_missing": "unloaded",
+    }
+    # a person's share could stand in the unread organization as well
+    assert subaddresses.named(found, REC, MEMBER)["address_missing"] == "unloaded"
+
+
 def test_a_member_of_another_organization_reads_nothing_of_it() -> None:
     # the reader opens only OTHER_ORG: an organization's subscription of ORG has no address for it
     found = book({OTHER_ORG: [(REC, "elsewhere@example.com", ADMIN)]})

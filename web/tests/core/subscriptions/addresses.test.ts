@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseJson } from '../../../src/core/encoding/json';
 import { checkEventHub, openCheckedEvent } from '../../../src/core/log/events';
-import { ORG as ORG_SCOPE } from '../../../src/core/log/state';
+import { AGENT, ORG as ORG_SCOPE, type OrgState } from '../../../src/core/log/state';
 import type { PlatformState } from '../../../src/core/log/platform';
 import { keyRing } from '../../../src/core/org/batch';
 import type { Store } from '../../../src/core/store';
@@ -19,6 +19,8 @@ import {
   addressWrites,
   findAddress,
   isAddress,
+  knownOrgs,
+  loadAddresses,
   orgAddressesMissing,
   ownProgramRecord,
   PROFILE_CLAIM,
@@ -232,10 +234,10 @@ describe('the address of a subscription sealed for the members', () => {
     const state = t.store.getState();
     expect(addressIn(state, t.org, A, { kind: 'admins', org: t.org })).toBe('second@example.com');
     expect(findAddress(state, A, t.org)).toBe('second@example.com');
-    // a person's share: only its owner, an admin's word does not count
+    // a person's share: only its owner - the admin's word is the NEWER one and still does not count
     put(t.store, t.org, [
-      entry(t.org, 6, PERSON_REC, t.me.id, { email: 'by-admin@example.com' }),
-      entry(t.org, 7, PERSON_REC, bob.id, { email: 'bobs@example.com' }),
+      entry(t.org, 6, PERSON_REC, bob.id, { email: 'bobs@example.com' }),
+      entry(t.org, 7, PERSON_REC, t.me.id, { email: 'by-admin@example.com' }),
     ]);
     expect(findAddress(t.store.getState(), PERSON_REC, bob.id)).toBe('bobs@example.com');
     expect(findAddress(t.store.getState(), PERSON_REC, 'someone-else')).toBeNull();
@@ -243,6 +245,73 @@ describe('the address of a subscription sealed for the members', () => {
     expect(findAddress(t.store.getState(), A, OTHER_ORG)).toBeNull();
     put(t.store, OTHER_ORG, [entry(OTHER_ORG, 1, A, t.me.id, { email: 'elsewhere@example.com' })]);
     expect(findAddress(t.store.getState(), PERSON_REC, null)).toBeNull();
+  });
+
+  it("never takes an organization's address from the scope of another organization", async () => {
+    const { t } = await orgWorld();
+    // the reader opens t.org only: an event filed under OTHER_ORG names nothing of t.org's subscription, also when its
+    // author is t.org's admin, and an organization's subscription is looked up in its own scope only
+    put(t.store, OTHER_ORG, [entry(OTHER_ORG, 1, A, t.me.id, { email: 'elsewhere@example.com' })]);
+    expect(findAddress(t.store.getState(), A, t.org)).toBeNull();
+    expect(addressIn(t.store.getState(), OTHER_ORG, A, { kind: 'admins', org: t.org })).toBeNull();
+    put(t.store, t.org, [entry(t.org, 1, A, t.me.id, { email: 'here@example.com' })]);
+    expect(findAddress(t.store.getState(), A, t.org)).toBe('here@example.com');
+  });
+
+  it("takes a person's address from the owner's agent, never from another's agent", async () => {
+    const { t } = await orgWorld();
+    const owner = 'owner-user';
+    const own = 'owner-agent';
+    const foreign = 'foreign-agent';
+    const log = {
+      principals: new Map([
+        [own, { kind: AGENT, parent: owner }],
+        [foreign, { kind: AGENT, parent: 'someone-else' }],
+      ]),
+      acting: (principal: string) => (principal === own ? owner : principal === foreign ? 'someone-else' : principal),
+      isAdmin: (principal: string) => principal === t.me.id,
+    } as unknown as OrgState;
+    expect(trustedAuthor(own, { kind: 'person', id: owner }, log, null)).toBe(true);
+    expect(trustedAuthor(foreign, { kind: 'person', id: owner }, log, null)).toBe(false);
+    expect(trustedAuthor(owner, { kind: 'person', id: owner }, log, null)).toBe(true);
+    // the owner's agent is no admin of the organization: it never names an organization's subscription
+    expect(trustedAuthor(own, { kind: 'admins', org: t.org }, log, null)).toBe(false);
+  });
+
+  it('keeps the trusted address through a flood of newer events of other authors', async () => {
+    const { t } = await orgWorld();
+    const bob = await actor('addr-flood');
+    await t.world.admitUser(t.me, bob, 'member');
+    const { setLog } = await import('../../../src/core/store/slices/orgs');
+    setLog(t.store, t.org, t.world.log!);
+    // the admin's address, then 2000 newer ones of a member who may not write it (an older hub took them): ignored
+    const flood = Array.from({ length: 2000 }, (_, index) =>
+      entry(t.org, index + 2, A, bob.id, { email: `flood-${index}@example.com` }),
+    );
+    put(t.store, t.org, [entry(t.org, 1, A, t.me.id, { email: 'admin-set@example.com' }), ...flood]);
+    expect(findAddress(t.store.getState(), A, t.org)).toBe('admin-set@example.com');
+  });
+
+  it('tells an organization from a person by the organizations the reader knows', async () => {
+    const { t } = await orgWorld();
+    const known = knownOrgs(t.store.getState());
+    expect(known).toContain(t.org);
+    // an organization the reader knows (also one it cannot open) is an organization, never a person (D9)
+    expect(writerOf(t.org, known)).toEqual({ kind: 'admins', org: t.org });
+    expect(writerOf('0190f000-0000-7000-8000-0000000000b9', known)).toEqual({
+      kind: 'person',
+      id: '0190f000-0000-7000-8000-0000000000b9',
+    });
+  });
+
+  it('keeps a failed read failed: the organization is named, not taken as read', async () => {
+    const { t } = await orgWorld();
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    expect(await loadAddresses(t.context, [t.org])).toEqual([t.org]);
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, next_before: null, head: 0 }));
+    expect(await loadAddresses(t.context, [t.org])).toEqual([]);
   });
 
   it("takes a pool's address only from a holder of the platform role operator", async () => {

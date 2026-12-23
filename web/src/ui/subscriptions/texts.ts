@@ -31,11 +31,23 @@ export const TICK_MS = 30_000;
 
 /** Why a subscription shows no address (`subscriptions.address.missing.*`, `loading` while it is read): `admins` an
  *  organization's whose address no admin wrote yet, `person` a person's share whose owner did not, `operators` one of
- *  the operator's pool, `none` an own record that names none, `unverifiable` and `unloaded` an own record that does not
- *  verify or did not load, `program` the second program's login whose access token names no address (or not opened
- *  yet), `file` a token file, `gone` an own subscription no longer in the list. */
+ *  the operator's pool, `outside` one of the pool where the operator is a member of none of the reader's
+ *  organizations (nobody can store it there), `none` an own record that names none, `unverifiable` an own record that
+ *  does not verify, `unloaded` an own record that did not load or an address whose read failed, `program` the second
+ *  program's login whose access token names no address (or not opened yet), `file` a token file, `gone` an own
+ *  subscription no longer in the list. */
 export type MissingReason =
-  'loading' | 'admins' | 'person' | 'operators' | 'none' | 'unverifiable' | 'unloaded' | 'program' | 'file' | 'gone';
+  | 'loading'
+  | 'admins'
+  | 'person'
+  | 'operators'
+  | 'outside'
+  | 'none'
+  | 'unverifiable'
+  | 'unloaded'
+  | 'program'
+  | 'file'
+  | 'gone';
 
 /**
  * THE ONE NAME OF A SUBSCRIPTION (owner order of 2026-12-23: "bei all diesen abos muss die email addresse des abos
@@ -61,7 +73,7 @@ export function subscriptionNames(t: ReturnType<typeof useI18n>['t'], address: A
   const titleById = (id: string, owner: string | null): string => {
     const found = address(id, owner);
     if (found.status === 'found') return found.email;
-    if (found.status === 'loading') return missingText('loading', id);
+    if (found.status === 'loading' || found.status === 'unloaded') return missingText(found.status, id);
     return missingText(found.writer, id);
   };
   /** The title of a row (function comment). */
@@ -74,8 +86,8 @@ export function subscriptionNames(t: ReturnType<typeof useI18n>['t'], address: A
       if (unverifiable(row)) return missingText('unverifiable', row.key);
       const found = address(row.key, SELF);
       if (found.status === 'found') return found.email;
-      return found.status === 'loading'
-        ? missingText('loading', row.key)
+      return found.status === 'loading' || found.status === 'unloaded'
+        ? missingText(found.status, row.key)
         : missingText('program', row.key, { label: providerName(row.provider) });
     }
     if (opening(row)) return missingText('loading', row.key);
