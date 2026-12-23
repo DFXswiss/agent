@@ -37,9 +37,11 @@ in the log (`unplaced`). The reads a runner reports through its outbox count in 
 in any other (`_recorded`).
 
 The first row of a write that committed without waiting for the disk (`agent_hub.db.flush`) commits so as well; a
-crash of the database may lose it, and the next row appended then takes its `seq`. Before a repeat row names such a
-first row, the sweep reads the row at its `seq` by the primary key and compares its hash; a first row not found is
-appended again and the repeat row names the new `seq` (`ReadLog._confirmed`).
+crash of the database may lose it, and the next row appended then takes its `seq`. When such a window ends, with
+repeats or without, the sweep reads the row at its `seq` by the primary key and compares its hash; a first row not
+found is appended again, and a repeat row names the new `seq` (`ReadLog._confirmed`). What no sweep of the process
+covers: a crash of the hub process together with the database within the log writer's interval (about 600 ms) loses
+the windows in memory, and with them the check of a first row that the crash lost (`agent_hub.db.flush`).
 
 The reads a runner reports through its outbox (`read.session.<tool>`, `agent_hub.outbox.handlers_audit`) go through
 the same windows: the push appends the first row of a key in its own transaction, and after its commit opens the
@@ -252,7 +254,8 @@ class ReadLog:
         self._task: asyncio.Task[None] | None = None
 
     def pending(self) -> int:
-        """The number of windows whose repeats are not written yet (open or ended)."""
+        """The number of windows whose repeats are not written yet (open or ended), and of ended ones whose first row is
+        not confirmed yet (`_confirmed`)."""
         with self._lock:
             return sum(1 for item in self._open.values() if item.repeats) + len(self._ended)
 
@@ -375,9 +378,10 @@ class ReadLog:
             self._trim()
 
     def _end(self, key: Key, window: _Window) -> None:
-        """End an open window (under the lock); one with repeats waits for its row in `_ended`."""
+        """End an open window (under the lock); one with repeats waits for its row in `_ended`, and so does one whose
+        first row is not confirmed yet (`unsure`), so the sweep confirms it also without a repeat (`_confirmed`)."""
         del self._open[key]
-        if window.repeats:
+        if window.repeats or window.unsure:
             self._ended.append(window)
 
     def _trim(self) -> None:
@@ -454,10 +458,15 @@ class ReadLog:
             # whose first row failed has nothing to repeat (its repeats were refused)
             settled = [window for window in self._ended if window.stored.is_set()]
             self._ended = [window for window in self._ended if not window.stored.is_set()]
-            batch = [window for window in settled if not window.failed and window.repeats]
+            batch = [window for window in settled if not window.failed and (window.repeats or window.unsure)]
         if not batch:
             return 0
-        return self._write_repeats(self._confirmed(batch))
+        # every unsure first row is confirmed, with repeats or without; only the windows with repeats get a row (a
+        # window whose lost first row waits for the lock goes back to `_ended` in `_confirmed`)
+        written = [window for window in self._confirmed(batch) if window.repeats]
+        if not written:
+            return 0
+        return self._write_repeats(written)
 
     def _confirmed(self, batch: list[_Window]) -> list[_Window]:
         """`batch` with every first row that committed without waiting for the disk (`unsure`) confirmed before a repeat

@@ -176,6 +176,32 @@ def test_a_repeat_row_names_a_first_row_that_is_still_there(hub_pool: Pool) -> N
     assert repeat.row.detail["first_seq"] == first.seq
 
 
+@pytest.mark.parametrize("final", [False, True])
+def test_a_lost_first_row_of_a_window_without_repeats_is_appended_again(hub_pool: Pool, final: bool) -> None:
+    """A window whose only row is the first one (no repeat) ends after a crash lost that row: the sweep - an expired
+    window's, or the final one of `stop` - confirms it all the same and appends it again, and writes no repeat row.
+    Without the crash the confirmed row stays as it is and nothing is appended."""
+    now = [0.0]
+    log = ReadLog(hub_pool, window=10.0, monotonic=lambda: now[0], clock=lambda: FIXED_NOW)
+    lost_row, kept_row = _write_row(), _write_row("/v1/device/run-placements/cancel")
+    log.admit(lost_row, flush_later=True)
+    log.admit(kept_row, flush_later=True)
+    windows = {window.first.detail["route"]: window for window in log._open.values()}
+    lost = windows["/v1/device/work-start"].first_seq
+    _lose(windows["/v1/device/work-start"])
+    now[0] = 10.0
+    written = log.flush(final=True) if final else log.flush(all_windows=False)
+    assert written == 0  # no repeat row
+    assert log.pending() == 0
+    firsts = [item for item in _stored(hub_pool) if item.row.action == "request.write"]
+    routes = [item.row.detail["route"] for item in firsts]
+    assert routes.count("/v1/device/work-start") == 2  # the first row appended again
+    assert routes.count("/v1/device/run-placements/cancel") == 1  # confirmed, not appended again
+    assert windows["/v1/device/work-start"].first_seq != lost
+    assert _repeats(hub_pool) == []
+    assert all(not window.unsure for window in windows.values())
+
+
 def test_a_lost_first_row_is_appended_again_before_its_repeat_row_names_it(hub_pool: Pool) -> None:
     """A crash of the database lost the first row, and another row took its `seq` (simulated: the chain's row at that
     `seq` carries another hash than the window kept). The sweep finds it by the one read, appends the first row again

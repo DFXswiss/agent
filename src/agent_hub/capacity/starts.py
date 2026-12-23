@@ -95,6 +95,10 @@ hub decides each later request from what its rows hold. What such a loss can do,
 - A move, the one judgement that orders another device at once - it asks the release of a session (`_move`,
   `rebalance.consider`) - takes the wait back as well (`agent_hub.db.flush.now`) and is on the disk before its answer
   leaves.
+- The write log row of the request commits after the work start's own transaction: a crash can keep the write and lose
+  the row, never the reverse. The read log appends a lost first row again when its window ends
+  (`agent_hub.http.readlog.ReadLog._confirmed`); only when the hub process and the database both crash within about
+  600 ms does such a row stay lost while its write stays (`agent_hub.db.flush`).
 """
 
 from __future__ import annotations

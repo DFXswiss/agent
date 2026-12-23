@@ -19,8 +19,12 @@ rest of the transaction, for a judgement that turned out to order a device to ac
 
 The write log row of a request (`agent_hub.http.writelog`) follows its request: a request whose own transaction
 commits without the wait marks it (`agent_hub.audit.recorder.flush_later`), and the first row of its window then
-commits the same way, so the request waits for the disk in none of its commits; the row and the write it records are
-on the disk with the same flush. The nonce of a signed request commits so as well (`agent_hub.http.nonces`).
+commits the same way, so the request waits for the disk in none of its commits. The write commits before its row: a
+crash of the database can keep the write and lose its row, never the reverse. The read log confirms such a first row
+when its window ends and appends a lost one again (`agent_hub.http.readlog.ReadLog._confirmed`). What no sweep of the
+process covers: when the hub process and the database both crash within about 600 ms, the windows in memory go with
+the process, so a lost first row stays lost while its write stays on the disk. The nonce of a signed request commits
+without the wait as well (`agent_hub.http.nonces`).
 """
 
 from __future__ import annotations
