@@ -25,6 +25,7 @@ from agent_hub import features
 from agent_hub.crypto.ids import uuid7
 from agent_hub.prflow import jobs, live, plan, store
 from agent_hub.prflow.assessors import Unassessed
+from agent_hub.prflow.facts import FactsAssessor
 from agent_hub.prflow.plan import Assessment, Intent
 from agent_hub.prflow.routes import Chain
 from agent_hub.pulls.core_repos import CoreRepo
@@ -377,6 +378,34 @@ def test_an_assessment_plans_the_process_and_a_lagging_view_gets_no_second_ready
     jobs.sweep(_context(hub_pool, clock))
     jobs.sweep(_context(hub_pool, clock))
     assert [kind for kind, _, _ in _intents(owner)] == ["ready", "status"]
+
+
+@pytest.mark.parametrize("records", [True, False])
+def test_with_records_the_pass_assesses_by_the_review_columns(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch, records: bool
+) -> None:
+    """Switch `records_decide` (docs/platform/pull-request-records.md, "The record decides"): the pass takes the shipped
+    assessor of the hub's facts with its reviews from the review columns (`FactsAssessor.records`); off, as before - the
+    shipped assessor follows the process switch, which is off here (`records_switch_unbound`), so it reads the
+    statement from before the switch. Another assessor (the engine's, a test's) stays as it is. What is asserted is the
+    assessor's effective choice (`FactsAssessor.recording`), not its field."""
+    seen: list[bool] = []
+
+    def assess(self: Any, connection: Any, pull: store.Pull) -> Assessment | None:
+        seen.append(self.recording())
+        return None
+
+    monkeypatch.setattr(FactsAssessor, "assess", assess)
+    _pull(owner, _repo(owner), 7)
+    on = {features.HUB_PR_ORCHESTRATION, *([features.RECORDS_DECIDE] if records else [])}
+    switches = features.Switches("local", frozenset(on))
+    jobs.ASSESSOR[0] = FactsAssessor()
+    jobs.sweep(_context(hub_pool, clock, switches))
+    assert seen == [records]
+    jobs.ASSESSOR[0] = Fixed()
+    jobs._after[0] = store.FIRST
+    jobs.sweep(_context(hub_pool, clock, switches))
+    assert seen == [records]  # the other assessor was asked, not the facts' one
 
 
 def test_review_orders_follow_the_assessment(hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock) -> None:

@@ -105,6 +105,9 @@ def test_every_statement_of_the_decision_job_stays_within_100_ms(
     assert found[18] == "open"
     assert found[19] is True
     _each_call("row", lambda: writer.execute(decide._ROW, (repo, middle)).fetchone())
+    # the same read with the review columns, while the switch `records_decide` is on
+    assert writer.execute(decide._ROW_RECORDED, (repo, middle)).fetchone() is not None
+    _each_call("row with records", lambda: writer.execute(decide._ROW_RECORDED, (repo, middle)).fetchone())
     verdicts = iter(["wait", "blocked"] * CALLS)
 
     def write() -> None:
