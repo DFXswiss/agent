@@ -222,11 +222,11 @@ The hub is operated as exactly one process
   - Right: anon at the pipeline (no session, no signature), and in the route the dedicated read-only token: `Authorization: Bearer <token>` whose SHA-256 is `AGENT_HUB_HEALTH_SUBSCRIPTION_TOKEN_SHA256` (§2), compared in constant time; any other request is `401 unauthorized` (`WWW-Authenticate: Bearer`) before anything of the state is read.
   - Request → Response: → `{"status":"ok"|"waiting","checked_at":<time>,"waiting":<n>,"causes":[{"cause","blocker","count"}],"oldest_since":<time>|null}`, how many subscriptions of the one organization `AGENT_HUB_HEALTH_SUBSCRIPTION_ORG` (§2) wait for their owner's login or check, for the internal monitor that holds the token (contracts/changes/HEALTH-SUBSCRIPTIONS.md,
     `agent_hub.health.subscriptions`).
-    The scope is only that organization's subscriptions by the one rule of ADR-788 §1 (the rows of its figure "net free", ADR-1148 §1): the further records released for it (named by their use while their owner is an active member, or the operator's pool while the platform log grants it) and its token files while the log grants it;
-    never a member's primary or otherwise private record, never a record released only to another organization.
-    A subscription waits by the rule of the list "Waiting for your login or check" of "My subscriptions", for its own owner: a verified record whose need names a blocker, or a token file that cannot be read.
+    The scope is only the subscription records the organization owns itself (ADR-1892), the records "My subscriptions" lists to its admins (`owner_requests` of `GET /v1/orgs/{org}/subscriptions`), so its admins can always clear the count.
+    Never a member's record, also not one released to the organization's sessions, never the operator's token files, never a record of another organization.
+    A subscription waits by the rule of the list "Waiting for your login or check" of "My subscriptions": a verified record whose need names a blocker.
     The answer holds counts and the hub's fixed words of cause and blocker only - no name, label, record ID, owner, device or organization ID.
-    The count is organization-wide; the protected page "My subscriptions" (`/subscriptions?waiting=1`) shows, with the rights it always had, only the cases the signed-in person may see (their own subscriptions and, for the role `operator`, the granted token files), never another member's record.
+    The protected page "My subscriptions" (`/subscriptions?waiting=1`) shows every admin of the organization, with the rights it always had, each case of the count.
     The job `health.subscription_state` computes it every 60 seconds and keeps it in the process; the request only reads that state (ADR-1191 §4); every answer carries `Cache-Control: no-store`.
     No state younger than 300 seconds: `503 unavailable`.
     The route takes no query parameter.

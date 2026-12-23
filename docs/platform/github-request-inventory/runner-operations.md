@@ -389,13 +389,15 @@ The routed fields (repository, head SHA, number, state) arrive sealed for the pl
 
 | Event | Ends which kept answers | Wakes |
 |---|---|---|
-| `push` | Everything of the repository but its own answer: every fresh check answer of it, not the fresh `GET /repos/{r}`. | The next tick of `github_pr_watch` (`Feed.keeper`, `keeper_pause`). |
+| `push` | Everything of the repository: the fresh `GET /repos/{r}` and every fresh check answer of it. | The next tick of `github_pr_watch` (`Feed.keeper`, `keeper_pause`). |
 | `check_suite`, `workflow_run`, `status` (every action) | The check runs and the status of that SHA (`sha:<sha>`). | `events.wait` of that commit, which is `merge.get_checks`. |
 | `check_run` `created` or `rerequested` | The same. | The same. |
 | `check_run` `completed` with a conclusion that is no success | The same. | The same. |
 | `check_run` otherwise (`in_progress`, completed and good) | Nothing. | Nothing. |
 | `pull_request` | Nothing. | The next tick of `github_pr_watch` only. |
 | `pull_request_review`, `issue_comment` | Nothing. | Nothing. |
+
+Since 2026-12-23 (#2272) a `push` ends every fresh check answer of the repository but no longer the fresh `GET /repos/{r}`, which an event about the repository's settings (`events.SETTINGS_EVENTS`) ends.
 
 - Every routed event is also handed to `approval_gate.wake` (`events.route`), which is background work.
 - A good conclusion is `success`, `neutral` or `skipped` (`events.GOOD_CONCLUSIONS`).
