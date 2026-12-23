@@ -54,7 +54,7 @@ import {
 import { actor, seed, T0 } from '../core/log/world';
 import { mount } from './chat-world';
 import { names } from './org-world';
-import { addresses } from './addresses-world';
+import { addresses, missingAddress, sealedAddress } from './addresses-world';
 
 const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
 
@@ -1469,11 +1469,16 @@ describe('the page', () => {
       estimated_percent: estimated,
     });
     const task = id(80);
+    // the owner sealed the address of the organization share for the members (ADR-1892 section 6b); nobody can seal
+    // the pool's for an organization without a platform operator as a member (Limit 2): the hub returns each with its
+    // row
+    const team71 = await sealedAddress(t.store, t.org, id(71), 'team-71@example.com');
     const shared = (n: number, tasks: unknown[]) => ({
       id: id(n),
       via: n === 70 ? POOL : { pool: false, orgs: [t.org] },
       // ADR-754: an organization share names its owner by ID, the operator's pool nobody
       owner_id: n === 70 ? null : t.ada.id,
+      address: n === 70 ? missingAddress('outside') : team71,
       reading: {
         fetched_at: iso(FRESH),
         unreadable: false,
@@ -1534,10 +1539,8 @@ describe('the page', () => {
     // the own record's item with the reading the hub's row of it comes from
     both.subscriptions = [item(1, { reading: listedReading(found, id(1)) })];
     summary(t, found);
-    // the organization's member list names the owner (ADR-754) - no longer the title of a row; the owner sealed the
-    // address of the organization share for the members (owner order of 2026-12-23), the pool's is not stored yet
+    // the organization's member list names the owner (ADR-754) - no longer the title of a row
     names(t as never, { [t.ada.id]: 'Ada' });
-    addresses(t.store, t.org, { [id(71)]: ['team-71@example.com', t.ada.id] });
     mount(t, ALL, '/subscriptions/all');
     await openedSections();
     const workspace = category('workspace');
@@ -1593,10 +1596,10 @@ describe('the page', () => {
     expect(within(total).getByRole('button', { name: 'Copy the ID of team-71@example.com' })).toBeInTheDocument();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     const pooled = within(account(id(70)));
-    // the operator's pool without a stored address: exactly that, with its ID and the step that works - never a name;
+    // the operator's pool without a stored address: exactly why, with its ID and the step that works - never a name;
     // the operator is a member of none of the reader's organizations here, so only an admin's invitation lets it store
-    // the address (Review 1 of pull request 2260, D3)
-    const missing = `Address not stored (pool subscription ${id(70)}) – its address reaches only organizations with a platform operator as a member; an admin of this organization adds a platform operator as a member, then the operator's next visit to “My subscriptions” stores it.`;
+    // the address (Limit 2 of ADR-1892 section 6b; Review 1 of pull request 2260, D3)
+    const missing = `Address not stored (pool subscription ${id(70)}) – nobody can store it for an organization without a platform operator as a member; an admin of this organization adds a platform operator as a member, whose next visit to “My subscriptions” stores it.`;
     expect(pooled.getByTestId('subscriptions.account.title')).toHaveTextContent(missing);
     expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(missing);
     expect(pooled.getByTestId('subscriptions.account.free')).toHaveTextContent('net 50% free');
@@ -1628,7 +1631,7 @@ describe('the page', () => {
     cleanup();
     // only shared ones: no own list above them (an older hub names no owner: the organization's share is then read as
     // one of the pool, and its `shared_truncated` is not read - no note of a cut, ADR-788 section 2 l)
-    const older = both.shared.map((item) => ({ ...item, owner_id: undefined }));
+    const older = both.shared.map((item) => ({ ...item, owner_id: undefined, address: undefined }));
     t.client.on(LIST, () => ({ subscriptions: [], shared: older, shared_truncated: true }));
     summary(t, figures(others));
     mount(t, ALL, '/subscriptions/all');
@@ -1639,20 +1642,30 @@ describe('the page', () => {
     expect(within(details).getAllByRole('list')).toHaveLength(2);
     expect(within(details).queryByText(/most recently changed/)).toBeNull();
     expect(within(details).getAllByTestId('subscriptions.account')).toHaveLength(2);
-    // its address came from its owner, whom the older hub does not name: only the operator's word would count, and
-    // the operator is a member of none of the reader's organizations here (Review 1 of pull request 2260, D3)
+    // the older hub returns no address with its rows: that fact, with the ID and the step that repairs it
     expect(within(account(id(71))).getByTestId('subscriptions.account.title')).toHaveTextContent(
-      `Address not stored (pool subscription ${id(71)}) – its address reaches only organizations with a platform operator`,
+      `Address not loaded (subscription ${id(71)}) – reload the page.`,
     );
   });
 
   it('lists every shared subscription, more than 100, in a windowed list of the full list (ADR-788 section 2 l)', async () => {
     const t = await world();
-    const keys = Array.from({ length: 150 }, (_, index) => id(200 + index));
+    // record IDs of the form the sealed address binds (`id` has room for two digits only)
+    const keys = Array.from(
+      { length: 150 },
+      (_, index) => `0190f000-0000-7000-8000-${String(5200 + index).padStart(12, '0')}`,
+    );
+    // every one's address, sealed by its owner for the members, which the hub returns with its row
+    const sealed = await addresses(
+      t.store,
+      t.org,
+      Object.fromEntries(keys.map((key, index) => [key, `shared-${index}@example.com`])),
+    );
     const row = (key: string) => ({
       id: key,
       via: { pool: false, orgs: [t.org] },
       owner_id: t.ada.id,
+      address: sealed[key],
       reading: { fetched_at: iso(FRESH), unreadable: false, windows: [] },
       state: { usable: true, binding: null, release: null },
       fable_state: { usable: true, binding: null, release: null },
@@ -1683,12 +1696,6 @@ describe('the page', () => {
           ],
         }),
       ),
-    );
-    // every one's address, sealed by its owner for the members
-    addresses(
-      t.store,
-      t.org,
-      Object.fromEntries(keys.map((key, index) => [key, [`shared-${index}@example.com`, t.ada.id] as const])),
     );
     const { router } = mount(t, ALL, '/subscriptions?list=1');
     // the calm landing page (ADR-796): every one counts in its figures, ten are rows, the rest is behind "Show all"

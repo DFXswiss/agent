@@ -34,6 +34,15 @@ const LONG_ADDRESS = 'a-very-long-team-seat-address-for-the-organization-test@su
 /** An invented address of 94 characters for the organization's own subscription (local part 63, the most is 64). */
 const ORG_ADDRESS = 'a-very-long-organization-seat-address-for-the-member-title-test@subscriptions.mail.example.com';
 
+/** The organizations the caller's record `record` has a sealed address in (`own_addresses` of
+ *  `GET /v1/me/subscriptions`, ADR-1892 section 6b). */
+async function ownSealed(user: PageUser, record: string): Promise<string[]> {
+  const found = (await user.request('GET', '/v1/me/subscriptions')) as {
+    own_addresses: { id: string; sealed: { org_id: string }[] }[];
+  };
+  return (found.own_addresses.find((entry) => entry.id === record)?.sealed ?? []).map((sealed) => sealed.org_id);
+}
+
 test('who used how much: the person, the tokens and the estimated share per period', async ({
   page,
   baseURL,
@@ -807,19 +816,11 @@ test('a member sees the subscription another member released for the organizatio
   expect(await layoutProblems(memberPage)).toEqual([]);
 
   // the device finishes the login with the account's address; the owner's next visit of the page opens the record and
-  // seals its address for the organization's members (one event of the organization's scope)
+  // seals its address for the organization's members into the record's addresses (`own_addresses` names it sealed)
   await answer(device, [{ body: { step: 'done', email: LONG_ADDRESS }, final: true, store: { kind: 'claude_subscription', email: LONG_ADDRESS } }]); // prettier-ignore
   await page.goto('/subscriptions/all');
   await page.getByTestId('login.submit').click();
-  await expect
-    .poll(async () => {
-      const found = (await api.request(
-        'GET',
-        `/v1/scopes/${owner.org}/events?kinds=subscription.address&limit=10`,
-      )) as { events: unknown[] };
-      return found.events.length;
-    })
-    .toBeGreaterThan(0);
+  await expect.poll(async () => (await ownSealed(api, record)).includes(owner.org)).toBe(true);
 
   await memberPage.goto('/subscriptions/all');
   await memberPage.getByTestId('login.submit').click();
@@ -927,18 +928,18 @@ test('a subscription the organization owns: a member sees the sentence with its 
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText(ORG_ADDRESS);
   expect(await layoutProblems(memberPage)).toEqual([]);
 
-  // the admin's visit of "My subscriptions" seals the address for the members (one event of the organization's scope)
-  await page.goto('/subscriptions/all');
+  // the admin's visit of "My subscriptions" seals the address for the members into the record's addresses (the
+  // organization's list names it sealed)
+  await page.goto('/subscriptions');
   await page.getByTestId('login.submit').click();
   await expect
     .poll(async () => {
-      const found = (await api.request(
-        'GET',
-        `/v1/scopes/${admin.org}/events?kinds=subscription.address&limit=10`,
-      )) as { events: unknown[] };
-      return found.events.length;
+      const found = (await api.request('GET', `/v1/orgs/${admin.org}/subscriptions?records=sealed`)) as {
+        addresses: { id: string; sealed: { org_id: string }[] }[];
+      };
+      return found.addresses.some((entry) => entry.id === record && entry.sealed.some((s) => s.org_id === admin.org));
     })
-    .toBeGreaterThan(0);
+    .toBe(true);
   const titled = await orgRow();
   await expect(titled.getByTestId('subscriptions.account.title')).toHaveText(ORG_ADDRESS);
   // its own name stays sealed for the admins
@@ -946,7 +947,7 @@ test('a subscription the organization owns: a member sees the sentence with its 
   // the long address wraps within the row on every viewport of the run (desktop and both phones)
   expect(await layoutProblems(memberPage)).toEqual([]);
 
-  // a person of another organization: no row, no address, and the organization's events are not theirs to read
+  // a person of another organization: no row, no address, and the record and its addresses are not theirs to read
   const strangerPage = await (await newContext()).newPage();
   await addAuthenticator(strangerPage);
   const stranger = await onboard(strangerPage, { origin, name: 'Stranger Example' });
@@ -956,9 +957,15 @@ test('a subscription the organization owns: a member sees the sentence with its 
   await expect(strangerPage.getByTestId('subscriptions.all')).toBeVisible();
   await expect(strangerPage.locator(`[data-key="${record}"]`)).toHaveCount(0);
   await expect(strangerPage.getByTestId('subscriptions.all')).not.toContainText(ORG_ADDRESS);
-  await expect(
-    strangerApi.request('GET', `/v1/scopes/${admin.org}/events?kinds=subscription.address&limit=10`),
-  ).rejects.toThrow(/: 40[34] /);
+  await expect(strangerApi.request('GET', `/v1/orgs/${admin.org}/subscriptions?records=sealed`)).rejects.toThrow(
+    /: 40[34] /,
+  );
+  const strangerList = (await strangerApi.request('GET', '/v1/me/subscriptions')) as {
+    shared: { id: string }[];
+    own_addresses: { id: string }[];
+  };
+  expect(strangerList.shared.map((row) => row.id)).not.toContain(record);
+  expect(strangerList.own_addresses.map((entry) => entry.id)).not.toContain(record);
   expect(await layoutProblems(strangerPage)).toEqual([]);
 });
 
@@ -1010,7 +1017,7 @@ test("a subscription of the operator's pool: the step that works where the opera
   };
   const outside = await poolRow();
   await expect(outside.getByTestId('subscriptions.account.title')).toContainText(
-    `Address not stored (pool subscription ${record}) – its address reaches only organizations with a platform operator as a member; an admin of this organization adds a platform operator as a member`,
+    `Address not stored (pool subscription ${record}) – nobody can store it for an organization without a platform operator as a member; an admin of this organization adds a platform operator as a member`,
   );
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText(LONG_ADDRESS);
   expect(await layoutProblems(memberPage)).toEqual([]);
@@ -1025,15 +1032,7 @@ test("a subscription of the operator's pool: the step that works where the opera
   await joinWithCode(operator, origin, code, 'Operator Example');
   await page.goto('/subscriptions/all');
   await page.getByTestId('login.submit').click();
-  await expect
-    .poll(async () => {
-      const found = (await operator.request(
-        'GET',
-        `/v1/scopes/${member.org}/events?kinds=subscription.address&limit=10`,
-      )) as { events: unknown[] };
-      return found.events.length;
-    })
-    .toBeGreaterThan(0);
+  await expect.poll(async () => (await ownSealed(operator, record)).includes(member.org)).toBe(true);
   const titled = await poolRow();
   await expect(titled.getByTestId('subscriptions.account.title')).toHaveText(LONG_ADDRESS);
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Pool seat');

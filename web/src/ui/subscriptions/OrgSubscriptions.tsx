@@ -19,6 +19,7 @@ import {
   type OrgSubscriptionRow,
   type OrgSubscriptions as Loaded,
   orgWaiting,
+  syncOrgAddresses,
 } from '../../core/subscriptions/orgs';
 import { CopyButton } from '../calm/CopyButton';
 import { COPIED_MS } from '../calm/NameWithId';
@@ -65,7 +66,13 @@ function useOrgSubscriptions(orgs: readonly string[]): {
     let current = true;
     for (const org of orgs) {
       loadOrgSubscriptions(app.tasks, org).then(
-        (found) => current && setStates((before) => new Map(before).set(org, { kind: 'ready', found })),
+        (found) => {
+          if (!current) return;
+          setStates((before) => new Map(before).set(org, { kind: 'ready', found }));
+          // the members' addresses of the organization's records from the same answer (`syncOrgAddresses`, ADR-1892
+          // section 6b): written in the background, only while this read is still the newest of the page
+          void syncOrgAddresses(app.tasks, found, () => current).catch(() => 0);
+        },
         (error: unknown) =>
           current && setStates((before) => new Map(before).set(org, { kind: 'error', code: requestErrorCode(error) })),
       );
@@ -95,16 +102,15 @@ function EntryRow({ item }: RowProps<Entry>) {
 
 function Row({ row, now, open, onOpen, onChanged }: Entry) {
   const { t } = useI18n();
-  const { missingText } = useTexts();
+  const { recordTitle } = useTexts();
   const reason = useReason();
   const running = open !== null && open.key === row.key ? open : null;
   // a second click on the open action closes it (`onOpen` toggles), as "Close" of its dialog does
   const toggleLogin = () => onOpen(row.key, 'login');
   const toggleMailbox = () => onOpen(row.key, 'mailbox');
-  // titled with its e-mail address like every subscription (owner order of 2026-12-23), its own name as second line;
-  // one that did not open or names none says so with its ID
-  const title =
-    row.email ?? missingText(row.code !== null ? 'unverifiable' : 'none', row.key, { code: row.code ?? '' });
+  // titled with its e-mail address by the one naming rule of every subscription (`recordTitle` of `texts.ts`, the twin
+  // of `orgsubs.py`), its own name as second line; one that did not open or names none says why with its ID
+  const title = recordTitle(row.key, row.email, row.code);
   return (
     <div className="flex flex-col gap-2 px-4 py-2 text-sm" data-testid="orgsubs.row" data-key={row.key}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
