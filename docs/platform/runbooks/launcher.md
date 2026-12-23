@@ -14,8 +14,8 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - The hub serves no image bytes and the launcher has no lookup route for an address: an order without an address for an image the launcher does not hold fails `image_fetch`.
 - One fetch per digest runs at a time, into a temporary file of its own that is synced and hashed again from the disk before it takes the image's name; every image is checked by its size and SHA-256 before use, also one the launcher holds already.
 - The boot data of a start reach the VM unchanged in the order's own encoding (b64u) as the root-owned file `/var/lib/agent/boot.b64u` of Lima's provisioning, which the guest decodes (ML-06); the launcher neither decodes nor reads nor keeps them.
-- This deviates from the sentence of ADR-2020 section 3 point 1 that an amendment must change to name the file and its encoding: "The boot data reach the VM unchanged (cloud-init user data); the launcher neither reads nor keeps them (decision D-2020-9)."
-- Reason: the pinned Lima writes the VM's cloud-init user data itself from its own template and takes no user data of its own, and its template is YAML, whose strings cannot carry arbitrary bytes unchanged.
+- This follows the [amendment of ADR-2020 of 2026-12-23](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md#amendment-of-2026-12-23), which corrects section 3 point 1 and D-2020-9 for the way the boot data reach the VM.
+- Its reason: the pinned Lima writes the VM's cloud-init user data itself from its own template and takes no user data of its own, and its template is YAML, whose strings cannot carry arbitrary bytes unchanged.
 - It decides nothing: no retry, no queue, no clean-up by its own rule, and no stop of a VM because the hub is unreachable.
 - It opens no listening socket, keeps no database, starts only `limactl` (at most 4 at once and 60 a minute) and resolves no account.
 

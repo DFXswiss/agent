@@ -8,6 +8,7 @@ macOS instead of the launcher (D-2020-12): it lowers its own limits.
 from __future__ import annotations
 
 import plistlib
+import re
 
 from tests.platform.launcher.source import INSTALL, PLIST
 
@@ -34,7 +35,8 @@ def test_the_job_names_no_limit_key_and_no_account() -> None:
     found = job()
     for key in (*LIMIT_KEYS, "UserName", "GroupName", "InitGroups", "Umask", "Nice"):
         assert key not in found, key
-    assert "ResourceLimits" not in PLIST.read_text(encoding="utf-8").replace("<!--", "\0").split("\0")[0]
+    # nowhere outside the comment, which explains why the keys are missing
+    assert "ResourceLimits" not in re.sub(r"<!--.*?-->", "", PLIST.read_text(encoding="utf-8"), flags=re.S)
 
 
 def test_the_job_runs_the_one_program_and_writes_no_output_of_its_own() -> None:

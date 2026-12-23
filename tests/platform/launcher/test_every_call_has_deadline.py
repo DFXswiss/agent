@@ -31,12 +31,18 @@ NETWORK_HELPERS = (
 def functions(text: str) -> dict[str, str]:
     """The top-level functions of a Go file by name, each with its body (up to the next top-level declaration)."""
     parts = re.split(r"^(?=func )", text, flags=re.M)
-    found = {}
+    found: dict[str, str] = {}
     for part in parts:
         match = re.match(r"func (?:\([^)]*\)\s*)?(\w+)", part)
         if match:
             found[match.group(1)] = part
     return found
+
+
+BUILDER_CALL = re.compile(r"\bc\.(\w+)\(ctx\b")
+"""A call of a method of the client with the caller's context."""
+DELEGATE = re.compile(r"^func [^{]*\{\s*return c\.(\w+)\(ctx, [^\n]*\)\s*\}\s*$")
+"""A function whose whole body returns the call of another method with its own context (`request`)."""
 
 
 def test_the_one_process_start_kills_its_group_at_a_timer() -> None:
@@ -51,14 +57,28 @@ def test_the_one_process_start_kills_its_group_at_a_timer() -> None:
 
 
 def test_every_http_request_carries_a_timeout() -> None:
+    """Every function that builds a request builds it with its context, and every function that has a request built -
+    directly, or through a delegate that only passes its context on - first gives that context a timeout."""
     for path, text in go_files().items():
-        for name, body in functions(text).items():
-            if "c.request(" in body or "c.requestTo(" in body or "http.NewRequest" in body:
-                if name in ("request", "requestTo"):
-                    assert "http.NewRequestWithContext(ctx" in body, path
-                    continue
-                assert "context.WithTimeout(ctx" in body, (path, name)
+        bodies = functions(text)
+        for name, body in bodies.items():
             assert "http.NewRequest(" not in body, (path, name)
+        builders = {name for name, body in bodies.items() if "http.NewRequest" in body}
+        for name in builders:
+            assert "http.NewRequestWithContext(ctx" in bodies[name], (path, name)
+        delegates: set[str] = set()
+        for name, body in bodies.items():
+            match = DELEGATE.match(body.strip())
+            if match and match.group(1) in builders:
+                delegates.add(name)
+        builders |= delegates
+        for name, body in bodies.items():
+            called = set(BUILDER_CALL.findall(body)) & builders
+            if called and name not in builders:
+                assert "context.WithTimeout(ctx" in body, (path, name, called)
+        if path == "internal/hub/client.go":
+            # the client builds its requests in one place, behind which Call and Fetch set their deadlines
+            assert builders == {"request", "requestTo"}, builders
 
 
 def test_the_client_dials_with_a_timeout_and_go_s_own_resolver() -> None:

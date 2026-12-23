@@ -16,12 +16,13 @@ INSTALL = IMAGES / "install.sh"
 BUILD = LAUNCHER / "build" / "agent-launcher-darwin-arm64"
 CONTRACT = ROOT / "contracts" / "launcher" / "objects.json"
 
-_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+_COMMENT = re.compile(r"(?<!:)//[^\n]*|/\*.*?\*/", re.S)
+"""A Go comment; the `//` of an address in a string (`https://`) follows a colon and is none."""
 
 
 def go_files(*, tests: bool = False) -> dict[str, str]:
     """Every Go source of the launcher by its path below launcher/, without its comments; test files only on request."""
-    found = {}
+    found: dict[str, str] = {}
     for path in sorted(LAUNCHER.rglob("*.go")):
         if path.name.endswith("_test.go") and not tests:
             continue
@@ -72,7 +73,9 @@ def imported_symbols(data: bytes) -> list[str]:
     undefined symbols over LC_SYMTAB, as Go's debug/macho ImportedSymbols reads them)."""
     magic, _, _, _, ncmds, _, _, _ = struct.unpack_from("<IiiIIIII", data, 0)
     assert magic == MH_MAGIC_64, "no 64-bit Mach-O file"
-    offset, symtab, dysymtab = 32, None, None
+    offset = 32
+    symtab: tuple[int, ...] | None = None
+    dysymtab: tuple[int, ...] | None = None
     for _ in range(ncmds):
         cmd, size = struct.unpack_from("<II", data, offset)
         if cmd == LC_SYMTAB:
@@ -84,9 +87,9 @@ def imported_symbols(data: bytes) -> list[str]:
     assert dysymtab is not None, "no dynamic symbol table"
     symoff, nsyms, stroff, _ = symtab
     first, count = dysymtab[4], dysymtab[5]
-    names = []
+    names: list[str] = []
     for index in range(first, min(first + count, nsyms)):
-        strx = struct.unpack_from("<I", data, symoff + 16 * index)[0]
+        strx: int = struct.unpack_from("<I", data, symoff + 16 * index)[0]
         end = data.index(b"\0", stroff + strx)
         names.append(data[stroff + strx : end].decode("ascii", "replace"))
     return names

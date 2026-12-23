@@ -23,6 +23,7 @@ from uuid import UUID
 import pytest
 
 from agent_core.signing import HubSigner
+from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.launcher import models, orders
 from agent_hub.launcher.models import PARAMS
 
@@ -40,7 +41,7 @@ BINARY_BOOT = bytes([0, 255, 254, 10, 34, 92, 128, 1]) + b"any bytes"
 """Boot data that are no text: the launcher passes them in their b64u unchanged."""
 ADDRESS = "https://executor.example/archive/v1/images/" + SHA
 
-START = {
+START: dict[str, Any] = {
     "vm_id": "vm-0000abcd",
     "image": {"sha256": SHA, "size_bytes": 1048576},
     "cpus": 2,
@@ -57,7 +58,7 @@ SPECS: list[tuple[str, str, dict[str, Any], bytes | None]] = [
     (
         "start_with_address",
         "start",
-        {**START, "vm_id": "vm-0000abce", "image": {**START["image"], "address": ADDRESS}},  # type: ignore[dict-item]
+        {**START, "vm_id": "vm-0000abce", "image": {**START["image"], "address": ADDRESS}},
         BINARY_BOOT,
     ),
 ]
@@ -66,7 +67,7 @@ SPECS: list[tuple[str, str, dict[str, Any], bytes | None]] = [
 def vectors() -> dict[str, Any]:
     """The orders as the hub hands them out (`GET /v1/device/launcher/orders`)."""
     signer = HubSigner.from_seed_hex(KEY_ID, SEED)
-    found = []
+    found: list[dict[str, Any]] = []
     for index, (name, kind, spec, boot) in enumerate(SPECS):
         order = orders.Order(
             id=UUID(f"0193002d-0000-7000-8000-{index + 100:012d}"),
@@ -88,8 +89,8 @@ def vectors() -> dict[str, Any]:
         "hub_key": signer.public_key_text,
         "hub_seed": SEED,
         "device_id": str(DEVICE),
-        "now": orders.format_time(CREATED + timedelta(minutes=1)),
-        "after_expiry": orders.format_time(CREATED + orders.ORDER_TTL),
+        "now": format_time(CREATED + timedelta(minutes=1)),
+        "after_expiry": format_time(CREATED + orders.ORDER_TTL),
         "signed_prefix": orders.SIGNED_PREFIX.decode("ascii"),
         "orders": found,
     }
@@ -104,7 +105,7 @@ def test_the_committed_vectors_are_the_hubs_signed_orders() -> None:
 
 
 def _checked(kind: str, spec: dict[str, Any], boot: bytes | None) -> dict[str, Any]:
-    checked = orders.checked_params(kind, {**spec, **({} if boot is None else {"boot": orders.b64u_encode(boot)})})
+    checked = orders.checked_params(kind, {**spec, **({} if boot is None else {"boot": b64u_encode(boot)})})
     checked.pop("boot", None)
     return checked
 
@@ -170,8 +171,8 @@ def test_the_launchers_address_pattern_is_the_contracts() -> None:
 
 def test_the_vectors_cover_every_kind_and_one_kind_the_launcher_refuses() -> None:
     kinds = [item["order"]["kind"] for item in vectors()["orders"]]
-    assert set(orders.models.KINDS) <= set(kinds)
-    assert [kind for kind in kinds if kind not in orders.models.KINDS] == ["reboot"]
+    assert set(models.KINDS) <= set(kinds)
+    assert [kind for kind in kinds if kind not in models.KINDS] == ["reboot"]
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ import re
 from tests.platform.launcher.source import LAUNCHER, go_files
 
 DATABASES = ("database/sql", "sqlite", "bolt", "badger", "leveldb", "pebble", "postgres", "encoding/gob", "journal")
-WRITERS = re.compile(r"os\.WriteFile\(|os\.OpenFile\(|os\.Create\(|O_CREAT")
+WRITERS = re.compile(r"os\.WriteFile\(|os\.OpenFile\(|os\.Create\(|os\.CreateTemp\(|os\.MkdirTemp\(|O_CREAT")
 
 
 def test_no_database_dependency_or_file() -> None:
@@ -44,3 +44,10 @@ def test_the_files_the_launcher_writes_are_the_closed_list() -> None:
     # and the template of one create
     assert sorted(written) == ["a.marker(spec.VMID)", "filepath.Join(dir, state.OrderFile)", "template"]
     assert "_ = os.Remove(template)" in agent
+    # the image store writes one temporary file per fetch, removed in every case once the fetch ended
+    store = go_files()["internal/images/images.go"]
+    assert re.findall(r"os\.CreateTemp\(([^)]*)\)", store) == ['s.Dir, partial+sha+"-*"']
+    assert "defer os.Remove(temp)" in store
+    assert not re.search(r"os\.WriteFile\(|os\.OpenFile\(|os\.Create\(|os\.MkdirTemp\(|O_CREAT", store)
+    # the log ring is the one file opened with O_CREAT
+    assert [path for path, text in go_files().items() if "O_CREAT" in text] == ["internal/logs/ring.go"]

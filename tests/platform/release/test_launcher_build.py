@@ -13,6 +13,7 @@ import tarfile
 from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -88,7 +89,8 @@ class Fake:
         return subprocess.CompletedProcess(args, 0, "", "")
 
 
-def options(tmp_path: Path, **changes: object) -> launcher_build.Options:
+def options(tmp_path: Path, **changes: object) -> Any:
+    """The script's Options (a module loaded from its path has no static type here)."""
     values: dict[str, object] = {
         "checkout": tmp_path / "repo",
         "commit": "develop",
@@ -97,7 +99,7 @@ def options(tmp_path: Path, **changes: object) -> launcher_build.Options:
         "out": tmp_path / "out",
     }
     values.update(changes)
-    return launcher_build.Options(**values)  # type: ignore[arg-type]
+    return launcher_build.Options(**values)
 
 
 def test_a_build_writes_the_binary_the_plist_and_the_signed_manifest(tmp_path: Path) -> None:
