@@ -213,14 +213,6 @@ def _operation(connection: Connection, device: UUID, request: Request) -> Operat
     return Operation(org, wg, task, session, owner, triggered_by, state, bool(running))
 
 
-def released(connection: Connection, wg_id: UUID) -> bool:
-    """The workgroup is released for production logs (`hub.logs_release`)."""
-    return (
-        connection.execute("SELECT 1 FROM hub.logs_release WHERE wg_id = %s AND enabled", (wg_id,)).fetchone()
-        is not None
-    )
-
-
 def outside_anthropic(connection: Connection, task_id: UUID) -> bool:
     """A session of the task that has not ended runs outside Anthropic, on no known access, is resuming or holds an
     open claim of a start outside (`CLAIM_OPEN`): the shared `_OUTSIDE_ROW` of the admission's `GATE`; it stops at its
