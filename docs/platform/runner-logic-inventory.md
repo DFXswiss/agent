@@ -4421,7 +4421,7 @@ covers that.
   - Verdict: stays
   - Kind: fallback, choose
   - Where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (146-173); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328); `src/agent_runner/sessions/lifetime.py` `limits`, `LIFETIME`
-    For the model rule also: `src/agent_runner/subagents/guest_features.py` `holds_change` (801-809); `src/agent_runner/sessions/start.py` `known_model` (196-223), `model_body` (226-254).
+    For the model rule also: `src/agent_runner/subagents/guest_features.py` `holds_change` (801-809); `src/agent_runner/sessions/start.py` `known_model` (196-221), `model_body` (224-252).
   - Decides: which form of a request or answer the guest of a VM gets, by the guest version of the VM's golden (for example a request once more without the sender line, an answer without newer fields, no hand-over while working, the former limits of the hosted orchestrator's start for a guest without `ORCHESTRATOR-LIFETIME`).
     By the hub's rule `decisions.model_guest_changes` (decisions/CLI-355.md decision 9, amendment of 2026-12-23) it also decides a visible failure for a required or bound model the program of the VM's golden does not know - a role model is bound with the session's first order - or a start without `--model` for such a model that is an unbound preference.
     That failure never counts against a restored checkpoint (`sessions.failure.model_step`).

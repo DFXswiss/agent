@@ -217,9 +217,7 @@ async def known_model(env: Any, desired: Desired, choice: selection.Choice, vm_i
         return choice
     if desired.model_required:
         raise _unknown_model(model, change)
-    env.line(
-        f"model_guest_unsupported session_id={desired.session_id} vm_id={vm_id} model_id={model} change={change}"
-    )
+    env.line(f"model_guest_unsupported session_id={desired.session_id} vm_id={vm_id} model_id={model} change={change}")
     return replace(choice, model_id=None)
 
 
