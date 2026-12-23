@@ -4,8 +4,8 @@ ADR-027 section 3, additive; ADR-418 and ADR-1892 as amended on 2026-12-23 (the 
 Everything new is behind the feature `org_kas` (`config.response.json`); off, nothing below exists and a user stores a `kas` record as before.
 
 ## API (`api/`)
-- New `GET /v1/orgs/{org}/kas` (`org-kas-get`, read log `read.org.kas`): the organization's sealed `kas` record and `updated_at`, for every active admin; `404 not_found` without one and for anybody else.
-- New `PUT /v1/orgs/{org}/kas` (`org-kas-put`): `{record, expected_version}` -> `{version}`, an active admin stores or replaces it, sealed under the organization's current credential key epoch, author the caller; audit `credential.put` with `owner_kind` `org`.
+- New `GET /v1/orgs/{org}/kas` (`org-kas-get`, read log `read.org.kas`): the organization's sealed `kas` record and `updated_at`, for every active admin and an admin's agent that is not paired to a platform session; `404 not_found` without one and for anybody else.
+- New `PUT /v1/orgs/{org}/kas` (`org-kas-put`): `{record, expected_version}` -> `{version}`, an active admin (its identity or its own-identity agent, never a device) stores or replaces it, sealed under the organization's current credential key epoch, author the caller; audit `credential.put` with `owner_kind` `org`.
 - New `DELETE /v1/orgs/{org}/kas` (`org-kas-delete`): audit `credential.delete` with `owner_kind` `org`.
 - New `POST /v1/orgs/{org}/kas/reveal` (`org-kas-reveal`): `{version}` -> `{}`, the audit row `credential.reveal` of a password the client is about to show, without the value; only the person's own identity (`403 forbidden` with reason `human_only` for an agent).
 - New `POST /v1/orgs/{org}/kas/move` (`org-kas-move`): `{record, expected_version}` -> `{version}`, the caller's own `kas` record becomes the organization's in one statement (same ID); `409 conflict` with reason `exists` while the organization holds one; audit `credential.delete` (`owner_kind` `user`) and `credential.put` (`owner_kind` `org`).
