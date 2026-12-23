@@ -763,6 +763,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " agent_hub.health.restarts), append-only",
         ),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
+        "github_hook_delivered": (
+            "latest",
+            "one row per GitHub hook with a row in the feed: its deliveries and newest one, kept by the feed's write",
+        ),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),
         "github_owner_word": ("latest", "one row per executor and GitHub owner with an active hook (ADR-1051)"),
