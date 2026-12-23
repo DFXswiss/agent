@@ -993,6 +993,7 @@ def test_a_request_gets_a_thread_while_every_job_thread_is_busy(
     timer.start()
     try:
         assert len(holding) == len(jobs), "the passes never held their threads"
+        busy_beside_the_passes = executor.busy  # the requests' threads the passes hold: none
         timing.configure(slow_seconds=1e-9)  # every request writes where its time went
         response = timed.anon.get(f"/v1/test/timing/item/{PATH_ID}")
         still_held = not release.is_set()
@@ -1001,9 +1002,11 @@ def test_a_request_gets_a_thread_while_every_job_thread_is_busy(
         timer.cancel()
     assert portal.call(ended) == [True] * len(jobs)
     assert response.status_code == 200
+    assert busy_beside_the_passes == 0, "the passes held the requests' threads"
     assert still_held, "the request answered only after the passes ended"
     [line] = slow_lines(lines)
-    assert float(fields(line)["thread_wait_ms"]) < timing.BUDGET_SECONDS * 1000
+    # it waited for no pass: a bound of the hold itself, which a loaded runner does not reach
+    assert float(fields(line)["thread_wait_ms"]) < HOLD_SECONDS * 1000
     assert {thread.name.startswith("agent-hub-job") for thread in holding} == {True}
     owners = {item.owner for item in figures.snapshot().statements if item.shape.text.endswith("AS job_pass")}
     assert owners == {f"job {job.name}" for job in jobs}

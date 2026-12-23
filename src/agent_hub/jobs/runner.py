@@ -8,7 +8,7 @@ is logged (no exception text that could carry values is returned anywhere) and t
 interval. `JobRunner.stop` ends the loops and waits for running jobs
 up to the grace period, so the process shuts down cleanly.
 
-**Threads of their own** (inventory F-PR2196, ADR-1191 section 2): every pass runs on the runner's own pool of
+**Threads of their own** (inventory F-PR2196, ADR-1191 section 3): every pass runs on the runner's own pool of
 `timing.default_workers()` threads (`agent-hub-job`), never on the event loop's default executor, whose threads serve
 the requests (`agent_hub.http.timing.TimedExecutor`). Measured before: while 35 passes of 5 ms or more began within
 150 ms of each other, a request of 13 ms in the database waited 155.6 ms for a thread. The pass runs
