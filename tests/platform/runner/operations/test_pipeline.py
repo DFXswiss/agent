@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from agent_runner.github import pulls
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations import contentfree, records
 from agent_runner.operations import pipeline as pipeline_module

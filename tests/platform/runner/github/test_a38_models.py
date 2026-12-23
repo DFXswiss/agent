@@ -90,6 +90,22 @@ def test_the_catalog_names_the_real_models() -> None:
     assert a38_models.expected("claude-unknown-9") is None
 
 
+@pytest.mark.parametrize(
+    ("model", "label"), [("claude-opus-5-6", "Claude Opus 5.6"), ("claude-sonnet-5-6", "Claude Sonnet 5.6")]
+)
+def test_a_review_on_a_5_6_model_names_it_and_passes(model: str, label: str) -> None:
+    """The two models of 2026-12-22 are in the packaged catalog: a review record of a session that ran with one of them
+    passes with the provider, label and model number of that model, as first and as second review."""
+    assert real(model) == {"provider": "Anthropic", "model": label, "model_number": model}
+    want = sorted(["Anthropic", label, model])
+    assert a38_models.verdict(record(real(model)), [model, FABLE]) == ([], want)
+    assert a38_models.verdict(record(real(model), second=True), [model]) == ([], want)
+    assert vendor_names.findings(record(real(model)), frozenset(want)) == []
+    # the label of the 5.5 model does not pass for it
+    reasons, _ = a38_models.verdict(record({**real(model), "model": label.replace("5.6", "5.5")}), [model])
+    assert f"model must be {label!r}" in reasons[0]
+
+
 def test_a_record_with_the_model_its_session_ran_with_passes() -> None:
     reasons, permitted = a38_models.verdict(record(real(OPUS)), [OPUS, FABLE])
     assert reasons == []

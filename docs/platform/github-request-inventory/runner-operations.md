@@ -123,8 +123,14 @@ Hub calls in the same files are no GitHub requests: `events.pull`, `hubpull.brie
   `GET /repos/{r}/commits/<full sha>/check-runs` and `.../status` are fresh for 60 s, or 600 s while live.
   Nothing else has a window: a pull request never has one, and a read of the checks by a branch name does not match the pattern.
   A window ends early on any write of this daemon to the repository (`ResponseCache.written`, at both ends of the write), on a `push` event (the whole repository) and on a check event of that SHA (`ResponseCache.touch`).
+  Amended on 2026-12-23 (measured: 1 672 counted `GET /repos/{r}` in three hours, 11 % of the installation's `core` reads): the answer of `GET /repos/{r}` itself (`quota.REPO_SCOPE`) no longer ends on a `push` event or on a write of content.
+  The writes of content are those below `quota.CONTENT_WRITES`: `git`, `pulls`, `issues`, `merges`, `merge-upstream`, `statuses`, `check-runs`, `check-suites`, `actions`, `contents`.
+  Its readers (R-008, R-010, R-011, R-013, R-015, R-058, R-059, R-077 and the pre-checks behind R-011) take only `permissions`, `default_branch`, `private`, `fork`, `parent.full_name`, `allow_forking`, `html_url`, `full_name` and `owner.login`, which neither changes.
+  Every other write to the repository and an event about its settings (`events.SETTINGS_EVENTS`, which the hub's feed does not bring today) still end it, and the answers about checks end as before.
+  The one exception is an empty repository: GitHub makes the first branch pushed its `default_branch` (by the task's own `POST .../git/refs` or by a person's push), on which the push pre-check under the merge rules decides (`merge.guarded_push`).
+  So the answer of an empty repository is never fresh (`quota.keeps`: `size` no int above 0, for an App as well); a `size` that lags at 0 after the first push only costs a read.
   The type of `UNFRESH_KINDS` (`github.merge`) never uses a window.
-  The answer of `GET /repos/{r}` to a personal token is fresh only while it grants `push` (`quota.keeps`); an App's is always eligible.
+  The answer of `GET /repos/{r}` to a personal token is fresh only while it grants `push` (`quota.keeps`); an App's is eligible whatever its `push`.
 - **Flights**: an identical `GET` already on its way for the same key, write generation and event generation is joined (meter `coalesced`).
 - **Key of the kept answers** (ADR-809, ADR-1052): the token's digest, or for an App `installation_key(app, installation, repository, permission set)`.
   Every App client reads with one read token per installation and repository (`read_with`), so all operation types share one key, one `ETag` and one window.
@@ -183,7 +189,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-032 | src/agent_runner/github/pullbatch.py | _ask | GraphQL | Batch of up to `MAX_PULLS` pull requests with their branch tips | Background rounds only (the watch); none in a session operation | One per round, repository and key, plus the settle queries. | background, `keeper`, graphql | Replaces `read_pull` and `_tip` inside a round. | Part of the background inventory. |
 | R-033 | src/agent_runner/github/pulls.py | _open_pull | REST | `GET /repos/{r}/pulls?head=&base=&state=open` | `github.create_pull_request` executor | Once before the `POST`, once more after a `422`. | write, `github.create_pull_request`, core | An open pull request of the same head and base. | Now; guards against a double creation. |
 | R-034 | src/agent_runner/github/pulls.py | create_pull_request | REST | **WRITE** `POST /repos/{r}/pulls` | `github.create_pull_request` executor | Once per operation. | write, `github.create_pull_request`, core | Number, URL, ID and draft of the result. | A write. |
-| R-035 | src/agent_runner/github/pull_text.py | contributing | REST | `GET /repos/{r}/contents/{CONTRIBUTING path}?ref={base}` | Text gate of create and update_pull_request; merge text rule | Up to 3 paths until one exists; ETag only. | write, calling type, core | The repository's text rule. | The base branch's current file. |
+| R-035 | src/agent_runner/github/pull_text.py | contributing | REST | `GET /repos/{r}/contents/{.github, then CONTRIBUTING path}?ref={base}` | Text gate of create and update_pull_request; merge text rule | The listing, then up to 3 paths; `.github/CONTRIBUTING.md` only if listed; ETag only. | write, calling type, core | The repository's text rule. | The base branch's current file. |
 | R-036 | src/agent_runner/github/pull_text.py | compared | REST | `GET /repos/{r}/compare/{base}...{head}` | Text gate of a new pull request with a body | Once when the rule requires sections. | write, `github.create_pull_request`, core | Whether the new pull request is Markdown-only. | Now; the head was just pushed. |
 | R-037 | src/agent_runner/github/text_gate.py | _pull_of | REST | `GET /repos/{r}/pulls/{n}` | Pre-check of `github.update_pull_request` | Up to twice per pre-check (text facts, Ready check). | write, `github.update_pull_request`, core | Base ref, release flag, `changed_files`, draft. | Now. |
 | R-038 | src/agent_runner/github/pull_text.py | markdown_only | REST | `GET /repos/{r}/pulls/{n}/files` (paginated) | Text gate of an update; merge text rule | Per page of 100, up to `FILE_PAGES`. | write, calling type, core | Whether the pull request is Markdown-only. | The current head's file list. |
@@ -315,6 +321,12 @@ Notes:
     `review_rule` is called by `contexts/obligations` (the review facts of a merged pull request, background work); `ready_rule` names no call site of it since WP-29b (#1939); `checks_rule` is named by no other module.
 19. 2026-12-22 (ADR-2032): R-090 answers the commits between both ends with their `verification` and `parents`, which `brought` takes instead of R-092, so R-092 is sent only for a brought commit the compare did not list.
     A listed commit is not read by the push, so the first later read of a pushed head by SHA on the same daemon and cache key (R-045, R-079, R-081) is the counted one instead.
+20. 2026-12-23 (ADR-2032, pull request B), always: the pre-check of `github.update_pull_request` reads the pull request once for the text rule, the Ready target and the facts of the label `ci` (R-037 twice and R-054's pull read become one read per pre-check).
+    Its executor reads it once (R-062 before the write); R-062 after the write ends where GitHub's answers to the writes give the result (a title or text `PATCH`, a label replacement, both, either with `draft` true) and stays for `draft` alone, the company App's label steps without a text and an added `ci` without a named default branch.
+    A Review 1 comment's guard reads the pull request once per check (R-043); R-050 stays, at most one read per defect-free Review 1 comment, at the instant of the label decision.
+    Measured on the App installation's `core` budget on 2026-12-23, 10:00-12:59 UTC: 263 `PATCH /repos/{r}/pulls/{n}` in about 3 hours, about 88 an hour.
+    With the switch `hub_pull_facts`: before R-037 (the text rule's read, not the Ready target's) and the first read of R-062 the device asks `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=&operation=` (`hubpull.facts`); while the hub keeps the facts fresh R-037 is not sent.
+    Both reads of R-062 are not sent for the first attempt of an update without `draft` whose labels, if any, are one replacement (`pull_update.hub_may_answer`; the second read is replaced by the writes' own answers); every other update and R-050 keep their reads.
 
 ## 3. Timers and constants
 
@@ -377,7 +389,7 @@ The routed fields (repository, head SHA, number, state) arrive sealed for the pl
 
 | Event | Ends which kept answers | Wakes |
 |---|---|---|
-| `push` | Everything of the repository: the fresh `GET /repos/{r}` and every fresh check answer of it. | The next tick of `github_pr_watch` (`Feed.keeper`, `keeper_pause`). |
+| `push` | Everything of the repository but its own answer: every fresh check answer of it, not the fresh `GET /repos/{r}`. | The next tick of `github_pr_watch` (`Feed.keeper`, `keeper_pause`). |
 | `check_suite`, `workflow_run`, `status` (every action) | The check runs and the status of that SHA (`sha:<sha>`). | `events.wait` of that commit, which is `merge.get_checks`. |
 | `check_run` `created` or `rerequested` | The same. | The same. |
 | `check_run` `completed` with a conclusion that is no success | The same. | The same. |
@@ -397,7 +409,7 @@ What still polls GitHub after this:
 - Every read of a pull request asks GitHub each time: R-027, R-037, R-039, R-040, R-043, R-050, R-054, R-062, R-099, R-106, R-119 and R-123.
   A `pull_request` event ends nothing, because no answer of a pull request is kept fresh; only the `ETag` can make such a read a free `304`.
 - The comments, reviews, timeline, files and commits of a pull request are asked each time (R-029, R-041, R-048, R-055, R-057, R-107, R-108, R-114); no event is routed to them.
-- Branch tips are asked each time (R-083, R-089, R-100, R-126); a `push` event ends the repository's answers, but no tip is kept fresh.
+- Branch tips are asked each time (R-083, R-089, R-100, R-126); a `push` event ends the repository's check answers, but no tip is kept fresh.
 - `mergeable` costs up to two timed repeated reads (1 s, 2 s) per read of a pull request.
 - Workflow runs and jobs are asked each time (R-118, R-120, R-121).
 - The brief `github.get_pull_request` of a core repository is the one read already answered from the hub's state (`hubpull.brief`, note 10).
@@ -461,12 +473,14 @@ Counts that depend on data are per page or per item, as the code says.
   - Fact reads: R-043, R-046, R-048.
   - Content reads: R-049, R-044, R-045.
 - `github.create_pull_request`
-  - Pre-check: P, the fork route (R-012 to R-016) when the identity may not push, R-035 one to three times, [R-036].
+  - Pre-check: P, the fork route (R-012 to R-016) when the identity may not push, R-035 one to four times, [R-036].
+    - R-035 reads the listing of `.github`, then up to 3 paths of `CONTRIBUTING.md`.
   - Executor: R-033, R-034 (a write), [R-033 again].
   - Fact reads: R-033.
   - Content reads: R-035, R-036.
 - `github.update_pull_request`, text or labels
-  - Pre-check: P, R-037, R-035 one to three times, [R-038], [R-054, R-055, R-056].
+  - Pre-check: P, R-037, R-035 one to four times, [R-038], [R-054, R-055, R-056].
+    - R-035 reads the listing of `.github`, then up to 3 paths of `CONTRIBUTING.md`.
   - Executor: R-062, [R-063], [R-064], R-062, [R-067].
   - Fact reads: R-037, R-038, R-054, R-055, R-062.
   - Content reads: R-035.
@@ -605,7 +619,8 @@ Every write of this part, with the reads it does before and after itself:
 - R-135, register a signing key: before R-134; after none.
 - R-136, revoke a token: no read.
 
-Any write to a repository ends every fresh answer of that repository on the daemon and puts the rest of its step into the write lane.
+Any write to a repository ends the fresh answers of that repository on the daemon and puts the rest of its step into the write lane.
+Since 2026-12-23 a write of content leaves one of them fresh, the answer of `GET /repos/{r}` itself (section 2, "Fresh windows").
 `github.merge` itself is no write of the device (note 13).
 
 ## 7. Verdict per row

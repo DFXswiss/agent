@@ -141,6 +141,7 @@ class Client:
         self.refuse = refuse
         self.seen: list[tuple[str, str, Any]] = []
         self.account = 77
+        self.company_app = None
 
     async def request(self, method: str, path: str, *, body: Any = None, params: Any = None) -> Answer:
         self.seen.append((method, path, body))
@@ -170,7 +171,8 @@ def _ctx(params: dict[str, Any], checked: dict[str, Any] | None, attempt: int = 
         data={},
         attempt=attempt,
         operation=operation,
-        context=SimpleNamespace(log=io.StringIO(), pool=None),
+        context=SimpleNamespace(log=io.StringIO(), pool=None, identity=None),
+        session=SimpleNamespace(id=None),  # no session the hub keeps facts for: step 1 reads GitHub (`hubpull.facts`)
     )
 
 
