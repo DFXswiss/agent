@@ -1,6 +1,9 @@
 """U-RUN-github (ADR-2032, the hub's switch `rounds_from_hub`): what the conflict watch keeps of the hub's state for the
 outcome round (`agent_runner.github.watch`, step 11: `_hub_pull`, `_keep_served`, `served_outcome`).
 
+The hub decides how long a served state counts (`served_until`); the device keeps no time of its own and only compares
+that time with its clock.
+
 Red on the old state: the watch kept nothing of the hub's `pull` beyond its own round, so the outcome round read every
 pull request at GitHub (`GET /repos/{r}/pulls/{n}`, inventory row B-032) also where the hub already served its end.
 """
@@ -18,6 +21,10 @@ from agent_runner.github import watch
 REPO, NUMBER = "example-org/example-repo", 17
 KEY = ("0193002d-0000-7000-8000-000000000010", 1, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE")
 NOW = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
+UNTIL = NOW + timedelta(seconds=60)
+"""The hub's `served_until` of the served states below: a minute after `NOW`."""
+UNTIL_TEXT = "2026-12-23T10:01:00.000Z"
+MERGED_AT = datetime(2026, 12, 23, 9, 0, tzinfo=UTC)
 
 
 def pull(state: str = "merged", **extra: Any) -> dict[str, Any]:
@@ -41,63 +48,68 @@ def link(hub: watch.HubPull | None) -> watch.Link:
     return watch.Link(wg_id, epoch, tag, "task", "session", REPO, NUMBER, None, b"k", b"m", core=True, hub=hub)
 
 
-def test_the_hubs_end_is_parsed_only_where_the_hub_names_it() -> None:
-    older = watch._hub_pull(pull(), REPO, NUMBER)
-    assert older is not None
-    assert (older.ends, older.ended_at) == (False, None)  # an older hub or the switch off
-    named = watch._hub_pull(pull(ended_at="2026-12-23T09:00:00.000Z"), REPO, NUMBER)
-    assert named is not None
-    assert (named.ends, named.ended_at) == (True, datetime(2026, 12, 23, 9, 0, tzinfo=UTC))
-    timeless = watch._hub_pull(pull(ended_at=None), REPO, NUMBER)
-    assert timeless is not None
-    assert (timeless.ends, timeless.ended_at) == (True, None)
+def parsed(state: str = "merged", **extra: Any) -> watch.HubPull:
+    found = watch._hub_pull(pull(state, **extra), REPO, NUMBER)
+    assert found is not None
+    return found
+
+
+def test_the_hubs_end_is_parsed_only_where_the_hub_names_its_time() -> None:
+    older = parsed()
+    assert (older.served_until, older.ended_at) == (None, None)  # an older hub or the switch off
+    named = parsed(ended_at="2026-12-23T09:00:00.000Z", served_until=UNTIL_TEXT)
+    assert (named.served_until, named.ended_at) == (UNTIL, MERGED_AT)
+    # an end without the hub's `served_until` is not served at all
+    assert parsed(ended_at="2026-12-23T09:00:00.000Z").ended_at is None
+    # nor one whose `served_until` does not parse
+    assert parsed(ended_at="2026-12-23T09:00:00.000Z", served_until="soon").served_until is None
+    timeless = parsed(ended_at=None, served_until=UNTIL_TEXT)
+    assert (timeless.served_until, timeless.ended_at) == (UNTIL, None)
     # an open state never carries an end, whatever the field says
-    opened = watch._hub_pull(pull("clean", ended_at="2026-12-23T09:00:00.000Z"), REPO, NUMBER)
-    assert opened is not None
-    assert (opened.ends, opened.ended_at) == (True, None)
+    opened = parsed("clean", ended_at="2026-12-23T09:00:00.000Z", served_until=UNTIL_TEXT)
+    assert (opened.served_until, opened.ended_at) == (UNTIL, None)
     # nor a close: only a merge is final
-    closed = watch._hub_pull(pull("closed", ended_at="2026-12-23T09:00:00.000Z"), REPO, NUMBER)
-    assert closed is not None
-    assert (closed.ends, closed.ended_at) == (True, None)
+    closed = parsed("closed", ended_at="2026-12-23T09:00:00.000Z", served_until=UNTIL_TEXT)
+    assert (closed.served_until, closed.ended_at) == (UNTIL, None)
 
 
-def test_only_a_named_end_is_kept_and_an_open_state_only_while_served() -> None:
-    context = SimpleNamespace()
-    kept = watch.memory(context)
-    watch._keep_served(kept, [link(watch._hub_pull(pull(), REPO, NUMBER))], NOW)
-    assert kept.served == {}  # the hub named no `ended_at`: nothing for the outcome round
-    watch._keep_served(kept, [link(watch._hub_pull(pull("clean", ended_at=None), REPO, NUMBER))], NOW)
-    assert kept.served == {KEY: ("clean", None, NOW)}
+def test_only_a_served_state_is_kept_and_only_until_the_hubs_time() -> None:
+    kept = watch.memory(SimpleNamespace())
+    watch._keep_served(kept, [link(parsed())], NOW)
+    assert kept.served == {}  # the hub named no `served_until`: nothing for the outcome round
+    watch._keep_served(kept, [link(parsed("clean", ended_at=None, served_until=UNTIL_TEXT))], NOW)
+    assert kept.served == {KEY: ("clean", None, UNTIL)}
     watch._keep_served(kept, [link(None)], NOW)  # the hub serves no state now (its reader's row is not current)
     assert kept.served == {}
-    watch._keep_served(kept, [link(watch._hub_pull(pull("closed", ended_at=None), REPO, NUMBER))], NOW)
+    watch._keep_served(kept, [link(parsed("closed", ended_at=None, served_until=UNTIL_TEXT))], NOW)
     watch._keep_served(kept, [link(None)], NOW)  # a close is no merge: dropped like an open state
     assert kept.served == {}
-    at = datetime(2026, 12, 23, 9, 0, tzinfo=UTC)
-    watch._keep_served(kept, [link(watch._hub_pull(pull(ended_at="2026-12-23T09:00:00.000Z"), REPO, NUMBER))], NOW)
+    watch._keep_served(kept, [link(parsed(ended_at="2026-12-23T09:00:00.000Z", served_until=UNTIL_TEXT))], NOW)
     watch._keep_served(kept, [link(None)], NOW)  # a merge stays: the merged link leaves the assignment after its report
-    assert kept.served == {KEY: ("merged", at, NOW)}
-    later = NOW + timedelta(seconds=watch.SERVED_KEEP_S + 1)
-    watch._keep_served(kept, [], later)
-    assert kept.served == {}  # bounded: no round took it for `SERVED_KEEP_S`
+    assert kept.served == {KEY: ("merged", MERGED_AT, UNTIL)}
+    watch._keep_served(kept, [], UNTIL)
+    assert kept.served == {KEY: ("merged", MERGED_AT, UNTIL)}  # still the hub's time
+    watch._keep_served(kept, [], UNTIL + timedelta(microseconds=1))
+    assert kept.served == {}  # past the hub's `served_until`: gone, so the map never grows
 
 
 @pytest.mark.parametrize(
-    ("entry", "age_s", "expected"),
+    ("entry", "now", "expected"),
     [
-        (("merged", NOW, NOW), 0.0, ("merged", NOW)),
-        (("merged", NOW, NOW), watch.SERVED_FRESH_S * 10, ("merged", NOW)),  # a merge does not age within the keep
-        (("closed", NOW, NOW), 0.0, None),  # never a close: a pull request may be reopened, one read as before
-        (("merged", None, NOW), 0.0, None),  # never an end without GitHub's time
-        (("clean", None, NOW), watch.SERVED_FRESH_S, ("open", None)),
-        (("conflict", None, NOW), watch.SERVED_FRESH_S + 1, None),  # outdated: the round reads it itself
-        (None, 0.0, None),  # nothing served
+        (("merged", MERGED_AT, UNTIL), NOW, ("merged", MERGED_AT)),
+        (("merged", MERGED_AT, UNTIL), UNTIL, ("merged", MERGED_AT)),  # up to the hub's time itself
+        (("merged", MERGED_AT, UNTIL), UNTIL + timedelta(seconds=1), None),  # past it: the round reads GitHub
+        (("closed", MERGED_AT, UNTIL), NOW, None),  # never a close: a pull request may be reopened, one read as before
+        (("merged", None, UNTIL), NOW, None),  # never an end without GitHub's time
+        (("clean", None, UNTIL), UNTIL, ("open", None)),
+        (("conflict", None, UNTIL), UNTIL + timedelta(seconds=1), None),  # outdated by the hub's time
+        (None, NOW, None),  # nothing served
     ],
 )
-def test_the_outcome_round_takes_only_a_current_and_whole_state(
-    entry: tuple[str, datetime | None, datetime] | None, age_s: float, expected: tuple[str, datetime | None] | None
+def test_the_outcome_round_takes_only_a_whole_state_before_the_hubs_time(
+    entry: tuple[str, datetime | None, datetime] | None, now: datetime, expected: tuple[str, datetime | None] | None
 ) -> None:
     context = SimpleNamespace()
     if entry is not None:
         watch.memory(context).served[KEY] = entry
-    assert watch.served_outcome(context, KEY, NOW + timedelta(seconds=age_s)) == expected
+    assert watch.served_outcome(context, KEY, now) == expected

@@ -266,12 +266,13 @@ SERVED_AT = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
 """GitHub's time of an end the hub served (ADR-2032), unlike the GitHub double's `MERGED_AT`."""
 
 
-def served(r: R10, state: str, at: datetime | None, *, age_s: float = 0.0) -> None:
+def served(r: R10, state: str, at: datetime | None, *, left_s: float = 60.0) -> None:
     """The state the hub served to this daemon's conflict watch for the link `(WG, 1, TAG)` (switch `rounds_from_hub`
-    on, `agent_runner.github.watch.Memory.served`), taken `age_s` seconds ago on the outcome round's clock."""
+    on, `agent_runner.github.watch.Memory.served`), with the hub's `served_until` `left_s` seconds after now on the
+    outcome round's clock (negative: passed)."""
     env = r.ok.kit.session_env
-    seen = datetime.fromtimestamp(env.wall(), UTC) - timedelta(seconds=age_s)
-    watch.memory(env.context).served[(WG, 1, TAG)] = (state, at, seen)
+    until = datetime.fromtimestamp(env.wall(), UTC) + timedelta(seconds=left_s)
+    watch.memory(env.context).served[(WG, 1, TAG)] = (state, at, until)
 
 
 def test_a_merge_the_hub_served_is_reported_without_a_read_of_github(
@@ -299,7 +300,8 @@ def test_a_merge_the_hub_served_is_reported_without_a_read_of_github(
 
 
 def test_an_open_state_the_hub_served_lately_spares_the_read(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
-    """An open state the hub served within `SERVED_FRESH_S` is the round's answer: no read of GitHub, nothing ended."""
+    """An open state the hub served is the round's answer until the hub's `served_until`: no read of GitHub, nothing
+    ended."""
     github = start_github(world=world())
     merge(github)  # a read would report the merge: the hub's state is taken
     hub = Hub()
@@ -308,7 +310,7 @@ def test_an_open_state_the_hub_served_lately_spares_the_read(store_dsn: str, sta
         sid = await r.session()
         await session_state(r, sid, "idle")
         await opened(r, sid)
-        served(r, "clean", None, age_s=watch.SERVED_FRESH_S - 60)
+        served(r, "clean", None)
         env = contexts(r, hub, tmp_path)
         before = len(github.paths())
         assert await outcomes.round(env) == 0
@@ -321,18 +323,19 @@ def test_an_open_state_the_hub_served_lately_spares_the_read(store_dsn: str, sta
 @pytest.mark.parametrize(
     "case",
     [
-        ("clean", None, watch.SERVED_FRESH_S + 60),  # an open state served too long ago: outdated
-        ("merged", None, 0.0),  # a merge without GitHub's time: never taken
-        ("closed", SERVED_AT, 0.0),  # a close, even with its time: a pull request may be reopened
+        ("clean", None, -60.0),  # an open state past the hub's `served_until`: outdated
+        ("merged", SERVED_AT, -60.0),  # a merge past it as well
+        ("merged", None, 60.0),  # a merge without GitHub's time: never taken
+        ("closed", SERVED_AT, 60.0),  # a close, even with its time: a pull request may be reopened
     ],
 )
 def test_outdated_or_incomplete_served_state_is_never_taken(
     store_dsn: str, start_github: Any, tmp_path: Path, case: tuple[str, datetime | None, float]
 ) -> None:
-    """What the hub served is taken only while it is current, whole and final: an outdated open state, a merge without
-    its time or a close is never the outcome - the round reads the pull request at GitHub as before the switch, and
-    books what GitHub answers."""
-    state, at, age_s = case
+    """What the hub served is taken only before the hub's `served_until`, whole and final: a state past that time, a
+    merge without its time or a close is never the outcome - the round reads the pull request at GitHub as before the
+    switch, and books what GitHub answers."""
+    state, at, left_s = case
     github = start_github(world=world())
     merge(github)
     hub = Hub()
@@ -341,7 +344,7 @@ def test_outdated_or_incomplete_served_state_is_never_taken(
         sid = await r.session()
         await session_state(r, sid, "idle")
         await opened(r, sid)
-        served(r, state, at, age_s=age_s)
+        served(r, state, at, left_s=left_s)
         env = contexts(r, hub, tmp_path)
         assert await outcomes.round(env) == 1
         assert reads(github) == 1

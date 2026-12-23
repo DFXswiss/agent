@@ -369,8 +369,9 @@ GitHub as before. No route of its own and nothing recorded behind it."""
 ROUNDS_FROM_HUB = "rounds_from_hub"
 """The devices' outcome round takes a covered link from the hub's state (ADR-2032, `agent_hub.contexts.watch`): on, the
 `pull` of an assignment item of `GET /v1/device/pr-watch` whose reader's row is current names `ended_at` (GitHub's time
-of a merge, else null), which a device's outcome round takes instead of reading the pull request at GitHub. Off, the
-item is as before and every device reads as before."""
+of a merge, else null) and `served_until` (the row's time plus `pulls.device_pull.FRESH_S`), which a device's outcome
+round takes until then instead of reading the pull request at GitHub. Off, the assignment's statement and item are
+those of before and every device reads as before."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

@@ -148,7 +148,7 @@
                 "pattern": "^[0-9a-f]{64}$"
               },
               "ended_at": {
-                "description": "only while the switch rounds_from_hub is on (ADR-2032) and the reader's row is at most 600 s old (the newer of its read and the repository's last reconciliation): GitHub's time of the merge of a merged pull request, null for any other state or without such a time; a device's outcome round takes a merge with its time, or the open state, instead of reading the pull request, and reads a close or an item without the field itself",
+                "description": "only while the switch rounds_from_hub is on (ADR-2032) and the reader's row is at most FRESH_S (120 s, agent_hub.pulls.device_pull) old (the newer of its read and the repository's last reconciliation), always together with served_until: GitHub's time of the merge of a merged pull request, null for any other state or without such a time; a device's outcome round takes a merge with its time, or the open state, instead of reading the pull request until served_until, and reads a close or an item without served_until itself",
                 "anyOf": [
                   {
                     "$ref": "../common.json#/$defs/time"
@@ -157,6 +157,10 @@
                     "type": "null"
                   }
                 ]
+              },
+              "served_until": {
+                "description": "only together with ended_at (ADR-2032): the hub's time until which a device's outcome round may take this state instead of reading the pull request - the time of the reader's row plus FRESH_S; past it, or without it, the device reads GitHub as before",
+                "$ref": "../common.json#/$defs/time"
               }
             },
             "required": [

@@ -176,13 +176,15 @@ every watching session in every live state itself, and computes nothing of a con
    session is. A local link (step 1a) is judged and told, never reported. A failure of this step ends only this step.
    For a link with the hub's state the hub decides when the pull request is read for it (step 2, `text_due`); while it
    asks for none, the notice of a broken text is handed again from the last judgement with no read (`_hub_retell`).
-11. **Served for the outcome round** (ADR-2032, the hub's switch `rounds_from_hub`): a `pull` that names `ended_at`
-   (GitHub's time of a merge the hub's reader keeps, null otherwise; named only from a current row of the reader) is
-   kept per link with the round's time (`Memory.served`, `_keep_served`), and the outcome round of this daemon takes it
-   instead of reading the pull request at GitHub (`served_outcome`, `agent_runner.contexts.outcomes`): a merge with its
-   time, or an open state at most `SERVED_FRESH_S` old. A close costs one read as before (a pull request may be
-   reopened), and so does every link without it - an older hub, the switch off, a link the hub does not cover or whose
-   reader's row is not current.
+11. **Served for the outcome round** (ADR-2032, the hub's switch `rounds_from_hub`): a `pull` that names `served_until`
+   (the hub's time until which its state may be taken, named only from a current row of the hub's reader) and
+   `ended_at` (GitHub's time of a merge the hub's reader keeps, null otherwise) is kept per link (`Memory.served`,
+   `_keep_served`), and until the hub's `served_until` the outcome round of this daemon takes it instead of reading
+   the pull request at GitHub (`served_outcome`, `agent_runner.contexts.outcomes`): a merge with its time, or an open
+   state. The device sets no time of its own: it compares the hub's `served_until` with its clock, and drops an entry
+   once that time passed or the hub serves the link's open state no more. A close costs one read as before (a pull
+   request may be reopened), and so does every link without it - an older hub, the switch off, a link the hub does not
+   cover or whose reader's row is not current.
 
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
 only that link's round; a hub that cannot be reached ends the round (the
@@ -237,13 +239,6 @@ PAGE = 100
 PARALLEL = 8
 """Links whose round runs at the same time (`run_once`): a round of many links waits for GitHub only `PARALLEL` at a
 time, so the worst case of one tick is `ceil(links / PARALLEL)` link rounds, not the sum of all."""
-SERVED_FRESH_S = 600.0
-"""An open state the hub served counts for the outcome round only this long after the round that took it (step 11):
-older, or once the hub serves none for the link, the outcome round reads the pull request itself again."""
-SERVED_KEEP_S = 86400.0
-"""How long a served end is kept for the outcome round after the last round that took it (step 11): a merged link
-leaves the assignment after its report, and the outcome round reads a pull request only while no session of its task
-works; an end kept longer is read at GitHub, as before."""
 HELD = frozenset({"working", "agent_starting", "prompt_delivering"})
 """States in which the guest holds a notice until the agent can take it (step 4)."""
 ACTIVE = frozenset({"idle", "suspended"})
@@ -288,9 +283,9 @@ class HubPull:
     """The hub asks for the title and text to be judged again (step 10)."""
     text_mark: str
     """The hub's mark of its reader's state, named with a judgement made now (`Found.text_mark`)."""
-    ends: bool = False
-    """The hub names `ended_at` (its switch `rounds_from_hub`, a current row of its reader): the outcome round may take
-    this state instead of its own read (step 11, `served_outcome`)."""
+    served_until: datetime | None = None
+    """The hub's time until which the outcome round may take this state instead of its own read (step 11,
+    `served_outcome`; the hub's switch `rounds_from_hub`, a current row of its reader); None when the hub names none."""
     ended_at: datetime | None = None
     """GitHub's time of the merge the hub's reader keeps; None for any other state or without such a time."""
 
@@ -330,9 +325,10 @@ def _hub_pull(value: object, repo: str, number: int) -> HubPull | None:
     )
     if not valid:
         return None
-    ends = "ended_at" in value  # a hub with the switch `rounds_from_hub` on names it, null while open
-    ended_at = _time(value["ended_at"]) if ends and state == MERGED else None
-    return HubPull(str(state), str(head), head_sha, str(base), base_sha, due, mark, ends, ended_at)
+    # a hub with the switch `rounds_from_hub` on names both for a current row; without `served_until` nothing is served
+    served_until = _time(value.get("served_until"))
+    ended_at = _time(value.get("ended_at")) if served_until is not None and state == MERGED else None
+    return HubPull(str(state), str(head), head_sha, str(base), base_sha, due, mark, served_until, ended_at)
 
 
 @dataclass(frozen=True)
@@ -451,8 +447,9 @@ class Memory:
     the notice of a broken text is handed again from it while the hub asks for no new judgement - the hub decides when
     the text is read (`HubPull.text_due`), this only re-hands what was judged."""
     served: dict[tuple[str, int, str], tuple[str, datetime | None, datetime]] = field(default_factory=dict)
-    """Report key -> (the hub's state, GitHub's time of its end, when a round took it) of every link whose `pull` names
-    `ended_at` (step 11, `_keep_served`): what the outcome round takes instead of its own read (`served_outcome`)."""
+    """Report key -> (the hub's state, GitHub's time of its end, the hub's `served_until`) of every link whose `pull`
+    names `served_until` (step 11, `_keep_served`): what the outcome round takes instead of its own read until then
+    (`served_outcome`)."""
 
 
 def memory(context: Any) -> Memory:
@@ -1828,36 +1825,36 @@ def _prune_rules(kept: Memory) -> None:
 
 
 def _keep_served(kept: Memory, links: list[Link], now: datetime) -> None:
-    """Step 11: the state of every link whose `pull` names `ended_at` is kept with this round's time; any other state
-    the hub no longer serves so is dropped (a merge stays: it is final, and the merged link leaves the assignment after
-    its report), and so is every entry no round took for `SERVED_KEEP_S`, so the map never grows with the links the
-    daemon ever watched."""
+    """Step 11: the state of every link whose `pull` names `served_until` is kept with the hub's `served_until`; any
+    other state the hub no longer serves so is dropped (a merge stays until its `served_until`: it is final, and the
+    merged link leaves the assignment after its report), and so is every entry whose `served_until` passed, so the map
+    never grows with the links the daemon ever watched."""
     for link in links:
         key = link.report_key
-        if link.hub is not None and link.hub.ends:
-            kept.served[key] = (link.hub.state, link.hub.ended_at, now)
+        if link.hub is not None and link.hub.served_until is not None:
+            kept.served[key] = (link.hub.state, link.hub.ended_at, link.hub.served_until)
         elif key in kept.served and kept.served[key][0] != MERGED:
             del kept.served[key]
-    for key in [key for key, entry in kept.served.items() if (now - entry[2]).total_seconds() > SERVED_KEEP_S]:
+    for key in [key for key, entry in kept.served.items() if now > entry[2]]:
         del kept.served[key]
 
 
 def served_outcome(context: Any, link: tuple[str, int, str], now: datetime) -> tuple[str, datetime | None] | None:
     """Step 11, for the outcome round (`agent_runner.contexts.outcomes`): the outcome of the link `(wg, epoch, tag)` as
-    the hub served it to this daemon's watch - `merged` at GitHub's time (a merge is final), `open` while an open state
-    is at most `SERVED_FRESH_S` old -, None when the round must read the pull request itself: nothing served (an older
-    hub, the switch off, a link the hub does not cover or whose reader's row is not current, a link watched on another
-    device), an open state served too long ago, a merge without its time, or a close (a pull request may be reopened,
-    so a close costs one read as before). Nothing is ever taken without the hub's word."""
+    the hub served it to this daemon's watch, while `now` is not past the hub's `served_until` - `merged` at GitHub's
+    time (a merge is final), `open` for an open state -, None when the round must read the pull request itself: nothing
+    served (an older hub, the switch off, a link the hub does not cover or whose reader's row is not current, a link
+    watched on another device), a `served_until` that passed, a merge without its time, or a close (a pull request may
+    be reopened, so a close costs one read as before). Nothing is ever taken without the hub's word."""
     found = memory(context).served.get(link)
     if found is None:
         return None
-    state, at, seen = found
+    state, at, until = found
+    if now > until or state == CLOSED:
+        return None
     if state == MERGED:
         return None if at is None else (state, at)
-    if state == CLOSED:
-        return None
-    return ("open", None) if (now - seen).total_seconds() <= SERVED_FRESH_S else None
+    return ("open", None)
 
 
 async def run_once(deliverer: Any) -> int:

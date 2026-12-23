@@ -156,9 +156,11 @@ itself. It decides centrally **who** watches what and keeps the result:
   made under, `text_mark` on the watch row). The device decides none of it: it reports that state, and reads GitHub only
   for what the hub asks it to - the title and text while `text_due` (P7; an older runner also its keeper's merge for a
   conflict's files, which ADR-1316 P9a removed: a newer one tells a conflict with no read), whose judgement it reports
-  with the mark (`Item.text_mark`). While the switch `rounds_from_hub` is on (ADR-2032) and the reader's row is at most
-  `SERVED_FRESH_S` old (ADR-1490's `GREATEST(read_at, reconciled_at)`), `pull` names `ended_at` (GitHub's `merged_at`
-  of a merge, else null), which the device's outcome round takes instead of its own read (`_pull_state`). Every item
+  with the mark (`Item.text_mark`). While the switch `rounds_from_hub` is on (ADR-2032) the assignment reads two more
+  columns (`_ASSIGNED_ENDS`), and while the reader's row is at most `pulls.device_pull.FRESH_S` old (ADR-1490's
+  `GREATEST(read_at, reconciled_at)`) `pull` names `ended_at` (GitHub's `merged_at` of a merge, else null) and
+  `served_until` (that time plus `FRESH_S`), which the device's outcome round takes instead of its own read until then
+  (`_pull_state`); off, the statement and the item are those of before. Every item
   carries `core`; a link of a listed repository whose item carries no `pull` (before its first report named it, while
   the reader does not keep the repository current, or while the hub's records do not tie its named pull request to
   the watching task) is reported `checking` and read by no device (ADR-1316 section 5: no device fallback); past the
@@ -190,6 +192,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
 from agent_hub.features import ROUNDS_FROM_HUB, Switches
+from agent_hub.pulls.device_pull import FRESH_S
 from agent_hub.scheduler import load
 from agent_hub.sessions import failover, prompts
 from agent_hub.sessions.derive import ENDING, STOPPING
@@ -383,31 +386,40 @@ outcome comparison of ADR-1316 P8 (`agent_hub.tasks.hub_outcomes`), so it covers
 reader's state for, with no second copy of the conditions."""
 PULL_COLUMNS = (
     "cr.full_name, cp.number, cp.state, cp.head, cp.head_sha, cp.base, cp.mergeable, cp.mergeable_head_sha,"
-    " cp.mergeable_base_sha, cp.mergeable_current, cp.updated_at, w.text_mark, cp.merged_at,"
-    " GREATEST(cp.read_at, cr.reconciled_at)"
+    " cp.mergeable_base_sha, cp.mergeable_current, cp.updated_at, w.text_mark"
 )
-"""The columns of `_PULL_STATE` an assignment item's `pull` is made of (`_pull_state`), in this order: the reader's row,
-the mark of the last judgement of the title and text (`text_mark`), GitHub's time of a merge and how current the row is
-(the newer of its read and the repository's last complete reconciliation, ADR-1490, as `pulls.device_pull` takes it)."""
-SERVED_FRESH_S = 600
-"""How old the reader's row of a pull request may be (`PULL_COLUMNS`' last column, by the hub's clock) for its item to
-name `ended_at` (`_pull_state`): an older row names none, so the device's outcome round reads GitHub itself."""
-_ASSIGNED = (
-    f"SELECT l.wg_id, l.epoch, l.tag, COALESCE(i.sealed, l.sealed), {_TASK},"
-    " CASE WHEN i.task_id IS NULL THEN l.session_id ELSE i.session_id END,"
-    " CASE WHEN i.task_id IS NULL THEN l.linked_by ELSE i.user_id END, n.id, n.state,"
-    f" w.state, {_TOLD}, w.checked_at, w.conflict_key, {_CONFLICT_AT}, {_OPEN},"
-    " EXISTS (SELECT 1 FROM hub.pr_link_notice p WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch AND p.tag = l.tag"
-    f" AND p.task_id = {_TASK}), {PULL_COLUMNS} FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
-    f" JOIN LATERAL ({NEWEST_MAIN.format(task=_TASK)}) n ON true"
-    " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
-    f" LEFT JOIN hub.session ts ON ts.id = w.told_session_id{_PULL_STATE}"
-    " WHERE l.wg_id = ANY(%s) AND l.sealed IS NOT NULL"
-    f" AND (({_OPEN} AND (l.outcome IS NULL OR (l.outcome = 'closed' AND {HUB_OUTCOME}))"
-    f" AND w.state IS DISTINCT FROM 'merged') OR {_PENDING})"
-    " AND n.device_id = %s ORDER BY w.polled_at ASC NULLS FIRST, l.created_at DESC, l.epoch DESC,"
-    ' l.tag COLLATE "C" DESC LIMIT %s'
-)
+"""The columns of `_PULL_STATE` an assignment item's `pull` is made of (`_pull_state`), in this order: the reader's row
+and the mark of the last judgement of the title and text (`text_mark`)."""
+END_COLUMNS = "cp.merged_at, GREATEST(cp.read_at, cr.reconciled_at)"
+"""The two columns the assignment reads after `PULL_COLUMNS` only while the switch `rounds_from_hub` is on
+(`_ASSIGNED_ENDS`, ADR-2032): GitHub's time of a merge and how current the reader's row is (the newer of its read and
+the repository's last complete reconciliation, ADR-1490, as `pulls.device_pull` takes it)."""
+
+
+def _assignment(columns: str) -> str:
+    """The assignment's one statement with the `pull` columns `columns` (module docstring, "Assignment")."""
+    return (
+        f"SELECT l.wg_id, l.epoch, l.tag, COALESCE(i.sealed, l.sealed), {_TASK},"
+        " CASE WHEN i.task_id IS NULL THEN l.session_id ELSE i.session_id END,"
+        " CASE WHEN i.task_id IS NULL THEN l.linked_by ELSE i.user_id END, n.id, n.state,"
+        f" w.state, {_TOLD}, w.checked_at, w.conflict_key, {_CONFLICT_AT}, {_OPEN},"
+        " EXISTS (SELECT 1 FROM hub.pr_link_notice p WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch AND p.tag = l.tag"
+        f" AND p.task_id = {_TASK}), {columns} FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
+        f" JOIN LATERAL ({NEWEST_MAIN.format(task=_TASK)}) n ON true"
+        " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
+        f" LEFT JOIN hub.session ts ON ts.id = w.told_session_id{_PULL_STATE}"
+        " WHERE l.wg_id = ANY(%s) AND l.sealed IS NOT NULL"
+        f" AND (({_OPEN} AND (l.outcome IS NULL OR (l.outcome = 'closed' AND {HUB_OUTCOME}))"
+        f" AND w.state IS DISTINCT FROM 'merged') OR {_PENDING})"
+        " AND n.device_id = %s ORDER BY w.polled_at ASC NULLS FIRST, l.created_at DESC, l.epoch DESC,"
+        ' l.tag COLLATE "C" DESC LIMIT %s'
+    )
+
+
+_ASSIGNED = _assignment(PULL_COLUMNS)
+"""The assignment while the switch `rounds_from_hub` is off: the statement of before ADR-2032, unchanged."""
+_ASSIGNED_ENDS = _assignment(f"{PULL_COLUMNS}, {END_COLUMNS}")
+"""The assignment while the switch `rounds_from_hub` is on: `END_COLUMNS` after `PULL_COLUMNS`, nothing else."""
 _NOTICES = (
     "SELECT p.wg_id, p.epoch, p.tag, p.task_id, p.conflict_key, p.sealed, n.id FROM hub.pr_link_notice p"
     " JOIN hub.pr_link l ON l.wg_id = p.wg_id AND l.epoch = p.epoch AND l.tag = p.tag"
@@ -484,18 +496,20 @@ def text_mark(head_sha: str, base: str, updated: datetime, base_sha: str | None)
     return hashlib.sha256(seen.encode()).hexdigest()
 
 
-def _pull_state(row: Sequence[Any], *, rounds: bool = False, now: datetime | None = None) -> dict[str, Any] | None:
-    """`pull` of an assignment item (`PULL_COLUMNS`, the last fourteen columns of `row`), None while the hub keeps no
+def _pull_state(row: Sequence[Any], *, now: datetime | None = None) -> dict[str, Any] | None:
+    """`pull` of an assignment item (`PULL_COLUMNS`, the last twelve columns of `row`), None while the hub keeps no
     current state of a pull request its records tie to the link (module docstring, "The state from the hub's reader"):
     the hub's own state of the link (`_derived`), the branches, the head, the base tip of a conflict, and whether the
     title and text are due to be judged again (`text_due`: the reader's state moved since the mark of the last
-    judgement, `text_mark`). While the switch `rounds_from_hub` is on (`rounds`) and the row is at most
-    `SERVED_FRESH_S` old at `now`, the item names `ended_at`: GitHub's `merged_at` of a merged pull request (a merge is
-    final), else null - the device's outcome round takes a merge with its time, or the open state, instead of reading
-    the pull request (`agent_runner.contexts.outcomes`), and reads a close at GitHub itself. A row older than that names
-    no `ended_at`, so the device reads GitHub as before."""
-    repo, number, state, head, head_sha, base, mergeable, merge_head, merge_base, current, updated, kept = row[-14:-2]
-    merged_at, as_of = row[-2:]
+    judgement, `text_mark`). With `now` (the switch `rounds_from_hub` on, `row` of `_ASSIGNED_ENDS`: `PULL_COLUMNS`
+    and then `END_COLUMNS`) and a row at most `FRESH_S` old at `now` (`pulls.device_pull`'s bound), the item names
+    `ended_at`, GitHub's `merged_at` of a merged pull request (a merge is final), else null, and `served_until`, the
+    row's time plus `FRESH_S`: until then the device's outcome round takes a merge with its time, or the open state,
+    instead of reading the pull request (`agent_runner.contexts.outcomes`), and it reads a close at GitHub itself. A row
+    older than that names neither, so the device reads GitHub as before."""
+    merged_at, as_of = (row[-2], row[-1]) if now is not None else (None, None)
+    columns = row[-14:-2] if now is not None else row[-12:]
+    repo, number, state, head, head_sha, base, mergeable, merge_head, merge_base, current, updated, kept = columns
     if repo is None or number is None:
         return None
     derived = _derived(
@@ -513,9 +527,10 @@ def _pull_state(row: Sequence[Any], *, rounds: bool = False, now: datetime | Non
         "text_due": derived not in ENDED_STATES and kept != mark,
         "text_mark": mark,
     }
-    fresh = now is not None and as_of is not None and now - as_of <= timedelta(seconds=SERVED_FRESH_S)
-    if rounds and fresh:
+    until = None if as_of is None else as_of + timedelta(seconds=FRESH_S)
+    if now is not None and until is not None and now <= until:
         found["ended_at"] = format_time(merged_at) if derived == "merged" and merged_at is not None else None
+        found["served_until"] = format_time(until)
     return found
 
 
@@ -557,7 +572,8 @@ def assigned(
     pairs = view.assigned()
     wgs = [UUID(wg) for _org, wg in pairs]
     core_wgs = {str(wg) for org, wg in pairs if core_org is not None and str(org) == core_org}
-    rows = connection.execute(_ASSIGNED, (wgs, device, ASSIGNED_MAX)).fetchall()
+    rounds = switches is not None and switches.enabled(ROUNDS_FROM_HUB)
+    rows = connection.execute(_ASSIGNED_ENDS if rounds else _ASSIGNED, (wgs, device, ASSIGNED_MAX)).fetchall()
     candidates = automerge.assignments(connection, ((str(row[0]), row[1], row[2]) for row in rows))
     items = [
         {
@@ -577,9 +593,8 @@ def assigned(
         }
         for row in rows
     ]
-    rounds = switches is not None and switches.enabled(ROUNDS_FROM_HUB)
     for item, row in zip(items, rows, strict=True):
-        pull = _pull_state(row, rounds=rounds, now=now)
+        pull = _pull_state(row, now=now if rounds else None)
         if pull is not None:
             item["pull"] = pull
     for item in items:

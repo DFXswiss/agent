@@ -17,7 +17,7 @@ import functools
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -273,8 +273,9 @@ def test_a_round_keeps_the_merge_the_hub_names_for_the_outcome_round(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-2032 (the hub's switch `rounds_from_hub`): `run_once` keeps the merge an item's `pull` names with `ended_at`
-    (`_keep_served`), so the outcome round of the same daemon takes it with GitHub's time and reads nothing
-    (`served_outcome`); an item without `ended_at` (an older hub, the switch off) leaves nothing for it."""
+    and the hub's `served_until` (`_keep_served`), so the outcome round of the same daemon takes it with GitHub's time
+    and reads nothing until that time (`served_outcome`); an item without `served_until` (an older hub, the switch off)
+    leaves nothing for it."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)  # type: ignore[arg-type]
@@ -289,11 +290,14 @@ def test_a_round_keeps_the_merge_the_hub_names_for_the_outcome_round(
         await watch.run_once(deliverer)
         now = datetime.fromtimestamp(deliverer.env.wall(), UTC)
         assert watch.served_outcome(deliverer.env.context, key, now) is None
-        core(hub, hub_pull(github, state="merged", text_due=False, ended_at="2026-12-23T09:00:00.000Z"))
+        until = (now + timedelta(seconds=60)).strftime("%Y-%m-%dT%H:%M:%S.000Z")  # the hub's time, a minute ahead
+        ended = {"ended_at": "2026-12-23T09:00:00.000Z", "served_until": until}
+        core(hub, hub_pull(github, state="merged", text_due=False, **ended))
         await watch.run_once(deliverer)
         now = datetime.fromtimestamp(deliverer.env.wall(), UTC)
         at = datetime(2026, 12, 23, 9, 0, tzinfo=UTC)
         assert watch.served_outcome(deliverer.env.context, key, now) == ("merged", at)
+        assert watch.served_outcome(deliverer.env.context, key, now + timedelta(seconds=120)) is None  # past it
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

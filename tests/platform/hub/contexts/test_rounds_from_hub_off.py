@@ -1,6 +1,7 @@
 """U-HUB-contexts (ADR-2032): with the switch `rounds_from_hub` off, the assignment of `GET /v1/device/pr-watch` is
-exactly as before: the `pull` of an item names no `ended_at`, so a device's outcome round reads every pull request at
-GitHub as before; the mark of the title and text holds the base tip with the switch on and off (ADR-2032 leaves it
+exactly as before: it runs the statement of before (`watch._ASSIGNED`, no column of ADR-2032), and the `pull` of an
+item names neither `ended_at` nor `served_until`, so a device's outcome round reads every pull request at GitHub as
+before; the mark of the title and text holds the base tip with the switch on and off (ADR-2032 leaves it
 alone). The switched-on assignment is tested in `test_pr_watch_pull.py` (the test hub's own state)."""
 
 from __future__ import annotations
@@ -20,9 +21,14 @@ __all__ = ["core_org"]
 
 
 def test_switched_off_the_item_is_as_before(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
+    # off, the assignment runs the statement of before: `PULL_COLUMNS` alone, no column of ADR-2032; on, exactly the
+    # two `END_COLUMNS` after them and nothing else
+    assert "merged_at" not in hub_watch._ASSIGNED and "GREATEST(cp.read_at" not in hub_watch._ASSIGNED
+    assert hub_watch._ASSIGNED == hub_watch._assignment(hub_watch.PULL_COLUMNS)
+    assert hub_watch._ASSIGNED_ENDS.replace(f", {hub_watch.END_COLUMNS}", "", 1) == hub_watch._ASSIGNED
     repo_id, updated = bound(checkpoints, core_org)
     (entry,) = watched(checkpoints)["items"]
-    assert "ended_at" not in entry["pull"]
+    assert ("ended_at" in entry["pull"], "served_until" in entry["pull"]) == (False, False)
     mark = hub_watch.text_mark(HEAD, "develop", updated, BASE)
     assert entry["pull"]["text_mark"] == mark
     assert report(checkpoints, item(text=[], pull=named(text_mark=mark)))[0] == 200
