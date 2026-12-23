@@ -49,7 +49,7 @@ OUT = Path(os.environ.get("MEASURE_OUT", "/root/measure_jobs.json"))
 HOLD_FLAG = Path("/tmp/measure_jobs_hold")
 PORT = 8788
 SLOW_RE = re.compile(
-    r"diag\.slow at=([0-9.]+) jobs=(\d+) queued=(-?\d+) holding=(\d+) lent=(-?\d+)"
+    r"diag\.slow at=([0-9.]+) jobs=(\d+) queued=(-?\d+) holding=(\d+) unavailable=(-?\d+)"
     r" hub\.slow method=GET route=(\S+) kind=\S+ status=(\d+) (.*)"
 )
 PASS_RE = re.compile(
@@ -57,7 +57,7 @@ PASS_RE = re.compile(
     r" work_ms=([0-9.]+) active=(\d+)"
 )
 THREADS_RE = re.compile(r"diag\.threads n=(\d+)")
-MOMENT = ("jobs", "queued", "holding", "lent")
+MOMENT = ("jobs", "queued", "holding", "unavailable")
 """The figures of the moment in a `diag.slow` line, groups 2 to 5 of `SLOW_RE`."""
 
 
@@ -146,7 +146,7 @@ DIAG = (
     "_holding = [0]\n"
     "_pool = [None]\n"
     "_count = threading.Lock()\n"
-    "def _lent():\n"
+    "def _unavailable():\n"
     "    pool = _pool[0]\n"
     "    if pool is None:\n"
     "        return -1\n"
@@ -161,7 +161,7 @@ DIAG = (
     "            with _count:\n"
     "                active, queued, holding = _active[0], _waiting[0], _holding[0]\n"
     "            print(f'diag.slow at={record.created:.3f} jobs={active} queued={queued} holding={holding}'\n"
-    "                  f' lent={_lent()} ' + (text % record.args), file=sys.stderr, flush=True)\n"
+    "                  f' unavailable={_unavailable()} ' + (text % record.args), file=sys.stderr, flush=True)\n"
     "    except Exception:\n"
     "        pass\n"
     "    return record\n"
@@ -222,11 +222,14 @@ DIAG = (
 (`jobs`, counted on the worker thread when the pass enters it), the passes handed over and still waiting for a thread
 (`queued`: a count of its own, moved to `jobs` in one step under the lock when the pass enters its thread, and dropped
 for a pass cancelled before it entered; with the runner's admission (`JobRunner._pass`) also a pass not yet admitted),
-the connections the passes hold for the hold (`holding`) and the connections the general pool has lent to anyone
-(`lent`). Every pass with the time it was handed over (`submitted`) and entered its thread (`entered`), its wait
-for a thread (`queue_ms`), its hold (`hold_ms`) and its own work (`work_ms`) apart, and the passes on a thread when it
-entered (`active`). The hold of a connection by every pass while `HOLD_FLAG` exists. The threads the passes run on
-(`diag.threads`): `job_workers()` of the runner where it exists, else the general threads (`default_workers()`)."""
+the connections the passes hold for the hold (`holding`) and the connections of the general pool that are not
+available for lending (`unavailable`: `pool_size - pool_available` of its statistics, the connections lent to a
+borrower and those returned and still being reset by the pool's maintenance threads, `agent_hub.db.pool`; not the
+connections borrowers hold at once). Every pass with the time it was handed over (`submitted`) and entered its
+thread (`entered`), its wait for a thread (`queue_ms`), its hold (`hold_ms`) and its own work (`work_ms`) apart, and the
+passes on a thread when it entered (`active`). The hold of a connection by every pass while `HOLD_FLAG` exists. The
+threads the passes run on (`diag.threads`): `job_workers()` of the runner where it exists, else the general threads
+(`default_workers()`)."""
 
 
 class Served:
@@ -380,7 +383,7 @@ def _cell(served: Served, client: httpx.Client, path: str, count: int, seconds: 
         "passes_on_a_thread": _figures([float(moment["jobs"]) for moment, _ in rows]),
         "passes_waiting_for_a_thread": _figures([float(moment["queued"]) for moment, _ in rows]),
         "connections_held_by_the_hold": _figures([float(moment["holding"]) for moment, _ in rows]),
-        "general_connections_lent": _figures([float(moment["lent"]) for moment, _ in rows]),
+        "general_connections_unavailable": _figures([float(moment["unavailable"]) for moment, _ in rows]),
         "while_every_job_thread_busy": {
             "requests": len(busy),
             "pool_wait_ms": _figures([float(fields["pool_wait_ms"]) for fields in busy]),
