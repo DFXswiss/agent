@@ -265,7 +265,8 @@ class Decision:
     comment."""
     record_refused: str | None = None
     """The reason check H3f stored no review record (`review_record: {refused}`): with a rejection the reason of the
-    refusal, with an accepted verdict `not_core` or `not_kept` (the review stays a comment); the session reads its
+    refusal, with an accepted verdict `not_core` (the review stays a comment) or `not_kept` (the session rules say what
+    follows); the session reads its
     sentence (`operations.review_record.message`)."""
     ci_record: bool = False
     """`github.comment` of a local CI report: the hub stored the local CI record its registration named (check H3g)."""
@@ -282,6 +283,11 @@ class Decision:
     release_record: dict[str, Any] | None = None
     """`github.comment` with `release_record`: the hub's answer (`operations.release_record.parse`) - `{accepted, post}`
     or `{refused}` with an accepted comment, `{refused}` with a rejection; None when it names none."""
+    review_ended: bool = False
+    """A refusal `params_invalid` of a `github.comment` or `web.request` by check H3b because the switch
+    `records_decide` is on and the review record decides (`review_ended: true`,
+    contracts/changes/PULL-RECORDS-REVIEW-ENDED.md): the session reads the sentence that names `review.verdict`
+    (`failures.REVIEW_ENDED`); without it the neutral reason."""
     outdated_needs: str | None = None
     """A refusal `runner_outdated` (`agent_hub.compat`): the registration field the hub needs and this runner does not
     send (`runner_outdated: {needs}`), whose sentence the session reads (`failures.outdated_reason`)."""
@@ -293,6 +299,9 @@ class Decision:
 OUTDATED = "runner_outdated"
 """The field of a refusal with the code `runner_outdated` (`{needs}`), answered only to a runner that announced
 `code.runner_outdated` (`agent_runner.sync.ws.FEATURES`)."""
+REVIEW_ENDED = "review_ended"
+"""The flag of a refusal by check H3b of a review comment the review record replaces (`Decision.review_ended`),
+answered only to a runner that announced `review.ended` (`agent_runner.sync.ws.FEATURES`)."""
 NEEDS_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
@@ -739,9 +748,10 @@ DECISION_FIELDS = frozenset(
         release_record.DATA,
         pull_page.DATA,
         OUTDATED,
+        REVIEW_ENDED,
     }
 )
-ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original", OUTDATED}
+ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original", OUTDATED, REVIEW_ENDED}
 """The fields of an accepted decision."""
 REFUSED_FIELDS = frozenset(
     {
@@ -755,10 +765,12 @@ REFUSED_FIELDS = frozenset(
         notice_record.DATA,
         release_record.DATA,
         OUTDATED,
+        REVIEW_ENDED,
     }
 )
 """The fields of a rejected or denied decision; `local_ci_record` names the refusal of H3g while the record alone
-counts, `notice_record` the refusal of H3h, `release_record` the refusal of H3f (release)."""
+counts, `notice_record` the refusal of H3h, `release_record` the refusal of H3f (release), `review_ended` the end of a
+review comment by H3b."""
 CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 """The form of an operation error code (`contracts/enums/operation-error-codes.json`). A refusal with a code of this
 form that this runner does not know yet (a newer hub's) is still the hub's decision: the operation ends at once with
@@ -867,6 +879,9 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
     needs = parse_outdated(data.get(OUTDATED))
     if needs is not None and code != OUTDATED:
         raise ValueError("decision")  # the contract: the field only with the code
+    ended = data.get(REVIEW_ENDED)
+    if REVIEW_ENDED in data and (ended is not True or (state, code) != ("rejected", "params_invalid")):
+        raise ValueError("decision")  # the contract: const true, only on a rejection params_invalid of check H3b
     return Decision(
         str(state),
         error_code=known_code(code),
@@ -877,6 +892,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         ci_refused=local_ci_record.parse_refused(data.get(local_ci_record.DATA)),
         notice_refused=notice_record.parse_refused(data.get(notice_record.DATA)),
         release_record=_refusal(release_record.parse_refused(data.get(release_record.DATA))),
+        review_ended=ended is True,
     )
 
 

@@ -508,10 +508,10 @@ def test_the_switch_of_the_kind_takes_and_decides_with_the_records_switches() ->
     found = [(local_ci_records.taken(state), local_ci_records.deciding(state)) for state in (*AS_BEFORE, IN_ADDITION)]
     assert found == [(False, False)] * 3 + [(True, False)]
     assert (local_ci_records.taken(DECIDING), local_ci_records.deciding(DECIDING)) == (True, True)
-    # the flags the device state publishes are exactly these two (`kinds.limits`), so a runner follows the same states
-    published = [kinds.limits(state) for state in (*AS_BEFORE, IN_ADDITION, DECIDING)]
-    assert [(flags["local_ci_record"], flags["local_ci_decides"]) for flags in published] == [*found, (True, True)]
-    assert all(set(flags) == {"local_ci_record", "local_ci_decides"} for flags in published)
+    # the flags the device state publishes beside the switches (`device_state.provide`): a runner follows these states
+    states = (*AS_BEFORE, IN_ADDITION, DECIDING)
+    published = [(kinds.stored(state, "local_ci"), kinds.decides(state, "local_ci")) for state in states]
+    assert published == [*found, (True, True)]
 
 
 def test_the_reasons_and_bounds_are_those_of_the_contracts_and_the_store() -> None:

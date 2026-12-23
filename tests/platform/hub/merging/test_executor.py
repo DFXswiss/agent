@@ -338,6 +338,42 @@ def test_a_freeze_during_the_assessment_requeues_without_a_write(checkpoints: Ch
     assert writer.calls == []
 
 
+@pytest.mark.parametrize("thawed", [False, True])
+def test_a_freeze_the_stored_decision_saw_requeues_and_never_refuses(checkpoints: Checkpoints, thawed: bool) -> None:
+    """ADR-2363: the freeze begins after the executor's own first check (`revalidate`) and before the stored decision,
+    which answers `policy.FROZEN`. Whether the freeze still holds at the second check or ended before it, the request
+    goes back to `queued` with the reason `frozen` and no attempt, never `refused` with `assessment_failed`; once the
+    decision no longer names the freeze, it merges."""
+    desk = checkpoints.outbox.desk
+    writer = Writer()
+
+    def set_freeze(frozen: bool) -> None:
+        desk.execute(
+            "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, %s, %s, now())"
+            " ON CONFLICT (org_id) DO UPDATE SET frozen = EXCLUDED.frozen",
+            desk.org,
+            frozen,
+            checkpoints.scene.admin.id,
+        )
+
+    def freeze_during_the_decision() -> None:
+        set_freeze(True)  # after `revalidate`'s first check, before the decision reads it
+        if thawed:
+            set_freeze(False)  # and over again before the second check
+
+    engine = Engine(during=freeze_during_the_decision, refuse=(policy.FROZEN,))
+    ident = queued(checkpoints, 42, engine)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", "frozen", 0, None)
+    assert writer.calls == []
+    assert executor._failed(policy.Assessment(False, "", "v", None, (policy.FROZEN,))) == executor.REQUEUED
+    set_freeze(False)
+    engine.during = None
+    engine.refuse = ()
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[0] == "merged"
+
+
 def test_a_cancellation_of_a_running_request_is_honoured_before_the_write(checkpoints: Checkpoints) -> None:
     engine, writer = Engine(), Writer()
     ident = queued(checkpoints, 42, engine)

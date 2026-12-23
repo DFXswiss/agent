@@ -1177,8 +1177,11 @@ class Pipeline:
     def _refusal(self, op: Operation, decision: register.Decision) -> dict[str, Any]:
         """The error object of a refusal the hub decided, which it answers with its code only: every refusal names its
         reason - from the facts of the pre-check where they tell it (the missing fact of the label `ci`, ADR-983; the
-        existing review comment, ADR-1145; the subagent limits; a review comment the review record replaces,
-        `failures.ended_review`), else the reason of the code (`failures.hub_reason`)."""
+        existing review comment, ADR-1145; the subagent limits; a review comment the hub ended and says so,
+        `Decision.review_ended`), else the reason of the code (`failures.hub_reason`). A review comment the hub refuses
+        with `params_invalid` without that flag gets the neutral reason: the code and the facts alone do not tell the
+        hub's end of the comment (`reviews.ended`) from its refusal of a merge signal of the wrong shape
+        (`reviews.shaped`)."""
         code = str(decision.error_code)
         data = (op.checked or {}).get("data") or {}
         repo, number = op.params.get("repo"), op.params.get("number")
@@ -1198,10 +1201,8 @@ class Pipeline:
         elif (recorded := record_fields.refusal(op.type, decision)) is not None:
             # the hub's checks H3f, H3g and H3h (pull request records): the record it refused, by its kind's sentence
             text = recorded
-        elif failures.ended_review(
-            op.type, code, data.get(review_once.DATA), sent=review_once.hub_takes_facts(self.env.desired)
-        ):
-            # the hub's check H3b while `records_decide` is on: the record of `review.verdict` replaces the comment
+        elif decision.review_ended and op.type in failures.REVIEW_TYPES:
+            # the hub's check H3b while `records_decide` is on, named by the hub itself: the record replaces the comment
             text = failures.REVIEW_ENDED
         else:
             text = hub_reason(op.type, decision.state, code, needs=decision.outdated_needs)

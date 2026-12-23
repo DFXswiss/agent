@@ -251,6 +251,18 @@
           },
           "description": "ADR-1882 amendment of 2026-12-23: per task of the device's sessions whose Review 2 fell back to the base's review2_model because the preferred model could not be used for it, the newest reason (credential, quota, start_failed, no_device; logs_read only in a fallback kept before 2026-12-23, which the hub no longer decides - ADR-1882 amendment \"production logs are no reason\"), the model the reviewer ran on, the preferred model and when the hub decided it; the hub decides and starts the reviewer on that model, and its gates count that Review 2; the device decides nothing from it; absent from an older hub"
         },
+        "review2_task_models": {
+          "type": "object",
+          "maxProperties": 10000,
+          "propertyNames": {"pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+          "additionalProperties": {
+            "type": "object",
+            "maxProperties": 64,
+            "propertyNames": {"pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
+            "additionalProperties": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"}
+          },
+          "description": "ADR-1882 second amendment of 2026-12-23: per task of the device's sessions none of whose accesses can start a preferred Review 2 model in effect (neither the task's organization nor its owner holds a record of the model's family), that preferred model mapped to the base's review2_model the hub decided for the task's pull requests instead; github.get_pull_request of a session of the task names that model as review2_model where the base's decision names the preferred one, and every gate of the hub counts it; the device decides nothing else from it; absent from an older hub, where the device names the base's decision as before"
+        },
         "moved_target_rule_version": {
           "type": "integer",
           "minimum": 1,
@@ -1486,7 +1498,19 @@
             },
             "finding_classes": {
               "type": "boolean",
-              "description": "ADR-2294: the hub's switch finding_classes; the guard's code on the device reads a second review run by its merge_blockers block only while it is true. Absent (an older hub): off, the reading as before"
+              "description": "ADR-2294: the hub's switch finding_classes; the guard's code on the device reads a second review run by its merge_blockers block only while it is true, and the session rules state the classes of finding only while it is true. Absent (an older hub): off, the reading as before"
+            },
+            "pull_records": {
+              "type": "boolean",
+              "description": "docs/platform/pull-request-records.md: the hub's switch pull_records; the session rules state the review record of review.verdict only while it is true. Absent (an older hub): off, the rules as before"
+            },
+            "task_todos": {
+              "type": "boolean",
+              "description": "docs/platform/pull-request-records.md: the hub's switch task_todos; the session rules state the to-do list of a task only while it is true. Absent (an older hub): off, the rules as before"
+            },
+            "records_decide": {
+              "type": "boolean",
+              "description": "docs/platform/pull-request-records.md: the hub's switch records_decide; the session rules name the review records in place of the review comments only while it is true. Absent (an older hub): off, the rules as before"
             },
             "local_ci_record": {
               "type": "boolean",

@@ -308,6 +308,26 @@ def test_the_review_2_job_names_the_base_and_so_the_model() -> None:
     assert "an explicit model_id" not in text
 
 
+def test_the_review_2_job_names_the_model_of_a_task_that_cannot_start_the_preferred_one() -> None:
+    """ADR-1882 second amendment of 2026-12-23: the facts' `review2_model` (`store.unstartable_model`) is the model the
+    `review_2` job names (`_review_facts`), for the first start and the repeated one; without it the job names none
+    apart and the text names the base's decision."""
+    base_model = "claude-other-1"
+    ordered = step(facts(review1=clean(1), base="develop", review2_model=base_model), State())
+    assert ordered.order is not None
+    assert (ordered.order.kind, ordered.order.review2) == ("review_2", base_model)
+    assert Order.of(ordered.order.json()).review2 == base_model
+    assert f'model_id "{base_model}"' in texts.text(ordered.order, "DFXswiss/agent", 7)
+    again = step(
+        facts(review1=clean(1), base="develop", review2_model=base_model), delivered(ordered), machine.REVIEW_WAIT * 2
+    )
+    assert again.order is not None
+    assert (again.order.kind, again.order.review2, again.tries) == ("review_2", base_model, 2)
+    plain = step(facts(review1=clean(1), base="develop"), State()).order
+    assert plain is not None
+    assert plain.review2 is None
+
+
 def test_only_a_review_2_of_the_policy_s_model_counts() -> None:
     """Second live test of the mode (2026-12-21): a Review 2 of another model than the base's moved the machine on.
     Of the head's comments (`store._REVIEWS`, the newest of each run first) the newest Review 2 counts only with the
@@ -1550,6 +1570,22 @@ def test_the_job_of_a_scoped_review_1_names_its_scope() -> None:
     fixed = texts.REVIEW_PROMPT.format(title="Review 1", run=1, repo=REPO, number=7, head=HEAD)
     # Review 1's subagent of the profile `review` answers with its comment (amendment of 2026-12-23)
     assert unscoped == fixed.replace(texts.REVIEW2_POSTING.format(run=1), texts.REVIEW2_ANSWER.format(run=1))
+
+
+@pytest.mark.parametrize("records", [False, True], ids=["comments", "records"])
+def test_while_the_record_decides_review_1_offers_no_reduced_review(records: bool) -> None:
+    """With `records_decide` step 0 of an unscoped Review 1 offers no reduced review by agent a38 review-scope, since a
+    record counts only for its own head; off, the job reads as before. A scope comes only from review comments
+    (`scope._FINDINGS`, `carry` candidates), so its paragraph names their IDs in both states (Review 1 of #2364, F1)."""
+    scope = scoped(findings=(52, 41))
+    prompt = texts.review_prompt(_order("review_1", run=1, scope=scope, records=records), REPO, 7)
+    assert f"the last reviewed head is {OTHER} (its Review 1 comment 401)." in prompt
+    assert "Check that the findings of the earlier review comments 52, 41 are fixed." in prompt
+    unscoped = texts.text(_order("review_1", run=1, records=records), REPO, 7)
+    assert (texts.RECORD_FIRST_STEP in unscoped) is records
+    assert ("first run agent a38 review-scope" in unscoped) is not records
+    classes = texts.text(_order("review_1", run=1, records=records), REPO, 7, classes=True)
+    assert ("review-scope with --classes" in classes) is not records
 
 
 def _order(kind: str, **params: object) -> Order:

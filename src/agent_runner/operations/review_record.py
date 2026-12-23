@@ -12,9 +12,10 @@ verdict, and the hub checks and stores them (`agent_hub.operations.review_record
   gets the registration it always got, and the verdict is given as before.
 - `parse(value)` / `parse_refused(value)`: the hub's answer `review_record` - to an accepted registration
   `{accepted: true}` (the record is stored) or `{refused: <reason>}` (the verdict is accepted, but the hub stored no
-  record: `not_core`, `not_kept`, the review stays a comment), to a rejection `{refused: <reason>}`; any reason of the
-  form `REASON_RE` (a later hub may name one this runner does not know). `message(reason)` is the session's sentence,
-  `review_record=<reason>: ...`, with a generic sentence for a reason it does not know.
+  record: `not_core`, the review stays a comment; `not_kept`, the session rules say what follows), to a rejection
+  `{refused: <reason>}`; any reason of the form `REASON_RE` (a later hub may name one this runner does not know).
+  `message(reason)` is the session's sentence, `review_record=<reason>: ...`, with a generic sentence for a reason it
+  does not know.
 - `kept(stored, reason)` / `result(checked)`: what of an accepted answer the pipeline keeps with the checks, and the
   field `review_record` the verdict's result names from it (`agent_runner.reviews.executors.verdict`), so the session
   reads whether its record was stored.
@@ -157,7 +158,7 @@ REFUSED_SENTENCES: Mapping[str, str] = {
     ),
     "not_kept": (
         "The verdict is recorded, but the hub keeps no row of this pull request yet, so it stored no review record;"
-        " the review stays a comment."
+        " the session rules say what follows."
     ),
     "stale_head": "The pull request's head moved; a review record names exactly the head the hub keeps.",
     "not_reviewer": "This session's task has no link of this pull request, so it does not review it.",

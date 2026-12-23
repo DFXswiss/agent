@@ -235,6 +235,8 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
             "review2_models": review2.models(),
             # ADR-1882 amendment of 2026-12-23: no session, no task whose Review 2 fell back
             "review2_fallbacks": {},
+            # ADR-1882 second amendment of 2026-12-23: no session, no task that cannot start the preferred model
+            "review2_task_models": {},
             "sessions": [],
             "pending_prompts": [],
             "delivered_prompt_event_ids": {},

@@ -263,7 +263,7 @@
           "additionalProperties": false
         },
         "review_record": {
-          "description": "review.verdict (docs/platform/pull-request-records.md), only to a registration that named review_record while the hub's switch pull_records is on, also on a repetition: accepted - the hub stored the review record and its findings in the transaction that accepted the registration; refused - the verdict is accepted, but the hub stored no record, because the repository is no listed core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept): the review stays a comment. For a visual_record the same; decides true (only while the switches records_decide and pull_records_visual_review are on): the visual review record alone counts, and the session posts no visual review comment",
+          "description": "review.verdict (docs/platform/pull-request-records.md), only to a registration that named review_record while the hub's switch pull_records is on, also on a repetition: accepted - the hub stored the review record and its findings in the transaction that accepted the registration; refused - the verdict is accepted, but the hub stored no record, because the repository is no listed core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept); after not_core the review stays a comment, after not_kept the session rules say what follows. For a visual_record the same; decides true (only while the switches records_decide and pull_records_visual_review are on): the visual review record alone counts, and the session posts no visual review comment",
           "oneOf": [
             {
               "type": "object",
@@ -681,6 +681,10 @@
             "refused"
           ],
           "additionalProperties": false
+        },
+        "review_ended": {
+          "const": true,
+          "description": "github.comment or web.request rejected params_invalid by check H3b because the switch records_decide is on and the review record decides the pull request's review (docs/platform/pull-request-records.md, \"When the comments end\"), also on a repetition; only to a device whose runner announced review.ended, so the session reads the sentence that names review.verdict; absent for every other refusal with that code, which keeps its neutral reason (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md)"
         },
         "runner_outdated": {
           "type": "object",

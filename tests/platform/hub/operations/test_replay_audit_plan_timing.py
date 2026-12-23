@@ -36,7 +36,8 @@ TRIES = 20
 """Repeated registrations, each timed on its own."""
 INDEX = "audit_org_target_newest"
 BEFORE = (
-    "SELECT detail->>'local_check', detail->>'review_record', detail->>'task_todo', detail->>'task_todo_refused'"
+    "SELECT detail->>'local_check', detail->>'review_record', detail->>'task_todo', detail->>'task_todo_refused',"
+    " detail->>'review_ended'"
     " FROM hub.audit WHERE task_id = %s AND target_kind = 'operation' AND target_id = %s ORDER BY seq LIMIT 1"
 )
 """The lookup before #2328, which the new one must answer alike."""

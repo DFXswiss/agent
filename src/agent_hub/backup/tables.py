@@ -484,6 +484,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("host_request", WG_ROWS),
     # the App ID and slug of the org's company records that hold a GitHub App (ADR-681)
     TableRule("github_app", GITHUB_APP_ROWS),
+    # the GitHub owners the org asked to map and an operator confirmed (ADR-2032 S3b)
+    TableRule("gh_owner_map", ORG_ROWS),
     # the own rights profiles of the org and its workgroups (ADR-094)
     TableRule("agent_profile", "org_id = %(org)s"),
     # the org's role models and preselected task handling (ADR-1012 section 4)
@@ -714,8 +716,9 @@ RULES: tuple[TableRule, ...] = (
 )
 
 _MIRROR_EXCLUDED = (
-    "the mirror of GitHub's facts of every hooked owner (ADR-2032 S3a), which no org's export carries until S3b binds"
-    " each row to its owner (O-2 decided yes on 2026-12-23); the projector writes it again from github_delivery_raw"
+    "the mirror of GitHub's facts of every hooked owner (ADR-2032 S3a), each row bound to the GitHub owner whose hook"
+    " spoke for it, not to an org (S3b; O-2 decided yes on 2026-12-23); the projector writes it again from"
+    " github_delivery_raw, which no export carries either"
 )
 
 EXCLUDED: Mapping[str, str] = {
@@ -763,13 +766,21 @@ EXCLUDED: Mapping[str, str] = {
         "the listed GitHub deliveries the hub did not hold, of every hooked owner (ADR-2032 S1): no org's data, like"
         " github_delivery_raw, which no export carries either"
     ),
+    "gh_redelivery": (
+        "the redeliveries the hub asked GitHub for (ADR-2032 S1c): no org's data, like gh_delivery_gap; a restored"
+        " hub asks again what is due on its gaps"
+    ),
+    "gh_redelivery_budget": (
+        "the redeliveries of the current and the last hour per GitHub identity (ADR-2032 S1c): no org's data; a"
+        " restored hub counts from zero, within GitHub's own limits, which its bounds stay far below"
+    ),
     "hub_start": (
         "the starts and orderly stops of the hub process (agent_hub.health.restarts), no org's data: a restored hub"
         " starts its own record anew; the hub's backup of its database holds them"
     ),
-    # the mirror of ADR-2032 S3a (20261222201947_github_mirror): facts of every hooked owner, no org's data while no
-    # row is bound to an organization (O-2 decided yes on 2026-12-23; S3b binds the rows), all of it rebuilt from
-    # github_delivery_raw
+    # the mirror of ADR-2032 S3a (20261222201947_github_mirror): facts of every hooked owner, each row bound to a
+    # GitHub owner, none to an organization (S3b, 20261223224127_github_mirror_owner; O-2 decided yes on
+    # 2026-12-23), all of it rebuilt from github_delivery_raw
     "gh_repo": _MIRROR_EXCLUDED,
     "gh_pull": _MIRROR_EXCLUDED,
     "gh_pull_event": _MIRROR_EXCLUDED,
@@ -884,7 +895,7 @@ EXCLUDED: Mapping[str, str] = {
 }
 
 EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
-    {"github_delivery", "github_delivery_raw", "prompt_route_start", "hub_start", "gh_pull_event"}
+    {"github_delivery", "github_delivery_raw", "prompt_route_start", "hub_start", "gh_pull_event", "gh_redelivery"}
 )
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""

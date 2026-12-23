@@ -117,6 +117,11 @@ BASE_MOVED = (
     " request; review only how the merge touched the files of the pull request."
 )
 FINDINGS = " Check that the findings of the earlier review comments {comments} are fixed."
+RECORD_FIRST_STEP = (
+    "0. Records decide the reviews of this pull request, and a record counts only for its own head: run no agent a38"
+    " review-scope and give the subagent the prompt below, also for a later head."
+)
+"""Step 0 of an unscoped Review 1 job while the record decides (`Order.records`): no reduced review."""
 SCOPE_RECORD = (
     " Your A38 comment names the full head {head} and counts as Review 1 of this head, as always; its record carries"
     " the line `{line}` right after the `Runs` line."
@@ -502,13 +507,16 @@ def review2_model(repo: str, base: str | None) -> str | None:
 
 
 def _first_step(order: Order, classes: bool = False) -> str:
-    """Step 0 of a Review 1 job: the scoped round (ADR-1476), else the reduced review of a later head, with the finding
-    classes while the switch `finding_classes` is on (ADR-2294)."""
+    """Step 0 of a Review 1 job: the scoped round (ADR-1476), else no reduced review while the record decides
+    (`RECORD_FIRST_STEP`), else the reduced review of a later head, with the finding classes while the switch
+    `finding_classes` is on (ADR-2294)."""
     if order.scope is not None:
         return (
             f"0. A later round: the hub scoped this Review 1 to the interdiff since head {_short(order.scope.reviewed)}"
             " (ADR-1476); give the subagent the prompt below and run no agent a38 review-scope."
         )
+    if order.records:  # a record counts only for its own head, so no reduced review carries an earlier one over
+        return RECORD_FIRST_STEP
     if classes:  # ADR-2294: the reduced prompt carries the finding classes too
         return (
             "0. If the pull request has a Review 2 without defects of an earlier head, first run agent a38"
@@ -554,8 +562,9 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
             )
     # ADR-1882: the model of Review 2 only where the central policy governs Review 2 of the base. The profile `review`
     # and the session's posting for Review 1 (amendment of 2026-12-23) and for such a Review 2; a Review 2 outside the
-    # policy keeps the job before it
-    model = review2_model(repo, order.base) if run == 2 else None
+    # policy keeps the job before it; the base's model where the pull request's task cannot start the preferred one
+    # (`Order.review2`, ADR-1882 second amendment of 2026-12-23)
+    model = (order.review2 or review2_model(repo, order.base)) if run == 2 else None
     if model is not None:
         chosen = f'the model_id "{model}" (the Review 2 model of the base now), the profile "{REVIEW2_PROFILE}"'
     elif run == 1:

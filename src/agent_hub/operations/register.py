@@ -242,6 +242,7 @@ from agent_hub.device.features import (
     MODEL_ACCESS_ORDER,
     ORCHESTRATOR_LOOKUPS,
     PROFILE_TOOLS,
+    REVIEW_ENDED,
     REVIEW_ONCE,
     VM_CPUS,
     announced,
@@ -310,14 +311,15 @@ IDENTITY_FREE = frozenset({"github.request_connection", "github.list_identities"
 """The `github.*` types that act with no identity (no backstop for them, H2a)."""
 REPLAY_AUDIT = (
     "SELECT detail->>'local_check', detail->>'review_record', detail->>'task_todo', detail->>'task_todo_refused',"
-    " detail->>'local_ci_record', detail->>'notice_record', detail->>'release_record' FROM hub.audit"
-    " WHERE org_id = %s AND target_id = %s AND seq > 0 AND task_id = %s AND target_kind = 'operation'"
+    " detail->>'local_ci_record', detail->>'notice_record', detail->>'release_record', detail->>'review_ended'"
+    " FROM hub.audit WHERE org_id = %s AND target_id = %s AND seq > 0 AND task_id = %s AND target_kind = 'operation'"
     " ORDER BY (- seq) DESC LIMIT 1"
 )
 """The first audit row of an operation, which keeps the `local_check` of its registration, the record it decided under
 the record's field (`review_record`, then from the fifth column on every other field of `review_records.ANSWERS` in its
-order; a row keeps at most one of them) and, of a to-do operation, the digest of its clear field and whether its work
-was refused (`_replay`, #2328).
+order; a row keeps at most one of them), of a to-do operation the digest of its clear field and whether its work was
+refused (`_replay`, #2328), and in its last column whether check H3b ended its review comment (`review_ended`,
+contracts/changes/PULL-RECORDS-REVIEW-ENDED.md).
 
 The organization, the operation and `seq > 0` (true of every row) are the key and the predicate of the index
 `audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`, migration `20261218203702_audit_target_action`), and
@@ -791,8 +793,11 @@ def _replay(
     )
     # H3f, H3g and H3h: exactly what the registration decided, kept with its audit row under the record's field
     # (`review_records.outcome`; `REPLAY_AUDIT` reads the fields of `review_records.ANSWERS` in their order)
-    kept = dict(zip(review_records.ANSWERS, (audited[1], *audited[4:]), strict=True))
+    answers = len(review_records.ANSWERS)
+    kept = dict(zip(review_records.ANSWERS, (audited[1], *audited[4 : answers + 3]), strict=True))
     body.update(readying.refused_field(readied) | review_records.replayed(kept))
+    # H3b: the end of a review comment as the registration decided it, to a device whose parser takes the flag
+    body.update(reviews.ended_field(audited[answers + 3] == "true", announced=REVIEW_ENDED in announced_now))
     notices: list[Notification] = []
     if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
         # a link is never made twice: the repetition answers what the first registration answered
@@ -892,9 +897,10 @@ def _type_refusal(
 ) -> str | None:
     """H3, H3a, H3b and H3c (module docstring): `unknown_type` (also a type of a feature that is off here),
     `label_forbidden` or `runner_outdated` (`labels.refusal`), `review_duplicate` or `params_invalid`
-    (`reviews.refusal`; the latter only for a `device` that announced `review.once`; and `reviews.ended` of a review
-    comment the record replaces while `records_decide` is on), `merge_release_base` or `runner_outdated`
-    (`releases.refusal`), None when all pass."""
+    (`reviews.refusal`; the latter only for a `device` that announced `review.once`), the marker `reviews.ENDED` of a
+    review comment the record replaces while `records_decide` is on (`reviews.ended`; `register` writes it as
+    `params_invalid` with the flag `review_ended`), `merge_release_base` or `runner_outdated` (`releases.refusal`), None
+    when all pass."""
     if request.type not in OPERATION_TYPES:
         return "unknown_type"
     if request.type in FEATURE_TYPES and not features.enabled(FEATURE_TYPES[request.type]):
@@ -909,7 +915,7 @@ def _type_refusal(
         )
         facts, records = request.review_once, features.enabled(RECORDS_DECIDE)
         if refused is None and reviews.ended(connection, request.type, facts, wg_id=wg_id, records=records):
-            refused = reviews.ENDED_CODE
+            refused = reviews.ENDED
     return refused or releases.refusal(request.type, request.merge_release, request.merge_target)
 
 
@@ -1813,14 +1819,15 @@ def _audit_decision(
     *,
     now: datetime,
     record: tuple[str, str | None] = (review_records.FIELD, None),
+    review_ended: bool = False,
 ) -> tuple[UUID | None, dict[str, Any] | None]:
     """`register`, under the audit lock and the task's row, in this order: the person the audit names and a child is
     started for (an active member of the org, else nobody, ADR-636); the work of an accepted to-do registration
     (`_todo_work`), before its audit row, which keeps whether it was refused; the audit row `operation.<state>` of the
     decision `decided` (state, error code, duplicate), with the digest of an accepted to-do registration's clear field,
-    which a repetition must carry unchanged, and what the check of the registration's record decided (`record`: its
-    field and `review_records.outcome`, H3f, H3g or H3h), so a repetition answers the same. The person and the to-do
-    work's answer (None without one)."""
+    which a repetition must carry unchanged, what the check of the registration's record decided (`record`: its field
+    and `review_records.outcome`, H3f, H3g or H3h) and whether check H3b ended a review comment (`review_ended`,
+    `reviews.ended`), so a repetition answers the same. The person and the to-do work's answer (None without one)."""
     state, error_code, duplicate_of = decided
     ref = OperationRef(
         id=UUID(request.operation_id),
@@ -1852,6 +1859,7 @@ def _audit_decision(
         record=None if record[1] is None else (record[0], record[1]),
         task_todo=todo_ops.fingerprint(request.type, request.task_todo) if state == "accepted" else None,
         task_todo_refused=todo_ops.refused(worked),
+        review_ended=review_ended,
     )
     return person, worked
 
@@ -1946,6 +1954,10 @@ def register(
         readied=readied,
         recorded=recorded,
     )
+    # H3b names its end of a review comment by a marker (`reviews.ENDED`): written as `params_invalid`, flag beside it
+    ended = error_code == reviews.ENDED
+    if ended:
+        error_code = reviews.ENDED_CODE
     duplicate_of = None if held is None else held.operation_id
     state, error_code, booking = _mac_decision(
         connection, request, task, device, decision=(state, error_code), switches=switches, now=now
@@ -1973,9 +1985,17 @@ def register(
         review_records.FIELD if recorded is None else recorded.field,
         review_records.outcome(recorded, state=state, refused=by_record),
     )
+    ended = ended and (state, error_code) == ("rejected", reviews.ENDED_CODE)
     # the person the audit names, the work of an accepted to-do registration, then the decision's audit row
     person, worked = _audit_decision(
-        connection, request, task, parent, (state, error_code, duplicate_of), now=now, record=record_outcome
+        connection,
+        request,
+        task,
+        parent,
+        (state, error_code, duplicate_of),
+        now=now,
+        record=record_outcome,
+        review_ended=ended,
     )
     outcome = Outcome({})
     child = (
@@ -2039,6 +2059,8 @@ def register(
     )
     _announce_executor(outcome, executor)
     outcome.body.update(_refused_fields((state, error_code), dispatched, readied, record_outcome))
+    # H3b: the end of a review comment, only to a device whose parser takes the flag (`reviews.ended_field`)
+    outcome.body.update(reviews.ended_field(ended, announced=REVIEW_ENDED in announced_now))
     _answer_work(
         connection,
         outcome,
