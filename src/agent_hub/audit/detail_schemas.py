@@ -3645,19 +3645,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["topic_id", "trigger", "trigger_field", "state", "actions", "version", "created"],
     },
-    "run_stream.close": {
-        "properties": {
-            "phase": [{"type": "string", "enum": ["workspace", "result"]}],
-            "reason": [{"type": "string", "enum": ["source_left", "target_left", "flow", "expired"]}],
-            "seconds": [{"type": "integer", "minimum": 0}],
-            "bytes": [{"type": "integer", "minimum": 0}],
-        },
-        "required": ["phase", "reason", "seconds", "bytes"],
-    },
-    "run_stream.connect": {
-        "properties": {"phase": [{"type": "string", "enum": ["workspace", "result"]}]},
-        "required": ["phase"],
-    },
     "runner.alert": {
         "properties": {
             "alert": [{"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "minLength": 1, "maxLength": 64}],
@@ -5124,6 +5111,24 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "requested": [{"type": "boolean"}],
         },
         "required": ["vm_id", "device_id", "requested"],
+    },
+    "run_stream.close": {
+        "properties": {
+            "phase": [{"type": "string", "enum": ["workspace", "result"]}],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": ["source_left", "target_left", "flow", "expired"],
+                }
+            ],
+            "seconds": [{"type": "integer", "minimum": 0}],
+            "bytes": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["phase", "reason", "seconds", "bytes"],
+    },
+    "run_stream.connect": {
+        "properties": {"phase": [{"type": "string", "enum": ["workspace", "result"]}]},
+        "required": ["phase"],
     },
     "vnc.close": {
         "properties": {

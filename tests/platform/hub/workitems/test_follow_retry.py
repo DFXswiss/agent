@@ -28,6 +28,7 @@ import pytest
 
 from agent_hub.audit.chain import append_audits
 from agent_hub.db.pool import transaction
+from agent_hub.sessions import taskstate
 from agent_hub.sessions.taskstate import HUB, RULE_RUN, Actor, TaskRow, lock_task
 from agent_hub.workitems import follow, store
 from agent_hub.workitems.store import KEY_NUMBER_MAX
@@ -429,7 +430,7 @@ def test_the_retry_takes_the_trees_lock_before_the_follow_s_row(desk: Desk, monk
     takes the trees' lock before the row as well, so the two never wait in a circle."""
     story, _subs, _a, _b = _failed_story(desk, monkeypatch, 1)
     order: list[str] = []
-    real_lock, real_audit = store.lock_tree, follow.audit
+    real_lock, real_audit = store.lock_tree, taskstate.audit
 
     def lock_tree(connection: Any, wg: UUID) -> None:
         order.append("tree")
