@@ -127,6 +127,11 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "milestone.show": ({"milestone_id"}, set()),
     "milestone.link_pr": ({"milestone_id", "repo", "number"}, set()),
     "milestone.link_task": ({"milestone_id"}, set()),
+    # pull-request-records.md, "The to-do list of a task"
+    "task.todo_list": (set(), {"after"}),
+    "task.todo_add": ({"text"}, set()),
+    "task.todo_done": ({"todo_id", "repo", "number", "head_sha"}, set()),
+    "task.todo_drop": ({"todo_id"}, set()),
 }
 MANDATORY = [
     "agent.dfx.swiss",

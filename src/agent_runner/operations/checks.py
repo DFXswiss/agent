@@ -889,6 +889,13 @@ TYPES: Mapping[str, TypeRules] = {
         {"milestone_id": UUID, "repo": REPO, "number": _number}, ("milestone_id", "repo", "number")
     ),
     "milestone.link_task": TypeRules({"milestone_id": UUID}, ("milestone_id",)),
+    # pull-request-records.md, "The to-do list of a task": the hub does the work when it accepts the registration
+    "task.todo_list": TypeRules({"after": _range(0, MAX_NUMBER)}, ()),
+    "task.todo_add": TypeRules({"text": _text(1, 300)}, ("text",)),
+    "task.todo_done": TypeRules(
+        {"todo_id": UUID, "repo": REPO, "number": _number, "head_sha": SHA}, ("todo_id", "repo", "number", "head_sha")
+    ),
+    "task.todo_drop": TypeRules({"todo_id": UUID}, ("todo_id",)),
 }
 """Parameter rules per type (`contracts/ops/<type>.params.json`; a test compares the key sets with the contracts)."""
 

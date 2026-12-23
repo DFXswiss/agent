@@ -1,13 +1,41 @@
-"""Routes of the records of a pull request (docs/platform/pull-request-records.md, "The Agent API"; 03-api.md section
-4.20), only while the switch `pull_records` is on: off, each answers as an unknown route.
+"""Routes of the to-do list of a task (docs/platform/pull-request-records.md, "The Agent API"). Every route belongs to
+the feature `task_todos`: while it is off the route does not exist (`404 not_found`).
+
+| Route | Right | |
+|---|---|---|
+| `GET /v1/tasks/{task}/todos?after` | `task:read` | → `{todos, next_after, open_todos}`, 50 by position |
+| `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos?before` | `org:member` | → `{todos, next_before}`, the
+  to-dos the pull request left, newest first, 50 a page |
+| `POST /v1/tasks/{task}/todos` | `task:write` | `{todo_id}` → `{todo, open_todos}`, a person's to-do (origin
+  `person`) |
+| `POST /v1/tasks/{task}/todos/{todo}/done` | `task:write` | `{repo, number, head_sha}` → `{todo, open_todos}` |
+| `POST /v1/tasks/{task}/todos/{todo}/drop` | `task:write` | `{}` → `{todo, open_todos}`, naming the person |
+
+The text of a person's to-do is the sealed event `task.todo` of the task's workgroup with `ref` = `todo_id`, which the
+client stores through the event routes; the hub never reads it. Records are for members only: the task routes need the
+task's read or write right (a task the caller cannot read is `404 not_found` like an unknown one, a caller who may read
+and not write is `403 forbidden`), the pull request route the membership of the organization - also for a public
+repository. A repository is `owner/name` of a listed core repository of the organization (`404 not_found` otherwise).
+
+Each route is one transaction of a bounded number of statements, each one index range or primary key
+(`agent_hub.records.store`, `agent_hub.records.todos`): a list reads the right, the task or the repository, the
+store's read of the owning row's organization by its key, one page (`lists.PAGE` + 1 rows of `task_todo_item_position`
+or `task_todo_item_pull`), the names of the page's repositories and the task's kept count; a write reads the right and
+the task, then the store's three or four statements (module docstring of the store), one audit row and the answer's
+two reads. The store's refusals answer as they are (`404`, `409 conflict` with `todo_state` or
+`todo_exists`, `413 quota_exceeded` with `open_todos_limit`), its `params_invalid` as `400 request_invalid`. The hub
+call
+inventory (docs/platform/hub-call-inventory/) names every statement with its measured time.
+
+The records of a pull request (03-api.md section 4.20) belong to the feature `pull_records`; while it is off each
+answers as an unknown route:
 
 | Route | Right |
 |---|---|
-| `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records` | `org:member`: read resource `org.pull_records` |
+| `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records?before` | `org:member`: read resource `org.pull_records` |
 | `GET /v1/orgs/{org}/records/{record}/findings` | `org:member`: read resource `org.pull_record_findings` |
 
-Records are visible to members only, also those of a public repository (owner decision of 2026-12-23): both routes
-check the membership of the organization first (`rights.ORG_MEMBER`), and a record or pull request of another
+Both check the membership of the organization first (`rights.ORG_MEMBER`), and a record or pull request of another
 organization is `404 not_found` like an unknown one.
 
 - `records`: the records of a pull request of a listed core repository, newest first, `PAGE` a page
@@ -19,27 +47,185 @@ organization is `404 not_found` like an unknown one.
 
 The extension of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (`counts`, `head_records`) is
 `agent_hub.records.store.pull_extension`, which `agent_hub.pulls.routes.get_pull` calls in its transaction while the
-switch is on. Each route observes the time of its
-transaction, the right's check included, in `agent_hub.pulls.metrics.READ_SECONDS` (labels `records`, `findings`).
+switch is on. Each record route observes the time of its transaction, the right's check included, in
+`agent_hub.pulls.metrics.READ_SECONDS` (labels `records`, `findings`).
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
-from typing import Any
+from collections.abc import Callable
+from typing import Annotated, Any, cast
 from uuid import UUID
 
-from agent_hub import features
+from pydantic import Field
+
+from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
-from agent_hub.http.context import Context, CurrentPrincipal
+from agent_hub.events.routes import parse_count
+from agent_hub.features import PULL_RECORDS, TASK_TODOS
+from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.orgs import rights
 from agent_hub.pulls import routes as pull_routes
-from agent_hub.records import store
+from agent_hub.records import operations, store, todos
+from agent_hub.tasks.links import readable_task
+from agent_hub.tasks.service import writable
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
+OWNER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
+NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,100}")
+NUMBER_RE = re.compile(r"[1-9][0-9]{0,9}")
+NUMBER_MAX = 2**31 - 1
+POSITION_MAX = 2**31 - 1
+
+
+class AddRequest(Strict):
+    """Body of `POST /v1/tasks/{task}/todos`: the ID the client sealed the text under."""
+
+    todo_id: Uuid7
+
+
+class DoneRequest(Strict):
+    """Body of `POST /v1/tasks/{task}/todos/{todo}/done`: the pull request and head that did it."""
+
+    repo: Annotated[str, Field(pattern=operations.REPO_RE, max_length=140)]
+    number: Annotated[int, Field(ge=1, le=NUMBER_MAX)]
+    head_sha: Annotated[str, Field(pattern=operations.SHA_RE)]
+
+
+class DropRequest(Strict):
+    """Body of `POST /v1/tasks/{task}/todos/{todo}/drop`: nothing; the caller is the person who drops it."""
+
+
+def _invalid(name: str) -> HubError:
+    return HubError("request_invalid", detail={"pointers": [f"/{name}"]})
+
+
+def _run[T](context: HubContext, work: Callable[[Any], T]) -> T:
+    """`work` in one transaction; the store's `params_invalid` answers `400 request_invalid`."""
+    try:
+        with transaction(context.pool) as connection:
+            return work(connection)
+    except HubError as error:
+        if error.code == "params_invalid":
+            raise HubError("request_invalid", detail=error.detail) from error
+        raise
+
+
+def _write(
+    context: HubContext, user: UUID, task_id: UUID, work: Callable[[Any, Any], dict[str, Any]]
+) -> dict[str, Any]:
+    """A person's write: the task is readable (`404` first) and writable (`403`), then `work` (connection, task)."""
+
+    def run(connection: Any) -> dict[str, Any]:
+        task = readable_task(connection, user, task_id)
+        writable(connection, user, task_id)
+        return work(connection, task)
+
+    return _run(context, run)
+
+
+@router.get("/v1/tasks/{task}/todos", auth="browser", right="task:read", read_resource="task.todos", feature=TASK_TODOS)
+async def get_task_todos(
+    context: Context, principal: CurrentPrincipal, task: str, *, after: str | None = None
+) -> dict[str, Any]:
+    user, task_id = cast(UUID, principal.principal_id), path_id(task)
+    position = parse_count(after, 0, 0, POSITION_MAX)
+
+    def work(connection: Any) -> dict[str, Any]:
+        return operations.listed(connection, readable_task(connection, user, task_id), position)
+
+    return await asyncio.to_thread(_run, context, work)
+
+
+@router.get(
+    "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos",
+    auth="browser",
+    right="org:member",
+    read_resource="org.pull_todos",
+    feature=TASK_TODOS,
+)
+async def get_pull_todos(
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    org: str,
+    owner: str,
+    name: str,
+    number: str,
+    before: str | None = None,
+) -> dict[str, Any]:
+    user, org_id = cast(UUID, principal.principal_id), path_id(org)
+    if OWNER_RE.fullmatch(owner) is None or NAME_RE.fullmatch(name) is None or NUMBER_RE.fullmatch(number) is None:
+        raise HubError("not_found")
+    if int(number) > NUMBER_MAX:
+        raise HubError("not_found")
+    cursor = None if before is None else _cursor(before)
+
+    def work(connection: Any) -> dict[str, Any]:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
+        repo = todos.listed_repo(connection, org_id, f"{owner}/{name}")
+        page = store.todos_of_pull(connection, org_id, repo, int(number), cursor)
+        return {
+            "todos": todos.shown(connection, page.rows),
+            "next_before": None if page.next is None else str(page.next),
+        }
+
+    return await asyncio.to_thread(_run, context, work)
+
+
+def _cursor(text: str) -> UUID:
+    try:
+        return UUID(text)
+    except ValueError as error:
+        raise _invalid("before") from error
+
+
+@router.post("/v1/tasks/{task}/todos", auth="browser", right="task:write", feature=TASK_TODOS)
+async def post_todo(context: Context, principal: CurrentPrincipal, task: str, body: AddRequest) -> dict[str, Any]:
+    user, task_id = cast(UUID, principal.principal_id), path_id(task)
+    now = context.clock()
+
+    def work(connection: Any, found: Any) -> dict[str, Any]:
+        return todos.add(connection, found, user, UUID(body.todo_id), now=now)
+
+    return await asyncio.to_thread(_write, context, user, task_id, work)
+
+
+@router.post("/v1/tasks/{task}/todos/{todo}/done", auth="browser", right="task:write", feature=TASK_TODOS)
+async def post_todo_done(
+    context: Context, principal: CurrentPrincipal, task: str, todo: str, body: DoneRequest
+) -> dict[str, Any]:
+    user, task_id, todo_id = cast(UUID, principal.principal_id), path_id(task), path_id(todo)
+    now = context.clock()
+
+    def work(connection: Any, found: Any) -> dict[str, Any]:
+        return todos.done(
+            connection, found, user, todo_id, repo=body.repo, number=body.number, head=body.head_sha, now=now
+        )
+
+    return await asyncio.to_thread(_write, context, user, task_id, work)
+
+
+@router.post("/v1/tasks/{task}/todos/{todo}/drop", auth="browser", right="task:write", feature=TASK_TODOS)
+async def post_todo_drop(
+    context: Context, principal: CurrentPrincipal, task: str, todo: str, body: DropRequest
+) -> dict[str, Any]:
+    user, task_id, todo_id = cast(UUID, principal.principal_id), path_id(task), path_id(todo)
+    now = context.clock()
+
+    def work(connection: Any, found: Any) -> dict[str, Any]:
+        return todos.drop(connection, found, user, todo_id, now=now)
+
+    return await asyncio.to_thread(_write, context, user, task_id, work)
+
+
 CURSOR_RE = re.compile(
     r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z),"
     r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
@@ -47,7 +233,7 @@ CURSOR_RE = re.compile(
 """`before`: the time and the ID of the last record of the page before (`next`)."""
 
 
-def cursor(value: str | None) -> tuple[Any, UUID] | None:
+def _record_cursor(value: str | None) -> tuple[Any, UUID] | None:
     """`before` as (time, ID); `400 request_invalid` at `/before` for any other form."""
     if value is None:
         return None
@@ -60,14 +246,14 @@ def cursor(value: str | None) -> tuple[Any, UUID] | None:
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
 
 
-def next_cursor(page: store.Page) -> str | None:
+def _next_record_cursor(page: store.Page) -> str | None:
     if page.next is None:
         return None
     at, record_id = page.next
     return f"{format_time(at)},{record_id}"
 
 
-def pull_key(owner: str, name: str, number: str) -> tuple[str, int]:
+def _pull_key(owner: str, name: str, number: str) -> tuple[str, int]:
     """`owner/name` in lower case and the number of the path, `404 not_found` for a malformed one (the checks of
     `agent_hub.pulls.routes.get_pull`)."""
     valid = (
@@ -85,7 +271,7 @@ def pull_key(owner: str, name: str, number: str) -> tuple[str, int]:
     auth="browser",
     right="org:member",
     read_resource="org.pull_records",
-    feature=features.PULL_RECORDS,
+    feature=PULL_RECORDS,
 )
 async def get_records(
     context: Context,
@@ -97,15 +283,15 @@ async def get_records(
     number: str,
     before: str | None = None,
 ) -> dict[str, Any]:
-    full_name, wanted = pull_key(owner, name, number)
-    after = cursor(before)
+    full_name, wanted = _pull_key(owner, name, number)
+    after = _record_cursor(before)
 
     def work(connection: Any, org_id: UUID, _user: UUID) -> dict[str, Any]:
         pull = store.pull_of(connection, org_id, full_name, wanted)
         if pull is None:
             raise HubError("not_found")
         page = store.records_of_pull(connection, org_id, pull.repo, wanted, after)
-        return {"records": [record.api() for record in page.rows], "next": next_cursor(page)}
+        return {"records": [record.api() for record in page.rows], "next": _next_record_cursor(page)}
 
     return await pull_routes.read_route(context, principal, org, "records", work)
 
@@ -115,7 +301,7 @@ async def get_records(
     auth="browser",
     right="org:member",
     read_resource="org.pull_record_findings",
-    feature=features.PULL_RECORDS,
+    feature=PULL_RECORDS,
 )
 async def get_findings(context: Context, principal: CurrentPrincipal, *, org: str, record: str) -> dict[str, Any]:
     record_id = path_id(record)

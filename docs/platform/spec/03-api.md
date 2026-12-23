@@ -752,6 +752,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Right: wg:read
   - Request → Response: → `{items:[pr_link_row],next_cursor}`: the links of the workgroup, or of one of its tasks, newest first (`created_at`, then epoch and tag descending), `limit` 1–200 (default 100), opaque `cursor` (malformed: `400 request_invalid` at `/cursor`);
     `state=open` (contracts/changes/PR-LIST-OPEN.md) lists only the links the hub keeps as open - no `outcome` and no kept `watch` state `merged` or `closed` - from the partial index `pr_link_open`, so a client lists the open pull requests in one page instead of reading every link the workgroup ever had (any other value: `400 request_invalid` at `/state`);
+    without `task` that list holds only the counted link of each pull request (PR-LINK-SAME below);
     `state=obligation` (ADR-1153) is a second allowed value: it lists only the links whose merge obligation is open ("merged, review pending", "merged, fix pending");
     `titles` per task of the page its newest `task.meta` event exactly as stored or null (PR-LIST-OPEN: a client names the listed tasks without reading every title event of the workgroup; absent from an older hub);
     `pr_link_row` = `{epoch,tag,sealed,task_id,session_id,linked_by,created_at,outcome,outcome_at,watch,untold,auto_merge,watching_task_id?}` (`watch`, `untold` and `auto_merge` as in the row above, ADR-608, ADR-695; `untold` `{since,basis,reason}`, `basis` `conflict`, `read` or `linked` saying what `since` is;
@@ -764,13 +765,15 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     every row of this list also carries `assignee_id` (the responsible person a member set for the link by hand, or null: the responsible person of its task) and `stale`;
     `stale` says whether the link is still open, as the open list, and older than 24 hours by the hub's clock (`created_at`; the hub decides the age, KONZEPT E-58);
     both are optional in `pr_link_row` because the other forms do not carry them (contracts/changes/PR-AGE-RESPONSIBLE.md);
-    the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` `{open,conflict,untold,waiting,stale}` over every link the hub keeps as open, not only the page's - kept watch state `conflict`, `untold` past the bound of ADR-608, auto-merge state `waiting` (ADR-695) and `stale` -, read with the same functions as the rows;
+    the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` `{open,conflict,untold,waiting,stale}` over every open pull request of the workgroup, not only the page's - kept watch state `conflict`, `untold` past the bound of ADR-608, auto-merge state `waiting` (ADR-695) and `stale` -, read with the same functions as the rows;
+    each figure takes only the counted link of a pull request, one per pull request linked under several key epochs (PR-LINK-SAME below);
     while the feature `pulls_stale_by_person` is on (§4.1, contracts/changes/PR-STALE-BY-PERSON.md) every row of this list also carries `person_id`, the link's responsible person by the hub's one rule (`agent_hub.contexts.store.responsible_sql`: `assignee_id`, else the task's `assignee_id`, else its `owner_id`, an agent read as its user, `agent_hub.tasks.people.PERSON_SQL`);
-    and that first page adds `stale_people` `[{person_id,count}]`, per responsible person the number of open links older than 24 hours, the most first and then by `person_id`, counted from the same rows and the same line as `counts.stale`, so the numbers add up to it and every link has a person;
-    that first page reads every open link in one statement, so its rows, `counts` and `stale_people` are of one moment and `counts.stale` and `stale_people` always agree, while a row's `stale` flag is derived with the separately read kept watch state, so a watch state written between the two reads can make a single row differ for that answer, and a later page is read at its own, later moment;
+    and that first page adds `stale_people` `[{person_id,count}]`, per responsible person the number of open pull requests (counted links) older than 24 hours, the most first and then by `person_id`, counted from the same rows and the same line as `counts.stale`, so the numbers add up to it and every link has a person;
+    that first page reads every counted open link in one statement, so its rows, `counts` and `stale_people` are of one moment and `counts.stale` and `stale_people` always agree;
+    a row's `stale` flag is derived with the separately read kept watch state, so a watch state written between the two reads can make a single row differ for that answer, and a later page is read at its own, later moment;
     while the feature `pulls_one_page` is on (contracts/changes/PULLS-ONE-PAGE.md) the query `person` (a user ID, malformed: `400 request_invalid` at `/person`) of `state=open` and `state=obligation` keeps only the links whose responsible person by that rule is that user, in the rows, `next_cursor`, every figure of `counts` and `stale_people` alike;
     with `task` or without one of those two states `person` is `400 request_invalid`, like an unknown query;
-    while it is on, the first page with `stale_people` also adds `open_people` `[{person_id,count}]`, per responsible person the number of open links, counted from the same rows as `counts`;
+    while it is on, the first page with `stale_people` also adds `open_people` `[{person_id,count}]`, per responsible person the number of open pull requests (counted links), counted from the same rows as `counts`;
     while it is off `person` is no parameter of the route and is refused like any unknown query
 - Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` **(PR-AGE-RESPONSIBLE)**
   - Right: task:write
@@ -782,6 +785,15 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Right: wg:write
   - Request → Response: `{epoch,tag,sealed,task_id}` → `201 {created:true,link}` or, for a tag linked already under that epoch (by anybody, for any task), `200 {created:false,link}`: a person links a pull request to a task by its address; the task must be in the workgroup (`400` at `/task_id`), the epoch the workgroup's current one (`400 epoch_stale`); audit `pr.linked {epoch, replaced:false}`
     While the feature `pulls_stale_by_person` is on the `link` of the answer adds `person_id`, the link's responsible person by the hub's rule (PR-STALE-BY-PERSON).
+- Endpoint: `POST /v1/workgroups/{wg}/pr-links/same` **(PR-LINK-SAME)**
+  - Right: wg:write
+  - Request → Response: `{places:[{epoch,tag}]}` (2 to 200, at most one per epoch, else `400 request_invalid` at `/places`) → `{changed}`: a member names the tags of one pull request under the workgroup's epochs, which a client that holds the keys computed (`agent-platform pr same`).
+    The hub marks the links of the workgroup among them, and those marked with one of them before, with the oldest of them by `created_at`, epoch and tag (`hub.pr_link.same_epoch`, `same_tag`); `changed` is the number of links it marked, 0 when fewer than two tags have a link.
+    Audit `pr.same {epoch, same_epoch, same_tag}` per marked link with its tag as target.
+    Only a merged link ends a pull request.
+    A pull request is open while none of its links is merged and at least one of them has not ended (no outcome, no kept watch state `merged` or `closed`); it is one row and counts once.
+    Its age is that of its oldest link that has not ended; its facts (watch, untold, auto-merge, obligation) and its person are those of its link the conflict watch watches now, else of its newest link that has not ended.
+    The open list of the workgroup (`state=open` without `task`) shows that link with that age as its `created_at`, and its `counts`, `stale_people` and `open_people` count the same rows; nothing is deleted, and a task's list, the list of every link and the single read show each link as before
 - Endpoint: `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` **(KOR-48)**
   - Right: wg:write
   - Request → Response: → `{deleted:true}`: removes a link a person made (audit `pr.unlinked {epoch}`; the row with `linked_by` stays in `row_history`, E-66); a link the device registered stays (`409 id_conflict`); unknown `404`
@@ -1047,6 +1059,21 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Right: task:write
   - Request → Response: `{remaining_seconds?}` → `{worklog,time}`: the live log is voided (`voided_at`, `voided_by`; the row stays, E-66); the remaining estimate stays unless `remaining_seconds` names it; another person's log needs an admin of the organization (`403 forbidden`); a log of another task or none is `404 not_found`, a voided one `409 conflict` `voided`.
     Audit `task.worklog_void`
+- Endpoint: `GET /v1/tasks/{task}/todos?after` **(new, pull-request-records.md "The to-do list of a task"; feature `task_todos`)**
+  - Right: task:read
+  - Request → Response: → `{todos:[task_todo],next_after,open_todos}`: 50 to-dos of the task by position after `after` (the `next_after` of the page before; null at the end), one range of `task_todo_item_position`, and the count of open to-dos the task keeps;
+    `task_todo` `{id,task_id,position,origin,record_id,finding_position,pull,session_id,created_by,created_at,state,state_at,done,dropped_by}` with `pull {repo,number}` and `done {repo,number,head_sha,session_id,by}` (repositories as `owner/name`);
+    the texts stay sealed (`task.todo`, or the `operation.params` of a session's `task.todo_add`, `ref` = the to-do); read log `read.task.todos`; `404 not_found` for a task the caller cannot read
+- Endpoint: `POST /v1/tasks/{task}/todos` **(new, pull-request-records.md; feature `task_todos`)**
+  - Right: task:write
+  - Request → Response: `{todo_id}` → `{todo,open_todos}`: a person's to-do (origin `person`) at the end of the list; `todo_id` is the `ref` of its sealed `task.todo` the client stores; an existing ID `409 conflict` `todo_exists`, the 201st open to-do `413 quota_exceeded` `open_todos_limit`; audit `task.todo_add`
+- Endpoint: `POST /v1/tasks/{task}/todos/{todo}/done` / `POST /v1/tasks/{task}/todos/{todo}/drop` **(new, pull-request-records.md; feature `task_todos`)**
+  - Right: task:write
+  - Request → Response: `{repo,number,head_sha}` / `{}` → `{todo,open_todos}`: an open to-do done by a pull request of a listed core repository of the organization at its head (another repository `404 not_found`), or dropped naming the caller (only a person drops a to-do);
+    a to-do that is not open `409 conflict` `todo_state`, one of another task `404`; the row stays; audit `task.todo_done` / `task.todo_drop`
+- Endpoint: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos?before` **(new, pull-request-records.md; feature `task_todos`)**
+  - Right: org:member
+  - Request → Response: → `{todos:[task_todo],next_before}`: the to-dos the pull request left, newest first, 50 a page (`before` the ID of the last to-do of the page before), one range of `task_todo_item_pull`; members only, also for a public repository; an unlisted repository `404 not_found`; read log `read.org.pull_todos`
 - Endpoint: `PUT /v1/tasks/{task}/pin` / `DELETE /v1/tasks/{task}/pin` **(new, ADR-715)**
   - Right: task:read
   - Request → Response: `{}` / – → `{task_id,pinned_at}`: the caller's pin of a task it reads (`404 not_found` otherwise), stored on the hub (`hub.task_pin`, rule E-50); a repeated pin keeps its time; removing a pin ends it (`unpinned_at`, the row stays, E-66) and removing a missing one changes nothing; audit `task.pin` / `task.unpin` on the task
@@ -5173,6 +5200,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     absent or null from an older runner), rights as for a chunk but without the main-session condition; the epoch must be one of the workgroup (`400` at `/epoch`); the same tag for the same task again `replayed` (from the session that registered it with another `sealed`, the body is replaced: CI-02), for another task `409 id_conflict` (the first task keeps it);
     a tag a person linked is replaced by the device's link (audit `pr.linked {epoch, replaced:true}`, ADR-084 §1).
     An older hub refuses `sealed` (`request_invalid` at `/sealed`); the runner then registers once more without it
+    **PR-LINK-SAME:** the optional `aliases` `[{epoch,tag}]` (at most 64) are the tags of the same pull request under the workgroup's other epochs the device holds, at most one per epoch and none under the epoch of `tag` (`400 request_invalid` at `/aliases` otherwise).
+    The hub marks the links of the workgroup among them with the oldest one (`agent_hub.contexts.same`, audit `pr.same {epoch, same_epoch, same_tag}` per link), for a new link and a replay alike, so the workgroup's open list counts the pull request once; an older hub refuses the field, and the runner registers once more without it
 - Endpoint: `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` **(CI-02)**
   - Right: device:wg
   - Request → Response: → `{task_id,session_id,linked_by,sealed,created_at,outcome,outcome_at}` as `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, for a workgroup the device is assigned to; any other workgroup, and an unknown or malformed epoch or tag, `404 not_found`.
@@ -5544,6 +5573,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The row takes the operation's ID, the session's task and the hub's time of the operation's end; the same row again (also sealed anew) is `replayed`, the ID with another tag or role `409 id_conflict`; audit `pr.involved {epoch, role}`.
     **ADR-608 amendment of 2026-12-12:** a new row of `created`, `adopted` or `resolved_conflicts` for a tag no link names yet links that tag to the session's task with the row's sealed body, as the device's `POST /v1/device/pr-links` would (audit `session.pr_linked {epoch}`, the task's attention record and its `task` frame), so the conflict watch assigns it;
     a tag linked already, to whichever task, stays as it is.
+    **PR-LINK-SAME:** the optional `aliases` mark the pull request's links with the oldest one as for `POST /v1/device/pr-links`, for a new row and a replay alike.
     **ADR-1137 §6:** the body may carry `pull {repo, number}` (`repo` `owner/name`, `number` 1–2147483647), the pull request in the clear, which a device sends only for a repository of `GET /v1/device/core-repos`;
     for a session of the organization of `AGENT_HUB_CORE_REPOS_ORG` and a repository the hub lists (`core_repo`, not unlisted) the hub writes, with a new row and in its transaction, the task link `core_pull_task` (the row's ID, task, session, operation, role and time, `source` `operation`; `agent_hub.pulls.tasks.link_operation`; a replay writes none);
     a `pull` of a session outside that organization (or on a hub without it) is refused `400 request_invalid` at `/pull` before anything is stored, so a device that breaks another organization's opaque tag is visible;
@@ -6243,7 +6273,7 @@ H3f, the review record of a `review.verdict` (docs/platform/pull-request-records
 `agent_hub.operations.review_records`; only while the switch `pull_records` is on, else the field is ignored and the
 registration is decided and answered as before): a runner names
 `review_record:{repo,number,head_sha,run,passes,models,findings:[{class,harm?,reopens?}]}` for a `review.verdict` that
-passed and whose parameters name `record`, sent only to a hub with `limits.api` 10; on any other type or a
+passed and whose parameters name `record`, sent only to a hub with `limits.api` 11; on any other type or a
 registration that did not pass the local checks it is `400 request_invalid`.
 The hub checks, before anything is written, in indexed statements of one pull request: a listed, coordinated core
 repository of the task's organization (else `not_core`), the closed lists and limits of `agent_hub.records.lists`
@@ -6997,6 +7027,19 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Window: –
   - Result: `{milestone_id, link_id, created, state}` – only a link row of the session's own task, only the own task, as the task owner (a contributor of the milestone);
     no such link row ⇒ `params_invalid` (`pr_not_linked`), a reached or cancelled milestone ⇒ `params_invalid` (`milestone_ended`), another workgroup ⇒ `params_invalid` (`other_workgroup`), no right ⇒ `rights_denied`, a bound ⇒ `limit_exceeded`; the same live link ⇒ `created: false`
+- Type: `task.todo_list` / `task.todo_add` (pull-request-records.md "The to-do list of a task"; feature `task_todos`)
+  - Params: `{after?}` / `{text}`
+  - Formal checks (runner): `after` 0–2147483647; `text` 1–300; class `read` / `ask` (every session of the task, a review too); the registration carries `task_todo {after?}` / `{}` - the text stays sealed and the to-do's ID is the operation's ID
+  - Dedupe fields: –
+  - Window: –
+  - Result: `{todos, next_after, open_todos}` (as `GET /v1/tasks/{task}/todos`) / `{todo, open_todos}`; only the session's own task; the hub answers when it accepts the registration, a repetition answers the to-do as it stands; 200 open to-dos ⇒ `limit_exceeded`; while the feature is off ⇒ `unknown_type`
+- Type: `task.todo_done` / `task.todo_drop` (pull-request-records.md; feature `task_todos`)
+  - Params: `{todo_id, repo, number, head_sha}` / `{todo_id}`
+  - Formal checks (runner): `repo` and `number` as `github.get_pull_request`, `head_sha` a full SHA; class `write`; the registration carries `task_todo` with the same fields
+  - Dedupe fields: –
+  - Window: –
+  - Result: `{todo, open_todos}`; a to-do of the session's own task done by a pull request of a listed core repository at its head (another repository ⇒ `not_found`, a to-do that is not open ⇒ `params_invalid` `todo_state`); `task.todo_drop` is always `denied` `rights_denied`: only a person drops a to-do (`POST /v1/tasks/{task}/todos/{todo}/drop`, `agent-platform todo drop`)
+- `task.complete` towards a hub of `limits.api` 10 carries `task_todo {}`; while the feature `task_todos` is on and the task has an open to-do the hub answers `todo {error: params_invalid, reason: open_todos, open_todos}` and the operation fails naming their count (the second condition of a finished task)
 - Type: `mac.request` / `mac.release` (ADR-325)
   - Params: `{purpose, duration_minutes?, scope?}` / `{scope?}`
   - Formal checks (runner): purpose 1–500, duration 15–10080 minutes (default 240), scope `task`/`session` (a subagent always `session`)

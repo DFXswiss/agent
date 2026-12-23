@@ -1023,6 +1023,11 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "milestone.show": ("milestone_id", "milestone prs items hidden", "", None),
     "milestone.link_pr": ("milestone_id repo number", "milestone_id link_id created state", "", None),
     "milestone.link_task": ("milestone_id", "milestone_id link_id created state", "", None),
+    # pull-request-records.md, "The to-do list of a task": the hub does the work when it accepts the registration
+    "task.todo_list": ("after", "todos next_after open_todos", "", None),
+    "task.todo_add": ("text", "todo open_todos", "", None),
+    "task.todo_done": ("todo_id repo number head_sha", "todo open_todos", "", None),
+    "task.todo_drop": ("todo_id", "todo open_todos", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

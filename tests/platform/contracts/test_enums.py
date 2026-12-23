@@ -475,6 +475,8 @@ SPEC_EVENT_MATRIX = [
     ("milestone.item", "wg", "user", "wg_write"),
     # ADR-906 section 9 (contracts/changes/WM-16b.md)
     ("task.worklog", "wg", "user", "wg_write"),
+    # pull-request-records.md, "The to-do list of a task" (contracts/changes/TASK-TODOS.md)
+    ("task.todo", "wg", "user", "wg_write"),
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -542,6 +544,7 @@ SPEC_EVENT_KINDS = (
     " pr.fix_instruction"  # ADR-1088 section 10 (contracts/changes/PR-AUTO-FIX.md)
     " milestone.profile milestone.item"  # ADR-1049 section 2 (contracts/changes/MILESTONES.md)
     " task.worklog"  # ADR-906 section 9 (contracts/changes/WM-16b.md)
+    " task.todo"  # pull-request-records.md (contracts/changes/TASK-TODOS.md)
     " rule.profile"  # ADR-906 section 8 (contracts/changes/WM-14.md)
     " subscription.address"  # ADR-1892 amendment of 2026-12-23 (contracts/changes/SUBSCRIPTION-ADDRESS.md)
 )
@@ -643,6 +646,9 @@ ADR1516_AUDIT = "org.pull_overview"
 overview."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
+PR_LINK_SAME_AUDIT = "pr.same"
+"""contracts/changes/PR-LINK-SAME.md: a device or a member named the tags of one pull request under several epochs, and
+the hub marked a link with the oldest link of that pull request."""
 ADR1106_AUDIT = "mac_booking.end mac_booking.book mac_booking.assign"
 """A member books a dedicated Mac for an agent, gives it to another agent or ends it after its minimum period
 (ADR-1106)."""

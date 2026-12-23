@@ -27,7 +27,7 @@ DATA = "review_record"
 """The key of the facts in the registration and of the hub's answer."""
 PARAM = "record"
 """The parameter of `review.verdict` that names the facts."""
-HUB_API = 10
+HUB_API = 11
 """`limits.api` of a hub that takes `review_record`."""
 PREFIX = "review_record="
 REASON_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")

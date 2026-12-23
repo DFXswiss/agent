@@ -11,7 +11,7 @@ While the switch is off the hub stores no record, the two new routes answer as u
   - Added: the optional parameter `record` of `review.verdict` (`$defs/review_record`): `{run, passes, models, findings:[{class, harm?, reopens?}]}`.
   - The parameters stay sealed for the hub; the device names the same facts in clear in the registration.
 - Contract: `api/device-operations.request.json`
-  - Added: `review_record` of a registration that passed the local checks: `{repo, number, head_sha, run, passes, models, findings}`, sent only towards a hub with `limits.api` 10 or more.
+  - Added: `review_record` of a registration that passed the local checks: `{repo, number, head_sha, run, passes, models, findings}`, sent only towards a hub with `limits.api` 11 or more.
 - Contract: `api/device-operations.response.json`
   - Added: `review_record` `{accepted: true}` of an accepted registration that stored the record, and `{refused: <reason>}` of a rejection by check H3f.
   - The reasons: `not_core`, `review_facts`, `findings_limit`, `harm_missing`, `finding`, `not_kept`, `stale_head`, `not_reviewer`, `review_recorded`, `open_todos_limit`, `replayed`; the code is `params_invalid`.

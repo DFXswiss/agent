@@ -252,7 +252,8 @@ def test_a_second_record_of_a_run_and_head_is_refused_and_the_other_run_passes(o
     assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
     assert told(ops.register(verdict(ops, session, findings=[])).json()) == refused("review_recorded")
     assert told(ops.register(verdict(ops, session, run=2)).json()) == ACCEPTED
-    assert [row[1] for row in records(ops)] == [1, 2]
+    # both records carry the fixed clock's millisecond, so their IDs (`store._new_id`) do not order them
+    assert sorted(row[1] for row in records(ops)) == [1, 2]
 
 
 @in_addition
