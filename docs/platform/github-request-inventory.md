@@ -632,6 +632,11 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: `hub.github_delivery_count` shows no refusal with the reason `owner` for an installed owner.
 - Removes: nothing.
 - Switch: `github_hook_kinds`.
+- Built on 2026-12-22 (#2092): the App's installations are those that a public organization of the platform chose for the App (`hub.github_app`), looked up after the signature verified, in the first statement of the transaction that stores the delivery (with the order's lock), so a stored delivery keeps its 10 statements, nothing of a forged one is parsed, and the route makes no request to GitHub.
+  That choice is unverified (Review 1 of #2092); until S5, an `app` hook's deliveries are stored for the mirror's later projection and replay and fed to the platform devices' sealed feed, but never handed to the pull reader (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`), so with S2 alone the deliveries of owners without a hook of their own feed no reader.
+  The kind is the column `hub.github_hook.kind` (with `app_id` for an `app` hook), which S1's job can filter on; the runbook is section 2.4 of [hub-operation.md](runbooks/hub-operation.md).
+- Measurement amended on 2026-12-22 (#2092): an `app` hook's delivery without a bound installation (or without one at all, like `github_app_authorization`) is counted with a reason of its own, `installation`, and the App webhook's `ping` is accepted by its `hook.app_id`.
+  So `hub.github_delivery_count` can reach no refusal with the reason `owner` for an installed and bound owner, and `installation` counts what no public organization bound.
 
 ### S3: the projector and the pull request part of the mirror
 
@@ -659,6 +664,8 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: the share of pull requests for which the lists decide "contains its base's tip", and the differences per day by cause.
 - Removes, after its comparison and behind a second switch: the rows the parts assign to S5, which are the 300-second reads of the installed repositories and the hourly read of the App's events on every device; one read an hour stays with the hub.
 - Switch: `github_mirror_refs` for the tables, `github_mirror_installations` for the removal.
+- Added on 2026-12-22 (#2092, Review 1): S5 also replaces S2's self-declared binding of an `app` hook's installations (`hub.github_app.installation_id`, an organization admin's unverified choice) by GitHub's own installation facts in `gh_installation`.
+  Only then it lifts `agent_hub.webhooks.relay.APP_HOOK_HANDOFF`, with its tests, so an `app` hook's deliveries reach the pull reader; until then they are stored for the projection and replay, not read.
 
 ### S6: the reads by key and by event
 
