@@ -189,21 +189,27 @@ PIECE_BEFORE = (
     "SELECT c.id, b.at, b.reading, b.state, b.fable_state FROM"
     " (SELECT DISTINCT w.id, w.owner FROM unnest(%(ids)s::uuid[], %(owners)s::uuid[]) w(id, owner)) c"
     " CROSS JOIN LATERAL (SELECT u.at, u.reading, u.state, u.fable_state FROM ("
-    "(SELECT s.bucket, s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s"
-    " WHERE s.credential_id = c.id AND s.owner_id = c.owner AND s.bucket <= %(since)s AND s.at < %(since)s"
-    " ORDER BY s.credential_id, s.owner_id, s.bucket DESC LIMIT 1)"
-    " UNION ALL (SELECT s.bucket, s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s"
-    " WHERE s.credential_id = c.id AND s.bucket <= least(%(origin)s, %(since)s)"
-    " AND s.at < least(%(origin)s, %(since)s)"
-    " ORDER BY s.bucket DESC LIMIT 1)) u ORDER BY u.bucket DESC LIMIT 1) b ORDER BY c.id"
+    "SELECT o.bucket, o.at, o.reading, o.state, o.fable_state FROM ("
+    "SELECT s.credential_id, s.owner_id, s.bucket, s.at, s.reading, s.state, s.fable_state"
+    " FROM hub.subscription_sample s WHERE (s.credential_id, s.owner_id, s.bucket) <= (c.id, c.owner, %(since)s)"
+    " ORDER BY s.credential_id DESC, s.owner_id DESC, s.bucket DESC LIMIT 2) o"
+    " WHERE o.credential_id = c.id AND o.owner_id = c.owner AND o.at < %(since)s"
+    " UNION ALL SELECT e.bucket, e.at, e.reading, e.state, e.fable_state FROM ("
+    "SELECT s.credential_id, s.bucket, s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s"
+    " WHERE (s.credential_id, s.bucket) <= (c.id, least(%(origin)s, %(since)s))"
+    " ORDER BY s.credential_id DESC, s.bucket DESC LIMIT 2) e"
+    " WHERE e.credential_id = c.id AND e.at < least(%(origin)s, %(since)s)"
+    ") u ORDER BY u.bucket DESC LIMIT 1) b ORDER BY c.id"
 )
 """Per record of `ids`, of any kind, its newest sample before the span (`record_rows`): one stored under its owner of
 `owners`, or one from before `origin` (the start of the prepared window) whoever stored it - so the window starts with
 the newest sample before it, as `OWN_BEFORE` gave the request, and inside it only the owner's samples count, as
-`OWN_SAMPLES` read them. Two probes of one index row each, the newer wins: the owner's newest before the span along the
-index `subscription_sample_owner_bucket` (`credential_id`, `owner_id`, `bucket`), and the newest before `origin` along
-the primary key - never a walk past the samples of a former owner (195.6 ms and more for 50 transferred records at 2.88
-million samples, V11)."""
+`OWN_SAMPLES` read them. Two probes of at most two index rows each, the newer row that qualifies wins: a row comparison
+on (`credential_id`, `owner_id`, `bucket`) in the order of the index `subscription_sample_owner_bucket`, which only that
+index answers (an equality on the owner let the planner walk the primary key past every sample of a former owner when
+the owner has many samples of other records: 1,329 ms and more), and one on (`credential_id`, `bucket`) along the
+primary key; credential and owner are checked on the rows found. Two rows, as the newest bucket at or before a time may
+end after it (`at < since`; buckets are 5 minutes, so the second row never does)."""
 PIECE_EVERY_SAMPLE = RECORD_SAMPLES.replace("{which}", "p.credential_id = ANY(%(ids)s::uuid[])")
 PIECE_EVERY_BEFORE = RECORD_BEFORE.replace("{records}", "SELECT DISTINCT unnest(%(ids)s::uuid[]) AS id")
 """`SHARED_SAMPLES` and the newest sample before the span of the records `ids`, whoever stored them: the pieces of a
