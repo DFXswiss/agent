@@ -258,6 +258,8 @@ def concrete(path: str) -> str:
         .replace("{name}", "agent")
         .replace("{former}", "manage")
         .replace("{member}", "0192f3a0-0000-7000-8000-000000000005")
+        .replace("{target}", "0192f3a0-0000-7000-8000-000000000006")
+        .replace("{request}", "0" * 64)
     )
 
 
@@ -302,8 +304,9 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # organization's issue types and resolutions with their full lists (WM-19a), routes of work management too; and the
     # timeline of a topic, a view of the topic shell, and its full list (WM-22, #2179: a direct load of either was
     # answered 404), routes of work management as well; and the settings of a topic, a view of the topic shell, and the
-    # full list of the types it offers (WM-19b), routes of work management too
-    assert len(SPA_ROUTES) == 117
+    # full list of the types it offers (WM-19b), routes of work management too; and the approval page of a production
+    # deploy request and its sub-page of every approval key (ADR-849 section 7)
+    assert len(SPA_ROUTES) == 119
     assert {"/o/{org}/t/{task}/watchers", "/o/{org}/t/{task}/worklogs"} <= set(SPA_ROUTES)
     assert {"/o/{org}/topics", "/o/{org}/topics/all", "/o/{org}/topics/{topic}"} <= set(SPA_ROUTES)
     assert {"/o/{org}/topics/{topic}/timeline", "/o/{org}/topics/{topic}/timeline/all"} <= set(SPA_ROUTES)
@@ -315,6 +318,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
         "/o/{org}/settings/resolutions/all",
     } <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/repos", "/o/{org}/pulls/repos/{owner}/{name}"} <= set(SPA_ROUTES)
+    assert {"/deploy/{target}/{request}", "/deploy/{target}/{request}/keys"} <= set(SPA_ROUTES)
     assert "/o/{org}/t/{task}/children" in SPA_ROUTES
     assert {"/github/{owner}/{repo}/pull/{number}", "/github/{owner}/{repo}/pull/{number}/all"} <= set(SPA_ROUTES)
     assert {"/o/{org}/open-pulls", "/o/{org}/open-pulls/all", "/o/{org}/settings/pull-overview"} <= set(SPA_ROUTES)
@@ -529,6 +533,37 @@ def test_the_pages_of_the_repositories_of_pull_requests_answer_within_100_ms(
         assert len(durations) == CALLS
         slowest, p99, median = figures(durations)
         print(f"PULLS-ONE-ENTRY {path}: slowest {slowest:.1f} ms, p99 {p99:.1f} ms, median {median:.1f} ms of {CALLS}")
+        assert max(durations) < BOUND_SECONDS, path
+
+
+DEPLOY_PAGES = (
+    "/deploy/0193002d-0000-7000-8000-000000000001/" + "a" * 64,
+    "/deploy/0193002d-0000-7000-8000-000000000001/" + "a" * 64 + "/keys",
+)
+"""The approval page of a production deploy request and its sub-page of every approval key (ADR-849 section 7) that
+#1924 added to `SPA_ROUTES`."""
+
+
+@pytest.mark.timing
+def test_the_pages_of_a_deploy_request_answer_within_100_ms(web: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191 sections 1, 2 and 6: every request of these pages, measured at the hub from the hand-over of the request
+    to the app to the hand-over of its last byte, stays below 100 ms; `WARM` requests of each path first, then `CALLS`
+    measured ones; the figures are printed for the inventory (M-PR2211)."""
+    timer = Timer(web.app.middleware_stack)
+    monkeypatch.setattr(web.app, "middleware_stack", timer)
+    for path in DEPLOY_PAGES:
+        for _ in range(WARM):
+            web.anon.get(path)
+        gc.collect()
+        before = len(timer.seen)
+        for _ in range(CALLS):
+            response = web.anon.get(path)
+            assert response.status_code == 200
+            assert response.content == INDEX_HTML
+        durations = timer.seen[before:]
+        assert len(durations) == CALLS
+        slowest, p99, median = figures(durations)
+        print(f"DEPLOY-APPROVAL {path}: slowest {slowest:.1f} ms, p99 {p99:.1f} ms, median {median:.1f} ms of {CALLS}")
         assert max(durations) < BOUND_SECONDS, path
 
 

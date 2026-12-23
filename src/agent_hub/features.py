@@ -366,6 +366,12 @@ HUB_PULL_FACTS = "hub_pull_facts"
 request B, `agent_hub.pulls.device_pull`): the query `operation` of `GET /v1/device/core-pulls/{owner}/{name}/{number}`,
 which answers the facts of that operation's write. Off, the query is no parameter of the route and every device reads
 GitHub as before. No route of its own and nothing recorded behind it."""
+ROUNDS_FROM_HUB = "rounds_from_hub"
+"""The devices' outcome round takes a covered link from the hub's state (ADR-2032, `agent_hub.contexts.watch`): on, the
+`pull` of an assignment item of `GET /v1/device/pr-watch` whose reader's row is current names `ended_at` (GitHub's time
+of a merge, else null) and `served_until` (the row's time plus `pulls.device_pull.FRESH_S`), which a device's outcome
+round takes until then instead of reading the pull request at GitHub. Off, the assignment's statement and item are
+those of before and every device reads as before."""
 PULL_RECORDS = "pull_records"
 """Records of a pull request in the Agent database (docs/platform/pull-request-records.md, "Records in addition"): the
 extended `review.verdict` stores a review record beside the comment and the page shows the reviews. The tables
@@ -444,6 +450,7 @@ FEATURES = (
     GITHUB_MIRROR,
     PR_OUTCOMES_COMPARE,
     HUB_PULL_FACTS,
+    ROUNDS_FROM_HUB,
     PULL_RECORDS,
     TASK_TODOS,
     FINDING_CLASSES,
