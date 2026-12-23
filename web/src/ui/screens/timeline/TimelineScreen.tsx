@@ -79,6 +79,7 @@ import { RowTypeIcon } from '../../work/TicketParts';
 import { useOrgView, useTitle, useTitles } from '../tasks/hooks';
 import { useTopicView } from '../topics/context';
 import { HubError } from '../../../core/net/signedFetch';
+import '../../../core/i18n/lazy/tasks';
 import '../../../core/i18n/lazy/timeline';
 import '../../../core/i18n/lazy/work';
 
@@ -177,6 +178,8 @@ function linksBy(links: readonly TimelineLink[]): ReadonlyMap<string, readonly T
 /** The pages of a topic's timeline that are shown (the epics, and each open epic's children): each read again after a
  *  write, so a move resolves once every page shows the hub's state. */
 type Reloads = Map<string, () => Promise<void>>;
+/** The page's one map of the pages shown (a ref the page holds from its first render). */
+type ReloadsRef = { readonly current: Reloads };
 
 /** One page of the timeline (`parent` null: the epics), read at every visit and again after each write. */
 function useTimelinePage(
@@ -184,7 +187,7 @@ function useTimelinePage(
   topic: string,
   window: { readonly from: string; readonly to: string } | null,
   parent: string | null,
-  reloads: RefObject<Reloads>,
+  reloads: ReloadsRef,
 ): { readonly read: Read; readonly reload: () => Promise<void> } {
   const { app } = useAppEnv();
   const [read, setRead] = useState<Read>({ status: 'loading', page: null });
@@ -208,11 +211,11 @@ function useTimelinePage(
     live.current = true;
     const key = parent ?? '';
     const registry = reloads.current;
-    registry?.set(key, reload);
+    registry.set(key, reload);
     void reload();
     return () => {
       live.current = false;
-      registry?.delete(key);
+      registry.delete(key);
     };
   }, [reload, parent, reloads]);
   return { read, reload };
@@ -425,7 +428,7 @@ function Chart({
   readonly page: TimelinePage;
   readonly zoom: Zoom;
   readonly today: string | null;
-  readonly reloads: RefObject<Reloads>;
+  readonly reloads: ReloadsRef;
   readonly window: { readonly from: string; readonly to: string };
   readonly requested: { readonly from: string; readonly to: string } | null;
 }) {
@@ -458,7 +461,7 @@ function Chart({
       const fields = mode === 'due' ? { due_date: to } : movedDates(row, daysBetween(own.start ?? own.due ?? to, to));
       await writeDates(app.tasks, row, fields);
       // every shown page read again: the hub computes the spans and the links anew (module comment)
-      await Promise.all([...(reloads.current?.values() ?? [])].map((reload) => reload()));
+      await Promise.all([...reloads.current.values()].map((reload) => reload()));
     },
     words: {
       pending: (item, to) => t('timeline.dnd.pending', { item: itemName(item), day: formatDay(to, locale) }),
@@ -544,7 +547,7 @@ function Rows({
   readonly page: TimelinePage;
   readonly window: { readonly from: string; readonly to: string };
   readonly drag: DragDrop;
-  readonly reloads: RefObject<Reloads>;
+  readonly reloads: ReloadsRef;
   readonly requested: { readonly from: string; readonly to: string } | null;
   readonly depth: number;
   readonly onLayout: () => void;
@@ -796,7 +799,7 @@ function ChildRows({
   readonly epic: TaskRow;
   readonly window: { readonly from: string; readonly to: string };
   readonly drag: DragDrop;
-  readonly reloads: RefObject<Reloads>;
+  readonly reloads: ReloadsRef;
   readonly requested: { readonly from: string; readonly to: string } | null;
   readonly onLayout: () => void;
 }) {
@@ -848,7 +851,7 @@ function ChildPage({
   readonly epic: TaskRow;
   readonly window: { readonly from: string; readonly to: string };
   readonly drag: DragDrop;
-  readonly reloads: RefObject<Reloads>;
+  readonly reloads: ReloadsRef;
   readonly requested: { readonly from: string; readonly to: string } | null;
   readonly onLayout: () => void;
 }) {
@@ -914,7 +917,7 @@ export function measureArrows(node: HTMLElement): {
   });
   const arrows: Drawn[] = [];
   node.querySelectorAll<HTMLElement>('[data-link]').forEach((link) => {
-    const [id = '', from = '', to = '', late = ''] = (link.dataset.link ?? '').split(' ');
+    const [id = '', from = '', to = '', late = ''] = link.dataset.link!.split(' ');
     const a = bars.get(from);
     const b = bars.get(to);
     if (a === undefined || b === undefined || arrows.some((arrow) => arrow.id === id)) return;
@@ -950,15 +953,15 @@ function Arrows({
   });
   // measured in the frame after a change of the rows or of a move, and again whenever the chart's size changes
   useEffect(() => {
-    const node = chart.current;
-    if (node === null) return undefined;
+    // the chart this component is drawn in holds its element once the effects run
+    const node = chart.current!;
     const measure = () => setDrawn(measureArrows(node));
     const frame = requestAnimationFrame(measure);
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    observer?.observe(node);
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
     return () => {
       cancelAnimationFrame(frame);
-      observer?.disconnect();
+      observer.disconnect();
     };
   }, [chart, version, moving]);
   if (drawn.arrows.length === 0) return null;

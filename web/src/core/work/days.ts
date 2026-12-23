@@ -47,6 +47,26 @@ export function formatDay(day: string, locale: Locale, style: 'long' | 'short' =
   return new Intl.DateTimeFormat(locale, options).format(new Date(dayNumber(day) * MS_PER_DAY));
 }
 
+/** The first and the last day a date field takes (`work_day`: the years 1900 to 2999). */
+export const DAY_MIN = '1900-01-01';
+export const DAY_MAX = '2999-12-31';
+
+/** What a date field holds as the hub takes it: a day, null for an empty field, undefined for a value of no day. */
+export function fieldDay(value: string): string | null | undefined {
+  if (value === '') return null;
+  return isDay(value) ? value : undefined;
+}
+
+/** Why a form of the two dates does not send: a field that holds no day, or a start after the due date (the hub
+ *  refuses that order); null when it may send. */
+export function datesProblem(start: string, due: string): 'invalid' | 'order' | null {
+  const from = fieldDay(start);
+  const to = fieldDay(due);
+  if (from === undefined || to === undefined) return 'invalid';
+  if (from !== null && to !== null && dayNumber(from) > dayNumber(to)) return 'order';
+  return null;
+}
+
 /** A month in words for `locale` ("Jan 2027"). */
 export function formatMonth(day: string, locale: Locale): string {
   return new Intl.DateTimeFormat(locale, { month: 'short', year: 'numeric', timeZone: 'UTC' }).format(

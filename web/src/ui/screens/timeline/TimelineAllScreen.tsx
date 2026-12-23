@@ -29,6 +29,7 @@ import { useTitle, useTitles } from '../tasks/hooks';
 import { FailedRead } from '../task/work/TaskOfPage';
 import { useTopicView } from '../topics/context';
 import { spanWords } from './TimelineScreen';
+import '../../../core/i18n/lazy/tasks';
 import '../../../core/i18n/lazy/timeline';
 import '../../../core/i18n/lazy/work';
 
@@ -168,7 +169,8 @@ export function TimelineAllScreen() {
     [t, complete],
   );
   const epicWords = useStore(
-    (state) => (parentRow === undefined ? '' : taskWords(state, parentRow, t('tasks.title.loading'))),
+    (state) =>
+      parentRow === undefined ? t('tasks.title.loading') : taskWords(state, parentRow, t('tasks.title.loading')),
     app.store,
   );
   const title =
@@ -188,7 +190,8 @@ export function TimelineAllScreen() {
       items={items}
       getKey={keyOf}
       Row={Row}
-      text={(item) => textOf.get(item.row.task_id) ?? ''}
+      // the texts are selected for exactly these items in the same render (`textsOf`)
+      text={(item) => textOf.get(item.row.task_id)!}
       sorts={sorts}
       ready={read.ids.length > 0 || read.status === 'ready'}
       hasMore={read.next !== null}

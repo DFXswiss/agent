@@ -9,7 +9,7 @@
 //   before it sends anything; the write waits with the pending mark, the refusal is said in words with "Dismiss", and
 //   the focus goes back to "Change dates" (`useFieldWrite`). "Cancel" and Escape close the form without a write.
 import { type KeyboardEvent, useId, useRef, useState } from 'react';
-import { dayNumber, formatDay, isDay } from '../../../../core/work/days';
+import { DAY_MAX, DAY_MIN, datesProblem, formatDay } from '../../../../core/work/days';
 import { ownDates } from '../../../../core/work/timeline';
 import { LiveRegion } from '../../../a11y/LiveRegion';
 import { useI18n } from '../../../i18n';
@@ -22,25 +22,6 @@ import { DetailItem, refusedText, useTaskWords } from './parts';
 import { useFieldWrite } from './useFieldWrite';
 import '../../../../core/i18n/lazy/timeline';
 import '../../../../core/i18n/lazy/work';
-
-/** The first and the last day a date field takes (`work_day`: the years 1900 to 2999). */
-export const DAY_MIN = '1900-01-01';
-export const DAY_MAX = '2999-12-31';
-
-/** What a date field holds as the hub takes it: a day, null for an empty field, undefined for a value of no day. */
-export function fieldDay(value: string): string | null | undefined {
-  if (value === '') return null;
-  return isDay(value) ? value : undefined;
-}
-
-/** Why the form does not send: a field that holds no day, or a start after the due date; null when it may send. */
-export function datesProblem(start: string, due: string): 'invalid' | 'order' | null {
-  const from = fieldDay(start);
-  const to = fieldDay(due);
-  if (from === undefined || to === undefined) return 'invalid';
-  if (from !== null && to !== null && dayNumber(from) > dayNumber(to)) return 'order';
-  return null;
-}
 
 export function DatesSection({ row, writer }: DetailSectionProps) {
   const { t, locale } = useI18n();
@@ -60,8 +41,9 @@ export function DatesSection({ row, writer }: DetailSectionProps) {
   };
   const save = () => {
     if (editing === null || problem !== null || pending) return;
-    const start = fieldDay(editing.start) ?? null;
-    const due = fieldDay(editing.due) ?? null;
+    // no problem: each field holds a day or nothing
+    const start = editing.start === '' ? null : editing.start;
+    const due = editing.due === '' ? null : editing.due;
     const fields = {
       ...(start !== own.start && { start_date: start }),
       ...(due !== own.due && { due_date: due }),

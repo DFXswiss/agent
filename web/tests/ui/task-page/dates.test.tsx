@@ -8,7 +8,8 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { putReaders } from '../../../src/core/store/slices/readers';
 import { selectDirectory } from '../../../src/core/tasks/directory';
 import type { WorkRow } from '../../../src/core/work/naming';
-import { DatesSection, datesProblem, DAY_MAX, DAY_MIN, fieldDay } from '../../../src/ui/screens/task/work/DatesField';
+import { datesProblem, DAY_MAX, DAY_MIN, fieldDay } from '../../../src/core/work/days';
+import { DatesSection } from '../../../src/ui/screens/task/work/DatesField';
 import { TOPIC } from '../../core/work/fixtures';
 import { mountWork, workWorld } from '../work/world';
 import { held, named, stored, TASK } from './kit';
@@ -57,9 +58,13 @@ describe('the dates of a task', () => {
     expect(screen.queryByTestId('task.dates.change')).toBeNull();
     view.unmount();
     putReaders(t.store, [{ task_id: TASK, overdue: false }]);
-    mountWork(t, <DatesSection row={{ ...row, start_date: null, due_date: null } as WorkRow} writer directory={directory} />, {
-      locale: 'de',
-    });
+    mountWork(
+      t,
+      <DatesSection row={{ ...row, start_date: null, due_date: null } as WorkRow} writer directory={directory} />,
+      {
+        locale: 'de',
+      },
+    );
     expect(screen.getByTestId('task.dates.start')).toHaveTextContent('Beginn: keines');
     expect(screen.getByTestId('task.dates.due')).toHaveTextContent('Fällig: keines');
     expect(screen.queryByTestId('task.dates.overdue')).toBeNull();
@@ -114,6 +119,16 @@ describe('the dates of a task', () => {
     await waitFor(() =>
       expect(screen.getByTestId('task.dates.live')).toHaveTextContent(
         'Saved the dates of #9 Fix the login: start none, due Dec 20, 2026.',
+      ),
+    );
+    await frame();
+    fireEvent.click(change());
+    fireEvent.change(due(), { target: { value: '' } });
+    fireEvent.click(save());
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)[1]!.body).toEqual({ due_date: null });
+    await waitFor(() =>
+      expect(screen.getByTestId('task.dates.live')).toHaveTextContent(
+        'Saved the dates of #9 Fix the login: start Dec 1, 2026, due none.',
       ),
     );
   });

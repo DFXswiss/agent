@@ -171,6 +171,12 @@ describe('type and parent of a capture', () => {
       type_id: OWN_TYPE,
       parent_id: TASK,
     });
+    // WM-22: the start and the due date the form names, in the same write
+    expect(captureFields(TASK_TYPE, null, { start: '2027-01-04', due: null })).toEqual({ start_date: '2027-01-04' });
+    expect(
+      captureFields({ issue_type: 'epic', type_id: null }, null, { start: '2027-01-04', due: '2027-01-31' }),
+    ).toEqual({ issue_type: 'epic', start_date: '2027-01-04', due_date: '2027-01-31' });
+    expect(captureFields(TASK_TYPE, null, { start: null, due: null })).toEqual({});
   });
 
   it('asks for the tasks one level above without a task to leave out', () => {

@@ -32,7 +32,10 @@ const C = '0190f000-0000-7000-8000-00000000a003';
 function answer(t: TaskWorld, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     rows: [
-      { task: taskRow(t, { task_id: A, start_date: '2026-12-01', due_date: '2026-12-20' }), span: span('2026-12-01', '2026-12-20') },
+      {
+        task: taskRow(t, { task_id: A, start_date: '2026-12-01', due_date: '2026-12-20' }),
+        span: span('2026-12-01', '2026-12-20'),
+      },
       { task: taskRow(t, { task_id: B }), span: span('2027-01-05', '2027-02-01', true) },
       { task: taskRow(t, { task_id: C }), span: null },
     ],
@@ -143,7 +146,7 @@ describe('a read', () => {
     );
   });
 
-  it("puts the rows and the readers into the store and answers the page without the rows", async () => {
+  it('puts the rows and the readers into the store and answers the page without the rows', async () => {
     const t = await taskWorld();
     const path = `GET /v1/orgs/${t.org}/topics/${TOPIC}/timeline`;
     t.client.on(path, () => answer(t));

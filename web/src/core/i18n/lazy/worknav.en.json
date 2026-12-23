@@ -71,6 +71,6 @@
   "capture.parent-choose": "Choose the parent",
   "capture.new-task": "the new task",
   "capture.topic-locked": "A sub-task takes the topic of its parent.",
-  "capture.work-failed": "The task is captured, but its type and parent were not set: {reason}. \"Save\" sets them again.",
+  "capture.work-failed": "The task is captured, but its type, parent and dates were not set: {reason}. \"Save\" sets them again.",
   "capture.work-hierarchy": "The task is captured, but the parent does not fit its type: {reason}. Choose another parent or type and \"Save\"."
 }

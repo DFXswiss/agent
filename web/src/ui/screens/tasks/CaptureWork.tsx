@@ -14,13 +14,16 @@
 //   which takes its parent's topic - the topic field then shows the parent's topic and cannot change (`lockTopic`).
 //   Another type of another level - also one the topic's list put in place of a dropped type, said with it -, or
 //   another workgroup, clears the parent.
-// The hub judges both again when they follow the capture (`PUT /v1/tasks/{task}/fields`, `core/work/capture.ts`).
+// - **Dates** (WM-22). The start and the due date, two native date fields (choosing writes nothing); the form says a
+//   field of no day and a start after the due date, and captures neither (`captureDatesProblem`).
+// The hub judges them again when they follow the capture (`PUT /v1/tasks/{task}/fields`, `core/work/capture.ts`).
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { OrgTypes } from '../../../core/store/slices/work';
 import type { StoreState } from '../../../core/store/store';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { offeredKey, offeredLevel, TASK_TYPE } from '../../../core/work/capture';
+import { DAY_MAX, DAY_MIN, datesProblem } from '../../../core/work/days';
 import { PARENT_LEVEL, ownOf } from '../../../core/work/parents';
 import { defaultOffer, loadOffer, type Offered } from '../../../core/work/offer';
 import { orgSealed } from '../../../core/work/names';
@@ -32,7 +35,6 @@ import { useAppEnv } from '../../shell/context';
 import { useWorkNames } from '../../work/hooks';
 import { TaskKey } from '../../work/TaskName';
 import { ParentPicker } from '../task/work/ParentField';
-import { DAY_MAX, DAY_MIN, datesProblem } from '../task/work/DatesField';
 import { useTitle } from './hooks';
 import { INPUT } from './TicketForm';
 import '../../../core/i18n/lazy/work';
