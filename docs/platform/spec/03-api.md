@@ -4690,7 +4690,17 @@ Rate limits per target, counted only after the authentication: entry reads 60 pe
 
 Audit (ADR-849 section 8): `deploy.target {target, wg, action: created|people_changed|retired, by}`, `deploy.entry {target, seq, kind, request, fingerprint?, by}`, `deploy.auth_refused {target, reason}` and the three reads.
 In `deploy.entry`, `by` is the person of a signature or `device`, and `request` of a status is its `meta.deployed`; `deploy.auth_refused` is written at most once per target and minute.
-No audit row holds a text, a signature, a label or a repository.
+In `deploy.target`, `by` is the person also when the person's own-identity agent wrote, whose ID is the row's `agent_id`.
+A `deploy.entry` row of the device has the actor kind `anonymous`, a signature's row the actor kind `user`; an idempotent repeat of an entry writes no `deploy.entry` row, and the write log's `request.write` (`agent_hub.http.writelog`, ADR-063) is its audit.
+`deploy.auth_refused` names only the refusals after the target is known and active: `time_skew`, `signature_invalid` and `nonce_replayed`.
+A device request without its headers, with a malformed header or request line, or for an unknown or retired target writes no `deploy.auth_refused` row, nor does a refusal within the minute after one.
+Besides these rows the routes are audited like every route: a write by the write log of ADR-063 §1 (`request.write`, `request.refused` when the route committed no row of the outcome; refusals before a principal is known and the source's `429` not), and a member's read that reached the route by its read row.
+The read rows are `read.workgroup.deploy_targets`, `read.deploy_target` and `read.deploy_target.entries`, each with the result of the answer.
+The device's requests are anonymous, so its reads leave no read row.
+No `deploy.*` audit row holds a text, a signature, a label or a repository.
+
+Not built yet (ADR-849 steps 6 to 8): the approval page `/deploy/<target>/<request ID>`, the agent tool's `deploy pending` and `deploy sign`, and the attention record of an open request with its notification `deploy.attention`.
+Until they are, the hub keeps no attention record for a deploy request and sends no notification of one; a signature reaches the mailbox through `POST /v1/deploy-targets/{id}/signatures` from the web client's release approval of ADR-1821.
 
 ## 5. Browser live channel
 
