@@ -619,24 +619,84 @@ def test_a_review_finding_opens_a_done_todo_again(writer: psycopg.Connection[Any
     assert counts(writer, scene) == (2, 0, 1)
 
 
+def history(writer: psycopg.Connection[Any]) -> int:
+    """The kept changes of to-dos (`task_todo_item_history`)."""
+    found = writer.execute("SELECT count(*) FROM hub.row_history WHERE table_name = 'task_todo_item'").fetchone()
+    assert found is not None
+    return int(found[0])
+
+
+def done_todo(writer: psycopg.Connection[Any], scene: Scene, task: UUID) -> UUID:
+    """A done to-do of `task` of the organization of `scene`."""
+    todo = store.add_todo(writer, scene.org, task, origin="order", now=NOW)
+    store.finish_todo(writer, scene.org, task, todo.id, repo=scene.repo, number=NUMBER, head=HEAD, now=NOW, by=uuid7())
+    return todo.id
+
+
 def test_a_record_writes_no_todo_of_another_organization(writer: psycopg.Connection[Any], scene: Scene) -> None:
-    """A record opens and reopens to-dos only of a task of its own organization; a task of another one is not found,
-    and a done to-do of another organization's task stays done; nothing of the record stays written."""
+    """A record opens and reopens to-dos only of a task of its own organization: a task of another one is not found,
+    and so is a to-do it names to open again that is missing or of another task or organization (docs/platform/
+    pull-request-records.md, "Shapes"), read by its key before any to-do changes, so that to-do stays done and keeps
+    no new change; an owned to-do that is not done is a conflict. Nothing of the record stays written."""
     foreign = make_scene(writer)
-    theirs = store.add_todo(writer, foreign.org, foreign.task, origin="order", now=NOW)
-    store.finish_todo(
-        writer, foreign.org, foreign.task, theirs.id, repo=foreign.repo, number=NUMBER, head=HEAD, now=NOW, by=uuid7()
+    theirs = done_todo(writer, foreign, foreign.task)
+    sibling = uuid7()
+    writer.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " VALUES (%s, %s, %s, %s, 'working', %s, %s, %s)",
+        (sibling, scene.org, scene.wg, uuid7(), NOW, NOW, NOW),
     )
+    of_sibling = done_todo(writer, scene, sibling)
+    kept = history(writer)
     with raises("not_found"):
         store.insert_record(writer, review(scene, Finding("task_todo")), todo_task=foreign.task)
     with raises("not_found"):
-        store.insert_record(writer, review(scene, Finding("task_todo", reopens=theirs.id)), todo_task=foreign.task)
-    with raises("conflict", "todo_state"):
-        store.insert_record(writer, review(scene, Finding("task_todo", reopens=theirs.id)), todo_task=scene.task)
-    assert (rows(writer, "pull_record"), rows(writer, "pull_finding"), rows(writer, "task_todo_item")) == (0, 0, 1)
+        store.insert_record(writer, review(scene, Finding("task_todo", reopens=theirs)), todo_task=foreign.task)
+    for named in (theirs, of_sibling, uuid7()):
+        with raises("not_found"):
+            store.insert_record(
+                writer, review(scene, Finding("task_todo", reopens=named), Finding("task_todo")), todo_task=scene.task
+            )
+    assert (rows(writer, "pull_record"), rows(writer, "pull_finding"), rows(writer, "task_todo_item")) == (0, 0, 2)
     assert store.todos_of_task(writer, foreign.org, foreign.task).rows[0].state == "done"
+    assert store.todos_of_task(writer, scene.org, sibling).rows[0].state == "done"
+    assert history(writer) == kept
     assert counts(writer, scene) == (0, 0, 0)
     assert counts(writer, foreign) == (0, 0, 0)
+    # the statement itself changes only a done to-do of the named task and organization
+    found = writer.execute(
+        store.REOPEN_DONE, {"now": NOW, "ids": [theirs, of_sibling], "task": scene.task, "org": scene.org}
+    ).fetchall()
+    assert (found, history(writer)) == ([], kept)
+    # an owned to-do that is not done is found, and its state is the conflict
+    mine = store.add_todo(writer, scene.org, scene.task, origin="order", now=NOW)
+    with raises("conflict", "todo_state"):
+        store.insert_record(writer, review(scene, Finding("task_todo", reopens=mine.id)), todo_task=scene.task)
+    assert (rows(writer, "pull_record"), counts(writer, scene)) == (0, (1, 0, 0))
+
+
+def test_a_refused_reopen_waits_for_no_lock_of_another_organization(
+    writer: psycopg.Connection[Any], migrated_db: HubDatabase, scene: Scene
+) -> None:
+    """A done to-do of another organization that another transaction holds (FOR UPDATE) does not hold up a record
+    that names it to open again: the refusal comes from a read by key without a lock, well within a lock timeout that
+    a wait for the row would pass, and the update would not wait for it either."""
+    foreign = make_scene(writer)
+    theirs = done_todo(writer, foreign, foreign.task)
+    with migrated_db.connect(migrated_db.writer_role) as holder:
+        holder.execute("SELECT id FROM hub.task_todo_item WHERE id = %s FOR UPDATE", (theirs,))
+        started = time.monotonic()
+        with raises("not_found"), writer.transaction():
+            writer.execute("SET LOCAL lock_timeout = '2s'")
+            store.insert_record(writer, review(scene, Finding("task_todo", reopens=theirs)), todo_task=scene.task)
+        with writer.transaction():
+            writer.execute("SET LOCAL lock_timeout = '2s'")
+            params = {"now": NOW, "ids": [theirs], "task": scene.task, "org": scene.org}
+            assert writer.execute(store.REOPEN_DONE, params).fetchall() == []
+        assert time.monotonic() - started < 2
+        holder.rollback()
+    assert store.todos_of_task(writer, foreign.org, foreign.task).rows[0].state == "done"
+    assert rows(writer, "pull_record") == 0
 
 
 def test_a_count_of_open_todos_does_not_mark_the_task_counters(writer: psycopg.Connection[Any], scene: Scene) -> None:
@@ -786,6 +846,72 @@ class Explaining:
         return self.connection.execute(query, params)
 
 
+class Counting:
+    """A connection that keeps every statement it runs."""
+
+    def __init__(self, connection: psycopg.Connection[Any]) -> None:
+        self.connection = connection
+        self.statements: list[str] = []
+
+    def execute(self, query: str, params: Any = None) -> Any:
+        self.statements.append(query)
+        return self.connection.execute(query, params)
+
+
+def test_a_read_of_another_organization_walks_no_range(writer: psycopg.Connection[Any], scene: Scene) -> None:
+    """The indexes of the ranges do not name the organization, so a read of another organization stops at the key of
+    the row that owns the range: with hundreds of records at the head and hundreds of to-dos of the task and of the
+    pull request, it runs that one lookup and answers nothing, and the organization's own read finds the rows."""
+    stored = store.insert_record(writer, review(scene, Finding("task_todo"), Finding("hint")), todo_task=scene.task)
+    writer.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, at) SELECT gen_random_uuid(),"
+        " %s, %s, %s, %s, 'notice', %s, %s + n * interval '1 second' FROM generate_series(1, 400) AS n",
+        (scene.org, scene.wg, scene.repo, NUMBER, HEAD, NOW),
+    )
+    writer.execute(
+        "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id, record_position,"
+        " repo_id, number, created_at, state, state_at) SELECT gen_random_uuid(), %s, %s, %s, n + 1, 'review', %s,"
+        " 1 + n %% 50, %s, %s, %s, 'open', %s FROM generate_series(1, 400) AS n",
+        (scene.org, scene.wg, scene.task, stored.record.id, scene.repo, NUMBER, NOW, NOW),
+    )
+    foreign = make_scene(writer)
+    for org, repo, task, record_id in (
+        (foreign.org, scene.repo, scene.task, stored.record.id),  # rows of another organization
+        (scene.org, uuid7(), uuid7(), uuid7()),  # no such repository, task or record
+    ):
+        counting: Any = Counting(writer)
+        cursor = (NOW, stored.record.id)
+        assert store.records_of_pull(counting, org, repo, NUMBER) == store.Page([])
+        assert store.records_of_pull(counting, org, repo, NUMBER, before=cursor) == store.Page([])
+        assert store.head_records(counting, org, repo, NUMBER, HEAD) == []
+        assert store.todos_of_pull(counting, org, repo, NUMBER) == store.Page([])
+        assert store.todos_of_pull(counting, org, repo, NUMBER, before=stored.opened[0]) == store.Page([])
+        assert store.todos_of_task(counting, org, task) == store.Page([])
+        assert store.findings(counting, org, record_id) == []
+        assert counting.statements == [store.REPO_ORG] * 5 + [store.TASK_ORG, store.RECORD_ORG]
+    counting = Counting(writer)
+    assert len(store.records_of_pull(counting, scene.org, scene.repo, NUMBER).rows) == lists.PAGE
+    assert [record.kind for record in store.head_records(counting, scene.org, scene.repo, NUMBER, HEAD)] == [
+        "review",
+        "notice",
+    ]
+    assert len(store.todos_of_pull(counting, scene.org, scene.repo, NUMBER).rows) == lists.PAGE
+    assert len(store.todos_of_task(counting, scene.org, scene.task).rows) == lists.PAGE
+    assert [row.cls for row in store.findings(counting, scene.org, stored.record.id)] == ["task_todo", "hint"]
+    assert counting.statements == [
+        store.REPO_ORG,
+        store.RECORDS_OF_PULL,
+        store.REPO_ORG,
+        store.HEAD_RECORDS,
+        store.REPO_ORG,
+        store.TODOS_OF_PULL,
+        store.TASK_ORG,
+        store.TODOS_OF_TASK,
+        store.RECORD_ORG,
+        store.FINDINGS,
+    ]
+
+
 def test_every_statement_reads_by_key_or_one_index_range(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene
 ) -> None:
@@ -832,7 +958,9 @@ def test_every_statement_reads_by_key_or_one_index_range(
         store.REPO_ORG,
         store.COUNT_CLOSED,
         store.FINISH,
+        store.TODOS_OWNED,
         store.REOPEN_DONE,
+        store.RECORD_ORG,
         store.DROP,
         store.REOPEN,
         store.RECORD,
@@ -858,7 +986,9 @@ def test_every_statement_reads_by_key_or_one_index_range(
         store.TODOS_OF_TASK: "task_todo_item_position",
         store.TODOS_OF_PULL: "task_todo_item_pull",
         store.TODOS_OF_PULL_BEFORE: "task_todo_item_pull",
+        store.TODOS_OWNED: "task_todo_item_pkey",
         store.REOPEN_DONE: "task_todo_item_pkey",
+        store.RECORD_ORG: "pull_record_pkey",
         store.TODO_OF: "task_todo_item_pkey",
         store.LOCK_PULL: "core_pull_repo_id_number_key",
         store.TASK_ORG: "task_pkey",
