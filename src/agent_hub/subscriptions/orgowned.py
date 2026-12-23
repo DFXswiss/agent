@@ -199,6 +199,34 @@ def _item_owners(connection: Connection, org: UUID, user: UUID, direction: str, 
     return owners
 
 
+_PENDING_FURTHER = (
+    "SELECT count(*) FROM hub.subscription_transfer_item i JOIN hub.credential c ON c.id = i.credential_id"
+    " AND c.kind = %s WHERE i.to_owner = %s AND i.state = 'pending'"
+)
+"""The pending items of further subscriptions towards an owner (`start_transfer`'s bound): a pending item of a record of
+`PROGRAM_KINDS` is no further subscription and takes no place of the bound."""
+_LOCK_RECORDS = "SELECT id FROM hub.credential WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE"
+"""The records of a new job locked in ID order before their owners are read (`start_transfer`, one probe of the
+primary key per record): two starts of the same program login wait for one another, so only one of them reserves it
+(`_reserve_program`), and an item that moves the record meanwhile is committed before the owner is read."""
+_PENDING_ITEM = (
+    "SELECT 1 FROM hub.subscription_transfer_item WHERE credential_id = ANY(%s::uuid[]) AND state = 'pending' LIMIT 1"
+)
+"""A pending item of one of the records (`subscription_transfer_item_credential`)."""
+
+
+def _reserve_program(connection: Connection, logins: Sequence[UUID]) -> None:
+    """At most one outstanding item per program login (`PROGRAM_KINDS`): the caller locked the records
+    (`_LOCK_RECORDS`, so concurrent starts of the same login run one after the other), and a login with a pending item
+    of another job is `409 conflict` with the reason `duplicate` - its job is resumed with `--job`, never a second one
+    started."""
+    if not logins:
+        return
+    ids = sorted(str(item) for item in logins)
+    if connection.execute(_PENDING_ITEM, (ids,)).fetchone() is not None:
+        raise HubError("conflict", detail={"reason": "duplicate"})
+
+
 def start_transfer(
     connection: Connection,
     *,
@@ -223,16 +251,19 @@ def start_transfer(
             raise HubError("id_conflict")
         unchanged()  # an identical repeat writes nothing
         return transfer_view(connection, org, transfer_id)
+    # the records are locked before their owners are read: a concurrent start or item of the same record waits
+    connection.execute(_LOCK_RECORDS, ([str(item) for item in wanted],)).fetchall()
     owners = _item_owners(connection, org, user, direction, wanted)
-    # the new owner holds at most `MAX_SUBSCRIPTIONS` records: its own and those of its pending items (ADR-1892); a
-    # primary record of `PROGRAM_KINDS` is no further subscription and counts in no such bound
+    _reserve_program(connection, [item.record_id for item in owners if item.kind in PROGRAM_KINDS])
+    # the new owner holds at most `MAX_SUBSCRIPTIONS` further subscriptions: its own and those of its pending items
+    # (ADR-1892); a primary record of `PROGRAM_KINDS` is no further subscription and counts in no such bound, neither
+    # as an item of this job nor as a pending item of another one
     target = owners[0].target
     further = sum(1 for item in owners if item.kind == KIND)
-    pending = connection.execute(
-        "SELECT count(*) FROM hub.subscription_transfer_item WHERE to_owner = %s AND state = 'pending'", (target,)
-    ).fetchone()
-    if further and _held(connection, target) + int(cast(tuple[int], pending)[0]) + further > MAX_ITEMS:
-        raise HubError("size_exceeded")
+    if further:
+        pending = connection.execute(_PENDING_FURTHER, (KIND, target)).fetchone()
+        if _held(connection, target) + int(cast(tuple[int], pending)[0]) + further > MAX_ITEMS:
+            raise HubError("size_exceeded")
     connection.execute(
         "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, created_at,"
         " updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
@@ -430,25 +461,24 @@ def put_item(
     return records.Change(version=version, devices=tuple(sorted(devices, key=str)))
 
 
-def program_record(connection: Connection, record_id: UUID) -> records.Identity | None:
-    """The record of a job when it is a primary record of `PROGRAM_KINDS` (one probe of the primary key per kind),
-    None otherwise."""
-    for kind in sorted(PROGRAM_KINDS):
-        found = records.load_identity(connection, record_id, kind)
-        if found is not None:
-            return found
-    return None
+def moved_record(connection: Connection, record_id: UUID) -> records.Identity:
+    """The record of a job's item after its write (`put_item` stored or found it): a further subscription or a primary
+    record of `PROGRAM_KINDS`, one probe of the primary key."""
+    row = connection.execute(
+        f"SELECT {records.IDENTITY_COLUMNS} FROM hub.credential WHERE id = %s AND kind = ANY(%s::text[])",
+        (record_id, list(MOVABLE)),
+    ).fetchone()
+    assert row is not None  # the item's write found the record under the job's lock
+    return records.identity_of(row)
 
 
 def _kind_of(connection: Connection, record_id: UUID) -> str:
-    """The stored kind of a job's record (one probe of the primary key): a kind of `MOVABLE`, else `409 conflict`
-    (`transfer_item_moved`: the record is gone)."""
+    """The stored kind of a job's record (one probe of the primary key): a kind of `MOVABLE`; a record that is gone
+    reads as a further subscription, whose missing record `put_item` refuses as before (`transfer_item_moved`)."""
     row = connection.execute(
         "SELECT kind FROM hub.credential WHERE id = %s AND kind = ANY(%s::text[])", (record_id, list(MOVABLE))
     ).fetchone()
-    if row is None:
-        raise HubError("conflict", detail={"reason": "transfer_item_moved"})
-    return str(row[0])
+    return KIND if row is None else str(row[0])
 
 
 def fail_item(

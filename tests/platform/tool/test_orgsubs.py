@@ -62,8 +62,13 @@ class Hub:
         self.own_program: Json | None = None
         """The user's own primary record of the second program's subscription kind (`GET /v1/me/credentials/...`)."""
         self.renewal: Callable[[Json], Json] | None = None
-        """A renewal the elected device stores while the program login moves: called once at the item's first write
-        with the stored record, it returns the renewed record, and the write is refused `version_conflict`."""
+        """A renewal the elected device stores while the program login moves: called at the item's write with the
+        stored record (`renewals` times), it returns the renewed record, and the write is refused `version_conflict`."""
+        self.renewals = 1
+        self.conflict: str | None = None
+        """A further subscription whose item's next write the hub refuses `version_conflict`."""
+        self.credential_error: str | None = None
+        """The hub's refusal of `GET /v1/me/credentials/<program kind>` other than `not_found`."""
 
     def _identity(self, rid: str) -> Json:
         header = self.company[rid]["header"]
@@ -82,6 +87,8 @@ class Hub:
         self.calls.append((method, path))
         base = f"/v1/orgs/{self.org}"
         if (method, path) == ("GET", f"/v1/me/credentials/{PROGRAM}"):
+            if self.credential_error is not None:
+                raise PlatformError("hub_refused", hub_error=self.credential_error)
             if self.own_program is None:
                 raise PlatformError("hub_refused", hub_error="not_found")
             return {"record": self.own_program}
@@ -156,6 +163,9 @@ class Hub:
         assert (header["owner"], header["version"]) == (item["to_owner"], body["expected_version"] + 1)
         if header["kind"] == PROGRAM:
             return self._program_item(item, body)
+        if self.conflict == rid:
+            self.conflict = None
+            raise PlatformError("hub_refused", hub_error="version_conflict")
         self.records[rid], self.owners[rid] = body["record"], item["to_owner"]
         item["state"] = "done"
         return {"state": "done", "version": header["version"]}
@@ -167,7 +177,10 @@ class Hub:
         stored = self.own_program if to_org else self.program.get(item["subscription_id"])
         assert stored is not None
         if self.renewal is not None:
-            stored, self.renewal = self.renewal(stored), None
+            stored = self.renewal(stored)
+            self.renewals -= 1
+            if self.renewals <= 0:
+                self.renewal = None
             if to_org:
                 self.own_program = stored
             else:
@@ -608,3 +621,230 @@ def test_the_program_move_without_an_own_login_or_with_other_arguments_is_refuse
             orgsubs.transfer(account, _program_args(account, **changed), None)  # type: ignore[arg-type]
         assert refused.value.fields["reason"] == "transfer"
     assert account.hub.jobs == {}
+
+
+# --- Review 2 of #2227: every branch of the program move -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("expires_at", "due"),
+    [(None, None), (17, None), ("not a time", None), ("2026-12-21T12:00:00Z", "2026-12-21T12:00:00+00:00")],
+)
+def test_the_expiry_of_a_login_that_names_none_or_a_malformed_one_is_no_renewal_due(
+    expires_at: Any, due: str | None
+) -> None:
+    """`_expires` / `_renewal_due`: an absent, non-text or malformed `expires_at` names no expiry, so nothing is due; a
+    past expiry is due with that time."""
+    from datetime import datetime  # noqa: PLC0415
+
+    body: Json = {} if expires_at is None else {"expires_at": expires_at}
+    now = datetime.fromisoformat("2026-12-21T12:00:00+00:00").timestamp()
+    expected = None if due is None else datetime.fromisoformat(due).timestamp()
+    assert orgsubs._renewal_due(body, now) == expected
+
+
+def _sealed_own(
+    account: Account,
+    *,
+    owner: str | None = None,
+    kind: str = PROGRAM,
+    epoch: int = 1,
+    author: str = "alice",
+    plain: bytes | None = None,
+) -> Json:
+    """The person's own record of the program login, sealed like `_own_program` but with each part replaceable."""
+    fields = new_header(
+        id=uuid7(), owner=owner or account.user_id, kind=kind, version=1, epoch=epoch, author=v.pid(author), ts=TS
+    )
+    key = account.ck.get(epoch) or secrets.token_bytes(32)
+    body = plain if plain is not None else body_json(_login())
+    return seal_credential(key, fields, body, v.identity(author).sig)
+
+
+@pytest.mark.parametrize(
+    ("row", "code"),
+    [
+        ("other owner", "header_invalid"),
+        ("other kind", "header_invalid"),
+        ("no header", "header_invalid"),
+        ("member", "author_not_writer"),
+        ("old epoch", "epoch_stale"),
+        ("forged", "signature_invalid"),
+        ("list", "params_invalid"),
+    ],
+)
+def test_an_own_login_that_does_not_open_is_unverifiable_before_any_job(
+    account: Account, monkeypatch: pytest.MonkeyPatch, row: str, code: str
+) -> None:
+    """Review 2 of #2227: `_own_program`'s refusals reach the person as `unverifiable` with the code (as `org-rotate`
+    answers them), never as an internal error; no job is started and nothing of the login is printed."""
+    from agent_platform import credentials  # noqa: PLC0415
+
+    real = credentials.author_key
+    monkeypatch.setattr(
+        credentials, "author_key", lambda found, author: None if author == v.pid("bob") else real(found, author)
+    )
+    _with_key(account)
+    made: dict[str, Callable[[], Json]] = {
+        "other owner": lambda: _sealed_own(account, owner=v.pid("bob")),
+        "other kind": lambda: _sealed_own(account, kind=KIND),
+        "no header": lambda: {"header": None},
+        "member": lambda: _sealed_own(account, author="bob"),
+        "old epoch": lambda: _sealed_own(account, epoch=7),
+        "forged": lambda: {**_sealed_own(account), "ct": _sealed_own(account)["ct"]},
+        "list": lambda: _sealed_own(account, plain=b"[1]"),
+    }
+    account.hub.own_program = made[row]()
+    with pytest.raises(PlatformError) as refused:
+        orgsubs.transfer(account, _program_args(account), None)  # type: ignore[arg-type]
+    # the answer `org-rotate` gives for a record that does not verify (`account.unverified`), never `internal`
+    assert (refused.value.code, refused.value.fields.get("reason")) == ("hub_refused", code)
+    assert "t-r1" not in json.dumps(refused.value.to_json())
+    assert account.hub.jobs == {}
+
+
+def test_a_refusal_of_the_lookup_other_than_not_found_is_passed_on(account: Account) -> None:
+    """A hub refusal of the person's record other than `not_found` (here `unavailable`) is no missing login: it is
+    passed on, by the transfer and by the lookup of a job's program record (`_program_id`)."""
+    _with_key(account)
+    account.hub.credential_error = "unavailable"
+    with pytest.raises(PlatformError) as refused:
+        orgsubs.transfer(account, _program_args(account), None)  # type: ignore[arg-type]
+    assert refused.value.fields["hub_error"] == "unavailable"
+    with pytest.raises(PlatformError):
+        orgsubs._program_id(account, account.org, to_org=True)  # type: ignore[arg-type]
+    assert account.hub.jobs == {}
+
+
+def test_the_program_record_of_a_job_is_named_by_its_header_alone(account: Account) -> None:
+    """`_program_id`: none without a record (`not_found`, no row of the organization), none for a record without a
+    header or with an ID that is no text; the organization's record by its header's ID."""
+    _with_key(account)
+    assert orgsubs._program_id(account, account.org, to_org=True) is None  # type: ignore[arg-type]
+    assert orgsubs._program_id(account, account.org, to_org=False) is None  # type: ignore[arg-type]
+    account.hub.own_program = {"header": "sealed"}
+    assert orgsubs._program_id(account, account.org, to_org=True) is None  # type: ignore[arg-type]
+    account.hub.own_program = {"header": {"id": 7}}
+    assert orgsubs._program_id(account, account.org, to_org=True) is None  # type: ignore[arg-type]
+    record = _program(account)
+    account.hub.program_rows = [{"kind": KIND, "record": "another kind"}, {"kind": PROGRAM, "record": record}]
+    assert orgsubs._program_id(account, account.org, to_org=False) == record["header"]["id"]  # type: ignore[arg-type]
+
+
+def _started(account: Account, body: Json | None = None) -> tuple[str, str]:
+    """A job towards the organization of the person's own program login, its item pending: (job, record ID)."""
+    own = _own_program(account, body or _login())
+    rid = own["header"]["id"]
+    account.hub.own_program = own
+    job = uuid7()
+    account.hub.call(
+        "POST",
+        f"/v1/orgs/{account.org}/subscription-transfers",
+        {"id": job, "direction": "to_org", "filter": "program", "subscriptions": [rid]},
+    )
+    return job, rid
+
+
+def _resume_args(account: Account, job: str) -> SimpleNamespace:
+    return SimpleNamespace(org=account.org, domain=None, dry_run=False, job=job, back=False, program=False)
+
+
+def test_a_login_that_vanishes_or_changes_its_id_while_a_job_waits_ends_the_item_failed(account: Account) -> None:
+    """`_opened_program` during a resume: the person's record gone (another device deleted it) or replaced by a new
+    login (another ID) - the item ends `failed` `not_found`; nothing else is moved."""
+    _with_key(account)
+    job, rid = _started(account)
+    account.hub.own_program = _own_program(account, _login())  # a new login: another record ID
+    assert orgsubs._move(account, account.org, job, rid, None, program=True) == {  # type: ignore[arg-type]
+        "id": rid,
+        "state": "failed",
+        "reason": "not_found",
+    }
+    job, rid = _started(account)
+    account.hub.own_program = None
+    assert orgsubs._move(account, account.org, job, rid, None, program=True)["reason"] == "not_found"  # type: ignore[arg-type]
+    assert account.hub.program == {}
+
+
+def test_a_renewal_that_becomes_due_after_the_job_started_names_the_job_to_go_on_with(account: Account) -> None:
+    """Review 2 of #2227: the renewal becomes due between the start and the item (forward), or before the item of the
+    way back: the item stays pending, and the answer's next step names `--job <transfer_id>` of exactly that job, not
+    a new forward transfer (which the hub would refuse `duplicate`)."""
+    _with_key(account)
+    job, rid = _started(account, _login(expires_in=orgsubs.RENEW_BEFORE_S + 60))
+    with pytest.raises(PlatformError) as refused:
+        orgsubs.transfer(account, _resume_args(account, job), None)  # type: ignore[arg-type]
+    shown = refused.value.to_json()
+    assert (shown["reason"], shown["transfer_id"]) == ("renewal_due_job", job)
+    assert "--job <transfer_id>" in str(shown["next"])
+    assert "--program`" not in str(shown["next"])
+    [item] = account.hub.jobs[job]["items"]
+    assert item["state"] == "pending"
+    # the renewal happened: the move goes on with the job and moves the login
+    account.hub.own_program = _own_program(account, _login("r2"), version=2, rid=rid)
+    moved = orgsubs.transfer(account, _resume_args(account, job), None)  # type: ignore[arg-type]
+    assert [(entry["id"], entry["state"]) for entry in moved["moved"]] == [(rid, "done")]
+    # the way back with a renewal due: the back job's item stays pending, the next step names that job
+    version = int(account.hub.program[rid]["header"]["version"]) + 1
+    fields = new_header(id=rid, owner=account.org, kind=PROGRAM, version=version, epoch=1, author=account.actor, ts=TS)
+    near = body_json(_login("r3", expires_in=orgsubs.RENEW_BEFORE_S + 60))
+    account.hub.program[rid] = seal_credential(account.ok[1], fields, near, account.signer.sig)
+    account.hub.program_rows = [{"kind": PROGRAM, "record": account.hub.program[rid]}]
+    back = _program_args(account, program=False, back=True, job=job)
+    with pytest.raises(PlatformError) as stopped:
+        orgsubs.transfer(account, back, None)  # type: ignore[arg-type]
+    answer = stopped.value.to_json()
+    assert answer["reason"] == "renewal_due_job"
+    assert answer["transfer_id"] != job  # the back job, which `--job` resumes
+    assert account.hub.jobs[str(answer["transfer_id"])]["transfer"]["direction"] == "to_user"
+
+
+def test_a_second_version_conflict_is_passed_on(account: Account) -> None:
+    """A renewal during the move is sealed again once (`_move`); a second `version_conflict` in a row is passed on, the
+    item stays pending for `--job`."""
+    _with_key(account)
+    job, rid = _started(account)
+
+    def renew(stored: Json) -> Json:
+        return _own_program(account, _login("rn"), version=int(stored["header"]["version"]) + 1, rid=rid)
+
+    account.hub.renewal, account.hub.renewals = renew, 2
+    with pytest.raises(PlatformError) as refused:
+        orgsubs._move(account, account.org, job, rid, None, program=True)  # type: ignore[arg-type]
+    assert refused.value.fields["hub_error"] == "version_conflict"
+    assert account.hub.jobs[job]["items"][0]["state"] == "pending"
+
+
+def test_a_version_conflict_of_a_further_subscription_is_passed_on(account: Account) -> None:
+    """Only the program login is sealed again after a `version_conflict`: a further subscription's conflict is passed
+    on at once (its job goes on with `--job`)."""
+    _with_key(account)
+    rid = account.own("seat@example.com")
+    job = uuid7()
+    account.hub.call(
+        "POST",
+        f"/v1/orgs/{account.org}/subscription-transfers",
+        {"id": job, "direction": "to_org", "filter": "", "subscriptions": [rid]},
+    )
+    account.hub.conflict = rid
+    with pytest.raises(PlatformError) as refused:
+        orgsubs._move(account, account.org, job, rid, None)  # type: ignore[arg-type]
+    assert refused.value.fields["hub_error"] == "version_conflict"
+
+
+def test_an_organization_record_that_does_not_open_ends_the_way_back_failed(account: Account) -> None:
+    """`_org_program` on the way back: a record of the organization with a header of another owner is
+    `header_invalid`, and none of the kind any more is `not_found`; each ends the item `failed`."""
+    _with_key(account)
+    job, rid = _started(account)
+    orgsubs.transfer(account, _resume_args(account, job), None)  # type: ignore[arg-type]
+    account.hub.program_rows = [{"kind": PROGRAM, "record": _program(account, owner=v.pid("bob"))}]
+    back = uuid7()
+    account.hub.call(
+        "POST",
+        f"/v1/orgs/{account.org}/subscription-transfers",
+        {"id": back, "direction": "to_user", "filter": f"back={job}", "subscriptions": [rid]},
+    )
+    assert orgsubs._move(account, account.org, back, rid, account.user_id, program=True)["reason"] == "header_invalid"  # type: ignore[arg-type]
+    account.hub.program_rows = []
+    assert orgsubs._move(account, account.org, back, rid, account.user_id, program=True)["reason"] == "not_found"  # type: ignore[arg-type]

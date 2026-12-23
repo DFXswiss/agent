@@ -466,7 +466,9 @@ async def owner_target(
     if found is None:
         return None
     known = provisions(env.context).stamps.get(session.id)
-    if known is not None and known.version == found[0]:
+    # the same version of the owner's own record: a gateway that holds the organization's record of the family
+    # (`ordered._program_org`, the stamp names the organization) is provisioned anew, whatever the versions
+    if known is not None and known.version == found[0] and known.owner_id == owner and known.operator is None:
         return known, None
     return await _opened_target(env, session, wanted, family)
 
@@ -741,17 +743,33 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
             _line(env, f"refresh_failed session_id={session.id} error={type(exc).__name__}")
 
 
+def holder_of(context: Any, session: LocalSession) -> str | None:
+    """The owner of the credential the gateway of `session` holds on this device (`on_purge`): the owner its installed
+    provisioning names (`Stamp.owner_id`: the owner's own record, or the organization for the organization's record of
+    a further family, `ordered._program_org`); None for one of the organization's pool (`Stamp.operator`, the binding's
+    own rule). Without a stamp (nothing provisioned in this daemon yet) and for a provisioning in the relay form (its
+    stamp names the session's owner whatever the relay opens, `Stamp.grant`) the session's owner, the rule before."""
+    stamp = None if context is None else provisions(context).stamps.get(session.id)
+    if stamp is None or stamp.grant is not None:
+        return session.owner_id
+    if stamp.operator is not None:
+        return None
+    return stamp.owner_id
+
+
 async def on_purge(context: Any, owner: str, credential_kind: str) -> None:
-    """Listener of the credential cache: a deleted owner credential is withdrawn from that owner's sessions of its
-    family (a deleted `openai_subscription` from the second program's sessions on `subscription`, never from the first
-    program's)."""
+    """Listener of the credential cache: a deleted credential is withdrawn from the sessions of its family whose
+    gateway holds it (`holder_of`: the owner's own record, or an organization's record of a further family - a deleted
+    `openai_subscription` from the second program's sessions on `subscription`, never from the first program's). A
+    member's session on the organization's record keeps it when the member deletes an own login, and a purge of the
+    organization's record withdraws it from the sessions that hold it, whatever their owner."""
     found = provision.family_of_kind(credential_kind)
     service = running_service(context)
     if found is None or service is None:
         return
     family, kind = found
     for session in await live_sessions(service.env, set(service.tasks)):
-        if session.owner_id != owner or session.model_access != kind:
+        if session.model_access != kind or holder_of(context, session) != owner:
             continue
         if await family_of_session(service.env, session) != family:
             continue

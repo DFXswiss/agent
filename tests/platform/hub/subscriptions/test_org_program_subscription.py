@@ -373,6 +373,23 @@ def test_the_moved_login_is_shown_as_a_subscription_of_the_organization(desk: An
         assert (entry["via"], entry["owner_id"]) == ({"pool": False, "orgs": [studio.org]}, studio.org)
 
 
+def test_a_person_of_no_organization_is_offered_no_subscription_of_one(desk: Any) -> None:
+    """`shared.usable_by` of a person who is an active member of no organization reads no record of one (`ORG_PROGRAM`
+    is not asked) and answers nothing; a member gets the organization's record of the second program."""
+    from agent_hub.subscriptions import shared  # noqa: PLC0415
+
+    studio = Studio(desk)
+    _first_key(studio)
+    record_id = _own(studio, studio.scene.admin)
+    job = _job(studio, studio.scene.admin, "to_org", record_id)
+    moved = _record(studio, studio.scene.admin, version=2, record_id=record_id)
+    assert _item(studio, studio.scene.admin, job, moved, 1).status_code == 200
+    with studio.hub.pool.connection() as connection:
+        assert shared.usable_by(connection, UUID(uuid7()), None) == []
+        found = shared.usable_by(connection, UUID(studio.scene.writer.id), None)
+    assert [(str(item.id), item.family) for item in found if item.family is not None] == [(record_id, "openai")]
+
+
 def test_the_families_of_the_shared_list_are_those_of_the_store() -> None:
     """`shared.ORG_PROGRAM_FAMILIES` (the module imports nothing of the subscriptions area) is the inverse of
     `store.FAMILY_KINDS`, and its kinds are the organization's primary kinds (`records.ORG_PRIMARY_KINDS`)."""
@@ -439,6 +456,105 @@ def test_no_move_takes_an_organization_beyond_its_one_login(desk: Any) -> None:
     refused = scene.admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
     assert (refused.status_code, refused.json()) == (409, {"error": "conflict", "detail": {"reason": "exists"}})
     assert _owner(studio, record_id) == [(scene.admin.id, "user", True, 1)]
+
+
+def test_a_pending_move_of_the_login_takes_no_place_of_the_further_subscriptions(desk: Any) -> None:
+    """Review 2 of #2227: the bound of `MAX_SUBSCRIPTIONS` counts further subscriptions only - the organization holds
+    199 of them and a pending item of the person's program login, and a job of its 200th further subscription is still
+    admitted; one more is `size_exceeded`."""
+    from agent_hub.credentials import records  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    _job(studio, admin, "to_org", _own(studio, admin))
+    now = studio.hub.clock()
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        for _ in range(records.MAX_SUBSCRIPTIONS - 1):
+            connection.execute(
+                "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+                " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, 'org', %s, false)",
+                (uuid7(), studio.org, "claude_subscription", b"x" * 28, b"s" * 64, now, now),
+            )
+    further = []
+    for _ in range(2):
+        record_id = uuid7()
+        made = studio.desk.record(admin, "claude_subscription", record_id=record_id, body={"kind": "oauth_login"})
+        stored = admin.browser.put(f"/v1/subscriptions/{record_id}", json={"record": made, "expected_version": 0})
+        assert stored.status_code == 200, stored.text
+        further.append(record_id)
+    assert _job(studio, admin, "to_org", further[0], "domain=example.com")
+    body = {"id": uuid7(), "direction": "to_org", "filter": "", "subscriptions": [further[1]]}
+    over = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
+    assert (over.status_code, over.json()["error"]) == (400, "size_exceeded")
+
+
+def test_a_login_has_at_most_one_outstanding_move(desk: Any) -> None:
+    """A second job of the same program login while the first one's item is pending is `409 conflict` `duplicate`
+    (the first job is resumed with `--job`), also for a repeat with a new job ID; once the item is done, the way back is
+    a job of its own."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    job = _job(studio, admin, "to_org", record_id)
+    for _ in range(2):
+        body = {"id": uuid7(), "direction": "to_org", "filter": "program", "subscriptions": [record_id]}
+        again = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
+        assert (again.status_code, again.json()) == (409, {"error": "conflict", "detail": {"reason": "duplicate"}})
+    assert studio.rows("SELECT count(*) FROM hub.subscription_transfer_item WHERE credential_id = %s", record_id) == [
+        (1,)
+    ]
+    assert _item(studio, admin, job, _record(studio, admin, version=2, record_id=record_id), 1).status_code == 200
+    assert _job(studio, admin, "to_user", record_id, f"back={job}")
+
+
+def test_two_concurrent_starts_of_the_same_login_reserve_it_once(desk: Any) -> None:
+    """The records of a start are locked before their owners are read (`orgowned._LOCK_RECORDS`): a second start of the
+    same login waits for the first one's transaction and then finds its pending item (`duplicate`)."""
+    import threading  # noqa: PLC0415
+
+    from agent_hub.errors import HubError  # noqa: PLC0415
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = UUID(_own(studio, admin))
+    pool, now = studio.hub.pool, studio.hub.clock()
+    found: list[Any] = []
+
+    def start(connection: Any) -> Any:
+        return orgowned.start_transfer(
+            connection,
+            org=UUID(studio.org),
+            user=UUID(admin.id),
+            transfer_id=UUID(uuid7()),
+            direction="to_org",
+            filter_text="program",
+            subscriptions=[record_id],
+            now=now,
+        )
+
+    def second() -> None:
+        with pool.connection() as connection, connection.transaction():
+            try:
+                found.append(start(connection))
+            except HubError as error:
+                found.append(error)
+
+    with pool.connection() as connection, connection.transaction():
+        start(connection)
+        waiting = threading.Thread(target=second)
+        waiting.start()
+        # it waits on the locked record; the first transaction ends well within the statement budget of the wait
+        waiting.join(timeout=0.05)
+        assert waiting.is_alive()
+        assert found == []
+    waiting.join(timeout=10.0)
+    [result] = found
+    assert isinstance(result, HubError)
+    assert (result.code, result.detail) == ("conflict", {"reason": "duplicate"})
 
 
 def test_nobody_moves_another_persons_login(desk: Any) -> None:

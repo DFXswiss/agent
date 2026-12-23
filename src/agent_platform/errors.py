@@ -252,8 +252,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "renewal_due"): (
         "The access token of this login is renewed soon, and a renewal during the move would leave the moved record "
-        "with a refresh token the provider has replaced: run `agent-platform subscriptions transfer --org <org_id> "
-        "--program` again after `retry_after` (the dry run with `--dry-run` shows when)."
+        "with a refresh token the provider has replaced; no job was started: run `agent-platform subscriptions "
+        "transfer --org <org_id> --program` again after `retry_after` (the dry run with `--dry-run` shows when)."
+    ),
+    ("invalid_argument", "renewal_due_job"): (
+        "The access token of this login became due for its renewal while the move ran, so its item stays pending in "
+        "the job `transfer_id`: after `retry_after` go on with exactly that job, `agent-platform subscriptions "
+        "transfer --org <org_id> --job <transfer_id>` (also on the way back); a new transfer of the same login is "
+        "refused while this one is pending."
     ),
     ("invalid_argument", "program_missing"): (
         "You hold no own subscription login of the second agent program to move (`agent-platform credentials list`); "
