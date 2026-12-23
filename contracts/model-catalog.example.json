@@ -1,5 +1,9 @@
 {
   "version": 1,
+  "first_program_defaults": {
+    "opus": "claude-opus-5-5",
+    "sonnet": "claude-sonnet-5-5"
+  },
   "access": {
     "platform": {
       "default": "deepseek/deepseek-v4.1-flash-1017",

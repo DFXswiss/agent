@@ -127,7 +127,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   for the tasks with live sessions on the device; the runner keeps it (`runner.task_mode`, migration 0053).
   Since the ADR-1417 addendum of 2026-12-21 each entry also carries `turns`, the turn rules of a mode whose next turn the hub gives (`agent_hub.coordinator.turns`): `answer_turn_end`, `quiet_operations` and `wake_on_stopped_child`, null for every mode but `coordinator` and absent from an older hub.
   It is null for `coordinator` too while the task keeps a hand-back and the machine drives no open pull request of it (ADR-1417, "The hand-back").
-  The runner keeps them in `runner.task_mode.turns` (runner migration `20261221181125_task_mode_turns`) and carries them out in the turn-end guard of ADR-497 and the wake of `pings.wake`.
+  The runner keeps them in `runner.task_mode.turns` (runner migration `20261221181125_task_mode_turns`) and carries out `quiet_operations` and `wake_on_stopped_child` in `pings.wake` and `pings.note`.
+  `answer_turn_end` is the hub's decision since ADR-1316 P9b (`agent_hub.movedtarget.store`, a case of such a task is `final` `unanswered`); the runner answers no turn end itself.
 - `agent_runner.modes.drivers`: a driver per mode (`DRIVERS`); `run_once` (reconcile step `mode_drivers`) works each
   due mode once: state in `runner.mode_driver` (take-over from the hub's last reported state on a new device), rate
   budget per GitHub identity (`runner.mode_rate`, 600 per hour for all drivers of the device), the step, its
@@ -147,8 +148,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   elsewhere (section 8).
   The hub takes no driver report for it (`404 not_found`) and sends its `driver` in `task_modes` as null: a state the
   hub keeps for such a mode (the coordinator's, ADR-1417) stays at the hub.
-  For the coordinator the hub sends the mode's turn rules in `turns` instead: the turn-end guard answers no turn end, and the end of `browser.close`, `mac.release`, `subagent.stop`, `workvm.release` or of a child the session stopped itself wakes no session.
-  While the task keeps a hand-back and the machine drives no open pull request of it, `turns` is null: the turn-end guard answers and every such end wakes the session, as without the mode (ADR-1417, "The hand-back").
+  For the coordinator the hub sends the mode's turn rules in `turns` instead: no turn end is answered (the hub's moved-target decision, `agent_hub.movedtarget.store`, since ADR-1316 P9b), and the end of `browser.close`, `mac.release`, `subagent.stop`, `workvm.release` or of a child the session stopped itself wakes no session.
+  While the task keeps a hand-back and the machine drives no open pull request of it, `turns` is null: the hub answers its turn ends (`agent_hub.movedtarget.store` reads the same condition) and every such end wakes the session, as without the mode (ADR-1417, "The hand-back").
 
 ## 8. The mode `auto_merge`
 

@@ -24,6 +24,7 @@ import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
+from agent_hub import github_echo
 from agent_hub.config import ConfigError, load_config
 from agent_hub.github_budgets import hub_meter
 from agent_hub.http import timing
@@ -1083,3 +1084,21 @@ def test_a_hold_holds_every_query_until_the_latest_time() -> None:
 
 def test_iso_writes_gitHubs_form() -> None:
     assert iso(NOW) == "2027-01-15T08:00:00Z"
+
+
+READY = "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { clientMutationId } }"
+
+
+def test_the_echo_takes_a_write_once_the_reader_read_its_streamed_answer(app: GitHubApp, github: GitHub) -> None:
+    """ADR-2032 S1b: `_send` reads every answer as a stream and hands the body it read to the echo; a write whose answer
+    names it counts once that body is read, a mutation GitHub refused with `errors` does not. The double's answers are
+    streams nothing has read, as GitHub's arrive."""
+    github_echo.ECHO.switch(True)
+    comment = json.dumps({"id": 5, "user": {"login": "Reader[bot]"}}).encode()
+    refused = json.dumps({"errors": [{"message": "no"}]}).encode()
+    github.queue("/repos/o/r/issues/1/comments", httpx.Response(201, stream=httpx.ByteStream(comment)))
+    github.queue("/graphql", httpx.Response(200, stream=httpx.ByteStream(refused)))
+    status, _headers, answer = asyncio.run(app._send("/repos/o/r/issues/1/comments", "token t", {"body": "x"}))
+    assert (status, answer) == (201, comment)  # the caller receives the body as GitHub sent it
+    asyncio.run(app._send("/graphql", "token t", {"query": READY, "variables": {"id": "P"}}))
+    assert github_echo.ECHO.open_count() == 1

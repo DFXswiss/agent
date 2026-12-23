@@ -390,6 +390,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.github_mirror",
+      "group": "read"
+    },
+    {
       "action": "read.platform.github_capacity",
       "group": "read"
     },
@@ -482,6 +486,10 @@
       "group": "runner"
     },
     {
+      "action": "session.target_moved",
+      "group": "runner"
+    },
+    {
       "action": "runner.task_wiped",
       "group": "runner"
     },
@@ -516,6 +524,10 @@
     {
       "action": "pr.unattended",
       "group": "pr"
+    },
+    {
+      "action": "session.moved_target",
+      "group": "session"
     },
     {
       "action": "attachment.stored",
@@ -934,6 +946,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.tasks.counts.status",
+      "group": "read"
+    },
+    {
       "action": "read.org.audit",
       "group": "read"
     },
@@ -1126,6 +1142,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.moved_target_rule",
+      "group": "read"
+    },
+    {
       "action": "read.org.pulls_auto_fix",
       "group": "read"
     },
@@ -1308,6 +1328,10 @@
     {
       "action": "read.platform.waiting",
       "group": "read"
+    },
+    {
+      "action": "ghmirror.rebuild",
+      "group": "platform"
     },
     {
       "action": "github.default",
@@ -2168,6 +2192,10 @@
     {
       "action": "read.task.follow",
       "group": "read"
+    },
+    {
+      "action": "task.follow_retry",
+      "group": "task"
     },
     {
       "action": "board.put",

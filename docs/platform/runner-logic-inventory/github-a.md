@@ -533,11 +533,11 @@
 - adr538: P4
 - risk: low
 
-### GA-38  When the conflict watch and the moved-target check run
+### GA-38  When the conflict watch runs
 - where: `src/agent_runner/github/events.py` `TICK_S` (79); scheduled by `src/agent_runner/github/tasks.py` `run_watch` (the task `github_pr_watch`)
 - names: `agent_runner.github.events:TICK_S`, `agent_runner.github.tasks:run_watch`
 - kind: schedule, elect, local-state
-- decides: a tick of the conflict watch and the moved-target check every 120 s after the previous one ended (also the fallback of the fetches of fix orders and notices).
+- decides: a tick of the conflict watch every 120 s after the previous one ended (also the fallback of the fetches of fix orders and notices); the moved-target check that ran after it left the runner with ADR-1316 P9b.
   The branch keeper's own round and candidates (`keeper.run_once`, `candidates`, `CANDIDATES`) were removed by ADR-1316 work package P9a (pull request #1965); the pull requests watched are the hub's assignment.
 - inputs: the device's clock, the events of `github.events` that start a tick early.
 - hub knows today: which links each device watches (`agent_hub/contexts/watch.py` `assigned`); not the device's tick.

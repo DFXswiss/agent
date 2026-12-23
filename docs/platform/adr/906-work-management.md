@@ -474,6 +474,17 @@ the contract changes `contracts/changes/WM-03.md`).
   sub-tasks starts the count again), then the follow ends `failed` (`attempts_exhausted`); key numbers another task took meanwhile end it `failed` (`keys_exhausted`); the sub-tasks
   left stay in their topic, and the next move of the parent starts a new follow (`done` in that request when every
   sub-task has the new topic already).
+  A failed follow can also be taken up again without a move (owner decision: "A retry command of its own for a failed
+  follow job: yes, as a small separate pull request"): `POST /v1/tasks/{task}/follow/retry`, with the right of a move
+  of the task, gives it a new generation, its failed steps 0, no reason and no end, due at once, and the person who
+  retried as its requester (a rule's follow loses its rule and run), all in one statement on its row under
+  `TREE_LOCK`; with no sub-task left off the parent's topic and no frames owed it ends `done` in that request.
+  A follow that runs or is done is refused (`409 conflict`, `follow_not_failed`); the request moves no sub-task, and
+  its audit row `task.follow_retry` names who retried, the reason the follow had failed with and its requester before
+  (`from_kind` `user` or `hub`, and for a rule's follow its `rule_id` and `run_id`, so the rule stays traceable when
+  the hub acted for it); the failed follow stays in the row history (E-66).
+  A follow failed `keys_exhausted` may be retried as well, and fails again after its next step until the topic has
+  numbers for its sub-tasks; the agent tool's `task subtasks-follow-retry` and "Try again" on the task page send it.
   Each follow has a `generation`, one above the follow it replaces; the job ends a follow and counts its failures
   only while the row still has the generation it read, so a move that commits while the job ends the frames of the
   previous follow is never marked `done` with its sub-tasks off the new topic; the task page and the agent tool never
@@ -487,7 +498,8 @@ the contract changes `contracts/changes/WM-03.md`).
   its parent's topic is the next move of the parent, or a write of that sub-task's topic, which takes `TREE_LOCK`
   before its row.
   The follow is the repair of a call of ADR-1191 and runs whatever the feature switch says (ADR-1191 section 6); only
-  its read route, the agent tool's `task subtasks-follow` and the line of the task page belong to the feature.
+  its read and retry routes, the agent tool's `task subtasks-follow` and `task subtasks-follow-retry` and the line of
+  the task page belong to the feature.
   A writer that does not name the task in the setting `hub.subtask_follow` - the previous hub code, a session of the
   owner - still moves the sub-tasks in its update through the trigger `task_subtask_topic`.
   A move under another epic changes the epic every sub-task derives when its row is read: the request records that
@@ -1120,6 +1132,78 @@ What it settled beyond the decision above:
 - **Not built here, with the owner named by the package list:** the timeline page, the dates on the task page and in
   "Create", and the sentence of `task.due` (WM-22); the table columns, groups and import columns of the dates (WM-25);
   the trigger "a due day reached" (WM-14).
+
+**Built by WM-22: the timeline, and the dates on the task page and in "Create"** (pull request #2179; the
+specification is 06-web.md §12.1b).
+
+- *What it is.*
+  The view `timeline` of a topic, `/o/:org/topics/:topic/timeline` (`web/src/ui/screens/timeline/topic-views.ts`, the
+  extension point of section 10, "Built by WM-18"), with its full list `/o/:org/topics/:topic/timeline/all` (also with
+  `?parent=<epic>`); the section `dates` of the task page's detail column (`DatesField.tsx`); the start and the due date
+  in the one capture form (`CaptureWork.tsx`, `captureFields`).
+  The client reads WM-09's route `GET /v1/orgs/{org}/topics/{topic}/timeline` and writes the dates with
+  `PUT /v1/tasks/{task}/fields`; it adds no hub route, table, migration, event kind, audit action, notification kind or
+  command, and no hub call changes (agent-parity.md, row `work-timeline`).
+  The sentence of `task.due` that WM-09 named for this package was built by WM-17 already
+  (`web/src/core/notifications/work-kinds.ts`, section 10, "Built by WM-17"); this package adds none.
+- *Settled here because the design left it open.*
+  1. The reader's day is the hub's: the client computes no "today".
+     A read without a period gets the hub's 91 days from
+     the reader's day (WM-09), and the page takes the start of that window as "today" - for the mark on the axis and
+     for "Today", which drops the period from the address again.
+     The read names the reader's zone in `tz` and is made again for the UTC day once the hub refused the zone, as every
+     read of the per-reader object does (`core/work/zone.ts`).
+     Only the newest read of a page writes its answer: each read of the epics or of an epic's children takes a ticket,
+     and an older read answered after a newer one - another period, a read again after a move - or after the page went
+     is dropped.
+     The topic shell already starts anew for another organization or topic (`TopicShell`, WM-18), so both screens
+     are mounted anew then; only a change of `?parent=` keeps the full list mounted, so the full list is keyed by its
+     epic as well and starts again from its first page.
+     The organization and topic part of both screens' keys is a second guard that does not rely on the shell.
+  2. The zooms are a number of days shown at once - weeks 28, months 91 (the hub's default window), quarters 364 - and
+     the period is `?from=` in the address (`?zoom=` for a zoom other than months), so a period is a link.
+     "Earlier" and "Later" page by a whole period; nothing scrolls sideways (C12), also on a phone, where the bars
+     stand below the names.
+  3. The landing page shows the hub's first ten epics by rank (C3) with "Show all {n}" to the full list; an epic's
+     children are closed until asked for (C6) and then show the first ten of the period with "Show all {n} children"
+     to the full list of that epic.
+     The full list reads pages of 100 by the hub's cursor ("Load more"), searches key and title (titles are sealed,
+     D-906-11 case 1) and orders by rank, or by start once every page is read - an order of the pages read so far would
+     look like an order of the whole list.
+  4. A bar has two handles: the one at its start moves the whole bar (both dates by the same days, one write), the one
+     at its end moves the due date.
+     They are the shared drag and drop of WM-06 with the days of the period as its places: Space lifts, the arrows go
+     day by day, Space or Enter drops, Escape puts it back, by pointer and touch the same.
+     A span the hub derives from the children is no date of the epic: it is drawn dashed, has no handle and is changed
+     on the children.
+     A bar shows its drop place with the pending mark until the hub answered; then every page shown is read again, so
+     the spans and the links are the hub's, or the bar stands at its old place with the refusal in words - a start
+     after the due date in its own sentence, every other refusal in the shared one.
+     An item of the drag and drop is named by its task first ("PAY-1 Payments revamp (due date)"), so every shared
+     sentence that starts or ends with it reads right.
+  5. The arrows are drawn between the bars the chart shows, measured where they stand; each row also names its
+     dependencies in words (the link's description), a late one as late, so no arrow is the only way to know one.
+     On a phone, where the bars stand below the names and an arrow would cross them, the words are shown instead of
+     the arrows.
+     The axis names every second Monday in the month view, the months in the quarter view (the period names the
+     years), and every second mark on a phone; each mark is a short line below the names.
+  6. The dates of the task page change in a small form of two native date fields (1900 to 2999), opened by "Change
+     dates"; "Save" sends only what changed, an emptied field clears its date; the form says a start after the due date
+     before it sends anything, and the focus goes back to "Change dates" at once and stays there while the write waits.
+     The capture form takes the two dates in the same write as type and parent, sends none while the start is after the
+     due date, and keeps them when the type changes; the failed write after a capture names the dates as well.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, the two routes are the not-found page, the view is not in the topic's navigation,
+  the task page has no section `dates`, the capture form has no date fields, and nothing of this package is read.
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full list uses the sub-page shell and is entered into the one-place
+  check; both pages are measured by the volume gate (`web/e2e/volume/timeline.spec.ts`; the data set gives the first
+  topic 150 epics with their dates and 100 `blocks` links, `timeline_*` of `scripts/hub_test_volume.py`).
+  They enter the page budget (`HELD`) with the numbers of a run of the volume gate, which only a person starts.
+  The view, its full list and the area `timeline` of the texts load on first use.
+- *Design acceptance.* [design-acceptance/WM-22](../design-acceptance/WM-22/README.md).
+- *Reused and added:* section 13, "Reused and added by WM-22".
+- *Exceptions to the invariants:* none.
 
 ### 6. The query language
 
@@ -1823,6 +1907,97 @@ What it settled:
   Only a query the organization's names resolve now is saved, as the agent tool's `task filter save` refuses any other (`query_invalid`): the page offers "Save query as filter" only for an applied query without a refusal whose keys the hub has resolved, and a new query of a filter is checked the same way; a rename or a share keeps the stored query as it is.
 - **Design acceptance.** [design-acceptance/WM-11a](../design-acceptance/WM-11a/README.md).
 - **Left to WM-11b:** the query in the header search of WM-18 (`ui/shell/header`), which does not exist on develop yet.
+
+**Built by the package WM-11b** (pull request #2056; the rest of WM-11: the query in the header search of WM-18, section 10 "Top bar": "a search, which takes a key, a title or a query").
+With it WM-11 is complete: its parser against the shared vectors, the query field with completion, which sends the reader's zone, and the saved filters came with WM-11a; the query in the header search comes here.
+What it settled:
+
+- **No route, no table, no contract, no command, no new hub call.**
+  The header search reads, for a query, the organization's sealed names that the query field of the task overview reads
+  (`GET /v1/scopes/{scope}/events` of the kinds of topics, labels, custom fields, key prefixes, types, workflows,
+  resolutions and the profiles of people and workgroups), each read shared with that field, and the key of a task a
+  query writes through the resolution the field uses; it asks the hub for no task list and no count.
+  These reads start only while the text is a query the parser takes (`QueryResolver`, mounted only then), also one
+  without a mark, whose query option depends on them; a field at rest, a title, a key and a number read none of them.
+- **A query is the fifth kind of a search text** (`classifySearch` of `core/work/search.ts`, beside empty, key, number and title): a text the parser of WM-11a takes, or a text it refuses that holds an operator of the language or one of its keywords written in capitals as a word of its own (`queryMarked`).
+  Any other text the parser refuses is a title, as before; a key or a number keeps its own search.
+  A text the parser takes without such a mark (`urgency is empty`, `order by urgency`, `topic in (Payments)`) may as
+  well be a title, since the parser takes the keywords in lower case too: its title search stays the first option, so
+  Enter does what it did before WM-11b, the query is the second option once the resolver takes it, and a text the
+  resolver refuses is simply a title, never said as a refused query.
+  The rule keeps a title that holds an English word such as "is", "and" or "in" a title first, and says a mistyped
+  marked query as a refused query instead of searching it as a title in silence.
+- **The header search leads a query on, it runs none.**
+  A marked query the resolver takes with the organization's names (`useQuery` of WM-11a) is the one option, "Find the
+  tasks of this query on the task overview" (an unmarked one the second, above), which leads it to the query field of the overview with the text in the fragment
+  (`#query=`, `overviewQueryPath`): the overview is the one place that applies a query - its hub part with the reader's
+  zone, the rest over the loaded rows, one zone for both - and the place of its saved filters, so the header shows no
+  second list of tasks.
+  The text never reaches a request address, a log or storage.
+- **A refused marked query is said and never led on.**
+  The refusal of the parser or the resolver stands in the status of the search with the character or the field it
+  concerns, in the words of the query field ("This is no query: …"), the field is marked invalid, the polite live
+  region of the search says it once the typing rests, and the one option is the title search of the same text, which
+  may have been a title; Escape closes the listbox and nothing else.
+  While the names are read or the keys a query writes are resolved, no query is offered: a query resolved before its
+  names are read would be refused for a name not read yet; the title search of an unmarked text is offered at once,
+  and its status counts it meanwhile.
+  Names that could not be read - a failed read, or a log of the organization the browser refused, which is never
+  verified - end the wait: a marked query says so and offers the title search, an unmarked text stays a title.
+  So does a log not verified yet once the names are read (a failed read of the log is tried again with a pause):
+  the status says that the names are still being checked, beside the title search, and the query is offered once the
+  log is verified.
+- **No completion in the header.**
+  Section 6 puts the completion of fields, operators, values and functions on the task overview; the header search jumps, and a query is completed and changed in the query field it is led to.
+- **Design acceptance.** [design-acceptance/WM-11b](../design-acceptance/WM-11b/README.md).
+
+**Built by the package WM-25a** (pull request #2181; the first part of WM-25, the statements of the Context table it
+turns for the web client: ADR-455 §6 and the filters of §5, 06-web.md §5.1a; invariant 7).
+
+- **The table's ranges are the hub's.**
+  While `work_management` is on, the ranges of the task table over the number, the creation and the last activity -
+  in every mode of the task overview, which applies the table's filters to the list as well - are clauses of the
+  query's hub part (`hubRangeClauses`, `withTableQuery` of `web/src/core/tasks/table.ts`), joined with the hub part of
+  the query field under one `AND`; the list and the counters send them with the reader's zone (`tz`, which every list
+  request names while the switch is on), so the hub evaluates a day range for the reader's day (invariant 15) and the
+  counters count it.
+  The browser applies them no more (`OverviewScreen.tsx`, `TableView.tsx`); a range with a problem narrows nothing at
+  the hub either (`checkRange`).
+  A day range (creation, last activity) goes to the hub only while the zone the requests name is the browser's own
+  (`ownZone` of `web/src/core/work/zone.ts`): the zone it reports has the hub's form and the hub has not refused it.
+  A browser that reports another form (`CET`: `browserZone` names UTC) or a zone the hub refused would get the hub's
+  day of another zone than the times the table shows, so its day ranges stay the browser's, by the day of its own
+  clock, exactly as with the switch off, and only the number range goes to the hub (`hubRangeMode`, mode `numbers`);
+  a refusal is told to the page (`onRefused`), which then reads the list and the counters again without the day
+  clauses.
+  The counters then do not narrow by a day range, as before this package for every range the browser applies.
+  While a day range goes to the hub, its days are the ones the hub takes, of the years 1900 to 2999
+  (`agent_hub.tasks.days.DAY_MIN`, `DAY_MAX`; `isDay` of `web/src/core/work/days.ts`): a day outside them - also a
+  partly typed year such as `0202` - is a problem of its bound (`min` or `max`), marked at the input, sent as no clause
+  and refused when a view is saved (`range_invalid`), so the hub never refuses the list or the counters for a bound the
+  browser took; a view or a link that carries such a bound opens with its rows and the marked problem.
+  The number takes what the hub's query takes as well (a safe integer of 1 or more within `NUMBER_MAX`).
+  A query field at the bounds of a hub tree (8192 characters, 8 levels, 50 clauses) that the ranges would push past
+  them is sent alone, and the ranges then stay the browser's over the loaded rows (`hubRangesFit`); the bounds are
+  measured on the tree the list and the counters send, with the clause of "only open tasks" the list key adds.
+  A range over a sealed value - a date or integer custom field - stays the browser's (D-906-11).
+  Off, every range filters the loaded rows as before and takes any calendar day (invariant 11); so does a day range the
+  browser keeps.
+- **The sorts are not sent yet.**
+  Invariant 7 makes a sort over a value the hub holds the hub's, and the hub's order of a query part exists (WM-10);
+  no index serves it, so every page reads and sorts every task of the workgroup (about 190 ms at 100,000 tasks in a
+  state of the measurement that #2186 corrected, so an upper bound; hub-call-inventory `V16`), and the order by a time
+  sorts by `date_trunc('milliseconds', …)`, which PostgreSQL cannot index.
+  So the table keeps its sorts (three descending hub orders, the rest over the loaded rows) until a hub package
+  repairs the order; this is the open part of WM-25 with the group counts (§5a), the new fields' columns, groups,
+  history entries and import columns, and the agent tool's list.
+- **No hub call is added or changed**; the ranges were measured through the served hub (hub-call-inventory `V16`):
+  eleven kinds of range at 100,000 tasks in a workgroup on develop's indexes, and the list answers within 100 ms in
+  every cell, the slowest request 41.3 ms; the counters with the same ranges at most 88.4 ms.
+  The counters of the plain overview already pass 100 ms in single requests at 100,000 tasks (117.3 ms, V67), and this
+  package sends the counters with a range's conditions on each change of a range, more requests of a kind at the
+  bound; their repair, counts the hub keeps as tasks change, is a hub change of its own.
+- **Design acceptance.** [design-acceptance/WM-25a](../design-acceptance/WM-25a/README.md).
 
 ### 7. Reports and dashboards
 
@@ -2961,6 +3136,141 @@ of work management").
 - *Reused and added:* section 13, "Reused and added by WM-18".
 - *Exceptions to the invariants:* none.
 
+**Built by WM-19a: the issue types and the resolutions of an organization** (pull request #2180; the specification is
+06-web.md §12.1c).
+
+- *What it is.*
+  The first part of WM-19 ("Configuration pages"): the organization's configuration that sections 1 and 2 name for
+  WM-19 and that needs no topic - the issue types of the organization and its resolutions - as two pages of the category
+  "Organization" ("Sidebar": "the organization's configuration … get their pages in the same tree"), each with its full
+  list: `/o/:org/settings/issue-types` (`/all`) and `/o/:org/settings/resolutions` (`/all`), routes of the feature.
+  The parts are `web/src/ui/screens/work-config/` (`IssueTypesScreen`, `ResolutionsScreen`, `hooks.ts`, `parts.tsx`,
+  `nav.ts`, `routes.tsx`) and `web/src/core/work/config.ts`.
+  No hub route, table, migration, event kind or command is added and no hub call changes; the browser newly calls
+  `PUT /v1/orgs/{org}/issue-types/{type_id}` with `…/archive` and `…/unarchive`, `PUT /v1/orgs/{org}/resolutions/{resolution}`
+  with `…/archive` and `…/unarchive`, `GET /v1/orgs/{org}/resolutions?archived=true`, and writes the sealed `type.profile`
+  and `resolution.profile` through `POST /v1/events` (agent-parity.md, rows `issue-types` and `workflows`).
+- *What WM-19 still holds* (WM-19b and later, from the same package row): a topic's settings - its workflow with the
+  mapping of a status that goes, the types it offers, its key prefix and the start of its keys -, the workflow editor,
+  and a topic's boards with their quick filters and the unit they count in.
+- *Settled here because the design left it open.*
+  1. **WM-19 in parts.**
+     The package row names five configuration areas over four sections; like WM-11 (a and b) and
+     WM-16 (a and b), it is built in parts that each stand alone behind the switch, the organization's lists first
+     because every topic setting and the workflow editor offer from them.
+  2. **The row first, then the name**, as the agent tool's `type save` and `resolution save` write them: the hub refuses
+     what it refuses (a bound, a right) before a name is sealed, a new object's ID is chosen once by the client so a
+     repeated save after a lost answer is the same object, and a name that could not be stored leaves a row the page
+     names in words and offers to name again - never a name without a row.
+  3. **A resolution moves by its row's menu, one step at a time**, written as the positions 0, 1, … of the new order,
+     only where a position changes: the hub's route sets one position, a list written without positions (all 0) gets
+     distinct ones, and two writes suffice for a list that already counts up; a refused write leaves the order the hub
+     holds, which the page reads and says.
+     Drag and drop (WM-06) is not used here: the list is short (at most 20 live) and a menu is the keyboard way the design names for every drag.
+  4. **What a page lists.**
+     The landing page lists the live rows (the ones a topic and the status button offer), the
+     full list every stored one with the archived ones marked; the own types are ordered by name as the agent tool
+     orders sealed names, the resolutions by the hub's order, which is what every workflow offers.
+  5. **The live bounds are said, not offered**: at 50 live own types and 20 live resolutions (the hub's `LIVE_TYPES`,
+     `LIVE_RESOLUTIONS`) the page says the bound instead of "New …"; a restore beyond it is the hub's refusal, said in
+     words.
+  6. **The focus after a row left the list**: the line that says what happened takes the focus when it fell to the
+     page's body, never when the person moved it elsewhere.
+     A row's menu of these pages opens above its button where below it the phone's bottom navigation, the viewport or
+     the scroll frame that clips it would cover its last entries and above it, 8 px from the button, it stays inside
+     that frame (`opensUp` of `ui/calm/ActionGroup.tsx`; found by the end-to-end run on the short phone).
+     It is an opt-in of the shared menu (`flipUp` of `ActionGroup` and `RowMenu`) that only the rows of these pages set:
+     every other menu opens below as before, so nothing changes while the switch is off (invariant 11).
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, the routes are the not-found page, the entries do not render and nothing is read; a
+  reader without the organization's scope sees no entry and, at the address, that the configuration is open to members
+  only (invariant 16).
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full lists use the sub-page shell, are entered into the one-place check
+  and measured by the volume gate (`e2e/volume/work-config.spec.ts`; the volume data give the organization 100 own types
+  and 100 resolutions, the stored bounds).
+- *ADR-1191.*
+  The eight routes it calls were measured through the served hub at the stored bounds: at most 11.5 ms, 0
+  requests and statements over 100 ms (hub-call-inventory `M-PR2180`).
+- *Design acceptance.* [design-acceptance/WM-19a](../design-acceptance/WM-19a/README.md).
+- *Reused and added:* section 13, "Reused and added by WM-19a".
+- *Exceptions to the invariants:* none.
+
+**Built by WM-19b: the settings of a topic** (pull request #2182; the specification is 06-web.md §12.1e).
+
+- *What it is.*
+  The second part of WM-19: a topic's settings as the view "Settings" of the topic's shell,
+  `/o/:org/topics/:topic/settings` (the last view, through the extension point of section 10, "Topic views"), with the
+  full list of the topic's types `/o/:org/topics/:topic/settings/types`, routes of the feature.
+  It shows the workflow the topic uses with the hub's numbers, sets and changes the topic's key prefix (the sealed
+  `topic.key` with its former prefixes, section 2), says whether the numbers are started, and keeps the list of the
+  types the topic offers: hide, offer, move and add, each storing the whole list.
+  The parts are `web/src/ui/screens/topic-settings/` and `web/src/core/work/topic-settings.ts`.
+  No hub route, table, migration, event kind or command is added and no hub call changes; the browser newly calls
+  `GET /v1/orgs/{org}/topics/{topic}/work`, `GET /v1/orgs/{org}/workflows/{workflow}`,
+  `GET /v1/orgs/{org}/topics/{topic}/types` and `PUT /v1/orgs/{org}/topics/{topic}/types`, and writes the sealed
+  `topic.key` through `POST /v1/events` (agent-parity.md, rows `workflows` and `issue-types`).
+- *What WM-19 still holds* (from the same package row, each a part of its own behind the switch):
+  WM-19c, the workflow editor (statuses, transitions and their names, the archive of a status);
+  WM-19d, a topic's boards with their quick filters and the unit they count in;
+  and the two writes of a topic's settings this part leaves out (point 1).
+- *Settled here because the design left it open.*
+  1. **No write over 100 ms is offered.**
+     The change of a topic's workflow (with the mapping of the statuses that go) and the start of its key numbers are
+     over 100 ms at volume (hub-call inventory [V-PR2182](../hub-call-inventory/V-PR2182.md): 1,300.6 ms warm median at
+     100,000 tasks; [V-PR2182-b](../hub-call-inventory/V-PR2182-b.md): 519.4 ms at 100,000 tasks, over 100 ms from about
+     21,000), because each moves or numbers the topic's tasks inside its request.
+     The page shows both states and offers neither; they stay the agent tool's (`topic workflow`, `topic keys-start`)
+     until a hub package records the request and moves or numbers in small steps in a job, as `workitems.follow` does
+     since V39.
+     The archive of a status in the workflow editor moves tasks the same way, which is why WM-19c waits for the same
+     repair.
+  2. **The topic's list starts from the default one.**
+     A topic without a list of its own offers the five built-in types and every live own type; its first change stores
+     that list, in that order, with the change applied, so nothing a topic offered silently goes.
+     A type is not hidden when no offered entry the hub counts would remain - a built-in type or a live own type, as
+     `store.offered` counts them -, because a list that offers only own types archived since offers like no list, every
+     type; such a list is said in a sentence of its own.
+  3. **Each action applies to the list the hub holds right before its write.**
+     The hub keeps no version of a topic's list, so a list built from the page's earlier read would silently undo
+     another admin's (or the agent tool's) change made since.
+     Every action (hide, offer, move, add) reads the list again - and, for a topic without a list, the organization's
+     issue types, whose live own types the first list starts from -, applies itself by the type, never by an old place,
+     and is refused in words when the type is no longer in the list or the action no longer applies; the rows' actions
+     wait until the page's read after the write answered.
+     A write that lands between that read and the page's write is still lost; only a version on the hub route
+     `PUT /v1/orgs/{org}/topics/{topic}/types` closes that window, a hub follow-up outside this package.
+  4. **The prefix as the agent tool writes it**: typed in any case and stored in capitals, the old prefix kept as the
+     newest former one (at most ten), refused in words when another topic holds or held it, and a key this browser
+     cannot open is refused instead of replaced (`locked`).
+     The key is read as the agent tool (`taskkeys.topic_keys`) and the sidebar read it: the newest body in its contract
+     wins (the two fields, former prefixes each once, `taskkeys.fits`), a newer one out of form is passed over, so the
+     view, the prefixes taken and the next key written never drop a prefix that still names tasks.
+     An event this browser cannot open after the last body in form makes the prefix unreadable on the page, as in the
+     agent tool; the sidebar, unchanged here, takes only events it could check and shows the older prefix.
+  5. **A view, not a page of the organization's tree**: a topic's settings live in the topic's page bar next to its
+     other views, where its tasks are, and only an admin of the organization's scope changes them; a member reads them.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, the view is not offered, its address and the full list are the not-found page and
+  nothing is read; a reader without the organization's scope is told that the configuration is open to members only
+  (invariant 16).
+  It reuses WM-19a's parts unchanged (`flipUp`, the notice line, the hold until the re-read); no shared component
+  changes.
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full list uses the sub-page shell, is entered into the one-place check
+  and measured by the volume gate (`e2e/volume/topic-settings.spec.ts`; the volume data give a topic a list of 55
+  entries, every built-in and every live own type).
+- *ADR-1191.*
+  The four routes it calls were measured through the served hub at 100,000 tasks of the topic, the workflows at their
+  live bounds and a list of 55 entries: at most 5.1 ms, 0 requests and statements over 100 ms (hub-call-inventory
+  `M-PR2182`).
+  The read of each action right before its write (point 3) is a further request of the same routes, the list
+  (`GET …/topics/{topic}/types`, `M-PR2182`) and, without a list, the issue types (`M-PR2180`), each measured on its
+  own; no route changes.
+- *Design acceptance.* [design-acceptance/WM-19b](../design-acceptance/WM-19b/README.md).
+- *Reused and added:* section 13, "Reused and added by WM-19b".
+- *Exceptions to the invariants:* none.
+
 ### 11. The feature switch per environment
 
 **Decision.**
@@ -3431,6 +3741,121 @@ reused element of the web client a file of the package imports it and uses it be
 - New beside an existing element: the header search
   - Existing element: the title search of the task overview (`web/src/ui/screens/tasks/OverviewScreen.tsx`, 06-web.md §5.1a)
   - Its different job: the header search jumps to one task from anywhere (a key, a number) and leads a title to the overview's search; the overview's search filters that page's list
+
+**Reused and added by WM-22** (pull request #2179; places as on its branch).
+
+- Reused: the hub's timeline of WM-09 (`GET /v1/orgs/{org}/topics/{topic}/timeline`), read with the reader's zone `readerZone`, `servedZone`, `markRefused` and `zoneRefused` (`web/src/core/work/zone.ts:36`, `:59`, `:51`, `:41`), its rows and readers stored with `putTasks`, `isTaskRow` and `putListReaders` (`web/src/core/store/slices/tasks.ts:371`, `:249`, `web/src/core/work/reader.ts:67`)
+  - For: the timeline's read, the same zone rule as every read of the per-reader object
+- Reused: the one write of the hub fields `putFields` and `WorkFields` (`web/src/core/tasks/tickets.ts:279`, `:170`), on the task page through `useFieldWrite` (`web/src/ui/screens/task/work/useFieldWrite.ts:20`) with `DetailItem`, `refusedText` and `useTaskWords` (`web/src/ui/screens/task/work/parts.tsx:60`, `:39`, `:17`)
+  - For: the dates of a moved bar, of the section "Dates" and of "Create"; `WorkFields` gains `start_date` and `due_date`
+- Reused: the one drag and drop of WM-06 `useDragDrop`, `DragHandle`, `dropZone`, `PendingMark`, `Refusal`, `RefusalBox`, `Announcer` and `refusalText` (`web/src/ui/work/DragDrop.tsx:146`, `:419`, `:404`, `:738`, `:781`, `:823`, `:733`, `:393`) with `placeOf` and `refusalOf` (`web/src/core/work/dnd.ts:76`, `:84`)
+  - For: moving a bar or its due date, the days of the period as its places; no second behaviour
+- Reused: the shared parts `Progress` (`web/src/ui/work/Progress.tsx:48`), `TaskKey` (`web/src/ui/work/TaskName.tsx:50`), `taskWords` (`web/src/core/work/label.ts:32`),
+  `RowTypeIcon` (`web/src/ui/work/TicketParts.tsx:21`), `useReader` (`web/src/ui/work/hooks.ts:127`), `selectRowsOf` (`web/src/core/work/children.ts:78`), `useOrgView`, `useTitle` and `useTitles` (`web/src/ui/screens/tasks/hooks.ts:28`, `:44`, `:127`)
+  - For: a row of the timeline and of its full list: the key before the title, the type, the overdue state and the progress of the children, the writer's right
+- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:184`), `ToggleGroup` (`web/src/ui/responsive/ToggleGroup.tsx:24`), `FailedRead` (`web/src/ui/screens/task/work/TaskOfPage.tsx:24`)
+  - For: the timeline, its zoom, its failed reads and its full list
+- Reused: the extension point of a topic's views `topicViews` (`web/src/ui/work/topicViews.tsx:51`) with `useTopicView` (`web/src/ui/screens/topics/context.ts:19`),
+  the detail column's `DETAIL_SECTIONS` (`web/src/ui/screens/task/work/DetailColumn.tsx:125`), the capture form `CaptureForm` and `CaptureWork` (`web/src/ui/screens/tasks/CaptureForm.tsx:134`, `web/src/ui/screens/tasks/CaptureWork.tsx:78`) with `captureFields` (`web/src/core/work/capture.ts:75`), the closed list ids `LIST_IDS` (`web/src/core/lists/ids.ts:3`)
+  - For: the view `timeline`, the section `dates`, the dates of "Create" (`captureFields` takes them, `captureDatesProblem` at `web/src/ui/screens/tasks/CaptureWork.tsx:288` holds the capture while they are out of order) and the list id `topic.timeline`
+- Changed: the look of a button and a field of the time section `BUTTON` and `FIELD` (`web/src/ui/screens/task/work/TimeField.tsx:73`, `:75`) are exported, unchanged
+  - For: the section "Dates" in the same look as the section beside it, no copy
+- Added: the calendar days `isDay`, `dayNumber`, `addDays`, `daysBetween`, `weekday`, `formatDay`, `formatMonth`, `fieldDay` and `datesProblem` (`web/src/core/work/days.ts:16`, `:22`, `:33`, `:36`, `:39`, `:42`, `:71`, `:55`, `:62`)
+- Added: the timeline's read and writes `timelineOf`, `timelinePath`, `loadTimeline`, `windowOf`, `movedDates`, `ownDates` and `writeDates` (`web/src/core/work/timeline.ts:109`, `:149`, `:163`, `:193`, `:199`, `:208`, `:214`)
+- Added: the timeline `TimelineScreen`, `useTimelinePage`, `TimelineChart`, `Arrows` and `measureArrows` (`web/src/ui/screens/timeline/TimelineScreen.tsx:248`, `:190`, `:456`, `:989`, `:958`),
+  its parts `shownSpan`, `placeSpan`, `ticksOf` and `spanWords` (`web/src/ui/screens/timeline/TimelineScreen.tsx:111`, `:137`, `:153`, `:168`), its full list `TimelineAllScreen` (`web/src/ui/screens/timeline/TimelineAllScreen.tsx:115`),
+  the discovery files `routes` and `topicViews` (`web/src/ui/screens/timeline/routes.tsx:13`, `web/src/ui/screens/timeline/topic-views.ts:7`), the lazy text area `timeline` (`web/src/core/i18n/lazy/timeline.ts`)
+- Added: the section `DatesSection` (`web/src/ui/screens/task/work/DatesField.tsx:25`)
+- Added: the data of the tests `seedTimeline` (`web/e2e/helpers/work.ts:208`) and of the volume gate `timeline` (`scripts/hub_test_volume.py:1471`)
+
+**Reused and added by WM-11b** (pull request #2056; places as on its branch).
+
+- Reused: the parser of WM-11a, `parsedQuery` and `isProblem` (`web/src/core/query/search.ts:118`, `:129`), with its tokens `tokens` and operators `COMPARE` (`web/src/core/query/parse.ts:167`, `:44`)
+  - For: whether a search text is a query, and the refusal of a text that is none
+- Reused: the query of the task overview `useQuery` (`web/src/ui/screens/tasks/useQuery.ts:39`), its words of a refusal `useProblemText` (`web/src/ui/screens/tasks/QueryBar.tsx:52`) and the query field's key in the fragment `QUERY_TEXT_KEY` (`web/src/core/calm/query.ts:14`)
+  - For: a query resolved with the organization's names and its keys as the query field resolves it, said in the query field's words, and led to that field
+- Reused: the reads of the names `loadTopics` (`web/src/core/tasks/tickets.ts:495`), `loadLabels` (`web/src/core/tasks/labels.ts:83`), `loadFieldDefs` (`web/src/core/tasks/fields.ts:237`),
+  `loadWorkNames` and `loadResolutionNames` (`web/src/core/work/names.ts:125`, `:186`), the shared pull `pullOnce` (`web/src/core/tasks/pull.ts:91`) of `PROFILE_KINDS` (`web/src/core/tasks/directory.ts:27`),
+  and the verified log `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`)
+  - For: whether the names a query reads are read (`useNamesRead`), each read shared with the query field, no read of its own
+- Reused: the search of WM-18, `SearchBox` with its listbox, status and `LiveRegion` (`web/src/ui/work/HeaderWork.tsx:191`, `web/src/ui/a11y/LiveRegion.tsx:14`), `overviewSearchPath` and `optionsForm` (`web/src/core/work/search.ts:85`, `:96`)
+  - For: the option of a query, the refusal in the status and its announcement, the title search of a refused or an unmarked query, the first option of an unmarked one
+- Changed: `SearchText` and `classifySearch` (`web/src/core/work/search.ts:32`, `:71`): the fifth kind `query`, with `marked`; a key, a number and a title keep their search
+- Added: `queryMarked` with `MARK_WORDS` (`web/src/core/work/search.ts:56`, `:49`), `overviewQueryPath` (`web/src/core/work/search.ts:90`)
+- Added: `useNamesRead` with `NamesRead` (`web/src/ui/work/HeaderWork.tsx:122`, `:112`), `QueryResolver` with `Resolution` (`web/src/ui/work/HeaderWork.tsx:162`, `:147`), mounted only while the text is a query the parser takes, so the names are read for a query alone
+- Added: the texts `search.query`, `search.query-refused`, `search.query-unread` and `search.query-unverified` of the area
+  `worknav` (`web/src/core/i18n/lazy/worknav.en.json:29`, `web/src/core/i18n/lazy/worknav.de.json:29`); changed: `search.placeholder` (`web/src/core/i18n/lazy/worknav.en.json:25`)
+
+**Reused and added by WM-19a** (pull request #2180; places as on its branch).
+
+- Reused: the sealed events of the organization, `changeOrgEvent`, `readKindToStart`, `newestByRef` and `refLocked` (`web/src/core/tasks/org-events.ts:308`, `:219`, `:408`, `:273`)
+  - For: a name read to the start at every visit, the newest name of a row, a locked name said in words, a rename that reads the newest name first
+- Reused: `RESOLUTION_KIND`, `TYPE_KIND` and `orgScope` (`web/src/core/work/names.ts:137`, `:22`, `:102`), the own types `ownTypes` (`web/src/core/work/types.ts:16`) and `putTypes` (`web/src/core/store/slices/work.ts:53`)
+  - For: the kinds of the names, the reader without the organization's scope (invariant 16), and the store's own types every type icon reads, filled by the page's read
+- Reused: the codes `ICONS`, `COLORS` and `LEVELS` (`web/src/core/work/codes.ts:31`, `:52`, `:15`) and the drawings `TypeIcon`, `IconOfCode` and `COLOR_TEXT` (`web/src/ui/work/TypeIcon.tsx:52`, `:78`, `:22`)
+  - For: the choice of a type's level, icon and colour and the icons of the rows
+- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `Overview` and `OverviewList` (`web/src/ui/calm/Overview.tsx:58`, `:158`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:184`), `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`)
+  - For: the landing pages with ten rows at most, the full lists with their search, the failed read and "Reload", the row's actions
+- Reused: the one dialog `Sheet` and `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`), `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`), `useReason` (`web/src/ui/settings/sections/github/reason.ts:10`), `workManagementOff` and `WORK_ROUTE` (`web/src/core/work/features.ts:36`, `:51`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`)
+  - For: the dialogs of a type and a resolution, whether the person is an admin, a refusal in words, the switch, the pages as lazy chunks
+- Changed: `ActionGroup` and `ActionGroupProps` (`web/src/ui/calm/ActionGroup.tsx:103`, `:24`) with the added opt-in `flipUp` and `opensUp`, `clippingFrame` and `MENU_GAP` (`web/src/ui/calm/ActionGroup.tsx:81`, `:96`, `:71`): an opted-in menu opens above its button where below it the bottom navigation, the viewport or the clipping frame would cover it
+- Changed: `RowMenu` and `RowMenuProps` (`web/src/ui/calm/RowMenu.tsx:25`, `:15`), which pass `flipUp` on; only the rows of these pages set it, every other menu opens below as before
+- Added: `parseResolutionRows`, `parseIssueTypes`, `readResolutions`, `readIssueTypes`, `readConfigNames` (`web/src/core/work/config.ts:81`, `:94`, `:125`, `:134`, `:147`), `ConfigName`, `configName`, `configNames`, `checkedName`, `writeConfigName` (`web/src/core/work/config.ts:153`, `:160`, `:170`, `:179`, `:186`)
+- Added: `putResolution`, `putIssueType`, `archiveConfig`, `nextPosition`, `moveWrites`, `CONFIG_KIND` (`web/src/core/work/config.ts:197`, `:218`, `:232`, `:255`, `:268`, `:283`), `RESOLUTIONS_LIVE_MAX` and `TYPES_LIVE_MAX` (`web/src/core/work/config.ts:38`, `:39`)
+- Added: `CONFIG_ROWS_MAX`, `POSITION_MAX`, `NAME_MAX` (`web/src/core/work/config.ts:34`, `:42`, `:45`), `ResolutionRow`, `BuiltInRow`, `OwnTypeRow`, `IssueTypes`, `TypeFields` (`web/src/core/work/config.ts:48`, `:55`, `:62`, `:71`, `:211`)
+- Added: `useConfigPage`, `ConfigPage`, `ConfigRead`, `readView`, `useConfigNames` (`web/src/ui/screens/work-config/hooks.ts:41`, `:27`, `:22`, `:83`, `:93`), `nameText`, `Notice`, `NoticeLine`, `NotOpen` (`web/src/ui/screens/work-config/parts.tsx:28`, `:34`, `:47`, `:90`)
+- Added: `writeCode`, `NAME_LOCKED`, `INPUT`, `SECTION`, `SECTION_TITLE` (`web/src/ui/screens/work-config/parts.tsx:13`, `:18`, `:21`, `:24`, `:25`)
+- Added: `IssueTypesScreen`, `IssueTypesAllScreen`, `TypeDialog`, `useTypes`, `TypeRow` (`web/src/ui/screens/work-config/IssueTypesScreen.tsx:437`, `:539`, `:130`, `:348`, `:79`), `ResolutionsScreen`, `ResolutionsAllScreen`, `ResolutionDialog`, `useResolutions`, `ResolutionRowView` (`web/src/ui/screens/work-config/ResolutionsScreen.tsx:355`, `:449`, `:100`, `:233`, `:72`)
+- Reused: the rule that hides a page of work management of the organization, `topicsHidden` (`web/src/ui/screens/topics/nav.ts:11`)
+  - For: the two entries, hidden while the switch is off and for a reader without the organization's scope (invariant 16)
+- Added: `nav` (`web/src/ui/screens/work-config/nav.ts:9`), `routes` (`web/src/ui/screens/work-config/routes.tsx:14`), the texts of the area workconfig, from `not-open` on (`web/src/core/i18n/lazy/workconfig.en.json:2`, `web/src/core/i18n/lazy/workconfig.de.json:2`) and `page.issue-types` (`web/src/core/i18n/catalog/shell.en.json:57`)
+
+**Reused and added by WM-25a** (pull request #2181; places as on its branch).
+
+- Reused: the table's filters `ColumnFilter` and `RangeFilter` (`web/src/core/tasks/table.ts:123`, `:130`) and the columns the hub filters already `HUB_COLUMNS` (`web/src/core/tasks/table.ts:55`)
+- Changed: the check of a range `checkRange` (`web/src/core/tasks/table.ts:183`) takes the mode of the page: a day of a range the hub evaluates is one of the hub's years, `isDay` (`web/src/core/work/days.ts:16`)
+- Changed: the saving of a view `namedBody` (`web/src/core/tasks/views.ts:418`) checks with the mode of the person, `rangeMode` (`web/src/core/tasks/views.ts:46`) with the switch `workManagementOn` (`web/src/core/work/features.ts:33`)
+  - For: which ranges have a bound the hub takes, so a range with a problem narrows nothing there either and the hub never refuses a bound the browser took
+- Changed: the zones the hub refused, `markRefused` (`web/src/core/work/zone.ts:55`), now tell the page; added `onRefused`, `refusedCount` and `ownZone` (`web/src/core/work/zone.ts:63`, `:71`, `:78`) and the hook `useRangeMode` (`web/src/ui/screens/tasks/useRangeMode.ts:13`), a module of the lazy table screens so the table's core stays out of the initial chunk
+  - For: a day range sent only while the requests name the browser's own zone, and read again without it once the hub refused the zone
+- Reused: the query of the task overview `useQuery` (`web/src/ui/screens/tasks/useQuery.ts:39`) with its hub part, the list key `withQuery` (`web/src/core/tasks/filters.ts:73`) and the hub's parameter of a key `hubQueryOf` with `OPEN` (`web/src/core/tasks/filters.ts:213`, `:63`)
+  - For: the ranges joined with the query field's hub part into the one key of the list and of the counters, measured as sent
+- Reused: the list `listTarget` (`web/src/core/tasks/list.ts:59`), the counters `countsTarget` (`web/src/core/tasks/counts.ts:82`), the reader's zone `readWithZone` (`web/src/core/work/zone.ts:102`) and the switch `workManagementOn` (`web/src/core/work/features.ts:33`)
+  - For: the ranges sent with the list's own order and the reader's zone while the switch is on, no target of its own
+- Added: `HUB_RANGE_FIELDS`, `hubRange`, `HubRangeMode`, `hubRangeMode`, `toHub`, `hubRangeClauses` and `withTableQuery` (`web/src/core/tasks/table.ts:329`, `:336`, `:341`, `:344`, `:348`, `:357`, `:380`)
+- Added: `TREE_TEXT_MAX`, `TREE_DEPTH_MAX`, `TREE_LEAVES_MAX`, `measure`, `joined`, `hubRangesFit` and `leftToHub` (`web/src/core/tasks/table.ts:390`, `:391`, `:392`, `:395`, `:412`, `:435`, `:449`)
+  - For: the ranges sent only within the bounds of a hub tree, else kept in the browser, the day ranges only in the browser's own zone, and a range of a day the hub does not take narrowing nothing
+- Changed: `OverviewScreen` (`web/src/ui/screens/tasks/OverviewScreen.tsx:258`), the mode of its ranges, its list key, whether the ranges are sent with "only open tasks" counted and the browser's filters (lines 392, 395, 398 and 405 of the file)
+- Changed: `TableView` (`web/src/ui/screens/tasks/TableView.tsx:1023`), its browser's filters (lines 1040 to 1056) and the mark of a range (lines 606 and 721)
+  - For: a range the hub applies is filtered in the browser no more
+
+**Reused and added by WM-19b** (pull request #2182; places as on its branch).
+
+- Reused: WM-19a's page parts `useConfigPage` (`web/src/ui/screens/work-config/hooks.ts:41`), `NoticeLine`, `NotOpen`, `writeCode`, `NAME_LOCKED`, `INPUT`, `SECTION`, `SECTION_TITLE` (`web/src/ui/screens/work-config/parts.tsx:47`, `:90`, `:13`, `:18`, `:21`, `:24`, `:25`)
+- Reused: WM-19a's reads `readIssueTypes`, `configName` (`web/src/core/work/config.ts:134`, `:160`) with `BuiltInRow`, `OwnTypeRow`, `IssueTypes` (`web/src/core/work/config.ts:55`, `:62`, `:71`)
+  - For: the read with the hold until the re-read and the reload after a write, the line that says what an action did, the reader without the organization's scope, a refusal and a locked key in words, the rows of the types
+- Reused: the opt-in `flipUp` of `RowMenu` (`web/src/ui/calm/RowMenu.tsx:25`), unchanged
+  - For: a type's row menu that opens above where below it would be covered
+- Reused: the sealed events `changeOrgEvent`, `readKindToStart`, `refLocked` (`web/src/core/tasks/org-events.ts:308`, `:219`, `:273`), `kindOf` (`web/src/core/store/slices/events.ts:73`), `memoize` (`web/src/core/store/selectors.ts:12`), `SendError` (`web/src/core/tasks/send.ts:78`) and the kinds `TOPIC_KEY_KIND`, `TYPE_KIND`, `WORKFLOW_KIND` (`web/src/core/work/names.ts:21`, `:22`, `:23`)
+  - For: the prefix written as the agent tool writes it, the names of the workflows, the own types and the topics' keys read to the start
+- Changed: the sidebar's check of a key body `topicKey` (`web/src/core/work/names.ts:53`) is now the added `topicKeyBody` with `FORMER_MAX` (`web/src/core/work/names.ts:210`, `:205`), the agent tool's `taskkeys.fits` (the two fields only, former prefixes each once), shared with the settings: one check of a key body
+  - For: the sidebar, the settings and the agent tool take the same newest body in form of a topic's key
+- Reused: the topic's shell `TopicShell` (`web/src/ui/screens/topics/TopicShell.tsx:76`), `useTopicView` (`web/src/ui/screens/topics/context.ts:19`) and the extension point `TopicView`, `topicViews` (`web/src/ui/work/topicViews.tsx:22`, `:51`)
+  - For: the view "Settings" in the topic's page bar and the full list framed like a view
+- Reused: `Overview`, `OverviewList` (`web/src/ui/calm/Overview.tsx:58`, `:158`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:184`), `TimeLabel` (`web/src/ui/calm/TimeLabel.tsx:43`), `Sheet`, `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`)
+- Reused: `TypeIcon`, `IconOfCode`, `COLOR_TEXT` (`web/src/ui/work/TypeIcon.tsx:52`, `:78`, `:22`), `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`), `WORK_ROUTE` (`web/src/core/work/features.ts:51`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`)
+  - For: ten rows at most with "Show all", the full list with its search, the time of the start of the numbers, the dialogs, the icons of the rows, whether the person is an admin, the switch, the view and the full list as lazy chunks
+- Added: `TOPIC_TYPES_MAX` (`web/src/core/work/topic-settings.ts:31`), `TopicKeys`, `TopicWork`, `WorkflowFacts`, `TopicTypeEntry`, `TopicTypes` (`web/src/core/work/topic-settings.ts:34`, `:41`, `:47`, `:56`, `:64`)
+- Added: `parseTopicWork`, `parseWorkflowFacts`, `parseTopicTypes`, `readTopicWork`, `readWorkflowFacts`, `readTopicTypes`, `putTopicTypes`, `readTopicSettingsNames` (`web/src/core/work/topic-settings.ts:76`, `:91`, `:105`, `:124`, `:134`, `:144`, `:154`, `:169`)
+- Added: `TopicKey`, `keysOf`, `topicKey`, `prefixHolders`, `checkedPrefix`, `nextKeyBody`, `writeTopicKey` (`web/src/core/work/topic-settings.ts:175`, `:184`, `:206`, `:214`, `:225`, `:233`, `:247`)
+  - For: one reader of the topics' keys - the newest body in form, a key that cannot be opened locked - for the view, the prefixes other topics hold or held and the next key written
+- Added: `BUILT_IN_TYPES`, `defaultEntries`, `baseEntries`, `sameType`, `offersCounted`, `offersLikeNoList`, `withHidden`, `withMoved`, `addable`, `withAdded` (`web/src/core/work/topic-settings.ts:256`, `:260`, `:273`, `:278`, `:283`, `:290`, `:296`, `:307`, `:322`, `:327`)
+- Added: `TypesAction`, `AppliedAction`, `applyAction`, `applyToHeld` (`web/src/core/work/topic-settings.ts:333`, `:340`, `:347`, `:377`)
+  - For: an action on the list applied by its type to the list the hub holds right before the write
+- Added: `typesPath`, `SettingsRead`, `readTopicSettings`, `EntryRow`, `useTopicSettings` (`web/src/ui/screens/topic-settings/TopicSettingsScreen.tsx:76`, `:79`, `:88`, `:119`, `:158`)
+- Added: `KeyDialog`, `AddDialog`, `TopicSettingsScreen`, `TopicTypesAllScreen` (`web/src/ui/screens/topic-settings/TopicSettingsScreen.tsx:273`, `:391`, `:446`, `:574`)
+- Added: `topicViews` (`web/src/ui/screens/topic-settings/topic-views.ts:7`), `routes` (`web/src/ui/screens/topic-settings/routes.tsx:13`), the texts of the area topicconfig, from `title` on (`web/src/core/i18n/lazy/topicconfig.en.json:2`, `web/src/core/i18n/lazy/topicconfig.de.json:2`)
+- Added: `view.settings` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`, `web/src/core/i18n/lazy/worknav.de.json:5`)
 
 ## 14. Open decisions of the owner
 

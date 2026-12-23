@@ -72,8 +72,9 @@ field says USD.
   (`claude-fable-5-1`, `claude-fable-5`, `claude-opus-5`, `claude-opus-4-8`, `claude-opus-4-7`, `claude-opus-4-6`,
   `claude-opus-4-5`, `claude-sonnet-5`, `claude-sonnet-4-6`, `claude-haiku-4-5`), so `price-list add` takes it
   (`missing_models` finds none; the list of 2026-12-14 lacks twelve).
-  Everything else is as 2026-12-14, and it names no `valid_from` either (test
-  `test_the_list_of_2026_12_22_names_every_dfx_model_of_the_catalog_at_its_catalog_price`).
+  Everything else is as 2026-12-14, also the prices of the models it kept, where they differ from the catalog, and it
+  names no `valid_from` either (test
+  `test_the_list_of_2026_12_22_lacks_no_dfx_model_and_prices_the_added_ones_as_the_catalog`).
   Billing is off and no list is in force: this list is added only with the owner's order to switch billing on, or
   where a list is already in force; a release of the catalog adds no list.
 - Real cost and computed cost stay apart (owner decision of 2026-12-14): not charged never means not computed.

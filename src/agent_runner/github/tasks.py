@@ -3,26 +3,26 @@ users at each start (`github.operator_audit`, KOR-47; it ends after one run), th
 (`github.events`, ADR-798 A1), the reports of the GitHub budgets to the hub (`github.budgets`, ADR-1051) and the
 conflict watch (`github_pr_watch`): each tick waits `events.TICK_S` after the previous tick ended (the first after the
 start; once a `push` or `pull_request` event asks for a round, `events.KEEPER_MIN_S` after the event instead), then
-runs the round of the central conflict watch (`github.watch`, ADR-608; its failure is logged and ends only that round)
-and then the check of the sessions' turn ends (`github.moved_target`, ADR-497: a moved target branch is never a reason
-to wait); nothing while the device is not enrolled (no deliverer); a failing round or check is logged and the loop goes
-on. The branch keeper's own round, which ran between the two as the task `github_branch_keeper`, left the runner with
-ADR-1316 work package P9a: the hub detects a conflict and instructs the session (D-4, ADR-1088), the watch tells the
-watching sessions. The hub's orders "fix merge conflicts" are fetched and handed by their own task
-(`github.autofix.run`, ADR-1088)."""
+runs the round of the central conflict watch (`github.watch`, ADR-608; its failure is logged and ends only that
+round); nothing while the device is not enrolled (no deliverer); a failing tick is logged and the loop goes on. The
+branch keeper's own round, which ran beside it as the task `github_branch_keeper`, left the runner with ADR-1316 work
+package P9a: the hub detects a conflict and instructs the session (D-4, ADR-1088), the watch tells the watching
+sessions. The check of the sessions' turn ends for a moved target branch (ADR-497), which ran after the watch's round,
+left the runner with ADR-1316 P9b: the guest applies the hub's rule and the hub decides (`agent_hub.movedtarget`). The
+hub's orders "fix merge conflicts" are fetched and handed by their own task (`github.autofix.run`, ADR-1088)."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from agent_runner.github import approval_gate, autofix, budgets, events, moved_target, watch
+from agent_runner.github import approval_gate, autofix, budgets, events, watch
 from agent_runner.github.operator_audit import audit
 from agent_runner.prompts.deliver import deliverer_for
 from agent_runner.registry import TaskSpec
 
 
 async def _watch(context: Any, deliverer: Any) -> None:
-    """The watch's round; its failure is logged and the moved-target check of the tick still runs."""
+    """The watch's round; its failure is logged and ends only that round."""
     try:
         await watch.run_once(deliverer)
     except Exception as exc:
@@ -37,7 +37,6 @@ async def run_watch(context: Any) -> None:
             deliverer = deliverer_for(context)
             if deliverer is not None:
                 await _watch(context, deliverer)
-                await moved_target.run_once(deliverer)
         except Exception as exc:
             context.log.write(f"runner.github watch_round_failed error={type(exc).__name__}\n")
             context.log.flush()
@@ -45,7 +44,7 @@ async def run_watch(context: Any) -> None:
 
 TASKS = [
     TaskSpec("github_operator_users", audit),
-    TaskSpec("github_pr_watch", run_watch),  # ADR-608 and ADR-497; the branch keeper left with ADR-1316 P9a
+    TaskSpec("github_pr_watch", run_watch),  # ADR-608; the keeper left with ADR-1316 P9a, ADR-497's check with P9b
     TaskSpec("github_events", events.run),
     TaskSpec("github_budgets", budgets.run),  # ADR-1051: the budgets to the hub, its shared view back
     TaskSpec("github_approval_gate", approval_gate.run),  # ADR-871: off unless the policy's switch is on here

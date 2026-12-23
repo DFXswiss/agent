@@ -37,6 +37,8 @@ class TaskMode:
 
 OPERATION_RE = re.compile(r"^[a-z][a-z_]*(\.[a-z][a-z_]*)+$")
 TURN_FLAGS = ("answer_turn_end", "wake_on_stopped_child")
+"""The flags of the hub's turn rules (`turns`): the device carries out `wake_on_stopped_child` (`agent_runner.pings`);
+`answer_turn_end` it only keeps, since ADR-1316 P9b the hub decides it (`agent_hub.movedtarget.store`)."""
 
 
 def _turns(value: object) -> dict[str, Any] | None:

@@ -52,6 +52,14 @@ export const LIST_IDS = [
   'task.worklogs',
   // every topic of an organization by name (work management, WM-18; ADR-796 C4)
   'topics',
+  // every epic on the timeline of a topic, or every child of one epic, by rank (work management, WM-22; ADR-796 C4)
+  'topic.timeline',
+  // every own issue type and every resolution of an organization, the archived ones too (work management, WM-19a;
+  // ADR-796 C4)
+  'work.types',
+  'work.resolutions',
+  // every type the list of a topic names, in its order, the hidden ones too (work management, WM-19b; ADR-796 C4)
+  'topic.types',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
   'task.queue',

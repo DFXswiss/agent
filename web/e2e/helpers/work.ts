@@ -7,6 +7,7 @@ import { uuid7 } from '../../src/core/encoding/ids';
 import { formatTime } from '../../src/core/encoding/time';
 import { newHeader, sealEvent } from '../../src/core/crypto/event';
 import { epochKey, ORG, WG } from '../../src/core/log/state';
+import { addDays } from '../../src/core/work/days';
 import type { PageUser } from './user.ts';
 
 /** A sealed event of the organization's scope (`ref` the object) or of a task in a workgroup. */
@@ -182,6 +183,48 @@ export async function seedWork(user: PageUser, org: string): Promise<WorkSeed> {
     workflow,
     doneStatus: done,
   };
+}
+
+/** What `seedTimeline` added to `seedWork`. */
+export interface TimelineSeed extends WorkSeed {
+  /** The reader's day in UTC when the data were written (`YYYY-MM-DD`). */
+  readonly today: string;
+  /** The epic "Checkout redesign", blocked late by the epic "Payments revamp". */
+  readonly blocked: string;
+  /** The epic "Fraud checks" without dates of its own, its span from its story "Risk rules". */
+  readonly derived: string;
+  /** The epic "Legacy cleanup", due before today: overdue, its bar before the period. */
+  readonly overdue: string;
+  /** The epic "Reporting" without any date. */
+  readonly undated: string;
+}
+
+/**
+ * The data of the timeline (ADR-906 section 5; WM-22): the data of the shared parts with dates from today - the epic
+ * "Payments revamp" from in a week for four weeks with its story "Checkout page" due in three weeks; "Checkout redesign"
+ * from in four weeks, blocked by "Payments revamp", which ends after it starts (a late link); "Fraud checks" whose span
+ * comes from its story "Risk rules"; "Legacy cleanup", overdue; and "Reporting" without dates.
+ */
+export async function seedTimeline(user: PageUser, org: string): Promise<TimelineSeed> {
+  const seed = await seedWork(user, org);
+  const today = new Date().toISOString().slice(0, 10);
+  const day = (count: number) => addDays(today, count);
+  const inTopic = { topic_id: seed.topic };
+  const epic = async (title: string, dates: Record<string, string> = {}) => {
+    const task = await captureTask(user, org, seed.wg, { title }, inTopic);
+    await putFields(user, task, { issue_type: 'epic', ...dates });
+    return task;
+  };
+  await putFields(user, seed.epic, { start_date: day(7), due_date: day(34) });
+  await putFields(user, seed.story, { due_date: day(21) });
+  const blocked = await epic('Checkout redesign', { start_date: day(28), due_date: day(60) });
+  await user.request('POST', `/v1/tasks/${seed.epic}/links`, { link_id: uuid7(), to_task_id: blocked, kind: 'blocks' });
+  const derived = await epic('Fraud checks');
+  const rules = await captureTask(user, org, seed.wg, { title: 'Risk rules' }, inTopic);
+  await putFields(user, rules, { issue_type: 'story', parent_id: derived, start_date: day(40), due_date: day(70) });
+  const overdue = await epic('Legacy cleanup', { start_date: day(-30), due_date: day(-5) });
+  const undated = await epic('Reporting');
+  return { ...seed, today, blocked, derived, overdue, undated };
 }
 
 /** What `seedTaskPage` added to `seedWork`. */

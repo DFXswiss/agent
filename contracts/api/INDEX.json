@@ -2442,6 +2442,23 @@
       "owner": "ADR-1316"
     },
     {
+      "method": "GET",
+      "path": "/v1/device/moved-target-rule",
+      "name": "device-moved-target-rule",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-moved-target-rule.request.json",
+      "response": "api/device-moved-target-rule.response.json",
+      "read_resource": "device.moved_target_rule",
+      "streaming": false,
+      "owner": "ADR-1316"
+    },
+    {
       "method": "POST",
       "path": "/v1/device/platform-join",
       "name": "device-platform-join-post",
@@ -4510,6 +4527,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/tasks/counts/status",
+      "name": "orgs-tasks-counts-status",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/orgs-tasks-counts-status.request.json",
+      "response": "api/orgs-tasks-counts-status.response.json",
+      "read_resource": "org.tasks.counts.status",
+      "streaming": false,
+      "owner": "KEPT-COUNTS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/attention/summary",
       "name": "me-attention-summary",
       "section": "4.6",
@@ -5128,6 +5164,23 @@
       "read_resource": "platform.github_hooks",
       "streaming": false,
       "owner": "ADR-798"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/github-mirror",
+      "name": "platform-github-mirror",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-github-mirror.request.json",
+      "response": "api/platform-github-mirror.response.json",
+      "read_resource": "platform.github_mirror",
+      "streaming": false,
+      "owner": "ADR-2032"
     },
     {
       "method": "POST",
@@ -8406,6 +8459,25 @@
       "read_resource": "task.follow",
       "streaming": false,
       "owner": "V39"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/follow/retry",
+      "name": "task-follow-retry",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-follow-retry.request.json",
+      "response": "api/task-follow-retry.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "FOLLOW-RETRY"
     },
     {
       "method": "GET",

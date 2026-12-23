@@ -185,6 +185,7 @@ SPEC_OUTBOX_AUDIT = (
     " session.skills"  # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md)
     " vault.web_request"  # ADR-904 stage S1b (contracts/changes/ADR-904.md)
     " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
+    " session.target_moved"  # ADR-1316 P9b decision D-5 (contracts/changes/ADR-1316-P9b.md)
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
@@ -265,6 +266,8 @@ report of the device of the hosted orchestrator, which sends higher counters alo
 record with the same bot set the state back to `unchecked`. The read `read.me.telegram` comes from INDEX.json."""
 # ADR-477 section 7 (contracts/changes/ADR-477.md): the operator adds a market price of the USD equivalent.
 ADR477_AUDIT = "consumption.price_added"
+# ADR-2032 S3a (contracts/changes/ADR-2032-S3a.md): the operator asks the projector to rebuild the GitHub mirror.
+ADR2032_S3A_AUDIT = "ghmirror.rebuild"
 # ADR-608: a linked pull request's new conflict, the session told of it, the session started for it.
 ADR608_AUDIT = "pr.conflict"
 # ADR-078 (contracts/changes/KOR-47.md): defaults, primary mark and the task's identity; the reads come from INDEX.json.
@@ -654,6 +657,9 @@ merges (ADR-1316 D-7, amendment of 2026-12-19, contracts/changes/ADR-1660.md).""
 URGENCY_HOLD_AUDIT = "session.urgency_held session.urgency_released"
 """ADR-1148 section 8 (contracts/changes/URGENCY-HOLD.md): the hub held a main session by its task's urgency while
 the free subscription quota of its organization was low, and released it."""
+ADR1316_P9B_AUDIT = "session.moved_target session.target_moved"
+"""The hub decided a case of the moved-target check, or a device reported its answer delivered or a matched turn end
+(ADR-1316 P9b, contracts/changes/ADR-1316-P9b.md)."""
 ADR1517_AUDIT = "pr.unattended"
 """The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
 delivered (ADR-1517, contracts/changes/ADR-1517.md)."""
@@ -678,6 +684,8 @@ contracts/changes/ADR-1914.md)."""
 ADR1892_AUDIT = "subscription.transfer_start subscription.transfer_item"
 ADR940_TAKEOVER_AUDIT = "agent.takeover"
 """The takeover of a parked hosted orchestrator by the next main session of its task (ADR-940 section 7, 2026-12-22)."""
+FOLLOW_RETRY_AUDIT = "task.follow_retry"
+"""A person took a task's failed sub-task follow up again (ADR-906 section 2, contracts/changes/FOLLOW-RETRY.md)."""
 ML03_LAUNCHER_AUDIT = "device.launcher_order"
 """An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
 (ADR-2020 section 4, contracts/changes/ML-03.md)."""

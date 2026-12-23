@@ -657,7 +657,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, elect, local-state
   - Where: `src/agent_runner/github/events.py` `TICK_S`; scheduled by `src/agent_runner/github/tasks.py` `run_watch` (the task `github_pr_watch`); the branch keeper's own round and candidates (`keeper.run_once`, `candidates`) were removed by ADR-1316 work package P9a (pull request #1965)
-  - Decides: a tick of the conflict watch and the moved-target check every 120 s after the previous one ended (also the fallback of the fetches of fix orders and notices).
+  - Decides: a tick of the conflict watch every 120 s after the previous one ended (also the fallback of the fetches of fix orders and notices); the moved-target check ran in it until ADR-1316 P9b.
   - Package: WP-28
 - ID: GA-40
   - Risk: high
@@ -2058,27 +2058,30 @@ covers that.
   - Package: WP-27
 - ID: GB-05
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: policy-check, measure-decide, fallback
   - Where: `src/agent_runner/github/moved_target.py` `reason`, `_excuse`, `_held`, `legitimate`, `state_of`, `conflicted`, `_github`, `check`, `_new_case` (374-411, 512-725)
   - Decides: whether a session's turn end is a forbidden "waiting for the target branch" case that is counted, reported and answered.
-    Since the ADR-1417 addendum of 2026-12-21 it carries out the hub's turn rules of a mode on for the task (`runner.task_mode.turns`, `agent_hub.coordinator.turns`): with `answer_turn_end` false a case is still counted and reported but not answered, as the hub decided.
-    The hub sends no turn rules for a coordinator task that keeps a hand-back while the machine drives no open pull request of it (ADR-1417, "The hand-back"), so its case is answered.
+    Since the ADR-1417 addendum of 2026-12-21 it carried out the hub's turn rules of a mode on for the task (`runner.task_mode.turns`, `agent_hub.coordinator.turns`): with `answer_turn_end` false a case is still counted and reported but not answered, as the hub decided.
+    The hub sent no turn rules for a coordinator task that keeps a hand-back while the machine drives no open pull request of it (ADR-1417, "The hand-back"), so its case was answered; the hub's decision reads the same condition.
   - Package: WP-28
+  - Done: ADR-1316 P9b (decision D-5) removed `src/agent_runner/github/moved_target.py`: the guest applies the hub's text rule (`agent_guest.moved_target`) and names only the rule's version, and the hub decides and answers (`agent_hub.movedtarget`, notices of the kind `moved_target`), also the turn rule `answer_turn_end` (a case of such a task is final `unanswered`).
 - ID: GB-07
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: admit, local-state
   - Where: `src/agent_runner/github/moved_target.py` `CANDIDATES`, `run_once` (805-824)
   - Decides: that only main sessions of tasks whose pull request was opened on this device are checked (subagents and pull requests opened elsewhere never).
   - Package: WP-28
+  - Done: ADR-1316 P9b (decision D-5) removed `src/agent_runner/github/moved_target.py`: the guest applies the hub's text rule (`agent_guest.moved_target`) and names only the rule's version, and the hub decides and answers (`agent_hub.movedtarget`, notices of the kind `moved_target`).
 - ID: GB-08
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: schedule, admit, retry-policy
   - Where: `src/agent_runner/github/moved_target.py` `_free`, `_answer`, `_register`, `_accepted` (742-802)
   - Decides: when the platform answer is given to the session (not while a person's prompt waits or a credit/model pause holds it), that a suspended session is resumed for it (a VM start), and for which person the turn acts.
   - Package: WP-28
+  - Done: ADR-1316 P9b (decision D-5) removed `src/agent_runner/github/moved_target.py`: the guest applies the hub's text rule (`agent_guest.moved_target`) and names only the rule's version, and the hub decides and answers (`agent_hub.movedtarget`, notices of the kind `moved_target`).
 - ID: GB-14
   - Risk: medium
   - Verdict: moves
@@ -2140,7 +2143,8 @@ covers that.
   - Verdict: moves
   - Kind: threshold, local-state, measure-decide
   - Where: `src/agent_runner/github/quota.py` `fresh_for`, `keeps`, `ResponseCache.fresh`, `ResponseCache.written` (178-199, 404-417)
-  - Decides: that the repository's answer is reused for 300 s and check runs for 60 s unless this daemon wrote to the repository; a merge's gates (`github.merge`, an auto-merge attempt) always ask.
+  - Decides: that the repository's answer is reused for 300 s unless this daemon wrote to the repository other than its content, and check runs for 60 s unless this daemon wrote to the repository; a merge's gates (`github.merge`, an auto-merge attempt) always ask.
+    Since 2026-12-23 (#2272) the answer of an empty repository (`size` no int above 0) is never reused, for an App's answer too.
   - Package: WP-30
 - ID: GB-30
   - Risk: medium
@@ -2174,8 +2178,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule
-  - Where: `src/agent_runner/github/tasks.py` `run_watch`, `_watch` (20-43)
-  - Decides: that every 120 s after the previous tick ended, each enrolled device runs the conflict watch, then the moved-target check, for its own sessions (the branch keeper's round between them was removed by ADR-1316 P9a); a failing part is logged and the loop goes on.
+  - Where: `src/agent_runner/github/tasks.py` `run_watch`, `_watch` (24-42)
+  - Decides: that every 120 s after the previous tick ended, each enrolled device runs the conflict watch for its own sessions (the branch keeper's round was removed by ADR-1316 P9a, the moved-target check after the watch by P9b); a failing part is logged and the loop goes on.
   - Package: WP-28
 - ID: GB-41
   - Risk: medium
@@ -3030,7 +3034,7 @@ covers that.
   - Kind: schedule, retry-policy, threshold, local-state, policy-check
   - Where: `src/agent_runner/github/events.py` `PULL_S` (74), `LIVE_S` (75), `REFUSED_S` (76), `KEEPER_MIN_S` (77), `apply` (150), `opens` (209), `route` (217), `pull` (248), `run` (306), `keeper_pause` (318); `src/agent_runner/github/quota.py` `ResponseCache.set_live` (479), `ResponseCache.is_live` (484), `ResponseCache.touch` (466); `src/agent_runner/github/client.py` `GitHubClient._fresh` (577)
   - Decides: that the feed is read on every hint and at least every 60 s, from the feed's current end at a daemon's first read, and not for 3600 s after a `403`; that an owner's hooks count as live for 180 s after an answer, only while this device holds the key of the epoch the hub names and every event of that answer opened (then the fresh windows of GB-29 grow to 600 s);
-    which kept answers an event ends (a `push` all of the repository, a failed or new check event the commit's checks, a successful or running one nothing); and that a `push` or `pull_request` starts the conflict watch's next tick early (the keeper's round until ADR-1316 P9a), at least 15 s after the event (GB-40).
+    which kept answers an event ends (a `push` all of the repository but its own answer, a failed or new check event the commit's checks, a successful or running one nothing); and that a `push` or `pull_request` starts the conflict watch's next tick early (the keeper's round until ADR-1316 P9a), at least 15 s after the event (GB-40).
   - Package: WP-30
 - ID: GA-43
   - Risk: medium
@@ -3526,11 +3530,12 @@ covers that.
   - Package: WP-27
 - ID: GB-06
   - Risk: low
-  - Verdict: moves
+  - Verdict: removed
   - Kind: threshold, local-state, retry-policy
   - Where: `src/agent_runner/github/moved_target.py` `MAX_ANSWERS`, `store`, `stored`, `settled`, `turn_start`, `answer_id` (98, 454-509, 626)
   - Decides: that a session gets at most 2 answers in a row, that a turn end is judged once, and that an unfinished check is repeated every tick.
   - Package: WP-28
+  - Done: ADR-1316 P9b (decision D-5) removed `src/agent_runner/github/moved_target.py`: the guest applies the hub's text rule (`agent_guest.moved_target`) and names only the rule's version, and the hub decides and answers (`agent_hub.movedtarget`, notices of the kind `moved_target`).
 - ID: GB-16
   - Risk: low
   - Verdict: moves
@@ -4994,6 +4999,8 @@ covers that.
   - Items: none - own process memory
 - Module: `src/agent_guest/metrics.py`
   - Items: none - measures and reports
+- Module: `src/agent_guest/moved_target.py`
+  - Items: none - applies the hub's text rule to a turn's final text and names only the rule's version (ADR-1316 D-5, ADR-820 D-820-5)
 - Module: `src/agent_guest/monitor.py`
   - Items: none - carries out the hub's run; bounds of a contract (ADR-940, ADR-820 section 3)
 - Module: `src/agent_guest/monitorkit/__init__.py`
@@ -5560,8 +5567,6 @@ covers that.
   - Items: DY-01
 - Module: `src/agent_runner/github/migration_numbers.py`
   - Items: DY-01, GB-04
-- Module: `src/agent_runner/github/moved_target.py`
-  - Items: GB-05, GB-06, GB-07, GB-08
 - Module: `src/agent_runner/github/op_prechecks.py`
   - Items: none - registry table only
 - Module: `src/agent_runner/github/operator.py`
@@ -6252,6 +6257,8 @@ covers that.
   - Items: MI-44
 - Module: `src/agent_runner/rules/__init__.py`
   - Items: none - empty file
+- Module: `src/agent_runner/rules/moved_target.py`
+  - Items: none - carries the hub's moved-target rule of the version the device state names to the guests (ADR-1316 P9b)
 - Module: `src/agent_runner/rules/session_request.py`
   - Items: MI-30, MI-34
 - Module: `src/agent_runner/runplace/__init__.py`
