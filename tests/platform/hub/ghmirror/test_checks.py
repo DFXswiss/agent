@@ -331,13 +331,13 @@ def test_a_delivery_that_names_no_owner_taken_with_the_switch_off_keeps_the_comm
 
 
 BACKFILL = "UPDATE hub.gh_sync_reason s SET owner"
-"""The start of the statement of the hub migration `20261223202623_github_mirror_owner` that gives the reasons of
+"""The start of the statement of the hub migration `20261223224127_github_mirror_owner` that gives the reasons of
 before it the owner of their delivery."""
 
 
 def _backfill() -> str:
     """That statement as the migration holds it, up to its semicolon."""
-    text = {item.stem: item for item in load_migrations()}["20261223202623_github_mirror_owner"].text
+    text = {item.stem: item for item in load_migrations()}["20261223224127_github_mirror_owner"].text
     start = text.index(BACKFILL)
     return text[start : text.index(";", start)]
 

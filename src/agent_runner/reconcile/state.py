@@ -13,6 +13,7 @@ from agent_runner.github import pull_page, review_once
 from agent_runner.orgs.db import session
 from agent_runner.reconcile import wire
 from agent_runner.reconcile.engine import Run
+from agent_runner.rules import switches
 from agent_runner.sync import outbox
 
 TARGET = "/v1/device/state"
@@ -34,5 +35,6 @@ async def fetch_state(run: Run) -> None:
     run.desired = answer
     pull_page.publish(answer)  # PR-2279: the hub's switch of the page line, as the text rules take it
     review_once.take(answer)  # ADR-2294: the hub's switch `finding_classes`, as the guard's code of the gates takes it
+    switches.take(answer)  # pull-request-records.md: the hub's switches the session rules are stated by
     async with session(run.pool) as conn:
         await outbox.adopt_hub_position(conn, run.sync.storage_key, last)

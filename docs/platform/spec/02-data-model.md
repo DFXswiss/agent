@@ -463,6 +463,7 @@ Size limits from `04-crypto.md` E8.
     a `blocked` limit of a record carries in `identity` the version the observation named (`record_version`, ADR-818 §6 amendment 2026-12-14), else the record's version when the hub made the limit;
     a `runner_refused` limit (ADR-818 §5) is kept under the access the refused order named - also `apikey:<owner>` for an own API key and `platform:<device>` for the platform key of a platform device - and holds for 300 s on the device that refused only,
     except the organization's record of a further program, which a refusal by a central executor that serves the session's relay bars for the sessions that relay serves (`access.org_program_step`, ADR-1882 decision 4);
+    a `runner_refused` limit with the reason `model_not_served` holds for its `session_id` alone, because the device's catalog lacks that session's model and not the credential (`limits.refuses`, second review of #2229, L1; no column changes);
     for a session whose task is pinned to a further program's family (ADR-1027) the own API key is `apikey:<family>:<owner>` and the own subscription `own:<family>:<owner>`, apart from the first program's `apikey:<owner>` and `own:<owner>` (`limits.own_api_key`, `limits.own_key`, `LIMIT_KEY`);
     read by the decision of a session's access, "My subscriptions" and the model picker alike (`agent_hub.models.quotas.further_usage`, `own_release`, `operator_files`); never deleted (the grants hold no DELETE, E-66); exported with the org
 - Table: `access_decision`
@@ -834,7 +835,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Notes: the orders of the guard of open pull requests (ADR-1517, hub migrations `20261217203000_core_pull_orders` and `20261219185000_open_pull_counts`, `agent_hub.openpulls.store`): a notice to the responsible task's newest main session, a new main session of the task (each again after `REPEAT_AFTER`), or once per head the record that a session the hub started ended again.
     Once per head it also counts a pull request that waits for a person (`waits`) or has no responsible task (`no_task`).
     `review2_model` (hub migration `20261221221500_core_pull_order_review2`): the model the order's notice names for a new Review 2 of a head whose Review 2 names another model than the hub decides for its base (ADR-1882 decision 8 as amended on 2026-12-21); an order of the head with it marks that the head was told once.
-    No such order is made for a Review 2 of the base's `review2_model` when a task of the pull request fell back to that model (ADR-1882 amendment of 2026-12-23, `hub.review2_fallback`).
+    No such order is made for a Review 2 of the base's `review2_model` when a task of the pull request fell back to that model (ADR-1882 amendment of 2026-12-23, `hub.review2_fallback`), or when a task of the pull request cannot start the preferred model at all (ADR-1882 second amendment of 2026-12-23); for such a pull request the order names the base's `review2_model`.
     The same migration adds `core_review.blocks_merge` (see `core_review`), which the guard reads for a Review 2 with defects.
     The device of the session reports a notice delivered (`agent_hub.notices.pull`); never deleted (E-66), every overwrite is kept by `hub.keep_row()`.
 - Table: `core_pull_intent` **(new, ADR-1661)**
@@ -1479,7 +1480,7 @@ audit row.
     `deleted` is not final here: a newer fact that is no deletion opens a restored repository again, and at the same time a deletion wins;
     the order rule holds within the rows of one owner, whatever hook of that owner brought a fact: a transfer or a rename under another owner's login writes a row of that owner beside the former owner's and marks the older of the two `moved` (the binding below), and a rename under the same login replaces the row;
     a fact whose time lies more than five minutes after its delivery's arrival writes no row of the mirror and gets the reason `future` (`gh_sync_reason`);
-    the binding (ADR-2032 S3b, hub migration `20261223202623_github_mirror_owner`; decision O-2 is yes, plan section 10): a delivery is authenticated by its hook's secret alone, so every row of the mirror and every reason is bound to `owner`, the GitHub owner whose hook spoke for the delivery that wrote it (`github_delivery_raw.owner`, checked by the webhook route);
+    the binding (ADR-2032 S3b, hub migration `20261223224127_github_mirror_owner`; decision O-2 is yes, plan section 10): a delivery is authenticated by its hook's secret alone, so every row of the mirror and every reason is bound to `owner`, the GitHub owner whose hook spoke for the delivery that wrote it (`github_delivery_raw.owner`, checked by the webhook route);
     the tables so bound are `gh_repo`, `gh_pull`, `gh_pull_event`, `gh_label`, `gh_comment`, `gh_a38_review` and S4's `gh_check_run`, `gh_status` and `gh_workflow_run`, and the owner is part of every key:
     a fact one owner's hook sends about another owner's object lands in a row of its own owner; a repository fact written as new or newer marks every other owner's older row of the same ID, or its own row when another's is as new or newer, with the reason `moved` (not current until a newer fact of its own owner or a read);
     where more than eight other owners hold the ID (`store.MOVED_MAX`), one step does not read them all, and the reason `moved` without an owner marks every row of the ID until a read;
@@ -1547,17 +1548,17 @@ audit row.
   - Notes: a check run of the mirror (hub migration `20261223164829_github_mirror_checks`), from `check_run` deliveries while the switch `github_mirror_checks_model` is on;
     order rule: the rank of `status` (requested 0, pending and waiting 1, queued 2, in_progress 3, completed 4), then `as_of` (`completed_at`, else `started_at`, else its suite's `updated_at`), then the larger digest with the reason `tie`; a re-run is a new run with a new ID;
     its output texts are no columns; joined to pull requests by `head_sha`; class `projection`, not exported
-    Since S3b (hub migration `20261223202623_github_mirror_owner`) each row is bound to the owner whose hook spoke for its delivery, the owner part of the key and of the index after the commit's columns.
+    Since S3b (hub migration `20261223224127_github_mirror_owner`) each row is bound to the owner whose hook spoke for its delivery, the owner part of the key and of the index after the commit's columns.
 - Table: `gh_status` **(new, ADR-2032 S4)**
   - Columns: (`id` bigint (GitHub's status ID), `owner`) PK, `repository_id`, `sha`, `context`, `state` (`pending`, `success`, `failure`, `error`), `creator_login` NULL (the account that posted it), `seq` NULL, `as_of` (its `updated_at`), `written_at`, `source`; index `gh_status_sha` (`repository_id`, `sha`, `owner`, `id`)
   - Notes: a commit status (S4), from `status` deliveries, written once: GitHub never changes a status, a new one has a new ID, and the newest of a context is the one with the highest ID; its description and target URL are no columns; writer `SELECT, INSERT, DELETE` (no UPDATE: a status is written once; DELETE only for the projector's rebuild); class `projection`, not exported
-    Since S3b (hub migration `20261223202623_github_mirror_owner`) each row is bound to the owner whose hook spoke for its delivery, the owner part of the key and of the index after the commit's columns.
+    Since S3b (hub migration `20261223224127_github_mirror_owner`) each row is bound to the owner whose hook spoke for its delivery, the owner part of the key and of the index after the commit's columns.
 - Table: `gh_workflow_run` **(new, ADR-2032 S4)**
   - Columns: (`id` bigint (GitHub's run ID), `attempt`, `owner`) PK, `repository_id`, `head_sha`, `workflow_file` NULL (the path, no content), `check_suite_id` NULL, `status`, `conclusion` NULL, `linked_numbers` integer[] (the numbers of the pull requests the run names), `created_at` NULL, `fact_digest`, `seq` NULL, `as_of` (`updated_at`), `written_at`, `source`;
     indexes `gh_workflow_run_head` (`repository_id`, `head_sha`, `owner`, `id`, `attempt`) and `gh_workflow_run_suite` (`repository_id`, `check_suite_id`, `owner`, `id`, `attempt`; a suite belongs to one commit)
   - Notes: a GitHub Actions run at one attempt (S4), from `workflow_run` deliveries, one row per attempt, so the check suite and workflow file of every attempt stay, whether GitHub keeps the suite across a re-run's attempts or gives each a new one;
     order rule within a row: the rank of `status`, then `as_of`, then the larger digest; a consumer reads each run at its newest attempt, as GitHub's list of a commit's runs shows it; class `projection`, not exported
-    Since S3b (hub migration `20261223202623_github_mirror_owner`) each row is bound to the owner whose hook spoke for its delivery, the owner part of the key and of both indexes after the commit's columns.
+    Since S3b (hub migration `20261223224127_github_mirror_owner`) each row is bound to the owner whose hook spoke for its delivery, the owner part of the key and of both indexes after the commit's columns.
   - A consumer on the hub reads the three tables only through `agent_hub.ghmirror.ci.head_checks(connection, repository_id, owner, head_sha, now, *, enabled)`, which answers the runs, statuses and workflow runs of one commit for one owner newest first and the pull reader's rollup of them (`agent_hub.pulls.derive.counted_results`).
     Since S3b it reads only the rows and reasons of that owner; a reason without an owner (of a delivery that names none) keeps the commit `unknown` for every owner, and another owner's reason never does.
     In that rollup a newer run supersedes an older one of the same name in the same workflow or where either run's workflow is unknown (empty), the workflow being the file of the run's check suite in `gh_workflow_run`.
@@ -1571,7 +1572,7 @@ audit row.
     Not covered: a failed delivery whose body is no JSON object or whose payload names no readable commit or repository ID makes no head `unknown`; the first consumer that gates on `head_checks` lists this gap in KONZEPT part D (E-93 point 9).
 - Table: `gh_owner_map`
   - Columns: `id` uuid PK, `owner` (a GitHub login, lower case), `org_id`, `requested_by`, `requested_at`, `confirmed_by` NULL, `confirmed_at` NULL (both or neither), `ended_by` NULL, `ended_at` NULL (both or neither); partial UNIQUE index (`owner`) WHERE `ended_at` IS NULL, index (`org_id`, `requested_at` DESC)
-  - Notes: the mapping of a GitHub owner to a platform organization (ADR-2032 S3b, plan section 4.5, hub migration `20261223202623_github_mirror_owner`, `agent_hub.ghmirror.owners`): an active admin of the organization asks for it, a platform operator confirms it, either ends it; one open request or mapping per owner;
+  - Notes: the mapping of a GitHub owner to a platform organization (ADR-2032 S3b, plan section 4.5, hub migration `20261223224127_github_mirror_owner`, `agent_hub.ghmirror.owners`): an active admin of the organization asks for it, a platform operator confirms it, either ends it; one open request or mapping per owner;
     only a confirmed mapping will name the readers of the owner's rows of the mirror, and nothing reads it yet; history by `hub.keep_row()` (org), exported with the organization
 - Table: `github_delivery_count`
   - Columns: (`day`, `outcome` CHECK in (`received`,`refused`,`handoff_failed`,`handoff_skipped`), `reason`) PK, `count`
@@ -1667,7 +1668,8 @@ audit row.
     `open_blockers` is written only for a record at the current head, and resetting it when the head moves belongs to the part that first reads it
     (the Agent API serves the merge blockers of the review records at the current head instead, `agent_hub.records.store.pull_extension`),
     `record_agreed` and `record_differed` integer NOT NULL default 0, each CHECK >= 0 (migration `20261223190000_pull_record_agreement`, the review record of [pull request records](../pull-request-records.md)):
-    how often a review record and the review comment of the same head and run agreed and differed, counted where the second of the two arrives (`agent_hub.records.store.compare_with_comment`, `compare_with_record`), 0 for every existing row
+    retired (contract change `PULL-RECORDS-NO-COMPARISON`, the owner's hard switch of 2026-12-23): they counted how often a review record and the review comment of the same head and run agreed and differed, and no code writes or reads them any more;
+    they keep their values, and no migration drops them, since the hub deletes no stored data without a rule that allows it
   - Keys: UNIQUE (`repo_id`, `number`), index `core_pull_open_counts` (`repo_id`, `class`) INCLUDE (`counted`, `merge_ready`, `release`) WHERE `state` = `open`, index (`head_sha`), index (`repo_id`, `number`) WHERE `state` = `open` AND NOT `claimed` (`core_pull_unclaimed`),
     index (`responsible_task`, `repo_id`) WHERE `state` = `open` (`core_pull_open_responsible`, the filter by responsible person, ADR-1516 section 6)
     Hub migration `20261217171330_core_pull_open_counts` built `core_pull_open_counts` in place of `core_pull_open_class` of the same key, so the summary's counts read the index alone.
@@ -2375,7 +2377,7 @@ w `status_id`, `resolution_id`: also overwritten by the row's trigger and by a c
 an epic), `task` again (trigger `task_history_time`, w `estimate_seconds`, `remaining_seconds`: ADR-906 §9, also
 overwritten by a work log or a void that changes the remaining estimate, `20261214072516_work_logs`), `community_member` (w `muted_at`, `muted_by`), `community_moderator`, `community_request` (– `wrap`, `wrap_sig`: the
 columns the hub sets to NULL).
-`gh_owner_map` is a table of `HISTORY` as well: a confirmation or an end overwrites its row once (ADR-2032 S3b, `20261223202623_github_mirror_owner`).
+`gh_owner_map` is a table of `HISTORY` as well: a confirmation or an end overwrites its row once (ADR-2032 S3b, `20261223224127_github_mirror_owner`).
 
 **Pattern A – `<table>_removed`** (migration `20261210092541_removed_archives`) for `context_object`, `context_chunk`,
 `attachment_object`, `attachment_chunk`, `outbox_receipt`, `metric_sample`, `metric_rollup`: the live
@@ -2479,7 +2481,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `20261210090918_cpu_health`), `access_decision` and `access_observation` (the writer may only read and insert; `20261210100509_access_decisions`, `20261210100510_access_limits`), `access_limit` (`ended_at` set once by a newer fact, a new limit adds a row; `20261210100510_access_limits`)
   - Tables (ADR-2032 S3a): `gh_sync_reason` (`closed_at` and `closed_seq` set once by a newer fact of the object, by a rebuild's replay that writes the object's fact for its `failed` and `field_missing` reasons, or as it is recorded for a reason of kind `delivery`; `20261222201947_github_mirror`)
   - Tables (ADR-2032 S4): `gh_sync_reason` of S4's kinds is closed too by a rebuild's replay that writes the object's fact, for every reason of its own and earlier deliveries (`store.REPLAY_CLOSE`; `20261223164829_github_mirror_checks`)
-  - Tables (ADR-2032 S3b): the reason `moved` of a repository's row is closed too by a rebuild's replay that writes the row's fact as new or newer, up to the replayed delivery (`store.REPAIRED_MOVED`; `20261223202623_github_mirror_owner`)
+  - Tables (ADR-2032 S3b): the reason `moved` of a repository's row is closed too by a rebuild's replay that writes the row's fact as new or newer, up to the replayed delivery (`store.REPAIRED_MOVED`; `20261223224127_github_mirror_owner`)
 
 Every other table is append-only ([AO]).
 The catalog test `tests/platform/hub/storage/test_history.py` compares

@@ -44,6 +44,7 @@ from .kit import (
     own_records,
     program_fields,
     store_record,
+    subscription_body,
 )
 from .test_operator import pool_dir, put, token
 
@@ -562,7 +563,7 @@ def test_a_failed_check_provisions_nothing_and_reports_the_refusal(
         async def unusable(*_args: object) -> str:
             return access.UNUSABLE
 
-        monkeypatch.setattr(access, "owner_status", unusable)
+        monkeypatch.setattr(access, "owner_opened", unusable)
         assert await refusal(order()) == orders.UNREADABLE
         monkeypatch.undo()
         no_waiting(monkeypatch)
@@ -1639,6 +1640,106 @@ def test_a_resume_of_the_second_program_delivers_only_while_the_record_it_opened
             assert len(delivered) == 1
             assert delivered[0]["auth_value"] == "Bearer " + OPENAI_TOKEN
             assert kept.stamps[sid] == stamp
+            assert await held_holder(found, sid) == access.holder_of(stamp)
+
+    case(store_dsn, tmp_path, body)
+
+
+OTHER_SECRET = "test-other-record-SECRETMARKER-0123456789abcdef"
+"""The secret of another record of the owner's kind, cached after the purge of the record a resume opened."""
+
+
+async def replaced(found: FKit, kind: str, version: int) -> None:
+    """Another record of the owner's `kind` - a new record ID at `version` - sealed at the hub and cached by this device
+    after the purge of the record a resume opened (`cache._store`, the row a fetch or a new connection writes)."""
+    body = api_key_body(OTHER_SECRET) if kind == "anthropic_api_key" else subscription_body(OTHER_SECRET)
+    store_record(found.env, kind, body, version=version)
+    async with found.env.pool.connection() as conn:
+        await cache._store(conn, ALICE, kind, version, found.env.hub.records[(ALICE, kind)])
+
+
+async def suspended_before_own(found: FKit, former: str) -> tuple[str, dict[str, Any], str, str]:
+    """A main session whose gateway holds another access than its owner's own first-program one - a pool entry
+    (`pool`), nothing (`empty`, `HELD_NONE`) or the own subscription (`kind`) -, suspended, and the hub's order of the
+    own access it resumes onto: `(session ID, order, credential kind of the ordered record, its secret)`."""
+    store_record(found.env, "anthropic_api_key", api_key_body())
+    if former == "pool":
+        sid = await started(found, 1, on_file("a"))
+        wanted, kind, held = order(2), "claude_subscription", TOKEN
+    elif former == "empty":
+        sid = await started(found, 1, order(1))
+        restart(found)
+        await access.keep_held(found.kit.session_env, sid, access.HELD_NONE)
+        wanted, kind, held = order(2), "claude_subscription", TOKEN
+    else:
+        sid = await started(found, 1, order(1))
+        wanted, kind, held = order(2, "api_key"), "anthropic_api_key", API_KEY
+    await found.state(sid, "suspended")
+    found.set_desired(obeying(listed(1, wanted)))
+    found.guest.calls.clear()
+    return sid, wanted, kind, held
+
+
+async def gone_without_delivery(found: FKit, sid: str, outcome: str, names: list[str]) -> None:
+    """A resume whose record was purged (or replaced) while the guest created the session: it ended without any
+    delivery, failed the session `model_access_unavailable`, stopped the new guest session after its creation and left
+    no stamp (`prompts.resume.Resumer._record_gone`)."""
+    assert outcome == "ended"
+    assert "put_credential" not in names  # neither A nor B
+    assert (await found.stored(sid)).state == "failed"
+    assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(sid)
+    stops = [i for i, call in enumerate(found.guest.calls) if call == ("control", (sid, "stop"))]
+    assert stops
+    assert all(i > names.index("create_session") for i in stops)
+    assert sid not in access.provisions(found.context).stamps
+    assert f"resume_record_gone session_id={sid}" in found.log()
+
+
+@pytest.mark.parametrize("after", ["kept", "purged", "replaced_same_version", "replaced_newer_version"])
+@pytest.mark.parametrize("former", ["pool", "empty", "kind"])
+def test_a_resume_onto_the_owners_own_first_program_access_delivers_only_while_its_record_is_cached(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, former: str, after: str
+) -> None:
+    """Review 2 of #2349 at 24396739, finding 1, and Review 2 of #2365 at ab6e5abf, finding 1, over the real store, the
+    real credential cache and the real resume: a main session is resumed onto its owner's own first-program access
+    while its gateway holds another one - a pool entry (`pool`), nothing after a withdrawal the guest took (`empty`,
+    `HELD_NONE`), or the own subscription before an order of the own API key (`kind`). The purge's listener would skip
+    such a session (its installed holder is not the purged record). While the guest creates the session, the record A
+    the resume opened is purged with the cache's own purge (`credentials.cache.purge`), and for `replaced_*` another
+    record B of the same owner and kind is cached afterwards, at A's version or a newer one: under the session's lock
+    the resume finds A no longer cached (`access.record_present` on `Stamp.opened`), delivers nothing, fails the
+    session `model_access_unavailable`, stops the new guest session and leaves no stamp or proposal. While A is still
+    cached it delivers it and installs its stamp."""
+
+    async def body(found: FKit) -> None:
+        sid, wanted, kind, held = await suspended_before_own(found, former)
+        kept = access.provisions(found.context)
+        create = found.guest.create_session
+
+        async def created_while_purged(request: Any) -> Any:
+            answer = await create(request)
+            async with found.env.pool.connection() as conn:
+                opened = await cache.cached(conn, ALICE, kind)
+            assert opened is not None  # record A, which the resume opened
+            if after != "kept":
+                assert await cache.purge(found.context, ALICE, kind)
+            if after.startswith("replaced"):
+                await replaced(found, kind, opened[0] + 1 if after == "replaced_newer_version" else opened[0])
+            return answer
+
+        monkeypatch.setattr(found.guest, "create_session", created_while_purged)
+        outcome = await found.deliverer.resumer.resume(await found.stored(sid))
+        names = [name for name, _value in found.guest.calls]
+        assert "create_session" in names
+        assert sid not in kept.proposed
+        if after != "kept":
+            await gone_without_delivery(found, sid, outcome, names)
+        else:
+            assert outcome == "resumed"
+            delivered = [credential for session, credential in found.credentials() if session == sid]
+            assert [secret(credential) for credential in delivered] == [held]
+            stamp = kept.stamps[sid]
+            assert (stamp.owner_id, stamp.access, stamp.operator) == (ALICE, wanted["kind"], None)
             assert await held_holder(found, sid) == access.holder_of(stamp)
 
     case(store_dsn, tmp_path, body)

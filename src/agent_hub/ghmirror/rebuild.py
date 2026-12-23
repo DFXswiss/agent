@@ -129,7 +129,7 @@ CLEAR = {
 (`tests/platform/hub/storage/test_history.py`) reads each table. Forward by key, the batch starts behind the rows
 deleted before and never passes over them, also while another transaction's snapshot keeps them in the index. The key
 is each table's whole primary key - (`id`, `owner`), and (`id`, `attempt`, `owner`) of `gh_workflow_run` (S3b binds
-every row to its owner, `20261223202623_github_mirror_owner`) -, so a batch deletes at most `BATCH` rows however many
+every row to its owner, `20261223224127_github_mirror_owner`) -, so a batch deletes at most `BATCH` rows however many
 owners or attempts hold one ID: the first `BATCH` keys behind the cursor (`s`), each row of their IDs by the primary key
 within that range of keys. It answers the rows it deleted with its last key (`id`, `attempt` - 0 for a table without
 one -, `owner`), and no row when the table holds none behind the cursor."""

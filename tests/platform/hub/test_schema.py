@@ -102,7 +102,7 @@ def _names_pull_request(name: str) -> bool:
         # the mirror of GitHub's facts of every hooked owner, written from the deliveries the hub stores in the clear
         # since the owner's decision of 2026-12-21 (E-94, ADR-1937 section 4.4; ADR-2032 S3a, migration
         # 20261222201947_github_mirror); who may read them the owner decided on 2026-12-23 (O-2), each row is bound to
-        # the owner whose hook spoke for it (ADR-2032 S3b, 20261223202623_github_mirror_owner), and no route reads them
+        # the owner whose hook spoke for it (ADR-2032 S3b, 20261223224127_github_mirror_owner), and no route reads them
         # before the packages that serve them
         return False
     if name.startswith(("pull_record", "pull_finding")) or name == "task_todo_item_pull":
@@ -220,6 +220,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
             ("keep_in_place",),
             ("keep_row",),
+            # the revision of a freeze, moved by every change (ADR-2363 point 5, migration
+            # 20261223215905_merge_freeze_revision)
+            ("merge_freeze_revision",),
             ("nonce_owner",),
             ("request_nonce_owner",),
             # the core pull request of a link's auto-merge setting (ADR-695 section 1 amendment of 2026-12-22,

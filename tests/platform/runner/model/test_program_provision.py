@@ -16,11 +16,14 @@ import pytest
 
 from agent_guest.schema import SchemaSet
 from agent_runner.config import PROGRAM_API_UPSTREAM, PROGRAM_SUBSCRIPTION_UPSTREAM
+from agent_runner.credentials import cache
 from agent_runner.model import access, ordered, orders, provision, selection
 from agent_runner.model.selection import load_catalog
 from agent_runner.sessions import records as session_records
 from agent_runner.sessions.desired import Desired, Program
 from agent_runner.vm import records as vm_records
+
+from .kit import model_env
 
 REPO = Path(__file__).resolve().parents[4]
 SCHEMA = "guest/session-credential.request.json"
@@ -884,13 +887,13 @@ def test_a_resume_delivers_only_while_the_record_it_opened_is_cached(store_dsn: 
     provisioning of a further family's login names its record, and only while this device still caches exactly that
     record for its owner may it be delivered - a purge (`credentials.cache.purge`) deletes the cached row before its
     listener runs, so a record purged between its opening and the delivery is seen, also when the purge found the
-    session without that stamp. Provisionings that name no record are decided by their own rules; without a stamp
-    nothing is delivered. The whole resume over the real store: `test_orders.py`
-    `test_a_resume_of_the_second_program_delivers_only_while_the_record_it_opened_is_cached`."""
-    from agent_runner.credentials import cache  # noqa: PLC0415
-
-    from .kit import model_env  # noqa: PLC0415
-
+    session without that stamp. A provisioning of the owner's own record that names no record ID (the first program's)
+    is delivered only while exactly the record it opened from is cached (`Stamp.opened`; Review 2 of #2349, finding
+    1, and of #2365: not another record of the kind cached after the purge, also at the same version); the pool's
+    entries, the relay and DFX access are decided by their own rules; without a stamp nothing is delivered. The whole
+    resume over the real store: `test_orders.py`
+    `test_a_resume_of_the_second_program_delivers_only_while_the_record_it_opened_is_cached` and
+    `test_a_resume_onto_the_owners_own_first_program_access_delivers_only_while_its_record_is_cached`."""
     org = "01930001-0000-7000-8000-0000000000a1"  # the organization as the cache's `owner_id` (a uuid column)
     kind = "openai_subscription"
     stamp = access.Stamp(access="subscription", owner_id=org, version=5, record=ORG_RECORD)
@@ -915,8 +918,25 @@ def test_a_resume_delivers_only_while_the_record_it_opened_is_cached(store_dsn: 
             assert await cache.purge(env.context, org, kind)
             assert not await present(stamp)  # purged
             assert not await present(None)
-            assert await present(replace(stamp, record=None))  # a provisioning that names no record
-            assert await present(stamp, None)  # the first program's family: its own rules
+            # a provisioning that names no record ID (the first program's own records): the record it opened from
+            first = access.Stamp(access="subscription", owner_id=org, version=5, opened=OTHER_RECORD)
+            assert not await present(first, None)
+
+            async def first_row(record_id: str) -> None:
+                async with env.pool.connection() as conn:
+                    await cache._store(conn, org, "claude_subscription", 5, {"header": {"id": record_id, "version": 5}})
+
+            await first_row(OTHER_RECORD)
+            assert await present(first, None)
+            assert not await present(replace(first, opened=None), None)  # no opened record: never delivered
+            assert await cache.purge(env.context, org, "claude_subscription")
+            assert not await present(first, None)  # purged
+            await first_row(ORG_RECORD)
+            assert not await present(first, None)  # another record cached after the purge, at the same version
+            # the pool's entries, the relay and DFX access name no owner's record: their own rules decide
+            assert await present(replace(first, operator=("a", (0, 0, 1, 0))), None)
+            assert await present(replace(first, grant="g"), None)
+            assert await present(access.Stamp(access="platform", owner_id=org), None)
 
     asyncio.run(body())
 
@@ -1661,7 +1681,7 @@ def test_a_login_of_the_family_names_the_record_and_version_its_secret_opened_fr
     monkeypatch.setattr(cache, "cached", row)
     env = SimpleNamespace(context=SimpleNamespace(pool=None), log=lambda _text: None)
     found = asyncio.run(access.owner_opened(env, OWNER, "openai_subscription"))
-    assert found == access.Opened(TOKEN, 3, ACCOUNT, ORG_RECORD)
+    assert found == access.Opened(TOKEN, 3, ACCOUNT, ORG_RECORD, ORG_RECORD)
 
 
 def test_the_programs_own_access_has_no_access_key() -> None:

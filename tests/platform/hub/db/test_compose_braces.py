@@ -81,7 +81,7 @@ OTHER_BRACES = {
     # the quantifiers of the commits of the mirror's check runs, statuses, workflow runs and reasons (ADR-2032 S4)
     "20261223164829_github_mirror_checks": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
     # the quantifier of the owner a row of the mirror is bound to and of the owner mapping (ADR-2032 S3b)
-    "20261223202623_github_mirror_owner": "'^[a-z0-9][a-z0-9-]{0,38}$'",
+    "20261223224127_github_mirror_owner": "'^[a-z0-9][a-z0-9-]{0,38}$'",
     # the closed form of a work VM's ID and the check of the waiting audit rows widened again for the guest's link
     # (ML-06, first part), keeping the launcher's routes
     "20261223113814_guest_link": "'/v1/device/launcher/orders/{id}/result'",
