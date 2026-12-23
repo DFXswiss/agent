@@ -339,6 +339,50 @@ def _create_and_move_last(scene: Any, target_hub: HubHarness, *, ahead: bool) ->
     assert [str(row[0]) for row in last] == [oldest[1], oldest[0]]
 
 
+LIST_VERSIONS = "SELECT topic_id::text, version FROM hub.topic_type_list ORDER BY 1"
+
+
+@pytest.fixture
+def versioned(estate: Estate) -> Estate:
+    """The estate with two lists of topic types at different versions before the export: the estate's list changed in
+    two more transactions (version 3) and a second topic's list stored once (version 1)."""
+    [(listed,)] = estate.rows("SELECT DISTINCT topic_id::text FROM hub.topic_type WHERE org_id = %s", estate.org)
+    with estate.hub.pool.connection() as connection:
+        for position in (1, 2):
+            with connection.transaction():
+                connection.execute("UPDATE hub.topic_type SET position = %s WHERE topic_id = %s", (position, listed))
+        with connection.transaction():
+            connection.execute(
+                "INSERT INTO hub.topic_type (id, topic_id, org_id, issue_type, type_id, position)"
+                " VALUES (%s, %s, %s, 'bug', NULL, 0)",
+                (new_id(), new_id(), estate.org),
+            )
+    return estate
+
+
+def test_a_restored_list_keeps_its_version_and_refuses_a_stale_write(
+    versioned: Estate, exported: list[bytes], target_hub: HubHarness
+) -> None:
+    """The version of a topic's list of types is restored as it was exported (`hub.topic_type_list`, its `xact`
+    exported as 0, which no transaction has): a caller holding an earlier version is still refused, the version of the
+    restored list is never handed out again for another list, and the list's next write counts on from it."""
+    source = versioned.rows(LIST_VERSIONS)
+    assert len({version for _topic, version in source}) >= 2, source
+    with target_hub.pool.connection() as connection:
+        assert connection.execute(LIST_VERSIONS).fetchall() == source
+    [(listed, version)] = [(topic, version) for topic, version in source if version > 1]
+    [(own_type,)] = versioned.rows("SELECT type_id::text FROM hub.topic_type WHERE topic_id = %s", listed)
+    writer = target_hub.client(versioned.scene.writer.browser.key)
+    path = f"/v1/orgs/{versioned.org}/topics/{listed}/types"
+    entries = [{"issue_type": "custom", "type_id": own_type}, {"issue_type": "bug"}]
+    stale = writer.put(path, json={"types": entries, "expected_version": version - 1})
+    assert (stale.status_code, stale.json()["error"]["code"]) == (409, "version_conflict"), stale.text
+    assert stale.json()["error"]["detail"] == {"expected": version}
+    saved = writer.put(path, json={"types": entries, "expected_version": version})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["topic"]["version"] == version + 1
+
+
 def test_the_export_holds_the_checkpoint_and_the_whole_audit_chain(estate: Estate) -> None:
     data = estate.export()
     audit = rows_of(data, "audit")
