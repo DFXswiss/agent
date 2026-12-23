@@ -419,6 +419,29 @@ The limit and its measurement are those of [every hub API call answers within 10
 - Then the earlier heads, folded, newest first, a page at a time.
 - The page reads only the Agent API, shows what the database holds, and does not move while it is read: a new record appears as a line that offers to show it.
 
+What the web client decides for the page and for the list of a task (behind `pull_records` and `task_todos`, [web specification](spec/06-web.md) sections 5.2b and 5.6b); the shapes of the answers are those of the routes' contracts:
+
+- The summary of a review record is opened from the sealed parameters of the `review.verdict` that gave it: the browser reads the `operation.params` events of the reviewing session from the workgroup's events and takes the one whose body names the record's repository, number, head and run.
+  The record names no operation, so an accepted verdict cannot be told from a refused one of the same session, head and run.
+  So the page reads the session's events to their start, whatever the store already holds, and opens the text only when they hold exactly one candidate; a walk that hit its bound or failed opens none.
+  An `operation_id` of the verdict in the record's answer would close this; the contract of the records does not carry it yet.
+- A finding is shown by its position, class, harm and to-do, because the sealed parameters hold no words of a finding.
+- The text of a to-do is read as "How the to-do list is built" names it: a person's to-do the event `task.todo` of the task's workgroup whose `ref` is the to-do, a session's the `operation.params` of its `task.todo_add`.
+  Only the writer that created the to-do counts: the author of the `task.todo` is the to-do's `created_by`, the `task.todo_add` is one of the to-do's session; of that writer's events the earliest counts, and when they carry different words the to-do has no text.
+  A session's to-do is named by the operation ID of its `task.todo_add`, so the event found is its text; a person's to-do names no event, so its text opens only after the walk read the task's events to their start.
+- A person who adds one in the web client seals the text, stores it through the event routes and then adds the to-do under the same ID.
+- The list shows the hub's count of open to-dos of the task, never a count of the rows it loaded.
+- The task's list is the canonical view: its card shows the first ten, and its full list is the sub-page `/o/:org/t/:task/todos`; the page of a pull request shows the same compact list of each linked task with the to-dos that pull request left marked.
+- A page read that a write ended during is read again before it is applied, so neither the count nor an added to-do is lost.
+- The stored decision is offered anew when its verdict, blockers or time of assessment change, also without a new head or record.
+- A text read walks back at most three pages of the workgroup's events and stops early only once every wanted text has an authoritative reference and is held; a text not found says that it cannot be opened here, and a record's text not found is not looked for again during the sign-in.
+  The browser's event store is bounded and evicts its oldest events first, so the walk keeps every event of its pages as it was read and decides from those; an event evicted before the walk took it leaves the walk incomplete, and nothing is opened that needs it.
+  An event the browser could not open (its key not held yet, or not verifiable) whose clear header matches a candidate - for a review record an `operation.params` of its session and task, for a person's to-do a `task.todo` of its task, to-do and creator - makes that text uncertain: it stays unopened and is looked for again, because the event may open later.
+  A session's to-do keeps its operation reference and opens with the event that operation names.
+- The stored decision is shown only while its `on_head` is true.
+- The page marks the to-dos a pull request left by their pull request of origin, so it needs no read of `…/pulls/{owner}/{name}/{number}/todos`.
+- The earlier heads show the records by their clear facts and hold at most 200 records; older ones stay at the hub.
+
 ## Shapes
 
 The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); no route and no operation uses them yet.

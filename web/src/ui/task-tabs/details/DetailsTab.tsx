@@ -13,7 +13,8 @@
 // with the subagents at work, for a task whose monitor exists the monitor block with pause and resume for writers
 // (`TaskMonitor`, ADR-940 P4), and what the agent is set to (combination, GitHub identity, rights profile, working
 // modes; `TaskAgentParts.tsx`); then the card "Labels" and the milestones the task belongs to as links
-// (`TaskMilestones`, ADR-1049 section 9, while the hub has them on). The linked pull requests are the head's sub-line
+// (`TaskMilestones`, ADR-1049 section 9, while the hub has them on), and the card "To-dos" of the task's to-do list
+// (`TaskTodos`, pull-request-records.md, while the hub has `task_todos` on). The linked pull requests are the head's sub-line
 // and the tab "Pull requests" (rule E-61, ADR-642). Creation and last change are
 // relative times with the exact local time on demand (calm pages C7: never milliseconds).
 // Readers see everything read-only. It is the first tab and the default: the plain link
@@ -35,6 +36,7 @@ import { lastChange } from '../../../core/tasks/details';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { TaskMilestones } from '../../milestones/TaskMilestones';
+import { TaskTodos } from '../../records/TaskTodos';
 import { knownPersonName } from '../../names/names';
 import type { TaskTabProps } from '../../registries/task-tabs';
 import { useGlanceNow } from '../../screens/task/glance/context';
@@ -258,6 +260,8 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
       <TaskLabels row={row} writer={writer} />
       {/* the milestones the task belongs to, as links to their one place (ADR-1049 section 9) */}
       <TaskMilestones org={orgId} task={taskId} />
+      {/* the task's to-dos, while the hub has the switch `task_todos` on (pull-request-records.md) */}
+      <TaskTodos org={orgId} wg={row.wg_id} task={taskId} writer={writer} />
     </>
   );
   // work management on: the tab in two columns (ADR-906 section 10; WM-08), with the same parts
