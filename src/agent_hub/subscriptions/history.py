@@ -247,9 +247,11 @@ LABEL_SAMPLES = (
     + LABEL_KEYS.format(step=PIECE_STEP, read="(p.entry->>'fetched_at') IS NOT NULL AND ")
     + "), a AS ("
     + LABEL_KEYS.format(step=PIECE_STEP, read="")
-    + "), k AS (SELECT * FROM r UNION ALL SELECT * FROM a"
+    + "), k AS (SELECT r.device_id, r.label, r.step, r.bucket FROM r UNION ALL"
+    " SELECT a.device_id, a.label, a.step, a.bucket FROM a"
     " WHERE NOT EXISTS (SELECT 1 FROM r WHERE r.label = a.label AND r.step = a.step)),"
-    " t AS (SELECT k.*, max(k.bucket) OVER (PARTITION BY k.label, k.step) AS top FROM k)"
+    " t AS (SELECT k.device_id, k.label, k.step, k.bucket,"
+    " max(k.bucket) OVER (PARTITION BY k.label, k.step) AS top FROM k)"
     " SELECT n.label, n.at, n.entry FROM (SELECT DISTINCT ON (t.label, t.step) o.label, o.at, o.entry"
     " FROM t JOIN hub.operator_sample o ON o.device_id = t.device_id AND o.label = t.label AND o.bucket = t.bucket"
     " WHERE t.bucket = t.top ORDER BY t.label, t.step, o.at DESC) n ORDER BY n.label, n.at"
