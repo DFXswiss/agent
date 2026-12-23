@@ -246,6 +246,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_workflow_status",),
             ("vault_send_subject",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
+            ("work_log_spent",),  # ADR-1191, migration 20261222131500_task_spent_seconds: the time spent on the task
             *((f"{table}_removed",) for table in ARCHIVED if table not in NOT_COPIED),
         ]
     )
