@@ -799,7 +799,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     (`ci_placement_open`: the rows each round reads); the order and the result are sealed under the workgroup key
     (04-crypto.md §4.11e) and never opened by the hub, so no code reaches it (E-67); an open placement counts in its
     target's occupancy (`ci_placement_target`); a row is kept after the check ended (E-66: the writer has no
-    `DELETE`), and a change of its target, state or cancel is kept in `row_history` (`ci_placement_history`)
+    `DELETE`), and a change of its target, state, cancel or claim time (`started_at`, since
+    `20261223022051_ci_placement_history_started_at`) is kept in `row_history` (`ci_placement_history`)
 - Table / column: `operation.triggered_by` NULL
   - Content: the person whose instruction the operation follows from (the runner's stamp of ADR-070; for a typed turn the attached writer, a guess - none for a typed `subagent.request` or `subagent.instruct`, whose person a child would take over, ADR-636 point 5, ADR-631 §7), for the audit only:
     it decides no right (KONZEPT E-72, ADR-636), and one that names no active member of the organization leaves the audit without a person
