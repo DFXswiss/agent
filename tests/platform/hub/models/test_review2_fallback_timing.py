@@ -9,11 +9,10 @@ The changed calls, each with its fallback path active:
 - `GET /v1/device/state` of the parent's device, whose task has fallbacks (`review2_fallbacks`);
 - the device's report that it refused a review child for lack of capacity while no device of its program takes the
   attempt (`child_retry.start` with `_fallback`, `_operation_of`, the attempt on the base's model and its record),
-  measured as the outbox of `POST /v1/device/outbox` applies the transition (`Desk.transition`: the handler with every
-  statement in its transaction), as `test_review_child_timing` measures the refusal.
+  sent as the device sends it: one `session_transition` item of `POST /v1/device/outbox` through the hub app.
 
-The two HTTP calls are also measured at the hub (ADR-1191 section 2): the hub's line of each request
-(`agent_hub.http.timing.RequestClock`) with its statements, and the slowest statements the hub recorded.
+Every call is also measured at the hub (ADR-1191 section 2): the hub's line of each request
+(`agent_hub.http.timing.RequestClock`) with its statements, and every statement the hub recorded for its route.
 
 The volume is the one of `test_review_child_timing` (`estate`: sessions of many owners, a long log of decisions,
 limits and observations, 20,000 review children of their own combination, 50,000 production-log queries) with
@@ -34,6 +33,7 @@ import pytest
 
 from agent_hub.agents import acceptance
 from agent_hub.automerge.rules import policy
+from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.http import timing
 from agent_hub.models import limits
@@ -65,7 +65,8 @@ CROSS JOIN generate_series(1, 2) k
 """
 """The fallbacks of the volume's other tasks: never the measured task (`task`), whose own history the test builds."""
 HUB_LINE = re.compile(
-    r"hub\.request method=(GET|POST) route=(/v1/device/state|/v1/device/operations) kind=\w+ status=\d+"
+    r"hub\.request method=(GET|POST) route=(/v1/device/state|/v1/device/operations|/v1/device/outbox) kind=\w+"
+    r" status=\d+"
     r" ms=([0-9.]+) budget=\w+ statements=(\d+) db_ms=([0-9.]+)"
 )
 """The hub's line of one request (`agent_hub.http.timing.RequestClock`): its time at the hub (ADR-1191 section 2)."""
@@ -171,11 +172,13 @@ def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
 
 @pytest.mark.usefixtures("estate")
 def test_the_refusal_of_a_review_child_that_falls_back_answers_within_100_ms(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The device refused review children of the preferred model for lack of capacity, and no device of the program
     takes their attempts: each attempt is an ordinary child on the base's model and records the fallback
-    (`child_retry.start`); each single report timed."""
+    (`child_retry.start`); each single report is a `POST /v1/device/outbox` through the hub app, timed by the caller
+    and at the hub, every statement of its route held to the bound."""
+    caplog.set_level(logging.INFO, logger=timing.LOGGER)
     _accepted(monkeypatch)
     desk = _desk(keys)
     _pooled(keys)
@@ -204,17 +207,38 @@ def test_the_refusal_of_a_review_child_that_falls_back_answers_within_100_ms(
         [MODEL_ACCESS_ORDER, SUBAGENT_RETRY, CAPACITY_MOVE],
         keys.device.id,
     )
+    caplog.clear()
+    statements = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", statements)
     found: list[float] = []
     for child in children:
+        body = {
+            "session_id": child,
+            "state": "failed",
+            "reason": "capacity_exhausted",
+            "at": format_time(keys.hub.clock() - timedelta(seconds=0.04)),
+        }
         with contracts_after():
             started = time.perf_counter()
-            desk.transition(child, "failed", "capacity_exhausted", device=keys.issuer)
+            result = keys.status("session_transition", body, keys.issuer)
             found.append(time.perf_counter() - started)
+        assert result == ("ok", None), result
     attempts = keys.rows(
         "SELECT count(*) FROM hub.session WHERE retry_of = ANY(%s::uuid[]) AND requested_model = 'claude-fable-5-2'",
         children,
     )
     assert attempts == [(TRIES,)]
-    figures: dict[str, Any] = {"refusal capacity_exhausted (review child, attempt falls back)": found}
+    figures: dict[str, Any] = {"POST /v1/device/outbox refusal (review child, attempt falls back)": found}
     _print(figures)
+    hub = _at_hub(caplog).get("POST /v1/device/outbox", [])
+    print(f"\nE-87 hub POST /v1/device/outbox: every call (ms, statements, db ms) {hub}")
+    owned = [item for item in statements.snapshot().statements if "device/outbox" in item.owner]
+    for item in sorted(owned, key=lambda kept: -kept.largest)[:6]:
+        print(f"\nE-87 statement {item.largest * 1000:.1f} ms x{item.count}: {item.shape.text[:150]}")
+    assert len(hub) == TRIES  # one request of the hub per report
     assert max(found) < BOUND, figures
+    assert all(call[0] < BOUND * 1000 for call in hub), hub
+    assert owned
+    assert all(item.largest < BOUND for item in owned), [
+        item.shape.text[:80] for item in owned if item.largest >= BOUND
+    ]
