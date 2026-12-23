@@ -1064,7 +1064,7 @@ to 16 KiB and the result to 32 KiB, so it can never hold code (E-67).
 
 No log is written in this format any more (ADR-080, addendum of 2026-12-12: the hub stores no full log);
 it is kept for reading the logs the hub stored before.
-A log (ADR-080 §3) is the kept output of one `test.run` or one long work VM job: at most `LOG_MAX_MIB` (the last part
+A log (ADR-080 §3) is the kept output of one `test.run` or one long work VM job: at most `decisions.log_max_mib` (the last part
 of a longer output), split into pieces of at most 256 KiB **uncompressed** bytes, so a reader can fetch any window:
 
 - chunk `i` = `nonce12‖AES-256-GCM(k_log, piece, AAD = P‖"run-log-chunk\0"‖canonical({"index":i,"object":object_id}))`

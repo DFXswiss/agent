@@ -40,6 +40,11 @@ DEVICE_STATE_SECTIONS = ExtensionPoint("device_state", "SECTION")
 PROJECTION_REBUILDERS = ExtensionPoint("projections", "REBUILDERS")
 SIGNAL_SUBSCRIBERS = ExtensionPoint("signals", "SUBSCRIBERS")
 KEY_RESOLVERS = ExtensionPoint("keys", "RESOLVERS")
+# The decisions a device used to make itself (ADR-820, work package WP-00; `agent_hub.device.decisions`): the fields of
+# the device state's `decisions`, of a `sessions[]` entry and of an operation's registration answer.
+DECISION_FIELDS = ExtensionPoint("decisions", "FIELDS")
+SESSION_DECISION_FIELDS = ExtensionPoint("session_decisions", "FIELDS")
+OPERATION_DECISION_FIELDS = ExtensionPoint("operation_decisions", "FIELDS")
 
 
 def areas(package: str = ROOT_PACKAGE) -> list[str]:

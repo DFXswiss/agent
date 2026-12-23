@@ -192,7 +192,7 @@ def test_route_load(ctx: Context) -> None:  # noqa: F811
 def test_route_quiesce(ctx: Context, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     assert call(ctx, "POST", "/perf/quiesce")[0] == 409
     counts = [3, 2, 0]
-    restarts: list[dict[str, str | None]] = []
+    restarts: list[dict[str, Any]] = []
 
     def psql(_self: Cluster, sql: str, _database: str = "postgres", *, read_only: bool = False) -> str:
         assert "hub.vm" in sql
@@ -200,12 +200,12 @@ def test_route_quiesce(ctx: Context, monkeypatch: pytest.MonkeyPatch) -> None:  
         return json.dumps([{"n": counts.pop(0) if len(counts) > 1 else counts[0]}])
 
     runner = ctx.runners["runner-1"]
-    runner.env["AGENT_RUNNER_VM_IDLE_SECONDS"] = "1800"
+    runner.decisions["idle.vm_s"] = 1800  # a device override at the hub (ADR-820)
     monkeypatch.setattr(Cluster, "psql", psql)
     monkeypatch.setattr(
         capacity,
         "restart_runner",
-        lambda r: restarts.append({k: r.env.get(k) for k in perf_final.IDLE_VARIABLES}),
+        lambda r: restarts.append({k: r.decisions.get(k) for k in perf_final.IDLE_FIELDS}),
     )
     sleeps: list[float] = []
     ticks = iter([0.0, 1.0, 2.0, 3.0, 4.0])
@@ -217,11 +217,11 @@ def test_route_quiesce(ctx: Context, monkeypatch: pytest.MonkeyPatch) -> None:  
     assert answer["running_before"] == 3
     assert sleeps == [perf_final.QUIESCE_POLL_S]
     assert restarts == [
-        {"AGENT_RUNNER_SESSION_IDLE_SECONDS": "60", "AGENT_RUNNER_VM_IDLE_SECONDS": "60"},
-        {"AGENT_RUNNER_SESSION_IDLE_SECONDS": None, "AGENT_RUNNER_VM_IDLE_SECONDS": "1800"},
+        {"idle.session_s": 60, "idle.vm_s": 60},
+        {"idle.session_s": None, "idle.vm_s": 1800},
     ]
-    assert runner.env["AGENT_RUNNER_VM_IDLE_SECONDS"] == "1800"
-    assert "AGENT_RUNNER_SESSION_IDLE_SECONDS" not in runner.env
+    assert runner.decisions == {"idle.vm_s": 1800}
+    assert not any(name.endswith("_IDLE_SECONDS") for name in runner.env)
 
     # still running at the timeout: 409, the earlier values are restored all the same
     counts[:] = [5]
@@ -230,7 +230,7 @@ def test_route_quiesce(ctx: Context, monkeypatch: pytest.MonkeyPatch) -> None:  
     restarts.clear()
     status, answer = call(ctx, "POST", "/perf/quiesce", {"timeout_s": 1})
     assert status == 409
-    assert restarts[-1] == {"AGENT_RUNNER_SESSION_IDLE_SECONDS": None, "AGENT_RUNNER_VM_IDLE_SECONDS": "1800"}
+    assert restarts[-1] == {"idle.session_s": None, "idle.vm_s": 1800}
     bad: Any
     for bad in ([], {"timeout_s": 0}, {"timeout_s": True}, {"timeout_s": 10_000}):
         assert call(ctx, "POST", "/perf/quiesce", bad)[0] == 400, bad

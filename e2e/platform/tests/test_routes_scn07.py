@@ -237,13 +237,12 @@ GIB_BYTES = 512 * 1024**3
 
 def test_capacity_sets_the_reserve_and_restores_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ctx, node, runner = stack_ctx(tmp_path, lambda argv: ok(f"{GIB_BYTES}\n"))
-    runner.env["AGENT_RUNNER_VM_MEMORY_MIB"] = "8192"
+    assert ctx.config.vm_memory_mib == 8192  # the run's VM size at the hub (ADR-820), not a variable of the runner
     status, answer = call(ctx, "POST", "/runners/capacity", {"slots": 3})
     assert (status, answer) == (200, {"runner-1": {"slots": 3, "reserve_mib": 524_288 - 3 * 8192, "restarted": True}})
     assert runner.env["AGENT_RUNNER_MEMORY_RESERVE_MIB"] == str(524_288 - 3 * 8192)
     assert ["sysctl", "-n", "hw.memsize"] in node.runs
     assert call(ctx, "POST", "/runners/capacity", {"slots": 3})[1]["runner-1"]["restarted"] is False
-    runner.env.pop("AGENT_RUNNER_VM_MEMORY_MIB")
     assert call(ctx, "POST", "/runners/capacity", {"slots": 64})[1]["runner-1"]["reserve_mib"] == 0
     node.alive_names.clear()
     assert call(ctx, "POST", "/runners/capacity", {"slots": None}) == (

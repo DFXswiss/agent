@@ -247,6 +247,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         "operator_sample": (Kept(DEVICE, ("device_id", "label", "bucket")),),
         "device_vm_queue": (Kept(DEVICE, ("device_id",), watched=("counts", "entries")),),
+        # the former device settings the hub decides (ADR-820, 20261221211500_device_decision): every value kept
+        # updates only: the writer deletes no row, and the restore's replacement of the seeded defaults keeps nothing
+        "device_decision": (Kept(DEVICE, ("id",), watched=("value",), events="UPDATE"),),
         # a delete keeps the row itself since 0095_device_presence_kept; the trigger keeps what a connect replaces
         "device_presence": (
             Kept(
@@ -401,6 +404,12 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # the placements of a work VM on a device (ML-18, 20261222222426_work_placement): the table is the only record
+        # of a placement's life (no audit row of its own, audit/generic_routes.py), so every change of its state is
+        # kept; a report that only renews the lease calls no trigger function; the hub deletes no row
+        "work_placement": (
+            Kept((("session", "session_id"),), ("id",), watched=("state",), events="UPDATE", changed=True),
+        ),
         # the minimal VM launcher (ADR-2020, ML-03, 20261222201830_launcher_orders): an order ends once (its state), and
         # the boot data of a start are cleared then and never kept (a single-use enrollment code, D-2020-9); the newest
         # report of a device keeps what changes the device's state (version, instances, images, evidence snapshot),
@@ -418,12 +427,14 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         # the CI checks the hub placed on a device with room (ML-20, 20261222190103_ci_placement): the table is the only
-        # record of where a check ran, so a changed target, state or cancel is kept; the hub deletes no row
+        # record of where a check ran, so a changed target, state or cancel is kept; the hub deletes no row; the claim's
+        # time a refusal or cancel after it clears and the placement's time and VM size a placement anew overwrites
+        # (20261223022051_ci_placement_history_started_at) as well; `refused` only grows, so it needs no watch
         "ci_placement": (
             Kept(
                 (("session", "session_id"),),
                 ("id",),
-                watched=("target_id", "state", "cancel"),
+                watched=("target_id", "state", "cancel", "started_at", "placed_at", "memory_mib"),
                 events="UPDATE",
                 changed=True,
             ),
@@ -546,6 +557,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # --- the sprints of a board (ADR-906 section 4): a planned sprint is archived, a closed one stays - never
         # deleted ---
         "sprint": (Kept(ORG, ("id",)),),
+        # --- automation (ADR-906 section 8): a rule is replaced, disabled or archived, an offer answered - never
+        # deleted ---
+        "automation_rule": (Kept(ORG, ("id",)),),
+        "automation_offer": (Kept(ORG, ("id",)),),
         "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
         # a monitor's state and settings, replaced by a person, a report or the sweep (ADR-940, monitor/store.py)
         "monitor": (
@@ -830,6 +845,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " decision; the decisions are in session_access and the audit chain (models.pending, migration"
             " 20261218193348_access_pending)",
         ),
+        "device_decision_carry": (
+            "additive",
+            "one row per device that reported a former operator root; the job only sets decided_at once, the decision"
+            " is in device_decision and the audit chain (ADR-820, migration 20261221211500_device_decision)",
+        ),
         "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
@@ -1043,6 +1063,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted or changed: a void sets voided_at and voided_by once, an edit adds the log that replaces it,"
             " the trigger work_log_kept refuses every other change, and every log and void is audited (task.worklog,"
             " task.worklog_void; 20261214072516_work_logs, worklogs/store.py)",
+        ),
+        "automation_run": (
+            "kept",
+            "never deleted or changed: the writer may only insert, one row per run of a rule on a task and event,"
+            " a second insert changes nothing (automation_run_once; 20261219174512_automation_rules,"
+            " automation/engine.py)",
+        ),
+        "automation_cursor": (
+            "kept",
+            "one row, the job's place in the audit chain; it only moves forward (automation/engine.py)",
         ),
         "task_due_day": (
             "kept",

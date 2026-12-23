@@ -70,7 +70,7 @@ Work VM on request (ADR-059, spec `13-work-vm.md`).
    - L2 (journal record bound to its source VM): the runner resolves the session from the journal of the workgroup VM
      that carried the record.
      Fixed.
-   - L3 (restrictions inside the VM): `stdin` added to `workvm_exec`, idle teardown after 30 min (`WORKVM_IDLE_SECONDS`, addendum 2) and never while a job runs, no
+   - L3 (restrictions inside the VM): `stdin` added to `workvm_exec`, idle teardown after 30 min (`decisions.idle.workvm_s`, addendum 2) and never while a job runs, no
      global rate cap; port 25 is the one intended outbound restriction (addendum 1).
      A pty is not offered (Claude
      Code's tools are not interactive either); recorded.

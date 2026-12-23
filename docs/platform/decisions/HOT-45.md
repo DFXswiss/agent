@@ -50,7 +50,7 @@ ein bug" - every overload is a bug, and no limit may make work wait while the ho
    `PLATFORM_TEST_WORKERS` defaults to the cores − 1 (at least 1) instead of 4.
 4. **A test run never ends without a result.**
    Every poll mirrors the new output to the host (`testrun.Spool`, at most
-   1 MiB per poll, the last `LOG_MAX_MIB` kept); the log is stored from the mirror (`Capturer.spooled`), from the VM
+   1 MiB per poll, the last `decisions.log_max_mib` kept); the log is stored from the mirror (`Capturer.spooled`), from the VM
    only when the mirror is incomplete and from the mirror again when the VM cannot deliver.
    A poll without an answer
    (30 s) does not end the run; the runner asks again and gives up only after 15 minutes without any answer, with the
@@ -65,7 +65,7 @@ ein bug" - every overload is a bug, and no limit may make work wait while the ho
    adds the missing accounts (as before).
    The accounts are isolation units; the admission (RAM, CPU, disk) decides how
    many VMs run.
-   The queue keeps its bound (`WORKVM_QUEUE_SECONDS`, then `timeout`, retryable) - no request stays
+   The queue keeps its bound (`decisions.queue.workvm_s`, then `timeout`, retryable) - no request stays
    pending without end.
 6. **Alarm after 2 minutes.**
    The daemon task `workvm_health` (its own task, every 30 s) asks every running work VM's

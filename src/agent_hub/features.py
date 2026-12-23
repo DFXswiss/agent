@@ -245,9 +245,9 @@ check by then on the host's clock, bounds the collection of its output and delet
 names it null and the runner works as before. No route is behind it."""
 WARM_VM_POOL = "warm_vm_pool"
 """The warm reserve VMs of the devices (ADR-1824): on, a device keeps its warm session VM (`POOL_SIZE`, ADR-009
-addendum) and its warm work VMs (`WORKVM_POOL_SIZE`) ready before any demand, as before; off, the device state names
-`warm_pool` false and a device creates a VM only for a request - it clones, refills and pre-starts no reserve and gives
-back the ready reserve VMs it still holds, while goldens, work VM bases and every assigned VM stay. A device state
+addendum) and its warm work VMs (`decisions.pool.workvm`) ready before any demand, as before; off, the device state
+names `warm_pool` false and a device creates a VM only for a request - it clones, refills and pre-starts no reserve and
+gives back the ready reserve VMs it still holds, while goldens, work VM bases and every assigned VM stay. A device state
 without the field (an older hub) counts as off. No route is behind it."""
 ORG_SUBSCRIPTIONS = "org_subscriptions"
 """Subscriptions owned by an organization (ADR-1892): every active admin of the organization reads its `cred` scope
@@ -320,6 +320,19 @@ ticket from before the switch went off is answered); no route (`404`); no stream
 can carry any further (`agent_hub.runplace.jobs`; on, it runs no statement). The physical acceptance
 run of ADR-1774 section 6 is the condition for switching it on, first in `dev`; its open violations of ADR-1191 (V1,
 V7, V23, V66 of docs/platform/hub-call-inventory.md) are repaired before `stg` or `prd`."""
+WORK_VM_ANYWHERE = "work_vm_anywhere"
+"""A work VM and a browser VM start on any eligible device with room (ML-18 of docs/platform/runner-host-inventory.md,
+second part; ADR-1774 V1 and V4, ADR-2020 D-2020-13 and D-2020-14, `agent_hub.workplace.store`): the hub's admission of
+work starts (`POST /v1/device/work-start`) places a start of the kind `work` of a caller that announced `work.placed`
+on the first eligible device with room by the occupancy order, the caller's own device one candidate among the
+others, without moving the session or its task; the target lists it in `work_placements` of its desired state and
+reports it (`POST /v1/device/work-placements/report`), the source ends it (`POST /v1/device/work-placements/cancel`).
+Off, no new placement is made: every start of the kind `work` is admitted as before (`agent_hub.capacity.starts`),
+also for a caller with the feature, and the admission reads nothing more for it. The switch gates only new placements:
+a placement made while it was on is settled after it went off - an unstarted one is withdrawn at its ticket's next
+poll or close, a running one keeps its reports, its cancel and its target's `work_placements` until its VM ends - so
+switching off never strands a live placement. It stays off until the session's calls can reach a placed VM between two
+devices (the stream of #1776, the runner's wiring)."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -372,6 +385,7 @@ FEATURES = (
     VM_LAUNCHER,
     PLACED_TEST_RUNS,
     CI_CHECK_ANYWHERE,
+    WORK_VM_ANYWHERE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
@@ -387,6 +401,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "task.worklog": WORK_MANAGEMENT,
         "sprint.profile": WORK_MANAGEMENT,
         "pr.fix_instruction": AUTO_FIX_CONFLICTS,
+        "rule.profile": WORK_MANAGEMENT,
     }
 )
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

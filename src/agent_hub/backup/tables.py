@@ -251,6 +251,9 @@ RULES: tuple[TableRule, ...] = (
     # the placeholders of the events the class event-contents-2026-12 removed (owner's decision of 2026-12-15)
     TableRule("event_removed", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)", append_only=True),
     TableRule("device_stream", DEVICE_ROWS),
+    # the decisions of the org's devices and the defaults of the platform and the kinds (ADR-820, 20261221211500): the
+    # migration seeds the platform and kind defaults, which the exported rows replace
+    TableRule("device_decision", "device_id IS NULL OR device_id = ANY(%(devices)s)", seeded=True),
     # the last contact of the org's devices (0095_device_presence_kept), ended at the export at the latest, and the
     # newest VM start queue of the devices it owns with the entries of its own tasks (rule E-66: no longer runtime
     # state that only the hub had)
@@ -342,6 +345,12 @@ RULES: tuple[TableRule, ...] = (
     # the due days the job reached for the org's tasks (ADR-906 section 9): the record of "once" and the event of the
     # rules, never changed
     TableRule("task_due_day", ORG_ROWS, append_only=True),
+    # the automation rules of the org, their runs and the offers to start an agent (ADR-906 section 8)
+    TableRule("automation_rule", ORG_ROWS),
+    TableRule("automation_run", ORG_ROWS, append_only=True),
+    TableRule("automation_offer", ORG_ROWS),
+    # the place of the job automation.rules in the audit chain: one row of the hub, seeded by its migration
+    TableRule("automation_cursor", ALL_ROWS, seeded=True),
     # the follow of a parent's sub-tasks after its move to another topic (V39): after the task rows it names (foreign
     # key); a restored running follow is finished by the job of the restored hub
     TableRule("task_follow", ORG_ROWS),
@@ -410,6 +419,9 @@ RULES: tuple[TableRule, ...] = (
     # the CI checks of the org's sessions the hub placed on a device with room (ML-20, migration
     # 20261222190103_ci_placement): kept after they ended (KONZEPT E-66); after session and device (foreign keys)
     TableRule("ci_placement", SESSION_ROWS),
+    # the placements of those starts on a device (ML-18, migration 20261222222426_work_placement): their own record,
+    # never deleted; after work_start, session and device (foreign keys)
+    TableRule("work_placement", SESSION_ROWS),
     # instructions of a child on another device than its parent (ADR-631 section 7): they go with their child
     TableRule("child_prompt", SESSION_ROWS),
     TableRule("child_jobs", SESSION_ROWS),
@@ -763,6 +775,11 @@ EXCLUDED: Mapping[str, str] = {
         " them (migration 20261218193348_access_pending); the decisions themselves are in session_access and the"
         " audit chain, a restored hub's next changes write such rows again, and the periodic review"
         " (models.access_review) decides again for the live sessions it covers"
+    ),
+    "device_decision_carry": (
+        "runtime state: the carries of a former operator root the devices asked for in their outbox pushes (migration"
+        " 20261221211500_device_decision); the decision itself is in device_decision and the audit chain, and a"
+        " restored hub's devices ask again at their next start"
     ),
     "session_open_count": (
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"

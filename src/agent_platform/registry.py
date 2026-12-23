@@ -12,6 +12,7 @@ from typing import Any
 from agent_platform import (
     aivalue,
     alone,
+    automation,
     automerge,
     billing,
     boards,
@@ -169,4 +170,5 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     worklogs.register,
     sprints.register,
     dates.register,
+    automation.register,
 )
