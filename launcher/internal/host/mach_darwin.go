@@ -1,9 +1,10 @@
 package host
 
-// The Mach and libproc calls of the system library, called without cgo the way golang.org/x/sys/unix calls libSystem:
-// a dynamic import of the function, an assembly trampoline that jumps to it (mach_darwin_*.s) and the runtime's
-// libSystem call path (syscall.syscall6). The launcher imports no directory function this way (L1:
-// tests/platform/launcher/test_no_directory_lookup.py reads the imports of the built binary).
+// The Mach, libproc and sysctl calls of the system library, called without cgo the way golang.org/x/sys/unix calls
+// libSystem: a dynamic import of the function, an assembly trampoline that jumps to it (mach_darwin_*.s) and the
+// runtime's libSystem call path (syscall.syscall6). Only the raw calls are here; their answers are read in parse.go.
+// The launcher imports no directory function this way (L1: tests/platform/launcher/test_no_directory_lookup.py reads
+// the imports of the built binary).
 
 import (
 	"errors"
@@ -36,9 +37,14 @@ var libc_sysctl_trampoline_addr uintptr
 //go:cgo_import_dynamic libc_sysctl sysctl "/usr/lib/libSystem.B.dylib"
 
 const (
-	ctlKern      = 1  // CTL_KERN of <sys/sysctl.h>
-	kernProc     = 14 // KERN_PROC
-	kernProcRUID = 6  // KERN_PROC_RUID: the processes of one real user ID
+	ctlKern         = 1  // CTL_KERN of <sys/sysctl.h>
+	kernProc        = 14 // KERN_PROC
+	kernProcPID     = 1  // KERN_PROC_PID: the one process of an ID
+	kernProcRUID    = 6  // KERN_PROC_RUID: the processes of one real user ID
+	hostCPULoadInfo = 3  // HOST_CPU_LOAD_INFO of <mach/host_info.h>
+	hostVMInfo64    = 4  // HOST_VM_INFO64
+	vmInfo64Count   = 38 // HOST_VM_INFO64_COUNT: sizeof(vm_statistics64_data_t) / sizeof(integer_t)
+	rusageInfoV0    = 0  // RUSAGE_INFO_V0 of <sys/resource.h>
 )
 
 // sysctlMIB is sysctl(2) by a numeric name: the size with a nil buffer, else the bytes it wrote into buffer.
@@ -54,66 +60,6 @@ func sysctlMIB(mib []int32, buffer []byte) (int, error) {
 		return 0, errno
 	}
 	return int(size), nil
-}
-
-// processesOfRUID is the number of processes whose real user ID is uid (sysctl KERN_PROC_RUID): the report's count of
-// the launcher account's processes, without reading the whole process table.
-func processesOfRUID(uid uint32) (int, error) {
-	mib := []int32{ctlKern, kernProc, kernProcRUID, int32(uid)}
-	for attempt := 0; attempt < 3; attempt++ {
-		size, err := sysctlMIB(mib, nil)
-		if err != nil {
-			return 0, err
-		}
-		buffer := make([]byte, size+16*kinfoSize)
-		written, err := sysctlMIB(mib, buffer)
-		if err == syscall.ENOMEM {
-			continue
-		}
-		if err != nil {
-			return 0, err
-		}
-		return written / kinfoSize, nil
-	}
-	return 0, syscall.ENOMEM
-}
-
-const (
-	hostCPULoadInfo  = 3  // HOST_CPU_LOAD_INFO of <mach/host_info.h>
-	cpuStateMax      = 4  // CPU_STATE_MAX: user, system, idle, nice
-	hostVMInfo64     = 4  // HOST_VM_INFO64
-	vmInfo64Count    = 38 // HOST_VM_INFO64_COUNT: sizeof(vm_statistics64_data_t) / sizeof(integer_t)
-	rusageInfoV0     = 0  // RUSAGE_INFO_V0 of <sys/resource.h>
-	rusageInfoV0Size = 96
-	residentOffset   = 64 // rusage_info_v0.ri_resident_size
-)
-
-// vmStatistics64 is struct vm_statistics64 of <mach/vm_statistics.h> (152 bytes, 8-byte aligned).
-type vmStatistics64 struct {
-	freeCount                          uint32
-	activeCount                        uint32
-	inactiveCount                      uint32
-	wireCount                          uint32
-	zeroFillCount                      uint64
-	reactivations                      uint64
-	pageins                            uint64
-	pageouts                           uint64
-	faults                             uint64
-	cowFaults                          uint64
-	lookups                            uint64
-	hits                               uint64
-	purges                             uint64
-	purgeableCount                     uint32
-	speculativeCount                   uint32
-	decompressions                     uint64
-	compressions                       uint64
-	swapins                            uint64
-	swapouts                           uint64
-	compressorPageCount                uint32
-	throttledCount                     uint32
-	externalPageCount                  uint32
-	internalPageCount                  uint32
-	totalUncompressedPagesInCompressor uint64
 }
 
 var (
@@ -152,12 +98,12 @@ func vmInfo64() (vmStatistics64, error) {
 	return stats, nil
 }
 
-func residentSize() (uint64, error) {
+func rusageInfo() ([rusageInfoV0Size]byte, error) {
 	var info [rusageInfoV0Size]byte
 	r, _, _ := syscall_syscall6(libc_proc_pid_rusage_trampoline_addr, uintptr(syscall.Getpid()), rusageInfoV0,
 		uintptr(unsafe.Pointer(&info[0])), 0, 0, 0)
 	if int32(r) != 0 {
-		return 0, errors.New("host: proc_pid_rusage refused")
+		return info, errors.New("host: proc_pid_rusage refused")
 	}
-	return *(*uint64)(unsafe.Pointer(&info[residentOffset])), nil
+	return info, nil
 }

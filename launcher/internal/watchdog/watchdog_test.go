@@ -57,6 +57,22 @@ func TestAStalledLoopEndsTheProcessWithinTheLimitAfterOneSnapshot(t *testing.T) 
 	}
 }
 
+func TestAWatchdogWithoutASnapshotStillEndsAStalledLoop(t *testing.T) {
+	ended := make(chan int, 1)
+	w := New(nil)
+	w.Limit, w.Tick = 50*time.Millisecond, 10*time.Millisecond
+	w.Exit = func(code int) { ended <- code }
+	go w.Run(context.Background())
+	select {
+	case code := <-ended:
+		if code != ExitCode {
+			t.Fatalf("exit %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a stalled loop was not ended")
+	}
+}
+
 func TestASnapshotThatHangsDoesNotHoldTheExit(t *testing.T) {
 	ended := make(chan struct{})
 	w := New(func(string) bool { select {} })

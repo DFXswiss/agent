@@ -74,15 +74,14 @@ func Apply(f Figures) error {
 	return nil
 }
 
-// Read is the soft and hard value of the three limits now (tests and the evidence of a stall).
-func Read() (map[string][2]uint64, error) {
+// Read is the soft and hard value of the three limits now (the tests read what Apply set); getrlimit of these three
+// resources cannot fail.
+func Read() map[string][2]uint64 {
 	found := map[string][2]uint64{}
 	for _, limit := range (Figures{}).resources() {
 		var value syscall.Rlimit
-		if err := syscall.Getrlimit(limit.resource, &value); err != nil {
-			return nil, err
-		}
+		_ = syscall.Getrlimit(limit.resource, &value)
 		found[limit.name] = [2]uint64{value.Cur, value.Max}
 	}
-	return found, nil
+	return found
 }

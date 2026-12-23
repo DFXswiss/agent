@@ -50,10 +50,27 @@ func main() {
 		os.Exit(exitLimits)
 	}
 	limits.Start()
-	os.Exit(run(cfg))
+	os.Exit(run(context.Background(), cfg, nil))
 }
 
-func run(cfg config.Config) int {
+// client is the signed connection to the hub over the pinned roots of ca_file.
+func client(cfg config.Config, id config.Identity) (*hub.Client, error) {
+	pem, err := config.ReadFile(cfg.CAFile, 1<<20)
+	var roots *x509.CertPool
+	if err == nil {
+		roots, err = hub.Roots(pem)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return hub.New(cfg.HubURL, id.KeyID, id.Key, id.HubKey, roots)
+}
+
+// run wires the launcher after the drop and the limits and runs it until ctx ends or a bound of L3 is crossed; its
+// exit code. Before the first round it ends the limactl calls a launcher before it left (lima.Reap), removes the
+// templates and old markers of the run directory (CleanRun) and the partial downloads (images.Clean), and reads the
+// recent results back from the log (Restore). prepare, when not nil, changes the launcher before it runs (tests).
+func run(ctx context.Context, cfg config.Config, prepare func(*agent.Agent)) int {
 	ring, err := logs.Open(cfg.Log(), logs.Size)
 	if err != nil {
 		return exitLog
@@ -67,19 +84,9 @@ func run(cfg config.Config) int {
 		launcher.Note("identity_unreadable", map[string]any{"error": err.Error()})
 		return exitKey
 	}
-	var roots *x509.CertPool
-	if cfg.CAFile != "" {
-		pem, err := config.ReadFile(cfg.CAFile, 1<<20)
-		if err == nil {
-			roots, err = hub.Roots(pem)
-		}
-		if err != nil {
-			launcher.Note("ca_unreadable", map[string]any{"error": err.Error()})
-			return exitConfig
-		}
-	}
-	client, err := hub.New(cfg.HubURL, id.KeyID, id.Key, id.HubKey, roots)
+	connection, err := client(cfg, id)
 	if err != nil {
+		launcher.Note("hub_unconfigured", map[string]any{"error": err.Error()})
 		return exitConfig
 	}
 	for _, dir := range []string{cfg.LimaHome(), cfg.Images(), cfg.Run()} {
@@ -95,16 +102,21 @@ func run(cfg config.Config) int {
 		Env:        lima.Environment(cfg.LimaHome(), cfg.Home),
 		Dir:        cfg.Home,
 		Budget:     budget,
+		Records:    cfg.Run(),
 		OnDeadline: func() { taker.Take("deadline") },
 	}
-	store := &images.Store{Dir: cfg.Images(), Fetch: client.Fetch}
+	store := &images.Store{Dir: cfg.Images(), Fetch: connection.Fetch}
+	launcher.Note("reaped", map[string]any{"groups": lima.Reap(cfg.Run()), "files": launcher.CleanRun()})
 	store.Clean()
 	launcher.Note("restored", map[string]any{"results": launcher.Restore()})
-	launcher.DeviceID, launcher.HubKey, launcher.Hub = id.DeviceID, id.HubKey, client
+	launcher.DeviceID, launcher.HubKey, launcher.Hub = id.DeviceID, id.HubKey, connection
 	launcher.Lima, launcher.Images, launcher.Evidence = runner, store, taker
 	launcher.Watchdog = watchdog.New(taker.Take)
 	launcher.Measure = agent.NewMeter(cfg.LimaHome(), uint32(config.UID), budget, runner, taker).Measure
-	if err := launcher.Run(context.Background()); err != nil {
+	if prepare != nil {
+		prepare(launcher)
+	}
+	if err := launcher.Run(ctx); err != nil {
 		return agent.ExitLimits
 	}
 	return 0

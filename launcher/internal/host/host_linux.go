@@ -1,10 +1,9 @@
 package host
 
 // The Linux implementation reads /proc. The launcher runs on macOS only; this lets its tests run the same paths on
-// the Linux runners of CI.
+// the Linux runners of CI. procRoot is /proc; host_linux_test.go also reads a synthetic tree.
 
 import (
-	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,32 +14,29 @@ import (
 	"time"
 )
 
-func readProc(path string) ([]byte, error) { return os.ReadFile(path) }
+var procRoot = "/proc"
 
-func fields(path string) ([]string, error) {
-	data, err := readProc(path)
-	if err != nil {
-		return nil, err
-	}
-	return strings.Fields(string(data)), nil
+func readProc(parts ...string) ([]byte, error) {
+	return os.ReadFile(filepath.Join(append([]string{procRoot}, parts...)...))
 }
 
 // Cores is the number of CPUs.
 func Cores() (int, error) { return runtime.NumCPU(), nil }
 
 func meminfo() (map[string]uint64, error) {
-	data, err := readProc("/proc/meminfo")
+	data, err := readProc("meminfo")
 	if err != nil {
 		return nil, err
 	}
 	found := map[string]uint64{}
 	for _, line := range strings.Split(string(data), "\n") {
-		name, rest, ok := strings.Cut(line, ":")
+		name, rest, _ := strings.Cut(line, ":")
 		parts := strings.Fields(rest)
-		if ok && len(parts) > 0 {
-			if value, err := strconv.ParseUint(parts[0], 10, 64); err == nil {
-				found[name] = value * 1024
-			}
+		if len(parts) == 0 {
+			continue
+		}
+		if value, err := strconv.ParseUint(parts[0], 10, 64); err == nil {
+			found[name] = value * 1024
 		}
 	}
 	return found, nil
@@ -49,10 +45,7 @@ func meminfo() (map[string]uint64, error) {
 // MemoryBytes is MemTotal.
 func MemoryBytes() (uint64, error) {
 	info, err := meminfo()
-	if err != nil {
-		return 0, err
-	}
-	return info["MemTotal"], nil
+	return info["MemTotal"], err
 }
 
 // MemoryUsedBytes is MemTotal less MemAvailable.
@@ -69,9 +62,13 @@ func MemoryUsedBytes() (uint64, error) {
 
 // LoadMilli is the load average of one minute in thousandths.
 func LoadMilli() (int64, error) {
-	parts, err := fields("/proc/loadavg")
-	if err != nil || len(parts) == 0 {
-		return 0, errors.New("host: /proc/loadavg unreadable")
+	data, err := readProc("loadavg")
+	if err != nil {
+		return 0, err
+	}
+	parts := strings.Fields(string(data))
+	if len(parts) == 0 {
+		return 0, errors.New("host: an empty loadavg")
 	}
 	value, err := strconv.ParseFloat(parts[0], 64)
 	return int64(value * 1000), err
@@ -79,32 +76,32 @@ func LoadMilli() (int64, error) {
 
 // CPU is the first line of /proc/stat; idle is idle and iowait.
 func CPU() (CPUTicks, error) {
-	data, err := readProc("/proc/stat")
+	data, err := readProc("stat")
 	if err != nil {
 		return CPUTicks{}, err
 	}
 	line, _, _ := strings.Cut(string(data), "\n")
 	parts := strings.Fields(line)
 	if len(parts) < 6 || parts[0] != "cpu" {
-		return CPUTicks{}, errors.New("host: /proc/stat unreadable")
+		return CPUTicks{}, errors.New("host: no cpu line in stat")
 	}
-	var values []uint64
-	for _, part := range parts[1:min(len(parts), 9)] {
+	var ticks CPUTicks
+	for index, part := range parts[1:min(len(parts), 9)] {
 		value, err := strconv.ParseUint(part, 10, 64)
 		if err != nil {
 			return CPUTicks{}, err
 		}
-		values = append(values, value)
+		ticks.Total += value
+		if index == 3 || index == 4 {
+			ticks.Idle += value
+		}
 	}
-	var total uint64
-	for _, value := range values {
-		total += value
-	}
-	return CPUTicks{Idle: values[3] + values[4], Total: total}, nil
+	return ticks, nil
 }
 
-var bootTime = func() time.Time {
-	data, _ := readProc("/proc/stat")
+// bootTime is the btime line of /proc/stat (the epoch when it cannot be read).
+func bootTime() time.Time {
+	data, _ := readProc("stat")
 	for _, line := range strings.Split(string(data), "\n") {
 		if value, ok := strings.CutPrefix(line, "btime "); ok {
 			seconds, _ := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
@@ -116,124 +113,135 @@ var bootTime = func() time.Time {
 
 const clockTicks = 100
 
-func readProcEntry(dir string) (Proc, bool) {
-	stat, err := readProc(filepath.Join(dir, "stat"))
-	if err != nil {
-		return Proc{}, false
-	}
-	open, close := bytes.IndexByte(stat, '('), bytes.LastIndexByte(stat, ')')
-	if open < 0 || close < open {
-		return Proc{}, false
-	}
-	pid, _ := strconv.Atoi(strings.TrimSpace(string(stat[:open])))
-	rest := strings.Fields(string(stat[close+1:]))
-	if len(rest) < 20 {
-		return Proc{}, false
-	}
-	ppid, _ := strconv.Atoi(rest[1])
-	started, _ := strconv.ParseInt(rest[19], 10, 64)
-	proc := Proc{
-		PID:     pid,
-		PPID:    ppid,
-		Start:   bootTime().Add(time.Duration(started) * time.Second / clockTicks),
-		Command: Printable(string(stat[open+1 : close])),
-	}
-	status, err := readProc(filepath.Join(dir, "status"))
-	if err != nil {
-		return Proc{}, false
-	}
+// realUID is the real user ID of a /proc/<pid>/status, and its effective one.
+func realUID(status []byte) (uint32, uint32, bool) {
 	for _, line := range strings.Split(string(status), "\n") {
-		if value, ok := strings.CutPrefix(line, "Uid:"); ok {
-			ids := strings.Fields(value)
-			if len(ids) >= 2 {
-				real, _ := strconv.ParseUint(ids[0], 10, 32)
-				effective, _ := strconv.ParseUint(ids[1], 10, 32)
-				proc.UID, proc.EUID = uint32(real), uint32(effective)
-			}
+		value, ok := strings.CutPrefix(line, "Uid:")
+		ids := strings.Fields(value)
+		if !ok || len(ids) < 2 {
+			continue
 		}
+		real, errReal := strconv.ParseUint(ids[0], 10, 32)
+		effective, errEffective := strconv.ParseUint(ids[1], 10, 32)
+		return uint32(real), uint32(effective), errReal == nil && errEffective == nil
 	}
-	return proc, true
+	return 0, 0, false
 }
 
-// ProcessesOf is the number of processes of one real user ID.
-func ProcessesOf(uid uint32) (int, error) {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return 0, err
+func readProcEntry(pid string) (Proc, bool) {
+	stat, err := readProc(pid, "stat")
+	status, errStatus := readProc(pid, "status")
+	open, end := strings.IndexByte(string(stat), '('), strings.LastIndexByte(string(stat), ')')
+	if err != nil || errStatus != nil || open < 0 || end < open {
+		return Proc{}, false
 	}
-	found := 0
+	started, err := statStart(stat)
+	ticks, errTicks := strconv.ParseInt(started, 10, 64)
+	rest := strings.Fields(string(stat[end+1:]))
+	uid, euid, ok := realUID(status)
+	if err != nil || errTicks != nil || !ok {
+		return Proc{}, false
+	}
+	id, _ := strconv.Atoi(pid)
+	ppid, _ := strconv.Atoi(rest[1])
+	return Proc{
+		PID:     id,
+		PPID:    ppid,
+		UID:     uid,
+		EUID:    euid,
+		Start:   bootTime().Add(time.Duration(ticks) * time.Second / clockTicks),
+		Command: Printable(string(stat[open+1 : end])),
+	}, true
+}
+
+// pids are the process directories of procRoot.
+func pids() ([]string, error) {
+	entries, err := os.ReadDir(procRoot)
+	if err != nil {
+		return nil, err
+	}
+	var found []string
 	for _, entry := range entries {
-		if _, err := strconv.Atoi(entry.Name()); err != nil {
-			continue
-		}
-		status, err := readProc(filepath.Join("/proc", entry.Name(), "status"))
-		if err != nil {
-			continue
-		}
-		for _, line := range strings.Split(string(status), "\n") {
-			if value, ok := strings.CutPrefix(line, "Uid:"); ok {
-				if ids := strings.Fields(value); len(ids) > 0 && ids[0] == strconv.FormatUint(uint64(uid), 10) {
-					found++
-				}
-			}
+		if _, err := strconv.Atoi(entry.Name()); err == nil {
+			found = append(found, entry.Name())
 		}
 	}
 	return found, nil
 }
 
+// StartTime is the start time of the process pid (/proc/<pid>/stat), as text; ErrNoProcess when there is none.
+func StartTime(pid int) (string, error) {
+	stat, err := readProc(strconv.Itoa(pid), "stat")
+	if errors.Is(err, os.ErrNotExist) {
+		return "", ErrNoProcess
+	}
+	if err != nil {
+		return "", err
+	}
+	return statStart(stat)
+}
+
+// ProcessesOf is the number of processes of one real user ID.
+func ProcessesOf(uid uint32) (int, error) {
+	all, err := pids()
+	found := 0
+	for _, pid := range all {
+		status, errStatus := readProc(pid, "status")
+		if real, _, ok := realUID(status); errStatus == nil && ok && real == uid {
+			found++
+		}
+	}
+	return found, err
+}
+
 // Processes is the process table of /proc, read only for an evidence snapshot; TableReads counts the reads.
 func Processes() ([]Proc, error) {
 	TableReads.Add(1)
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil, err
-	}
+	all, err := pids()
 	var table []Proc
-	for _, entry := range entries {
-		if _, err := strconv.Atoi(entry.Name()); err != nil {
-			continue
-		}
-		if proc, ok := readProcEntry(filepath.Join("/proc", entry.Name())); ok {
+	for _, pid := range all {
+		if proc, ok := readProcEntry(pid); ok {
 			table = append(table, proc)
 		}
 	}
-	return table, nil
+	return table, err
 }
 
-func number(path string) uint64 {
-	parts, _ := fields(path)
-	if len(parts) == 0 {
+// number is the first number of a file of procRoot, 0 when there is none.
+func number(parts ...string) uint64 {
+	data, _ := readProc(parts...)
+	fields := strings.Fields(string(data))
+	if len(fields) == 0 {
 		return 0
 	}
-	value, _ := strconv.ParseUint(parts[0], 10, 64)
+	value, _ := strconv.ParseUint(fields[0], 10, 64)
 	return value
 }
 
 // KernelCounts are the open files and their ceiling, the ceiling of processes and the process limit of the account.
 func KernelCounts() (Kernel, error) {
 	var limit syscall.Rlimit
-	_ = syscall.Getrlimit(6, &limit) // RLIMIT_NPROC
+	err := syscall.Getrlimit(6, &limit) // RLIMIT_NPROC
 	return Kernel{
-		FilesOpen:          number("/proc/sys/fs/file-nr"),
-		FilesCeiling:       number("/proc/sys/fs/file-max"),
-		ProcsCeiling:       number("/proc/sys/kernel/pid_max"),
+		FilesOpen:          number("sys", "fs", "file-nr"),
+		FilesCeiling:       number("sys", "fs", "file-max"),
+		ProcsCeiling:       number("sys", "kernel", "pid_max"),
 		ProcsCeilingPerUID: limit.Cur,
-	}, nil
+	}, err
 }
 
 // OwnResident is VmRSS of /proc/self/status.
 func OwnResident() (uint64, error) {
-	data, err := readProc("/proc/self/status")
+	data, err := readProc("self", "status")
 	if err != nil {
 		return 0, err
 	}
 	for _, line := range strings.Split(string(data), "\n") {
-		if value, ok := strings.CutPrefix(line, "VmRSS:"); ok {
-			parts := strings.Fields(value)
-			if len(parts) > 0 {
-				kib, err := strconv.ParseUint(parts[0], 10, 64)
-				return kib * 1024, err
-			}
+		value, ok := strings.CutPrefix(line, "VmRSS:")
+		parts := strings.Fields(value)
+		if ok && len(parts) > 0 {
+			kib, err := strconv.ParseUint(parts[0], 10, 64)
+			return kib * 1024, err
 		}
 	}
 	return 0, errors.New("host: no VmRSS")

@@ -29,6 +29,7 @@ func double(t *testing.T) (string, string) {
 		"case \"$2\" in\n" +
 		"hang) sleep 300 & echo \"$$ $!\" > " + pids + "; echo started; wait ;;\n" +
 		"fail) echo 'FATA[0000] instance \"vm-00000001\" already exists' >&2; exit 3 ;;\n" +
+		"linger) sleep 6 & echo lingering; exit 0 ;;\n" +
 		"env) env ;;\n" +
 		"*) echo \"ok $*\" ;;\n" +
 		"esac\n"
@@ -87,6 +88,60 @@ func TestACallThatNeverReturnsIsKilledWithItsChildrenAndTheNextCallRuns(t *testi
 	}
 	if running, _, _ := r.Budget.Counts(); running != 0 {
 		t.Fatalf("%d places of the budget stay taken", running)
+	}
+}
+
+// The end of the order's whole deadline (its context) kills the call like its own deadline.
+func TestTheEndOfTheOrdersDeadlineKillsTheCall(t *testing.T) {
+	path, pids := double(t)
+	r, deadlines := runner(path)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		// no t.Fatal off the test's goroutine: it cancels once the child is there, or after ten seconds
+		for i := 0; i < 500; i++ {
+			raw, _ := os.ReadFile(pids)
+			if len(strings.Fields(string(raw))) == 2 {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		cancel()
+	}()
+	if _, err := r.Run(ctx, time.Hour, "--tty=false", "hang"); !errors.Is(err, ErrDeadline) || deadlines.Load() != 1 {
+		t.Fatalf("the end of the order gave %v", err)
+	}
+}
+
+func TestACallThatCannotStartFails(t *testing.T) {
+	r, _ := runner(filepath.Join(t.TempDir(), "no-limactl"))
+	_, err := r.Run(context.Background(), time.Second, "--tty=false", "list")
+	var failed *Failed
+	if !errors.As(err, &failed) || failed.Exit != -1 || failed.Tail == "" {
+		t.Fatalf("%v", err)
+	}
+}
+
+// limactl ended with 0 and left a child that holds its output: the call ends after WaitDelay as a success.
+func TestAChildThatHoldsTheOutputDoesNotHoldTheCall(t *testing.T) {
+	path, _ := double(t)
+	r, _ := runner(path)
+	start := time.Now()
+	text, err := r.Run(context.Background(), time.Minute, "--tty=false", "linger")
+	if err != nil || text != "lingering" {
+		t.Fatalf("%q %v", text, err)
+	}
+	if elapsed := time.Since(start); elapsed > WaitDelay+3*time.Second {
+		t.Fatalf("the call took %v", elapsed)
+	}
+}
+
+func TestAnErrorOfTheWaitThatIsNoExitIsAFailure(t *testing.T) {
+	output := &tail{}
+	output.Write([]byte("partial output"))
+	_, err := (&Runner{}).ended(errors.New("copying the output failed"), output)
+	var failed *Failed
+	if !errors.As(err, &failed) || failed.Exit != -1 || failed.Tail != "partial output copying the output failed" {
+		t.Fatalf("%v", err)
 	}
 }
 

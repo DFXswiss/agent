@@ -3,7 +3,8 @@
 Its only files are its key, its fixed configuration and one log of bounded size; Lima's instance directories are the
 state of the VMs (launcher/internal/state/rebuild_test.go rebuilds the report from them alone). Checked here: no
 database dependency, no database file, and the files the source writes are exactly the log ring, the image store, the
-template of one create (removed after it) and the order ID in an instance directory.
+template of one create (removed after it and at the start), the order ID beside an instance and the record of a running
+limactl call (removed when it ends, and at the start after its group was ended).
 """
 
 from __future__ import annotations
@@ -27,7 +28,16 @@ def test_no_database_dependency_or_file() -> None:
 
 def test_the_files_the_launcher_writes_are_the_closed_list() -> None:
     writers = {path for path, text in go_files().items() if WRITERS.search(text)}
-    assert writers == {"internal/agent/agent.go", "internal/images/images.go", "internal/logs/ring.go"}
+    # the record of a running limactl call (its group and the leader's start time) lives only while the call runs
+    assert writers == {
+        "internal/agent/agent.go",
+        "internal/images/images.go",
+        "internal/lima/run.go",
+        "internal/logs/ring.go",
+    }
+    run = go_files()["internal/lima/run.go"]
+    assert re.findall(r"os\.WriteFile\(([^,]+),", run) == ["path"]
+    assert "defer os.Remove(record)" in run
     agent = go_files()["internal/agent/agent.go"]
     written = re.findall(r"os\.WriteFile\(([^,]+),", agent)
     # the order's ID beside the instance (before the create in the run directory, after it in the instance directory)

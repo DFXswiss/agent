@@ -32,14 +32,19 @@ type applied struct {
 	Figures Figures              `json:"figures"`
 }
 
-// The limits are lowered soft and hard alike in a child process, so the test process keeps its own; a process that
-// is not root cannot raise a lowered hard limit again.
-func TestApplyLowersSoftAndHardAlikeAndTheyCannotBeRaisedAgain(t *testing.T) {
+// testVMs is the class table of the child: on Linux, where the tests run, RLIMIT_NPROC also counts the threads of
+// every process of the account, so the figure of a small table could stop the test runner's own account; the figure
+// of this one is far above it and still For's.
+const testVMs = 2000
+
+// The figures of For(maxVMs) are what the kernel holds after Apply, soft and hard alike, in a child process (the test
+// process keeps its own); a process that is not root cannot raise a lowered hard limit again.
+func TestApplySetsTheFiguresOfTheClassTableSoftAndHardAlike(t *testing.T) {
 	if os.Getenv(rlimitChild) != "" {
 		rlimitMain()
 		return
 	}
-	command := exec.Command(os.Args[0], "-test.run=^TestApplyLowersSoftAndHardAlikeAndTheyCannotBeRaisedAgain$")
+	command := exec.Command(os.Args[0], "-test.run=^TestApplySetsTheFiguresOfTheClassTableSoftAndHardAlike$")
 	command.Env = append(os.Environ(), rlimitChild+"=1")
 	out, err := command.Output()
 	if err != nil {
@@ -52,7 +57,8 @@ func TestApplyLowersSoftAndHardAlikeAndTheyCannotBeRaisedAgain(t *testing.T) {
 	if got.Err != "" {
 		t.Fatal(got.Err)
 	}
-	want := map[string]uint64{"RLIMIT_NPROC": got.Figures.Processes, "RLIMIT_NOFILE": got.Figures.Files, "RLIMIT_CORE": 0}
+	figures := For(testVMs)
+	want := map[string]uint64{"RLIMIT_NPROC": figures.Processes, "RLIMIT_NOFILE": figures.Files, "RLIMIT_CORE": 0}
 	for name, value := range want {
 		if got.Limits[name] != [2]uint64{value, value} {
 			t.Fatalf("%s is %v, not soft and hard %d", name, got.Limits[name], value)
@@ -64,23 +70,34 @@ func TestApplyLowersSoftAndHardAlikeAndTheyCannotBeRaisedAgain(t *testing.T) {
 }
 
 func rlimitMain() {
-	report := applied{}
-	var nproc syscall.Rlimit
-	_ = syscall.Getrlimit(rlimitNproc, &nproc)
-	// the process figure of the child stays at its current soft limit: on Linux, where the tests run, the limit also
-	// counts the threads of every process of the account, so a lower one could stop the test runner itself
-	processes := nproc.Cur
-	if processes > 1<<20 {
-		processes = 1 << 20
-	}
-	report.Figures = Figures{Processes: processes, Files: 1024, Core: 0}
+	report := applied{Figures: For(testVMs)}
 	if err := Apply(report.Figures); err != nil {
 		report.Err = err.Error()
 	}
-	report.Limits, _ = Read()
-	raise := syscall.Rlimit{Cur: 2048, Max: 2048}
+	report.Limits = Read()
+	raise := syscall.Rlimit{Cur: 2 * Files, Max: 2 * Files}
 	report.Raised = syscall.Setrlimit(syscall.RLIMIT_NOFILE, &raise) == nil
 	line, _ := json.Marshal(report)
 	os.Stdout.Write(append(line, '\n'))
 	os.Exit(0)
+}
+
+func TestAnApplyTheKernelRefusesNamesTheLimit(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root may raise every limit")
+	}
+	var nproc, nofile syscall.Rlimit
+	if syscall.Getrlimit(rlimitNproc, &nproc) != nil || syscall.Getrlimit(syscall.RLIMIT_NOFILE, &nofile) != nil {
+		t.Fatal("the limits cannot be read")
+	}
+	// the process figure at its hard limit changes nothing that matters; a file figure above the hard limit is refused
+	// and named, before the core limit is touched
+	err := Apply(Figures{Processes: nproc.Max, Files: nofile.Max + 1, Core: 0})
+	if err == nil || !strings.Contains(err.Error(), "RLIMIT_NOFILE") {
+		t.Fatalf("%v", err)
+	}
+	var after syscall.Rlimit
+	if syscall.Getrlimit(syscall.RLIMIT_NOFILE, &after) != nil || after.Max != nofile.Max {
+		t.Fatal("a refused limit changed")
+	}
 }

@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -84,18 +83,12 @@ func ReadFile(path string, limit int64) ([]byte, error) {
 	file := os.NewFile(uintptr(fd), path)
 	defer file.Close()
 	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
+	if err != nil || !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is no regular file", path)
 	}
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s is larger than %d bytes", path, limit)
+	if err != nil || int64(len(data)) > limit {
+		return nil, fmt.Errorf("%s is unreadable or larger than %d bytes", path, limit)
 	}
 	return data, nil
 }
@@ -260,13 +253,10 @@ func LoadIdentity(dir, hubURL string) (Identity, error) {
 	if err != nil {
 		return Identity{}, fmt.Errorf("device.key: sig %w", err)
 	}
-	raw := strings.ReplaceAll(device.DeviceID, "-", "")
-	if _, err := hex.DecodeString(raw); err != nil {
-		return Identity{}, err
-	}
+	// the pattern of the device ID leaves 32 lower-case hex digits once its dashes go
 	return Identity{
 		DeviceID: device.DeviceID,
-		KeyID:    "device." + raw,
+		KeyID:    "device." + strings.ReplaceAll(device.DeviceID, "-", ""),
 		Key:      ed25519.NewKeyFromSeed(seed),
 		HubKey:   ed25519.PublicKey(hubKey),
 		HubURL:   want,

@@ -51,8 +51,26 @@ type Store struct {
 	// Free is the free space of the volume (host.Volume; tests replace it).
 	Free func(path string) (uint64, error)
 
+	// rename and syncFile are os.Rename and (*os.File).Sync; the tests replace them to reach their failures.
+	rename   func(from, to string) error
+	syncFile func(*os.File) error
+
 	mu    sync.Mutex
 	locks map[string]chan struct{}
+}
+
+func (s *Store) renameFile(from, to string) error {
+	if s.rename != nil {
+		return s.rename(from, to)
+	}
+	return os.Rename(from, to)
+}
+
+func (s *Store) sync(file *os.File) error {
+	if s.syncFile != nil {
+		return s.syncFile(file)
+	}
+	return file.Sync()
 }
 
 // Path is the file of an image.
@@ -140,11 +158,8 @@ func (s *Store) Ensure(ctx context.Context, sha string, size int64, address stri
 	defer release()
 	path := s.Path(sha)
 	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
-		ok, err := matches(ctx, path, sha, size)
-		if err != nil {
-			return "", fmt.Errorf("%w: %v", ErrFetch, err)
-		}
-		if ok {
+		// a held file that cannot be read or does not match is fetched anew
+		if ok, err := matches(ctx, path, sha, size); err == nil && ok {
 			return path, nil
 		}
 		_ = os.Remove(path)
@@ -175,7 +190,7 @@ func (s *Store) fetch(ctx context.Context, sha string, size int64, address, path
 	defer os.Remove(temp)
 	deadline, _ := ctx.Deadline()
 	written, err := s.Fetch(ctx, address, file, size, time.Until(deadline))
-	syncErr := file.Sync()
+	syncErr := s.sync(file)
 	closeErr := file.Close()
 	if err != nil || syncErr != nil || closeErr != nil {
 		return fmt.Errorf("%w: %v", ErrFetch, errors.Join(err, syncErr, closeErr))
@@ -191,19 +206,25 @@ func (s *Store) fetch(ctx context.Context, sha string, size int64, address, path
 	if !ok {
 		return ErrDigest
 	}
-	if err := os.Rename(temp, path); err != nil {
+	if err := s.renameFile(temp, path); err != nil {
 		return fmt.Errorf("%w: %v", ErrFetch, err)
 	}
-	if dir, err := os.Open(s.Dir); err == nil {
-		_ = dir.Sync()
-		dir.Close()
-	}
+	syncDir(s.Dir)
 	// and the file under its name once more, right before it is used
 	if ok, err := matches(ctx, path, sha, size); err != nil || !ok {
 		_ = os.Remove(path)
 		return ErrDigest
 	}
 	return nil
+}
+
+// syncDir syncs the directory's entries to the disk, so the new name of an image survives a power loss; a directory
+// that cannot be opened is left as it is (the image is checked again before every use).
+func syncDir(dir string) {
+	if handle, err := os.Open(dir); err == nil {
+		_ = handle.Sync()
+		_ = handle.Close()
+	}
 }
 
 // Delete removes the image of sha.

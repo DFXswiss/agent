@@ -40,44 +40,48 @@ func readValue(decoder *json.Decoder, depth int) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	switch value := token.(type) {
-	case json.Delim:
-		switch value {
-		case '{':
-			object := map[string]any{}
-			for decoder.More() {
-				key, err := decoder.Token()
-				if err != nil {
-					return nil, err
-				}
-				name, _ := key.(string)
-				if _, seen := object[name]; seen {
-					return nil, errors.New("a key is repeated")
-				}
-				item, err := readValue(decoder, depth+1)
-				if err != nil {
-					return nil, err
-				}
-				object[name] = item
-			}
-			_, err := decoder.Token()
-			return object, err
-		case '[':
-			list := []any{}
-			for decoder.More() {
-				item, err := readValue(decoder, depth+1)
-				if err != nil {
-					return nil, err
-				}
-				list = append(list, item)
-			}
-			_, err := decoder.Token()
-			return list, err
-		}
-		return nil, errors.New("unexpected delimiter")
-	default:
-		return value, nil
+	// at the start of a value the decoder yields only an opening delimiter, a string, a number, a bool or nil
+	if token == json.Delim('{') {
+		return readObject(decoder, depth)
 	}
+	if token == json.Delim('[') {
+		return readList(decoder, depth)
+	}
+	return token, nil
+}
+
+func readObject(decoder *json.Decoder, depth int) (any, error) {
+	object := map[string]any{}
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return nil, err
+		}
+		name, _ := key.(string)
+		if _, seen := object[name]; seen {
+			return nil, errors.New("a key is repeated")
+		}
+		item, err := readValue(decoder, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		object[name] = item
+	}
+	_, err := decoder.Token()
+	return object, err
+}
+
+func readList(decoder *json.Decoder, depth int) (any, error) {
+	list := []any{}
+	for decoder.More() {
+		item, err := readValue(decoder, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, item)
+	}
+	_, err := decoder.Token()
+	return list, err
 }
 
 func printable(text string) bool {

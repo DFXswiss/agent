@@ -179,6 +179,9 @@ func instant(object map[string]any, key string) (time.Time, bool) {
 	return moment, err == nil
 }
 
+// ValidID is whether id is an order ID of the contract (a UUIDv7).
+func ValidID(id string) bool { return uuidPattern.MatchString(id) }
+
 // ID is the order's ID when the raw order names a valid one ("" else: no result can be posted for it).
 func ID(raw []byte) string {
 	value, err := decodeStrict(raw)

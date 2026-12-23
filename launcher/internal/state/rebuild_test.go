@@ -3,6 +3,7 @@ package state
 // L5 (ADR-2020 section 6): a restart rebuilds the report from the instance directories alone.
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -73,6 +74,53 @@ func TestARestartRebuildsTheReportFromTheInstanceDirectoriesAlone(t *testing.T) 
 	held, err := Images(images)
 	if err != nil || len(held) != 1 || held[0].SHA256 != strings.Repeat("ab", 32) || held[0].Size != 11 {
 		t.Fatalf("images %v %v", held, err)
+	}
+}
+
+// A pid file that names no process, a lima.yaml beyond its bound and homes that are no directory read as such; the
+// report holds at most its bounds.
+func TestTheEdgesOfTheInstanceDirectories(t *testing.T) {
+	lima := filepath.Join(t.TempDir(), "lima")
+	write(t, filepath.Join(lima, "vm-0000000a", "lima.yaml"), "disk: \"x\"\n")
+	write(t, filepath.Join(lima, "vm-0000000a", "diffdisk"), "x")
+	write(t, filepath.Join(lima, "vm-0000000a", "ha.pid"), "not a number\n")
+	write(t, filepath.Join(lima, "vm-0000000b", "lima.yaml"), strings.Repeat("x", maxYAML+1))
+	write(t, filepath.Join(lima, "vm-0000000c", "lima.yaml"), "disk: \"1GiB\"\n")
+	write(t, filepath.Join(lima, "vm-0000000c", "diffdisk"), "x")
+	write(t, filepath.Join(lima, "vm-0000000c", "ha.pid"), "0\n")
+	found, _ := Instances(lima)
+	if found[0].State != Stopped || found[0].DiskMiB != 0 || found[1].State != Broken || found[2].State != Stopped {
+		t.Fatalf("%+v", found)
+	}
+	for i := 0; i < MaxInstances+3; i++ {
+		os.MkdirAll(filepath.Join(lima, fmt.Sprintf("vm-%08x", 0x100+i)), 0o700)
+	}
+	if found, _ := Instances(lima); len(found) != MaxInstances {
+		t.Fatalf("%d instances", len(found))
+	}
+	images := filepath.Join(t.TempDir(), "images")
+	for i := 0; i < MaxImages+3; i++ {
+		write(t, filepath.Join(images, fmt.Sprintf("%064x", i)), "x")
+	}
+	write(t, filepath.Join(images, strings.Repeat("e", 64)+"x"), "no digest")
+	os.MkdirAll(filepath.Join(images, strings.Repeat("f", 64)), 0o700)
+	write(t, filepath.Join(images, "x", "y"), "")
+	held, _ := Images(images)
+	if len(held) != MaxImages {
+		t.Fatalf("%d images", len(held))
+	}
+	empty := filepath.Join(t.TempDir(), "empty")
+	write(t, filepath.Join(empty, strings.Repeat("0", 64)), "")
+	if held, _ := Images(empty); len(held) != 0 {
+		t.Fatal("an empty image file was taken")
+	}
+	file := filepath.Join(t.TempDir(), "a-file")
+	write(t, file, "x")
+	if _, err := Instances(file); err == nil {
+		t.Fatal("a home that is a file")
+	}
+	if _, err := Images(file); err == nil {
+		t.Fatal("an image directory that is a file")
 	}
 }
 

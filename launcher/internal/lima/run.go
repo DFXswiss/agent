@@ -11,7 +11,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +22,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/DFXswiss/agent/launcher/internal/host"
 	"github.com/DFXswiss/agent/launcher/internal/spawn"
 )
 
@@ -55,6 +59,8 @@ type Runner struct {
 	Dir string
 	// Budget bounds the starts.
 	Budget *spawn.Budget
+	// Records is the directory of the records of the running calls (Reap); "" keeps none.
+	Records string
 	// OnDeadline is called after a call was killed at its deadline (the evidence snapshot of D-2020-17).
 	OnDeadline func()
 	deadlines  atomic.Uint64
@@ -124,6 +130,10 @@ func (r *Runner) Run(ctx context.Context, timeout time.Duration, args ...string)
 		return "", &Failed{Exit: -1, Tail: err.Error()}
 	}
 	group := command.Process.Pid
+	// the record outlives the launcher, the call's timer does not: the next launcher ends the group (Reap)
+	if record := r.record(group); record != "" {
+		defer os.Remove(record)
+	}
 	done := make(chan error, 1)
 	go func() { done <- command.Wait() }()
 	timer := time.NewTimer(timeout)
@@ -142,6 +152,64 @@ func (r *Runner) Run(ctx context.Context, timeout time.Duration, args ...string)
 		r.OnDeadline()
 	}
 	return output.String(), ErrDeadline
+}
+
+// recordPrefix and recordSuffix name the record of a running call: call-<group>.group, holding the group's ID and
+// the start time of its leader.
+const (
+	recordPrefix = "call-"
+	recordSuffix = ".group"
+)
+
+// record writes the record of the running call whose group (and leader) is group; "" when it keeps none (no record
+// directory, a leader that ended already, a directory it cannot write).
+func (r *Runner) record(group int) string {
+	if r.Records == "" {
+		return ""
+	}
+	start, err := host.StartTime(group)
+	if err != nil {
+		return ""
+	}
+	path := filepath.Join(r.Records, recordPrefix+strconv.Itoa(group)+recordSuffix)
+	if os.WriteFile(path, []byte(strconv.Itoa(group)+" "+start+"\n"), 0o600) != nil {
+		return ""
+	}
+	return path
+}
+
+// Reap ends the limactl calls a launcher that ended left behind (L4: their deadline died with that launcher's timer):
+// it reads every record of dir and kills the call's whole group with SIGKILL only when the process of the recorded ID
+// still has the recorded start time and still leads a group of that ID - a process ID can be reused, also by a Lima
+// host agent of the same account, which leads a group of its own and is never hit. Every record is removed; a call
+// whose leader ended already is not killed (its group cannot be told from a new one). It returns the groups killed.
+func Reap(dir string) int {
+	entries, _ := os.ReadDir(dir)
+	killed := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, recordPrefix) || !strings.HasSuffix(name, recordSuffix) {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		raw, _ := os.ReadFile(path)
+		_ = os.Remove(path)
+		fields := strings.Fields(string(raw))
+		if len(fields) != 2 {
+			continue
+		}
+		group, err := strconv.Atoi(fields[0])
+		if err != nil || group <= 1 {
+			continue
+		}
+		start, err := host.StartTime(group)
+		leader, errGroup := syscall.Getpgid(group)
+		if err == nil && errGroup == nil && start == fields[1] && leader == group {
+			_ = syscall.Kill(-group, syscall.SIGKILL)
+			killed++
+		}
+	}
+	return killed
 }
 
 func (r *Runner) ended(err error, output *tail) (string, error) {

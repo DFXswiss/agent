@@ -47,25 +47,24 @@ func Open(path string, size int64) (*Ring, error) {
 	file := os.NewFile(uintptr(fd), path)
 	ring := &Ring{file: file, size: size}
 	header := make([]byte, HeaderSize)
-	if _, err := file.ReadAt(header, 0); err == nil {
-		if offset, ok := parseHeader(header, size); ok {
-			ring.offset = offset
-		}
-	}
+	_, readErr := file.ReadAt(header, 0)
+	offset, valid := parseHeader(header, size)
 	info, err := file.Stat()
+	if err == nil && (readErr != nil || !valid || info.Size() != HeaderSize+size) {
+		// a ring of another size or with a broken header starts empty: none of its old bytes passes as a record
+		err = file.Truncate(0)
+		if err == nil {
+			err = file.Truncate(HeaderSize + size)
+		}
+		offset = 0
+	}
+	ring.offset = offset
+	if err == nil {
+		err = ring.writeHeader()
+	}
 	if err != nil {
 		file.Close()
-		return nil, err
-	}
-	if info.Size() != HeaderSize+size {
-		if err := file.Truncate(HeaderSize + size); err != nil {
-			file.Close()
-			return nil, err
-		}
-	}
-	if err := ring.writeHeader(); err != nil {
-		file.Close()
-		return nil, err
+		return nil, fmt.Errorf("logs: prepare %s: %w", path, err)
 	}
 	return ring, nil
 }
@@ -75,12 +74,9 @@ func parseHeader(header []byte, size int64) (int64, bool) {
 	if len(fields) != 3 || string(fields[0]) != magic || len(fields[1]) != 16 || len(fields[2]) != 16 {
 		return 0, false
 	}
-	offset, err := strconv.ParseInt(string(fields[1]), 16, 64)
-	if err != nil {
-		return 0, false
-	}
-	stored, err := strconv.ParseInt(string(fields[2]), 16, 64)
-	if err != nil || stored != size || offset < 0 || offset >= size {
+	offset, errOffset := strconv.ParseInt(string(fields[1]), 16, 64)
+	stored, errSize := strconv.ParseInt(string(fields[2]), 16, 64)
+	if errOffset != nil || errSize != nil || stored != size || offset < 0 || offset >= size {
 		return 0, false
 	}
 	return offset, true

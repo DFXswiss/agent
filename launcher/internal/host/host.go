@@ -6,6 +6,7 @@
 package host
 
 import (
+	"errors"
 	"os"
 	"sync/atomic"
 	"syscall"
@@ -15,6 +16,9 @@ import (
 // TableReads counts the reads of the whole process table (Processes): ADR-2020 section 3 allows them only for the
 // evidence snapshot of a stall or of a limactl deadline (D-2020-17), never for a report.
 var TableReads atomic.Uint64
+
+// ErrNoProcess is the answer of StartTime for a process ID the kernel does not know.
+var ErrNoProcess = errors.New("host: no such process")
 
 // CPUTicks is one reading of the kernel's cumulative CPU time over all cores; Wrap is the modulus of counters that
 // wrap (0: they only grow).
@@ -78,35 +82,20 @@ func Allocated(path string) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return uint64(info.Size()), nil
-	}
-	return uint64(st.Blocks) * 512, nil
+	// a file of a Unix system always carries its stat; the launcher runs on macOS and tests on Linux
+	return uint64(info.Sys().(*syscall.Stat_t).Blocks) * 512, nil
 }
 
 // OpenFiles is the number of the launcher's open file descriptors (the entries of /dev/fd, less the one that lists
 // them).
-func OpenFiles() (int, error) {
-	entries, err := os.ReadDir("/dev/fd")
+func OpenFiles() (int, error) { return openFilesIn("/dev/fd") }
+
+func openFilesIn(dir string) (int, error) {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return 0, err
 	}
-	if len(entries) == 0 {
-		return 0, nil
-	}
-	return len(entries) - 1, nil
-}
-
-// Count is the number of processes in table whose real user ID is uid.
-func Count(table []Proc, uid uint32) int {
-	found := 0
-	for _, proc := range table {
-		if proc.UID == uid {
-			found++
-		}
-	}
-	return found
+	return max(len(entries)-1, 0), nil
 }
 
 // printable is the kernel's command name as printable ASCII of 1 to 16 characters (contracts/launcher/objects.json,

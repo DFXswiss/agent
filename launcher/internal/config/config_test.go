@@ -76,3 +76,76 @@ func TestTheIdentityIsReadInTheRunnersFormat(t *testing.T) {
 		t.Fatal("a symbolic link was followed")
 	}
 }
+
+const validDevice = `{"device_id":"0193002d-0000-7000-8000-000000000001","enrolled_at":"2026-12-23T12:00:00.000Z",` +
+	`"hub_key":"HUBKEY","hub_url":"https://hub.example","kind":"platform"}`
+
+// Every part of the identity that is not the runner's format of a platform device of this hub refuses it.
+func TestAnIdentityOutsideTheFormatIsRefused(t *testing.T) {
+	hub, _, _ := ed25519.GenerateKey(nil)
+	b64 := base64.RawURLEncoding.EncodeToString
+	device := strings.Replace(validDevice, "HUBKEY", b64(hub), 1)
+	key := `{"kem":"` + b64(make([]byte, 32)) + `","sig":"` + b64(make([]byte, 32)) + `","v":1}`
+	cases := []struct {
+		name, device, key, hub string
+	}{
+		{"no device.json", "", key, "https://hub.example"},
+		{"no JSON", "{", key, "https://hub.example"},
+		{"a field more", strings.Replace(device, `"kind"`, `"name":"x","kind"`, 1), key, "https://hub.example"},
+		{"an own device", strings.Replace(device, `"platform"`, `"org"`, 1), key, "https://hub.example"},
+		{"a bad hub of the configuration", device, key, "ftp://hub.example"},
+		{"a bad hub key", strings.Replace(device, b64(hub), "short", 1), key, "https://hub.example"},
+		{"no device.key", device, "", "https://hub.example"},
+		{"another version", device, strings.Replace(key, `"v":1`, `"v":2`, 1), "https://hub.example"},
+		{"a short seed", device, strings.Replace(key, `"sig":"`+b64(make([]byte, 32)), `"sig":"AAAA`, 1), "https://hub.example"},
+	}
+	for _, c := range cases {
+		dir := t.TempDir()
+		os.MkdirAll(filepath.Join(dir, "keys"), 0o700)
+		if c.device != "" {
+			os.WriteFile(filepath.Join(dir, "device.json"), []byte(c.device), 0o600)
+		}
+		if c.key != "" {
+			os.WriteFile(filepath.Join(dir, "keys", "device.key"), []byte(c.key), 0o600)
+		}
+		if _, err := LoadIdentity(dir, c.hub); err == nil {
+			t.Errorf("%s was taken", c.name)
+		}
+	}
+}
+
+func TestLoadReadsTheFileAndReadFileBoundsIt(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	os.WriteFile(path, []byte(good), 0o644)
+	if config, err := Load(path); err != nil || config.Network != "user" {
+		t.Fatalf("%+v %v", config, err)
+	}
+	if _, err := Load(filepath.Join(dir, "missing.json")); err == nil {
+		t.Fatal("a missing configuration was loaded")
+	}
+	if _, err := ReadFile(dir, 1024); err == nil {
+		t.Fatal("a directory was read as a file")
+	}
+	if _, err := ReadFile(path, 10); err == nil {
+		t.Fatal("a file above its bound was read")
+	}
+	if _, err := Parse([]byte(good + ` {}`)); err == nil {
+		t.Fatal("data after the configuration was taken")
+	}
+	if _, err := Parse([]byte(strings.Replace(good, `"/opt/agent-launcher/lima/bin/limactl"`, `"limactl"`, 1))); err == nil {
+		t.Fatal("a relative limactl was taken")
+	}
+}
+
+func TestAnOriginOutsideTheRuleIsRefused(t *testing.T) {
+	for _, raw := range []string{"https://%zz", "https://", "https://user@hub.example", "https://hub.example?x=1",
+		"https://hub.example#x", "ftp://hub.example"} {
+		if _, _, err := Origin(raw); err == nil {
+			t.Errorf("%s was taken", raw)
+		}
+	}
+	if origin, host, err := Origin("https://[::1]:8443/"); err != nil || host != "[::1]:8443" || origin != "https://[::1]:8443" {
+		t.Fatalf("%s %s %v", origin, host, err)
+	}
+}

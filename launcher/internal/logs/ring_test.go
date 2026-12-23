@@ -5,8 +5,10 @@ package logs
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -76,6 +78,67 @@ func TestALongRecordIsCutAndALineFeedCannotSplitIt(t *testing.T) {
 	}
 	if string(records[1]) != "two lines" {
 		t.Fatalf("second %q", records[1])
+	}
+}
+
+// A ring of another size or with a broken header starts empty, so none of its old bytes passes as a record.
+func TestARingWithABrokenHeaderOrAnotherSizeStartsEmpty(t *testing.T) {
+	headers := []string{
+		"garbage",
+		"agent-launcher-ring/v1 zzzzzzzzzzzzzzzz 0000000000000400",
+		"agent-launcher-ring/v1 0000000000000000 zzzzzzzzzzzzzzzz",
+		"agent-launcher-ring/v1 0000000000000800 0000000000000400",
+		"other-ring/v1 0000000000000000 0000000000000400",
+	}
+	for _, header := range headers {
+		path := filepath.Join(t.TempDir(), "launcher.log")
+		os.WriteFile(path, append([]byte(header+strings.Repeat(" ", HeaderSize-len(header)-1)+"\n"),
+			[]byte(strings.Repeat("old record\n", 100))...), 0o600)
+		ring, err := Open(path, 1024)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if records, _ := ring.Records(); len(records) != 0 {
+			t.Errorf("%q: old bytes passed as %d records", header, len(records))
+		}
+		ring.Close()
+	}
+	// the same ring opened with another size
+	path := filepath.Join(t.TempDir(), "launcher.log")
+	ring, _ := Open(path, 1024)
+	ring.Write([]byte("a record"))
+	ring.Close()
+	again, _ := Open(path, 2048)
+	if records, _ := again.Records(); len(records) != 0 {
+		t.Fatalf("a ring of another size kept %q", records)
+	}
+	if size, _ := again.FileSize(); size != HeaderSize+2048 {
+		t.Fatalf("size %d", size)
+	}
+	again.Close()
+}
+
+func TestARingThatCannotBeOpenedOrIsClosedFails(t *testing.T) {
+	if _, err := Open(filepath.Join(t.TempDir(), "missing", "launcher.log"), 1024); err == nil {
+		t.Fatal("a ring in a missing directory")
+	}
+	fifo := filepath.Join(t.TempDir(), "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(fifo, 1024); err == nil {
+		t.Fatal("a ring that cannot take its size")
+	}
+	ring, _ := Open(filepath.Join(t.TempDir(), "launcher.log"), 1024)
+	ring.Close()
+	if ring.Write([]byte("x")) == nil || ring.Sync() == nil {
+		t.Fatal("a closed ring was written")
+	}
+	if _, err := ring.Records(); err == nil {
+		t.Fatal("a closed ring was read")
+	}
+	if _, err := ring.FileSize(); err == nil {
+		t.Fatal("a closed ring has a size")
 	}
 }
 

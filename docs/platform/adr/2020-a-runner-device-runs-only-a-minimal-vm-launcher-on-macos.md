@@ -404,6 +404,7 @@ It corrects the way D-2020-9 hands the boot data to the VM and this sentence of 
 - The boot data of a start reach the VM unchanged as the order's b64u text in the file `/var/lib/agent/boot.b64u` of the VM (owned by root, mode 0600), which Lima's provisioning writes.
 - Reason: the pinned Lima writes the VM's cloud-init user data itself from its own template and takes no user data of the order's own, and its template is YAML, whose strings cannot carry arbitrary bytes unchanged.
 - The launcher neither decodes, reads nor keeps them; the template that carries them to the one `limactl create` is removed after it, and Lima keeps its copy in the instance directory until the VM is deleted.
+- A template that a launcher left because it ended during the `limactl create` is removed by the next launcher at its start, before its first round.
 - The guest decodes them (package ML-06).
 - The single-use enrollment code of D-2020-9, its validity of minutes and the VM's own key stay as they are.
 - The description of `boot` in `contracts/launcher/objects.json` follows with package ML-05 (pull request #2231).

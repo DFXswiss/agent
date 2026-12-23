@@ -154,6 +154,57 @@ func TestAWaitForAnotherFetchEndsWithTheDeadline(t *testing.T) {
 	}
 }
 
+// Every step of a fetch that fails leaves no image: the temporary file, its sync, the read of the bytes on the disk,
+// the rename, and the image changed under its name right after the rename.
+func TestEveryFailedStepOfAFetchLeavesNoImage(t *testing.T) {
+	body := []byte("the image")
+	cases := []struct {
+		name  string
+		setup func(s *Store)
+		want  error
+	}{
+		{"no temporary file", func(s *Store) { s.Dir = filepath.Join(s.Dir, "missing") }, ErrFetch},
+		{"sync", func(s *Store) { s.syncFile = func(*os.File) error { return errors.New("i/o error") } }, ErrFetch},
+		{"read back", func(s *Store) {
+			s.syncFile = func(file *os.File) error { return os.Remove(file.Name()) }
+		}, ErrFetch},
+		{"rename", func(s *Store) { s.rename = func(string, string) error { return errors.New("cross-device") } }, ErrFetch},
+		{"changed after the rename", func(s *Store) {
+			s.rename = func(from, to string) error {
+				if err := os.Rename(from, to); err != nil {
+					return err
+				}
+				return os.WriteFile(to, []byte("other one"), 0o600)
+			}
+		}, ErrDigest},
+	}
+	for _, c := range cases {
+		s, _ := store(t, body, 1<<40)
+		c.setup(s)
+		if _, err := s.Ensure(context.Background(), sum(body), int64(len(body)), address, time.Minute); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if _, err := os.Stat(s.Path(sum(body))); err == nil {
+			t.Errorf("%s: an image was left", c.name)
+		}
+	}
+}
+
+func TestTheFreeSpaceTheDirectorySyncAndAFailedDelete(t *testing.T) {
+	dir := t.TempDir()
+	if free, err := freeSpace(dir); err != nil || free == 0 {
+		t.Fatalf("%d %v", free, err)
+	}
+	syncDir(dir)
+	syncDir(filepath.Join(dir, "missing"))
+	s, _ := store(t, nil, 1<<40)
+	// an image path that is a directory with content cannot be removed: no not_found, the error itself
+	os.MkdirAll(filepath.Join(s.Path("a"), "x"), 0o700)
+	if err := s.Delete("a"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("%v", err)
+	}
+}
+
 func TestCleanRemovesPartialDownloads(t *testing.T) {
 	s, _ := store(t, nil, 0)
 	os.WriteFile(filepath.Join(s.Dir, partial+"abc-123"), []byte("x"), 0o600)

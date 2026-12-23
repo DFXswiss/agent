@@ -67,6 +67,9 @@ const (
 	// orderMarker is the suffix of the file in the run directory that names the start order of a VM before its create
 	// (the instance directory exists only once limactl create made it).
 	orderMarker = ".order"
+	// MarkerAge is the age beyond which a marker is removed at the start (CleanRun): the hub hands an order out for five
+	// minutes and the order runs at most OrderDeadline, so no start of an older marker comes again.
+	MarkerAge = 30 * time.Minute
 )
 
 // Caller is the signed connection to the hub (hub.Client).
@@ -101,6 +104,8 @@ type Agent struct {
 	Watchdog *watchdog.Watchdog
 	// Measure is the capacity and health of the report (Meter.Measure).
 	Measure func() (report.Capacity, report.Health)
+	// Bounds checks the bounds of L3 every beat (nil: Within, the launcher's own memory and threads).
+	Bounds  func() error
 	Version string
 	Now     func() time.Time
 
@@ -133,48 +138,89 @@ func (a *Agent) Init() {
 
 // Restore reads the results of the newest orders back from the log (L9, the only state of the launcher's own besides
 // its key and configuration, L5): after a restart a re-delivered order answers its recorded result - also a delete,
-// whose instance directory is gone - instead of being carried out again. Starts and stops find what they did in the
-// instance directories as well (Execute).
+// whose instance directory is gone - instead of being carried out again, and a result that ended but was not yet sent
+// (an `order_ended` without a later `result_sent` of its ID) waits in the outbox again, since the hub hands out no
+// order whose expires_at has passed and would end it `expired` otherwise. Starts and stops find what they did in the
+// instance directories as well (Execute). It returns the results it restored.
 func (a *Agent) Restore() int {
 	if a.Log == nil {
 		return 0
 	}
 	records, _ := a.Log.Records()
 	restored := 0
+	unsent := map[string]Result{}
+	var sequence []string
 	for _, line := range records {
-		if !strings.Contains(string(line), `"event":"order_ended"`) {
-			continue
-		}
 		var record struct {
 			Event   string `json:"event"`
 			OrderID string `json:"order_id"`
 			Outcome string `json:"outcome"`
 			Fault   string `json:"fault"`
 		}
-		if json.Unmarshal(line, &record) != nil || record.Event != "order_ended" || orders.ID(
-			[]byte(`{"id":"`+record.OrderID+`"}`)) == "" {
+		if json.Unmarshal(line, &record) != nil || !orders.ValidID(record.OrderID) {
 			continue
 		}
-		result := done()
-		if record.Outcome != "done" {
-			result = failed(orders.Fault(record.Fault), nil)
-			if !knownFault(result.Fault) {
+		switch record.Event {
+		case "result_sent":
+			delete(unsent, record.OrderID)
+		case "order_ended":
+			result, ok := restoredResult(record.Outcome, record.Fault)
+			if !ok {
 				continue
 			}
+			a.remember(record.OrderID, result)
+			unsent[record.OrderID] = result
+			sequence = append(sequence, record.OrderID)
+			restored++
 		}
-		a.remember(record.OrderID, result)
-		restored++
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for index := len(sequence) - 1; index >= 0 && len(a.outbox) < Remembered; index-- {
+		if result, ok := unsent[sequence[index]]; ok {
+			a.outbox[sequence[index]] = result
+		}
 	}
 	return restored
 }
 
+// restoredResult is the result of an `order_ended` record; false for one of no closed outcome or fault.
+func restoredResult(outcome, fault string) (Result, bool) {
+	switch outcome {
+	case "done":
+		return done(), true
+	case "failed":
+		result := failed(orders.Fault(fault), nil)
+		return result, knownFault(result.Fault)
+	}
+	return Result{}, false
+}
+
 func knownFault(fault *orders.Fault) bool {
 	for _, known := range orders.Faults {
-		if fault != nil && *fault == known {
+		if *fault == known {
 			return true
 		}
 	}
 	return false
+}
+
+// CleanRun clears the run directory at the start, before Restore and the first round: every template of a create
+// (`<vm>.yaml`, which holds a VM's boot data and its enrollment code, D-2020-9) that a launcher ended during its create
+// left goes, and so does every marker of a start older than MarkerAge, by when the hub hands that order out no more;
+// a younger marker stays for the restart path of its start. It returns the files it removed.
+func (a *Agent) CleanRun() int {
+	entries, _ := os.ReadDir(a.Config.Run())
+	removed := 0
+	for _, entry := range entries {
+		path := filepath.Join(a.Config.Run(), entry.Name())
+		info, err := entry.Info()
+		stale := strings.HasSuffix(entry.Name(), orderMarker) && err == nil && a.Now().Sub(info.ModTime()) > MarkerAge
+		if (strings.HasSuffix(entry.Name(), ".yaml") || stale) && os.Remove(path) == nil {
+			removed++
+		}
+	}
+	return removed
 }
 
 // remember keeps a result for a repeated order, the newest Remembered of them.
@@ -214,8 +260,21 @@ func (a *Agent) Kick() {
 	}
 }
 
+// Within checks the launcher's own memory and threads against the bounds of L3.
+func Within() error { return limits.Check(limits.Measure(), limits.MemoryExit, limits.Threads) }
+
+func (a *Agent) bounds() error {
+	if a.Bounds != nil {
+		return a.Bounds()
+	}
+	return Within()
+}
+
 // Run is the main loop until ctx ends or a bound of L3 is crossed.
 func (a *Agent) Run(ctx context.Context) error {
+	// the watchdog and the rounds end with the loop, also when a crossed bound ends it
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	if a.Watchdog != nil {
 		go a.Watchdog.Run(ctx)
 	}
@@ -229,7 +288,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		if a.Watchdog != nil && !stuck {
 			a.Watchdog.Beat()
 		}
-		if err := limits.Check(limits.Measure(), limits.MemoryExit, limits.Threads); err != nil {
+		if err := a.bounds(); err != nil {
 			a.Note("limits", map[string]any{"error": err.Error()})
 			return err
 		}
@@ -468,6 +527,21 @@ func limaResult(text string, err error) Result {
 	return failed(orders.Limactl, lima.TailOf(err, text))
 }
 
+// imageFault is the fault of a failed image.Ensure ("" for none); expired: the order's deadline passed meanwhile.
+func imageFault(err error, expired bool) orders.Fault {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, images.ErrDisk):
+		return orders.Disk
+	case errors.Is(err, images.ErrDigest):
+		return orders.ImageDigest
+	case expired:
+		return orders.Deadline
+	}
+	return orders.ImageFetch
+}
+
 func (a *Agent) instanceDir(vm string) string { return filepath.Join(a.Config.LimaHome(), vm) }
 
 // marker is the file in the run directory that names the start order of a VM from before its create until the
@@ -513,15 +587,8 @@ func (a *Agent) start(ctx context.Context, order *orders.Order) Result {
 		return limaResult(a.Lima.Run(ctx, step(ctx, StartDeadline), "--tty=false", "start", spec.VMID))
 	}
 	path, err := a.Images.Ensure(ctx, spec.Image.SHA256, spec.Image.Size, spec.Image.Address, step(ctx, FetchDeadline))
-	switch {
-	case errors.Is(err, images.ErrDisk):
-		return failed(orders.Disk, nil)
-	case errors.Is(err, images.ErrDigest):
-		return failed(orders.ImageDigest, nil)
-	case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return failed(orders.Deadline, nil)
-	case err != nil:
-		return failed(orders.ImageFetch, nil)
+	if fault := imageFault(err, errors.Is(ctx.Err(), context.DeadlineExceeded)); fault != "" {
+		return failed(fault, nil)
 	}
 	yaml, err := lima.Template(lima.Spec{
 		VMID: spec.VMID, ImagePath: path, ImageSHA256: spec.Image.SHA256, CPUs: spec.CPUs,
@@ -536,6 +603,7 @@ func (a *Agent) start(ctx context.Context, order *orders.Order) Result {
 	}
 	template := filepath.Join(a.Config.Run(), spec.VMID+".yaml")
 	if err := os.WriteFile(template, yaml, 0o600); err != nil {
+		_ = os.Remove(a.marker(spec.VMID))
 		return failed(orders.Disk, nil)
 	}
 	text, err := a.Lima.Run(ctx, step(ctx, CreateDeadline), "--tty=false", "create", "--name="+spec.VMID, template)

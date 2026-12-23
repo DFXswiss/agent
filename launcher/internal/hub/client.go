@@ -150,9 +150,8 @@ func (c *Client) requestTo(ctx context.Context, origin, host, method, target str
 		return nil, signed{}, errors.New("hub: target must be an absolute path")
 	}
 	nonceRaw := make([]byte, nonceBytes)
-	if _, err := rand.Read(nonceRaw); err != nil {
-		return nil, signed{}, err
-	}
+	// crypto/rand.Read never fails (it ends the program instead)
+	_, _ = rand.Read(nonceRaw)
 	sign := signed{nonce: b64u(nonceRaw), agentTime: stamp(c.Now())}
 	text := RequestText(c.keyID, method, host, target, sign.agentTime, sign.nonce, sha256Hex(body))
 	request, err := http.NewRequestWithContext(ctx, method, origin+target, bytes.NewReader(body))

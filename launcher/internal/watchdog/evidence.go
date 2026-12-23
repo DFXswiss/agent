@@ -180,10 +180,8 @@ func (t *Taker) Take(trigger string) bool {
 	}
 	kernel, _ := t.Kernel()
 	evidence := Build(table, kernel, trigger, now)
-	line, err := json.Marshal(record{Event: Event, Evidence: evidence})
-	if err != nil {
-		return false
-	}
+	// numbers and printable text only: the marshal cannot fail
+	line, _ := json.Marshal(record{Event: Event, Evidence: evidence})
 	t.last = now
 	if t.Log != nil {
 		_ = t.Log.Write(line)

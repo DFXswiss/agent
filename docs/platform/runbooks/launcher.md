@@ -24,9 +24,13 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - L1 and L6: the first act of `main` is `identity.Drop`: `setgroups` with an empty list, `setgid` and `setuid` to UID 470 and GID 470, compiled into `launcher/internal/config/config.go`.
 - L2 and L3: `limits.Apply` lowers `RLIMIT_NPROC` (3 per VM of the class table plus 4 plus 16), `RLIMIT_NOFILE` (4096) and `RLIMIT_CORE` (0), soft and hard alike; the runtime has a memory limit of 48 MiB with an exit above 96 MiB and an exit above 48 threads.
 - L4: every `limactl` call runs in its own process group and is killed with it at its deadline; each order has at most 840 seconds, below the hub's grace of 900 seconds for a result.
+- While a call runs, its record `<home>/run/call-<group>.group` holds its group's ID and the start time of its leader; it goes when the call ends.
+- At its start, before its first round, a launcher kills every recorded group whose leader still has the recorded start time and still leads that group (a call a launcher before it left when it ended), and removes every record; a reused ID, a Lima host agent included, is never hit.
+- At its start it also removes every template of a create (`<home>/run/<vm>.yaml`, with the boot data) and every start marker older than 30 minutes.
 - L5: the state is Lima's instance directories (`<home>/lima/vm-*`) and the image files (`<home>/images/<sha256>`); a restart reads both again.
 - A start writes its order's ID before `limactl create` (`<home>/run/<vm>.order`) and moves it into the instance directory (`agent-order`) after it, so a re-delivered start after a restart at any point is finished instead of failing `exists`.
 - A re-delivered stop finds the stopped VM, and the results of the newest orders are read back from the log (`order_ended`), so a re-delivered delete answers its result as well.
+- A result that ended but was not sent before a restart (an `order_ended` without a later `result_sent`) is sent by the next launcher, also when the hub no longer hands the order out.
 - Each round sends the report first and then at most five results (the deadlines of its calls, 30 seconds each, stay below its limit of four minutes); a call that fails for the connection ends the round, and the rest waits for the next one.
 - The report counts the account's processes with `sysctl` `KERN_PROC_RUID`; the whole process table (`KERN_PROC_ALL`) is read only for an evidence snapshot.
 - L7: the main loop beats every second; the watchdog ends the process after 30 seconds without a beat, with one evidence snapshot first (D-2020-17).
@@ -38,6 +42,10 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - Light check of every pull request: `make launcher-check` (job `check` of `platform-pr-check.yml`): `gofmt`, `go vet` for Linux and darwin, the Go tests, `TestDropAsRoot` as root where sudo needs no password, and the darwin/arm64 build at `launcher/build/agent-launcher-darwin-arm64`.
 - The guards of `tests/platform/launcher/` read the source, the plist, the installation and the build (L1 to L8) and the order vectors the hub's own code signs (`test_order_vectors.py`).
 - After a change of the hub's signing or of `contracts/launcher/objects.json`: `python3 -I tests/platform/launcher/test_order_vectors.py` writes `launcher/internal/orders/testdata/vectors.json` anew; the Go tests then show whether the launcher still reads every order.
+- The Go tests run on Linux; everything the darwin system calls answer is read by untagged code (`launcher/internal/host/parse.go`) that they test on synthetic buffers.
+- What the Linux CI does not reach are the darwin raw calls alone: `syscall.Sysctl` by name, `sysctl(2)` by number (`KERN_PROC_RUID`, `KERN_PROC_PID`), `mach_host_self`, `host_statistics`, `host_statistics64` and `proc_pid_rusage` in `host_darwin.go` and `mach_darwin.go`.
+- Also not reached there: `main` itself (the drop as root at the fixed configuration path and the limits; `run`, the wiring after it, is tested), and the error returns of `setgid` and `setuid` after a successful `setgroups` and of `setuid(0)` succeeding, which only a broken kernel gives.
+- They are proven on a device: package ML-08 installs the launcher beside the runner and compares its report with the runner's, and `images/launcher/stall-rehearsal.sh` runs it through a frozen directory service.
 
 ## 4. Build and signature (the release operator)
 

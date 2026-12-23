@@ -41,10 +41,13 @@ const limactlDouble = `#!/bin/sh
 echo "$*" >> "$LIMA_HOME/../calls"
 cmd="$2"
 case "$cmd" in
-create) name="${3#--name=}"; mkdir -p "$LIMA_HOME/$name"; cp "$4" "$LIMA_HOME/$name/lima.yaml"; echo disk > "$LIMA_HOME/$name/diffdisk" ;;
+create) name="${3#--name=}"; [ "$name" = vm-0000fa11 ] && { echo "FATA[0000] the disk is full" >&2; exit 3; }
+  mkdir -p "$LIMA_HOME/$name"; cp "$4" "$LIMA_HOME/$name/lima.yaml"; echo disk > "$LIMA_HOME/$name/diffdisk"
+  if [ "$name" = vm-0000dead ]; then mkdir -p "$LIMA_HOME/$name/agent-order"; fi ;;
 start) sleep 60 >/dev/null 2>&1 & echo $! > "$LIMA_HOME/$3/ha.pid" ;;
 stop) kill "$(cat "$LIMA_HOME/$3/ha.pid")"; rm -f "$LIMA_HOME/$3/ha.pid" ;;
-delete) [ -f "$LIMA_HOME/$4/ha.pid" ] && kill "$(cat "$LIMA_HOME/$4/ha.pid")"; rm -rf "$LIMA_HOME/$4" ;;
+delete) case "$4" in vm-000051*) sleep 1 ;; esac
+  [ -f "$LIMA_HOME/$4/ha.pid" ] && kill "$(cat "$LIMA_HOME/$4/ha.pid")"; rm -rf "$LIMA_HOME/$4" ;;
 esac
 `
 

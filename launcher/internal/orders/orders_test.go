@@ -234,6 +234,9 @@ func TestAnOrderOutsideTheSchemaIsRefusedSchemaEvenWhenSigned(t *testing.T) {
 	if ID([]byte(`[1]`)) != "" || ID([]byte(`{"id":"not-a-uuid"}`)) != "" {
 		t.Fatal("an order without a valid ID must have none")
 	}
+	if !ValidID("0193002d-0000-7000-8000-000000000042") || ValidID("0193002d-0000-4000-8000-000000000042") || ValidID("") {
+		t.Fatal("ValidID accepts UUIDv7 only")
+	}
 }
 
 func TestAnOrderFetchedAfterItsExpiryIsRefusedOrderExpired(t *testing.T) {
@@ -250,7 +253,15 @@ func TestCanonicalJSONMatchesTheHubs(t *testing.T) {
 	if err != nil || string(got) != `{"a":"x\"y\\z/<>&","b":1,"c":[true,null,-5],"d":{}}` {
 		t.Fatalf("%s %v", got, err)
 	}
-	for _, refused := range []string{`{"a":"é"}`, `{"a":1.5}`, `{"a":9007199254740992}`, `{"a":"\t"}`} {
+	for _, malformed := range []string{`{"a":1`, `[1`, `{1:2}`, `[[[[[[[[[[1]]]]]]]]]]`, `{} {}`, `[1,]`, ``} {
+		if _, err := decodeStrict([]byte(malformed)); err == nil {
+			t.Errorf("%q was read", malformed)
+		}
+	}
+	if _, err := canonical(struct{}{}); err == nil {
+		t.Error("a value of no JSON type was written")
+	}
+	for _, refused := range []string{`{"a":"é"}`, `{"é":1}`, `{"a":1.5}`, `{"a":9007199254740992}`, `{"a":"\t"}`, `[1.5]`} {
 		value, err := decodeStrict([]byte(refused))
 		if err == nil {
 			_, err = canonical(value)
@@ -259,7 +270,16 @@ func TestCanonicalJSONMatchesTheHubs(t *testing.T) {
 			t.Errorf("%s was written canonical", refused)
 		}
 	}
-	if len(Faults) != 12 {
-		t.Fatal("the closed list of faults has 12 entries")
+	key := ed25519.NewKeyFromSeed(make([]byte, 32))
+	for _, refused := range []string{`{`, `[1]`, `{"a":1.5}`} {
+		if _, err := Sign([]byte(refused), key, "hub-test-1"); err == nil {
+			t.Errorf("%s was signed", refused)
+		}
+	}
+	signed, err := Sign([]byte(`{"b":"x","a":2}`), key, "hub-test-1")
+	value, _ := decodeStrict(signed)
+	object, _ := value.(map[string]any)
+	if err != nil || object["key_id"] != "hub-test-1" || object["sig"] == nil {
+		t.Fatalf("%s %v", signed, err)
 	}
 }

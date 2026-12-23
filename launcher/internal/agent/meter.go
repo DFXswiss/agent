@@ -43,15 +43,13 @@ func (m *Meter) cpu() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	ticks, err := host.CPU()
-	if err != nil {
-		return m.lastCPU
+	// an unreadable or unmoved reading keeps the last busy share
+	if busy, ok := host.BusyPct(m.previous, ticks); err == nil && m.have && ok {
+		m.lastCPU = busy
 	}
-	if m.have {
-		if busy, ok := host.BusyPct(m.previous, ticks); ok {
-			m.lastCPU = busy
-		}
+	if err == nil {
+		m.previous, m.have = ticks, true
 	}
-	m.previous, m.have = ticks, true
 	return m.lastCPU
 }
 
@@ -59,10 +57,8 @@ func (m *Meter) cpu() int {
 // read is 0; the report stays within the contract.
 func (m *Meter) Measure() (report.Capacity, report.Health) {
 	var capacity report.Capacity
-	capacity.CPUCores, _ = host.Cores()
-	if capacity.CPUCores < 1 {
-		capacity.CPUCores = 1
-	}
+	cores, _ := host.Cores()
+	capacity.CPUCores = max(cores, 1)
 	memory, _ := host.MemoryBytes()
 	capacity.MemoryMiB = report.MiB(memory)
 	capacity.CPUUsePct = m.cpu()

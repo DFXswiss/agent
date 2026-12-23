@@ -6,6 +6,7 @@ package identity
 
 import (
 	"encoding/json"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -134,6 +135,27 @@ func TestNoOtherCallInTheSourceChangesTheIdentity(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Without root the drop fails at its first step and changes nothing; Verify refuses IDs the process does not have.
+func TestADropWithoutRootFailsAndVerifyRefusesOtherIDs(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("as root the drop succeeds (TestDropAsRoot)")
+	}
+	uid, gid := os.Getuid(), os.Getgid()
+	if err := Drop(uid+1, gid+1); err == nil || !strings.Contains(err.Error(), "setgroups") {
+		t.Fatalf("%v", err)
+	}
+	if os.Getuid() != uid || os.Getgid() != gid {
+		t.Fatal("a failed drop changed the identity")
+	}
+	if err := Verify(uid+1, gid); err == nil || !strings.Contains(err.Error(), "real/effective") {
+		t.Fatalf("%v", err)
+	}
+	// its own IDs: a supplementary group of the test account is named, else it passes; root never comes back
+	if err := Verify(uid, gid); err != nil && (errors.Is(err, ErrRegained) || !strings.Contains(err.Error(), "supplementary")) {
+		t.Fatalf("%v", err)
 	}
 }
 
