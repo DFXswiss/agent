@@ -2,7 +2,7 @@
 // resolutions with their full lists - for an admin (new, edit, rename, move, archive, restore, with the hub's
 // refusals), for a member (read only), for a reader who cannot open the organization's configuration (invariant 16), and
 // with work management off (no entry; the routes carry the feature, which the router leaves out).
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AppSession } from '../../../src/core/account/session';
@@ -786,6 +786,30 @@ describe('the resolutions', () => {
       expect(screen.getByTestId('workconfig.resolutions.notice')).toHaveTextContent('Fixed is now at place 3.'),
     );
     expect(puts()).toBeGreaterThan(written);
+  });
+
+  it('never takes the focus after its re-read answered while the person had moved it elsewhere', async () => {
+    const t = await world();
+    const order = heldOrder(t);
+    await mount(t, `/o/${t.org}/settings/resolutions`);
+    const items = await screen.findAllByTestId('workconfig.resolutions.list.item');
+    order.hold();
+    await choose(items[0]!, 'workconfig.resolution.menu', 'workconfig.resolution.down');
+    const notice = await screen.findByTestId('workconfig.resolutions.notice');
+    // the person moves the focus elsewhere before the page has read the new order
+    const elsewhere = screen.getByTestId('workconfig.resolutions.new');
+    elsewhere.focus();
+    order.release();
+    await waitFor(() => expect(screen.getAllByTestId('workconfig.resolution.name')[0]).toHaveTextContent('Duplicate'));
+    expect(elsewhere).toHaveFocus();
+    // later the focus leaves that control, and a render of the page follows (a name arrives): the line stays unfocused
+    elsewhere.blur();
+    await act(async () => {
+      name(t, RESOLUTION_KIND, [[id(9), 'Later']], 500);
+    });
+    expect(document.activeElement).toBe(document.body);
+    expect(screen.getByTestId('workconfig.resolutions.notice')).not.toHaveFocus();
+    expect(notice).not.toHaveFocus();
   });
 
   it('moves a resolution up and down with the writes of the new order, and says a move that failed', async () => {
