@@ -858,7 +858,9 @@ Do not squash the feature branch.
 
 A task opens only the pull requests of its job; side findings are recorded and reported, not built.
 An answer of the orchestrator is not an owner decision and is never named one.
-A side finding is recorded where this repository keeps it, in the pull request of the task's job when that pull request is in this repository and its scope allows a document change, otherwise (another repository, or a switch pull request that changes only its switch lines) in the task's answer, and in every case it is also reported on the pull request of the task's job, as rule 5 of the pull request quality rules of [docs/a38.md](docs/a38.md) asks.
+A side finding is recorded where this repository keeps it, in the pull request of the task's job when that pull request is in this repository and its scope allows a document change.
+Otherwise (another repository, or a switch pull request that changes only its switch lines) it is recorded in the task's answer.
+In every case it is also reported on the pull request of the task's job, as rule 5 of the pull request quality rules of [docs/a38.md](docs/a38.md) asks.
 Its repair starts only when a person or the orchestrator orders it as a job of its own, and an answer to a task's question is no such order.
 This does not narrow the job's own work: a bug found while working on the pull request, by its author or a review, is reported on it, and the reviewer decides in writing whether it is fixed in it or deferred (A38 rules 4 and 5).
 The 100 ms rule of this repository stays fully strict; owner, 2026-12-23, verbatim: „in agent, wallet-api, front-api ist die 100ms Regel vollständig strikt umzusetzen“.
