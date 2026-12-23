@@ -173,7 +173,7 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
   - a session bound to a model runs that model, whatever the task names;
   - a child's own requested model, and then the owner's subagent setting it took, come before the task's model;
   - a role preference is never required, and the decision falls back as for the owner's default.
-- For a session whose decision requires the removed model the hub's order names no access, apart from the kept orders of section 7; a new decision gives it no wait (section 7) and is `model_access_unavailable` without an effective pin and `combination_unavailable` with the detail `credential` with an effective pin (`order_of`, `access.py:621-624`; `_pinned_order`, `:2429-2439`; `pinning.effective`, `pinning.py:176-185`), whether or not its task has read production logs.
+- For a session whose decision requires the removed model the hub's order names no access, apart from the kept orders of section 7; a new decision gives it no wait and is `model_access_unavailable` without an effective pin and `combination_unavailable` with the detail `credential` with an effective pin (`pinning.py:176-185`; section 7), whether or not its task has read production logs.
 - What that order does to a session that has started or runs is section 7.
 - Tests: `test_a_pinned_task_refuses_a_model_the_catalog_no_longer_offers_before_its_pin` and `test_the_combination_never_changes_and_the_model_stays_inside_it`, both in `tests/platform/hub/models/test_pinned.py`.
 
