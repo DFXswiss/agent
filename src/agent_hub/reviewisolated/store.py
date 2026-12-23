@@ -4,12 +4,14 @@ The hub decides the Review 2 model per base (`agent_hub.automerge.rules.policy.d
 is in effect, a Review 2 of another model is refused at the merge. Whether a task may start that reviewer itself is
 decided per task (`agent_hub.agents.review_child.decide`, check H4b of `agent_hub.operations.register`): never for a
 task that read production logs (ADR-775 section 3: its sessions stay with Anthropic), never without a record of the
-family (the organization's, else the owner's own), and only on a device that runs the program. Before this amendment
-such a task could produce no Review 2 the merge accepts at all. Now the hub runs that Review 2 for it in an isolated
-review task:
+family, and only on a device that runs the program. A task whose organization holds the record starts the reviewer
+directly as its child on that record; this module covers the two cases where it cannot: the task read production logs,
+or no device takes the child. Before this amendment such a task could produce no Review 2 the merge accepts at all. Now
+the hub runs that Review 2 for it in an isolated review task:
 
 **Order** (`order`, in the registration's transaction). When the hub refuses a task's review subagent of a base's
-preferred model (`LOGS`, `CREDENTIAL`), or accepts it but finds no device for it (`NO_DEVICE`), it orders one isolated
+preferred model because the task read production logs (`LOGS`), or accepts it but finds no device for it
+(`NO_DEVICE`), it orders one isolated
 review for every open pull request of a core repository linked to the task in a working role or by its title whose base
 decides exactly that model now (`agent_hub.openpulls.store.decided_preferred`) and whose head has no counted Review 2
 of the model (`posted`): a row of `hub.review_isolated` with the pull request's repository, number, head and base, the
@@ -18,27 +20,21 @@ facts from its own rows of the pull requests (`hub.core_pull`, read in the clear
 registration's sealed parameters - the subagent's prompt - is read or kept, and nothing of the parent task's context.
 The refusal of the registration itself stays as it is: the parent session never gets a session of another provider.
 
-**Access** (`access_of`): the organization's primary subscription record of the family (`access.org_record`,
-`ORG`; an organization holds only a subscription of the family, ADR-1882 amendment of 2026-12-21), else the parent
-task owner's own record of it - subscription first, then API key - for the owner's own task, as decision 4 takes it
-(`OWNER`; a task refused only for its production logs or for no device), else the oldest standing consent
-(`hub.review_consent`) of an active member of the organization who holds an own record of the family (`CONSENT`). A
-person's record serves another person's task only with that person's recorded consent, never otherwise. Without any of
-them the row is `refused` with `CREDENTIAL_MISSING`.
+**Access** (`access_of`): only the organization's primary subscription record of the family (`access.org_record`,
+`ORG`; the organization holds the second program's subscription like its first-program subscriptions, ADR-1882
+amendments of 2026-12-21 and 2026-12-23). No person's own record serves the isolated task. Without the organization's
+record the row is `refused` with `CREDENTIAL_MISSING`, and the parent is told the next step.
 
 **Placement** (`start`): any device the scheduler offers for the workgroup that runs the program (`load.decide` with the
-isolated task's pin, `load.runtime_of`), never bound to the parent's device; for a consent the scheduler places only
-where the consenting person's records open (`owner`). None: `refused` with `NO_DEVICE`. A refused row is decided again
-by every later pass: a record, a consent or a device that comes later starts it then.
+isolated task's pin, `load.runtime_of`), never bound to the parent's device. None: `refused` with `NO_DEVICE`. A refused
+row is decided again by every later pass: a record or a device that comes later starts it then.
 
 **The isolated task** (`_capture`, `start`): a task of the parent's workgroup and owner - so its GitHub operations act
 with the same identity as the parent's and the merge rule counts its Review 2 exactly as it would count the parent's
 (it binds to the head and the model, never to the task) -, untitled (the hub seals nothing), handled as a session,
 pinned to the program, its family and the access kind (`hub.task_combination`) with the model as its chosen model, and
-one main session placed by the scheduler (first transition reason `REASON`). With a consent the sessions of the task run
-as the consenting person (`hub.session.owner_id`, `session_owner`), so the access decision, the quota keys and the
-device's record are that person's; the task stays the parent owner's. The task never read production logs (it is new),
-and its sessions register only `SCOPE` (`out_of_scope`, check H2 of the registration): the review reads of
+one main session placed by the scheduler (first transition reason `REASON`). The task never read production logs (it
+is new), and its sessions register only `SCOPE` (`out_of_scope`, check H2 of the registration): the review reads of
 `review_child.SCOPE`, one review subagent of exactly the model with the profile `review` from the main session,
 `github.comment` only as the A38 Review 2 of exactly the head with the model, and `task.complete`. No production data,
 mailbox, chat, vault, web request, laptop or any other subagent.
@@ -84,17 +80,14 @@ from agent_hub.tasks import fields
 
 Connection = psycopg.Connection[Any]
 LOGS, CREDENTIAL_MISSING, NO_DEVICE = "logs_read", "credential_missing", "no_device"
-"""Why the parent task could not start the reviewer itself (`reason`), and why an isolated review is refused for now
-(`refusal`: only the last two)."""
+"""Why the parent task could not start the reviewer itself (`reason`: `LOGS` or `NO_DEVICE`), and why an isolated review
+is refused for now (`refusal`: `CREDENTIAL_MISSING` or `NO_DEVICE`)."""
 ORDERED, STARTED, REFUSED, ENDED = "ordered", "started", "refused", "ended"
-ORG, OWNER, CONSENT = "org", "owner", "consent"
+ORG = "org"
 POSTED, HEAD_MOVED, SESSION_ENDED, PULL_CLOSED = "posted", "head_moved", "session_ended", "pull_closed"
 REASON = "platform_review_isolated"
 """The reason of the first transition of the isolated task's main session."""
 AUDIT = "pr.review_isolated"
-CONSENT_AUDIT = "org.review_consent"
-FAMILIES = ("openai",)
-"""The families a consent may name: those of `review_child.FAMILY_OF`."""
 SCOPE = review_child.SCOPE | {"github.comment", "subagent.request", "task.complete"}
 """The operations a session of an isolated review task may register (module docstring); `github.comment` and
 `subagent.request` only in the narrow form `out_of_scope` checks."""
@@ -125,17 +118,14 @@ class Row:
     state: str
     refusal: str | None
     task_id: UUID | None
-    access_person: UUID | None
 
 
 @dataclass(frozen=True)
 class Access:
-    """The access an isolated review runs on (`access_of`): the combination, `ORG` or `CONSENT`, and the consenting
-    person (None for the organization's record)."""
+    """The access an isolated review runs on (`access_of`): the combination of the organization's record (`ORG`)."""
 
     combination: Combination
-    kind: str
-    person: UUID | None = None
+    kind: str = ORG
 
 
 @dataclass(frozen=True)
@@ -224,20 +214,10 @@ def order(
 
 # --- access and path ------------------------------------------------------------------------------------------------
 
-_CONSENTED = (
-    "SELECT c.user_id FROM hub.review_consent c JOIN hub.org_member m ON m.org_id = c.org_id"
-    " AND m.principal_id = c.user_id AND m.kind = 'user' AND m.removed_seq IS NULL"
-    " WHERE c.org_id = %s AND c.family = %s AND c.revoked_at IS NULL"
-    " AND EXISTS (SELECT 1 FROM hub.credential r WHERE r.owner_id = c.user_id AND r.kind = %s AND r.is_primary)"
-    " ORDER BY c.given_at, c.id LIMIT 1"
-)
-"""The oldest standing consent of an active member of the organization who holds a primary record of the kind (the
-index `review_consent_org`, then the unique index of the records by owner and kind)."""
 
-
-def access_of(connection: Connection, org: UUID, program: str, owner: UUID) -> Access | None:
-    """The access of an isolated review of `program` in `org` for a parent task of `owner` (module docstring,
-    "Access"); None without one."""
+def access_of(connection: Connection, org: UUID, program: str) -> Access | None:
+    """The access of an isolated review of `program` in `org` (module docstring, "Access"): the organization's
+    subscription record of the family, None without one (one probe of `credential_owner_primary`)."""
     from agent_hub.models import access  # noqa: PLC0415 - the access module imports the agents package
 
     family = review_child.FAMILY_OF.get(program)
@@ -245,18 +225,7 @@ def access_of(connection: Connection, org: UUID, program: str, owner: UUID) -> A
         return None
     subscription = combinations.find(program, family, combinations.SUBSCRIPTION)
     if subscription is not None and access.org_record(connection, org, subscription.credential_kind) is not None:
-        return Access(subscription, ORG)
-    for kind in (combinations.SUBSCRIPTION, combinations.API_KEY):
-        found = combinations.find(program, family, kind)
-        if found is not None and access.has_record(connection, owner, found.credential_kind):
-            return Access(found, OWNER)  # the owner's own record for the owner's own task, as decision 4 takes it
-    for kind in (combinations.SUBSCRIPTION, combinations.API_KEY):
-        found = combinations.find(program, family, kind)
-        if found is None:
-            continue
-        row = connection.execute(_CONSENTED, (org, family, found.credential_kind)).fetchone()
-        if row is not None:
-            return Access(found, CONSENT, UUID(str(row[0])))
+        return Access(subscription)
     return None
 
 
@@ -272,7 +241,7 @@ def path(
 ) -> Path | Refused:
     """The path the platform starts for an isolated review of `program` in the workgroup `wg` of `org` for a parent
     task of `owner` (module docstring, "Access" and "Placement"), or why there is none for now."""
-    found = access_of(connection, org, program, owner)
+    found = access_of(connection, org, program)
     if found is None:
         return Refused(CREDENTIAL_MISSING)
     decision = load.decide(
@@ -280,7 +249,7 @@ def path(
         wg,
         now,
         online_seconds,
-        owner=found.person or owner,
+        owner=owner,
         runtime=found.combination.runtime_feature,
         model=True,
     )
@@ -332,19 +301,17 @@ def start(
         task.wg_id,
         now,
         online_seconds,
-        owner=found.person or task.owner_id,
+        owner=task.owner_id,
         task=task.id,
         model=True,
     )
     connection.execute(
-        "UPDATE hub.review_isolated SET state = %s, refusal = NULL, access = %s, access_person = %s, task_id = %s,"
-        " decided_at = %s, started_at = %s WHERE id = %s",
-        (STARTED, found.kind, found.person, task.id, now, now, row.id),
+        "UPDATE hub.review_isolated SET state = %s, refusal = NULL, access = %s, task_id = %s, decided_at = %s,"
+        " started_at = %s WHERE id = %s",
+        (STARTED, found.kind, task.id, now, now, row.id),
     )
     session = UUID(uuid7(int(now.timestamp() * 1000)))  # as `agent_hub.tasks.service.new_session_id`
-    create_main_session(
-        connection, task, session, decision, now, actor=HUB, effects=effects, reason=REASON, owner=found.person
-    )
+    create_main_session(connection, task, session, decision, now, actor=HUB, effects=effects, reason=REASON)
     audit(
         connection,
         HUB,
@@ -367,23 +334,14 @@ def _parent(connection: Connection, row: Row) -> TaskRow:
     return TaskRow(row.parent_task_id, row.org_id, row.wg_id, UUID(str(found[0])), str(found[1]), found[2])
 
 
-def session_owner(connection: Connection, task_id: UUID) -> UUID | None:
-    """The person the sessions of an isolated review task run as when it runs on a consent (module docstring), None
-    for every other task: one probe of the unique index `review_isolated_task`."""
-    row = connection.execute(
-        "SELECT access_person FROM hub.review_isolated WHERE task_id = %s AND access = 'consent'", (task_id,)
-    ).fetchone()
-    return None if row is None else UUID(str(row[0]))
-
-
 # --- the decision of one row ----------------------------------------------------------------------------------------
 
 COLUMNS = (
     "i.id, i.org_id, i.wg_id, i.parent_task_id, i.parent_session_id, i.repo_id, r.full_name, i.number, i.head_sha,"
-    " i.base, i.model_id, i.agent_program, i.reason, i.state, i.refusal, i.task_id, i.access_person"
+    " i.base, i.model_id, i.agent_program, i.reason, i.state, i.refusal, i.task_id"
 )
 """The columns of a `Row`, over `hub.review_isolated i` joined with its repository `r` (`FROM`)."""
-WIDTH = 17
+WIDTH = 16
 FROM = " FROM hub.review_isolated i JOIN hub.core_repo r ON r.id = i.repo_id"
 _ROW = "SELECT " + COLUMNS + FROM
 
@@ -407,7 +365,6 @@ def row_of(found: Any) -> Row:
         state=str(found[13]),
         refusal=found[14],
         task_id=found[15],
-        access_person=found[16],
     )
 
 
@@ -577,9 +534,8 @@ PARENT_REFUSED = (
     " The platform starts it by itself once that exists; post no Review 2 with another model."
 )
 NEXT_STEP = {
-    CREDENTIAL_MISSING: "Next step: an admin of the organization logs its subscription of the family in"
-    " (`agent-platform program login --org <org>`), the task's owner logs an own one in (`agent-platform program"
-    " login`), or a member who holds an own record gives consent (`agent-platform review consent give --org <org>`).",
+    CREDENTIAL_MISSING: "Next step: an admin of the organization stores its subscription of the family"
+    " (`agent-platform program login --org <org>`); a person's own record never serves this review.",
     NO_DEVICE: "Next step: a device of the organization or the platform that runs the program must be online.",
 }
 PARENT_ENDED = (

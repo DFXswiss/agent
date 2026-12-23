@@ -989,9 +989,10 @@ def _isolated_review(
     switches: Switches,
 ) -> None:
     """ADR-1882 as amended on 2026-12-23 (`agent_hub.reviewisolated.store.order`): a `subagent.request` for the
-    reviewer of a base's preferred Review 2 model that H4b refused (the task read production logs, or no record of the
-    family serves it) or that found no device (`CHILD_MODEL_REFUSAL` of the child's placement) orders the isolated
-    review of every open pull request of the task that needs it. The decision written stays as it is; nothing of the
+    reviewer of a base's preferred Review 2 model that H4b refused because the task read production logs (ADR-775
+    section 3), or that found no device (`CHILD_MODEL_REFUSAL` of the child's placement), orders the isolated review of
+    every open pull request of the task that needs it; a refusal for a missing record orders none (the isolated task
+    runs on the same organization's record). The decision written stays as it is; nothing of the
     request's sealed parameters is read. Only while the switch `review_isolated` is on; one kept decision, no read, for
     every other registration."""
     if request.type != SUBAGENT_REQUEST or request.child_model is None or not switches.enabled(REVIEW_ISOLATED):
@@ -999,8 +1000,8 @@ def _isolated_review(
     kept = _REVIEWED.get()
     reviewed = None if kept is None else kept.get(request.operation_id)
     state, error_code = decision
-    if isinstance(reviewed, review_child.Refused):
-        reason = isolated.LOGS if reviewed.detail == review_child.LOGS else isolated.CREDENTIAL_MISSING
+    if isinstance(reviewed, review_child.Refused) and reviewed.detail == review_child.LOGS:
+        reason = isolated.LOGS
     elif isinstance(reviewed, combinations.Combination) and state == "denied" and error_code == CHILD_MODEL_REFUSAL:
         reason = isolated.NO_DEVICE
     else:

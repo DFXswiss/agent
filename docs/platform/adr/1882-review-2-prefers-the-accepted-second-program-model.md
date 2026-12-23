@@ -250,6 +250,15 @@ The only way out was handwork: a person with a record of the family started the 
 
 Review 2 must work with `gpt-6.3-astra` for every task.
 Never fall back to `claude-fable-5-2`, never weaken a merge gate: the merge rule binds the Review 2 to the head and the model, not to the task.
+The owner's decision of 2026-12-23 on the record, verbatim: "das von mir hinterlegte gpt abo muss gleich hinterlegt sein wie die 77 claude abos".
+The second program's subscription is the organization's, held, released and administered like its first-program subscriptions; a separate change carries that out.
+
+### The three cases
+
+- `credential_missing`: solved by the organization's record of the family (the owner's decision above and its separate change); with it decision 4 starts the reviewer directly as the task's child on that record, so this amendment adds nothing for it.
+  Without the organization's record the reviewer stays refused; no person's own record stands in.
+- `logs_read`: decision 4 refuses it for good (ADR-775 section 3); this amendment runs the Review 2 in an isolated review task.
+- `no_device`: no device takes the child; this amendment runs the Review 2 in an isolated review task on any device of the workgroup that runs the program, also the parent's.
 
 ### Decision
 
@@ -257,24 +266,22 @@ Decision 9 holds unchanged: nothing selects the base's other model.
 Decision 4 gains a second path, run by the hub itself (`agent_hub.reviewisolated`, behind the feature switch `review_isolated`):
 
 1. **Order.**
-   When the hub refuses a reviewer of a base's preferred model by decision 4 (`logs_read`, `credential_missing`), or finds no device for it (`no_device`), it orders one isolated review per open pull request of a core repository linked to the task in a working role or by its title whose base decides exactly that model now and whose head has no counted Review 2 of it.
+   When the hub refuses a reviewer of a base's preferred model by decision 4 because the task read production logs (`logs_read`), or finds no device for it (`no_device`), it orders one isolated review per open pull request of a core repository linked to the task in a working role or by its title whose base decides exactly that model now and whose head has no counted Review 2 of it.
+   A refusal for a missing record orders none.
    The order is a row of `hub.review_isolated` (migration `20261223113000_review_isolated`), once per pull request, head and model.
    Its facts come from the hub's own rows of the pull request (ADR-1137): repository, number, head, base and the model.
    Nothing of the registration's sealed parameters and nothing of the parent task is read or kept.
    The refusal of the registration itself stays as it is.
 2. **Access.**
-   The isolated review runs on the organization's subscription record of the family (`access.org_record`) where it holds one.
-   Else it runs on the parent owner's own record of the family for the owner's own task, as decision 4 takes it (a task refused for its production logs or for no device).
-   Else it runs on the own record of a member of the organization who consented, by a recorded, revocable consent (`hub.review_consent`; `PUT /v1/orgs/{org}/review-consent`, 03-api.md §4.15b; `agent-platform review consent give|revoke|show`; audit `org.review_consent`).
-   A person's record never serves other people's tasks without that person's recorded consent.
-   Without either the row is refused `credential_missing`, the parent's session is told the next step, and every later pass decides it again.
+   The isolated review runs only on the organization's subscription record of the family (`access.org_record`), released like every session of the organization on that record.
+   No person's own record serves it.
+   Without the organization's record the row is refused `credential_missing`, the parent's session is told the next step (an admin stores the organization's subscription), and every later pass decides it again.
 3. **Placement.**
-   Any device the scheduler offers for the workgroup that runs the program (`load.decide` with the isolated task's pin), never bound to the parent's device; for a consent only where that person's records open.
+   Any device the scheduler offers for the workgroup that runs the program (`load.decide` with the isolated task's pin), never bound to the parent's device.
    None: refused `no_device`, decided again by every later pass.
 4. **The isolated task.**
    A new task of the parent's workgroup and owner, so its GitHub writes act with the same identity as the parent's and the merge counts its Review 2 exactly as it would count the parent's.
    It is untitled, pinned to the program, its family and the access kind with the model as its chosen model, and its main session is placed by the scheduler.
-   With a consent its sessions run as the consenting person (`hub.session.owner_id`), so the access decision, the quota keys and the record opened on the device are that person's; the task stays the parent owner's.
    Its sessions register only a narrow scope: the review reads of the review child (decision 4), one review subagent of exactly the model with the profile `review`, `github.comment` only as the A38 Review 2 of exactly the head with the model, and `task.complete`.
    No production data, mailbox, chat, vault, web request, laptop or other subagent.
 5. **Prompt.**
@@ -302,7 +309,6 @@ So the rule's reason - no production data in a session of another provider - hol
 
 ### Limits
 
-- The isolated task's sessions run as the consenting person only for the main session and its reviewer; a successor the hub's recovery creates for a failed main session runs as the task's owner and fails on the missing record, so the row ends `session_ended` and a new request orders a new one.
 - A parent session that ended before its notice is listed never gets it; the row and its audit stay (KONZEPT E-66).
 - The switch `review_isolated` is on in `dev` and `local` and off in `stg` and `prd`; switching it on is a one-line change of `src/agent_hub/features.json`.
-- `tests/platform/hub/models/test_review_isolated.py` fails when, for a base whose preferred model is in effect, a task in any of the three cases gets no isolated review that the platform starts, or gets one without an organization record, a consent and a device, or one of another model.
+- `tests/platform/hub/models/test_review_isolated.py` fails when, for a base whose preferred model is in effect and an organization that holds the record, a task in any of the three cases gets no Review 2 path the platform starts - the reviewer as its child on the organization's record for `credential_missing`, the isolated review task for `logs_read` and `no_device` -, or when one starts without the organization's record or a device, or with another model.

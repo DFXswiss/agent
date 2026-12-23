@@ -160,12 +160,11 @@ request waits for a named person (its label `waits-for:<login>`), and the device
 `pull`. Off, the job orders nothing and no notice of the kind is listed. No route is behind it."""
 REVIEW_ISOLATED = "review_isolated"
 """Review 2 with the preferred model in an isolated review task (ADR-1882 as amended on 2026-12-23,
-`agent_hub.reviewisolated`): a task the hub refuses the reviewer of a base's preferred Review 2 model, or finds no
-device for it, gets that Review 2 from an isolated review task that receives only the pull request, on the
-organization's record of the family or a person's recorded consent; the job `reviewisolated.sweep` starts it and the
-notices of the kind `pull` carry its prompt and the parent's notices; the routes `/v1/orgs/{org}/review-consent` give,
-revoke and show a consent. Off, nothing is ordered, the job decides nothing, no such notice is listed and the routes do
-not exist; the refusal of the reviewer stays as before."""
+`agent_hub.reviewisolated`): a task the hub refuses the reviewer of a base's preferred Review 2 model because it read
+production logs, or finds no device for it, gets that Review 2 from an isolated review task that receives only the
+pull request and runs on the organization's record of the family; the job `reviewisolated.sweep` starts it and the
+notices of the kind `pull` carry its prompt and the parent's notices. No route is behind it. Off, nothing is ordered,
+the job decides nothing and no such notice is listed; the refusal of the reviewer stays as before."""
 PULL_SUPERVISION = "pull_supervision"
 """The hub's supervision of unfinished pull request work (ADR-1490, `agent_hub.supervision`): the job
 `supervision.sweep` wakes a main session that ended its turn normally while a pull request its task changed after the

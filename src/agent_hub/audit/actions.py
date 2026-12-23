@@ -244,8 +244,6 @@ AUDIT_ACTIONS = frozenset(
         "org.task_handling",
         "org.ai_value_settings",
         "read.org.task_handling",
-        "org.review_consent",
-        "read.org.review_consent",
         "session.model_switched",
         "session.moved_target",
         "session.continued",

@@ -2536,13 +2536,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["before_count", "count"],
     },
-    "org.review_consent": {
-        "properties": {
-            "family": [{"type": "string", "enum": ["openai"]}],
-            "step": [{"type": "string", "enum": ["given", "revoked"]}],
-        },
-        "required": ["family", "step"],
-    },
     "org.task_handling": {
         "properties": {
             "orchestrator_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
@@ -3114,7 +3107,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "step": [{"type": "string", "enum": ["ordered", "started", "refused", "ended"]}],
             "reason": [{"type": "string", "enum": ["logs_read", "credential_missing", "no_device"]}],
-            "access": [{"type": "string", "enum": ["org", "owner", "consent"]}],
+            "access": [{"type": "string", "enum": ["org"]}],
             "outcome": [{"type": "string", "enum": ["posted", "head_moved", "session_ended", "pull_closed"]}],
             "number": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
             "model": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"}],
@@ -3279,7 +3272,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.repo_overview": {"properties": {}, "required": []},
     "read.org.repo_watches": {"properties": {}, "required": []},
     "read.org.resolutions": {"properties": {}, "required": []},
-    "read.org.review_consent": {"properties": {}, "required": []},
     "read.org.rule": {"properties": {}, "required": []},
     "read.org.rule.runs": {"properties": {}, "required": []},
     "read.org.rule_catalog": {"properties": {}, "required": []},

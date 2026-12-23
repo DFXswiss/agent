@@ -1,11 +1,12 @@
 """ADR-1882 as amended on 2026-12-23 through the real hub: a base's decided Review 2 model is always startable.
 
 For every base of the shipped policy whose preferred Review 2 model is in effect, and for a task in each case in which
-it may not start that reviewer itself - it read production logs (ADR-775 section 3), no record of the family serves it,
-no device takes the reviewer -, the platform starts the Review 2 of exactly that model in an isolated review task: on
-the organization's record of the family, else on a member's recorded consent, on any device that runs the program. It
-is refused with its reason only while the organization has neither a record nor a consent, or no device runs the
-program anywhere - never silently and never with another model.
+it could not start that reviewer itself before - it read production logs (ADR-775 section 3), its owner holds no record
+of the family, no device takes the reviewer -, the platform starts the Review 2 of exactly that model on the
+organization's record of the family: the reviewer as the task's child for the missing record (the owner's decision of
+2026-12-23: the organization holds the subscription), an isolated review task on any device that runs the program for
+the other two. It is refused with its reason only while the organization holds no record, or no device runs the program
+anywhere - never silently, never on a person's own record for another task and never with another model.
 
 Simulated, as in `test_review_child`: the release's acceptance, the records (rows of `hub.credential`), the devices'
 announced features and the pull request rows the hub's reader keeps (`hub.core_pull`, ADR-1137). The registration
@@ -50,6 +51,8 @@ def _bases() -> list[str]:
 
 BASES = _bases()
 CASES = ("logs_read", "credential_missing", "no_device")
+ISOLATED = ("logs_read", "no_device")
+"""The cases the isolated review task serves; `credential_missing` is served by the organization's record directly."""
 
 
 def _pull(keys: Keys, task: str, base: str) -> str:
@@ -104,18 +107,31 @@ def _devices(keys: Keys, *, runtime: bool, parent_runtime: bool = True) -> None:
     )
 
 
-def _refused_parent(keys: Keys, monkeypatch: pytest.MonkeyPatch, case: str, base: str) -> tuple[str, str]:
-    """A first-program task with an open pull request into `base` whose reviewer of the decided model the hub does not
-    start, for `case`; its task and session. The registration orders the isolated review."""
+def _parent(keys: Keys, monkeypatch: pytest.MonkeyPatch, base: str) -> tuple[str, str, Any]:
+    """A first-program task with an open pull request into `base`, on devices that both run the program; its task,
+    session and operations."""
     _accepted(monkeypatch, accepted=True)
     task, session, ops = _main(keys)
     _devices(keys, runtime=True)
     _pull(keys, task, base)
+    return task, session, ops
+
+
+def _refused_parent(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, case: str, base: str, *, org: bool = True
+) -> tuple[str, str]:
+    """A first-program task with an open pull request into `base` whose reviewer of the decided model the hub does not
+    start, for the isolated `case`; its task and session. With `org` the organization holds the record of the family,
+    else only the parent's owner holds an own one (so H4b passes the credential for `no_device`). The registration
+    orders the isolated review."""
+    task, session, ops = _parent(keys, monkeypatch, base)
+    if org:
+        _org_record(keys)
+    else:
+        _record(keys, keys.bill.scene.writer.id, KIND)
     if case == "logs_read":
-        _record(keys, keys.bill.scene.writer.id, KIND)
         _logs(keys, task, session)
-    elif case == "no_device":
-        _record(keys, keys.bill.scene.writer.id, KIND)
+    else:
         # the reviewer never starts on its parent's device, and the other device does not run the program
         _devices(keys, runtime=False)
     operation, _answer = _review(ops, session, ASTRA)
@@ -143,50 +159,41 @@ def _step(keys: Keys, review: str) -> str:
         )
 
 
-def _consent(keys: Keys) -> str:
-    """The scene's admin holds an own record of the family and consents through the route (03-api.md §4.15b)."""
-    admin = keys.bill.scene.admin
-    _record(keys, admin.id, KIND)
-    org = _desk(keys).org
-    answer = admin.browser.put(f"/v1/orgs/{org}/review-consent", json={"family": "openai", "given": True})
-    assert answer.status_code == 200, answer.text
-    assert answer.json()["consents"][0]["given_at"] is not None
-    return str(admin.id)
-
-
-def _without_owner_record(keys: Keys) -> None:
-    """The parent's owner holds no own record of the family (after the parent's refusal)."""
-    keys.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s", keys.bill.scene.writer.id, KIND)
+def _reviewer_starts_on_the_organizations_record(keys: Keys, monkeypatch: pytest.MonkeyPatch, base: str) -> None:
+    """The case `credential_missing`, solved by the organization's record (the owner's decision of 2026-12-23): the
+    owner holds no own record, the organization holds one, and the reviewer of the decided model starts directly as
+    the task's child on the second program's subscription; no isolated review is ordered."""
+    task, session, ops = _parent(keys, monkeypatch, base)
+    _org_record(keys)
+    operation, answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    child = str(answer["child_session_id"])
+    assert keys.rows(
+        "SELECT agent_program, provider_family, access_kind, model_id FROM hub.session_combination"
+        " WHERE session_id = %s",
+        child,
+    ) == [(CODEX, "openai", "subscription", ASTRA)]
+    assert _ordered(keys, task) == []
 
 
 @pytest.mark.parametrize("base", BASES)
 @pytest.mark.parametrize("case", CASES)
-@pytest.mark.parametrize("access", ["org", "owner", "consent"])
-def test_the_decided_model_is_started_for_a_task_that_cannot_start_it(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, base: str, case: str, access: str
+def test_the_decided_model_is_started_for_a_task_in_every_case(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, base: str, case: str
 ) -> None:
-    """The path the platform starts: the isolated review of exactly the decided model is ordered, captured as a task of
-    the parent's owner pinned to the program, and its main session placed on a device that runs the program - on the
-    organization's record, the owner's own record for the owner's own task, or a member's recorded consent."""
+    """The path the platform starts on the organization's record: for `credential_missing` the reviewer as the task's
+    child; for `logs_read` and `no_device` the isolated review of exactly the decided model, captured as a task of the
+    parent's owner pinned to the program, its main session placed on a device that runs the program."""
+    if case == "credential_missing":
+        _reviewer_starts_on_the_organizations_record(keys, monkeypatch, base)
+        return
     task, session = _refused_parent(keys, monkeypatch, case, base)
     [(review, model, program, reason, state, head, ordered_base, number)] = _ordered(keys, task)
     assert (model, program, reason, state) == (ASTRA, CODEX, case, store.ORDERED)
     assert (head, ordered_base, number) == (HEAD, base, NUMBER)
-    _without_owner_record(keys)
-    person = None
-    if access == "org":
-        _org_record(keys)
-    elif access == "owner":
-        _record(keys, keys.bill.scene.writer.id, KIND)
-    else:
-        person = _consent(keys)
-    if case == "no_device":
-        _devices(keys, runtime=False)  # only the parent's device runs the program: the isolated task may use it
     assert _step(keys, review) == store.STARTED
-    [(isolated, kind, consented)] = keys.rows(
-        "SELECT task_id::text, access, access_person::text FROM hub.review_isolated WHERE id = %s", review
-    )
-    assert (kind, consented) == (access, person)
+    [(isolated, kind)] = keys.rows("SELECT task_id::text, access FROM hub.review_isolated WHERE id = %s", review)
+    assert kind == store.ORG
     [(owner, model_id, by_role)] = keys.rows(
         "SELECT owner_id::text, model_id, model_by_role FROM hub.task WHERE id = %s", isolated
     )
@@ -200,7 +207,7 @@ def test_the_decided_model_is_started_for_a_task_that_cannot_start_it(
         " WHERE t.session_id = s.id AND t.seq = 1) FROM hub.session s WHERE s.task_id = %s AND s.depth = 0",
         isolated,
     )
-    assert runs_as == (person or keys.bill.scene.writer.id)
+    assert runs_as == keys.bill.scene.writer.id
     assert reason_of == store.REASON
     assert device is not None
     [(features,)] = keys.rows("SELECT features FROM hub.device WHERE id = %s", device)
@@ -212,18 +219,28 @@ def test_the_decided_model_is_started_for_a_task_that_cannot_start_it(
     assert keys.rows("SELECT count(*) FROM hub.review_isolated WHERE model_id <> %s", ASTRA) == [(0,)]
 
 
+def test_without_the_organizations_record_the_reviewer_is_refused_and_nothing_stands_in(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`credential_missing` without the organization's record: refused with its reason, never another model, and no
+    isolated review is ordered (it would run on the same organization's record)."""
+    task, session, ops = _parent(keys, monkeypatch, BASES[0])
+    operation, _answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("rejected", "combination_unavailable")
+    assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
+    assert _ordered(keys, task) == []
+
+
 @pytest.mark.parametrize("base", BASES)
-@pytest.mark.parametrize("case", CASES)
-def test_without_a_record_or_a_consent_it_is_refused_with_its_reason(
+@pytest.mark.parametrize("case", ISOLATED)
+def test_without_the_organizations_record_the_isolated_review_is_refused_with_its_reason(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, base: str, case: str
 ) -> None:
-    """Neither the organization's record nor a consent: refused `credential_missing`, the parent's session is told the
-    next step, and the next pass starts it once a record exists."""
-    task, session = _refused_parent(keys, monkeypatch, case, base)
+    """No organization's record: refused `credential_missing` - also while the parent's owner holds an own record,
+    which never serves the isolated task -, the parent's session is told the next step, and the next pass starts it
+    once the organization holds the record."""
+    task, session = _refused_parent(keys, monkeypatch, case, base, org=False)
     [(review, *_rest)] = _ordered(keys, task)
-    _without_owner_record(keys)
-    # a person's own record without that person's consent never serves another person's task
-    _record(keys, keys.bill.scene.admin.id, KIND)
     assert _step(keys, review) == store.REFUSED
     assert keys.rows("SELECT state, refusal, task_id FROM hub.review_isolated WHERE id = %s", review) == [
         ("refused", "credential_missing", None)
@@ -233,21 +250,17 @@ def test_without_a_record_or_a_consent_it_is_refused_with_its_reason(
         told = [item for item in notices.listed(connection, UUID(keys.device.id), 10) if item["session_id"] == session]
     [notice] = told
     assert "credential_missing" in notice["text"]
-    assert "review consent give" in notice["text"]
+    assert "program login --org" in notice["text"]
     _org_record(keys)
-    if case == "no_device":
-        _devices(keys, runtime=False)
     assert _step(keys, review) == store.STARTED
 
 
-@pytest.mark.parametrize("case", CASES)
+@pytest.mark.parametrize("case", ISOLATED)
 def test_without_any_device_of_the_program_it_is_refused_no_device(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     task, _session = _refused_parent(keys, monkeypatch, case, BASES[0])
     [(review, *_rest)] = _ordered(keys, task)
-    _without_owner_record(keys)
-    _org_record(keys)
     _devices(keys, runtime=False, parent_runtime=False)
     assert _step(keys, review) == store.REFUSED
     assert keys.rows("SELECT refusal FROM hub.review_isolated WHERE id = %s", review) == [("no_device",)]
@@ -272,7 +285,6 @@ def test_the_isolated_task_gets_only_the_pull_request(keys: Keys, monkeypatch: p
     nothing of the parent; the parent is told the isolated task's ID; the isolated session registers only its scope."""
     task, session = _refused_parent(keys, monkeypatch, "logs_read", BASES[0])
     [(review, *_rest)] = _ordered(keys, task)
-    _org_record(keys)
     assert _step(keys, review) == store.STARTED
     [(isolated, main, device)] = keys.rows(
         "SELECT i.task_id::text, s.id::text, s.device_id FROM hub.review_isolated i JOIN hub.session s"
@@ -310,23 +322,3 @@ def test_the_isolated_task_gets_only_the_pull_request(keys: Keys, monkeypatch: p
         assert out("github.comment")
         # every other session keeps its scope
         assert not store.out_of_scope(connection, session, SimpleNamespace(type="loki.query"))
-
-
-def test_a_consent_is_given_and_revoked_by_the_person_only(keys: Keys) -> None:
-    """`PUT /v1/orgs/{org}/review-consent`: refused without an own record, given and revoked by the person, audited."""
-    admin, org = keys.bill.scene.admin, _desk(keys).org
-    path = f"/v1/orgs/{org}/review-consent"
-    refused = admin.browser.put(path, json={"family": "openai", "given": True})
-    assert refused.status_code == 409
-    assert refused.json()["detail"]["reason"] == "no_record"
-    _record(keys, admin.id, KIND)
-    assert admin.browser.put(path, json={"family": "openai", "given": True}).json()["consenting"] == 1
-    assert admin.browser.put(path, json={"family": "openai", "given": True}).json()["consenting"] == 1
-    shown = admin.browser.get(path).json()
-    assert shown["consents"][0]["holds_record"] is True
-    assert admin.browser.put(path, json={"family": "openai", "given": False}).json()["consenting"] == 0
-    steps = keys.rows(
-        "SELECT detail->>'step' FROM hub.audit WHERE action = 'org.review_consent' AND actor_id = %s ORDER BY seq",
-        admin.id,
-    )
-    assert steps == [("given",), ("revoked",)]

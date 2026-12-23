@@ -578,12 +578,6 @@ class Estate:
                 (new_id(), org, wg, self.task, self.session, core_repo, "b" * 40, now, now),
             ),
             (
-                # the writer's revoked consent to the isolated review tasks of the org (ADR-1882 amendment)
-                "INSERT INTO hub.review_consent (id, org_id, user_id, family, given_at, revoked_at)"
-                " VALUES (%s, %s, %s, 'openai', %s, %s)",
-                (new_id(), org, writer.id, now, now),
-            ),
-            (
                 # an intent the shadow of the hub's pull request orchestration recorded for it (ADR-1661)
                 "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
                 " recorded_at) VALUES (%s, %s, %s, 7, %s, 'status', %s, 'shadow', '{\"explanation\": \"waiting\"}',"

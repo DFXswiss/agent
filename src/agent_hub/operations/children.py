@@ -160,11 +160,6 @@ def create_child(
     request asked for."""
     child = UUID(uuid7(int(now.timestamp() * 1000)))
     elsewhere = device != parent.device_id
-    # the reviewer of an isolated review task that runs on a person's consent runs as that person, as its parent
-    # (ADR-1882 as amended on 2026-12-23, `agent_hub.reviewisolated.store.session_owner`)
-    from agent_hub.reviewisolated import store as isolated  # noqa: PLC0415 - that area imports the sessions area
-
-    runs_as = isolated.session_owner(connection, task.id) or task.owner_id
     # the owner's setting for subagents, read once and kept with the child (ADR-1032 section 2)
     from_setting = setting_model(connection, task.owner_id, requested_model, task.id)
     connection.execute(
@@ -178,7 +173,7 @@ def create_child(
             task.id,
             task.org_id,
             task.wg_id,
-            runs_as,
+            task.owner_id,
             device,
             None if elsewhere else parent.vm_id,
             parent.id,

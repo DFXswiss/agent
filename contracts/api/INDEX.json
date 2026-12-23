@@ -4954,44 +4954,6 @@
       "owner": "ADR-1012"
     },
     {
-      "method": "GET",
-      "path": "/v1/orgs/{org}/review-consent",
-      "name": "org-review-consent",
-      "section": "4.15b",
-      "auth": "browser",
-      "rights": [
-        "org:member"
-      ],
-      "path_params": {
-        "org": "uuid"
-      },
-      "request_kind": "query",
-      "request": "api/org-review-consent.request.json",
-      "response": "api/org-review-consent.response.json",
-      "read_resource": "org.review_consent",
-      "streaming": false,
-      "owner": "ADR-1882"
-    },
-    {
-      "method": "PUT",
-      "path": "/v1/orgs/{org}/review-consent",
-      "name": "org-review-consent-put",
-      "section": "4.15b",
-      "auth": "browser",
-      "rights": [
-        "org:member"
-      ],
-      "path_params": {
-        "org": "uuid"
-      },
-      "request_kind": "body",
-      "request": "api/org-review-consent-put.request.json",
-      "response": "api/org-review-consent-put.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "ADR-1882"
-    },
-    {
       "method": "POST",
       "path": "/v1/telemetry/ui",
       "name": "telemetry-ui",

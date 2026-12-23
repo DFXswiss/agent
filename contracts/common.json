@@ -1736,7 +1736,6 @@
                 "device_short",
                 "exists",
                 "bot_in_use",
-                "no_record",
                 "record_outdated",
                 "revoked",
                 "expired",

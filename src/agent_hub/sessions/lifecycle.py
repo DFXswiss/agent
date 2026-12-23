@@ -112,14 +112,11 @@ def create_main_session(
     reason: str | None = None,
     triggered_by: UUID | None = None,
     continues: Continues = NOTHING,
-    owner: UUID | None = None,
 ) -> TaskRow:
     """A new main session of the task, placed by `decision` (module docstring); `reason` is the reason of its first
     transition (`capacity_exhausted` for the hub's attempt after a refusal, `agent_hub.sessions.retry`),
     `triggered_by` the author of the first prompt it is created for, `continues` the marks of the session it
-    continues (`Continues`), stored with its row and so before `place` decides its model access. `owner`: the person
-    the session runs as when it is not the task's owner - only the consenting person of an isolated review task
-    (`agent_hub.reviewisolated.store.session_owner`, ADR-1882 as amended on 2026-12-23); None: the task's owner."""
+    continues (`Continues`), stored with its row and so before `place` decides its model access."""
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, agent_kind, created_at,"
         " triggered_by, failover_of, restore_object, moved_from)"
@@ -129,7 +126,7 @@ def create_main_session(
             task.id,
             task.org_id,
             task.wg_id,
-            task.owner_id if owner is None else owner,
+            task.owner_id,
             AGENT_KIND,
             now,
             triggered_by,
