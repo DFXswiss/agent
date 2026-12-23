@@ -670,6 +670,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " session, the hub's one decision and at most one delivery, kept by decision (E-66, ADR-1316 P9b),"
             " append-only",
         ),
+        "early_stop_event": (
+            "record",
+            "one per step of a case of the early-stop check: a guest's report of an early stop of a main session,"
+            " the hub's one decision and at most one delivery, kept by decision (E-66, #2194), append-only",
+        ),
         "merge_freeze": ("latest", "one per organization: its merge freeze (ADR-1660)"),
         "access_pending": (
             "latest",

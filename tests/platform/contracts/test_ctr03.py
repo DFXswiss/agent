@@ -166,6 +166,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-1417",  # addendum of 2026-12-21: a device reads the hub's state of a core pull request
         "ML-03",  # ADR-2020 section 4: the minimal VM launcher fetches the hub's orders, posts results and reports
         "ADR-2020",  # ML-20: a device asks the hub to place a CI check on another device, polls, cancels and reports
+        "ADR-2194",  # a device fetches the hub's early-stop text rule (contracts/changes/EARLY-STOP.md)
         "ML-06",  # ADR-2020 D-2020-7: a device asks for the link of a work VM's guest and reads the state of its links
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}

@@ -31,4 +31,8 @@ The kinds (`KINDS`), each a module of this package with `listed` and `outcome`:
   moved target branch as its reason (ADR-497, ADR-1316 P9b decision D-5, stored in `hub.moved_target_event` by
   `agent_hub.movedtarget.store`), one prompt per case; listed only to a runner of
   `moved_target.MOVED_TARGET_RUNNER` (20) or later.
+- `early_stop` (`early_stop`): the continuations of the early-stop check to a main session that ended its turn with a
+  question in plain text, an announced next step or open work it can do itself (pull request #2194, stored in
+  `hub.early_stop_event` by `agent_hub.earlystop.store`), one prompt per case; listed only while the switch
+  `work_through` is on and only to the device that reported the case, whose runner carries the kind.
 """
