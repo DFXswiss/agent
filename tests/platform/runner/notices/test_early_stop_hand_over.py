@@ -669,10 +669,10 @@ def test_run_once_settles_a_listed_continuation_and_reports_it_until_the_hub_too
         await _idle(pool)
         ctx = _context()
         assert await delivery.run_once(ctx) == 1
-        assert (found.reports, list(await delivery.bound(ctx))) == ([], [NOTICE.key])
+        assert (found.reports, list(await delivery.bound(ctx))) == ([], [PROMPT])
         await _accepted(pool, PROMPT)
         assert await delivery.run_once(ctx) == 1  # settled, the report fails: still bound
-        assert list(await delivery.bound(ctx)) == [NOTICE.key]
+        assert list(await delivery.bound(ctx)) == [PROMPT]
         assert await delivery.run_once(ctx) == 1
         assert (found.reports, await delivery.bound(ctx)) == ([REPORT, REPORT], {})
         assert env.prompts == [(MAIN, PROMPT, TEXT)]
@@ -696,7 +696,7 @@ def test_run_once_settles_an_unlisted_continuation_also_after_a_restart_of_the_d
         assert await delivery.run_once(ctx) == 1
         await _accepted(pool, PROMPT)
         assert await delivery.run_once(ctx) == 0
-        assert (found.reports, list(await delivery.bound(ctx))) == ([REPORT], [NOTICE.key])
+        assert (found.reports, list(await delivery.bound(ctx))) == ([REPORT], [PROMPT])
         restarted = _context()
         assert await delivery.run_once(restarted) == 0
         assert (found.reports, await delivery.bound(restarted)) == ([REPORT, REPORT], {})
@@ -761,5 +761,78 @@ def test_a_listed_continuation_is_registered_again_until_it_is_settled(store_dsn
         await _accepted(pool, PROMPT)
         assert await delivery.run_once(ctx) == 1
         assert (found.reports, await delivery.bound(ctx), env.turns) == ([REPORT], {}, [TURN, TURN])
+
+    _run(store_dsn, body)
+
+
+KEY2 = "0193000c-0000-7000-8000-0000000000e4"
+PROMPT2 = "0193000c-0000-7000-8000-0000000000e5"
+"""A second continuation of the same session, its platform prompt stored after `PROMPT`'s."""
+
+
+async def _bind(pool: AsyncConnectionPool[Any], notice_id: str, prompt_id: str, turn: int) -> None:
+    """A continuation handed with its turn and bound to its notice in the runner's store (`delivery.hand`, `_BIND`)."""
+    async with pool.connection() as conn:
+        cause = delivery.CAUSES["early_stop"]
+        await acting.continuation(conn, session_id=MAIN, prompt_id=prompt_id, actor_id=None, cause=cause)
+        await conn.execute(delivery._BIND, (notice_id, [notice_id], turn, prompt_id, MAIN))
+
+
+def _report(notice_id: str, outcome: str) -> dict[str, Any]:
+    return {"kind": "early_stop", "outcome": outcome, "session_id": MAIN, "covers": [notice_id]}
+
+
+@pytest.mark.usefixtures("newer")
+def test_a_listed_continuation_bound_beyond_the_page_is_settled_not_handed(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2335 at 69f0b7e, finding 1: with a page of one (`BOUND_LIMIT`), the listed continuation's binding
+    is not on the page the fetch reads; it is still read by its platform prompt (`_BOUND_LISTED`), settled `delivered`
+    by the guest's acceptance and never handed or registered again. The older one on the page, no longer listed and
+    passed by that newer turn, is settled `held`."""
+    monkeypatch.setattr(delivery, "BOUND_LIMIT", 1)
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool)
+        rig(Locking(env))
+        listed = {**LISTED, "id": KEY2, "prompt_id": PROMPT2, "covers": [KEY2]}
+        found = hub([[listed]], [{"state": "delivered"}, {"state": "held"}])
+        await _idle(pool)
+        await _bind(pool, KEY, PROMPT, TURN)
+        await _bind(pool, KEY2, PROMPT2, TURN)
+        await _accepted(pool, PROMPT2)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        assert (found.reports, env.turns, env.prompts) == ([_report(KEY2, "delivered"), _report(KEY, "held")], [], [])
+        assert await delivery.bound(_context()) == {}
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.usefixtures("newer")
+def test_every_page_of_bound_continuations_comes_round_again(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2335 at 69f0b7e, finding 1: with a page of one (`BOUND_LIMIT`) and an older continuation that
+    never settles, the newer one is still read - the next fetch reads the next page - and settled `held` by the guest's
+    refusal; once a page is not full the fetch after it starts from the oldest again."""
+    monkeypatch.setattr(delivery, "BOUND_LIMIT", 1)
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        rig(Locking(Counting(pool)))
+        found = hub([[]] * 4, [{"state": "held"}])
+        await _idle(pool)
+        await _bind(pool, KEY, PROMPT, TURN)
+        await _bind(pool, KEY2, PROMPT2, TURN)
+        await _refused(pool, PROMPT2, "delivery_failed")
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 0  # the first page: the older one, not settled
+        assert found.reports == []
+        assert await delivery.run_once(ctx) == 0  # the next page: the newer one, settled and unbound
+        assert found.reports == [_report(KEY2, "held")]
+        assert await delivery.run_once(ctx) == 0  # beyond the last row: an empty page, the next starts again
+        assert await delivery.run_once(ctx) == 0  # the older one again
+        assert (found.reports, delivery.memory(ctx).tries) == ([_report(KEY2, "held")], {(KEY, MAIN): 2})
+        assert list(await delivery.bound(_context())) == [PROMPT]
 
     _run(store_dsn, body)

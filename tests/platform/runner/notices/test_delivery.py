@@ -4,6 +4,7 @@ P4, `agent_runner.notices`); every request and every `200` answer is checked aga
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import Any
@@ -73,10 +74,10 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> Hub:
 
 class Bound:
     """The continuations bound to their notice in the runner's store (`delivery.bound`, `unbind`, `again`), kept in
-    memory: `hand` binds what it registers."""
+    memory by the ID of their platform prompt: `hand` binds what it registers."""
 
     def __init__(self) -> None:
-        self.notices: dict[delivery.Key, delivery.Notice] = {}
+        self.notices: dict[str, delivery.Notice] = {}
         self.again: list[str] = []
 
     def use(self, monkeypatch: pytest.MonkeyPatch) -> Bound:
@@ -85,18 +86,18 @@ class Bound:
         monkeypatch.setattr(delivery, "again", self.register)
         return self
 
-    async def read(self, _context: Any) -> dict[delivery.Key, delivery.Notice]:
+    async def read(self, _context: Any, _listed: Collection[str] = ()) -> dict[str, delivery.Notice]:
         return dict(self.notices)
 
     async def unbind(self, _context: Any, notice: delivery.Notice) -> None:
-        self.notices.pop(notice.key, None)
+        self.notices.pop(notice.prompt_id, None)
 
     async def register(self, _context: Any, notice: delivery.Notice) -> None:
         self.again.append(notice.id)
 
     async def hand(self, _context: Any, notice: delivery.Notice) -> str:
         """The hand-over to a guest of `CONTINUATION_TURN`: bound, without its text (`delivery.bound`)."""
-        self.notices[notice.key] = replace(notice, text="", line="")
+        self.notices[notice.prompt_id] = replace(notice, text="", line="")
         return delivery.REGISTERED
 
 
@@ -248,7 +249,7 @@ def test_a_bound_continuation_whose_report_fails_stays_bound_until_the_hub_took_
     async def body() -> None:
         await delivery.run_once(ctx)
         await delivery.run_once(ctx)
-        assert list(store.notices) == [read.key]
+        assert list(store.notices) == [read.prompt_id]
         await delivery.run_once(ctx)
 
     asyncio.run(body())
@@ -315,7 +316,7 @@ def test_a_registered_continuation_whose_settling_fails_stays_kept(hub: Hub, mon
     asyncio.run(body())
     read = delivery.notice_of(stop)
     assert read is not None
-    assert list(store.notices) == [read.key]
+    assert list(store.notices) == [read.prompt_id]
     assert [call for call in hub.calls if call[0] == "POST"] == []
     assert ctx.log.lines == [f"runner.notices notice_failed id={KEY} error=RuntimeError"]
 

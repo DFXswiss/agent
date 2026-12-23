@@ -47,8 +47,10 @@ never runs and is typed again; and the text of a prompt whose delivery was just 
   registry, so the working session's next tool answer names no waiting instruction (``agent_guest.waiting``). A held
   row whose count moved otherwise (a later start raised it, ``started``) is withdrawn the same way when it is
   submitted, also before ``agent_guest.delivery`` types it (``withdraw_stale``). So it never runs after a newer turn
-  and never waits behind it; the runner's continuation is then ``held``. A session without a count (started by an
-  older runner) takes no registration with ``turn``.
+  and never waits behind it; the runner's continuation is then ``held``. Only a row still unused is refused so: a hold
+  whose row the delivery already refused (``delivery_failed``) or withdrew for a resume is dropped silently, so no
+  prompt is refused twice or refused after a withdrawal without one (Review 1 of #2335 at 69f0b7e, finding 2). A
+  session without a count (started by an older runner) takes no registration with ``turn``.
 """
 
 from __future__ import annotations
@@ -106,12 +108,16 @@ def _stale(db: sqlite3.Connection, session_id: str, prompt_id: str) -> bool:
     return row is not None and int(row[0]) != _turns(db, session_id)
 
 
-def _withdraw(db: sqlite3.Connection, session_id: str, prompt_id: str) -> None:
-    db.execute(
+def _withdraw(db: sqlite3.Connection, session_id: str, prompt_id: str) -> bool:
+    """The unused row withdrawn and the turn it held dropped; True only when an unused row was removed. A hold whose
+    row is already gone - the delivery refused it (``delivery_failed``) or withdrew it for a resume
+    (``agent_guest.delivery``) - is dropped silently: nothing of it is refused again."""
+    removed = db.execute(
         "DELETE FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL",
         (session_id, prompt_id),
-    )
+    ).rowcount
     db.execute("DELETE FROM guest_meta WHERE key = ?", (_hold_key(session_id, prompt_id),))
+    return removed > 0
 
 
 def _counted(db: sqlite3.Connection, session_id: str, prompt_id: str) -> None:
@@ -124,8 +130,9 @@ def _counted(db: sqlite3.Connection, session_id: str, prompt_id: str) -> None:
 
 
 def _superseded(db: sqlite3.Connection, session_id: str) -> list[str]:
-    """The unused rows of the session whose held turn is no longer its count (module docstring), withdrawn: their
-    ``prompt_id``s. One range read of the primary key of ``guest_meta`` (the session's ``turn_hold:`` keys)."""
+    """The unused rows of the session whose held turn is no longer its count (module docstring), withdrawn: the
+    ``prompt_id``s of the rows actually removed, so only they are refused; a hold whose row is gone is dropped silently
+    (``_withdraw``). One range read of the primary key of ``guest_meta`` (the session's ``turn_hold:`` keys)."""
     prefix = _hold_key(session_id, "")
     held = db.execute(
         "SELECT key, value FROM guest_meta WHERE key >= ? AND key < ?", (prefix, prefix[:-1] + ";")
@@ -133,9 +140,8 @@ def _superseded(db: sqlite3.Connection, session_id: str) -> list[str]:
     count = _turns(db, session_id)
     gone: list[str] = []
     for key, value in held:
-        if int(value) != count:
-            prompt_id = str(key)[len(prefix) :]
-            _withdraw(db, session_id, prompt_id)
+        prompt_id = str(key)[len(prefix) :]
+        if int(value) != count and _withdraw(db, session_id, prompt_id):
             gone.append(prompt_id)
     return gone
 
@@ -149,11 +155,11 @@ def forget(db: sqlite3.Connection, session_id: str) -> None:
 
 def withdraw_stale(journal: Journal, session_id: str, prompt_id: str) -> bool:
     """Withdraw the unused row ``prompt_id`` when the turn it holds is no longer the session's count, journaled
-    ``prompt_refused unregistered`` with its own ``prompt_id`` (module docstring); True when it was withdrawn."""
+    ``prompt_refused unregistered`` with its own ``prompt_id`` (module docstring); True when it was withdrawn. A stale
+    hold whose row is already gone is dropped without a refusal (``_withdraw``), and False."""
     with journal.transaction() as db:
-        if not _stale(db, session_id, prompt_id):
+        if not _stale(db, session_id, prompt_id) or not _withdraw(db, session_id, prompt_id):
             return False
-        _withdraw(db, session_id, prompt_id)
         at = iso_ms(journal.clock.now())
         body = {"state": "prompt_refused", "prompt_id": prompt_id, "reason": "unregistered", "at": at}
         journal.insert(db, "session.state", body, session_id)

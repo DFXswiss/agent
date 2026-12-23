@@ -229,7 +229,7 @@ Pull request #2335 fixes the findings of the first and the second review of #231
 5. **The continuation is accepted only at its turn.**
    The runner's check under the delivery lock could pass and a newer turn be accepted before the registration reached the guest, so the continuation ran after that turn.
    A guest of the change `WORK-THROUGH-HANDOVER` counts the accepted prompts from the runner's count at the start (`accepted_turns`) and registers a continuation only while its count is the turn it answers (`turn`).
-   The acceptance of every prompt withdraws, in its own transaction, each continuation whose turn is no longer the count, journaled `prompt_refused unregistered` with its own prompt ID; one whose count moved otherwise is withdrawn when it is submitted.
+   The acceptance of every prompt withdraws, in its own transaction, each unused continuation whose turn is no longer the count, journaled `prompt_refused unregistered` with its own prompt ID; one whose count moved otherwise is withdrawn when it is submitted.
    The device reports `delivered` or `held` only from that acceptance (`agent_runner.notices.delivery.settled`), and keeps the notice bound to the continuation in its store until the hub took the outcome (point 13).
    A continuation the guest refused for any reason (`prompt_refused`: `delivery_failed`, or `unregistered` when it withdrew it) is settled `held` as well: the runner marks its platform prompt refused (`runner.platform_prompt.refused_at`, runner migration `20261223213040_platform_prompt_refused`, Review 1 of #2335 finding 4).
    An older guest keeps the behaviour of #2310: its registration is the outcome.
@@ -262,6 +262,9 @@ Pull request #2335 fixes the findings of the first and the second review of #231
     The device binds the notice to the continuation's platform prompt before the registration goes out (`runner.platform_prompt.notice_id`), counts a lost answer of the guest as registered, registers a listed continuation again while it is not settled, and settles a bound continuation also after its own restart; the binding goes once the hub took the outcome.
     Each attempt records the form of acknowledgement it expects (`by_attempt`), so an acknowledgement that names less than its start expects changes nothing and is logged (point 6).
     Before "nur" class (4) reads a German verb only in its imperative forms and never as the first part of a compound, still as version 3, which no released hub has sent (`contracts/changes/EARLY-STOP-RULE-3.md`).
+14. **Review 1 of #2335 at 69f0b7e.**
+    The device reads the binding of every listed continuation by its platform prompt, so a listed one is never handed again whatever the number of bindings, and reads the others page by page from where the page before ended, so every binding is settled or given up.
+    A held turn whose row the delivery already refused or withdrew is dropped without a refusal, so no prompt is refused twice (point 5).
 
 ## Alternatives
 

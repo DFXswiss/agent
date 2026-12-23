@@ -492,6 +492,31 @@ def test_a_continuation_the_acceptance_of_a_newer_turn_withdrew_is_never_typed(
     assert ("prompt_refused", "unregistered") in states
 
 
+@pytest.mark.parametrize("dropped", [False, True], ids=["refused", "dropped"])
+def test_a_continuation_the_delivery_refused_or_dropped_is_not_refused_again_by_a_newer_turn(
+    context: ControlContext, engine: delivery.Delivery, dropped: bool
+) -> None:
+    """Review 1 of #2335 at 69f0b7e, finding 2: a continuation registered at turn 3 is refused by the delivery
+    (`delivery_failed`), or withdrawn without a refusal for a resume (`_drop`); both leave the turn it held. Text typed
+    into the pane is then accepted as the next turn: that acceptance drops the held turn silently, so the refused
+    continuation is refused exactly once and the dropped one not at all."""
+    put(context, "idle")
+    with context.journal.transaction() as db:
+        guest_prompts.started(db, SESSION_ID, 3)
+    registry = PromptRegistry(context.journal, context.state)
+    registry.register(SESSION_ID, PROMPT_ID, "Go on.", None, 3)
+    if dropped:
+        engine._drop(SESSION_ID, PROMPT_ID)
+    else:
+        engine._refuse(SESSION_ID, PROMPT_ID)
+    assert registry.decide(SESSION_ID, "typed into the pane") == (True, None)
+    refusals = [body for body in journal(context) if body["state"] == "prompt_refused"]
+    assert without_at(refusals) == ([] if dropped else [refused()])
+    with context.journal.transaction() as db:
+        held = db.execute("SELECT count(*) FROM guest_meta WHERE key LIKE 'turn_hold:%'").fetchone()
+    assert held == (0,)
+
+
 def test_a_prompt_waits_while_the_session_works(
     context: ControlContext, make: Callable[..., delivery.Delivery], tui: FakeTui, clock_: Clock
 ) -> None:

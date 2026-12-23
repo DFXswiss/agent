@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -70,8 +70,11 @@ decides it (`settled`); until then nothing is reported. Such a continuation is b
 store (`bound`), so its outcome reaches the hub also after a lost answer of the guest and after a restart of the
 daemon (#2335, Review 2 of #2335 finding 4)."""
 BOUND_LIMIT = 100
-"""The bound continuations one fetch settles at most (`bound`, the oldest first): one per main session of the device at
-most, so more wait for the next fetch."""
+"""The page of bound continuations one fetch reads besides the bindings of the notices the hub lists (`bound`): the
+next page after the one the fetch before read, in the order of their platform prompts, from the oldest again once a
+page is not full. So every bound continuation is read again within as many fetches as there are full pages, however
+many are bound - a session may hold more than one while the hub refuses to take an outcome (`429`, `5xx`) - and a
+listed one is read with every fetch whatever page it is on."""
 TEXT_MAX = 16_384
 TURN_MAX = 2_147_483_647
 """The largest `turn` of a notice (`contracts/api/device-notices.response.json`)."""
@@ -118,7 +121,10 @@ class Memory:
     `UNREPORTED_TRIES` fetches after the listing ended (`tries`)."""
     tries: dict[Key, int] = field(default_factory=dict)
     """Notice and session -> the fetches its `delivered` was reported again after the hub no longer listed it, or its
-    bound continuation was settled again (`bound`)."""
+    bound continuation was read on a page and settled again while the hub did not list it (`bound`)."""
+    bound_after: tuple[Any, str] | None = None
+    """Where the next page of bound continuations starts: the creation time and the prompt ID of the last one of a full
+    page, None to start from the oldest (`bound`)."""
     not_before: dict[Key, float] = field(default_factory=dict)
     """Notice and session -> the time of the daemon's loop before which its outcome is not reported again: the hub's
     own `Retry-After` of a refusal that holds (`429`, `5xx`)."""
@@ -318,10 +324,20 @@ _UNBIND = (
 """The binding goes once the hub took the outcome, the guest refused the registration, or it was given up (`unbind`;
 the primary key)."""
 _BOUND = (
-    "SELECT notice_id::text, session_id::text, prompt_id::text, notice_covers::text[], notice_turn"
-    " FROM runner.platform_prompt WHERE notice_id IS NOT NULL ORDER BY created_at, prompt_id LIMIT %s"
+    "SELECT notice_id::text, session_id::text, prompt_id::text, notice_covers::text[], notice_turn, created_at"
+    " FROM runner.platform_prompt WHERE notice_id IS NOT NULL"
+    " AND (created_at, prompt_id) > (%s::timestamptz, %s::uuid) ORDER BY created_at, prompt_id LIMIT %s"
 )
-"""The bound continuations, the oldest first (`bound`; the partial index `platform_prompt_notice`)."""
+"""One page of the bound continuations after `Memory.bound_after`, in the order of their platform prompts (`bound`;
+the partial index `platform_prompt_notice`, a range on its two columns)."""
+_BOUND_LISTED = (
+    "SELECT notice_id::text, session_id::text, prompt_id::text, notice_covers::text[], notice_turn, created_at"
+    " FROM runner.platform_prompt WHERE prompt_id = ANY(%s::uuid[]) AND notice_id IS NOT NULL"
+)
+"""The bindings of the platform prompts of the notices the hub lists, whatever page they are on (`bound`; the primary
+key, at most the 100 notices of one listing, `contracts/api/device-notices.response.json`)."""
+_FIRST = ("-infinity", "00000000-0000-0000-0000-000000000000")
+"""Where the first page starts (`Memory.bound_after` None): before every platform prompt."""
 _DECIDED = (
     "SELECT p.accepted_at IS NOT NULL, p.refused_at IS NOT NULL, t.turn FROM (SELECT 1) AS one"
     " LEFT JOIN runner.platform_prompt p ON p.prompt_id = %(prompt)s AND p.session_id = %(session)s"
@@ -333,19 +349,26 @@ keys): the journal writes the acceptance and the turn count in one transaction, 
 the one without the other (#2335, Review 2 of #2335 finding 1)."""
 
 
-async def bound(context: Any) -> dict[Key, Notice]:
-    """The continuations bound to their notice and not settled with the hub yet (`hand`, `_BIND`), at most
-    `BOUND_LIMIT`: what `run_once` settles, listed or not, also after a restart of the daemon. Only the IDs and the
-    turn are kept, no text: the notice's text and line are empty here. Empty without a deliverer."""
+async def bound(context: Any, listed: Collection[str] = ()) -> dict[str, Notice]:
+    """The continuations bound to their notice and not settled with the hub yet (`hand`, `_BIND`), by the ID of their
+    platform prompt: the bindings of the listed prompts `listed` (`_BOUND_LISTED`) and the next page of all of them
+    (`_BOUND`, `BOUND_LIMIT`): what `run_once` settles, listed or not, also after a restart of the daemon. Only the IDs
+    and the turn are kept, no text: the notice's text and line are empty here. Empty without a deliverer."""
     deliverer = deliverer_for(context)
     if deliverer is None:
         return {}
+    kept = memory(context)
+    after = kept.bound_after or _FIRST
+    named: list[Any] = []
     async with deliverer.env.transaction() as conn:
-        rows = await (await conn.execute(_BOUND, (BOUND_LIMIT,))).fetchall()
-    found: dict[Key, Notice] = {}
-    for ident, session, prompt, covers, turn in rows:
+        page = await (await conn.execute(_BOUND, (*after, BOUND_LIMIT))).fetchall()
+        if listed:
+            named = await (await conn.execute(_BOUND_LISTED, (sorted(listed),))).fetchall()
+    kept.bound_after = (page[-1][5], str(page[-1][2])) if len(page) >= BOUND_LIMIT else None
+    found: dict[str, Notice] = {}
+    for ident, session, prompt, covers, turn, _created in [*page, *named]:
         notice = Notice(str(ident), "early_stop", str(session), str(prompt), "", "", tuple(map(str, covers)), turn)
-        found[notice.key] = notice
+        found[notice.prompt_id] = notice
     return found
 
 
@@ -419,19 +442,21 @@ async def run_once(context: Any) -> int:
     whose `delivered` the hub has not taken yet is only reported again, never handed again; one of `REPORT_UNLISTED`
     also after the hub no longer lists it (`Memory.unreported`). A continuation bound to its notice (`bound`, the
     runner's store) is settled by its acceptance, listed or not, registered once more while it is listed and not settled
-    (`again`), and its outcome is reported until the hub took it; only then is it unbound (`_told`). A failure of one
+    (`again`), and its outcome is reported until the hub took it; only then is it unbound (`_told`). A listed notice
+    whose platform prompt is bound is never handed again, whatever page of `bound` its binding is on. A failure of one
     notice is logged and ends only that notice's round."""
     notices = await fetch(context)
     if notices is None:
         return 0
     kept = memory(context)
     listed = {notice.key for notice in notices}
+    prompts = {notice.prompt_id for notice in notices if notice.kind in IDLE_ONLY}
     try:
-        held_over = await bound(context)
+        held_over = await bound(context, prompts)
     except Exception as exc:  # the runner's store: nothing is handed this round, the next fetch reads it again
         _line(context, f"bound_failed error={type(exc).__name__}")
         return len(notices)
-    keep = listed | set(kept.unreported) | set(held_over)
+    keep = listed | set(kept.unreported) | {binding.key for binding in held_over.values()}
     for gone in [key for key in kept.reported if key not in listed]:
         del kept.reported[gone]
     kept.delivered &= keep
@@ -439,20 +464,21 @@ async def run_once(context: Any) -> int:
         del kept.not_before[gone]
     for notice in notices:
         try:
-            await _listed(context, kept, notice, held_over)
+            await _listed(context, kept, notice, held_over.get(notice.prompt_id))
         except Exception as exc:  # this notice only: the next fetch carries it again
             _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
-    await _settle_unlisted(context, kept, listed, held_over)
+    await _settle_unlisted(context, kept, prompts, held_over)
     await _report_unlisted(context, kept, listed)
     return len(notices)
 
 
-async def _listed(context: Any, kept: Memory, notice: Notice, held_over: Mapping[Key, Notice]) -> None:
+async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | None) -> None:
     """One notice the hub lists (`run_once`): reported again when handed before, settled - or registered once more -
-    when bound, else handed; a `REGISTERED` hand-over is reported only once settled."""
+    when its platform prompt is bound (`binding`), else handed; a `REGISTERED` hand-over is reported only once
+    settled."""
     if notice.key in kept.delivered:
         outcome: str | None = DELIVERED
-    elif notice.key in held_over:
+    elif binding is not None:
         outcome = await settled(context, notice)
         if outcome is None:
             await again(context, notice)
@@ -464,7 +490,7 @@ async def _listed(context: Any, kept: Memory, notice: Notice, held_over: Mapping
             _delivered(kept, notice, outcome)
     if outcome is not None:
         await report(context, notice, outcome)
-        await _told(context, kept, notice, outcome, held_over)
+        await _told(context, kept, notice, outcome, binding)
 
 
 def _delivered(kept: Memory, notice: Notice, outcome: str) -> None:
@@ -474,21 +500,22 @@ def _delivered(kept: Memory, notice: Notice, outcome: str) -> None:
             kept.unreported[notice.key] = notice
 
 
-async def _told(context: Any, kept: Memory, notice: Notice, outcome: str, held_over: Mapping[Key, Notice]) -> None:
-    """A bound continuation whose outcome the hub took (`report`) is unbound; one the hub has not taken stays bound and
-    is settled and reported again with the next fetch."""
-    if notice.key in held_over and kept.reported.get(notice.key) == outcome:
-        await unbind(context, notice)
+async def _told(context: Any, kept: Memory, notice: Notice, outcome: str, binding: Notice | None) -> None:
+    """A bound continuation whose outcome the hub took (`report`) is unbound (`binding`, as `bound` read it); one the
+    hub has not taken stays bound and is settled and reported again with a later fetch."""
+    if binding is not None and kept.reported.get(notice.key) == outcome:
+        await unbind(context, binding)
 
 
-async def _settle_unlisted(context: Any, kept: Memory, listed: set[Key], held_over: Mapping[Key, Notice]) -> None:
-    """Every bound continuation the hub no longer lists (the session took it and works, a newer turn began, or the
-    daemon restarted after the hub stopped listing it): settled and reported, at most `UNREPORTED_TRIES` fetches of this
-    daemon after its listing ended, then given up and unbound (`settle_given_up`). A failure of one ends only its
-    round."""
-    for key, notice in held_over.items():
-        if key in listed:
+async def _settle_unlisted(context: Any, kept: Memory, prompts: set[str], held_over: Mapping[str, Notice]) -> None:
+    """Every bound continuation on the page `bound` read whose platform prompt the hub no longer lists (`prompts`; the
+    session took it and works, a newer turn began, or the daemon restarted after the hub stopped listing it): settled
+    and reported, at most `UNREPORTED_TRIES` reads of this daemon after its listing ended, then given up and unbound
+    (`settle_given_up`); every page comes round again (`BOUND_LIMIT`). A failure of one ends only its round."""
+    for prompt, notice in held_over.items():
+        if prompt in prompts:
             continue
+        key = notice.key
         kept.tries[key] = kept.tries.get(key, 0) + 1
         try:
             if kept.tries[key] > UNREPORTED_TRIES:
@@ -499,7 +526,7 @@ async def _settle_unlisted(context: Any, kept: Memory, listed: set[Key], held_ov
             outcome = await settled(context, notice)
             if outcome is not None:
                 await report(context, notice, outcome)
-                await _told(context, kept, notice, outcome, held_over)
+                await _told(context, kept, notice, outcome, notice)
         except Exception as exc:
             _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
 
