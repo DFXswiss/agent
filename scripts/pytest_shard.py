@@ -109,7 +109,28 @@ def parse(value: str) -> tuple[int, int]:
 
 
 def _is_seconds(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+    """A number of seconds: an int or float (no bool), >= 0, with a finite float value. JSON `1e400` or `Infinity`
+    decodes to infinity and an integer of hundreds of digits has no float (`OverflowError`): the table could not hold
+    them as JSON, and `pieces` and `deal` could not count with them."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        number = float(value)
+    except OverflowError:
+        return False
+    return math.isfinite(number) and number >= 0
+
+
+def _is_test_file(name: str) -> bool:
+    """`name` is a test file as pytest names it below the rootdir, in its one canonical form (`hub/test_a.py`): a
+    relative POSIX path of segments that are neither empty nor start with a dot (no `//`, `./`, `..`, leading or
+    trailing slash, no hidden directory, which the table directory refuses), without a backslash or NUL, ending in a
+    name with `.py`. `_renewed` compares the names of the reports with the table and with each other as text, while
+    `write_seconds` writes them as paths: two spellings of one file would escape its refusals."""
+    if "\\" in name or "\0" in name:
+        return False
+    segments = name.split("/")
+    return all(segment and not segment.startswith(".") for segment in segments) and segments[-1].endswith(".py")
 
 
 def _load_directory(path: Path) -> dict[str, float]:
@@ -119,7 +140,7 @@ def _load_directory(path: Path) -> dict[str, float]:
         if file.is_dir():
             continue
         name = file.relative_to(path).as_posix()
-        if not name.endswith(SUFFIX) or name.startswith(".") or "/." in name:
+        if not name.endswith(SUFFIX) or not _is_test_file(name.removesuffix(SUFFIX) + ".py"):
             raise ShardError(f"{path}: {name} is no file of seconds (<test file without .py>{SUFFIX})")
         try:
             seconds = json.loads(file.read_text(encoding="utf-8"))
@@ -152,21 +173,25 @@ def _read_report(path: Path) -> dict[str, Any]:
 
 
 def _files(path: Path, payload: Mapping[str, Any]) -> dict[str, float]:
-    """The seconds per test file of a report's `payload` (`_read_report`)."""
+    """The seconds per test file of a report's `payload` (`_read_report`): every name a test file in its canonical form
+    (`_is_test_file`), every value finite seconds >= 0 (`_is_seconds`)."""
     files = payload["files"]
     if not isinstance(files, dict) or not all(
-        isinstance(name, str) and _is_seconds(seconds) for name, seconds in files.items()
+        isinstance(name, str) and _is_test_file(name) and _is_seconds(seconds) for name, seconds in files.items()
     ):
-        raise ShardError(f"{path}: files must map test files to seconds >= 0")
+        raise ShardError(f"{path}: files must map test files (canonical relative paths) to finite seconds >= 0")
     return {name: float(seconds) for name, seconds in files.items()}
 
 
 def write_seconds(path: Path, files: Mapping[str, float]) -> None:
     """Write `files` into the table directory `path`, one file per test file (module docstring), each replaced if it
-    is there; the files of other test files stay. A name that is no test file `*.py` below the directory is refused."""
+    is there; the files of other test files stay. A name that is no test file in its canonical form (`_is_test_file`)
+    or a value that is no finite seconds >= 0 is refused before the first file is written, so the table stays as it
+    was."""
     for name, seconds in files.items():
-        if not name.endswith(".py") or name.startswith("/") or ".." in name.split("/") or not _is_seconds(seconds):
-            raise ShardError(f"{path}: {name!r}: no test file with seconds >= 0")
+        if not _is_test_file(name) or not _is_seconds(seconds):
+            raise ShardError(f"{path}: {name!r}: no test file with finite seconds >= 0")
+    for name, seconds in files.items():
         file = path / (name.removesuffix(".py") + SUFFIX)
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(json.dumps(seconds) + "\n", encoding="utf-8")
@@ -434,9 +459,9 @@ class _Meta:
 
 def _report_meta(path: Path, payload: Mapping[str, Any]) -> _Meta:
     """The shard (`(index, count)`, None for a report of a run without `PYTEST_SHARD`), the pieces of the split files
-    (`{file: [shard of each piece]}`, each among the shards of its count), their plan (`plan_id`) and whether the run
-    finished (`complete`) of the report at `path` (`payload`, `_read_report`); anything malformed stops the
-    renewal."""
+    (`{file: [shard of each piece]}`, each among the shards of its count and each file among the measured `files`),
+    their plan (`plan_id`) and whether the run finished (`complete`) of the report at `path` (`payload`, `_read_report`,
+    its `files` checked by `_files`); anything malformed stops the renewal."""
     value = payload.get("shard", "")
     if not isinstance(value, str):
         raise ShardError(f"{path}: the shard must be <index>/<count> or empty")
@@ -450,6 +475,11 @@ def _report_meta(path: Path, payload: Mapping[str, Any]) -> _Meta:
         for name, shards in split.items()
     ):
         raise ShardError(f"{path}: split must map test files to the shards of their pieces")
+    # `Report.write` names the pieces only of files it measured: a piece list of another file would leave a measured
+    # piece to be renewed as a whole file
+    unmeasured = sorted(set(split) - set(payload["files"]))
+    if unmeasured:
+        raise ShardError(f"{path}: split names test files the report does not measure: {unmeasured}")
     if split and shard is None:
         raise ShardError(f"{path}: pieces of split files without a shard")
     if shard is not None and any(number > shard[1] for shards in split.values() for number in shards):
@@ -545,7 +575,9 @@ def main(argv: list[str]) -> int:
     """`pytest_shard.py <table directory> <report>...`: renew the table from the reports of the shards of a run; the
     pieces of one split file of one plan add up, and every other file several reports name is refused (`_renewed`); a
     test file no report names keeps its file, and so do a split file the finished report of a piece's shard is missing
-    for and a whole file an unfinished run measured below its entry, which the output names."""
+    for and a whole file an unfinished run measured below its entry, which the output names. Every name and value of
+    every report is checked before the first file of the table is written (`_renewed`, `write_seconds`), so a refused
+    report leaves the table as it was."""
     if len(argv) < 2:
         print("usage: pytest_shard.py <table directory> <report>...", file=sys.stderr)
         return 2

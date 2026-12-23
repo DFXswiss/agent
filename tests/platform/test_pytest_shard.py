@@ -158,6 +158,12 @@ def test_the_committed_table() -> None:
         '{"files": {"a.py": "1"}}',
         '{"files": {"a.py": -1}}',
         '{"files": {"a.py": true}}',
+        # Review 2 of #2201 at 50bef042: seconds without a finite float, and a name of a test file in another spelling
+        '{"files": {"a.py": 1e400}}',
+        '{"files": {"a.py": NaN}}',
+        '{"files": {"a.py": 1' + "0" * 329 + "}}",
+        '{"files": {"./a.py": 1}}',
+        '{"files": {"b//a.py": 1}}',
     ],
 )
 def test_a_broken_table_stops_the_run(tmp_path: Path, content: str) -> None:
@@ -190,6 +196,12 @@ def test_the_committed_tables_are_directories_of_one_file_per_test_file() -> Non
         ("a/test_a.json", "true", "as one number"),
         ("a/test_a.py", "1", "no file of seconds"),
         ("a/.test_a.json", "1", "no file of seconds"),
+        ("a\\test_a.json", "1", "no file of seconds"),
+        # Review 2 of #2201 at 50bef042: infinity and an integer without a float are no seconds
+        ("a/test_a.json", "1e400", "as one number"),
+        ("a/test_a.json", "Infinity", "as one number"),
+        ("a/test_a.json", "NaN", "as one number"),
+        ("a/test_a.json", "1" + "0" * 329, "as one number"),
     ],
 )
 def test_a_broken_table_directory_stops_the_run(tmp_path: Path, name: str, content: str, message: str) -> None:
@@ -210,9 +222,25 @@ def test_the_table_directory_is_written_one_file_per_test_file(tmp_path: Path) -
     assert shard.load_seconds(table) == {"a/test_a.py": 3.0, "test_b.py": 0.5}
     shard.write_seconds(table, {"test_b.py": 1.5})  # replaced; the other file stays
     assert shard.load_seconds(table) == {"a/test_a.py": 3.0, "test_b.py": 1.5}
-    for name, seconds in (("a/test_a.txt", 1.0), ("../test_a.py", 1.0), ("/test_a.py", 1.0), ("test_a.py", -1.0)):
+    for name, seconds in (
+        ("a/test_a.txt", 1.0),
+        ("../test_a.py", 1.0),
+        ("/test_a.py", 1.0),
+        ("./test_a.py", 1.0),
+        ("a//test_a.py", 1.0),
+        ("a/test_a.py/", 1.0),
+        ("a/.py", 1.0),
+        ("test_a.py\0", 1.0),
+        ("test_a.py", -1.0),
+        ("test_a.py", float("inf")),
+        ("test_a.py", float("nan")),
+    ):
         with pytest.raises(shard.ShardError, match="no test file"):
             shard.write_seconds(table, {name: seconds})
+    # every name and value is checked before the first file is written (Review 2 of #2201 at 50bef042)
+    with pytest.raises(shard.ShardError, match=r"'z\.txt'"):
+        shard.write_seconds(table, {"test_b.py": 9.0, "test_c.py": 9.0, "z.txt": 5.0})
+    assert shard.load_seconds(table) == {"a/test_a.py": 3.0, "test_b.py": 1.5}
 
 
 def test_the_reports_of_a_run_renew_the_table(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -413,6 +441,79 @@ def test_a_report_that_cannot_be_read_is_refused(
     assert err.startswith(f"{path}: ")
     assert "Traceback" not in err
     assert shard.load_seconds(table) == {"test_a.py": 1.0}
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        # another spelling of `hub/test_a.py` from a run that did not finish: it would escape the rule that such a run
+        # never lowers an entry and write 0.2 over 100
+        *(
+            (json.dumps({"files": {name: 0.2}, "shard": "1/1"}),)
+            for name in (
+                "hub//test_a.py",
+                "./hub/test_a.py",
+                "hub/./test_a.py",
+                "hub/../hub/test_a.py",
+                "/hub/test_a.py",
+                "hub/test_a.py/",
+                ".hub/test_a.py",
+                "hub\\test_a.py",
+                "hub/test_a.py\0",
+                "hub/.py",
+                "",
+            )
+        ),
+        # `a.py` and `./a.py`: one file in two shards, which would escape the refusal of a double count
+        (
+            json.dumps({"files": {"a.py": 1.0}, "shard": "1/2", "complete": True}),
+            json.dumps({"files": {"./a.py": 2.0}, "shard": "2/2", "complete": True}),
+        ),
+        # seconds without a finite float: infinity (`1e400`, `Infinity`), NaN, an integer of 330 digits
+        ('{"files": {"a.py": 1e400}, "shard": "1/1", "complete": true}',),
+        ('{"files": {"a.py": Infinity}, "shard": "1/1", "complete": true}',),
+        ('{"files": {"a.py": NaN}, "shard": "1/1", "complete": true}',),
+        ('{"files": {"a.py": 1' + "0" * 329 + '}, "shard": "1/1", "complete": true}',),
+        # two finite pieces whose sum is no finite float
+        (
+            json.dumps(piece("1/2", {"a.py": 1.7e308}, {"a.py": [1, 2]})),
+            json.dumps(piece("2/2", {"a.py": 1.7e308}, {"a.py": [1, 2]})),
+        ),
+        # the pieces of a file the report does not measure: the measured a.py would be renewed whole with 7
+        (json.dumps({"files": {"a.py": 7}, "shard": "1/2", "split": {"b.py": [1, 2]}, "plan": "p", "complete": True}),),
+        # a file that is no test file after one that is: a.py must not be written before the refusal
+        (json.dumps({"files": {"a.py": 1.0, "z.txt": 5.0}, "shard": "1/1", "complete": True}),),
+        (
+            json.dumps({"files": {"a.py": 1.0}, "shard": "1/2", "complete": True}),
+            json.dumps({"files": {"z.txt": 5.0}, "shard": "2/2", "complete": True}),
+        ),
+    ],
+)
+def test_a_malformed_report_leaves_the_table_as_it_was(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], texts: tuple[str, ...]
+) -> None:
+    """Review 2 of #2201 at 50bef042: a report whose names are not test files in their canonical form (`_is_test_file`),
+    whose seconds are no finite float (`_is_seconds`) or whose pieces name a file it does not measure is refused with
+    the message `main` prints, and every name and value of every report is checked before the first file of the table
+    is written, so the table stays as it was."""
+    table = tmp_path / "seconds"
+    entries = {"hub/test_a.py": 100.0, "a.py": 100.0}
+    shard.write_seconds(table, entries)
+    paths = []
+    for number, text in enumerate(texts):
+        path = tmp_path / f"report{number}.json"
+        path.write_text(text, encoding="utf-8")
+        paths.append(str(path))
+    assert shard.main([str(table), *paths]) == 1
+    out, err = capsys.readouterr()
+    assert err
+    assert "Traceback" not in err
+    assert out == ""
+    assert shard.load_seconds(table) == entries
+    assert sorted(path.relative_to(table).as_posix() for path in table.rglob("*") if path.is_file()) == [
+        "a.json",
+        "hub/test_a.json",
+    ]
 
 
 def finished(exitstatus: int = 0, shouldfail: object = False, shouldstop: object = False) -> dict[str, Any]:
