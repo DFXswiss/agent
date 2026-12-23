@@ -644,7 +644,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         "pr_link_notice": (Kept(WG, ("wg_id", "epoch", "tag")),),
         # the hub's own outcome of a link beside the booked one (ADR-1316 P8, 20261223040233_pr_outcome_compare):
-        # every change of the comparison and the removal with its link; `changed_at` and `compared_at` move with them
+        # every change of the comparison and the removal with its link; `changed_at` moves with them
         "pr_link_outcome_compare": (
             Kept(
                 WG,

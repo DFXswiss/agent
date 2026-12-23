@@ -172,6 +172,19 @@ def test_a_change_of_a_booked_time_or_a_task_is_a_change() -> None:
     assert (row.task_id, row.changed_at) == (TASK, NOW)
 
 
+def test_a_new_time_the_booking_was_seen_alone_is_a_change() -> None:
+    """The same booked end at the same time, seen again later (`outcome_seen_at`): the kind stays, the row changes."""
+    before = prior(kind="same", booked=("merged", MERGED_AT), booked_seen_at=MERGED_AT)
+    kind, row = written(seen_of(prior=before, booked=("merged", MERGED_AT), booked_seen_at=NOW))
+    assert (kind, row.booked_seen_at, row.changed_at, row.kind_since, row.counted) == (
+        "same",
+        NOW,
+        NOW,
+        MERGED_AT,
+        False,
+    )
+
+
 def test_a_link_whose_task_closed_is_compared_once_more() -> None:
     """The usual end: the report books the outcome and closes the task; the last comparison is counted."""
     kind, row = written(seen_of(opened=False, prior=prior(), booked=("merged", MERGED_AT)))
@@ -391,6 +404,24 @@ def test_a_link_that_left_with_the_reader_gets_its_last_comparison_when_the_read
     assert (row["kind"], row["covered"], row["left_reason"]) == ("differs", False, "closed")
     assert counted(checkpoints) == {"hub_ahead": 1, "differs": 1}
     assert sweep(context) == {"walked": 1, "compared": 0, "written": 0, "left": 0, "cut": False}
+
+
+@without_auto_fix
+def test_only_the_time_the_booking_was_seen_changes(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
+    """A kept row whose booked end and kind stay while the link's `outcome_seen_at` moves is written with it."""
+    bound(checkpoints, core_org)
+    clock, context = checkpoints.outbox.hub.clock, context_of(checkpoints)
+    github(checkpoints, "merged", MERGED_AT)
+    booked(checkpoints, "merged", MERGED_AT)
+    assert sweep(context)["same"] == 1
+    first = kept(checkpoints)[0]["booked_seen_at"]
+    clock.advance(300)
+    later = clock()
+    checkpoints.outbox.desk.execute("UPDATE hub.pr_link SET outcome_seen_at = %s WHERE tag = %s", later, TAG)
+    assert sweep(context) == {"walked": 1, "compared": 1, "written": 1, "left": 0, "cut": False, "same": 1}
+    [row] = kept(checkpoints)
+    assert (first, row["booked_seen_at"], row["changed_at"], row["kind"]) == (first, later, later, "same")
+    assert first != later
 
 
 @without_auto_fix
