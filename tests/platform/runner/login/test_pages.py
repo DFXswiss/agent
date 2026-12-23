@@ -154,8 +154,26 @@ def test_a_frame_right_in_the_body_or_the_root_has_no_container_of_its_own(paren
     assert (found.kind, found.why) == ("challenge", "widget")
 
 
-def test_the_email_page_keeps_its_challenge() -> None:
-    """Only the state after the address was sent passes a widget by: on the e-mail page every widget is the owner's."""
+def test_the_email_page_keeps_its_challenge_until_the_owner_solved_it() -> None:
+    """On the e-mail page an unsolved widget is the owner's, also an invisible one; a widget the owner solved blocks
+    nothing, so the automation sends the address after that one answer (2026-12-22: the solved widget kept the page a
+    check, and every picture showed it again)."""
     assert classify(EMAIL_PAGE.replace("<!--WIDGET-->", "")).kind == "email"
     assert classify(EMAIL_PAGE.replace("<!--WIDGET-->", OPEN_WIDGET)).kind == "challenge"
     assert classify(EMAIL_PAGE.replace("<!--WIDGET-->", WIDGETS["invisible container"])).kind == "challenge"
+    for solved in ("solved turnstile", "solved recaptcha", "solved hcaptcha", "solved frame"):
+        found = classify(EMAIL_PAGE.replace("<!--WIDGET-->", WIDGETS[solved]))
+        assert (found.kind, found.marks) == ("email", frozenset({"email", "continue"})), solved
+
+
+def test_the_view_is_the_area_of_the_picture_without_the_scrollbar() -> None:
+    """A click into the owner's picture is scaled to `view`: the visual viewport the picture shows, never the window
+    with its scrollbar (a page that scrolls has one)."""
+    # the headless test browser draws no scrollbar, so the window is made wider than the visual viewport by hand: the
+    # window's size (with a scrollbar, the headful login VM's) is never the view
+    wider = (
+        "Object.defineProperty(window, 'innerWidth', {value: 1295});"
+        "Object.defineProperty(window, 'innerHeight', {value: 815});"
+    )
+    found = classify(EMAIL_PAGE.replace("<!--WIDGET-->", OPEN_WIDGET), wider)
+    assert (found.kind, found.width, found.height) == ("challenge", 1280, 800)

@@ -1,7 +1,8 @@
 """Executor of `loki.query` (ADR-775 sections 1 and 4; 05-runner.md section 12.3a; `<area>/executors.py:EXECUTORS`).
 
 The hub runs the query, never this device (rule E-62, ADR-538: a runner device holds no credential and runs no
-operation with one): the executor checks the Anthropic rule again (`access.check`, the model may have changed since
+operation with one): the executor checks the rule of the permitted provider families again (`access.check`, the model
+may have changed since
 the pre-check) and sends the attempt to the hub (`POST /v1/device/loki/query` with the operation, its session, the
 attempt and the checked parameters). The hub checks the workgroup's release, the model rule over its own records, the
 parameters and its bounds, queries the log store with its own login and answers:

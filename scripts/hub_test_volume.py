@@ -57,10 +57,14 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 from uuid import UUID
 
 import psycopg
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
@@ -81,13 +85,19 @@ from agent_hub.crypto import invite as invite_format
 from agent_hub.crypto import wrap as wrap_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, body_json, format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.crypto.keys import Identity
+from agent_hub.crypto.keys import Identity, ed25519_public_raw, x25519_private_raw, x25519_public_raw
+from agent_hub.deploy import entries as deploy_entries
+from agent_hub.deploy import mailbox as deploy_mailbox
+from agent_hub.deploy import record as deploy_record
+from agent_hub.deploy import sshsig as deploy_sshsig
+from agent_hub.deploy import targets as deploy_targets
 from agent_hub.device import runner_version
 from agent_hub.directmessages import store as dm_store
 from agent_hub.errors import HubError
 from agent_hub.events.notify import announce
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.glance.check import flows as core_flows
+from agent_hub.http.context import HubContext
 from agent_hub.log.entries import entry_hash, sign_log_entry
 from agent_hub.orgs.append import Appender, AppendResult, append_batch
 from agent_hub.orgs.genesis import create_org
@@ -151,6 +161,8 @@ COUNTS: dict[str, int] = {
     "core_pulls": 120,
     "pull_overview": 50,
     "children": 500,
+    "deploy_signatures": 20,
+    "approval_keys": 20,
     "watchers": 200,
     "worklogs": 250,
     "topics": 60,
@@ -186,6 +198,11 @@ hold (`agent_hub.pulls.overview.MAX_REPOS`), so its landing page shows ten rows 
 (`Seeder.read_core`), so its page `/o/:org/pulls/repos/DFXswiss/agent` lists its open pull requests in two pages.
 `children`: the children of the big task, made an epic (work management, WM-08): the hub's bound of children per parent,
 so the tab "Details" shows ten of them and the full list `/o/:org/t/:task/children` all, in more than one page.
+`deploy_signatures`: the signature entries of the one open request of the volume deploy target (ADR-849 section 7), each
+verified by the approval page, below the hub's 30 signatures per person and hour.
+`approval_keys`: the active approval passkeys of the joined user (ADR-849 section 5), the hub's `PER_USER`, so the
+approval page lists the first ten (C3), two at rest (`KEYS_SHOWN`) and eight in place behind its disclosure with "Show
+all {n}", and its sub-page `.../keys` all of them; public keys only, written when the user has joined (`joined`).
 `watchers`: the open watches of the big task (work management, WM-17), the hub's bound per task, by the founder and the
 members (as many as there are), so the detail column shows five and `/o/:org/t/:task/watchers` all.
 `worklogs`: the work logs of the big task (WM-17), every tenth voided, more than one page of the hub's list (200), so
@@ -271,6 +288,16 @@ VALUE_USAGE = (
 
 def now() -> datetime:
     return datetime.now(UTC)
+
+
+@dataclass(frozen=True)
+class _DeployContext:
+    """What `agent_hub.deploy.entries.append` uses of the hub's context: the pool and the clock."""
+
+    pool: Pool
+
+    def clock(self) -> datetime:
+        return now()
 
 
 class DirectorLike(Protocol):
@@ -624,6 +651,8 @@ class Seeder:
             "small_session": small["session"],
             "deep_session": tree,
             "whiteboard_entry": boards["history"],
+            # the deploy target and its open request (`deploy_target`, `deploy_request`)
+            **self.deploy(founder, org, counts["deploy_signatures"]),
             "topic": topic,
             "members": len(members),
             "unseedable": self.unseedable,
@@ -1459,6 +1488,81 @@ class Seeder:
                 ],
             )
 
+    def deploy(self, founder: Actor, org: Org, count: int) -> Json:
+        """A deploy target of the volume workgroup with one open request (ADR-849 sections 3 and 4; the approval page
+        `/deploy/:target/:request`): the target's record sealed under the workgroup key by the founder and stored
+        through the hub's `targets.create`; the device's proposal and status signed as `ssh-keygen -Y sign` signs them
+        and `count` signatures of two Ed25519 keys over the request, every entry sealed as section 3.4 says and stored
+        through the hub's `entries.append` with every check. The request is valid for 23 hours from the seed."""
+        device_sig = Ed25519PrivateKey.generate()
+        device_kem = X25519PrivateKey.generate()
+        reader = X25519PrivateKey.generate()
+        target = str(uuid7())
+        at = now().replace(microsecond=0)
+        second = "%Y-%m-%dT%H:%M:%SZ"
+        text = (
+            "dfx-deploy-approval-v1\nrepository volume-org/service\nenvironment prd\nbranch main\n"
+            "target host-a/api/service\n"
+            f"commit {'1' * 40}\nbase {'2' * 40}\nrollback no\nartifact source\n"
+            f"issued {at.strftime(second)}\nnot-after {(at + timedelta(hours=23)).strftime(second)}\n"
+            f"nonce {secrets.token_hex(16)}\n"
+        )
+        body = {
+            "branch": "main",
+            "environment": "prd",
+            "label": "Volume target",
+            "reader_sk": b64u_encode(x25519_private_raw(reader)),
+            "repository": "volume-org/service",
+            "target": "host-a/api/service",
+        }
+        header = deploy_record.new_header(id=target, wg=org.wg, epoch=1, author=founder.id, ts=format_time(at))
+        record = deploy_record.seal_target(org.keys["wg", org.wg, 1], header, body_json(body), founder.identity.sig)
+        new = deploy_targets.NewTarget(
+            record=record,
+            device_sig=deploy_sshsig.ed25519_key_line(ed25519_public_raw(device_sig)),
+            device_kem=b64u_encode(x25519_public_raw(device_kem)),
+            reader_kem=b64u_encode(x25519_public_raw(reader)),
+            ask=[UUID(founder.id)],
+        )
+        author = credential_records.Author(UUID(founder.id), "user", founder.identity.sig_public())
+        with self.pool.connection() as connection, connection.transaction():
+            deploy_targets.create(connection, wg=UUID(org.wg), new=new, author=author, user=UUID(founder.id), now=at)
+        recipients = {"reader": x25519_public_raw(reader)}
+        both = {**recipients, "device": x25519_public_raw(device_kem)}
+        request = deploy_mailbox.request_id(text)
+        context = cast(HubContext, _DeployContext(self.pool))
+
+        def store(kind: str, meta: Json, entry_body: Json, to: dict[str, bytes], by: UUID | None) -> None:
+            entry_header = {
+                "enc_alg": deploy_mailbox.ENC_ALG,
+                "id": str(uuid7()),
+                "kind": kind,
+                "meta": meta,
+                "target": target,
+                "ts": format_time(now()),
+                "v": 1,
+            }
+            entry = deploy_mailbox.seal_entry(entry_header, entry_body, to)
+            deploy_entries.append(context, target_id=UUID(target), kind=kind, entry=entry, by_user=by)
+
+        not_after = (at + timedelta(hours=23)).strftime(second)
+        proposal = deploy_sshsig.sign_ed25519(device_sig, text.encode("ascii"), deploy_sshsig.NS_PROPOSAL)
+        proposal_meta = {"not_after": not_after, "request": request}
+        store("proposal", proposal_meta, {"sig": proposal, "text": text, "v": 1}, recipients, None)
+        approvers = [Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()]
+        for index in range(count):
+            sig = deploy_sshsig.sign_ed25519(approvers[index % 2], text.encode("ascii"), deploy_sshsig.NS_PRD)
+            meta = {"fingerprint": deploy_sshsig.key_fingerprint_of(sig), "request": request}
+            store("signature", meta, {"sig": sig, "v": 1}, both, UUID(founder.id))
+        status = (
+            f"dfx-deploy-status-v1\ntarget host-a/api/service\ntime {now().strftime(second)}\n"
+            f"deployed {'2' * 40}\nrequest none\nrejected {request} host-a/api/service {'1' * 40}: 0 of 2 keys [-]"
+            " (no other signature)\n"
+        )
+        status_sig = deploy_sshsig.sign_ed25519(device_sig, status.encode("ascii"), deploy_sshsig.NS_STATUS)
+        store("status", {"deployed": ""}, {"sig": status_sig, "text": status, "v": 1}, recipients, None)
+        return {"deploy_target": target, "deploy_request": request}
+
     def work_management(
         self, founder: Actor, org: Org, tasks: Sequence[str], people: Sequence[str], counts: dict[str, int]
     ) -> str:
@@ -1973,9 +2077,29 @@ class Seeder:
                 rows,
             )
         self.direct_messages(user_id, int(self.sizes()["direct_messages"]))
+        self.approval_keys(user_id, int(self.sizes()["approval_keys"]))
         self.director.append({"type": "role_grant", "subject": user_id, "role": "inviter"})
         self.fleet(self.sizes())
         return {}
+
+    def approval_keys(self, user_id: str, count: int) -> None:
+        """`count` active approval passkeys of the joined user (ADR-849 section 5): rows of `hub.approval_passkey`
+        with a fresh P-256 public point each, as a registration stores them; content-free, so written directly."""
+        start = now() - timedelta(days=1)
+        rows = []
+        for index in range(count):
+            point = (
+                ec.generate_private_key(ec.SECP256R1())
+                .public_key()
+                .public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+            )
+            rows.append((secrets.token_bytes(16), user_id, point, start + timedelta(minutes=index)))
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.approval_passkey (credential_id, user_id, public_key, sign_count, created_at)"
+                " VALUES (%s, %s, %s, 0, %s)",
+                rows,
+            )
 
     def direct_messages(self, user_id: str, count: int) -> None:
         """`count` long direct messages of the founder to the joined user over the last 10 days (ADR-1050): one
