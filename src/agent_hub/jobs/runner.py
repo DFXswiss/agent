@@ -19,8 +19,9 @@ connection.
 
 **Start offset**: the first pass of each loop waits its `initial_delay_seconds` plus an offset of the job's own
 (`start_offsets`, by default `spread_offsets`: the jobs of one interval in even steps below `min(interval_seconds,
-OFFSET_MAX_SECONDS)`), so the loops of one interval no longer begin together. With the 88 jobs of the snapshot the
-smallest step is 167 ms (six jobs every second). The cadence after the first pass is the one before, the interval after
+OFFSET_MAX_SECONDS)`), so the loops of one interval no longer begin together. With the 89 jobs of the snapshot the
+steps are 185 ms or more, except for the seven jobs every second: 143 ms, since more than six cannot be 150 ms apart
+within one second. The cadence after the first pass is the one before, the interval after
 each pass, so a one-second job starts within its first second and then runs about every second; passes of different
 durations move the loops against each other over time as before. Tests that need the first pass at once pass
 `start_offsets=no_offsets`.

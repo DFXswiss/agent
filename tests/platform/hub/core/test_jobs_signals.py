@@ -159,17 +159,29 @@ def test_the_stop_waits_for_the_running_pass_and_leaves_no_thread() -> None:
 
 
 def test_the_jobs_of_one_interval_start_apart() -> None:
-    """The start offsets of the hub's jobs (`spread_offsets`): the jobs of one interval start at least 150 ms apart,
-    each offset below its interval and `OFFSET_MAX_SECONDS`, the same for the same jobs in any order."""
+    """The start offsets of the hub's jobs (`spread_offsets`): the jobs of one interval start in even steps of
+    `min(interval, OFFSET_MAX_SECONDS) / n`, each offset below that span, the same for the same jobs in any order. The
+    steps are at least 150 ms wherever the span allows it, which is every interval but one second: more than six jobs
+    every second cannot be 150 ms apart within that second (`UNDER_150_MS`)."""
     found = [job for job in concat_sequences(JOBS) if isinstance(job, Job)]
     offsets = spread_offsets(found)
     assert JobRunner(found, None).offsets == offsets == spread_offsets(list(reversed(found)))
     assert set(offsets) == {job.name for job in found}
+    under = set()
     for interval in {job.interval_seconds for job in found}:
         starts = sorted(offsets[job.name] for job in found if job.interval_seconds == interval)
-        assert all(0 <= start < min(interval, OFFSET_MAX_SECONDS) for start in starts), interval
-        assert all(later - earlier >= 0.15 for earlier, later in itertools.pairwise(starts)), interval
+        span = min(interval, OFFSET_MAX_SECONDS)
+        assert all(0 <= start < span for start in starts), interval
+        steps = [later - earlier for earlier, later in itertools.pairwise(starts)]
+        assert all(abs(step - span / len(starts)) < 1e-9 for step in steps), interval
+        if span / len(starts) < 0.15:
+            under.add(interval)
+    assert under <= UNDER_150_MS
     assert no_offsets(found) == dict.fromkeys(offsets, 0.0)
+
+
+UNDER_150_MS = {1.0}
+"""The intervals whose jobs may start less than 150 ms apart: seven jobs every second take steps of 143 ms."""
 
 
 def test_the_first_pass_waits_its_offset() -> None:
