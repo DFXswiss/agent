@@ -100,6 +100,9 @@ type Read = {
   readonly total: number | null;
 } & ({ readonly status: 'loading' | 'ready' } | { readonly status: 'error'; readonly code: string });
 
+const FIRST_READ: Read = { status: 'loading', ids: [], spans: {}, next: null, total: null };
+const FIRST_CURSOR = { at: null, attempt: 0 } as const;
+
 export function TimelineAllScreen() {
   const { org, topic, name } = useTopicView();
   const { app } = useAppEnv();
@@ -113,11 +116,17 @@ export function TimelineAllScreen() {
   useEffect(() => {
     if (missing) void loadTask(app.tasks, parent).catch(() => undefined);
   }, [app, missing, parent]);
-  const [read, setRead] = useState<Read>({ status: 'loading', ids: [], spans: {}, next: null, total: null });
-  const [cursor, setCursor] = useState<{ readonly at: string | null; readonly attempt: number }>({
-    at: null,
-    attempt: 0,
-  });
+  const [read, setRead] = useState<Read>(FIRST_READ);
+  const [cursor, setCursor] = useState<{ readonly at: string | null; readonly attempt: number }>(FIRST_CURSOR);
+  // the pages read belong to one request: another topic or another epic in the address starts the list again, from its
+  // first page (adjusted while rendering, before the effect reads, React's pattern for state derived from the address)
+  const request = `${org} ${topic} ${parent ?? ''}`;
+  const [readFor, setReadFor] = useState(request);
+  if (readFor !== request) {
+    setReadFor(request);
+    setRead(FIRST_READ);
+    setCursor(FIRST_CURSOR);
+  }
   useEffect(() => {
     let live = true;
     loadTimeline(app.tasks, org, topic, { window: null, parent, cursor: cursor.at, limit: TIMELINE_PAGE }).then(

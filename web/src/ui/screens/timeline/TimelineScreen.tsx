@@ -201,10 +201,15 @@ function useTimelinePage(
 } {
   const { app } = useAppEnv();
   const [read, setRead] = useState<Read>({ status: 'loading', page: null });
-  const live = useRef(true);
+  // the ticket of the newest read: an answer writes only while its read is still the newest one of this page (a read of
+  // another period, a read again after a move, or the page gone take a new ticket), so an older read answered after a
+  // newer one is dropped
+  const newest = useRef(0);
   const from = window?.from ?? null;
   const to = window?.to ?? null;
   const reload = useCallback(async () => {
+    newest.current += 1;
+    const ticket = newest.current;
     setRead((was) => ({ status: 'loading', page: was.page }));
     try {
       const page = await loadTimeline(app.tasks, org, topic, {
@@ -212,19 +217,22 @@ function useTimelinePage(
         parent,
         limit: TIMELINE_SHOWN,
       });
-      if (live.current) setRead({ status: 'ready', page, asked: askedOf(from, to) });
+      if (ticket === newest.current) setRead({ status: 'ready', page, asked: askedOf(from, to) });
     } catch (failure) {
-      if (live.current) setRead((was) => ({ status: 'error', code: sendErrorCode(failure), page: was.page }));
+      if (ticket === newest.current) {
+        setRead((was) => ({ status: 'error', code: sendErrorCode(failure), page: was.page }));
+      }
     }
   }, [app, org, topic, from, to, parent]);
   useEffect(() => {
-    live.current = true;
     const key = parent ?? '';
     const registry = reloads.current;
+    const tickets = newest;
     registry.set(key, reload);
     void reload();
     return () => {
-      live.current = false;
+      // the reads of this request write nothing more
+      tickets.current += 1;
       registry.delete(key);
     };
   }, [reload, parent, reloads]);
