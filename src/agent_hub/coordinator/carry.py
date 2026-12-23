@@ -5,8 +5,8 @@ The owner's decision of 2026-12-17 (ADR-1153 amended): a carry-over record writt
 Review 2 of a new head when the hub proves that the task's own diff did not change. This module writes that record.
 
 - **Candidates** (`candidates`): for each review run the newest A38 review comment of the pull request's author on
-  another head (`hub.core_review`, the author's comments only, as the guard counts them); a run whose newest comment
-  reports no defect may carry over to the head.
+  another head (`hub.core_review`, the author's comments only, as the guard counts them; a row of a review record has
+  no comment and is none); a run whose newest comment reports no defect may carry over to the head.
 - **Judged** (`judge`): with the hub's read-only App (ADR-1137), never with a device. The comparison of each head with
   the base branch (`GET /repos/{repo}/compare/{base}...{sha}`) names its merge base and its own diff, the diff from the
   merge base to the head. The same tree of both heads (`GET /repos/{repo}/git/commits/{sha}`) on the same merge base -
@@ -77,9 +77,12 @@ SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
 _CANDIDATES = (
     "SELECT DISTINCT ON (run) run, comment_id, head_sha, result, at FROM hub.core_review WHERE repo_id = %s"
-    " AND number = %s AND author = %s AND head_sha IS NOT NULL AND head_sha <> %s"
+    " AND number = %s AND author = %s AND comment_id IS NOT NULL AND head_sha IS NOT NULL AND head_sha <> %s"
     " ORDER BY run, at DESC, comment_id DESC"
 )
+"""The newest review of each run of the author on another head (module docstring, "Candidates"): rows with a
+comment ID only - a row with a review record as its source (`hub.core_review.record_id`, written with the pull
+request's author while `records_decide` is on) names no comment, and a candidate is a comment."""
 OWN = "SELECT DISTINCT run FROM hub.core_review WHERE repo_id = %s AND number = %s AND head_sha = %s"
 """The review runs that have a comment of the head itself."""
 TASK_PULL = (

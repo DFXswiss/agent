@@ -1,0 +1,9 @@
+{
+  "repo": "DFXswiss/agent",
+  "number": 7,
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "checks": [
+    "e2e",
+    "load"
+  ]
+}

@@ -48,8 +48,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # 2026-12-19: the model of a Review 2 in `review_once` (7); ADR-1905: `merge_target` in a registration of
         # `github.merge`, answered with the hub's own merge request (8); WP-29b of ADR-1932: `ready_target` in a
         # registration of `github.update_pull_request`, decided and written by the hub (9); the
-        # `task_todo` of `task.complete` (10); PR-2279: `pull_page` in a registration of a pull request write (11)
-        "api": 11,
+        # `task_todo` of `task.complete` (10); PR-2279: `pull_page` in a registration of a pull request write (11);
+        # pull request records: `review_record` in a registration of `review.verdict` (12)
+        "api": 12,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -57,11 +58,13 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "release_bases": ["staging", "main"],
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
+        "finding_classes": True,  # ADR-2294: the switch of the tests' hub (every feature on)
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
-    # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8)
-    "subscriptions": {"api": 8, "shared": [], "duplicates": []},
+    # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8); ADR-1907: the switch
+    # `admin_private_accesses` (on in the tests' feature file)
+    "subscriptions": {"api": 8, "shared": [], "duplicates": [], "admin_private": True},
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
     "vm_upgrade_version": 2,
@@ -155,7 +158,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 11,
+        "api": 12,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
@@ -163,7 +166,24 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "release_bases": ["staging", "main"],
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
+        "finding_classes": True,  # ADR-2294: the switch of the tests' hub (every feature on)
     }
+
+
+def test_the_limits_name_the_switch_finding_classes_as_the_hub_runs_it(fleet: Fleet) -> None:
+    """ADR-2294: `limits.finding_classes` is the hub's switch, false while it is off, from the config alone."""
+    device, _ = fleet.platform_device()
+    app_state = fleet.hub.app.state
+    original = app_state.hub
+    switches = original.config.features
+    off = features.Switches(switches.environment, switches.on - {features.FINDING_CLASSES})
+    app_state.hub = replace(original, config=replace(original.config, features=off))
+    try:
+        answer = fleet.client(device).get("/v1/device/state").json()
+    finally:
+        app_state.hub = original
+    assert answer["limits"]["finding_classes"] is False
+    assert fleet.client(device).get("/v1/device/state").json()["limits"]["finding_classes"] is True
 
 
 def test_the_contexts_section_carries_the_object_limits(fleet: Fleet) -> None:

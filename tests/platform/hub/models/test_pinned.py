@@ -241,9 +241,9 @@ def test_the_migrated_default_takes_the_creators_current_access(keys: Keys, monk
     _dfx(keys)
     assert current(writer.id) == platform
     # ... unless the organization's subscriptions serve it (released for it, or the operator's)
-    monkeypatch.setattr(defaults, "released_in", lambda *_args: ["a release"])
+    monkeypatch.setattr(defaults, "released_in", lambda *_args, **_kwargs: ["a release"])
     assert current(writer.id) == ALLOWED[0]
-    monkeypatch.setattr(defaults, "released_in", lambda *_args: [])
+    monkeypatch.setattr(defaults, "released_in", lambda *_args, **_kwargs: [])
 
     class Granted:
         @staticmethod

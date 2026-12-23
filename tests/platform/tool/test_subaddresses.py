@@ -1,232 +1,326 @@
-"""U-TOOL-subscriptions (owner order of 2026-12-23, ADR-1892 section 6b): the agent tool names every subscription by
-its e-mail address by the rule of the web (`agent_platform.subaddresses`): the newest `subscription.address` of a record
-only from an author who may open it - an active admin for an organization's, the owner (or its agent) for a person's,
-a holder of the platform role `operator` for one of the pool -, else the sentence with its ID and why it is missing.
-Every address is invented (example.com)."""
+"""U-TOOL-subscriptions (owner order of 2026-12-23, ADR-1892 section 6c as amended): the agent tool names every
+subscription by its e-mail address by the rule of the web (`agent_platform.subaddresses`): another owner's by the
+address the hub returns with its row, opened with the organization's member key, else the hub's or the reader's reason
+with its ID and the repair; the own login of the second program by the address its token names. `subscriptions
+addresses` stores the addresses that are due, one request per record. Every address is invented (example.com)."""
 
 from __future__ import annotations
 
+import base64
+import json
 from typing import Any
 
 import pytest
 
-from agent_platform import account as account_module
-from agent_platform import subaddresses
+from agent_platform import orgsubs, subaddresses, subscriptions
 from agent_platform.errors import PlatformError
-from agent_platform.subaddresses import Book
+from agent_runner.crypto.log.state import ORG as LOG_ORG
+from agent_runner.crypto.subaddress import open_address, seal_address
 
 ORG = "0193002d-0000-7000-8000-0000000000d1"
 OTHER_ORG = "0193002d-0000-7000-8000-0000000000d2"
-ADMIN = "0193002d-0000-7000-8000-0000000000a1"
-MEMBER = "0193002d-0000-7000-8000-0000000000a2"
-AGENT = "0193002d-0000-7000-8000-0000000000a3"
-OPERATOR = "0193002d-0000-7000-8000-0000000000a4"
+USER = "0193002d-0000-7000-8000-0000000000a1"
 REC = "0193002d-0000-7000-8000-0000000000c1"
+SECOND = "0193002d-0000-7000-8000-0000000000c2"
+PROGRAM = "0193002d-0000-7000-8000-0000000000c3"
+KEY = bytes(range(32))
+OTHER_KEY = bytes(range(1, 33))
+EPOCH = 3
+
+
+class State:
+    def __init__(self, admin: bool) -> None:
+        self.admin = admin
+
+    def epoch(self, scope: str, scope_id: str) -> int:
+        assert scope == LOG_ORG
+        return EPOCH
+
+    def is_admin(self, user: str) -> bool:
+        return self.admin and user == USER
 
 
 class Log:
-    """The few facts of a verified organization log the rule reads."""
-
-    def is_admin(self, principal: str) -> bool:
-        return principal == ADMIN
-
-    def acting(self, principal: str) -> str:
-        return MEMBER if principal == AGENT else principal
+    def __init__(self, admin: bool) -> None:
+        self.state = State(admin)
 
 
-class Platform:
-    def has_role(self, user: str, role: str) -> bool:
-        return user == OPERATOR and role == "operator"
+class Account:
+    """The few parts of an opened account the module reads: the member keys of `ORG` at `EPOCH` (none of
+    `OTHER_ORG`), the verified log and the hub's answers by path; every call is recorded."""
+
+    def __init__(self, answers: dict[str, Any] | None = None, *, admin: bool = True) -> None:
+        self.user_id = USER
+        self.answers = answers or {}
+        self.calls: list[tuple[str, str, Any]] = []
+        self.key_reads: list[str] = []
+        self.admin = admin
+
+    def keys(self, org: str) -> dict[Any, bytes]:
+        self.key_reads.append(org)
+        if org != ORG:
+            raise PlatformError("hub_refused", reason="unavailable")
+        return {(LOG_ORG, ORG, EPOCH): KEY}
+
+    def org_log(self, org: str) -> Log:
+        return Log(self.admin)
+
+    def org_cred_keys(self, org: str) -> dict[int, bytes]:
+        return {1: b"c" * 32}
+
+    def call(self, method: str, path: str, body: object | None = None) -> dict[str, Any]:
+        self.calls.append((method, path, body))
+        if method == "PUT":
+            return {"written": len(body["addresses"])}  # type: ignore[index]
+        return dict(self.answers[path])
 
 
-def book(events: dict[str, list[tuple[str, str, str]]]) -> Book:
-    found = Book(orgs=sorted(events), events=events, logs={org: Log() for org in events})  # type: ignore[misc]
-    found.platform = Platform()  # type: ignore[assignment]
-    return found
+def sealed(email: str, *, record: str = REC, key: bytes = KEY, epoch: int = EPOCH) -> dict[str, Any]:
+    text = seal_address(key, org_id=ORG, epoch=EPOCH, record_id=record, email=email)
+    return {"org_id": ORG, "epoch": epoch, "sealed": text}
 
 
-def test_an_organizations_subscription_takes_only_an_admins_address_the_newest_first() -> None:
-    found = book(
-        {
-            ORG: [
-                (REC, "first@example.com", ADMIN),
-                (REC, "second@example.com", ADMIN),
-                # a member who is no admin cannot rename it; an address out of form is none
-                (REC, "member@example.com", MEMBER),
-                (REC, "no address", ADMIN),
-            ]
-        }
-    )
-    assert subaddresses.named(found, REC, ORG) == {"title": "second@example.com", "email": "second@example.com"}
+def jwt(claims: object) -> str:
+    def part(value: object) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip("=")
+
+    return f"{part({'alg': 'none'})}.{part(claims)}.sig"
 
 
-def test_a_persons_share_takes_only_its_owners_address_also_through_its_agent() -> None:
-    found = book({ORG: [(REC, "by-admin@example.com", ADMIN), (REC, "by-agent@example.com", AGENT)]})
-    assert subaddresses.named(found, REC, MEMBER)["title"] == "by-agent@example.com"
-    assert subaddresses.named(found, REC, "someone-else")["address_missing"] == "person"
+# --- naming ---------------------------------------------------------------------------------------------------------
 
 
-def test_a_pool_subscription_takes_only_an_operators_address() -> None:
-    found = book({ORG: [(REC, "pool@example.com", OPERATOR)]})
-    assert subaddresses.named(found, REC, None)["title"] == "pool@example.com"
-    # without the verified platform log nobody is known as the operator: the address is not loaded (D8), never "not
-    # stored"
-    found.platform = None
-    missing = subaddresses.named(found, REC, None)
-    assert missing == {
-        "title": f"Address not loaded (subscription {REC}) - run the command again.",
-        "address_missing": "unloaded",
+def test_a_row_of_another_owner_is_named_by_the_address_the_hub_returns_opened_with_the_member_key() -> None:
+    account = Account()
+    opener = subaddresses.Opener(account)
+    found = subaddresses.named(opener, REC, {"sealed": sealed("seat@example.com"), "missing": None}, ORG)
+    assert found == {"title": "seat@example.com", "email": "seat@example.com"}
+    # the keys of an organization are read once for every row
+    subaddresses.named(opener, SECOND, {"sealed": sealed("two@example.com", record=SECOND), "missing": None})
+    assert account.key_reads == [ORG]
+
+
+@pytest.mark.parametrize("reason", subaddresses.HUB_MISSING)
+def test_the_hubs_reason_with_the_id_and_the_repair(reason: str) -> None:
+    found = subaddresses.named(subaddresses.Opener(Account()), REC, {"sealed": None, "missing": reason}, ORG)
+    assert found["address_missing"] == reason
+    assert REC in found["title"]
+    # the tool names its own command beside the page's step; an admin's step names the organization
+    assert "agent-platform subscriptions addresses" in found["title"]
+    if reason.startswith("admins"):
+        assert f"--org {ORG}" in found["title"]
+
+
+def test_an_address_that_does_not_open_or_has_no_key_is_never_called_not_stored() -> None:
+    opener = subaddresses.Opener(Account())
+    # bound to another record: it does not open with the key (`unopened`)
+    moved = {"sealed": sealed("seat@example.com", record=SECOND), "missing": None}
+    assert subaddresses.named(opener, REC, moved, ORG)["address_missing"] == "unopened"
+    wrong = {"sealed": sealed("seat@example.com", key=OTHER_KEY), "missing": None}
+    assert subaddresses.named(opener, REC, wrong)["address_missing"] == "unopened"
+    # an epoch whose key the reader does not hold, an organization whose keys cannot be read: not loaded
+    stale = {"sealed": sealed("seat@example.com", epoch=EPOCH + 1), "missing": None}
+    assert subaddresses.named(opener, REC, stale)["address_missing"] == "unloaded"
+    elsewhere = {"sealed": {**sealed("seat@example.com"), "org_id": OTHER_ORG}, "missing": None}
+    assert subaddresses.named(opener, REC, elsewhere)["address_missing"] == "unloaded"
+    # an older hub sends none, a malformed one is no address either
+    for value in (None, {}, {"sealed": None, "missing": "nobody"}, {"sealed": {"org_id": ORG}, "missing": None}):
+        assert subaddresses.named(opener, REC, value)["address_missing"] == "unloaded", value
+
+
+def test_the_sentences_name_the_id_and_a_token_files_label() -> None:
+    assert subaddresses.missing("gone", REC)["title"].startswith(f"Subscription {REC} is no longer in your list")
+    found = subaddresses.missing("file", "operator:seat-b", label="seat-b")
+    assert found == {
+        "title": "Token file seat-b (subscription operator:seat-b) - it has no address; add the subscription under"
+        " “Add subscription” to show its address.",
+        "address_missing": "file",
     }
-
-
-def test_a_pool_subscription_where_the_operator_is_no_member_says_it_is_not_stored() -> None:
-    # Review 1 of pull request 2260 (D3): an organization's scope has no key a non-member could seal to, so the operator
-    # cannot store the address where it is no member; the row says exactly that and promises nothing
-    class Members:
-        def __init__(self) -> None:
-            self.principals: dict[str, object] = {ADMIN: object(), MEMBER: object()}
-
-        def member(self, principal: str) -> object | None:
-            return self.principals.get(principal)
-
-    members = Members()
-    found = Book(orgs=[ORG], events={ORG: []}, logs={ORG: members})  # type: ignore[dict-item]
-    found.platform = Platform()  # type: ignore[assignment]
-    outside = subaddresses.named(found, REC, None)
-    assert outside["address_missing"] == "outside"
-    assert outside["title"] == (
-        f"Address not stored (pool subscription {REC}) - the operator is no member of this organization, so its"
-        " address cannot be stored here."
-    )
-    assert "“My subscriptions”" not in outside["title"]
-    assert "coming change" not in outside["title"]
-    # once the operator is a member, the reason is the operators' again
-    members.principals[OPERATOR] = object()
-    stored = subaddresses.named(found, REC, None)
-    assert stored == {
-        "title": f"Address not stored yet (subscription {REC}) - a coming change stores it.",
-        "address_missing": "operators",
-    }
-
-
-def test_an_organization_that_could_not_be_read_says_not_loaded_never_not_stored() -> None:
-    found = book({OTHER_ORG: []})
-    found.failed = [ORG]
-    # an organization's subscription of the unread organization (an owner the reader knows: an organization, D9)
-    unread = subaddresses.named(found, REC, ORG)
-    assert unread == {
-        "title": f"Address not loaded (subscription {REC}) - run the command again.",
-        "address_missing": "unloaded",
-    }
-    # a person's share could stand in the unread organization as well
-    assert subaddresses.named(found, REC, MEMBER)["address_missing"] == "unloaded"
-
-
-def test_an_address_in_another_organizations_scope_never_names_an_organizations_subscription() -> None:
-    # the reader is a member of both: ORG's subscription is looked up in ORG's scope only, never in OTHER_ORG's (where
-    # another organization's admin wrote one); ORG is an organization of the reader, so its admins store it (D9)
-    found = book({ORG: [], OTHER_ORG: [(REC, "elsewhere@example.com", ADMIN)]})
-    missing = subaddresses.named(found, REC, ORG)
-    assert missing["address_missing"] == "admins"
-    assert missing["title"] == f"Address not stored yet (subscription {REC}) - a coming change stores it."
-    assert "elsewhere@example.com" not in str(missing)
+    # an admin's step without a known organization names the placeholder, never another organization
+    assert "--org <org_id>" in subaddresses.missing("admins", REC)["title"]
 
 
 def test_an_own_record_by_its_address_or_why_it_shows_none() -> None:
     assert subaddresses.own_title({"id": REC, "email": "own@example.com"}) == {"title": "own@example.com"}
-    none = subaddresses.own_title({"id": REC, "email": None})
-    assert (none["address_missing"], none["title"].startswith(f"No address stored (subscription {REC})")) == (
-        "none",
-        True,
+    assert subaddresses.own_title({"id": REC, "email": None})["address_missing"] == "none"
+    assert subaddresses.own_title({"id": REC, "unverifiable": "decrypt_failed"})["address_missing"] == "unverifiable"
+    assert subaddresses.own_title({"id": REC, "status": "unverifiable", "email": "x@example.com"})[
+        "address_missing"
+    ] == ("unverifiable")
+
+
+def test_the_second_programs_address_from_its_token() -> None:
+    profile = "https://api.openai.com/profile"
+    assert subaddresses.token_address(jwt({profile: {"email": "gpt@example.com"}})) == "gpt@example.com"
+    assert subaddresses.token_address(jwt({"email": "plain@example.com"})) == "plain@example.com"
+    # the profile's address wins over a plain claim; a malformed one falls back to it
+    both = {profile: {"email": "gpt@example.com"}, "email": "plain@example.com"}
+    assert subaddresses.token_address(jwt(both)) == "gpt@example.com"
+    assert subaddresses.token_address(jwt({profile: {"email": "no address"}, "email": "p@example.com"})) == (
+        "p@example.com"
     )
-    assert subaddresses.own_title({"id": REC, "status": "unverifiable"})["address_missing"] == "unverifiable"
-    assert subaddresses.missing("gone", REC)["title"].startswith(f"Subscription {REC} is no longer in your list")
+    for token in (None, 7, "pasted-token", "a.b.c", jwt(["x"]), jwt({"email": "nobody"}), "a." + "x" * 16385 + ".c"):
+        assert subaddresses.token_address(token) is None, token
 
 
-def test_the_own_keys_are_the_records_a_user_sealed_itself() -> None:
-    found = book({ORG: [(REC, "mine@example.com", AGENT), ("other", "x@example.com", ADMIN)]})
-    assert found.own_keys(MEMBER) == [REC]
+def test_the_second_programs_own_login_is_titled_from_its_opened_record() -> None:
+    assert subaddresses.program_title((PROGRAM, "gpt@example.com"), PROGRAM) == {
+        "title": "gpt@example.com",
+        "email": "gpt@example.com",
+    }
+    assert subaddresses.program_title((PROGRAM, None), PROGRAM)["address_missing"] == "program"
+    assert subaddresses.program_title("unopened", PROGRAM)["address_missing"] == "unopened"
+    # another login (a newer one stored meanwhile) or none: not loaded
+    assert subaddresses.program_title((REC, "gpt@example.com"), PROGRAM)["address_missing"] == "unloaded"
+    assert subaddresses.program_title(None, PROGRAM)["address_missing"] == "unloaded"
 
 
-def test_the_read_takes_the_newest_pages_only_and_a_flood_hides_no_trusted_address(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Review 1 of pull request 2260 (D2): the tool reads the newest `ADDRESS_PAGES` pages, as the web does; the hub's
-    # receipt check lets only the record's writers write, so a member's flood (an older hub's events) stays untrusted
-    total = account_module.ADDRESS_PAGES * account_module.PAGE + 500
-    stored: list[dict[str, Any]] = [
-        {"scope_seq": seq, "event": {"ref": REC, "author": MEMBER, "email": f"flood-{seq}@example.com"}}
-        for seq in range(1, total)
+def test_the_own_program_login_is_opened_and_its_body_cleared(monkeypatch: pytest.MonkeyPatch) -> None:
+    body = {"token": jwt({"email": "gpt@example.com"}), "kind": "oauth"}
+    monkeypatch.setattr(orgsubs, "_own_program", lambda _account: (PROGRAM, 2, body))
+    assert subaddresses.own_program(Account()) == (PROGRAM, "gpt@example.com")
+    assert body == {}
+    monkeypatch.setattr(orgsubs, "_own_program", lambda _account: None)
+    assert subaddresses.own_program(Account()) is None
+
+    def refused(_account: object) -> None:
+        raise subscriptions.Unverifiable("decrypt_failed")
+
+    monkeypatch.setattr(orgsubs, "_own_program", refused)
+    assert subaddresses.own_program(Account()) == "unopened"
+
+
+# --- storing ---------------------------------------------------------------------------------------------------------
+
+
+def _opened(account: Account, record: str, sealed_address: dict[str, Any]) -> str:
+    return open_address(KEY, org_id=ORG, epoch=EPOCH, record_id=record, sealed=sealed_address["sealed"])
+
+
+def test_the_owner_stores_what_is_due_and_what_no_longer_opens_to_its_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    entries = [
+        # due in the organization
+        {"id": REC, "kind": "claude_subscription", "sealed": [], "due": [ORG]},
+        # stored, but no longer the record's address (a login with a new account an older client did not clear)
+        {"id": SECOND, "kind": "claude_subscription", "sealed": [sealed("old@example.com", record=SECOND)], "due": []},
+        # stored and current: nothing to write
+        {"id": "0193002d-0000-7000-8000-0000000000c4", "kind": "claude_subscription", "sealed": [], "due": []},
+        {"id": PROGRAM, "kind": "openai_subscription", "sealed": [], "due": [ORG]},
     ]
-    stored.append({"scope_seq": total, "event": {"ref": REC, "author": ADMIN, "email": "admin@example.com"}})
-    asked: list[str] = []
-
-    class Author:
-        def __init__(self, principal: str) -> None:
-            self.id, self.sig = principal, "AA"
-
-    class At:
-        def __init__(self) -> None:
-            self.org = ORG
-            self.principals = {MEMBER: Author(MEMBER), ADMIN: Author(ADMIN)}
-
-    class Verified:
-        def __init__(self) -> None:
-            self.state = At()
-
-        def state_at(self, _lh: int) -> At:
-            return self.state
-
-    class Reader:
-        def org_log(self, _org: str) -> Verified:
-            return Verified()
-
-        def keys(self, _org: str) -> dict[tuple[str, str, int], bytes]:
-            return {("org", ORG, 1): b"k"}
-
-        def call(self, _method: str, target: str) -> dict[str, Any]:
-            asked.append(target)
-            before = int(target.rsplit("before=", 1)[1])
-            older = [item for item in reversed(stored) if item["scope_seq"] < before]
-            page = older[: account_module.PAGE]
-            more = len(older) > len(page)
-            return {"events": page, "next_before": page[-1]["scope_seq"] if more else None}
-
-    def checked(event: dict[str, Any], _log: Any) -> tuple[dict[str, Any], None]:
-        return {"ref": event["ref"], "author": event["author"], "lh": 1, "epoch": 1}, None
-
-    monkeypatch.setattr(account_module, "check_event", checked)
-    monkeypatch.setattr(
-        account_module, "open_event", lambda _key, event, _sig: f'{{"email":"{event["email"]}"}}'.encode()
-    )
-    found = account_module.Account.subscription_addresses(Reader(), ORG)  # type: ignore[arg-type]
-    # five requests of the newest pages, oldest first as the book reads them; the oldest 500 events are never read
-    assert len(asked) == account_module.ADDRESS_PAGES
-    assert len(found) == account_module.ADDRESS_PAGES * account_module.PAGE
-    assert found[-1] == (REC, "admin@example.com", ADMIN)
-    assert found[0][1] == "flood-501@example.com"
-    # the member's flood names nothing: the organization's subscription takes its admin's address
-    assert subaddresses.named(book({ORG: found}), REC, ORG)["title"] == "admin@example.com"
+    account = Account({"/v1/me/subscriptions": {"own_addresses": entries}})
+    listed = {
+        "subscriptions": [
+            {"id": REC, "email": "rec@example.com"},
+            {"id": SECOND, "email": "new@example.com"},
+            {"id": "0193002d-0000-7000-8000-0000000000c4", "email": "kept@example.com"},
+        ]
+    }
+    monkeypatch.setattr(subscriptions, "overview", lambda _account, named=True, addresses=None: listed)
+    monkeypatch.setattr(subaddresses, "own_program", lambda _account: (PROGRAM, "gpt@example.com"))
+    found = subaddresses.store(account, type("Args", (), {"org": None})(), None)
+    assert found == {
+        "org_id": None,
+        "written": [{"id": REC, "orgs": [ORG]}, {"id": SECOND, "orgs": [ORG]}, {"id": PROGRAM, "orgs": [ORG]}],
+        "skipped": [],
+    }
+    writes = {path: body for method, path, body in account.calls if method == "PUT"}
+    assert list(writes) == [f"/v1/subscriptions/{record}/addresses" for record in (REC, SECOND, PROGRAM)]
+    # one request per record, each address sealed for its organization, epoch and record
+    for record, email in ((REC, "rec@example.com"), (SECOND, "new@example.com"), (PROGRAM, "gpt@example.com")):
+        [item] = writes[f"/v1/subscriptions/{record}/addresses"]["addresses"]
+        assert (item["org_id"], item["epoch"], _opened(account, record, item)) == (ORG, EPOCH, email)
 
 
-def test_reading_the_book_leaves_out_an_organization_that_cannot_be_read() -> None:
-    class Account:
-        def platform(self) -> Any:
-            return Platform()
+def test_a_record_without_an_address_or_key_is_skipped_with_its_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    entries = [
+        {"id": REC, "kind": "claude_subscription", "sealed": [], "due": [ORG]},
+        {"id": SECOND, "kind": "claude_subscription", "sealed": [], "due": [OTHER_ORG]},
+    ]
+    account = Account({"/v1/me/subscriptions": {"own_addresses": entries}})
+    listed = {"subscriptions": [{"id": REC, "email": None}, {"id": SECOND, "email": "two@example.com"}]}
+    monkeypatch.setattr(subscriptions, "overview", lambda _account, named=True, addresses=None: listed)
+    found = subaddresses.store(account, type("Args", (), {"org": None})(), None)
+    assert found["written"] == []
+    assert found["skipped"] == [{"id": REC, "reason": "no_address"}, {"id": SECOND, "reason": "no_key"}]
+    assert [method for method, _path, _body in account.calls] == ["GET"]
 
-        def me(self) -> dict[str, Any]:
-            return {"orgs": [{"org_id": ORG}, {"org_id": OTHER_ORG}]}
 
-        def subscription_addresses(self, org: str) -> list[tuple[str, str, str]]:
-            if org == OTHER_ORG:
-                raise PlatformError("hub_refused", reason="unavailable")
-            return [(REC, "org@example.com", ADMIN)]
+def test_an_admin_stores_the_organizations_addresses_from_one_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    path = f"/v1/orgs/{ORG}/subscriptions?records=sealed"
+    answer = {
+        "subscriptions": [],
+        "records": [{"id": REC, "record": {"r": 1}}, {"id": SECOND, "record": {"r": 2}}],
+        "addresses": [
+            {"id": REC, "kind": "claude_subscription", "sealed": [], "due": [ORG]},
+            {"id": SECOND, "kind": "claude_subscription", "sealed": [], "due": [ORG]},
+        ],
+    }
+    account = Account({path: answer})
 
-        def org_log(self, _org: str) -> Any:
-            class Verified:
-                state = Log()
+    def open_own(_account: object, record_id: str, found: dict[str, Any], _keys: object, *, org: str) -> Any:
+        assert (found["owner_id"], org) == (ORG, ORG)
+        if record_id == SECOND:
+            raise subscriptions.Unverifiable("decrypt_failed")
+        return {}, {"email": "team@example.com", "mailbox": {"password": "x"}}
 
-            return Verified()
+    monkeypatch.setattr(subscriptions, "open_own", open_own)
+    monkeypatch.setattr("agent_platform.reader.excluded", lambda _account, _log: frozenset())
+    monkeypatch.setattr("agent_runner.crypto.log.wraps.cred_readers", lambda _states, _org, _excluded: frozenset())
+    found = subaddresses.store(account, type("Args", (), {"org": ORG})(), None)
+    assert found == {
+        "org_id": ORG,
+        "written": [{"id": REC, "orgs": [ORG]}],
+        "skipped": [{"id": SECOND, "reason": "no_address"}],
+    }
+    # one read of the organization's list, never one per record
+    assert [(method, called) for method, called, _body in account.calls] == [
+        ("GET", path),
+        ("PUT", f"/v1/subscriptions/{REC}/addresses"),
+    ]
 
-    found = subaddresses.read_book(Account())
-    assert (found.orgs, found.address(REC, ORG)) == ([ORG], "org@example.com")
+
+@pytest.mark.parametrize("case", ["opened", "owner_mismatch", "unverifiable"])
+def test_an_admin_stores_the_address_of_the_organizations_program_login_only_from_its_opened_record(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    # the program loop of `_org_emails`: a record of another owner is never opened, one that does not verify is left
+    # out, and the opened one's body is cleared once its token named the address
+    path = f"/v1/orgs/{ORG}/subscriptions?records=sealed"
+    owner = OTHER_ORG if case == "owner_mismatch" else ORG
+    answer = {
+        "subscriptions": [],
+        "records": [],
+        "program_records": [{"kind": "openai_subscription", "record": {"header": {"id": PROGRAM, "owner": owner}}}],
+        "addresses": [{"id": PROGRAM, "kind": "openai_subscription", "sealed": [], "due": [ORG]}],
+    }
+    account = Account({path: answer})
+    body = {"token": jwt({"email": "org-gpt@example.com"}), "refresh_token": "r"}
+    opened: list[str] = []
+
+    def open_record(_log: object, _readers: object, _keys: object, record: Any) -> tuple[int, dict[str, Any]]:
+        opened.append(record["header"]["id"])
+        if case == "unverifiable":
+            raise subscriptions.Unverifiable("author_not_writer")
+        return 1, body
+
+    monkeypatch.setattr(orgsubs, "_opened_org_record", open_record)
+    monkeypatch.setattr("agent_platform.reader.excluded", lambda _account, _log: frozenset())
+    monkeypatch.setattr("agent_runner.crypto.log.wraps.cred_readers", lambda _states, _org, _excluded: frozenset())
+    found = subaddresses.store(account, type("Args", (), {"org": ORG})(), None)
+    assert opened == ([] if case == "owner_mismatch" else [PROGRAM])
+    if case != "opened":
+        assert (found["written"], found["skipped"]) == ([], [{"id": PROGRAM, "reason": "no_address"}])
+        assert [method for method, _path, _body in account.calls] == ["GET"]
+        return
+    assert (found["written"], found["skipped"]) == ([{"id": PROGRAM, "orgs": [ORG]}], [])
+    assert body == {}
+    [item] = account.calls[-1][2]["addresses"]
+    assert _opened(account, PROGRAM, item) == "org-gpt@example.com"
+
+
+def test_only_an_admin_stores_an_organizations_addresses() -> None:
+    account = Account(admin=False)
+    with pytest.raises(PlatformError) as refused:
+        subaddresses.store(account, type("Args", (), {"org": ORG})(), None)
+    assert refused.value.code == "not_admin"
+    assert account.calls == []

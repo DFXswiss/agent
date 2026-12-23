@@ -303,6 +303,10 @@
           "type": "boolean",
           "description": "ADR-1892: subscriptions owned by an organization - every active admin reads the organization's credential key and manages its subscriptions alike, and moves own subscriptions to it; absent from a hub older than the feature, which a client reads as off"
         },
+        "admin_private_accesses": {
+          "type": "boolean",
+          "description": "ADR-1907: an admin's private organization uses the accesses of the organizations its owner is an active admin of - the hub places its sessions on them with the same limits and the device state names subscriptions.admin_private true, so the runner and the central relay admit such an order through their own verified logs; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
         "merge_criteria_hub": {
           "type": "boolean",
           "description": "ADR-1660 section 5 and ADR-1316 D-7: on, the hub applies the workgroup's own merge criteria, separate duties and protected branches as it keeps them, and refuses with merge_criteria while it keeps none (its own conditions never stand for them); off, the executor's assessor refuses every request with merge_criteria; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
@@ -418,6 +422,10 @@
         "github_mirror_checks_model": {
           "type": "boolean",
           "description": "ADR-2032 package S4: with github_mirror on, the job ghmirror.project also projects the stored check_run, status and workflow_run deliveries into the hub's mirror, which a consumer on the hub reads as the checks of a head; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "ci_start_action": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, \"The comments end\": a member with write rights starts the heavy checks of a pull request head as a platform action (POST /v1/workgroups/{wg}/ci-starts, the CI controller takes it through GET /v1/device/ci-starts); off, the routes answer 404 and the comment /agent-ci run is the only way; absent from a hub older than the feature, which a client reads as off"
         },
         "guest_hub_link": {
           "type": "boolean",

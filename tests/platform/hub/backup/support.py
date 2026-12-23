@@ -995,6 +995,13 @@ class Estate:
                 (new_id(), org, wg, "a" * 40, writer.id, new_id(), "c" * 40, now, now, now),
             ),
             (
+                # a refused start of heavy checks, every column filled (migration 20261223180000_ci_start)
+                "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, reason,"
+                " created_at, ended_at, device_id) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, %s, ARRAY['e2e'], %s,"
+                " 'refused', 'unknown_check', %s, %s, %s)",
+                (new_id(), org, wg, "a" * 40, writer.id, now, now, new_id()),
+            ),
+            (
                 # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
                 "INSERT INTO hub.merge_operation (operation_id, wg_id, task_id, actor_id, repo, number, head_sha,"
                 " epoch, tag, answer, at) VALUES (%s, %s, %s, %s, 'dfxswiss/agent', 7, %s, 1, %s, %s::jsonb, %s)",
@@ -1598,6 +1605,12 @@ class Estate:
                 "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
                 " updated_at) VALUES (%s, %s, %s, %s, 'done', %s)",
                 (self.transfer, self.org_subscription, writer.id, org, now),
+            ),
+            # its address sealed for the org's members (ADR-1892 section 6c)
+            (
+                "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at)"
+                " VALUES (%s, %s, 1, %s, 'written', %s, %s)",
+                (self.org_subscription, org, "A" * 496, writer.id, now),
             ),
             # a further mailbox of the writer and its release (KOR-74, ADR-099)
             (

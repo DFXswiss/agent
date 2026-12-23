@@ -1209,6 +1209,11 @@
               "minItems": 0,
               "maxItems": 10000
             },
+            "admin_private": {
+              "type": "boolean",
+              "const": true,
+              "description": "ADR-1907: the switch admin_private_accesses, named only while it is on (absent while it is off, as from an older hub) - true: the runner and the central relay admit an order of a session of an admin's private organization (private, its owner the only active user member) on a subscription the row releases for an organization its owner is an active admin of in the verified logs, while the sealed use allows that organization; absent (the switch off, or an older hub): they check as before. Sent to every device; the hub orders such an access only to a device whose runner announced model.admin_private"
+            },
             "shared": {
               "type": "array",
               "items": {
@@ -1437,7 +1442,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition; 10 (pull-request-records.md, switch task_todos): the hub also takes task_todo in a registration of task.complete and answers todo with the refusal while the task has open to-dos; 11 (PR-2279): the hub also takes pull_page in a registration of github.create_pull_request and github.update_pull_request and answers the address of the pull request's page without its number while its switch pull_page_link is on"
+              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition; 10 (pull-request-records.md, switch task_todos): the hub also takes task_todo in a registration of task.complete and answers todo with the refusal while the task has open to-dos; 11 (PR-2279): the hub also takes pull_page in a registration of github.create_pull_request and github.update_pull_request and answers the address of the pull request's page without its number while its switch pull_page_link is on; 12 (pull-request-records.md, switch pull_records): the hub also takes review_record in a registration of review.verdict and stores the review record or refuses it with its reason"
             },
             "subagent_max_depth": {
               "$ref": "../common.json#/$defs/count"
@@ -1478,6 +1483,10 @@
             "pull_page_link": {
               "type": "boolean",
               "description": "PR-2279: the hub's switch pull_page_link; the device's rule of pull request texts skips a first line that is the address of the pull request's page only while it is true. Absent (an older hub): off, the rule as before"
+            },
+            "finding_classes": {
+              "type": "boolean",
+              "description": "ADR-2294: the hub's switch finding_classes; the guard's code on the device reads a second review run by its merge_blockers block only while it is true. Absent (an older hub): off, the reading as before"
             }
           },
           "required": [

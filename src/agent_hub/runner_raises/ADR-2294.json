@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner ignores finding_classes of the device state, so while the switch is on its pre-check, approval gate and review rule refuse every Review 2 comment that carries merge_blockers and it never registers the count"}

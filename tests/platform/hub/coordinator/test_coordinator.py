@@ -1653,9 +1653,13 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
             return SimpleNamespace(data=answers[path], has_next=False)
 
     raised: list[Exception] = []
+    switched: list[bool] = []
 
-    async def build(_read: Any, name: str, number: int, *, protected: Any, now: Any, triage: bool) -> hubfacts.Built:
+    async def build(
+        _read: Any, name: str, number: int, *, protected: Any, now: Any, triage: bool, **named: Any
+    ) -> hubfacts.Built:
         assert (name, number, triage) == (REPO, NUMBER, True)  # the coordinator's pull request: the triage of 1467 too
+        switched.append(named.get("classes") is True)  # Review 1 of #2294 (D3): the switch from the features
         if raised:
             raise raised.pop()
         return hubfacts.Built(HEAD, "develop", {"checks": "pending"}, hubfacts.Checked(True))
@@ -1679,6 +1683,9 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
     kept = run(switches)
     assert kept["facts"] == {"checks": "pending", "conflict_paths": {"paths": ["src/a.py"], "total": 1}}
     assert asked == list(answers)
+    # ADR-2294: `build_due` takes the switch `finding_classes` from the features, none without them
+    assert features.FINDING_CLASSES in switches.on  # the tests' hub has every feature on
+    assert switched == [False, True]
     with ops.hub.pool.connection() as connection:
         found = store.facts(connection, UUID(task), switches, now)
     assert found is not None
@@ -1688,6 +1695,8 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
         raised.append(error)
         assert run(switches)["failure"] == code
     assert asked == list(answers)
+    run(features.Switches(switches.environment, switches.on - {features.FINDING_CLASSES}))
+    assert switched[-1] is False  # the switch off: the build is asked as before
 
 
 def test_a_due_pull_request_outside_the_reader_s_scope_is_neither_built_nor_kept(
@@ -1734,7 +1743,9 @@ def test_a_due_pull_request_outside_the_reader_s_scope_is_neither_built_nor_kept
         assert [str(item.repo_id) for item in hubfacts.due(connection, now, 1, repos=[UUID(repo)])] == [repo]
     built: list[str] = []
 
-    async def build(_read: Any, name: str, number: int, *, protected: Any, now: Any, triage: bool) -> hubfacts.Built:
+    async def build(
+        _read: Any, name: str, number: int, *, protected: Any, now: Any, triage: bool, **_named: Any
+    ) -> hubfacts.Built:
         built.append(name)
         return hubfacts.Built(HEAD, "develop", {"checks": "pending"}, hubfacts.Checked(True))
 

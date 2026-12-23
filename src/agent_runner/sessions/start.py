@@ -69,8 +69,14 @@ from psycopg_pool import PoolTimeout
 from agent_runner import decisions
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient
-from agent_runner.guestlink.errors import GuestError, GuestProtocolError, GuestRefused, GuestUnreachable
-from agent_runner.model import access, ordered, provision, relay, selection
+from agent_runner.guestlink.errors import (
+    GuestError,
+    GuestProtocolError,
+    GuestRefused,
+    GuestUnreachable,
+    credential_not_taken,
+)
+from agent_runner.model import access, ordered, orders, provision, relay, selection
 from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
 from agent_runner.queries import refetch
@@ -768,29 +774,49 @@ class Starter:
     ) -> None:
         """Put the session's credential to its guest; the relay form (ADR-538 section 3a, `model.relay`) waits for the
         hub's grant for the boot key the guest `reported` (`sessions.bootkey`) first and fails the start
-        `model_access_unavailable` without one."""
-        if "relay" in credential:
-            try:
-                credential = await relay.ready(self.env, session_id, credential, reported)
-            except relay.NoGrant:
-                raise StartFailed(access.UNAVAILABLE) from None
-        try:
-            answer = await guest.put_credential(session_id, credential)
-        except GuestUnreachable:
-            raise StartFailed("guest_unreachable") from None
-        except GuestError as error:
-            raise StartFailed("sandbox_failed", failure.guest_details("credential", error)) from None
-        if "relay" in credential and not await relay.answered(self.env, session_id, answer):
-            # the guest's control process started again between the answer and the provisioning: a new key, a new grant
+        `model_access_unavailable` without one.
+
+        The stamp `model.ordered._resolved` proposed (`access.Provisions.proposed`) is taken here: without one nothing
+        is sent and the start fails `model_access_unavailable` (no delivery without a holder to write ahead). It is
+        published as installed (`Provisions.stamps`) only once the guest confirmed the delivery and its holder was
+        kept; every other exit - a refusal, a lost answer, a failed record, a cancellation - leaves no stamp, so a
+        renewal, a purge or a reprovisioning decides on the holder the session's row keeps (`access.held`), which the
+        write-ahead made true for every outcome."""
+        found = access.provisions(self.env.context)
+        stamp = found.proposed.pop(session_id, None)
+        found.stamps.pop(session_id, None)
+        if stamp is None:
             raise StartFailed(access.UNAVAILABLE)
-        # the guest took the delivery: its holder is kept with the session (`access.keep_held`), which a renewal
-        # whose stamp a restart of the daemon lost compares with (`model.gateways._same_holder_kept`)
-        stamp = access.provisions(self.env.context).stamps.get(session_id)
-        # the stamp `model.ordered._resolved` stored is there: only a withdrawal drops it (`model.gateways._withdraw`),
-        # which never reaches a start (`on_purge` skips the sessions whose start runs), and a resume delivers only
-        # under the session's lock while its session was not withdrawn (`prompts.resume.Resumer._withdrawn`)
-        assert stamp is not None
-        await access.keep_held(self.env, session_id, access.holder_of(stamp))
+        holder = access.holder_of(stamp)
+        try:
+            if "relay" in credential:
+                try:
+                    credential = await relay.ready(self.env, session_id, credential, reported)
+                except relay.NoGrant:
+                    raise StartFailed(access.UNAVAILABLE) from None
+            # the write-ahead of every delivery (`access.before_delivery`, as `model.gateways._deliver`): the holder and
+            # access kind the session's row keeps are true whatever the outcome - also when the guest takes it and the
+            # daemon stops before its record, or the record fails; a renewal without a stamp compares with them
+            # (`model.gateways._same_holder_kept`)
+            before = await access.before_delivery(self.env, session_id, holder, stamp.access)
+            try:
+                answer = await guest.put_credential(session_id, credential)
+            except GuestUnreachable:
+                raise StartFailed("guest_unreachable") from None
+            except GuestError as error:
+                if credential_not_taken(error):
+                    await access.after_refusal(self.env, session_id, before, holder, stamp.access)
+                raise StartFailed("sandbox_failed", failure.guest_details("credential", error)) from None
+            if "relay" in credential and not await relay.answered(self.env, session_id, answer):
+                # the guest's control process started again between the answer and the provisioning: a new key, a new
+                # grant
+                raise StartFailed(access.UNAVAILABLE)
+            await access.keep_held(self.env, session_id, holder, stamp.access)
+        except BaseException:
+            found.stamps.pop(session_id, None)  # nothing confirmed is installed: the row's holder decides
+            raise
+        found.stamps[session_id] = stamp
+        orders.provisioned(self.env.context, session_id, stamp.operator, self.env.wall())
 
     async def _stop_guest(self, session_id: str) -> None:
         with contextlib.suppress(Exception):

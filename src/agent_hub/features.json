@@ -345,6 +345,14 @@
         "local": false
       }
     },
+    "admin_private_accesses": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "pulls_one_page": {
       "environments": {
         "dev": true,
@@ -527,6 +535,14 @@
         "stg": false,
         "prd": false,
         "local": true
+      }
+    },
+    "ci_start_action": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
       }
     },
     "guest_hub_link": {

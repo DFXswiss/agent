@@ -717,6 +717,28 @@ def test_a_pull_request_whose_task_fell_back_asks_the_guard_to_count_the_base_mo
     assert asked == [{"fell_back": True}, {}]
 
 
+def test_the_switch_finding_classes_asks_the_guard_to_read_merge_blockers(
+    rules: Rules, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2294 (D3): `build` with `classes` (the switch `finding_classes` on) asks the guard to read a v2
+    Review 2 by its `merge_blockers` (`rules.guard.guarded`, `classes`); without it the guard is asked as before."""
+    asked: list[dict[str, Any]] = []
+
+    async def guarded(*_: Any, **named: Any) -> Any:
+        asked.append(named)
+        return SimpleNamespace(
+            draft_hold="none", review1="clean", review2="clean", bodies=rules.bodies, ready_hold=rules.ready_hold
+        )
+
+    modules = rules.modules()
+    monkeypatch.setattr(hubfacts, "_rules", lambda: {**modules, "guard": SimpleNamespace(guarded=guarded)})
+    protected = (".github/workflows/**",)
+    asyncio.run(hubfacts.build(world(), REPO, NUMBER, protected=protected, now=NOW, classes=True))
+    asyncio.run(hubfacts.build(world(), REPO, NUMBER, protected=protected, now=NOW, fell_back=True, classes=True))
+    build(world())
+    assert asked == [{"classes": True}, {"fell_back": True, "classes": True}, {}]
+
+
 def test_the_kept_fact_whether_the_review_2_model_was_decided(rules: Rules) -> None:
     """Review 2 of #1939: the guard's reader counts a Review 2 of any model while the approval policy does not load
     (`rules.guard._model`); the build keeps that, so the Ready rule refuses `review_unreadable`."""
