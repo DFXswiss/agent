@@ -155,7 +155,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
     "auto-release-pr.yaml": "e3ac7fa9a82c44690d20f55ebd3d77842c6a33b750968779950522e2ba1546d2",
-    "platform-release-source.yml": "16f5cf5b010bc42c7acd29f380e928a1dc77517d9ec5cdb02e0daaf24be9a893",
+    "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
     RELEASE_GATE_FILE: "1003da452724c1ecc1ae16ae56f30dd9e299d3c76d96e3bdec9bb1e3b9c50266",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
@@ -175,7 +175,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "389077a7c5db695df250ec3ab2f822e5518db065e97a1cddeaefdcccf924dfd8",
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
-    f"{WF}platform-release-source.yml": "2e9f89dc01f251cfa10243b4fb04715eaa97adc740db5cb978a6c0d51ac5ee2f",
+    f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
     f"{WF}{RELEASE_GATE_FILE}": "9ad8a52ac4b8b7e77fca630a18b02a48a6b89c46a89226d579ded04468bd3df8",
     f"{WF}{RELEASE_SUITES_FILE}": "22d6ae25d18161a278962cd686168ac9d9fc01848e05f0c0fcef2df5a8340b65",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
@@ -4766,7 +4766,10 @@ def test_the_release_source_check_runs_on_the_dispatched_head_and_not_on_ready()
     assert "ready_for_review" not in on["pull_request"]["types"]
     assert on["workflow_dispatch"]["inputs"]["pr"]["required"] is True
     assert data["permissions"] == {"contents": "read", "pull-requests": "read"}
-    first, checkout, ancestry = data["jobs"]["source"]["steps"]
+    first, checkout, ancestry, status = data["jobs"]["source"]["steps"]
+    # a dispatched run reports as the required status, since GitHub does not evaluate its check run for a required check
+    assert status == dispatch_status.release_source_final()
+    assert data["jobs"]["source"]["permissions"] == dispatch_status.RELEASE_SOURCE_PERMISSIONS
     head = "${{ github.event.pull_request.head.sha || github.sha }}"
     assert first["env"]["HEAD_SHA"] == head
     assert first["env"]["PR"] == "${{ github.event.pull_request.number || inputs.pr }}"
@@ -5520,8 +5523,11 @@ RELEASE_SOURCE_RULE = (
     "posted by a schedule sweep instead, which this change does not build. GitHub holds the `pull_request` run of a "
     "pull request the workflow token opened until a person approves it, so the release automation starts the check "
     "right after it opened a release pull request, by a dispatch on the head branch with the pull request's number; "
-    "the dispatched run fails when the pull request's head is no longer the commit it checks. Marking a release pull "
-    "request ready for review starts no run of the check: the result of its head stands already."
+    "the dispatched run fails when the pull request's head is no longer the commit it checks. GitHub does not "
+    "evaluate the check run of a dispatched run for a required check, so the dispatched run posts its result last as "
+    "the commit status `release source branch` on the commit it checked, which the rulesets of `staging` and `main` "
+    "evaluate. Marking a release pull request ready for review starts no run of the check: the result of its head "
+    "stands already."
 )
 OLD_BRANCH_RULE = (
     "A branch created before this rule carries the old workflow files until it takes `develop`. The `pull_request` "

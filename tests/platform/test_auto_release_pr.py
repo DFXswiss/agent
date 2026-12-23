@@ -129,7 +129,7 @@ def released(tmp: Path) -> Origin:
 
 
 def run(
-    tmp: Path, origin: Origin, sha: str, create: str = "ok", opened: tuple[str, ...] = (), dispatch: str = "ok"
+    tmp: Path, origin: Origin, sha: str, *, create: str = "ok", opened: tuple[str, ...] = (), dispatch: str = "ok"
 ) -> tuple[int, str, Path]:
     """Run the step as the runner does (`bash -e -o pipefail`, the step's env) in an empty work directory."""
     origin.publish()

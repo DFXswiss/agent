@@ -276,6 +276,7 @@ The review does not change files.
   Removing its runner would need a commit status posted by a schedule sweep instead, which this change does not build.
   GitHub holds the `pull_request` run of a pull request the workflow token opened until a person approves it, so the release automation starts the check right after it opened a release pull request, by a dispatch on the head branch with the pull request's number;
   the dispatched run fails when the pull request's head is no longer the commit it checks.
+  GitHub does not evaluate the check run of a dispatched run for a required check, so the dispatched run posts its result last as the commit status `release source branch` on the commit it checked, which the rulesets of `staging` and `main` evaluate.
   Marking a release pull request ready for review starts no run of the check: the result of its head stands already.
   A branch created before this rule carries the old workflow files until it takes `develop`.
   The `pull_request` runs of its pull request (without a merge conflict; with one, GitHub starts no `pull_request` run at all) use the workflow files of the merge commit GitHub computed for the pull request, not those of the tip of `develop`.
