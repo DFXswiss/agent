@@ -473,6 +473,8 @@ def test_an_ended_link_is_removed_and_one_a_newer_sign_in_wrote_stays(guest: Gue
         path.write_text(newer, encoding="utf-8")
 
     guest.transport.on_request = signed_in_meanwhile
+    # a fresh refusal: the first report read the body of the one before, as a real answer is read once
+    guest.transport.answers["/v1/guest/health"] = [refusal(401, "key_revoked")]
     guest.program.cmd_report()  # the report of the old link is answered `key_revoked` after the newer link was written
     assert path.read_text(encoding="utf-8") == newer
 
@@ -619,8 +621,8 @@ def test_a_sign_in_held_back_is_sent_again_after_the_hubs_delay_within_the_deadl
     request bounded by the time the sign-in's one deadline leaves."""
     clock = Clock(guest)
     guest.transport.on_request = lambda _timeout: None  # the hub answers at once
-    held = refusal(429, "rate_limited", retry_after=2)
-    guest.transport.answers["/v1/guest/enroll"] = [held, held, {"link": LINK, "report_s": 30}]
+    held = [refusal(429, "rate_limited", retry_after=2) for _ in range(2)]  # one answer per request, as a real hub's
+    guest.transport.answers["/v1/guest/enroll"] = [*held, {"link": LINK, "report_s": 30}]
     guest.ask(GRANT)
     assert clock.slept == [2, 2]
     assert guest.transport.timeouts == [8.0, 6.0, 4.0]
@@ -641,8 +643,8 @@ def test_delayed_refusals_and_then_a_slow_hub_end_the_sign_in_at_its_deadline(
         clock.now += timeout if len(guest.transport.requests) == 3 else 0.5  # the third waits out its time
 
     guest.transport.on_request = answered
-    held = refusal(429, "rate_limited", retry_after=3)
-    guest.transport.answers["/v1/guest/enroll"] = [held, held, urllib.error.URLError("timed out")]
+    held = [refusal(429, "rate_limited", retry_after=3) for _ in range(2)]  # one answer per request, as a real hub's
+    guest.transport.answers["/v1/guest/enroll"] = [*held, urllib.error.URLError("timed out")]
     guest.ask(GRANT)
     assert clock.slept == [3, 3]
     assert guest.transport.timeouts == [8.0, 4.5, 1.0]

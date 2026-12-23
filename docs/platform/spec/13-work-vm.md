@@ -1187,6 +1187,7 @@ machine-id at first boot (cloud-init new instance-id).
   That includes an answer without an `expires_at` that is a real time: the device then hands no code rather than choose a lifetime of its own.
   A code counts as handed over only when the VM's ask with it answered.
   Once a waiting ask took a code, the device asks the hub for no further code of that VM until the code's `expires_at` from the hub's answer has passed, whether that ask answered, failed, raised or was cancelled (`code_until`).
+  The device's own wall clock decides that `expires_at` has passed; the hub took the signed request that gave the code only with the device's time within `TIME_WINDOW_SECONDS` of its own (`agent_hub.auth.gate`, 120 s), so the wait differs from the code's lifetime by at most that window either way.
   A code no waiting ask took binds nothing and is asked for again in the next pass, unless the hub names an enrolled link of the VM.
   A hub without the route of a new link (`404`) is not asked again for that VM.
   The hub's state read decides whether a VM holds its link: a running VM the hub names no enrolled link of gets a new code once no code handed to it is still within its lifetime, also one that keeps a link the hub names no more (the link ended, or no report came for 10 minutes); the device decides nothing by itself.

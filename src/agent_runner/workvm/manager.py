@@ -1222,8 +1222,12 @@ class WorkVms:
         self.code_until: dict[str, datetime] = {}
         """Per running VM the end of the lifetime the hub named for the last code the device handed into an ask of it
         (`GuestGrant.expires_at`, `_ask`): no further code is asked for the VM before it, so a VM whose guest cannot
-        sign in costs at most one code per code lifetime (Review 1 of #2336 at aa314625). Kept only for running VMs,
-        dropped once the hub names an enrolled link of the VM, once the end passed and with the VM's deletion."""
+        sign in costs at most one code per code lifetime (Review 1 of #2336 at aa314625). The device's own wall clock
+        (`Deps.now`) decides that the hub's end has passed (`_code_pending`); the hub took the signed request that gave
+        the code only with the device's time within `agent_hub.auth.gate.TIME_WINDOW_SECONDS` of its own, so the wait
+        differs from the code's lifetime by at most that window either way (Review 1 of #2336 at 7b5fdb60). Kept only
+        for running VMs, dropped once the hub names an enrolled link of the VM, once the end passed and with the VM's
+        deletion."""
         self.asked: dict[str, datetime] = {}
         """Per running VM the time it last answered an ask of the health pass itself (ML-06: a VM the hub reads `live`
         is asked again the hub's `GuestState.own_ask_max_s` after it; a failed ask removes the time, so the VM is asked
