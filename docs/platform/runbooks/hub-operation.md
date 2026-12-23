@@ -206,17 +206,17 @@ While the containment of ADR-1759 section 0 holds, a DEV or STG hub leaves `AGEN
 
 While the switch `github_delivery_ledger` of `src/agent_hub/features.json` is on, the job `deliveryledger.compare` compares, every 30 seconds, the list of deliveries of each webhook of a GitHub App the hub holds the key of (the reader App of §2.1, and "DFX Agent" while its provider is verified) with the stored deliveries.
 It asks GitHub for nothing: a missing delivery stays an open gap until a person redelivers it from GitHub's "Recent Deliveries" (GitHub does not deliver a failed delivery again by itself), else it closes `expired` after GitHub's three days; the redelivery by the hub is package S1c.
-The switch is activated only after S1c is merged: without the redelivery every failed delivery keeps its hook unhealthy until a person redelivers it or three days pass.
+Its activation beyond the development hub follows S1c: without the redelivery every failed delivery keeps its hook unhealthy until a person redelivers it or three days pass.
 It needs no setting of its own: it lists with the App's JWT, which needs no permission; the owners' webhooks stay unlisted until the owner decides O-3 of `github-request-inventory.md`.
 `GET /v1/platform/github-mirror` (platform admins) shows each hook with `healthy`, its `reasons`, how far its list was compared (`compared_through`), its open gaps and the newest of them.
-A hook's first walk, after the switch is turned on, starts at the hub's newest stored delivery less 10 minutes: deliveries GitHub lists from before that are not compared; if an incident before the switch lost deliveries, they come back through the reader's reconciliation (§2.1), not through the ledger.
+A hook's first walk, after the switch is turned on, starts at the hub's newest stored delivery less 10 minutes: deliveries GitHub lists from before that are not compared, also by later walks; if an incident before the switch lost deliveries, they come back through the reader's reconciliation (§2.1), not through the ledger.
 The job yields to the App's other uses: below 1 000 remaining points of the App's JWT limit it sends nothing (`error.code` `throttled`), and for "DFX Agent" also while the provider's rate guard admits no request (a low window of the provider's own answers); a rate limit answer to its own request holds only the job, and without GitHub's rate headers it reads one page a pass (`budget_unknown`).
 
 - `agent-hub-github-hook-unhealthy` with the reason `signature`: GitHub signs the webhook's deliveries with a secret no active hook of the hub holds.
   Set the App's webhook secret at GitHub to the secret of the hook the hub issued for it (§ "Hooks" of `03-api.md` section 4.17), then redeliver the refused deliveries from GitHub's "Recent Deliveries" (the route names them); each gap closes when its delivery arrives.
 - The reason `missing`: deliveries GitHub could not deliver are open (the route names them); it stays until each arrives or is older than GitHub's three days.
   Check that the route answers GitHub (§6, the hub's health), then redeliver them from GitHub's "Recent Deliveries"; the reader's reconciliation (§2.1) keeps the core repositories current meanwhile.
-- The reason `unstored`: GitHub lists an answer `2XX` for a delivery the hub does not hold (the route answers `2XX` only after the delivery is stored).
+- The reason `unstored`: GitHub lists an answer `2XX` for a delivery the hub does not hold (the route answers `2XX` only after the delivery is stored); it counts as missing like a failed delivery, also toward an import.
   Check that the App's webhook URL at GitHub is this hub's route and no other receiver's, then redeliver the deliveries the route names; each gap closes when its delivery arrives.
 - The reasons `not_compared` and `list_failed`: the list was not read within 90 seconds; `error.code` of the route names why.
   `hook_missing`: the App has no webhook at GitHub; `rate_limited`: the App's own limit; `throttled`: the job yields to the App's other uses; `unauthorized`: its key; `cursor_refused`: GitHub refused the walk's cursor twice in one pass.
@@ -224,7 +224,7 @@ The job yields to the App's other uses: below 1 000 remaining points of the App'
   `not_compared` on a hook the route does not show means an App the hub is configured for is not compared at all: its provider is refused or unverified, or its installation's setting is incomplete.
 - The reason `import`: a walk asked for an import within the last 10 minutes; it clears by itself.
 - The reason `budget_unknown`: GitHub's answers named no remaining budget of the App; the job reads one page a pass until they do, so a hook listing more than about 4 000 attempts an hour falls behind and shows `not_compared` as well.
-- `agent-hub-github-deliveries-lost`: a delivery is gone for good (`expired`: it did not arrive within GitHub's three days) or an import was asked for (`import`: more than 2 000 missing in one walk, more than 2 000 refused for a wrong secret once the secret works again, or no complete walk for three days).
+- `agent-hub-github-deliveries-lost`: a delivery is gone for good (`expired`: it did not arrive within GitHub's three days) or an import was asked for (`import`: more than 2 000 missing (failed or unstored) in one walk, more than 2 000 refused for a wrong secret once the secret works again, or no complete walk for three days).
   Until the import of package S3 exists, the reader's reconciliation of the core repositories (§2.1) brings their state back; name the hook and the time in the incident.
 
 ## 3. Database and start

@@ -131,6 +131,7 @@ class Scene:
             "walk_cursor",
             "walk_missing",
             "walk_accepted_at",
+            "first_floor",
             "error",
             "import_reason",
             "import_since",
@@ -263,6 +264,7 @@ def test_a_delivery_refused_for_its_size_or_its_owner_is_settled(scene: Scene) -
     assert gaps[large.delivery.delivery_id] == (large.delivery.delivery_id, "size", 413, "settled")
     assert gaps[foreign.delivery.delivery_id] == (foreign.delivery.delivery_id, "owner", 403, "settled")
     assert scene.reasons() == []
+    assert ledger.STATS.closed == {(HOOK, "settled"): 2}  # counted as closed `settled` as they open
 
 
 def test_a_hook_that_fails_every_delivery_is_unhealthy_until_its_gaps_expire(scene: Scene) -> None:
@@ -912,10 +914,21 @@ def test_an_import_the_deadline_cuts_short_is_finished_by_the_next_pass(
     assert health["import_since"] is not None
     assert health["open_failed"] == ledger.MAX_MISSING + 1 - store.BATCH  # one batch before the deadline
     scene.source.on_page = None
+    # delta review item 2: a failed delivery listed after the cut import's walk ended, before its resume, stays open
+    scene.watch.hub.clock.advance(1)
+    newer = scene.push(drop=True, after="f" * 40)
+    status, body, link = scene.source.page(None)
+    with scene.watch.hub.app.state.hub.pool.connection() as connection:
+        opened = ledger.compare_page(
+            connection, HOOK, listing.parse_page(status, body, link).attempts[:1], scene.watch.hub.clock()
+        )
+    assert opened == ["failed"]
     scene.later()
     health = scene.health()
-    assert (health["open_failed"], health["import_since"]) == (0, None)
-    assert {row[3] for row in scene.gaps()} == {"import"}
+    assert (health["open_failed"], health["import_since"]) == (1, None)
+    gaps = {row[0]: row[3] for row in scene.gaps()}
+    assert gaps.pop(newer.delivery.delivery_id) is None
+    assert set(gaps.values()) == {"import"}
 
 
 def test_a_listed_answer_2xx_the_hub_does_not_hold_is_an_unstored_gap(scene: Scene) -> None:
@@ -1009,12 +1022,148 @@ def test_a_list_request_that_fails_mid_pass_keeps_the_pages_already_compared(
     assert health["error"] == "unreachable"
     assert health["walk_cursor"] is not None
     assert health["walk_missing"] == listing.PER_PAGE
+    assert "list_failed" in scene.reasons()  # the save and the failure share one time (delta review item 3)
     pages = scene.source.pages
     scene.source.failure = None
     scene.later()
     assert scene.source.pages - pages == 2  # from the kept cursor: the two pages left
     assert scene.health()["walk_cursor"] is None
     assert scene.health()["open_failed"] == 250
+
+
+def test_a_budget_that_drops_below_the_floor_mid_walk_keeps_the_walk(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Delta review item 1: the pages compared before the budget dropped below `BUDGET_FLOOR` stay with the walk
+    (cursor, count, accepted delivery), the hook shows `throttled`, and the next pass goes on."""
+    monkeypatch.setattr(ledger, "WALK_PAGES", 5)
+    scene.push()
+    scene.run()
+    scene.down = True
+    for index in range(1, 251):
+        scene.push(after=f"{index:040x}")
+    scene.down = False
+    scene.watch.hub.clock.advance(1)
+    scene.push(after="c" * 40)  # accepted, on the walk's first page
+    calls = [0]
+
+    def budget(now: float) -> int:
+        del now
+        calls[0] += 1
+        return ledger.BUDGET_FLOOR - 1 if calls[0] == 2 else READING  # low after the first page
+
+    scene.source.budget = budget  # type: ignore[method-assign]
+    pages = scene.source.pages
+    scene.later()
+    health = scene.health()
+    assert scene.source.pages - pages == 1
+    assert health["error"] == "throttled"
+    assert health["walk_cursor"] is not None
+    assert health["walk_missing"] == listing.PER_PAGE - 1
+    assert health["walk_accepted_at"] is not None
+    assert "list_failed" in scene.reasons()
+    scene.later()
+    health = scene.health()
+    assert (health["walk_cursor"], health["error"], health["open_failed"]) == (None, None, 250)
+
+
+def _past_deadline_on_the_next_page(scene: Scene) -> None:
+    """The next list answer arrives after the pass's deadline: the walk ends, its import stops after one batch."""
+    start = scene.source.pages
+    scene.source.on_page = lambda: scene.watch.hub.clock.advance(
+        ledger.DEADLINE_SECONDS + 1 if scene.source.pages == start + 1 else 0
+    )
+
+
+def test_a_wrong_secret_import_cut_in_its_failed_part_is_finished_by_the_next_pass(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Delta review item 1: the deadline cuts the import's `failed` part, so its `signature` part waits as well; the
+    next pass closes both kinds before anything else (its own list request fails here, so only the resume closes)."""
+    monkeypatch.setattr(ledger, "MAX_MISSING", 3)
+    monkeypatch.setattr(ledger, "WALK_PAGES", 30)
+    for index in range(4):
+        scene.push(secret=b"\x01" * 32, after=f"{index:040x}")
+    scene.run()
+    scene.watch.hub.clock.advance(1)
+    for index in range(store.BATCH + 10):
+        scene.push(drop=True, after=f"{100 + index:040x}")
+    scene.push(after="c" * 40)  # accepted: the secret works again
+    _past_deadline_on_the_next_page(scene)
+    scene.later()
+    health = scene.health()
+    assert health["import_reason"] == "missing"
+    assert (health["import_since"] is not None, health["import_before"] is not None) == (True, True)
+    assert (health["open_failed"], health["open_signature"]) == (10, 4)
+    scene.source.on_page = None
+    scene.source.failure = "unreachable"
+    scene.later()
+    health = scene.health()
+    assert (health["open_failed"], health["open_signature"]) == (0, 0)
+    assert (health["import_since"], health["import_before"]) == (None, None)
+
+
+def test_a_pass_with_only_the_signature_part_of_an_import_pending_closes_it(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Delta review item 1: the `failed` part finished, the deadline cut the `signature` part; the next pass resumes
+    with `import_before` alone."""
+    monkeypatch.setattr(ledger, "MAX_MISSING", 3)
+    monkeypatch.setattr(ledger, "WALK_PAGES", 30)
+    for index in range(store.BATCH + 10):
+        scene.push(secret=b"\x01" * 32, after=f"{index:040x}")
+    scene.run()
+    scene.watch.hub.clock.advance(1)
+    for index in range(4):
+        scene.push(drop=True, after=f"{100 + index:040x}")
+    scene.push(after="c" * 40)
+    _past_deadline_on_the_next_page(scene)
+    scene.later()
+    health = scene.health()
+    assert (health["import_since"], health["import_before"] is not None) == (None, True)
+    assert (health["open_failed"], health["open_signature"]) == (0, 10)
+    scene.source.on_page = None
+    scene.source.failure = "unreachable"
+    scene.later()
+    health = scene.health()
+    assert (health["open_signature"], health["import_before"]) == (0, None)
+
+
+def test_unstored_gaps_count_as_missing_and_an_import_closes_them(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Delta review item 4: `unstored` gaps count toward `MAX_MISSING` like `failed` ones and close at the import."""
+    monkeypatch.setattr(ledger, "MAX_MISSING", 3)
+    scene.push()
+    scene.run()
+    scene.watch.hub.clock.advance(1)
+    for index in range(4):
+        sent = scene.hooks.send(
+            APP_ID,
+            "push",
+            gh.push(repo(), "refs/heads/main", "0" * 40, f"{200 + index:040x}", 1000),
+            sink=lambda url, headers, body: 202,
+            now=scene.now(),
+        )
+        assert sent is not None
+    scene.later(ledger.SETTLE_SECONDS + 1)
+    health = scene.health()
+    assert health["import_reason"] == "missing"
+    assert health["open_unstored"] == 0
+    assert {(row[1], row[3]) for row in scene.gaps()} == {("unstored", "import")}
+
+
+def test_nothing_below_the_first_walk_s_floor_is_compared_or_counted_later(scene: Scene) -> None:
+    """Delta review item 5: a failed delivery 1 100 s before the hook's first pass lies below its first floor; the
+    sweeps after it neither open a gap for it nor count it beyond the margin."""
+    old = scene.push(drop=True)
+    scene.watch.hub.clock.advance(1100)
+    scene.push(after="b" * 40)
+    scene.run()
+    assert scene.health()["first_floor"] is not None
+    _passes_with_traffic(scene, ledger.SWEEP_SECONDS + 2 * ledger.PASS_SECONDS, 1000)
+    assert old.delivery.delivery_id not in {row[0] for row in scene.gaps()}
+    assert ledger.STATS.beyond == {}
 
 
 def test_a_reading_later_in_the_pass_clears_budget_unknown(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:

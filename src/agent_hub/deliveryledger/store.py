@@ -5,7 +5,8 @@ that starts with `hook`, or by a range of the primary key of `hub.github_deliver
 gaps; every one that changes gaps changes at most `BATCH` of them, so each stays within 100 ms whatever the tables hold
 (ADR-1191; the job's statements are timed as the job's, `agent_hub.http.timing`;
 `tests/platform/hub/monitoring/test_delivery_ledger_timing.py` asserts each plan). The open gaps per hook and reason are
-counted on the hook's row as they open and close (`open_failed`, `open_signature`), so no reader counts them.
+counted on the hook's row as they open and close (`open_failed`, `open_signature`, `open_unstored`), so no reader counts
+them.
 
 - `claim`: the lease of one hook until `until` for the pass `holder`, its row made on first use; None while another
   pass holds it. `hold`, at the start of every later transaction of the pass, locks the row and answers whether the pass
@@ -68,6 +69,11 @@ class Claimed:
     import_since: datetime | None
     import_until: datetime | None
     import_before: datetime | None
+    first_floor: datetime | None
+
+
+MISSING = ("failed", "unstored")
+"""The reasons a walk counts as missing deliveries and an import closes (`ledger.MAX_MISSING`, plan section 5.2)."""
 
 
 def reason_of(http_status: int) -> str | None:
@@ -87,7 +93,8 @@ CLAIM = (
     " ON CONFLICT (hook) DO UPDATE SET lease_until = EXCLUDED.lease_until, lease_holder = EXCLUDED.lease_holder,"
     " updated_at = EXCLUDED.updated_at WHERE h.lease_until IS NULL OR h.lease_until <= %(now)s"
     " RETURNING compared_through, compared_at, swept_through, walk_cursor, walk_top_at, walk_started_at, walk_missing,"
-    " walk_floor, walk_sweep, walk_accepted_at, stored_seq, open_signature, import_since, import_until, import_before"
+    " walk_floor, walk_sweep, walk_accepted_at, stored_seq, open_signature, import_since, import_until, import_before,"
+    " first_floor"
 )
 
 
@@ -114,6 +121,7 @@ def claim(connection: Any, hook: str, kind: str, *, holder: UUID, until: datetim
         row[12],
         row[13],
         row[14],
+        row[15],
     )
 
 
@@ -232,15 +240,16 @@ def close_expired(connection: Any, hook: str, reason: str, window: datetime, now
 
 CLOSE_FOR_IMPORT = (
     "UPDATE hub.gh_delivery_gap g SET closed_at = %(now)s, closed_by = 'import' FROM ("
-    "SELECT id FROM hub.gh_delivery_gap WHERE hook = %(hook)s AND closed_at IS NULL AND reason = 'failed'"
+    "SELECT id FROM hub.gh_delivery_gap WHERE hook = %(hook)s AND closed_at IS NULL"
+    " AND reason IN ('failed', 'unstored')"
     " AND listed_at >= %(since)s AND listed_at <= %(until)s ORDER BY listed_at LIMIT %(n)s) s"
     " WHERE g.id = s.id AND g.closed_at IS NULL RETURNING g.reason"
 )
 
 
 def close_for_import(connection: Any, hook: str, since: datetime, until: datetime, now: datetime) -> list[str]:
-    """Close as `import` at most `BATCH` open `failed` gaps of the hook listed from `since` to `until` (the walk asking
-    for the import, also when later passes finish it; the index `gh_delivery_gap_listed`)."""
+    """Close as `import` at most `BATCH` open gaps of the reasons of `MISSING` of the hook listed from `since` to
+    `until` (the walk asking for the import, also when later passes finish it; the index `gh_delivery_gap_listed`)."""
     rows = connection.execute(
         CLOSE_FOR_IMPORT, {"hook": hook, "since": since, "until": until, "now": now, "n": BATCH}
     ).fetchall()
@@ -280,8 +289,8 @@ def count_open(connection: Any, hook: str, opened: Iterable[str], closed: Iterab
 
 SAVE_WALK = (
     "UPDATE hub.gh_hook_health SET walk_cursor = %s, walk_top_at = %s, walk_started_at = %s, walk_missing = %s,"
-    " walk_floor = %s, walk_sweep = %s, walk_accepted_at = %s, listed_at = %s, error = NULL,"
-    " error_at = NULL, budget_unknown = %s, updated_at = %s WHERE hook = %s"
+    " walk_floor = %s, walk_sweep = %s, walk_accepted_at = %s, first_floor = COALESCE(first_floor, %s),"
+    " listed_at = %s, error = NULL, error_at = NULL, budget_unknown = %s, updated_at = %s WHERE hook = %s"
 )
 
 
@@ -296,14 +305,15 @@ def save_walk(
     floor: datetime | None,
     sweep: bool,
     accepted_at: datetime | None,
+    first_floor: datetime | None,
     budget_unknown: bool,
     now: datetime,
 ) -> None:
-    """Keep the walk in progress for the next pass (with the newest delivery it saw accepted, `accepted_at`), and the
-    hook's answered list request."""
+    """Keep the walk in progress for the next pass (with the newest delivery it saw accepted, `accepted_at`), the floor
+    of the hook's first walk once (`first_floor`), and the hook's answered list request."""
     connection.execute(
         SAVE_WALK,
-        (cursor, top_at, started_at, missing, floor, sweep, accepted_at, now, budget_unknown, now, hook),
+        (cursor, top_at, started_at, missing, floor, sweep, accepted_at, first_floor, now, budget_unknown, now, hook),
     )
 
 
@@ -311,8 +321,8 @@ END_WALK = (
     "UPDATE hub.gh_hook_health SET compared_through = COALESCE(%(through)s, compared_through), compared_at = %(now)s,"
     " swept_through = CASE WHEN %(sweep)s THEN COALESCE(%(through)s, swept_through) ELSE swept_through END,"
     " walk_cursor = NULL, walk_top_at = NULL, walk_started_at = NULL, walk_missing = 0, walk_floor = NULL,"
-    " walk_sweep = false, walk_accepted_at = NULL, listed_at = %(now)s, error = NULL,"
-    " error_at = NULL, budget_unknown = %(unknown)s,"
+    " walk_sweep = false, walk_accepted_at = NULL, first_floor = COALESCE(first_floor, %(first)s),"
+    " listed_at = %(now)s, error = NULL, error_at = NULL, budget_unknown = %(unknown)s,"
     " import_reason = CASE WHEN %(reason)s::text IS NOT NULL THEN %(reason)s"
     " WHEN import_at <= %(consumed)s THEN NULL ELSE import_reason END,"
     " import_at = CASE WHEN %(reason)s::text IS NOT NULL THEN %(now)s"
@@ -333,14 +343,16 @@ def end_walk(
     import_reason: str | None,
     import_since: datetime | None,
     import_before: datetime | None,
+    first_floor: datetime | None,
     budget_unknown: bool,
     consumed: datetime,
     now: datetime,
 ) -> None:
     """End the walk: the list is compared through `through_at` at `now`, and swept through it when the walk was a sweep;
-    an import it asks for is recorded with the gaps it closes (`import_since` to `now`: the `failed` gaps it listed;
-    `import_before`: the `signature` gaps sent before its accepted delivery), which stay recorded until closed
-    (`import_done`), and an import recorded before `consumed` is no longer shown (`ledger.IMPORT_SECONDS`)."""
+    an import it asks for is recorded with the gaps it closes (`import_since` to `now`: the `failed` and `unstored`
+    gaps it listed; `import_before`: the `signature` gaps sent before its accepted delivery), which stay recorded until
+    closed (`import_done`), and an import recorded before `consumed` is no longer shown (`ledger.IMPORT_SECONDS`); the
+    floor of the hook's first walk is kept once (`first_floor`)."""
     connection.execute(
         END_WALK,
         {
@@ -349,6 +361,7 @@ def end_walk(
             "reason": import_reason,
             "since": import_since,
             "before": import_before,
+            "first": first_floor,
             "unknown": budget_unknown,
             "consumed": consumed,
             "now": now,

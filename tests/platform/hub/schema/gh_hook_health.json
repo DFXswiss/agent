@@ -16,6 +16,7 @@
     ["walk_floor", "timestamp with time zone"],
     ["walk_sweep", "boolean"],
     ["walk_accepted_at", "timestamp with time zone"],
+    ["first_floor", "timestamp with time zone"],
     ["stored_seq", "bigint"],
     ["listed_at", "timestamp with time zone"],
     ["error", "text"],

@@ -19,7 +19,8 @@ writes) come with later packages and are not part of it.
 
 What S1a does not do: it redelivers nothing. An open gap closes `stored` only when its delivery arrives through a
 person's redelivery from GitHub's list (GitHub sends a failed delivery once and does not retry it), else `expired`
-after GitHub's three days; so the switch is activated only after S1c, the redelivery (plan section 8, S1). A hook that
+after GitHub's three days; so its activation beyond the development hub follows S1c, the redelivery (plan section 8,
+S1). A hook that
 lists more than one page a pass while the App's budget has no reading shows `budget_unknown` and falls behind
 (`not_compared`).
 """

@@ -18,7 +18,8 @@ part, S1c.
    `SWEEP_REACH_SECONDS` below it and at least `LATE_SECONDS` below the newest delivery the last complete sweep covered
    (`swept_through`), so a delivery GitHub lists up to `LATE_SECONDS` after it was sent is compared also when walks
    span several passes. A hook's first walk is a sweep from the hub's newest stored delivery (or, with none, the pass)
-   less `LATE_SECONDS`. A walk that does not reach its floor in one pass keeps GitHub's cursor, its floor, its counts
+   less `LATE_SECONDS`; its floor stays on the hook (`first_floor`), and no later walk compares or counts anything
+   GitHub lists below it. A walk that does not reach its floor in one pass keeps GitHub's cursor, its floor, its counts
    and the newest delivery it saw accepted and goes on in the next (`store.save_walk`), also when a list request of the
    pass failed after pages it compared; a cursor GitHub refuses (`cursor_refused`) starts the walk again from the top of
    the list, once per pass. Only a walk that reached its floor or the end of GitHub's list sets `compared_at` (signal 1
@@ -40,11 +41,13 @@ part, S1c.
    after the hook's cursor in the order they arrived): GitHub does not deliver a failed delivery again by itself, so in
    S1a only a person's redelivery from GitHub's list brings it (S1c's redelivery later), and otherwise the gap closes
    `expired` once it is older than GitHub's three days.
-4. **The import.** A walk that found more than `MAX_MISSING` `failed` gaps, that follows a complete walk older than
+4. **The import.** A walk that found more than `MAX_MISSING` missing deliveries (`failed` and `unstored` gaps,
+   `store.MISSING`), that follows a complete walk older than
    GitHub's three days (the hub compared nothing for longer), or that saw an accepted delivery while more than
    `MAX_MISSING` `signature` gaps are open (the backlog of a wrong secret), records `import_reason` (`missing`,
    `window`) on the hook: the owner's open state is to be imported again instead (plan section 5.2), which is package
-   S3's import. The `failed` gaps that walk listed and the `signature` gaps sent before the accepted delivery close
+   S3's import. The `failed` and `unstored` gaps that walk listed and the `signature` gaps sent before the accepted
+   delivery close
    `import`; what the pass's deadline leaves open stays recorded on the hook (`import_since`, `import_until`,
    `import_before`) and the next passes close it first (`_resume`). Until S3 the reader's reconciliation of ADR-1137
    keeps the listed repositories current: the hook shows the reason `import` for `IMPORT_SECONDS`, twice the reader's
@@ -113,8 +116,8 @@ seconds) ends in one pass; a longer walk goes on in the next."""
 WINDOW_SECONDS = 3 * 86_400
 """GitHub keeps and lists a delivery of the past three days only (ADR-1937 section 2)."""
 MAX_MISSING = 2000
-"""Open gaps of one walk (`failed`) or of a wrong secret (`signature`) above which the owner's state is imported again
-instead (plan section 5.2)."""
+"""Open gaps of one walk (`failed`, `unstored`) or of a wrong secret (`signature`) above which the owner's state is
+imported again instead (plan section 5.2)."""
 BUDGET_FLOOR = 5 * PAUSE_BELOW
 """Points of the App's own limit below which the ledger sends nothing (1 000). The other users of the App's JWT are the
 token mints and the verification of the providers: one mint per kept token key (App role, installation, tenant,
@@ -200,7 +203,7 @@ _NAMES = {
     "listed": ("agent_hub_github_delivery_lists_total", "Requests for a webhook's list of deliveries, by outcome."),
     "beyond": (
         "agent_hub_github_delivery_gaps_beyond_margin_total",
-        "Gaps found below a walk's floor: deliveries GitHub listed later than the late margin, by reason.",
+        "Gaps found below a sweep's floor: deliveries GitHub listed later than the late margin, by reason.",
     ),
 }
 STATS = Stats()
@@ -304,11 +307,19 @@ def floor_of(claimed: store.Claimed, newest: datetime | None, now: datetime) -> 
     if claimed.compared_through is None:
         return (now if newest is None else newest) - timedelta(seconds=LATE_SECONDS), True
     if claimed.compared_at is not None and _slot(claimed.compared_at) == _slot(now):
-        return claimed.compared_through - timedelta(seconds=RECENT_SECONDS), False
-    swept = claimed.swept_through or claimed.compared_through  # a first walk is a sweep: both are set together
-    return min(
-        claimed.compared_through - timedelta(seconds=SWEEP_REACH_SECONDS), swept - timedelta(seconds=LATE_SECONDS)
-    ), True
+        floor, sweep = claimed.compared_through - timedelta(seconds=RECENT_SECONDS), False
+    else:
+        swept = claimed.swept_through or claimed.compared_through  # a first walk is a sweep: both are set together
+        reach = claimed.compared_through - timedelta(seconds=SWEEP_REACH_SECONDS)
+        floor, sweep = min(reach, swept - timedelta(seconds=LATE_SECONDS)), True
+    return (floor if claimed.first_floor is None else max(floor, claimed.first_floor)), sweep
+
+
+def _first(claimed: store.Claimed, walk: _Walk) -> datetime | None:
+    """The floor of the hook's first walk: kept on its row, or this walk's while it is the first (step 1)."""
+    if claimed.first_floor is not None:
+        return claimed.first_floor
+    return walk.floor if claimed.compared_through is None else None
 
 
 def _start(run: _Pass, claimed: store.Claimed) -> tuple[_Walk, int | None]:
@@ -334,14 +345,14 @@ def _start(run: _Pass, claimed: store.Claimed) -> tuple[_Walk, int | None]:
     return _Walk(None, None, now, 0, floor, sweep), first_seq
 
 
-def _failed(run: _Pass, code: str) -> None:
+def _failed(run: _Pass, code: str, now: datetime) -> None:
     STATS.add("listed", run.hook, code)
     with run.write() as connection:
-        store.failed(connection, run.hook, code, run.budget_unknown, run.now_of())
+        store.failed(connection, run.hook, code, run.budget_unknown, now)
     LOG.warning("deliveryledger.compare hook=%s list failed (%s)", run.hook, code)
 
 
-def _save(run: _Pass, walk: _Walk) -> None:
+def _save(run: _Pass, claimed: store.Claimed, walk: _Walk, now: datetime) -> None:
     """Keep the walk in progress for the next pass (step 1)."""
     if walk.cursor is None:
         return
@@ -356,22 +367,32 @@ def _save(run: _Pass, walk: _Walk) -> None:
             floor=walk.floor,
             sweep=walk.sweep,
             accepted_at=walk.accepted_at,
+            first_floor=_first(claimed, walk),
             budget_unknown=run.budget_unknown,
-            now=run.now_of(),
+            now=now,
         )
+
+
+def _stop(run: _Pass, claimed: store.Claimed, walk: _Walk, code: str, *, compared: bool) -> None:
+    """End the pass's walk on a failed or held list request: the pages it compared stay compared and their counts stay
+    with the walk (`compared`), and the failure is recorded at the same time, so the hook shows `list_failed`."""
+    now = run.now_of()
+    if compared:
+        _save(run, claimed, walk, now)
+    _failed(run, code, now)
 
 
 def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
     """Step 1 and 2 of the module docstring for one pass, the import of step 4 at the walk's end."""
     window = run.now_of() - timedelta(seconds=WINDOW_SECONDS)
+    first = _first(claimed, walk)
+    bottom = window if first is None else max(window, first)  # nothing below the first walk's floor is compared
     restarted = False
     pages = 0
     while pages < WALK_PAGES and not run.late():
         budget = run.budget()
         if budget == "low":
-            if pages:
-                _save(run, walk)
-            _failed(run, "throttled")
+            _stop(run, claimed, walk, "throttled", compared=pages > 0)
             return
         if budget == "unknown" and pages >= 1:
             break  # without a reading one page a pass, no catching up (module docstring)
@@ -384,15 +405,13 @@ def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
                 LOG.warning("deliveryledger.compare hook=%s cursor refused, walk restarted", run.hook)
                 walk.cursor, walk.top_at, restarted = None, None, True
                 continue
-            if pages:  # the pages compared so far stay compared, and their counts stay with the walk
-                _save(run, walk)
-            _failed(run, failure.code)
+            _stop(run, claimed, walk, failure.code, compared=pages > 0)
             return
         pages += 1
         STATS.add("listed", run.hook, "ok")
         if walk.top_at is None and page.attempts:
             walk.top_at = page.attempts[0].delivered_at
-        inside = tuple(a for a in page.attempts if a.delivered_at >= window)
+        inside = tuple(a for a in page.attempts if a.delivered_at >= bottom)
         relevant = tuple(a for a in inside if walk.floor is None or a.delivered_at >= walk.floor)
         walk.accepted_at = _later(walk.accepted_at, _accepted(inside))
         walk.cursor = page.next_cursor
@@ -402,16 +421,18 @@ def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
         with run.write() as connection:
             opened = compare_page(connection, run.hook, relevant, run.now_of())
             beyond = compare_page(connection, run.hook, below, run.now_of()) if below else []
-        for reason in [*opened, *beyond]:
+        found = [*opened, *beyond]
+        for reason in found:
             STATS.add("opened", run.hook, reason)
         for reason in beyond:
             STATS.add("beyond", run.hook, reason)
-        walk.missing += [*opened, *beyond].count("failed")
-        walk.signature += [*opened, *beyond].count("signature")
+        STATS.add("closed", run.hook, "settled", sum(reason in store.SETTLED.values() for reason in found))
+        walk.missing += sum(reason in store.MISSING for reason in found)
+        walk.signature += found.count("signature")
         if last:
             _end(run, claimed, walk, window=window)
             return
-    _save(run, walk)
+    _save(run, claimed, walk, run.now_of())
 
 
 def _drain(run: _Pass, how: str, step: Callable[[Any], list[str]], now: datetime) -> bool:
@@ -431,8 +452,8 @@ def _drain(run: _Pass, how: str, step: Callable[[Any], list[str]], now: datetime
 def _import(
     run: _Pass, *, since: datetime | None, until: datetime | None, before: datetime | None, now: datetime
 ) -> None:
-    """Close the gaps an import replaces (step 4): the `failed` ones listed from `since` to `until`, the `signature`
-    ones sent before `before`; what the deadline leaves stays recorded on the hook for the next pass."""
+    """Close the gaps an import replaces (step 4): the `failed` and `unstored` ones listed from `since` to `until`, the
+    `signature` ones sent before `before`; what the deadline leaves stays recorded on the hook for the next pass."""
     hook = run.hook
     failed = signature = True
     if since is not None and until is not None:
@@ -474,6 +495,7 @@ def _end(run: _Pass, claimed: store.Claimed, walk: _Walk, *, window: datetime) -
             import_reason=reason,
             import_since=since,
             import_before=before,
+            first_floor=_first(claimed, walk),
             budget_unknown=run.budget_unknown,
             consumed=now - timedelta(seconds=IMPORT_SECONDS),
             now=now,
@@ -546,7 +568,7 @@ def reasons_of(item: store.Health, now: datetime) -> list[str]:
     found = []
     if item.compared_at is None or now - item.compared_at > timedelta(seconds=COMPARED_SECONDS):
         found.append("not_compared")
-    if item.error_at is not None and (item.listed_at is None or item.error_at > item.listed_at):
+    if item.error_at is not None and (item.listed_at is None or item.error_at >= item.listed_at):
         found.append("list_failed")
     if item.open_failed > 0:
         found.append("missing")

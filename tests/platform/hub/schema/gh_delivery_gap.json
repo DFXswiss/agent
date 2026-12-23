@@ -19,7 +19,7 @@
     "(hook, delivered_at) WHERE ((closed_at IS NULL) AND (reason = 'failed'::text))",
     "(hook, delivered_at) WHERE ((closed_at IS NULL) AND (reason = 'signature'::text))",
     "(hook, delivered_at) WHERE ((closed_at IS NULL) AND (reason = 'unstored'::text))",
-    "(hook, listed_at) WHERE ((closed_at IS NULL) AND (reason = 'failed'::text))"
+    "(hook, listed_at) WHERE ((closed_at IS NULL) AND (reason = ANY (ARRAY['failed'::text, 'unstored'::text])))"
   ],
   "writer": ["SELECT", "INSERT"],
   "notes": {

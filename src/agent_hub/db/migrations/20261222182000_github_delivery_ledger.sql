@@ -8,12 +8,13 @@
 -- compared (`compared_through`, GitHub's time of the newest listed delivery of the last complete walk, and
 -- `compared_at`, the hub's time that walk ended; `swept_through`, the newest delivery of the last complete sweep), the
 -- walk in progress (`walk_cursor`, GitHub's cursor of its next page; `walk_top_at`, `walk_started_at`, `walk_missing`,
--- `walk_floor`, `walk_sweep`, and `walk_accepted_at`, the newest delivery it saw GitHub list as accepted), how far the
+-- `walk_floor`, `walk_sweep`, and `walk_accepted_at`, the newest delivery it saw GitHub list as accepted), the floor of
+-- the hook's first walk (`first_floor`: nothing GitHub lists below it is ever compared), how far the
 -- stored deliveries were read to close gaps (`stored_seq`, a `seq` of `github_delivery_raw`), the last list request
 -- that GitHub answered (`listed_at`) or that failed (`error`, `error_at`), whether the last pass had no reading of the
 -- App's budget (`budget_unknown`), an import a walk asked for (`import_reason`, `import_at`) and the gaps it still has to
--- close for it (`import_since` to `import_until`: the `failed` gaps that walk listed; `import_before`: the `signature`
--- gaps sent before the accepted delivery), and the open gaps by reason.
+-- close for it (`import_since` to `import_until`: the `failed` and `unstored` gaps that walk listed;
+-- `import_before`: the `signature` gaps sent before the accepted delivery), and the open gaps by reason.
 -- A cursor: each pass replaces its values; what it compared stays in `gh_delivery_gap` and `github_delivery_raw`.
 --
 -- `gh_delivery_gap`: one row per delivery GitHub lists that the hub does not hold (its delivery ID is not in
@@ -42,6 +43,7 @@ CREATE TABLE hub.gh_hook_health (
   walk_floor       timestamptz,
   walk_sweep       boolean     NOT NULL DEFAULT false,
   walk_accepted_at timestamptz,
+  first_floor      timestamptz,
   stored_seq       bigint      CHECK (stored_seq >= 0),
   listed_at        timestamptz,
   error            text        CHECK (error ~ '^[a-z][a-z_]{0,63}$'),
@@ -90,7 +92,7 @@ CREATE INDEX gh_delivery_gap_signature ON hub.gh_delivery_gap (hook, delivered_a
 CREATE INDEX gh_delivery_gap_unstored ON hub.gh_delivery_gap (hook, delivered_at)
   WHERE closed_at IS NULL AND reason = 'unstored';
 CREATE INDEX gh_delivery_gap_listed ON hub.gh_delivery_gap (hook, listed_at)
-  WHERE closed_at IS NULL AND reason = 'failed';
+  WHERE closed_at IS NULL AND reason IN ('failed', 'unstored');
 
 REVOKE ALL ON hub.gh_delivery_gap FROM PUBLIC;
 GRANT SELECT, INSERT ON hub.gh_delivery_gap TO {writer};

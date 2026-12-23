@@ -307,6 +307,7 @@ def test_every_statement_of_the_job_stays_below_100_ms(
                 floor=now,
                 sweep=True,
                 accepted_at=now,
+                first_floor=now,
                 budget_unknown=False,
                 now=now,
             )
@@ -320,6 +321,7 @@ def test_every_statement_of_the_job_stays_below_100_ms(
                 import_reason="missing",
                 import_since=now - timedelta(minutes=1),
                 import_before=now,
+                first_floor=now,
                 budget_unknown=False,
                 consumed=now,
                 now=now,
