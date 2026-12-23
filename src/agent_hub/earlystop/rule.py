@@ -68,8 +68,24 @@ _NEGATED = re.compile(
     r"(?:(?:is|are|was|were|ist|sind|bleibt|bleiben|remains?)\s+)?(?:still\s+|left\s+|mehr\s+|noch\s+)?"
     r"(?:open|outstanding|pending|left|remaining|unfinished|to\s+do|offen|übrig|aus)\b"
     r"|\b(?:i|we)\s+(?:will|shall)\s+not\b|\b(?:i|we)\s+won't\b|\bwerde\s+ich\s+nicht\b|\bwerden\s+wir\s+nicht\b"
+    r"|^[^:\u2013\u2014]{1,60}(?::|\s[-\u2013\u2014])\s*(?:none|nothing|nichts|keine[nrs]?|n/a|n\.a\.|[-\u2013\u2014]+)"
+    r"\s*[.!]?$"
+    r"|\boffene\s+punkte\s+gibt\s+es\s+(?:keine|nicht\s+mehr)\b"
+    r"|\blet\s+me\s+know\s+if\s+(?:you\s+(?:have|need|run\s+into|see|notice|find|spot|hit|encounter"
+    r"|want\s+(?:any|more|further)\s+(?:changes|details|information))|anything|there\s+(?:is|are))\b[^.!?]*[.!?]?"
+    r"|\bfeel\s+free\s+to\b[^.!?]*[.!?]?"
+    r"|\b(?:is\s+there\s+)?anything\s+else\s+(?:i\s+can\s+(?:help\s+(?:you\s+)?with|do\s+for\s+you)|you\s+need)\s*\?"
+    r"|\b(?:gib|sag)\s+(?:mir\s+)?bescheid,?\s+(?:wenn|falls)\s+(?:du|ihr|sie)\s+(?:noch\s+)?"
+    r"(?:fragen|etwas|hilfe|probleme|anmerkungen|wünsche|weitere\s+\w+)\b[^.!?]*[.!?]?"
+    r"|\bmelde\s+dich,?\s+(?:gerne?\s+)?(?:(?:wenn|falls)\s+(?:du|ihr|sie|etwas|es)\b|bei\s+fragen\b)[^.!?]*[.!?]?"
+    r"|\bkann\s+ich\s+(?:dir\s+|ihnen\s+|euch\s+)?(?:sonst\s+)?(?:noch\s+)?(?:bei\s+etwas\s+|etwas\s+)?helfen\s*\?"
 )
-"""A negation bound to open work or a next step: only that phrase is taken out of the sentence."""
+"""What is taken out of a sentence before it is read, as no early stop: a negation bound to open work or a next step
+("nothing is open", "no remaining steps", "I will not"); a status line whose value is none ("Remaining steps: none.",
+"Next steps: -", "Offene Punkte: keine."); and a closing courtesy that asks the reader nothing about the task ("Let me
+know if you have any questions.", "Feel free to ...", "Gib Bescheid, wenn du noch etwas brauchst.", "Melde dich, falls
+...", "Anything else I can help with?"). A real question stays one: "Let me know which option you prefer.", "Let me
+know if I should go on.", "Shall I continue?"."""
 _QUESTION = re.compile(
     r"\?\s*$"
     r"|^(?:shall|should|may|can|could)\s+(?:i|we)\b"
@@ -82,7 +98,7 @@ _QUESTION = re.compile(
 the like, or a request to decide, confirm or answer (also in German)."""
 _ANNOUNCED = re.compile(
     r"\b(?:i(?:'ll|\s+will|\s+am\s+going\s+to|'m\s+going\s+to)|we(?:'ll|\s+will|\s+are\s+going\s+to)|let\s+me)"
-    r"\s+(?!(?:be|not|gladly|happily|know)\b)[a-z]"
+    r"\s+(?!(?:be|not|gladly|happily|know|summari[sz]e|recap|clarify|note|explain)\b)[a-z]"
     r"|\bnext(?:\s+steps?)?\s*(?::|,|\bi\b|\bwe\b|\bis\b|\bwill\b)"
     r"|\b(?:once|when|after|as\s+soon\s+as)\b[^.;]{0,120}?\b(?:i(?:'ll|\s+will|\s+can)|we(?:'ll|\s+will))\b"
     r"|\bin\s+(?:the|my)\s+next\s+turn\b"
@@ -92,7 +108,8 @@ _ANNOUNCED = re.compile(
 """An announced next step of the session itself: an action it says it will take ("I will implement the migration",
 "I'll continue once ...", "we are going to ...", "let me start ..."), "next I will ...", "next step: ...", "once the
 run finished I will ...", "in the next turn" (also in German). Not "I'll be ...", "I will not ...", "I'll gladly ...",
-"let me know ...": no action of its own."""
+"let me know ...", "let me summarize / recap / clarify / note / explain ...": no step of the task, but how the text
+goes on."""
 _OPEN = re.compile(
     r"\b(?:still\s+(?:open|missing|to\s+do|pending|left|outstanding)"
     r"|remaining\s+(?:work|steps?|points?|items?|tasks?|todos?)"
@@ -107,31 +124,67 @@ is no open work: "the pull request is open and ready for review" names where a t
 "still" ("the timing test is still open")."""
 _PLATFORM = re.compile(r"^agent\.dfx\.swiss instruction from: the platform \(not a person\): ")
 """The start of the sender line of every prompt the platform writes itself (`agent_runner.prompts.speaker.PLATFORM`)."""
+_PART = r"(?!\s+(?:in|to|of|on|for|except|outside|apart\s+from|other\s+than|beyond|besides|but|else)\b)"
+"""After a restriction of change: it names a part ("do not change anything in the tests", "no changes to the API",
+"don't touch the code outside the parser", "fix the typo and do not change anything else"), so the instruction stays
+one of work."""
+_TEIL = r"(?!\s+(?:an|am|in|im|der|des|ausser|ausserhalb|bis\s+auf)\b)"
+"""`_PART` in German ("ändere nichts an den Tests", "keine Änderungen an der API"; casefolded, so "außer" reads
+"ausser")."""
+_WORK_AFTER = (
+    r"(?![^.;!?]*\b(?:and|then)\s+(?:then\s+)?"
+    r"(?:implement|build|do|fix|write|execute|carry\s+out|apply|make|change|update|commit|push|open)\b)"
+)
+"""After a request for an answer, a review or a plan: work follows it in the same sentence ("make a plan and then
+implement it", "just check the build and fix it"), so the instruction stays one of work."""
+_DE_WORK_AFTER = (
+    r"(?![^.;!?]*\b(?:und|dann|danach)\b[^.;!?]*"
+    r"\b(?:umsetz\w*|setz\w*\s+(?:\w+\s+){0,3}?um|implementier\w*|bau\w*|beheb\w*|änder\w*|schreib\w*|fix\w*)\b)"
+)
+"""`_WORK_AFTER` in German ("mach einen Plan und setze ihn dann um", "prüfe nur den Build und behebe den Fehler")."""
 _ONLY = re.compile(
     r"\?$"
     r"|^(?:(?:please|bitte)\s+)?(?:stop|halt|stopp|cancel|abbrechen|hör\s+(?:bitte\s+)?auf)\b"
+    r"(?!\s+(?:the|a|an|this|that|these|those|my|our|its|den|die|das|der|dem|diesen|diese|dieses|einen|eine)\b)"
     r"|\b(?:only|just)\s+(?:answer|explain|describe|plan|list|tell|report|read|look|check|review|analy[sz]e|summari[sz]e)\b"
+    f"{_WORK_AFTER}"
     r"|\b(?:answer|explain|plan|review|analy[sz]e)\s+only\b"
+    f"{_WORK_AFTER}"
     r"|\b(?:do\s+not|don't)\s+(?:(?:change|modify|edit|touch)\s+(?:anything|any\s+(?:code|files?)|the\s+code(?:base)?)"
-    r"|implement\s+(?:anything|it|this|that|yet)|start\s+(?:anything|yet|the\s+work|coding)|write\s+(?:any\s+)?code"
-    r"|make\s+(?:any\s+)?changes|continue)\b"
-    r"|\bno\s+(?:code\s+)?changes\b(?!\s+(?:to|in|of|on|for)\b)"
+    r"|make\s+(?:any\s+)?changes|write\s+(?:any\s+)?code)\b"
+    f"{_PART}"
+    r"|\b(?:do\s+not|don't)\s+(?:implement\s+(?:anything|it|this|that|yet)|start\s+(?:anything|yet|the\s+work|coding)"
+    r"|continue(?!\s+with\b))\b"
+    r"|\bno\s+(?:code\s+)?changes\b"
+    f"{_PART}"
     r"|\b(?:make|write|create|draft)\s+(?:me\s+)?(?:a|the)\s+plan\b"
-    r"(?![^.;!?]*\b(?:and|then)\s+(?:then\s+)?(?:implement|build|do|fix|write|execute|carry\s+out|apply|make)\b)"
-    r"|\b(?:erstell|mach|schreib|entwirf)\w*\s+(?:mir\s+)?(?:bitte\s+)?(?:einen|den)\s+plan\b"
-    r"(?![^.;!?]*\b(?:und|dann|danach)\b[^.;!?]*\b(?:umsetz\w*|setz\w*\s+(?:\w+\s+){0,3}?um|implementier\w*|bau\w*)\b)"
+    f"{_WORK_AFTER}"
+    r"|\b(?:erstell|mach|schreib|entwirf)\w*\s+(?:mir\s+)?(?:(?:bitte|zuerst|erst|erstmal|einmal)\s+)*"
+    r"(?:einen|den)\s+plan\b"
+    f"{_DE_WORK_AFTER}"
     r"|\bnur\s+(?:antworten|erklären|beschreiben|planen|auflisten|lesen|prüfen|analysieren|zusammenfassen|einen\s+plan)\b"
-    r"|\bändere\s+nichts\b|\bkeine\s+änderungen?\b(?!\s+(?:an|am|in|im|der|des)\b)"
+    f"{_DE_WORK_AFTER}"
+    r"|\b(?:erklär|beschreib|analysier|prüf|lies|plan)\w*\s+(?:mir\s+)?nur\b"
+    f"{_DE_WORK_AFTER}"
+    r"|\bändere\s+nichts\b"
+    f"{_TEIL}"
+    r"|\bkeine\s+änderungen?\b"
+    f"{_TEIL}"
     r"|\bnichts\s+(?:ändern|umsetzen|committen)\b|\bnoch\s+nicht\s+(?:umsetzen|implementieren)\b"
+    r"|\b(?:implementier\w*|bau\w*)\s+(?:es|das|ihn|sie|dies)\s+noch\s+nicht\b"
+    r"|\bsetz\w*\s+(?:es|das|ihn|sie|dies)\s+noch\s+nicht\s+um\b"
     r"|\bnicht\s+weitermachen\b"
 )
 """An instruction that asks only for an answer, a plan or a stop - a restriction of the whole task, never of a part of
-it: it ends with a question mark; opens with a stop ("stop", "please stop now", "bitte hör auf"); asks to answer,
-explain, plan, review or read only; asks for a plan and nothing after it ("make a plan", "bitte erstelle einen Plan",
+it: it ends with a question mark; opens with a stop that names no object ("stop", "please stop now", "bitte hör auf",
+not "stop the flaky job and fix it"); asks to answer, explain, plan, review or read only, and no work after it in the
+same sentence (`_WORK_AFTER`); asks for a plan and nothing after it ("make a plan", "bitte erstelle zuerst einen Plan",
 not "make a plan and then implement it"); or forbids all change or all work ("do not change anything", "don't
-implement it yet", "no code changes", "ändere nichts", also in German). A restriction of a part ("fix the bug, but do
-not change the public API", "no changes to the API") leaves the instruction one of work. An instruction phrased as a
-question ("can you fix it?") counts as one too: the session is then not continued, as before the rule."""
+implement it yet", "setze es noch nicht um", "no code changes", "ändere nichts", also in German). A restriction of a
+part ("fix the bug, but do not change anything in the tests", "no changes to the API", "ändere nichts an den Tests",
+`_PART`, `_TEIL`) leaves the instruction one of work, and so does "don't continue with the refactor; fix the test". An
+instruction phrased as a question ("can you fix it?") counts as one too: the session is then not continued, as before
+the rule."""
 
 CLOSING_SENTENCES = 4
 """The closing sentences of a final text the guest reads, from the last one backwards: where a turn says how it ends
