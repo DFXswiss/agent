@@ -264,6 +264,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.quotas",
         "read.org.models",
         "github.primary",
+        "ghmirror.rebuild",
         "github.default",
         "github.enablement",
         "github.installation",

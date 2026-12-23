@@ -86,7 +86,7 @@ from agent_runner.sessions.desired import Desired, desired_sessions, program_fie
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.records import LocalSession
-from agent_runner.sessions.start import OrderPending, Starter, StartFailed, boot_key, refusal_reason
+from agent_runner.sessions.start import OrderPending, Starter, StartFailed, boot_key, model_body, refusal_reason
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import instructions
 from agent_runner.vm import records as vm_records
@@ -396,7 +396,9 @@ class Resumer:
                 "parent_session_id": session.parent_id,
                 "depth": session.depth,
                 "harness": {"context_markdown": await self.starter._context(desired)},
-                "model": {"access": choice.access, "model_id": choice.model_id, "env": dict(choice.env)},
+                # the first program's default models the hub decided, for the guest of the VM it resumes on
+                # (decisions/CLI-355.md decision 9)
+                "model": await model_body(env, desired, choice, row.id),
                 # on the VM it resumes on: the hosted orchestrator's main session keeps no lifetime across a pause,
                 # a golden switch and a move (`sessions.lifetime`, ADR-320 section 4)
                 "limits": await lifetime.limits(env, session.id, session.depth, row.id),
