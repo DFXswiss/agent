@@ -16,7 +16,7 @@
 // the device's signature and the text itself.
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { approvalPath, loadOpenRequest, type OpenRequest } from '../../core/deploy/openRequest';
+import { approvalPath, loadOpenRequest, type OpenState } from '../../core/deploy/openRequest';
 import {
   changeAsk,
   type DeployTarget,
@@ -117,7 +117,7 @@ function ReaderLine({ target }: { readonly target: Pick<DeployTarget, 'readerKem
 type OpenLoad =
   | { readonly kind: 'loading' }
   | { readonly kind: 'failed'; readonly code: string }
-  | { readonly kind: 'ready'; readonly open: OpenRequest | null };
+  | { readonly kind: 'ready'; readonly state: OpenState };
 
 /** The open deploy request of an active target with the link to its approval page (module comment). */
 function OpenRequestLink({ target }: { readonly target: Pick<DeployTarget, 'id'> }) {
@@ -127,7 +127,7 @@ function OpenRequestLink({ target }: { readonly target: Pick<DeployTarget, 'id'>
   useEffect(() => {
     let live = true;
     loadOpenRequest(app.tasks, target.id, app.tasks.now()).then(
-      (open) => live && setLoad({ kind: 'ready', open }),
+      (state) => live && setLoad({ kind: 'ready', state }),
       (caught: unknown) => live && setLoad({ kind: 'failed', code: requestErrorCode(caught) }),
     );
     return () => {
@@ -142,18 +142,19 @@ function OpenRequestLink({ target }: { readonly target: Pick<DeployTarget, 'id'>
       </p>
     );
   }
-  if (load.open === null) {
+  const { state } = load;
+  if (state.kind !== 'open') {
     return (
-      <p className="m-0 text-sm text-gray-600" data-testid="release.targets.request.none">
-        {t('release.targets.request.none')}
+      <p className="m-0 text-sm text-gray-600" data-testid={`release.targets.request.${state.kind}`}>
+        {t(state.kind === 'cut' ? 'release.targets.request.cut' : 'release.targets.request.none')}
       </p>
     );
   }
   return (
-    <div className="flex min-w-0 flex-col gap-1" data-testid="release.targets.request" data-request={load.open.request}>
+    <div className="flex min-w-0 flex-col gap-1" data-testid="release.targets.request" data-request={state.request}>
       <p className="m-0 text-sm text-gray-900">{t('release.targets.request.open')}</p>
       <Link
-        to={approvalPath(target.id, load.open.request)}
+        to={approvalPath(target.id, state.request)}
         className={`${BUTTON} no-underline`}
         data-testid="release.targets.request.link"
       >

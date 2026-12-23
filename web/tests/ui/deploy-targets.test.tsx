@@ -278,6 +278,15 @@ describe('the deploy targets section', () => {
     cleanup();
     show(t);
     await waitFor(() => expect(screen.getByTestId('release.targets.request.none')).toBeVisible());
+    // a read that stops before the newest entries decides nothing and says so
+    t.client.on(`GET /v1/deploy-targets/${id}/entries`, (_body, target) => {
+      const after = Number(new URLSearchParams(target.split('?')[1]).get('after'));
+      return { entries: [], more: true, next: after };
+    });
+    cleanup();
+    show(t);
+    await waitFor(() => expect(screen.getByTestId('release.targets.request.cut')).toHaveTextContent('is not known'));
+    expect(screen.queryByTestId('release.targets.request.none')).toBeNull();
     // a failed read in words; a retired target reads nothing
     t.client.on(`GET /v1/deploy-targets/${id}/entries`, () => {
       throw new HubError('unavailable', 503);

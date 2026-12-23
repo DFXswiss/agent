@@ -7,9 +7,9 @@
 // proposal, checks the device's signature, parses the text with the gate's rules and refuses signing on its own; this
 // module only decides whether to show the link.
 //
-// - `openRequestOf`: from the entries of one read, the newest proposal whose `not_after` has not passed and that no
-//   later status names deployed; null otherwise, also when the read stopped before the newest entries (`cut`), where a
-//   newer proposal or status may be among those not read.
+// - `openRequestOf`: from the entries of one read, `open` with the newest proposal whose `not_after` has not passed and
+//   that no later status names deployed, else `none`; `cut` when the read stopped before the newest entries, where a
+//   newer proposal or status may be among those not read, so nothing is decided.
 // - `loadOpenRequest`: one read of the mailbox (`readEntries`, the Agent API only) and `openRequestOf`.
 // - `approvalPath`: the address of the approval page.
 import { CryptoError } from '../crypto/errors';
@@ -22,6 +22,10 @@ export interface OpenRequest {
   readonly notAfter: string;
   readonly seq: number;
 }
+
+/** What one read of a target's mailbox says (module comment). */
+export type OpenState =
+  ({ readonly kind: 'open' } & OpenRequest) | { readonly kind: 'none' } | { readonly kind: 'cut' };
 
 /** The header of a listed entry when it has the hub's form, else null (such an entry is skipped). */
 function headerOf(item: Listed): EntryHeader | null {
@@ -36,8 +40,8 @@ function headerOf(item: Listed): EntryHeader | null {
 }
 
 /** The newest proposal that is still valid at `now` and that no later status names deployed (module comment). */
-export function openRequestOf(entries: readonly Listed[], cut: boolean, now: number): OpenRequest | null {
-  if (cut) return null;
+export function openRequestOf(entries: readonly Listed[], cut: boolean, now: number): OpenState {
+  if (cut) return { kind: 'cut' };
   let proposal: OpenRequest | null = null;
   let deployed: { readonly request: string; readonly seq: number } | null = null;
   for (const item of entries) {
@@ -50,21 +54,24 @@ export function openRequestOf(entries: readonly Listed[], cut: boolean, now: num
       deployed = { request: header.meta.deployed!, seq: item.seq };
     }
   }
-  if (proposal === null || Date.parse(proposal.notAfter) <= now) return null;
-  if (deployed !== null && deployed.seq > proposal.seq && deployed.request === proposal.request) return null;
-  return proposal;
+  if (proposal === null || Date.parse(proposal.notAfter) <= now) return { kind: 'none' };
+  if (deployed !== null && deployed.seq > proposal.seq && deployed.request === proposal.request) {
+    return { kind: 'none' };
+  }
+  return { kind: 'open', ...proposal };
 }
 
-/** One read of the target's mailbox and its open request (module comment). */
+/** One read of the target's mailbox and what it says (module comment). */
 export async function loadOpenRequest(
   context: Pick<RequestsContext, 'client'>,
   target: string,
   now: number,
-): Promise<OpenRequest | null> {
+): Promise<OpenState> {
   const { entries, cut } = await readEntries(context, target);
   return openRequestOf(entries, cut, now);
 }
 
 /** The address of the approval page of one request. */
-export const approvalPath = (target: string, request: string): string =>
-  `/deploy/${encodeURIComponent(target)}/${request}`;
+export function approvalPath(target: string, request: string): string {
+  return `/deploy/${encodeURIComponent(target)}/${request}`;
+}
