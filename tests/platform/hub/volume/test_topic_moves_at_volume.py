@@ -11,9 +11,9 @@ and sent over real HTTP, one at a time, measured by the hub's own figures (`agen
 
 **The cells:**
 
-- `change`: `PUT /v1/orgs/{org}/topics/{A}/workflow` to the next workflow each time, the mapping naming every live status
-  of the old one; the job does not run in between, so every request finds the tasks of every earlier change still
-  waiting (the worst case of the probes and of the move's list);
+- `change`: `PUT /v1/orgs/{org}/topics/{A}/workflow` to the next workflow each time, the mapping naming every live
+  status of the old one; the job does not run in between, so every request finds the tasks of every earlier change
+  still waiting (the worst case of the probes and of the move's list);
 - `move`: `GET /v1/orgs/{org}/topics/{A}/workflow/move` while the move runs with every task still to move; `work`:
   `GET /v1/orgs/{org}/topics/{A}/work`;
 - `steps-change`: every step of the job until the move of `A` is done, each step's time and its statements;
@@ -201,7 +201,7 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
     org, admin = desk.org, desk.scene.admin.browser.auth
     found: list[dict[str, Any]] = []
 
-    def cell(name: str, method: str, route: str, send: Any, count: int, first: int = FIRST) -> None:
+    def cell(name: str, method: str, route: str, send: Any, count: int, *, first: int = FIRST) -> None:
         measured = Cell(name, TASKS, 200, method, route)
         with served(desk.hub, migrated_db) as origin, httpx.Client(base_url=origin, auth=admin, timeout=300) as client:
             for index in range(count):

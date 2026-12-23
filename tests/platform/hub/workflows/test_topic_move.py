@@ -159,6 +159,7 @@ def test_the_read_follows_the_move_from_none_to_running_to_done(desk: Desk, monk
         "reason": None,
         "moved": 0,
         "pending": 5,
+        "pending_more": False,
     }
     assert read["move"]["requested_at"].startswith(requested.strftime("%Y-%m-%dT%H:%M:%S"))
     assert _unannounced(desk) == []
@@ -169,6 +170,18 @@ def test_the_read_follows_the_move_from_none_to_running_to_done(desk: Desk, monk
     assert (done["state"], done["moved"], done["pending"], done["finished_at"] is not None) == ("done", 5, 0, True)
     assert sorted(_held(desk, tasks), key=str) == sorted([b1, b1, b1, None, None], key=str)
     assert _unannounced(desk) == []
+
+
+def test_the_read_counts_the_tasks_left_up_to_its_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The count of the tasks still to move stops at `PENDING_MAX` and says that more are left: it reads one index entry
+    per task, and a topic of 100,000 took it over 100 ms (inventory M-PR2190)."""
+    monkeypatch.setattr(moves, "PENDING_MAX", 2)
+    subject = _changed(desk, count=3)[0]
+    move_read = _read(desk, subject)["move"]
+    assert (move_read["pending"], move_read["pending_more"]) == (2, True)
+    monkeypatch.setattr(moves, "PENDING_MAX", 3)
+    move_read = _read(desk, subject)["move"]
+    assert (move_read["pending"], move_read["pending_more"]) == (3, False)
 
 
 def test_the_read_answers_404_for_an_unknown_topic(desk: Desk) -> None:

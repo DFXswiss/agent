@@ -2083,7 +2083,7 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
     A `mapping` entry leads to a live status of the same category of the new workflow (`400` at `/mapping` otherwise)
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/workflow/move`
   - Right: org:member
-  - Body / response: → `{topic_id, move}`: `move {state, requested_at, finished_at|null, attempts, reason|null, moved, pending}|null`, the move of the topic's tasks a change of its workflow or an archive left to the job (below; `null` when the topic never had one, `404` for an unknown topic): `running`, `done`, or `failed` with `reason` `attempts_exhausted`; `moved` the tasks the job moved since it was last taken up, `pending` the tasks of the topic still to move - numbers, never a task
+  - Body / response: → `{topic_id, move}`: `move {state, requested_at, finished_at|null, attempts, reason|null, moved, pending, pending_more}|null`, the move of the topic's tasks a change of its workflow or an archive left to the job (below; `null` when the topic never had one, `404` for an unknown topic): `running`, `done`, or `failed` with `reason` `attempts_exhausted`; `moved` the tasks the job moved since it was last taken up, `pending` the tasks of the topic still to move counted up to 1000, `pending_more` true when more are left - numbers, never a task
 - Endpoint: `POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry`
   - Right: org:admin
   - Body / response: `{}` → `{topic_id, move}`: a `failed` move taken up again for the job under a new generation and the admin who retries (audit `topic.move_retry`); a running or done move is `409 conflict` with `detail.reason` `move_not_failed`, a topic that never had a move `404`
@@ -2153,7 +2153,7 @@ A topic given another workflow hands
 its tasks over the same way: `mapping`, stored with the topic, names the status that takes over, a status it does not
 name is taken over by the default status of its category.
 **The request moves no task** (inventory V-PR2182): it records one running move per topic concerned, which `GET
-…/topics/{topic}/workflow/move` answers; the hub job `workflows.moves` (every second, steps of at most 50 tasks,
+…/topics/{topic}/workflow/move` answers; the hub job `workflows.moves` (every second, steps of at most 25 tasks,
 each its own transaction with a pause after it) moves the tasks from what the rows store, also after a restart and
 whatever the feature switch says.
 A change while the topic's move runs adds its statuses to it.

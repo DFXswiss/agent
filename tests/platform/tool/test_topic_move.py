@@ -27,6 +27,7 @@ def _move(**fields: Any) -> Json:
         "reason": None,
         "moved": 200,
         "pending": 800,
+        "pending_more": False,
         **fields,
     }
 
@@ -138,6 +139,8 @@ def test_a_wait_out_of_range_and_ids_that_are_no_ids_ask_nothing() -> None:
         {"topic_id": TOPIC, "move": _move(state="failed")},
         {"topic_id": TOPIC, "move": _move(reason="attempts_exhausted")},
         {"topic_id": TOPIC, "move": _move(pending=-1)},
+        {"topic_id": TOPIC, "move": _move(pending=1001)},
+        {"topic_id": TOPIC, "move": _move(pending_more=None)},
         {"topic_id": TOPIC, "move": _move(moved=True)},
         {"topic_id": TOPIC, "move": _move(requested_at=None)},
         {"topic_id": TOPIC, "move": _move(finished_at=7)},

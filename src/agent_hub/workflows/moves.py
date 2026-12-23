@@ -94,14 +94,19 @@ from agent_hub.tasks.fields import topic_known
 LOG = logging.getLogger("agent_hub.workflows")
 Connection = psycopg.Connection[Any]
 
-BATCH = 50
+BATCH = 25
 """The tasks one step moves at most: the time the step holds the organization's lock of the configuration and the
 task rows. Measured on a work VM of one core (inventory M-PR2190): a step of 200 tasks took 69 to 77 ms in the median
-and up to 125.5 ms, so 50."""
+and up to 125.5 ms; a step of 50 took 9 ms in the median, but its update of the 50 rows up to 83.3 ms while the disk
+stalled; so 25."""
+PENDING_MAX = 1000
+"""The tasks still to move the read counts at most (`answer`): beyond it the answer says that more are left
+(`pending_more`). The count reads the index `task_topic_status`, one entry per task: every task of a topic of 100,000
+took the read up to 120.6 ms (inventory M-PR2190)."""
 PROBES_MAX = 50
 """The statuses of a move a step finds empty at most, before it stores the shorter list and ends."""
 PASS_STEPS = 50
-"""The steps of one pass: at most 2,500 tasks."""
+"""The steps of one pass: at most 1,250 tasks."""
 PAUSE_SECONDS = 0.01
 """The pause after each step: the job runs in the hub's process, and its work in one stretch takes a share of a core
 that a request waits for (as the follow job, inventory V39)."""
@@ -391,13 +396,15 @@ def answer(connection: Connection, topic: UUID) -> dict[str, Any] | None:
     """The move of `topic` as `GET /v1/orgs/{org}/topics/{topic}/workflow/move` answers it, None when the topic never
     had one: the state, when it was requested and ended, how often a step failed in a row, why it failed, the tasks it
     moved (`moved`, of this generation) and the topic's tasks still to move (`pending`, counted through the index
-    `task_topic_status`). A topic's tasks are counted whatever workgroup holds them: a number, never a task (an
-    organization's configuration is its members' to read, invariant 2)."""
+    `task_topic_status` up to `PENDING_MAX`; `pending_more`: more are left). A topic's tasks are counted whatever
+    workgroup holds them: a number, never a task (an organization's configuration is its members' to read, invariant
+    2)."""
     found = connection.execute(
         "SELECT m.state, m.requested_at, m.finished_at, m.attempts, m.reason, m.moved,"
-        " (SELECT count(*) FROM hub.task t WHERE t.topic_id = m.topic_id AND t.status_id = ANY(m.statuses))"
+        " (SELECT count(*) FROM (SELECT 1 FROM hub.task t WHERE t.topic_id = m.topic_id"
+        " AND t.status_id = ANY(m.statuses) LIMIT %s) p)"
         " FROM hub.topic_move m WHERE m.topic_id = %s",
-        (topic,),
+        (PENDING_MAX + 1, topic),
     ).fetchone()
     if found is None:
         return None
@@ -409,7 +416,8 @@ def answer(connection: Connection, topic: UUID) -> dict[str, Any] | None:
         "attempts": attempts,
         "reason": reason,
         "moved": moved,
-        "pending": pending,
+        "pending": min(int(pending), PENDING_MAX),
+        "pending_more": int(pending) > PENDING_MAX,
     }
 
 

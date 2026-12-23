@@ -320,7 +320,7 @@ the contract changes `contracts/changes/WM-02.md`).
      topic's workflow for the statuses of the old configuration its tasks hold (one probe of the index
      `task_topic_status` per status, migration `20261223082312_task_topic_status`, built concurrently).
      The job `workflows.moves` (`agent_hub.workflows.moves`) takes the due move, the organization's lock of the
-     configuration, the move's row, then at most 50 tasks of its first status, moves them to their final status with
+     configuration, the move's row, then at most 25 tasks of its first status, moves them to their final status with
      one append of their audit rows and one read of their frames, and pauses; a status without a task leaves the list,
      an empty list ends the move `done`.
      The global scan of the job before (every task of every topic) is gone: the job reads only the recorded moves.
@@ -331,7 +331,11 @@ the contract changes `contracts/changes/WM-02.md`).
      The task's category never changes, its moves and its board column start from its final status as before, and the
      topic's read says that the move runs (`move_state` of `GET /v1/orgs/{org}/topics/{topic}/work`); the move's own
      read (`GET /v1/orgs/{org}/topics/{topic}/workflow/move`, `org:member`) answers its state, the tasks moved and the
-     tasks still to move (numbers, never a task).
+     tasks still to move (numbers, never a task; counted up to 1,000, `pending_more` beyond, because every task counted
+     is one index entry).
+     A step of the job commits without waiting for the disk flush (`synchronous_commit` off for that one transaction,
+     ADR-1191 section 4): a crash within the log writer's span forgets the last steps whole, and the job does them
+     again.
   3. **A second change** while the move runs is taken: it adds its statuses to the one move of the topic under the
      next `generation`, and every step moves by the configuration as it is then, which is where a move of both changes
      in one go ends.

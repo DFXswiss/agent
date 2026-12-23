@@ -1,13 +1,13 @@
 """The move of a topic's tasks after a change of its workflow, in the agent tool (ADR-906 section 1; inventory
 V-PR2182): `topic move` and `topic move-retry`.
 
-A change of a topic's workflow (`topic workflow`) and the archive of a status (`workflow save`) answer once the change is
-stored; the hub's job moves the tasks to their new statuses after the request. `topic move` (`GET
+A change of a topic's workflow (`topic workflow`) and the archive of a status (`workflow save`) answer once the change
+is stored; the hub's job moves the tasks to their new statuses after the request. `topic move` (`GET
 /v1/orgs/{org}/topics/{topic}/workflow/move`) shows that move: `running`, `done` or `failed` with its reason, when the
 last change or retry was made and when the move ended, how many steps failed in a row, the tasks the job moved and
-those still to move; `outcome` says what that means now. `--wait SECONDS` (0 to `WAIT_MAX`) asks again every
-`POLL_SECONDS` while the move runs, until it ended or the seconds passed (`timed_out`: it still runs then). A topic that
-never had a move answers `move` null.
+those still to move (counted up to `PENDING_MAX`, `pending_more` beyond); `outcome` says what that means now.
+`--wait SECONDS` (0 to `WAIT_MAX`) asks again every `POLL_SECONDS` while the move runs, until it ended or the seconds
+passed (`timed_out`: it still runs then). A topic that never had a move answers `move` null.
 
 `topic move-retry` (`POST …/workflow/move/retry`) takes a move that ended `failed` up again for the job, under the
 person of the account (an admin of the organization); it answers as `topic move` does, with `retried` true, and takes
@@ -39,7 +39,9 @@ NOT_FAILED = "move_not_failed"
 STATES = ("running", "done", "failed")
 REASONS = (None, "attempts_exhausted")
 """Why a move ended `failed` (`org-topic-move.response.json`), None for any other state."""
-FIELDS = ("state", "requested_at", "finished_at", "attempts", "reason", "moved", "pending")
+FIELDS = ("state", "requested_at", "finished_at", "attempts", "reason", "moved", "pending", "pending_more")
+PENDING_MAX = 1000
+"""The tasks still to move the hub counts at most; `pending_more` says that more are left."""
 WAIT_MAX = 600
 """The most seconds `--wait` waits, as the other waits of the tool."""
 POLL_SECONDS = 1.0
@@ -61,6 +63,8 @@ def _checked(found: object) -> dict[str, Any] | None:
         or found["reason"] not in REASONS
         or (found["state"] == "failed") != (found["reason"] is not None)
         or not all(_count(found[name]) for name in ("attempts", "moved", "pending"))
+        or found["pending"] > PENDING_MAX
+        or not isinstance(found["pending_more"], bool)
         or not isinstance(found["requested_at"], str)
         or not (found["finished_at"] is None or isinstance(found["finished_at"], str))
     ):

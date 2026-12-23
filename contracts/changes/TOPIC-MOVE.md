@@ -19,7 +19,7 @@ A new refusal reason of `409 conflict`, `move_not_failed`, refuses the retry of 
 ## Schemas
 
 - `api/org-topic-move.request.json`: no parameters.
-- `api/org-topic-move.response.json`: `{topic_id, move}`, `move` null or `{state, requested_at, finished_at, attempts, reason, moved, pending}`.
+- `api/org-topic-move.response.json`: `{topic_id, move}`, `move` null or `{state, requested_at, finished_at, attempts, reason, moved, pending, pending_more}` (`pending` counted up to 1000, `pending_more` beyond).
 - `api/org-topic-move-retry.request.json`: the empty body `{}`.
 - `api/org-topic-move-retry.response.json`: the answer of `api/org-topic-move.response.json`, `move` not null.
 - `api/objects.json`: `topic_work` gains the optional `move_state` (`running`, `done`, `failed` or null), answered by `GET /v1/orgs/{org}/topics/{topic}/work`.
