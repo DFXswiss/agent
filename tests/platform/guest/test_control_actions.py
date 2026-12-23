@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import contexts, delivery, registry, sessions, tmux
+from agent_guest import contexts, delivery, moved_target, registry, sessions, tmux
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import control, prompts, turns
@@ -26,6 +26,7 @@ from agent_guest.hooks import HookCall
 from agent_guest.prompts import PromptRegistry
 from agent_guest.server import ApiContext
 from agent_guest.state import StateError
+from agent_hub.movedtarget import rule as hub_rule
 from tests.platform.guest.conftest import SESSION_ID, ControlClient, FakeClock, make_session
 from tests.platform.guest.hooks.conftest import HookClient, hook_body
 from tests.platform.guest.sessions.conftest import FakeSystem, TmuxRunner
@@ -384,6 +385,9 @@ def test_turn_ended_without_a_claude_id_keeps_the_known_one(
         {"session_id": SESSION_ID, "claude_session_id": None, "failed": False, "stop_error": "rate_limit"},
         {"session_id": SESSION_ID, "claude_session_id": None, "failed": True, "stop_error": "weird"},
         {"session_id": SESSION_ID, "claude_session_id": None, "failed": True, "stop_error": 7},
+        # ADR-1316 D-5: a final text only with a turn that did not fail, and only as text
+        {"session_id": SESSION_ID, "claude_session_id": None, "failed": True, "final_text": "done"},
+        {"session_id": SESSION_ID, "claude_session_id": None, "failed": False, "final_text": 7},
     ],
 )
 def test_turn_ended_refuses_invalid_arguments(context: ControlContext, api_client: ApiClient, args: Any) -> None:
@@ -571,6 +575,88 @@ def test_the_addon_calls_the_control_process(context: ControlContext) -> None:
     ]
     assert idle.ADDON.events == frozenset({"Stop", "StopFailure"})
     assert json.dumps(sorted(idle.ADDON.events)) == '["Stop", "StopFailure"]'
+
+
+# ------------------------------------------------------------------------------------- moved-target rule (D-5)
+
+EXCUSE = "The change is merged with develop. develop has moved again, merged, not tested."
+
+
+def write_rule(manager: sessions.SessionManager, depth: object, rule: object) -> None:
+    identity = {"task_id": "t", "parent_session_id": None if depth == 0 else "p", "depth": depth}
+    meta = {"identity": identity, "stopped_at": None, moved_target.FIELD: rule}
+    manager._write_meta(SESSION_ID, meta)
+
+
+def ended(context: ControlContext, text: str | None) -> list[dict[str, Any]]:
+    put(context, "working")
+    args: dict[str, Any] = {"session_id": SESSION_ID, "claude_session_id": None, "failed": False}
+    if text is not None:
+        args["final_text"] = text
+    assert control.turn_ended(context, args) == {"state": "idle"}
+    return states(context)
+
+
+def test_a_main_session_whose_final_text_matches_names_only_the_rule_version(
+    context: ControlContext, manager: sessions.SessionManager, schemas: Any
+) -> None:
+    """ADR-1316 D-5: the guest applies the hub's rule; the idle record names the rule's version, never the text."""
+    write_rule(manager, 0, hub_rule.RULE)
+    assert ended(context, EXCUSE) == [{"state": "idle", "moved_target": hub_rule.VERSION}]
+    records, _ = context.journal.read(after=0, limit=100)
+    assert not schemas.errors("guest/journal/session.state.json", records[-1]["body"])
+    assert "develop" not in json.dumps([record["body"] for record in records])
+
+
+@pytest.mark.parametrize(
+    ("depth", "rule", "text"),
+    [
+        (0, hub_rule.RULE, "All tests pass and both reviews are posted."),  # no excuse
+        (0, hub_rule.RULE, None),  # no final text
+        (0, None, EXCUSE),  # a session started without a rule (an older runner)
+        (0, {"version": 1}, EXCUSE),  # a rule that cannot be applied
+        (1, hub_rule.RULE, EXCUSE),  # a subagent: its parent reads its result
+    ],
+)
+def test_no_case_without_a_main_session_a_rule_and_a_matching_text(
+    context: ControlContext, manager: sessions.SessionManager, depth: int, rule: object, text: str | None
+) -> None:
+    write_rule(manager, depth, rule)
+    assert ended(context, text) == [{"state": "idle"}]
+
+
+def test_a_failing_check_never_holds_up_the_end_of_the_turn(
+    context: ControlContext,
+    manager: sessions.SessionManager,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    write_rule(manager, 0, hub_rule.RULE)
+
+    def broken(rule: object, text: object) -> int | None:
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(moved_target, "matches", broken)
+    assert ended(context, EXCUSE) == [{"state": "idle"}]
+    assert "moved-target check failed" in capsys.readouterr().err
+
+
+def test_the_stop_hook_passes_the_final_text_to_the_check(
+    context: ControlContext, hooks: HookClient, manager: sessions.SessionManager, schemas: Any
+) -> None:
+    write_rule(manager, 0, hub_rule.RULE)
+    put(context, "working")
+    body = hook_body("Stop", session_id=CLAUDE_ID, last_assistant_message=EXCUSE)
+    assert hooks.post("Stop", body).json() == {}
+    assert states(context) == [{"state": "idle", "claude_session_id": CLAUDE_ID, "moved_target": hub_rule.VERSION}]
+
+
+def test_the_final_text_of_a_stop_body() -> None:
+    assert idle.final_text(None) is None
+    assert idle.final_text({"last_assistant_message": 7}) is None
+    assert idle.final_text({"last_assistant_message": "  "}) is None
+    long = "a" * 5 + "x" * moved_target.TEXT_MAX
+    assert idle.final_text({"last_assistant_message": long}) == "x" * moved_target.TEXT_MAX  # its closing words
 
 
 # ------------------------------------------------------------------------------------------------ compaction addon

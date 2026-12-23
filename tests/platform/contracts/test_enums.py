@@ -185,6 +185,7 @@ SPEC_OUTBOX_AUDIT = (
     " session.skills"  # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md)
     " vault.web_request"  # ADR-904 stage S1b (contracts/changes/ADR-904.md)
     " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
+    " session.target_moved"  # ADR-1316 P9b decision D-5 (contracts/changes/ADR-1316-P9b.md)
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
@@ -654,6 +655,9 @@ merges (ADR-1316 D-7, amendment of 2026-12-19, contracts/changes/ADR-1660.md).""
 URGENCY_HOLD_AUDIT = "session.urgency_held session.urgency_released"
 """ADR-1148 section 8 (contracts/changes/URGENCY-HOLD.md): the hub held a main session by its task's urgency while
 the free subscription quota of its organization was low, and released it."""
+ADR1316_P9B_AUDIT = "session.moved_target session.target_moved"
+"""The hub decided a case of the moved-target check, or a device reported its answer delivered or a matched turn end
+(ADR-1316 P9b, contracts/changes/ADR-1316-P9b.md)."""
 ADR1517_AUDIT = "pr.unattended"
 """The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
 delivered (ADR-1517, contracts/changes/ADR-1517.md)."""

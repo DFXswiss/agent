@@ -481,11 +481,27 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the views of a topic as its page bar (a registry of a handful, each package adds one)',
   },
+  'src/ui/screens/timeline/TimelineScreen.tsx': {
+    count: 6,
+    reason:
+      'the timeline of a topic, each list bounded: the first ten epics, and the first ten children of an epic opened ' +
+      'on request (the hub page of TIMELINE_SHOWN; every other one is on the full list ' +
+      '/o/:org/topics/:topic/timeline/all); the three figures of the summary; the marks of the axis (at most 53, the ' +
+      'Mondays of 364 days); the links of a page of ten rows, as marks and as their arrows; and the days of the period ' +
+      'as drop targets while a handle is lifted (at most 364, never shown as a list)',
+  },
   'src/ui/screens/tasks/CaptureWork.tsx': {
     count: 1,
     reason: 'native <option>s of the types a topic offers (at most 105, the hub bound of a topic list)',
   },
   'src/ui/work/icons.tsx': { count: 1, reason: 'the paths of one icon (at most eight)' },
+  // the organization's configuration of work management (ADR-906 sections 2 and 10, WM-19a)
+  'src/ui/screens/work-config/IssueTypesScreen.tsx': {
+    count: 3,
+    reason:
+      'the closed lists of a type in its dialog: native <option>s of the three levels and of the eight colours, and ' +
+      'the sixteen icon codes as radio buttons',
+  },
 
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
   'src/ui/screens/messages/MessagesScreen.tsx': {

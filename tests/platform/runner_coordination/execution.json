@@ -269,6 +269,9 @@
       "/v1/device/requests/{}": "execution:support",
       "/v1/device/requests/{}/{}": "execution:support"
     },
+    "agent_runner.rules.moved_target": {
+      "/v1/device/moved-target-rule": "execution:session"
+    },
     "agent_runner.runplace.source": {
       "/v1/device/run-placements/cancel": "execution:VM",
       "/v1/device/work-start": "execution:VM"

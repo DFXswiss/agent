@@ -100,13 +100,13 @@ Shared helpers of this part that background modules call:
 
 | Helper | Background callers |
 |---|---|
-| `pulls.read_pull` | `watch`, `moved_target` |
+| `pulls.read_pull` | `watch` (`moved_target` until ADR-1316 P9b) |
 | `merge_base._tip` (through `pullbatch.ref`, REST only as fallback) | `watch` |
 | `merge_base.tree_files`, `fill`, `_merge_base`, `blob` | `ci/github` |
 | `pull_text.*` | `watch` |
 | `review_rule.*` | `contexts/obligations` |
 | `merge.app_runs_of`, `migration_numbers.read_*`, `app.mint` | `ci/github`, `ci/migrations`, `central/buildrun` |
-| `ops.identity_client` | `watch`, `automerge`, `moved_target`, `contexts/outcomes` |
+| `ops.identity_client` | `watch`, `automerge`, `contexts/outcomes` (`moved_target` until ADR-1316 P9b) |
 
 Hub calls in the same files are no GitHub requests: `events.pull`, `hubpull.brief`, `connect_store.identity_record`, the reports of `watch`, `autofix` and `budgets.exchange`.
 
