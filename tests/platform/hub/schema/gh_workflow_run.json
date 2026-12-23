@@ -1,0 +1,35 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["attempt", "integer"],
+    ["repository_id", "bigint"],
+    ["head_sha", "text"],
+    ["head_ref", "text"],
+    ["head_repository_id", "bigint"],
+    ["workflow_id", "bigint"],
+    ["name", "text"],
+    ["workflow_file", "text"],
+    ["trigger_event", "text"],
+    ["run_number", "integer"],
+    ["check_suite_id", "bigint"],
+    ["status", "text"],
+    ["conclusion", "text"],
+    ["pull_numbers", "ARRAY"],
+    ["actor_login", "text"],
+    ["triggering_login", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["run_started_at", "timestamp with time zone"],
+    ["fact_digest", "bytea"],
+    ["seq", "bigint"],
+    ["as_of", "timestamp with time zone"],
+    ["written_at", "timestamp with time zone"],
+    ["source", "text"]
+  ],
+  "primary_key": ["id", "attempt"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": ["one attempt of a GitHub Actions run as the newest stored delivery names it (ADR-2032 S4,", "migration 20261223120050_github_mirror_checks)"],
+    "primary_key": ["one row per id, attempt (ADR-2032 S4, migration 20261223120050_github_mirror_checks)"],
+    "writer": ["a fact is replaced by its newer one; the rows are deleted only by the projector's rebuild of the class projection, which", "replays them from github_delivery_raw (ghmirror/rebuild.py; ADR-2032 S4, migration", "20261223120050_github_mirror_checks)"]
+  }
+}

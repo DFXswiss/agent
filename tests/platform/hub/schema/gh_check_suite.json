@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["repository_id", "bigint"],
+    ["head_sha", "text"],
+    ["head_ref", "text"],
+    ["app_id", "bigint"],
+    ["app_slug", "text"],
+    ["status", "text"],
+    ["conclusion", "text"],
+    ["pull_numbers", "ARRAY"],
+    ["runs_count", "integer"],
+    ["created_at", "timestamp with time zone"],
+    ["fact_digest", "bytea"],
+    ["seq", "bigint"],
+    ["as_of", "timestamp with time zone"],
+    ["written_at", "timestamp with time zone"],
+    ["source", "text"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": ["a GitHub check suite as the newest stored delivery names it (ADR-2032 S4,", "migration 20261223120050_github_mirror_checks)"],
+    "writer": ["a fact is replaced by its newer one; the rows are deleted only by the projector's rebuild of the class projection, which", "replays them from github_delivery_raw (ghmirror/rebuild.py; ADR-2032 S4, migration", "20261223120050_github_mirror_checks)"]
+  }
+}

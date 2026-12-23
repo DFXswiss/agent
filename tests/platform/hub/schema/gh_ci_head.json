@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["repository_id", "bigint"],
+    ["head_sha", "text"],
+    ["ci", "text"],
+    ["ci_counts", "jsonb"],
+    ["ci_all", "text"],
+    ["runs", "integer"],
+    ["statuses", "integer"],
+    ["unsettled", "integer"],
+    ["as_of", "timestamp with time zone"],
+    ["seq", "bigint"],
+    ["written_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["repository_id", "head_sha"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": ["the CI state of one commit, derived from its check runs and statuses of the mirror (ADR-2032 S4,", "migration 20261223120050_github_mirror_checks)"],
+    "primary_key": ["one row per repository_id, head_sha (ADR-2032 S4, migration 20261223120050_github_mirror_checks)"],
+    "writer": ["a fact is replaced by its newer one; the rows are deleted only by the projector's rebuild of the class projection, which", "replays them from github_delivery_raw (ghmirror/rebuild.py; ADR-2032 S4, migration", "20261223120050_github_mirror_checks)"]
+  }
+}

@@ -1442,22 +1442,55 @@ audit row.
     a later delivery that fails for the object with the same cause supersedes it (closed, one at that delivery opened): the open reason names the newest failing delivery;
     a reason of kind `delivery` (no object readable) names the repository where the payload does and is a recorded event: closed as it is recorded, counted with the delivery's outcome in `gh_count`, and no part of the gauge of open reasons;
     appended, closed once (class `kept`), not exported
+    Since S4 (hub migration `20261223120050_github_mirror_checks`) also the kinds `check_suite`, `check_run`, `status` (its `object_id` the status ID), `workflow_run` (the run ID) and `workflow_job`.
 - Table: `gh_count`
   - Columns: (`day`, `outcome` (`projected`, `skipped`, `failed`, `unreadable`, `tie`, `pull`, `review`), `name`) PK, `count`
   - Notes: the projector's deliveries per UTC day by outcome and event or action, its ties by table, and the comparison's new differences by subject and cause (ADR-2032 S3a; class `additive`), for the hub's textfile; not exported
+    Since S4 also the outcomes `check` and `ci` (the comparison's new differences of those subjects) and `answer` (the answers to V1, V4 and V5 of webhook-facts.md, counted per delivery by `ghmirror.checks.answers`).
 - Table: `gh_position`
   - Columns: `name` PK (`projector`, `compare_pull`, `compare_review`), `seq` (the projector's position in `github_delivery_raw`), `after_id` NULL (the comparison's position in `core_pull` or `core_review`), `moved_at` NULL;
     `rebuild_requested_at` NULL, `clearing`, `clear_table` NULL, `cleared_through` NULL (both set exactly while clearing), `replay_until` NULL (the projector's rebuild of the mirror, only on the row `projector`)
   - Notes: the positions of the jobs `ghmirror.project` and `ghmirror.compare` (ADR-2032 S3a), seeded by the migration (class `cursor`), and the state of a rebuild: the operator's marker, the clearing of the tables forward by key from the last cleared ID of the table being cleared, the position up to which the projector replays;
     a page of the comparison share-locks the row `projector`; not exported
+    Since S4 also the rows `compare_check` and `compare_ci`, and `clear_table` also names the five fact tables of S4.
 - Table: `gh_compare`
   - Columns: `id` uuid PK (the row of `core_pull` or `core_review`), `subject` (`pull`, `review`), `cause` (`equal`, `repository_unknown`, `not_projected`, `mirror_behind`, `core_behind`, `projection`, `ended`, `tie`), `fields` text[], `since`; partial index (`subject`, `cause`) WHERE `cause` <> 'equal'
   - Notes: the comparison's current result per row of the pull reader (ADR-2032 S3a, section 3.7), `tie` for a difference while the mirror's object has an open reason `tie`; each change of a row's cause to a difference is counted in `gh_count` on the UTC day of the change (class `3c`); not exported
+    Since S4 also the subjects `check` (a row of `core_check`, keyed by its ID) and `ci` (the CI state of a row of `core_pull`, keyed by a name-based UUID of that row's ID), and the cause `rule_all` (the reader's CI equals the mirror's rollup over every run, not over the newest run of each App and name).
 - Table: `gh_total`
   - Columns: (`figure` (`count`, `difference`, `reason`), `label`, `name`) PK, `count`
   - Notes: the running totals the mirror's figures read (ADR-2032 S3a, `agent_hub.ghmirror.totals`, amendment of 2026-12-23): `count` per outcome and name of `gh_count` over every day, `difference` per subject and cause of `gh_compare`, `reason` per kind and cause of the open reasons of `gh_sync_reason`;
     each moved in the same statement as the rows it totals (the projector's and the comparison's `COUNT`, the reasons' `OPEN`, `CLOSE`, `REPAIR`), so the textfile and `GET /v1/platform/github-mirror` read at most `totals.ROWS_MAX` rows whatever the counted tables hold;
     an outcome keeps at most `totals.NAMES_MAX` names of events or actions and adds every further one to `other`; `agent-hub ghmirror totals` counts the rows again in one snapshot, page by page by their keys, and names each drift (class `3c`); not exported
+- Table: `gh_check_suite` **(new, ADR-2032 S4)**
+  - Columns: `id` bigint PK (GitHub's check suite ID), `repository_id`, `head_sha`, `head_ref` NULL (null for a fork's push, cap 8), `app_id` NULL, `app_slug` NULL, `status`, `conclusion` NULL, `pull_numbers` integer[], `runs_count` NULL, `created_at` NULL, `fact_digest`, `seq` NULL, `as_of`, `written_at`, `source`; index `gh_check_suite_head` (`repository_id`, `head_sha`)
+  - Notes: a check suite of the mirror (hub migration `20261223120050_github_mirror_checks`), from `check_suite` deliveries while the switch `github_mirror_checks_model` is on;
+    order rule: `as_of` (the suite's `updated_at`), then the rank of `status` (requested 0, pending and waiting 1, queued 2, in_progress 3, completed 4), then the larger `fact_digest` with the reason `tie`: GitHub resets a suite to `queued` under its ID on `rerequested`, so a later time wins over a higher rank;
+    `pull_numbers` are the numbers the payload names; a consumer joins a suite to its pull requests by `head_sha` (`gh_pull.head_sha`), never by `pull_numbers`; class `projection`, not exported
+- Table: `gh_check_run` **(new, ADR-2032 S4)**
+  - Columns: `id` bigint PK (GitHub's check run ID), `repository_id`, `head_sha`, `name`, `suite_id` NULL, `app_id` NULL, `app_slug` NULL, `status`, `conclusion` NULL, `started_at` NULL, `completed_at` NULL, `pull_numbers` integer[], `annotations` NULL (the count the payload names), `fact_digest`, `seq` NULL, `as_of`, `written_at`, `source`; index `gh_check_run_head` (`repository_id`, `head_sha`)
+  - Notes: a check run of the mirror (S4), from `check_run` deliveries; order rule: the rank of `status`, then `as_of` (`completed_at`, else `started_at`), then the larger digest with the reason `tie`: a run's rank never goes back, a re-run is a new run with a new ID;
+    the output texts of a run are no columns (they stay in the stored delivery); joined to pull requests by `head_sha`; class `projection`, not exported
+- Table: `gh_status` **(new, ADR-2032 S4)**
+  - Columns: (`repository_id`, `sha`, `context`) PK, `id` bigint (GitHub's status ID; UNIQUE index `gh_status_id`), `state` (`pending`, `success`, `failure`, `error`), `sender_id` NULL, `sender_login` NULL, `created_at` NULL, `fact_digest`, `seq` NULL, `as_of` (the status's `updated_at`), `written_at`, `source`
+  - Notes: the newest commit status of one context on one commit (S4), from `status` deliveries; order rule: the higher `id` wins, the same `id` with another digest is a tie;
+    `sender_*` is the delivery's sender, kept for the comparison with the status's creator (plan section 11, F9), which no stored source holds before a read of S6; the description and target URL are no columns; class `projection`, not exported
+- Table: `gh_workflow_run` **(new, ADR-2032 S4)**
+  - Columns: (`id`, `attempt`) PK, `repository_id`, `head_sha`, `head_ref` NULL, `head_repository_id` NULL, `workflow_id` NULL, `name` NULL, `workflow_file` NULL (the path of the workflow file, no content), `trigger_event`, `run_number` NULL;
+    `check_suite_id` NULL, `status`, `conclusion` NULL, `pull_numbers` integer[], `actor_login` NULL, `triggering_login` NULL, `created_at` NULL, `run_started_at` NULL, `fact_digest`, `seq` NULL, `as_of` (`updated_at`), `written_at`, `source`; index `gh_workflow_run_head` (`repository_id`, `head_sha`)
+  - Notes: one attempt of a GitHub Actions run (S4), from `workflow_run` deliveries: a re-run is a new attempt and a new row, the earlier attempt's row stays; order rule within a row: the rank of `status`, then `as_of`, then the larger digest; class `projection`, not exported
+- Table: `gh_workflow_job` **(new, ADR-2032 S4)**
+  - Columns: `id` bigint PK (GitHub's job ID), `run_id`, `attempt`, `repository_id`, `head_sha`, `head_ref` NULL, `name`, `workflow_name` NULL, `check_run_id` NULL, `status`, `conclusion` NULL;
+    `created_at` NULL, `started_at` NULL, `completed_at` NULL, `fact_digest`, `seq` NULL, `as_of`, `written_at`, `source`; indexes `gh_workflow_job_run` (`run_id`, `attempt`), `gh_workflow_job_head` (`repository_id`, `head_sha`)
+  - Notes: a job of a run (S4), from `workflow_job` deliveries; it names no pull request (cap 27) and is joined by its run (`run_id`, `attempt`) and its head commit;
+    order rule: the attempt, the rank of `status`, then `as_of` (`completed_at`, else `started_at`, else `created_at`: a job has no `updated_at`); its steps and logs are no columns; class `projection`, not exported
+- Table: `gh_ci_head` **(new, ADR-2032 S4)**
+  - Columns: (`repository_id`, `head_sha`) PK, `ci` (`success`, `failure`, `pending`, `none`), `ci_counts` jsonb, `ci_all` (same values), `runs`, `statuses`, `unsettled`, `as_of`, `seq`, `written_at`
+  - Notes: the derived CI state of one commit (S4), computed again in the delivery's transaction whenever a check run or a status of that commit is written or gets a reason, from that commit's rows alone, with `agent_hub.pulls.derive.rollup`;
+    `ci` and `ci_counts` count the newest run of each App and name (the highest run ID) and every status (the rule "the latest check run of a name", plan section 4.1), `ci_all` every run as `filter=all` lists them;
+    `runs` and `statuses` the counted rows; `unsettled` the counted rows with an open reason in `gh_sync_reason`; `as_of` the newest `as_of` of the counted rows; `seq` the delivery that derived it last;
+    what current means for a consumer (S10 and later; S4 serves nothing): the row's state is used only while `unsettled` is 0, the owner is healthy and the projector has no lag (plan section 5.1), and the repository's checks are marked complete by the import (S3c, `gh_table_scope`); otherwise the consumer keeps its read of today;
+    a pull request's CI is the row of (`gh_pull.repository_id`, `gh_pull.head_sha`), and no row means no check or status was delivered for that commit; class `projection` (emptied with the runs and statuses of its commit by the rebuild), not exported
 - Table: `github_delivery_count`
   - Columns: (`day`, `outcome` CHECK in (`received`,`refused`,`handoff_failed`,`handoff_skipped`), `reason`) PK, `count`
   - Notes: deliveries per UTC day: received by event (every event, `reason` CHECK `^[a-z][a-z0-9_]{0,63}$` NOT VALID since `20261221213000_github_delivery_raw`), refused by reason, stored ones whose hand-off to the pull reader failed by event (`handoff_failed`, hub migration `20261214184152_handoff_failed_count`, ADR-1137 section 3), for the hub's textfile; not exported
