@@ -242,7 +242,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("session_open_fold",),
             ("session_transition_active_at",),  # V57, the same migration: the order key moved by a new transition
             # the completion order of a record's done moves (ADR-1882 amendment, migration
-            # 20261223184358_transfer_login_replay_order)
+            # 20261223200001_transfer_login_replay_order)
             ("subscription_transfer_item_done_seq",),
             # the mark of a transfer item of a further subscription (ADR-1882 amendment, migration
             # 20261223172212_subscription_transfer_item_further)

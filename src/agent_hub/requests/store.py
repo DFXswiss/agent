@@ -460,7 +460,7 @@ def _owner_of(connection: Connection, row: RequestRow, owner_id: UUID) -> bool:
 
 def bind_record(connection: Connection, request_id: UUID, record_id: str) -> bool:
     """Bind a `program.login` request to the record its first stored write named, in the write's transaction (the
-    migration `20261223184358_transfer_login_replay_order`): False when the request is bound to another record
+    migration `20261223200001_transfer_login_replay_order`): False when the request is bound to another record
     already. A repeat of the login's write after its answer was lost - and after a transfer moved that record to
     another owner meanwhile - can then never create a second record of the same login under the former owner: the
     repeat that read the former owner's empty slot names a new record ID and is refused (ADR-1882 amendment). A request

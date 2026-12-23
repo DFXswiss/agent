@@ -1,5 +1,6 @@
--- 20261223184358_transfer_login_replay_order: a login request is bound to its record, and a record's done moves have a completion order (ADR-1882 amendment)
+-- 20261223200001_transfer_login_replay_order: a login request is bound to its record, and a record's done moves have a completion order (ADR-1882 amendment)
 -- requires: 20261223155634_subscription_transfer_item_last_done
+-- requires: 20261223194021_subscription_transfer_item_one_pending
 --
 -- ADR-1882 as amended on 2026-12-23, findings 5 and 6 of the second review of #2302. Two parts, each read by the hub of
 -- this change only; the previous hub code runs on this schema unchanged (it names none of the new columns, and its

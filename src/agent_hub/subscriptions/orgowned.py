@@ -163,7 +163,7 @@ _MOVED_BY = (
 condition): per record its last done item by the completion order `done_seq` - numbered per record under both owners'
 locks when the item became done, never the wall clock of `updated_at`, which two moves may share - read as one entry of
 the unique partial index `subscription_transfer_item_credential_last` (the migration
-`20261223184358_transfer_login_replay_order`), and that item's job by its primary key - so a long finished history of a
+`20261223200001_transfer_login_replay_order`), and that item's job by its primary key - so a long finished history of a
 record is never read."""
 PROGRAM_KINDS = records.ORG_PRIMARY_KINDS
 """The kinds of a primary record a job moves as well (ADR-1882 amendment of 2026-12-23): the subscription login of the
