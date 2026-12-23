@@ -16,6 +16,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react
 import {
   deleteOrgKas,
   KAS_EXISTS,
+  KAS_TAKEOVER_RUNNING,
   KasTakeoverRunning,
   kasAdminOrgs,
   kasMoveTargets,
@@ -110,6 +111,10 @@ function belongsTo(value: Revealed | null, shown: ShownKas | null): string | nul
   if (value === null || shown === null) return null;
   return value.recordId === shown.recordId && value.version === shown.version ? value.password : null;
 }
+
+/** The refusals of a delete after which the record its dialog names is no longer the one to delete: another record or
+ *  version stored meanwhile, and a takeover's reservation (whose renewals and release write new versions). */
+const STALE_DELETE: ReadonlySet<string> = new Set(['version_conflict', KAS_TAKEOVER_RUNNING]);
 
 /** A failed delete: its code, and the time a takeover of the agent tool ends at the latest (`KasTakeoverRunning`). */
 interface DeleteFailure {
@@ -270,8 +275,10 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
     });
     if (outcome === 'failed') reload();
   };
-  // the delete names the record the card shows: one stored meanwhile is `version_conflict` (the card reads it again),
-  // and one a takeover of the agent tool holds is refused with the time the takeover ends at the latest
+  // the delete names the record the card shows: one stored meanwhile is `version_conflict`, and one a takeover of the
+  // agent tool holds is refused with the time the takeover ends at the latest (its renewals and its release write new
+  // versions); after either the dialog's record is no longer the one to delete, so the card reads the record again,
+  // the dialog closes and the card says why: "Delete" opened anew names the record then shown, never the old one
   const confirmDelete = async (record: ShownKas) => {
     setDeleteBusy(true);
     setDeleteFailure(null);
@@ -281,13 +288,41 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
       setSaved(false);
       reload();
     } catch (error) {
-      const until = error instanceof KasTakeoverRunning ? error.until : null;
-      setDeleteFailure({ code: requestErrorCode(error), until });
-      if (requestErrorCode(error) === 'version_conflict') reload();
+      const code = requestErrorCode(error);
+      setDeleteFailure({ code, until: error instanceof KasTakeoverRunning ? error.until : null });
+      if (STALE_DELETE.has(code)) {
+        reload();
+        setDeleting(null);
+      }
     } finally {
       setDeleteBusy(false);
     }
   };
+  const closeDelete = () => {
+    setDeleting(null);
+    setDeleteFailure(null);
+  };
+  const deleteNote = deleteFailure !== null && (
+    <p
+      role="alert"
+      className="text-sm text-red-800"
+      data-testid="orgkas.delete.failed"
+      data-code={deleteFailure.code}
+    >
+      {deleteFailure.until !== null ? (
+        <TimeSentence
+          text={(time) => t('credentials.orgkas.delete.running', { time })}
+          at={Date.parse(deleteFailure.until)}
+          now={now}
+          testId="orgkas.delete.running"
+        />
+      ) : deleteFailure.code === 'version_conflict' ? (
+        t('credentials.orgkas.delete.conflict')
+      ) : (
+        t('credentials.delete.failed', { reason: failure(deleteFailure.code) })
+      )}
+    </p>
+  );
   // "Store" without a login, "Replace" with one; both end a reveal first
   const edit: Action = {
     id: 'edit',
@@ -399,6 +434,8 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
         </p>
       )}
       <RotateCommand org={org} code={revealFailure} />
+      {/* a refusal that closed the dialog (`STALE_DELETE`) says on the card why nothing was deleted */}
+      {deleting === null && deleteNote}
       {found !== null && !editing && (
         // the card's actions (ADR-796 C13): one primary action, "Replace" in the menu, "Delete" apart in red
         <ActionGroup
@@ -426,28 +463,15 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
           title={t('credentials.orgkas.delete.title')}
           testId="orgkas.delete.dialog"
           busy={deleteBusy}
-          onClose={() => setDeleting(null)}
+          onClose={closeDelete}
         >
           <p>{t('credentials.orgkas.delete.body')}</p>
-          {deleteFailure !== null && (
-            <p role="alert" data-testid="orgkas.delete.failed" data-code={deleteFailure.code}>
-              {deleteFailure.until === null ? (
-                t('credentials.delete.failed', { reason: failure(deleteFailure.code) })
-              ) : (
-                <TimeSentence
-                  text={(time) => t('credentials.orgkas.delete.running', { time })}
-                  at={Date.parse(deleteFailure.until)}
-                  now={now}
-                  testId="orgkas.delete.running"
-                />
-              )}
-            </p>
-          )}
+          {deleteNote}
           <DialogActions>
             <button
               type="button"
               className={BUTTON}
-              onClick={() => setDeleting(null)}
+              onClick={closeDelete}
               disabled={deleteBusy}
               data-testid="orgkas.delete.cancel"
             >

@@ -613,28 +613,63 @@ describe('every state of the card and the move', () => {
     act(() => connectionFrames.hello!(w.t.store));
     await waitFor(() => expect(screen.getByTestId('orgkas.stored')).toHaveTextContent('version 2'));
     fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
-    const failed = await screen.findByTestId('orgkas.delete.failed');
+    // the refusal closes the dialog, so no click can send the old version again, and the card says why
+    await waitFor(() => expect(screen.queryByTestId('orgkas.delete.dialog')).toBeNull());
+    const failed = screen.getByTestId('orgkas.delete.failed');
     expect(failed).toHaveAttribute('data-code', 'version_conflict');
-    expect(failed).toHaveTextContent('another admin changed the KAS login');
+    expect(failed).toHaveTextContent('Another admin changed the KAS login meanwhile, so it was not deleted.');
+    expect(failed).toHaveTextContent('use “Delete” again');
+    expect(screen.queryByTestId('orgkas.delete.confirm')).toBeNull();
     expect(w.kas.deletes).toEqual([]);
     expect(w.t.client.of(`DELETE /v1/orgs/${w.t.org}/kas`)).toEqual([]);
-    // the card reads the record again and shows the replacement
+    // the card reads the record again and shows the replacement; "Delete" opened anew deletes that one
     expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent('version 2');
+    fireEvent.click(await menuAction('delete'));
+    expect(screen.queryByTestId('orgkas.delete.failed')).toBeNull();
+    fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
+    await waitFor(() => expect(w.kas.deletes).toEqual([2]));
+    expect(await screen.findByTestId('orgkas.none')).toBeInTheDocument();
   });
 
-  it('never deletes a login a takeover of the agent tool holds, and says until when', async () => {
+  it('never deletes a login a takeover of the agent tool holds, says until when, and deletes its next version', async () => {
     const w = await kasWorld();
     const until = new Date(w.t.context.now() + 600_000).toISOString();
     await seedOrgKas(w, { ...KAS, takeover: { by: w.cara.id, run: '0190f000-0000-7000-8000-0000000000e1', until } });
     show(w);
     fireEvent.click(await menuAction('delete'));
     fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
-    const failed = await screen.findByTestId('orgkas.delete.failed');
+    // the refusal closes the dialog and the card says until when, so the old version is never sent again
+    await waitFor(() => expect(screen.queryByTestId('orgkas.delete.dialog')).toBeNull());
+    const failed = screen.getByTestId('orgkas.delete.failed');
     expect(failed).toHaveAttribute('data-code', 'kas_takeover_running');
     expect(failed).toHaveTextContent('taking subscription mailboxes over with this KAS login right now');
+    expect(failed).toHaveTextContent('use “Delete” again for the KAS login the card then shows');
     expect(screen.getByTestId('orgkas.delete.running')).toBeInTheDocument();
     expect(w.t.client.of(`DELETE /v1/orgs/${w.t.org}/kas`)).toEqual([]);
     expect(w.kas.stored).not.toBeNull();
+    // the takeover releases its reservation, which writes version 2, and the card reads it (a live reconnect)
+    await seedOrgKas(w, KAS, { version: 2 });
+    act(() => connectionFrames.hello!(w.t.store));
+    await waitFor(() => expect(screen.getByTestId('orgkas.stored')).toHaveTextContent('version 2'));
+    fireEvent.click(await menuAction('delete'));
+    fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
+    await waitFor(() => expect(w.kas.deletes).toEqual([2]));
+  });
+
+  it('closes the note of a failed delete with its dialog', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    w.t.client.on(`DELETE /v1/orgs/${w.t.org}/kas`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    show(w);
+    fireEvent.click(await menuAction('delete'));
+    fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
+    // a failure that is no refusal of the record keeps the dialog open for another try of the same record
+    expect(await screen.findByTestId('orgkas.delete.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId('orgkas.delete.dialog')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('orgkas.delete.cancel'));
+    expect(screen.queryByTestId('orgkas.delete.failed')).toBeNull();
   });
 
   it("shows the only organization's card directly, with no control that would not close it", async () => {

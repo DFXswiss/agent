@@ -4529,10 +4529,11 @@ The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS log
   A refused or failed reveal says "The password could not be shown: {reason}" and reads the card again.
 - "Delete" asks with "Cancel" and "Delete" (`credentials.orgkas.delete.body`: it is deleted for every admin, and the agent tool can no longer take mailboxes over with it), titled "Delete the organization's KAS login?"
   It deletes the record the card showed when the dialog opened, by its ID and version (`DELETE /v1/orgs/{org}/kas?record_id=…&version=…`; also a record that does not open here, by the ID and version its header names).
-  Another record or version stored meanwhile is refused before anything is sent (and by the hub), says `credentials.orgkas.conflict` and reads the card again.
-  A record that holds a live reservation of a takeover of the agent tool is not deleted: `credentials.orgkas.delete.running` with the time of `until` as the kit's time label.
-  Its text says that the agent tool is taking subscription mailboxes over with this login right now, so it was not deleted, and asks to delete it once that run has ended, at the latest at that time.
-  `404` counts as done; any other failure is "Deleting failed: {reason}".
+  Another record or version stored meanwhile is refused before anything is sent (and by the hub): the card reads the record again, the dialog closes and the card says `credentials.orgkas.delete.conflict` (another admin changed the login meanwhile, so it was not deleted; the card now shows the stored login, and "Delete" again deletes it).
+  A record that holds a live reservation of a takeover of the agent tool is not deleted: the card reads the record again, the dialog closes and the card says `credentials.orgkas.delete.running` with the time of `until` as the kit's time label.
+  Its text says that the agent tool is taking subscription mailboxes over with this login right now, so it was not deleted, and asks to use "Delete" again once that run has ended, at the latest at that time, for the login the card then shows (the takeover's renewals and release write new versions).
+  So the dialog never sends a record it was opened for again after such a refusal; "Delete" opened anew names the record the card shows then.
+  `404` counts as done; any other failure is "Deleting failed: {reason}" in the open dialog, which deletes the same record on another try, and its note closes with the dialog.
 - The failure texts name their cases:
   - `credentials.orgkas.conflict` for a version or epoch written meanwhile (`version_conflict`, and `epoch_stale` when a newer epoch reached the admin meanwhile): "another admin changed the KAS login meanwhile.";
   - `credentials.orgkas.key-missing` for a key that exists but that this admin does not hold, also when it still holds an older epoch: no epoch at all, a record under an epoch above every held one (load, show), or the hub's `epoch_stale` for a store or move while a fresh read of the wraps holds no newer epoch (`orgkas.ts`).
