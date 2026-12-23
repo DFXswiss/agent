@@ -219,6 +219,15 @@ async def wake(context: Any, session_id: str, ref: str, actor: str | None = None
     return await deliver(context, session_id, wake_id(ref), WAKE.format(ref=ref), line=WAKE_LINE, actor=actor)
 
 
+async def _may_go_on(deliverer: Any, session_id: str, still: Callable[[], Awaitable[bool]] | None) -> bool:
+    """Before the session's lock (`deliver`): with `still` the prompt goes on only while no instruction of a person
+    waits (it is not handed first, the prompt waits instead), else after a waiting instruction was handed first
+    (`_instruction_first`)."""
+    if still is not None:
+        return not await instruction_waits(deliverer, session_id)
+    return await _instruction_first(deliverer, session_id)
+
+
 async def deliver(
     context: Any,
     session_id: str,
@@ -239,14 +248,9 @@ async def deliver(
     it is stored and handed only while `still()` answers True under the session's lock, and a session that is not
     running is never resumed for it."""
     deliverer = deliverer_for(context)
-    if deliverer is None:
+    if deliverer is None or not await _may_go_on(deliverer, session_id, still):
         return False
     env = deliverer.env
-    if still is not None:
-        if await instruction_waits(deliverer, session_id):
-            return False
-    elif not await _instruction_first(deliverer, session_id):
-        return False
     async with deliverer.lock(session_id):
         if still is not None and not await still():
             return False  # a newer turn, a waiting instruction or a pause came after the turn end it answers

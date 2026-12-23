@@ -74,6 +74,12 @@
   "src/agent_hub/autofix/routes.py": {
    "PULLS_MAX": "answer"
   },
+  "src/agent_hub/records/lists.py": {
+   "MAX_FINDINGS": "answer",
+   "MAX_LANES": "answer",
+   "MAX_OPEN_TODOS": "open",
+   "MAX_PASSES": "answer"
+  },
   "src/agent_hub/merging/requests.py": {
    "BLOCKERS_MAX": "answer"
   },

@@ -253,11 +253,12 @@ def seed_holds_and_controls(
 
 def _seed(database: HubDatabase, now: datetime) -> dict[str, Any]:
     """`_SEED` at the volume of the module docstring, then a quiet database; the measured IDs."""
+    org, wg, owner, device = str(uuid7()), str(uuid7()), str(uuid7()), str(uuid7())
     values = {
-        "org": str(uuid7()),
-        "wg": str(uuid7()),
-        "owner": str(uuid7()),
-        "device": str(uuid7()),
+        "org": org,
+        "wg": wg,
+        "owner": owner,
+        "device": device,
         "now": now,
         "tasks": TASKS,
         "devices": DEVICES,
@@ -273,9 +274,9 @@ def _seed(database: HubDatabase, now: datetime) -> dict[str, Any]:
             admin.execute(statement, values)
         seed_holds_and_controls(
             admin,
-            org=values["org"],
-            wg=values["wg"],
-            owner=values["owner"],
+            org=org,
+            wg=wg,
+            owner=owner,
             now=now,
             before=now - timedelta(hours=1),  # the measured sessions' turn began ten minutes ago
             prefixes=("s", "t"),
@@ -291,7 +292,7 @@ def _seed(database: HubDatabase, now: datetime) -> dict[str, Any]:
     assert tasks >= TASKS + REQUESTED, tasks
     print(f"\nseeded {events} early_stop_event rows, {tasks} tasks")
     quiet(database, *_SEEDED)
-    return {"device": values["device"], "session": session, "task": task, "case": case, "asking": asking}
+    return {"device": device, "session": session, "task": task, "case": case, "asking": asking}
 
 
 def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]]:

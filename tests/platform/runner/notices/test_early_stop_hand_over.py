@@ -247,7 +247,8 @@ def test_idle_turn_names_the_state_and_the_last_accepted_prompt(store_dsn: str, 
         before = await delivery.idle_turn(_context(), MAIN)
         await _person(pool, "accepted")
         after = await delivery.idle_turn(_context(), MAIN)
-        assert before is not None and after is not None
+        assert before is not None
+        assert after is not None
         assert (before[0], after[0]) == ("idle", "idle")
         assert before != after
 
