@@ -5,8 +5,8 @@
 1. **Checks** (the operation fails, nothing ran): the requested cores (`cpus`, a size of the device class's table: 1,
    2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on M5, with RAM and disk from that row; a size name `size` or other cores are
    `vm_size_invalid`, `agent_runner.vm_size`), credit on a platform device (`credit_exhausted`), the cores
-   cap of the one VM (`WORKVM_MAX_CPUS`), a ready work image and boundary (`workvm_unavailable`); no number of VMs per
-   organization or owner - the run VM waits in the queue until the free resources admit it (ADR-075 addendum 2).
+   cap of the one VM (`decisions.workvm.max_size`), a ready work image and boundary (`workvm_unavailable`); no number of
+   VMs per organization or owner - the run VM waits in the queue until the free resources admit it (ADR-075 addendum 2).
    Vault items of the run (`vault`, ADR-904 stage S1c) are asked from the hub before the run VM is obtained without
    being opened (`_vault_precheck`): a refusal fails the operation with its reason. They are opened only in the VM's
    turn, right before the job starts (`_open_vault`): the hub decides each use again then, so a revocation, the end
@@ -58,8 +58,11 @@ whose job list cannot be read while a fresh look does not find the volume in pla
 list was asked for
 (`WorkVms.volume_gone`): the run stays `running` with its VM.
 
-A run executes on the device of its session, where its workspace is: it is never handed to another device (ADR-631,
-addendum of 2026-12-12: the hub stores no copy of a workspace).
+A runner that takes part in placed runs (`placed`, rule E-92, ADR-1774 gaps V2 and V3, ADR-1776) never obtains the
+run's VM itself: the hub places it on the least loaded eligible device - this one included, by the same path - and the
+exported workspace streams to that device sealed to its key, through the hub, which keeps no copy (`_run_placed`,
+`agent_runner.runplace`). The row and the events stay here; the VM, the job and the tail are the target's, and its
+result comes back sealed to this device. Without `placed` a run executes on the device of its session as before.
 
 `summary` counts tests from the last summary line of the output tail the runner recognises (`summarize`: pytest,
 vitest/jest, go test, cargo test, mocha, ESLint/ruff problems); the tail is at most `TAIL_CHARS` characters and every
@@ -334,6 +337,14 @@ class TestRuns:
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     reconcile_held: bool = False
     """`reconcile` waits for the volume of the slot homes; logged once per absence."""
+    cancel_placement: Callable[[str], Awaitable[None]] | None = None
+    """Tells the hub to end an attempt of a run that ended in a restart (`reconcile`); None without placed runs."""
+    placed: Callable[[Any], Any] | None = None
+    """The source of placed runs for a runner context (`agent_runner.runplace.wiring.source_for`), None where this
+    runner does not take part in placed runs; it answers None while the device cannot (not enrolled, no keys)."""
+    served: Callable[[Any], bool | None] | None = None
+    """Whether the hub's newest desired state places this device's test runs (`agent_runner.runplace.wiring.served`);
+    None: not asked (the placed path wherever `placed` builds a side)."""
 
     # -- executor ------------------------------------------------------------------------------------------------
 
@@ -352,8 +363,15 @@ class TestRuns:
     async def _execute(self, ctx: OperationContext, exported: Path) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
         requested = requested_cpus(params)  # a size name or invalid cores: `vm_size_invalid` before anything runs
-        # only a declaration may name the cores: they are known after the export, and `obtain` checks them again
-        await self.workvms.check_new(session, cpus=requested or vm_size.MIN_CPUS)
+        source = self._source(ctx)
+        if source is not None:
+            # a placed run: the credit and a size some class offers; the target's class decides at the hub, never
+            # this device's class, its cores limit or its image (rule E-92, ADR-1776)
+            self.workvms.check_credit(session)
+            vm_size.cpus(requested or vm_size.MIN_CPUS, None)
+        else:
+            # only a declaration may name the cores: they are known after the export, and `obtain` checks them again
+            await self.workvms.check_new(session, cpus=requested or vm_size.MIN_CPUS)
         # one export and registration per session at a time: two identical requests arriving together join
         async with self.locks.setdefault(session.id, asyncio.Lock()):
             await self.export(ctx.env, session, exported)
@@ -364,7 +382,7 @@ class TestRuns:
                     {path: sync.mirror_value(entry) for path, entry in manifest.items()}, sort_keys=True
                 ).encode()
             ).hexdigest()
-            choice = await self._choice(exported, params, requested)
+            choice = await self._choice(exported, params, requested, placed=source is not None)
             key = (
                 session.id,
                 str(params["kind"]),
@@ -390,7 +408,7 @@ class TestRuns:
             self.store.log(f"runner.testrun joined run_id={joined.run_id} operation_id={ctx.operation.id}")
             return await asyncio.shield(joined.result)
         try:
-            result = await self._run(ctx, active, exported, digest, choice)
+            result = await self._run(ctx, active, exported, digest, choice, source=source)
         except BaseException as error:
             active.result.set_exception(error)
             active.result.exception()  # retrieved: a run nobody joined must not warn
@@ -400,7 +418,32 @@ class TestRuns:
         active.result.set_result(result)
         return result
 
-    async def _choice(self, exported: Path, params: Mapping[str, Any], requested: int | None) -> Choice:
+    def _source(self, ctx: OperationContext) -> Any:
+        """The session's side of a placed run, None for the built path: where this runner does not take part (`placed`
+        None), or where the hub's newest desired state says it places none of this device's runs (`served` False: a hub
+        without placed runs, which sends no `run_placements`, `agent_runner.runplace.reconcile`). Where the hub places
+        them, or its word is not known yet since the daemon started, and the side cannot be built now (no desired state
+        yet, no hub client, not enrolled, no identity), the run fails retryable and nothing starts locally: there is no
+        local fallback (rule E-92)."""
+        if self.placed is None:
+            return None
+        word = None if self.served is None else self.served(ctx.context)
+        if word is False:
+            return None
+        source = self.placed(ctx.context) if word is not None or self.served is None else None
+        if source is None:
+            raise OperationFailed(
+                "workvm_unavailable",
+                retryable=True,
+                retry_after=60,
+                message="This device cannot take part in placed test runs right now (no hub connection or identity);"
+                " no test run starts on it outside the hub's placement.",
+            )
+        return source
+
+    async def _choice(
+        self, exported: Path, params: Mapping[str, Any], requested: int | None, *, placed: bool = False
+    ) -> Choice:
         """The cores of the run (ADR-390): the `requested` cores and what the resource declaration of the command's
         script in the exported workspace needs, the larger of both (`enlarged` when the request named fewer); neither:
         the default size the hub names (`WorkVms.default_cpus`, 1 core, KONZEPT E-84 point 2, `vm_size_invalid` while
@@ -415,21 +458,29 @@ class TestRuns:
             need = await resources.declared(str(params["command"]), str(params.get("cwd", WORKSPACE)), read)
         except resources.DeclarationError as error:
             raise OperationFailed(error.code, message=resources.printable(str(error))) from None
-        # the one-run test VM is sized as its scope `run`, set here by this executor, never by a caller: the hub's cap
-        # of ordinary work VMs names no such scope, so it keeps the sizes of the class table (ADR-1836)
-        choice = self.workvms.size_for(need, requested, scope=RUN_SCOPE)
+        # the one-run test VM is sized as its scope `run`, set here by this executor, never by a caller: it keeps the
+        # sizes of the class table while the hub's cap names no such scope (ADR-1836), and is held to the cap like
+        # every work VM while it does (ADR-2054, `work_vm_one_core_all`): a larger cpus or declaration is
+        # `vm_size_invalid` before the run's VM starts; a placed run by every class's table (`any_class`, ADR-1776),
+        # the cap held alike
+        choice = self.workvms.size_for(need, requested, scope=RUN_SCOPE, any_class=placed)
         if choice is None:  # no size named: the hub's default (a named number of cores always gives a choice)
-            return cast(Choice, self.workvms.size_for(None, self.workvms.default_cpus(), scope=RUN_SCOPE))
+            return cast(
+                Choice, self.workvms.size_for(None, self.workvms.default_cpus(), scope=RUN_SCOPE, any_class=placed)
+            )
         return choice
 
     async def _run(
-        self, ctx: OperationContext, active: Active, exported: Path, digest: str, choice: Choice
+        self, ctx: OperationContext, active: Active, exported: Path, digest: str, choice: Choice, *, source: Any
     ) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
         cpus = choice.cpus
         vault: Sequence[Mapping[str, Any]] = params.get("vault") or []
         if vault:
             await self._vault_precheck(ctx, vault)
+        if source is not None:  # rule E-92, ADR-1776: the hub places the run's VM by itself, also on this device
+            # the VM's lifetime (ADR-1849) is the target's, which holds the VM (`agent_runner.runplace.target`)
+            return await self._run_placed(ctx, active, digest, choice, source=source, exported=exported)
         try:  # read once per run: a later switch never moves its deadline (ADR-1849)
             policy = self.workvms.run_lifetime()
         except lifetime.PolicyMissing:  # never a bound of the device's own (rule E-76): nothing ran
@@ -490,13 +541,95 @@ class TestRuns:
     async def _for_guest(self, session: LocalSession, result: dict[str, Any]) -> dict[str, Any]:
         """The result as the session's guest knows it: a guest before `RUN_LIFETIME` gets no `lifetime` and the reason
         null for `lifetime` (its contracts know neither, ADR-1849); the row and the event keep both. The same older form
-        (`guest_features.without_lifetime`) reaches the stored result through `answer_for` for every other reader."""
+        (`guest_features.without_lifetime`) reaches the stored result through `answer_for` for every other reader. A
+        placed run's result comes from its target, whose lifetime it names (`_run_placed`)."""
         if "lifetime" not in result and result.get("reason") != lifetime.REASON:
             return result
         if await current_guest(self.workvms.deps.db, session.vm_id, RUN_LIFETIME):
             return result
         older: dict[str, Any] = without_lifetime({"result": result})["result"]
         return older
+
+    async def _run_placed(
+        self, ctx: OperationContext, active: Active, digest: str, choice: Choice, *, source: Any, exported: Path
+    ) -> dict[str, Any]:
+        """A run whose VM the hub places (`agent_runner.runplace.source`): the row and the events stay on the session's
+        device as for a run on it, the VM and the job are the target's; the result is the target's, sealed to this
+        device."""
+        from agent_runner.runplace.source import Order  # noqa: PLC0415 - the placed path imports this module
+
+        session, params = ctx.session, ctx.params
+        run = Run(
+            run_id=active.run_id,
+            operation_id=ctx.operation.id,
+            identity=Identity(session.org_id, session.wg_id, session.task_id, session.id),
+            kind=str(params["kind"]),
+            command=str(params["command"]),
+            cwd=str(params.get("cwd", WORKSPACE)),
+            cpus=choice.cpus,
+            timeout=int(params.get("timeout_seconds", DEFAULT_TIMEOUT)),
+            started_at=self.store.now(),
+            ready_ms=0,
+            resources=choice.body(),
+        )
+        await self._insert(run, None, digest)
+        await self._event(run, "running")
+        order = Order(
+            session_id=session.id,
+            task_id=session.task_id,
+            operation_id=ctx.operation.id,
+            cpus=choice.cpus,
+            kind=run.kind,
+            command=run.command,
+            cwd=run.cwd,
+            timeout_seconds=run.timeout,
+            digest=digest,
+            vault=list(params.get("vault") or []),
+            org_id=session.org_id,
+            declared=_declared(choice),
+        )
+        recorded: list[str] = []
+
+        async def attempt(run_id: str, placement: str) -> None:
+            """The attempt the hub placed the run on, kept with the run's row (a restart cancels it, `reconcile`)."""
+            async with self.store.db.connection() as conn:
+                await conn.execute(
+                    "UPDATE runner.test_run SET placement_id = %s WHERE run_id = %s", (placement, run_id)
+                )
+
+        source.placed = attempt
+
+        async def record(result: Mapping[str, Any]) -> None:
+            """The target's result, recorded durably on this device before the target may drop its copy (`T`)."""
+            run.result = {**result, "run_id": run.run_id, "resources": result.get("resources") or run.resources}
+            run.result["reason"] = _result_reason(run.result.get("reason"))
+            await self._end(run, str(run.result["state"]))
+            recorded.append(str(run.result["state"]))
+
+        try:
+            result = await source.run(
+                run.run_id, order, exported, stopped=lambda: self._stop_reason(active), record=record
+            )
+        except BaseException:
+            if not recorded:
+                run.result = {
+                    "run_id": run.run_id,
+                    "state": "error",
+                    "exit_code": None,
+                    "duration_ms": 0,
+                    "ready_ms": 0,
+                    "summary": None,
+                    "log": None,
+                    "tail": "",
+                    "reason": "start_failed",
+                    "resources": run.resources,
+                }
+                await asyncio.shield(asyncio.ensure_future(self._end(run, "error")))
+            raise
+        if not recorded:  # ended without a result of its target: cancelled, lost, transfer or result lost
+            await record(result)
+        self.store.log(f"runner.testrun ended run_id={run.run_id} state={recorded[0]} placed=true")
+        return await self._for_guest(session, run.result)
 
     async def _vault_precheck(self, ctx: OperationContext, entries: Sequence[Mapping[str, Any]]) -> None:
         """The vault items of the run (ADR-904 stage S1c), checked before any VM is used and asked from the hub without
@@ -756,7 +889,21 @@ class TestRuns:
     async def _finish(
         self, vm: WorkVm, run: Run, outcome: Outcome, active: Active, life: lifetime.Lifetime | None = None
     ) -> None:
-        """Take the tail, delete the VM, record the result (runs on every path, module docstring step 5). With a
+        """Take the tail, delete the VM, record the result (runs on every path, module docstring step 5)."""
+        run.result = await self.conclude(vm, run, outcome, life)
+        state = str(run.result["state"])
+        await self._end(run, state)
+        self.store.log(
+            f"runner.testrun ended run_id={run.run_id} state={state} exit_code={outcome.exit_code}"
+            f" output_bytes={outcome.output_bytes}"
+        )
+
+    async def conclude(
+        self, vm: WorkVm, run: Run, outcome: Outcome, life: lifetime.Lifetime | None = None
+    ) -> dict[str, Any]:
+        """The run's result after its job: the tail and the log reference taken, the memory timeline sent, the VM
+        deleted - on the session's device (`_finish`) and on the device a placed run runs on
+        (`agent_runner.runplace.target`) alike, so one device or two gives the same result (rule E-92). With a
         lifetime (ADR-1849) the tail and the timeline take at most until `finalize_until` - else the tail comes from
         the host's mirror - and the result names the lifetime and whether the deletion is confirmed."""
         if outcome.state is None:
@@ -782,10 +929,9 @@ class TestRuns:
         confirmed = life is None or deleted or await self.workvms.gone(vm.id)
         if not confirmed:  # the sweep repeats it
             self.store.log(f"runner.alert run_vm_cleanup_pending run_id={run.run_id} workvm_id={vm.id}")
-        state = str(outcome.state)
-        run.result = {
+        result: dict[str, Any] = {
             "run_id": run.run_id,
-            "state": state,
+            "state": str(outcome.state),
             "exit_code": outcome.exit_code,
             "duration_ms": outcome.duration_ms,
             "ready_ms": run.ready_ms,
@@ -796,14 +942,10 @@ class TestRuns:
             "resources": run.resources,
         }
         if life is not None:
-            run.result["lifetime"] = life.body(
+            result["lifetime"] = life.body(
                 reached=outcome.reason == lifetime.REASON, cleanup="deleted" if confirmed else "pending"
             )
-        await self._end(run, state)
-        self.store.log(
-            f"runner.testrun ended run_id={run.run_id} state={state} exit_code={outcome.exit_code}"
-            f" output_bytes={outcome.output_bytes}"
-        )
+        return result
 
     # -- cancellation ----------------------------------------------------------------------------------------------
 
@@ -847,7 +989,8 @@ class TestRuns:
         async with self.store.db.connection() as conn:
             cursor = await conn.execute(
                 "SELECT run_id, operation_id::text, session_id::text, task_id::text, org_id::text, wg_id::text, kind,"
-                " command, cwd, size, timeout_seconds, started_at, workvm_id, resources, cpus FROM runner.test_run"
+                " command, cwd, size, timeout_seconds, started_at, workvm_id, resources, cpus, placement_id::text"
+                " FROM runner.test_run"
                 " WHERE state = 'running' ORDER BY started_at, run_id"
             )
             rows = [row for row in await cursor.fetchall() if row[0] not in self.active]
@@ -871,6 +1014,8 @@ class TestRuns:
                 resources=row[13],  # written when the run started (ADR-390); None for a run of an older runner
             )
             outcome = Outcome()
+            if row[15] is not None and self.cancel_placement is not None:
+                await self._cancel_placement(run_id, row[15])
             salvaged = await self._salvage(vm, run, outcome)
             if salvaged is None:  # held: the run stays `running` with its VM for the next round
                 held += 1
@@ -892,6 +1037,15 @@ class TestRuns:
             await self._end(run, "error")
             self.store.log(f"runner.testrun ended run_id={run_id} state=error reason=restart")
         return None if held else len(rows)
+
+    async def _cancel_placement(self, run_id: str, placement: str) -> None:
+        """A placed run that ended in a restart: its VM is the target's; the hub ends the attempt, so nothing runs on
+        for this operation (the attempt's lease and the closed operation end it as well)."""
+        assert self.cancel_placement is not None
+        try:
+            await self.cancel_placement(placement)
+        except Exception as error:
+            self.store.log(f"runner.testrun placement_cancel_failed run_id={run_id} error={type(error).__name__}")
 
     async def _salvage(
         self, workvm_id: str | None, run: Run, outcome: Outcome
@@ -957,7 +1111,7 @@ class TestRuns:
 
     # -- rows and events -------------------------------------------------------------------------------------------
 
-    async def _insert(self, run: Run, vm: WorkVm, digest: str) -> None:
+    async def _insert(self, run: Run, vm: WorkVm | None, digest: str) -> None:
         identity = run.identity
         async with self.store.db.connection() as conn:
             await conn.execute(
@@ -971,7 +1125,7 @@ class TestRuns:
                     identity.task_id,
                     identity.org_id,
                     identity.wg_id,
-                    vm.id,
+                    None if vm is None else vm.id,
                     run.kind,
                     run.command,
                     run.cwd,
@@ -1083,6 +1237,15 @@ def _final(outcome: Outcome, piece: jobs.Piece) -> None:
         outcome.end("passed" if piece.exit_code == 0 else "failed", exit_code=piece.exit_code)
     else:
         outcome.end("cancelled", reason="cancelled", exit_code=piece.exit_code)
+
+
+def _declared(choice: Choice) -> dict[str, Any] | None:
+    """The command's resource declaration as the hub places a run by it (`agent_hub.capacity.starts.run_classes`):
+    its cores, and its RAM and disk where it names them; None without a declaration."""
+    need = choice.need
+    if need is None:
+        return None
+    return {"cpus": need.cpus, "memory_mib": need.declared_memory_mib, "disk_gib": need.disk_gib}
 
 
 def _result_reason(reason: str | None) -> str | None:

@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["ts", "timestamp with time zone"],
+    ["owner_id", "uuid"],
+    ["entity_kind", "text"],
+    ["core_seconds", "numeric"],
+    ["cpu_seconds", "bigint"]
+  ],
+  "primary_key": ["wg_id", "ts", "owner_id", "entity_kind"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "per workgroup, two-hour bucket, owner and kind the sums of the two-hour rollups (20261215032233_runner_usage)"
+    ],
+    "primary_key": [
+      "migration 20261215032233_runner_usage"
+    ],
+    "writer": [
+      "derived, never deleted (E-66, migration 20261215032233_runner_usage)"
+    ]
+  }
+}

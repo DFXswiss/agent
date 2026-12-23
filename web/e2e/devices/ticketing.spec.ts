@@ -25,10 +25,17 @@ async function openTasks(page: Page): Promise<void> {
   if (await bottom.isVisible()) await bottom.click();
   // the main navigation shows Tasks as a page of its category (ADR-642)
   else await openPage(page, 'tasks');
-  // "Tasks" is the calm landing page (ADR-796); its figure "All tasks" leads to the full list, the dashboard
-  await expect(page.getByTestId('tasks.landing')).toBeVisible();
-  await page.getByTestId('tasks.summary.link.total').click();
+  // "Tasks" is the full list, the dashboard, since the DFX Work design (#1608): no landing page with a figure "All
+  // tasks" before it
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
+}
+
+/** Runs `step` with "More filters and counts" open, where the grouping stands since the DFX Work design (#1608). */
+async function inMoreFilters(page: Page, step: () => Promise<void>): Promise<void> {
+  const shown = await page.getByTestId('tasks.group.by').isVisible();
+  if (!shown) await openMoreFilters(page);
+  await step();
+  if (!shown) await closeMoreFilters(page);
 }
 
 /** No layout problem and no horizontal scroll of the page. */
@@ -228,24 +235,37 @@ test('defines fields, labels and links, shows the history and the table of the l
   await page.getByTestId('tasks.mode.table').click();
   await expect(page.getByTestId('table')).toBeVisible();
   await page.getByTestId('table.columns').click();
-  const item = (name: string) => page.getByTestId('table.columns.item').filter({ hasText: name });
-  for (const name of ['#', 'Urgency', 'Last activity']) await item(name).getByTestId('table.columns.toggle').uncheck();
-  for (const name of ['Repository', 'ID', 'Dringlichkeit', 'Aktiv']) {
-    await item(name).getByTestId('table.columns.toggle').check();
-  }
-  // now: Title, Status, Person, Repository, ID, Dringlichkeit, Aktiv → move into the order of the list
-  for (let step = 0; step < 4; step += 1) await item('ID').getByTestId('table.columns.left').click();
-  for (let step = 0; step < 3; step += 1) await item('Repository').getByTestId('table.columns.left').click();
-  for (let step = 0; step < 2; step += 1) await item('Dringlichkeit').getByTestId('table.columns.left').click();
-  await item('Status').getByTestId('table.columns.right').click();
-  // the column names of the list: Repo, Name, Zuständig (kept in the view)
+  // a built-in column by its ID: since the DFX Work design (#1608) the column "Ticket status" (`status`) stands beside
+  // the page's own column "Status" of the task's state (`STATE_COLUMN` of TableView.tsx, always after the title, never
+  // chosen), so a name no longer tells them apart
   const byColumn = (column: string) => page.locator(`[data-testid="table.columns.item"][data-column="${column}"]`);
+  const item = (name: string) => page.getByTestId('table.columns.item').filter({ hasText: name });
+  for (const column of ['number', 'urgency', 'activity']) {
+    await byColumn(column).getByTestId('table.columns.toggle').uncheck();
+  }
+  await byColumn('github_repo').getByTestId('table.columns.toggle').check();
+  for (const name of ['ID', 'Dringlichkeit', 'Aktiv']) await item(name).getByTestId('table.columns.toggle').check();
+  // now: Title, Ticket status, Person, Repository, ID, Dringlichkeit, Aktiv → move into the order of the list
+  for (let step = 0; step < 4; step += 1) await item('ID').getByTestId('table.columns.left').click();
+  for (let step = 0; step < 3; step += 1) await byColumn('github_repo').getByTestId('table.columns.left').click();
+  for (let step = 0; step < 2; step += 1) await item('Dringlichkeit').getByTestId('table.columns.left').click();
+  await byColumn('status').getByTestId('table.columns.right').click();
+  // the column names of the list: Repo, Name, Zuständig (kept in the view)
   await byColumn('github_repo').getByTestId('table.columns.title').fill('Repo');
   await byColumn('title').getByTestId('table.columns.title').fill('Name');
   await byColumn('assignee').getByTestId('table.columns.title').fill('Zuständig');
   await page.getByTestId('table.columns').click();
   const headers = page.getByTestId('table.header');
-  await expect(headers).toHaveText(['ID', 'Repo', 'Name', 'Dringlichkeit', 'Zuständig', 'Status', 'Aktiv']);
+  await expect(headers).toHaveText([
+    'ID',
+    'Repo',
+    'Name',
+    'Status',
+    'Dringlichkeit',
+    'Zuständig',
+    'Ticket status',
+    'Aktiv',
+  ]);
   const table = page.getByTestId('table.row');
   await expect(table).toHaveCount(2);
   // sort by Dringlichkeit ascending, then descending
@@ -272,7 +292,12 @@ test('defines fields, labels and links, shows the history and the table of the l
   await fits(page);
 
   // grouped by status (ADR-455 section 5a): one body per group, a group collapses and expands again
-  await page.getByTestId('tasks.group.by').selectOption('status');
+  await inMoreFilters(page, () =>
+    page
+      .getByTestId('tasks.group.by')
+      .selectOption('status')
+      .then(() => undefined),
+  );
   const groups = page.getByTestId('tasks.group.header');
   await expect(groups).toHaveText(['▾To do (1)', '▾Begun (1)']);
   await groups.first().click();
@@ -283,7 +308,9 @@ test('defines fields, labels and links, shows the history and the table of the l
   await expect(table).toHaveCount(2);
   await fits(page);
 
-  // saved as a shared view, applied again after a reload (kept on the hub, not in the browser)
+  // saved as a shared view, applied again after a reload (kept on the hub, not in the browser); the saved views stand
+  // behind "More filters and counts" (the DFX Work design, #1608)
+  await openMoreFilters(page);
   await page.getByTestId('views.save-as').click();
   await page.getByTestId('views.name').fill('Security list');
   await page.getByTestId('views.shared').check();
@@ -294,6 +321,7 @@ test('defines fields, labels and links, shows the history and the table of the l
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
   await expect(page.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', 'list');
+  await openMoreFilters(page);
   await view(page, 'Security list (shared)').click();
   await expect(page.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', 'table');
   // the view kept the column names and the order too: Dringlichkeit descending
@@ -301,14 +329,17 @@ test('defines fields, labels and links, shows the history and the table of the l
     'ID',
     'Repo',
     'Name',
-    'Dringlichkeit▼',
-    'Zuständig',
     'Status',
+    'Dringlichkeit',
+    'Zuständig',
+    'Ticket status',
     'Aktiv',
   ]);
+  // the order as the head's state (the shared arrow of the design is an icon, #1608)
+  await expect(page.locator('[data-testid="table.header"][aria-sort="descending"]')).toHaveText('Dringlichkeit');
   await expect(page.getByTestId('table.row')).toHaveCount(2);
   // and the grouping
-  await expect(page.getByTestId('tasks.group.by')).toHaveValue('status');
+  await inMoreFilters(page, () => expect(page.getByTestId('tasks.group.by')).toHaveValue('status'));
   await expect(page.getByTestId('table.group')).toHaveCount(2);
   // the frame scrolls sideways when the columns are wider than the screen, the page never does
   await fits(page);
@@ -318,7 +349,7 @@ test('defines fields, labels and links, shows the history and the table of the l
   await openMoreFilters(page);
   await page.getByTestId('tickets.filter.topic').selectOption('');
   await closeMoreFilters(page);
-  await page.getByTestId('tasks.group.topic').click();
+  await inMoreFilters(page, () => page.getByTestId('tasks.group.topic').click());
   await expect(page.getByTestId('tasks.group.header').first()).toHaveText('▾Security (2)');
   await expect(page.getByTestId('tasks.group.section').first().getByTestId('tasks.row')).toHaveCount(2);
   await fits(page);
@@ -414,9 +445,12 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await expect(table.first()).toHaveAttribute('data-task', patch);
   // the list keeps the table's filter, named above it, and clears it there
   await page.getByTestId('tasks.mode.list').click();
-  // (a chip of the filter bar per active filter: the topic and the range of the field; a click removes one)
-  await expect(page.locator('[data-testid="calm.filter.chip"][data-key="topic"]')).toContainText('Ops');
-  const activeFilters = page.locator('[data-testid="calm.filter.chip"][data-key^="field:"]');
+  // (the DFX Work design has no chips, #1608: the topic stays chosen in its field behind "More filters and counts", the
+  // range of the field, which has no field of its own in the list, is named in words above it; a click removes it)
+  await openMoreFilters(page);
+  await expect(page.getByTestId('tickets.filter.topic').locator('option:checked')).toHaveText('Ops');
+  await closeMoreFilters(page);
+  const activeFilters = page.locator('[data-testid="tasks.filter.active"][data-key^="field:"]');
   await expect(activeFilters).toHaveCount(1);
   await expect(activeFilters).toContainText('Points');
   await expect(page.getByTestId('tasks.row')).toHaveCount(1);
@@ -477,6 +511,8 @@ test('edits custom cells, filters a range and a date, groups by label and person
   // `table.previous`) only past 200 rows: capturing that many tasks here would take minutes, so the unit tests of
   // `TableView` and `RowWindow` cover them
   const groups = page.getByTestId('tasks.group.header');
+  // (the grouping stands in "More filters and counts", kept open meanwhile)
+  await openMoreFilters(page);
   await page.getByTestId('tasks.group.by').selectOption('labels');
   await expect(groups).toHaveText(['▾Infra (1)', '▾No label (1)']);
   await page.getByTestId('tasks.group.by').selectOption('assignee');
@@ -486,6 +522,7 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await expect(groups).toHaveText(['▾Plan (1)', '▾No value (1)']);
   await expect(page.getByTestId('table.group').first().getByTestId('table.row')).toHaveAttribute('data-task', patch);
   await page.getByTestId('tasks.group.by').selectOption('');
+  await closeMoreFilters(page);
 
   // a column made wider is kept in a private view: saved, renamed, applied again after a reload, deleted
   const grid = page.locator('[data-testid="table.grid"] col');
@@ -499,6 +536,8 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await item('Points').getByTestId('table.columns.wider').click();
   await page.getByTestId('table.columns').click();
   await expect(grid.nth(pointsIndex)).toHaveAttribute('style', 'width: 240px;');
+  // the saved views stand behind "More filters and counts" (the DFX Work design, #1608)
+  await openMoreFilters(page);
   const chosen = applied(page);
   await page.getByTestId('views.save-as').click();
   await page.getByTestId('views.name').fill('Mine');
@@ -523,6 +562,8 @@ test('edits custom cells, filters a range and a date, groups by label and person
   // a reload keeps the view in the address (`?view=`) and applies it again
   await page.reload();
   await page.getByTestId('login.submit').click();
+  await expect(page.getByTestId('tasks.overview')).toBeVisible();
+  await openMoreFilters(page);
   await expect(chosen).toHaveText('Applied view: Ops board');
   await expect(page.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', 'table');
   await expect(grid.nth(pointsIndex)).toHaveAttribute('style', 'width: 280px;');

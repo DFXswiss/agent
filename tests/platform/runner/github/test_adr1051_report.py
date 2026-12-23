@@ -138,10 +138,12 @@ def test_a_report_names_every_budget_github_named_and_what_was_counted() -> None
             "counted": {"write": 1, "read": 1, "background": 0},
             "held": {"write": 0, "read": 1, "background": 0},
             "longest": {"write": 0, "read": 12, "background": 0},
-            "sessions": [SESSION],
+            "sessions": [],  # a session that only wrote shares no reads (`quota.Budget.spend`)
         }
     ]
     assert [(item.key, item.resource) for item in taken] == [("installation:31", "core")]
+    budget.spend("github.get_checks", SESSION, "read")
+    assert budgets.collect(ctx.github_settings.gates)[0][0]["sessions"] == [SESSION]
     assert budget.drained() == ({}, {}, {})  # taken by the report
     nameless = seen(gate(ctx, "account:8").budget("core"))
     nameless.seen = None
@@ -239,6 +241,43 @@ def test_a_hub_out_of_reach_or_refusing_loses_no_count_and_blocks_nothing(failur
     assert budget.drained() == ({"write": 1}, {"write": 3}, {"write": 3.0})  # given back, the next report carries them
     assert budget.shared is None
     assert budget.hold("read", SESSION, NOW) is None  # the daemon's own word: 4 000 of 6 750
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        HubTransportError("hub_unreachable", cause="DeadlineExceeded", sent=True),
+        HubTransportError("hub_unreachable", cause="ReadError", sent=True),
+        HubTransportError("response_signature_invalid", status=200),
+        HubTransportError("response_invalid", status=200),
+    ],
+)
+def test_a_report_that_went_out_without_an_answer_is_not_counted_twice(failure: HubTransportError) -> None:
+    """The hub adds every report's counts to its minutes (`agent_hub.github_budgets.store.record`). Red on the old
+    state: a report the hub had counted but whose answer was lost gave its counts back, and the next report carried
+    them again - the hub counted the write twice, and the write reserve grew with it."""
+    hub = Hub()
+    hub.answer = failure
+    ctx = context(hub)
+    budget = seen(gate(ctx).budget("core"))
+    budget.spend("github.comment", SESSION, "write")
+    assert asyncio.run(budgets.report(ctx)) == budgets.PERIOD_S
+    hub.answer = answer()
+    asyncio.run(budgets.report(ctx))
+    assert [report["budgets"][0]["counted"]["write"] for report in hub.reports] == [1, 0]  # before: [1, 1]
+    assert f"report_unconfirmed reason={failure.reason}" in ctx.log.getvalue()
+
+
+def test_a_report_that_never_went_out_gives_its_counts_back() -> None:
+    hub = Hub()
+    hub.answer = HubTransportError("hub_unreachable", cause="ConnectError", sent=False)
+    ctx = context(hub)
+    budget = seen(gate(ctx).budget("core"))
+    budget.spend("github.comment", SESSION, "write")
+    asyncio.run(budgets.report(ctx))
+    hub.answer = answer()
+    asyncio.run(budgets.report(ctx))
+    assert [report["budgets"][0]["counted"]["write"] for report in hub.reports] == [1, 1]  # the hub counted the second
 
 
 def test_a_hub_that_refuses_the_device_is_not_asked_again_for_the_event_feed_s_back_off() -> None:

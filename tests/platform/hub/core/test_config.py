@@ -418,8 +418,9 @@ def replaced(document: Any, path: tuple[Any, ...], value: Any) -> Any:
 
 
 def schema_and_rules_accept(contracts: Contracts, document: Any) -> bool:
-    """The reference: the JSON Schema plus the three catalog rules a schema cannot state (the third, ADR-641 section 5:
-    a withheld model is never a default or an allowed one)."""
+    """The reference: the JSON Schema plus the four catalog rules a schema cannot state (the third, ADR-641 section 5:
+    a withheld model is never a default or an allowed one; the fourth, decisions/CLI-355.md decision 9: the first
+    program's default models are allowed for `api_key` and `subscription`)."""
     if contracts.errors("model-catalog.json", document):
         return False
     access = document["access"]
@@ -428,10 +429,12 @@ def schema_and_rules_accept(contracts: Contracts, document: Any) -> bool:
     }
     listed |= set(itertools.chain.from_iterable(access[kind]["allowed"] for kind in access))
     withheld = set(document.get("withheld", {})) & listed
+    defaults = document.get("first_program_defaults", {})
     return (
         listed <= set(document["models"])
         and access["platform"]["default"] in access["platform"]["allowed"]
         and not withheld
+        and all(model in access[kind]["allowed"] for model in defaults.values() for kind in ("api_key", "subscription"))
     )
 
 
@@ -476,6 +479,30 @@ def test_a_withheld_model_is_never_an_allowed_one() -> None:
         for model, entry in base["models"].items()
     }
     assert parse_model_catalog(plain).withheld() == {}
+
+
+def test_the_first_program_defaults_are_allowed_for_both_credential_kinds() -> None:
+    """decisions/CLI-355.md decision 9: the catalog names the first program's default Opus and Sonnet model, each
+    allowed for `api_key` and `subscription`; a catalog without them stays valid and names none."""
+    base = example_catalog()
+    assert parse_model_catalog(base).first_program_defaults() == {
+        "opus": "claude-opus-5-5",
+        "sonnet": "claude-sonnet-5-5",
+    }
+    plain = {key: value for key, value in base.items() if key != "first_program_defaults"}
+    assert parse_model_catalog(plain).first_program_defaults() is None
+    for kind in ("api_key", "subscription"):
+        narrowed = copy.deepcopy(base)
+        narrowed["access"][kind]["allowed"].remove("claude-sonnet-5-5")
+        with pytest.raises(CatalogInvalid, match=r"first_program_defaults\.sonnet must be allowed"):
+            parse_model_catalog(narrowed)
+    platform = copy.deepcopy(base)
+    platform["first_program_defaults"]["opus"] = "deepseek/deepseek-v4-pro"
+    with pytest.raises(CatalogInvalid, match=r"first_program_defaults\.opus must be allowed"):
+        parse_model_catalog(platform)
+    for broken in (None, {"opus": "claude-opus-5-5"}, {**base["first_program_defaults"], "haiku": "claude-haiku-5-5"}):
+        with pytest.raises(CatalogInvalid, match="first_program_defaults must be an object"):
+            parse_model_catalog({**base, "first_program_defaults": broken})
 
 
 def test_catalog_fixtures() -> None:

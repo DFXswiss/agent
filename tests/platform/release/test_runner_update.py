@@ -1258,9 +1258,15 @@ def test_the_program_login_pin_is_the_packages_and_the_goldens() -> None:
     lock = json.loads((ROOT / ru.PROGRAM_LOCK).read_text(encoding="utf-8"))[ru.PROGRAM]
     versions = json.loads((ROOT / "images/versions.json").read_text(encoding="utf-8"))
     assert lock["version"] == versions[ru.PROGRAM]
-    for build in ("darwin-arm64", "darwin-x86-64"):
+    for build in ("darwin-arm64", "darwin-x86-64", "linux-arm64"):
         assert ru.program_member(lock[build]["url"]) is not None
         assert ru.DIGEST.fullmatch(lock[build]["sha256"])
+    # the central executor's build is the golden's: the same tarball, digest and member, so raising one pin without the
+    # other fails here; the installer takes the same member and build name for a Linux aarch64 host
+    assert lock["linux-arm64"] == {"url": versions["codex_tarball_url"], "sha256": versions["codex_tarball_sha256"]}
+    assert ru.program_member(lock["linux-arm64"]["url"]) == versions["codex_tarball_member"]
+    assert hosttools.program_member(lock["linux-arm64"]["url"]) == versions["codex_tarball_member"]
+    assert hosttools.device_build("Linux", "aarch64") == "linux-arm64"
     assert Layout().host_tools == ru.HOST_TOOLS
     assert Layout().program_login() == ru.HOST_TOOLS / "bin" / ru.PROGRAM
     assert config.PROGRAM_LOGIN_ARGV[0] == str(ru.HOST_TOOLS / "bin" / ru.PROGRAM)
@@ -2192,13 +2198,16 @@ def test_preflight_lets_a_busy_work_vm_queue_pass(device: FakeDevice, value: str
 
 def test_the_queue_bounds_are_the_runners_default_queue_time_out() -> None:
     """Review 2 of 1032fa5c: the preflight's `QUEUE_MOVES_S` and the hub's `stuck.QUEUE_TIMEOUT_SECONDS` (from which
-    the stuck bound of 600 s is derived) are the runner's default request time-out (`WORKVM_QUEUE_SECONDS`): a change
-    of the runner's default fails here until both follow it."""
+    the stuck bound of 600 s is derived) are the runner's default request time-out: since the setting moved to the hub
+    (`WORKVM_QUEUE_SECONDS` is in `config.MOVED_TO_HUB`) that is the hub's default decision `queue.workvm_s`, which the
+    runner reads (`Config.workvm_queue_seconds`); a change of that default fails here until both follow it."""
     from agent_hub.capacity import stuck  # noqa: PLC0415 - the hub's rule, for the check
-    from agent_runner import config  # noqa: PLC0415 - the runner's default, for the check
+    from agent_hub.device import decisions  # noqa: PLC0415 - the hub's default decision, for the check
+    from agent_runner import config  # noqa: PLC0415 - the runner's moved setting, for the check
 
-    default = next(field.default for field in dataclasses.fields(config.Config) if field.name == "workvm_queue_seconds")
-    assert default == config._INTEGERS["WORKVM_QUEUE_SECONDS"][0] == 900
+    assert "WORKVM_QUEUE_SECONDS" in config.MOVED_TO_HUB
+    default = decisions.FORMER_DEFAULTS[(None, "queue.workvm_s")]
+    assert default == 900
     assert ru.QUEUE_MOVES_S == stuck.QUEUE_TIMEOUT_SECONDS == default
 
 
@@ -2760,8 +2769,8 @@ def on_hub_host(device: FakeHubHost, *args: str) -> int:
 def test_the_release_updates_the_central_executor_on_the_hub_host(hub_host: FakeHubHost) -> None:
     """The release command updates the hub host with the runners (central-executor.md §2): its systemd unit is
     stopped, the store copied, `current` switched and the unit started; it builds no image, installs no work VM and no
-    Chromium, keeps the `login` extra, and the second program's login is `not_pinned` while the release pins no Linux
-    build of it."""
+    Chromium, keeps the `login` extra, and the second program's login is `not_pinned` while the release (this fake
+    one) pins no Linux build of it."""
     (hub_host.base / "releases" / OTHER).mkdir()  # an older release that goes at the cleanup
     assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
     assert (current(hub_host), hub_host.started) == (NEW, NEW)
@@ -3076,6 +3085,35 @@ def test_the_hub_host_follows_a_pinned_linux_build_of_the_second_program(hub_hos
     assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
     assert "release.host workvm=not_installed claude=current program=installed_0.166.0" in stripped(hub_host)
     assert hub_host.fetched == [url]
+
+
+def test_the_hub_host_takes_the_repositorys_linux_build_of_the_second_program(hub_host: FakeHubHost) -> None:
+    """The repository's lock pins the central executor's build (#787): on the hub host (Linux aarch64) `program_pin`
+    reads the golden's musl tarball from it, `hub_host_pin` is no longer None and the host part wants the program.
+    The download is checked against that digest before anything is installed; its member is extracted and installed
+    at the runner's fixed login command (`config.PROGRAM_LOGIN_ARGV`), which the runner then announces as
+    `login.program` (`sync.ws.program_login_ready`)."""
+    real = json.loads((ROOT / ru.PROGRAM_LOCK).read_text(encoding="utf-8"))[ru.PROGRAM]
+    versions = json.loads((ROOT / "images/versions.json").read_text(encoding="utf-8"))
+    hub_host.program_lock["codex"] = real
+    target = ru.load_device(hub_host.system(), ru.load_conf(settings(hub_host)), hub_host.plist, systemd=True)
+    assert ru.program_build(target) == "linux-arm64"
+    pin = ru.program_pin(target, NEW)
+    assert pin == ru.ProgramPin(
+        versions["codex"],
+        versions["codex_tarball_url"],
+        versions["codex_tarball_sha256"],
+        "codex-aarch64-unknown-linux-musl",
+    )
+    assert ru.hub_host_pin(target, NEW) == pin
+    assert ru.program_wanted(target, NEW) is True
+    # a download that is not the pinned tarball is refused before anything is installed
+    hub_host.tarballs[pin.url] = tarball([(pin.member, program_content("linux-arm64"))])
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 4
+    assert hub_host.lines[-1] == "release.red phase=all reason=program_digest exit=4"
+    assert hub_host.fetched == [pin.url]
+    assert current(hub_host) == NEW  # a red host part is exit 4: the new runner runs
+    assert not hub_host.tools.exists()  # nothing installed
 
 
 @pytest.mark.parametrize(

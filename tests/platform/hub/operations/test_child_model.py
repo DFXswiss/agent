@@ -260,3 +260,20 @@ def test_a_full_parent_device_sends_the_child_to_the_device_with_the_model(ops: 
     operation, answer = ops.decide(parent, SUBAGENT)
     assert _children(ops, operation) == [(ops.scene.other_device.id,)]
     assert answer.get("child_elsewhere") is True
+
+
+@pytest.mark.parametrize("profile", [None, "development", "review"])
+def test_a_subagents_model_outside_the_catalog_is_refused_by_the_hub(ops: Ops, profile: str | None) -> None:
+    """Check H4b (ADR-1882 amendment of 2026-12-22): the device judges no subagent's model, so the hub's registration
+    refuses, for a task without a pin, a model no access kind of the catalog offers - `model_not_allowed`, under every
+    profile, no child created - and accepts a model of the catalog (the pinned task:
+    tests/platform/hub/models/test_review_child_runner_path.py)."""
+    _task, parent = ops.session()
+    for model, outcome in (("vendor/not-in-catalog", ("rejected", "model_not_allowed")), (OPUS, ("accepted", None))):
+        body = {**ops.request(parent, SUBAGENT), "child_model": model}
+        if profile is not None:
+            body["child_profile"] = profile
+        registered = ops.register(body)
+        assert registered.status_code == 200, registered.text
+        assert ops.operation(body["operation_id"])[:2] == outcome, model
+        assert len(_children(ops, body["operation_id"])) == (outcome[0] == "accepted")

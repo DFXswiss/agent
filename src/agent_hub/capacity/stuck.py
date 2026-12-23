@@ -55,7 +55,11 @@ the time-out at the earliest, and up to about 77 minutes at the latest, also whe
 look while the request is out of the queue is an open owner decision.
 
 The end of a released session moves the task as every move of ADR-631 does (`prompts.carry_over`: the next session on
-the target, `task.moved`, the cooldown); a work VM stays on its session's device, so the session moves.
+the target, `task.moved`, the cooldown). A work VM stays on its session's device while the switch `work_vm_anywhere` is
+off or the device lacks `work.placed`, so the session moves; with both (ML-18, second part, `agent_hub.workplace.store`)
+the work VM itself goes to any device with room and no session moves for it: a stuck start of such a device is placed
+anew instead (`place_anew`: its open tickets of the kind `work` are due at once, so the next poll judges every eligible
+device), and the rule records nothing and asks no release.
 """
 
 from __future__ import annotations
@@ -68,18 +72,21 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import try_audit_lock
 from agent_hub.capacity import marks, rebalance, room
+from agent_hub.capacity.steps import Steps
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
+from agent_hub.features import Switches
 from agent_hub.scheduler.core import STRAIN_SLOTS, Capacity, strain_key
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import HUB, TaskRow, audit
+from agent_hub.sessions.taskstate import HUB, ROW_LOCK, TaskRow, audit
+from agent_hub.workplace import store as work
 
 Connection = psycopg.Connection[Any]
 QUEUE_TIMEOUT_SECONDS = 900
-"""The runner's default queue time-out (`WORKVM_QUEUE_SECONDS`, `agent_runner.config`): at it a request leaves the
+"""The runner's default queue time-out (the hub's `decisions.queue.workvm_s`): at it a request leaves the
 reported queue with `timeout` (`retry_after` 961 s) and comes back to its kept place only with the next request."""
 STUCK_QUEUE_SECONDS = (
     QUEUE_TIMEOUT_SECONDS - 2 * (marks.RELEASE_TIMEOUT + marks.DELIVERY_WINDOW) - 4 * int(rebalance.INTERVAL_SECONDS)
@@ -216,12 +223,52 @@ def _flagged(connection: Connection, task_id: UUID) -> bool:
     return bool(cast(tuple[bool], row)[0])
 
 
-def consider(connection: Connection, item: Stuck, now: datetime, *, online: int, effects: Effects) -> str | None:
+def clear_stale(connection: Connection, task_id: UUID) -> bool:
+    """Clear a flag `move_after_turn` left from an earlier turn (`consider`) without waiting for a lock (ADR-1191): the
+    audit lock first, only tried (`try_audit_lock`, `AuditHeld` while another transaction holds it), then the task row
+    `FOR NO KEY UPDATE SKIP LOCKED` - the lock order of `rebalance._locked`; a task writer holds its row and then waits
+    for the audit lock (`taskstate.lock_tasks`), so a plain update would wait behind it. False, with nothing changed,
+    while another transaction holds the row."""
+    try_audit_lock(connection)
+    row = connection.execute(f"SELECT id FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED", (task_id,)).fetchone()
+    if row is None:
+        return False
+    connection.execute("UPDATE hub.task SET move_after_turn = NULL WHERE id = %s", (task_id,))
+    return True
+
+
+PLACE_ANEW_SQL = (
+    "UPDATE hub.work_start w SET retry_at = %s FROM hub.session s WHERE s.id = w.session_id AND s.task_id = %s"
+    " AND w.caller = %s AND w.kind = 'work' AND w.closed_at IS NULL AND w.target IS NULL AND w.retry_at > %s"
+)
+"""The open tickets of the kind `work` of the task on the device become due at once (`place_anew`): over the index of
+open tickets of a caller, a handful of rows."""
+
+
+def place_anew(connection: Connection, item: Stuck, now: datetime) -> None:
+    """A stuck start of a device whose work VMs the hub places anywhere (module docstring): no move of the task, its
+    open work tickets on the device are judged again at their next poll, on every eligible device (one statement)."""
+    connection.execute(PLACE_ANEW_SQL, (now, item.task_id, item.device.device_id, now))
+
+
+def consider(  # noqa: PLR0911, PLR0912 - each outcome, and a device whose work VMs go anywhere, answers apart
+    connection: Connection,
+    item: Stuck,
+    now: datetime,
+    *,
+    online: int,
+    effects: Effects,
+    switches: Switches | None = None,
+) -> str | None:
     """The rule for one stuck start (module docstring); the outcome recorded, None when the task is not the device's
     to move (closed, its newest main session elsewhere, ended or starting, or a mark open already - also one another
-    hub process asked for after the first read, seen under the audit lock when the request here was not asked)."""
+    hub process asked for after the first read, seen under the audit lock when the request here was not asked), and
+    when the device's work VMs are placed anywhere (`place_anew`: no session moves for a work VM)."""
     row = _main(connection, item.task_id, now)
     if row is None or row[4] == "closed" or str(row[7]) != item.device.device_id or row[8] not in WAITING or row[9]:
+        return None
+    if work.anywhere(connection, switches, UUID(item.device.device_id)):
+        place_anew(connection, item, now)
         return None
     task, session_id = TaskRow(*row[:6]), UUID(str(row[6]))
     need: int | None = None
@@ -236,11 +283,13 @@ def consider(connection: Connection, item: Stuck, now: datetime, *, online: int,
         outcome = HELD
     else:
         stale = row[11] and not row[13]
-        if stale:  # a flag of an earlier turn never keeps this turn's flag from being the rule's (`_cut`'s COALESCE)
-            connection.execute("UPDATE hub.task SET move_after_turn = NULL WHERE id = %s", (task.id,))
-        chosen = room.plan(connection, task, item.device, now, online)
+        chosen = room.plan(connection, task, item.device, now, online)  # the room before any lock (ADR-631 section 1)
         if item.early:  # only a clearly less strained device (`early_candidates`), between devices of `capacity.move`
             chosen = room.for_moves(connection, early_candidates(chosen, item.device.capacity))
+        # a flag of an earlier turn never keeps this turn's flag from being the rule's (`_cut`'s COALESCE); the plan
+        # reads no flag, so clearing it after the plan changes nothing it computed
+        if stale and not clear_stale(connection, task.id):
+            return None  # another writer holds the task: the next round judges it
         need = chosen.need_mib
         if not chosen.candidates and item.early:
             return None  # no `no_room` before `STUCK_QUEUE_SECONDS`: the start may still get a slot here
@@ -352,9 +401,11 @@ def record(
     """The audit row `task.queue_wait` (module docstring): every `moving`; any other outcome once per task and outcome
     within `marks.MOVE_COOLDOWN` (read under the audit lock, which every writer of the row holds), except the `held`
     written with a flag `move_after_turn` this rule set (`force`: the row marks the flag, `marks.QUEUE_FLAG_SQL`).
-    Whether it was written."""
+    Whether it was written. That read takes the audit lock without waiting (`try_audit_lock`: `AuditHeld` while another
+    transaction holds it, only on the job's path - on that path `moving` and `force` come after `rebalance._locked`,
+    which holds it already, and outside it they append as the writer they are)."""
     if outcome != MOVING and not force:
-        connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        try_audit_lock(connection)
         found = connection.execute(RECORDED_SQL, (task.id, outcome, now - marks.MOVE_COOLDOWN)).fetchone()
         if bool(cast(tuple[bool], found)[0]):
             return False
@@ -377,17 +428,23 @@ def record(
     return True
 
 
-def run(context: Any) -> int:
-    """One round of the rule (module docstring), in its own transactions after the job's clearing of overdue marks;
-    the number of releases asked."""
+def run(context: Any, steps: Steps | None = None) -> int:
+    """One round of the rule (module docstring), after the job's clearing of overdue marks: each stuck start a step of
+    its own (`steps`, a round of its own without it: `Steps`, retried while the audit lock is held, else skipped and
+    judged again next round); the number of releases asked."""
     online = context.config.device_online_seconds
+    found_steps = steps or Steps.round(context.pool)
     with transaction(context.pool) as connection:
         now = context.clock()
         found = [item for device in room.devices(connection, now, online).values() for item in stuck_starts(device)]
     asked = 0
     for item in found:
-        effects = Effects()
-        with transaction(context.pool) as connection:
-            asked += consider(connection, item, context.clock(), online=online, effects=effects) == MOVING
-        effects.flush()
+
+        def step(connection: Connection, effects: Effects, item: Stuck = item) -> bool:
+            outcome = consider(
+                connection, item, context.clock(), online=online, effects=effects, switches=context.config.features
+            )
+            return outcome == MOVING
+
+        asked += found_steps.run("stuck", step, False)
     return asked

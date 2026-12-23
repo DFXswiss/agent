@@ -5,6 +5,7 @@ Owner's rule [E-88](KONZEPT.md#e-88) (2026-12-15): hub work runs only on the hub
 This inventory lists, each with its class, what the runner's registries hold (daemon tasks, device request kinds, reconcile steps and WebSocket hints, `agent_runner.registry`), every route of the hub's device API the device's code names and every module of the device that calls GitHub.
 The device's code is `src/agent_runner`, `src/agent_guest` and the legacy modules the runner imports (the list of `test_runner_decisions.py`, ADR-820 section 1).
 It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) (rule [E-76](KONZEPT.md#e-76), decisions) for coordination.
+Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) the execution that stays on a device runs inside its VMs, and on macOS only the launcher of [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md); [runner-host-inventory.md](runner-host-inventory.md) maps each class of this inventory to its place.
 The guard `tests/platform/test_runner_coordination.py` keeps it true: the files of `tests/platform/runner_coordination/` name every entry, `execution.json` with its class and one file per work package that still has entries (`P2.json` to `P12.json`, `P11a.json`; P1 is done) for the coordination it moves.
 Each package file has its own `ceiling`, which only goes down (`tests/platform/test_runner_coordination_ceiling.py`), so parallel work packages never edit the same file.
 What the guard does not cover (a function inside a module, a path the scan does not know) is listed under "Limits of the guard".
@@ -25,7 +26,7 @@ The daemon tasks of the runner's registry (`<area>/tasks.py:TASKS`); `src/agent_
 
 | Task | Module | Class |
 |---|---|---|
-| `github_branch_keeper` | `github/tasks.py` (watch, keeper, moved target) | P9 |
+| `github_pr_watch` | `github/tasks.py` (watch; the keeper's task `github_branch_keeper` left with P9a, the moved-target check with P9b) | P9 |
 | `github_approval_gate` | `github/approval_gate.py` | P10 |
 | `github_events` | `github/events.py` | P12 |
 | `github_operator_users` | `github/operator_audit.py` | P12 |
@@ -96,6 +97,7 @@ The steps of the runner's registry (`<area>/reconcile.py:STEPS`), run on every r
 | `central_builds` | `central/reconcile.py` (the central executor's steps of the image builds the hub orders, ADR-538 section 4c) | credential |
 | `central_channel` | `central/reconcile.py` (a central executor reports its archive channel's address, ADR-538 step P4) | credential |
 | `central_device_builds` | `central/reconcile.py` (a runner device's builds the hub placed on it, ADR-538 section 4c) | execution:CI |
+| `ci_placed_checks` | `ci/reconcile.py` (a runner device's CI checks the hub placed on it from another device's controller, ML-20) | execution:CI |
 | `central_minted` | `central/reconcile.py` (the minted GitHub tokens handed to the central executor, ADR-538 step P4) | credential |
 | `central_operations` | `central/reconcile.py` (a central executor's operation protocol and execution, ADR-538 step P4 part 6) | credential |
 | `credentials` | `credentials/reconcile.py` | credential |
@@ -117,6 +119,7 @@ The steps of the runner's registry (`<area>/reconcile.py:STEPS`), run on every r
 | `mac` | `mac/reconcile.py` | execution:VM |
 | `vm_switch` | `vm/reconcile.py` | execution:VM |
 | `workvm` | `workvm/reconcile.py` | execution:VM |
+| `run_placements` | `runplace/reconcile.py` (the hub's placed test runs, E-92, ADR-1776; only while its switch `placed_test_runs` is on) | execution:VM |
 | `revoked` | `assignments/reconcile.py` | execution:support |
 | `assignments` | `assignments/reconcile.py` | execution:support |
 | `billing` | `billing/reconcile.py` | execution:support |
@@ -124,6 +127,7 @@ The steps of the runner's registry (`<area>/reconcile.py:STEPS`), run on every r
 | `state` | `reconcile/reconcile.py` | execution:support |
 | `logs` | `reconcile/reconcile.py` | execution:support |
 | `wraps` | `reconcile/reconcile.py` | execution:support |
+| `decisions` | `decisions/reconcile.py` (takes the hub's decisions of the device state, ADR-820 WP-00; decides nothing) | execution:support |
 | `outbox` | `sync/reconcile.py` | execution:support |
 | `platform_key` | `platformkey/reconcile.py` | execution:support |
 | `platformjoin` | `platformjoin/reconcile.py` | execution:support |
@@ -165,9 +169,27 @@ Paths are below `src/agent_runner`, except where a path names its package.
   - The device's merge under the merge lock (`automerge.carry_out` with `still` and `duties_hold`) is removed by WP-29a; an attempt an older hub still orders is recorded `outdated` with no GitHub write.
   - Its remaining GitHub calls (the Ready marking, the dispatch and the read that settles an attempt a device held before WP-29a) stay on the device until P6 moves them: `P5.json` keeps its one entry `agent_runner.github.automerge`.
   - Moves to: the hub's reader of ADR-1137 for the state (P3), the hub for text rule and merge (P7, P6), the hub's notices (P4).
-- **Branch keeper and moved target** (P9, P4): `github/keeper.py`, `github/keeper_migrations.py`, `github/moved_target.py` and the batch reads `github/pullbatch.py`, in the task `github_branch_keeper`.
-  - The keeper writes its notices to the session itself (`notice_of`, `github/keeper.py` line 1101, P4).
-  - Moves to: the hub, which only detects and instructs while the session makes every commit itself (decision D-4), with the moved-target text rule applied by the guest from a rule the hub sends (decision D-5); the hub's notices (P4).
+  - P3, state of 2026-12-21 (pull request #1968): a link of the core organization names its pull request in the report (`pull`, only for a coordinated core repository the assignment lists in `core_repos`), the hub keeps it with the link's watch (`hub.pr_link_watch.repo_id`, `number`)
+    and, only while its own records tie that pull request to the link's watching task (`hub.core_pull_task`), the assignment carries the hub's state of the link (`pull`):
+    the hub derives `merged`, `closed`, `checking`, `conflict` or `clean` from its reader's row and decides when the title and text are judged again (`text_due`, against the mark `pr_link_watch.text_mark`); the device reports that state as it is (`watch._hub_round`) and decides none of it.
+  - For such a link the round makes no state read at GitHub: no `GET /pulls/{n}` for the state, no base tip read for the conflict key or its merge and no batch query.
+  - A link of a listed repository without the hub's state (the round before its first report named it, a reader that is not `ok`, a named pull request the hub's records do not tie to its task) is reported `checking` and read nowhere (ADR-1316 section 5, no device fallback).
+    Past the bound the hub names its own reason, `reader` or `untied`; it hands no link to the device as `unbound` any more (follow-up of #1968).
+  - A `conflict` of a covered link is told with no read at all since P9a (pull request #1965): on exactly the head and base tip the hub names, with a notice that names the pull request, its branch and the base tip and no files, no fork and no migration note (`watch._notice`); `github.merge_base` names the files to the session that fixes them.
+    A pull request the task opened from its own fork and moved into the repository is found in this device's journal (`watch.moved`, `Memory.own_forks`), not at GitHub.
+  - Still read at GitHub by the watch for a covered link, only where the hub asks: while `text_due` (the hub's head, base, base tip or GitHub's `updated_at` moved since the last judgement), the watch also reads the pull request itself (`GET /pulls/{n}`, for title, text and author), the base tip and, when that tip is new, the rule (`CONTRIBUTING.md`) on it,
+  and the changed files when the text key changed (P7).
+  - Still read at GitHub as before: a link of another organization, of a repository the reader does not read (D-2 of ADR-1316 is decided but not built).
+  - So `github/watch.py` keeps both entries of `P3.json` (its GitHub calls and the route): the guard counts a module once, and moving them to `P7.json` or `P9.json` would raise those files' counts (`test_runner_coordination_ceiling.py`); they go once D-2's reader covers every linked repository and P7 and P9 leave the module.
+- **Branch keeper** (P9a, done, pull request #1965): `github/keeper.py` and `github/keeper_migrations.py`, which ran in the task `github_branch_keeper`, are gone with their GitHub reads and writes (the keeper's merges of a base, its conflict and migration notices, its merge round of every candidate).
+  - Moved to: the hub, which only detects a conflict and instructs the responsible session (decision D-4, ADR-1088's order "fix merge conflicts"); the session makes every commit itself; the watch tells every watching session of a conflict in every live state (`github/watch.py`, P3).
+  - The text of `github.merge`'s migration refusal, a session operation, stays on the device in `github/migration_note.py` (execution:session, it reads nothing); the stand-in of the background reads went to `github/stand_in.py`, the obligation's hand-over to `contexts/obligations.py` (`notify`), the tick to `github/events.py` (`TICK_S`).
+  - Open, not done: the keeper's migration notice to an idle or suspended session (`keeper.TEXTS` `FINDINGS`, `BEHIND` and `NO_WORKFLOWS` at the base 647f014: the base took its migration number, or its migrations must be renamed) has no counterpart on the hub.
+    The hub tells no session of a migration finding, which stays named only in the status `agent/migrations` (`ci/migrations.py`, P11a) and in the refusal of `github.merge` (`github/merge.py:796`).
+    A separate pull request builds the notice on the hub.
+- **Moved target** (P9b, done, pull request #1970): `github/moved_target.py`, which ran in the task `github_pr_watch` after the watch, is gone; the guest applies the hub's text rule (`agent_guest.moved_target`, decision D-5) and the hub decides and answers (`agent_hub.movedtarget`, notices of the kind `moved_target`, P4).
+  - What stays on the device for it is delivery, `execution:session`: the runner fetches the hub's rule (`rules/moved_target.py`, `GET /v1/device/moved-target-rule`), hands it to the guests and carries the guest's match as the outbox audit `session.target_moved`.
+  - The batch reads `github/pullbatch.py` stay in P9: the watch's reads of uncovered links use them.
 - **Repository overview** (P1, done): `github/overview.py`, `GET`/`POST /v1/device/repo-overview` and the hint `repo_overview`, retired by ADR-1137 section 9.
   - Moves to: nothing; deleted by pull request #1317, together with `runner_coordination/P1.json`.
 - **Pull request state through a device** (P2, moved): the device request `github.pull_status` (`github/requests.py`, `github/pull_status.py`), asked through `GET /v1/me/devices?purpose=pull_status` by `src/agent_platform/pulls.py` and the web client.
@@ -175,24 +197,30 @@ Paths are below `src/agent_runner`, except where a path names its package.
   - The request kind, its handler `github/pull_status.py`, the purpose `pull_status` and `P2.json` are gone; rows stored before stay readable (`stored_request_kind`, contracts/changes/ADR-1316-P2.md).
 - **Outcomes and obligations** (P8): `contexts/outcomes.py`, `contexts/obligations.py`, `POST /v1/device/pr-outcomes`, in the task `contexts`.
   - Moves to: the hub's state of merged pull requests.
+  - First slice, compare first (pull request #2178): behind the switch `pr_outcomes_compare` (`src/agent_hub/features.json`) the hub's job `contexts.pr_outcomes_compare` derives the outcome of every covered link from `hub.core_pull`.
+  - Covered is a link for which the watch serves its reader's state, from the watch's own parts (`watch.WATCHER`, `WATCHED_OPEN`, `PULL_STATE`; adopted links included, kept with their watching task).
+  - One deliberate difference: only a link a session made (`pr_link.session_id`), because nothing books the outcome of a person's link.
+  - It keeps that outcome beside the booked one with the kind of their difference (`agent_hub.tasks.hub_outcomes`, `hub.pr_link_outcome_compare`), compares a link once more when its task closes, and counts each new kind per day (`hub.pr_link_outcome_compare_day`).
+  - It books nothing and changes nothing on the device, so `P8.json` keeps its entries.
+  - Still open: booking the outcomes of covered links from the hub's state once the counted differences allow it, the review facts and the instruction of an obligation from the hub (the instruction as a notice of P4), the links of other repositories (D-2), and then the removal of the device's round.
 - **Notices to sessions** (P4): the hub's route for its notices is built (`GET /v1/device/notices`, `POST /v1/device/notices/{id}`, hint `notice_now`; pull request #1333).
   - The device's task `notices` (`notices/delivery.py`) hands the hub's text unchanged into a session it runs and reports the outcome: delivery of the hub's order, so `execution:support`, like the delivery of the fix orders.
   - Moved: the notices of monitors to the hosted orchestrator; the hub writes their prompt, and `monitor/notices.py` with `PUT /v1/device/monitor/notices/{}` is gone.
   - Still on the device: the prompt of a monitor's wake (`monitor/wakes.py`, from the reconcile step `monitor`), which holds the run's sealed hits; the hub cannot read them, so it is to send the rule and the device only fills in the hits.
-  - The device also writes these notices itself: the watch's `_told` (`github/watch.py` line 1637) with `automerge.tell_text` (`github/automerge.py` line 2139) and the device's own `NO_WORKFLOW`, `NOT_DISPATCHED` and `NOT_READY` (lines 275 to 279), and the keeper's `notice_of` (`github/keeper.py` line 1101).
-  - The guard lists a module once: `github/watch.py`, `github/automerge.py` and `github/keeper.py` carry several packages and are counted under their first (P3, P5, P9), so these notices have no entry of their own in `P4.json`.
-  - Moves to: the hub's notices; the auto-merge notices in their own pull request after #1325, the keeper's with P9.
+  - The device also writes these notices itself: the watch's `_told` (`github/watch.py` line 1637) with `automerge.tell_text` (`github/automerge.py` line 2139) and the device's own `NO_WORKFLOW`, `NOT_DISPATCHED` and `NOT_READY` (lines 275 to 279), and the watch's conflict notice (`watch._notice`); the keeper's `notice_of` left with P9a.
+  - The guard lists a module once: `github/watch.py` and `github/automerge.py` carry several packages and are counted under their first (P3, P5), so these notices have no entry of their own in `P4.json`.
+  - Moves to: the hub's notices; the auto-merge notices in their own pull request after #1325.
 - **Approval gate** (P10): `github/approval_gate.py` with the legacy `agent_cli.a38_guard`, the check run `agent/approval`.
   - Moves to: a job in the hub process (decision D-3), writing the check run with the hub's write credential (decision D-1; its permissions for check runs are still open for the owner, and the move waits for them).
 - **CI controller, coordination part** (P11a): `ci/controller.py`, `ci/github.py`, `ci/setup.py`, `ci/migrations.py`, `ci/attribution.py` and `ci/links.py` (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`), in the task `ci`.
   - What they do: polling of pull requests, the start rule, the Review 1 hold, the gate dispatch, `/agent-ci` orders, the status `agent/migrations`, release pull requests, statuses and the attribution of CI to tasks.
-  - The side effects of session operations that serve coordination belong here as well: `pull_update.start_gate` (the gate dispatch) and the label `ci` of the platform's Review 1 (`comments.label_first`).
+  - The side effects of session operations that serve coordination belong here as well: `pull_update.start_gate` (the gate dispatch) and the label `ci` of the platform's Review 1 (`comments.label_wanted`, `comments.add_label`), written by the company App through `labeller`, as are the labels of `github.update_pull_request` and the gate's dispatch where the author may not label.
   - Running a check itself stays `execution:CI`.
   - Moves to: the hub, writing its statuses, check runs and dispatches with the hub's write credential (decision D-1; its permissions for these writes are still open for the owner, and the move waits for them).
 - **CI job queue** (P11b): the queue of CI jobs of the controller (WP-20 of ADR-820, E-78).
   - Moves to: the hub, which mints a short-lived read token for one repository per job for the job's CI VM only (decision D-6).
 - **Leftovers** (P12): the App webhook audit of `github/budgets.py` (`read_apps`, in the task `github_budgets`) and the operator audit `github/operator_audit.py`.
-  - The event feed `github/events.py` (`GET /v1/device/github-events`, the hint `github_events`) and its wake-ups of keeper and gate.
+  - The event feed `github/events.py` (`GET /v1/device/github-events`, the hint `github_events`) and its wake-ups of the watch's tick and the gate.
   - The mode drivers `modes/drivers.py` (`PUT /v1/device/tasks/{}/modes/{}/driver`, the step `mode_drivers`, WP-12 of ADR-820).
   - The Telegram bridge `telegram/` (`PUT /v1/device/telegram/{}`, the request `telegram.link`, the step `telegram`, WP-34).
   - Moves to: the hub.
@@ -220,7 +248,7 @@ Every module the guard finds (a GitHub API path, a GraphQL call or an identity c
 | `github/watch.py` | P3 |
 | `github/automerge.py` | P5 |
 | `github/pull_text.py` | P7 |
-| `github/keeper.py`, `github/keeper_migrations.py`, `github/moved_target.py`, `github/pullbatch.py` | P9 |
+| `github/pullbatch.py` | P9 |
 | `contexts/outcomes.py`, `contexts/obligations.py` | P8 |
 | `github/approval_gate.py`, `agent_cli.a38_guard` | P10 |
 | `ci/github.py`, `ci/setup.py` | P11a |
@@ -238,15 +266,21 @@ Each package is its own pull request: it moves its items to the hub, removes the
 - **P1** (done, pull request #1317) Delete the device reader of ADR-1035: `github/overview.py`, the task `github_repo_overview`, the hint `repo_overview` and `/v1/device/repo-overview`; its file `P1.json` is gone with its last entry.
 - **P2** (done, pull request #1318) `pr show`, `pr list --fresh` and `pr fix-conflicts` answer from the hub's state, also for a kept conflict; the request kind `github.pull_status` is gone, and with its last entries the file `P2.json`.
 - **P3** The watch's state comes from the hub's reader of ADR-1137: `github/watch.py`, `/v1/device/pr-watch`.
-- **P4** One route for orders from the hub to a session; the hub writes every notice: the route and the notices of monitors are done (#1333); left are the wake prompt of the step `monitor`, the watch's `_told` with `automerge.tell_text` and its `NO_WORKFLOW`, `NOT_DISPATCHED` and `NOT_READY` (after #1325), and the keeper's `notice_of` (with P9).
+  Done for the core repositories (pull request #1968, "Pull request watch" above); the entries stay until the reader covers every linked repository (D-2) and P7 and P9 have left the module.
+- **P4** One route for orders from the hub to a session; the hub writes every notice: the route and the notices of monitors are done (#1333); left are the wake prompt of the step `monitor`, the watch's `_told` with `automerge.tell_text` and its `NO_WORKFLOW`, `NOT_DISPATCHED` and `NOT_READY` (after #1325), and the watch's conflict notice (the keeper's `notice_of` left with P9a).
 - **P5** The auto-merge facts are read on the hub, with every read error shown with GitHub's error and the quota (`github/automerge.py`).
 - **P6** The auto-merge is carried out on the hub (`/v1/device/auto-merge-attempts`), with the hub's write credential and `criteria` checked right before the merge call (D-7); the owner decided D-1 for it on 2026-12-18, and ADR-1660 builds the hub's merge executor on the shared credential provider of DFX Agent's one App (settled on 2026-12-19).
   The merge itself left the device with WP-29a (2026-12-21, RG-04): the hub orders no device to merge; the route stays for the outcomes of attempts a device held before it, and the Ready marking and the dispatch remain for P6.
 - **P7** The pull request text rule runs on the hub (`github/pull_text.py`).
 - **P8** Outcomes and obligations come from the hub's state (`contexts/outcomes.py`, `contexts/obligations.py`, the coordination of the task `contexts`).
-- **P9** Branch keeper and moved-target check run on the hub (the task `github_branch_keeper`), as D-4 and D-5 decided.
+- **P9** Branch keeper and moved-target check run on the hub, as D-4 and D-5 decided.
+  P9a done (pull request #1965): the branch keeper, `github/keeper.py`, `github/keeper_migrations.py` and the task `github_branch_keeper` are gone; the hub detects and instructs (ADR-1088), the watch tells.
+  The keeper's migration notice to a session is dropped and open (no hub counterpart yet, "Branch keeper" above); `P9.json` keeps the task `github_pr_watch` (the watch) and `github/pullbatch.py`.
+  P9b done (pull request #1970): the moved-target check, `github/moved_target.py`, is gone; the guest applies the hub's text rule and the hub decides and answers.
 - **P10** The approval gate runs as a job of the hub (the task `github_approval_gate`, `agent_cli.a38_guard`), as D-3 decided; it waits for the owner's decision of D-1 for check runs (the merge executor's writer writes only merges).
-- **P11a** The coordination part of the CI controller moves to the hub: `ci/controller.py`, `ci/github.py`, `ci/setup.py`, `ci/migrations.py`, `ci/attribution.py`, `ci/links.py`, `start_gate`, `label_first`, with the hub's write credential; it waits for the owner's decision of D-1 for these writes (the merge executor's writer writes only merges).
+- **P11a** The coordination part of the CI controller moves to the hub: `ci/controller.py`, `ci/github.py`, `ci/setup.py`, `ci/migrations.py`, `ci/attribution.py`, `ci/links.py`, `start_gate`, `add_label`, `labeller`
+  (the company App as writer of the label `ci` of a Review 1, of the requested label difference label by label where the session's account may not label, and of the gate's dispatch),
+  with the hub's write credential; it waits for the owner's decision of D-1 for these writes (the merge executor's writer writes only merges).
 - **P11b** The CI job queue lives on the hub (WP-20, E-78), with a read token per job as D-6 decided.
   Image builds are the exception of [ADR-538](adr/538-a-runner-is-only-hardware.md) section 4c: the hub runs their loop and queue and orders the build VM, and the build VM gets no token - the central executor fetches the code and pushes.
   `ci/publish.py`, the check and the push of an image archive, is no coordination: it moves to the central executor's registry calls, a credential function, and waits for no decision D-1 (ADR-538 section 4c point 5).
@@ -254,7 +288,7 @@ Each package is its own pull request: it moves its items to the hub, removes the
 
 ## Limits of the guard
 
-- The guard lists a GitHub caller by module, not by function: a module whose main role is a session operation is `execution:session` even where one of its functions serves coordination (`pull_update.start_gate`, `comments.label_first`); the items above name them, and the review finds them.
+- The guard lists a GitHub caller by module, not by function: a module whose main role is a session operation is `execution:session` even where one of its functions serves coordination (`pull_update.start_gate`, `comments.add_label`); the items above name them, and the review finds them.
 - A module that calls GitHub only through a helper of another module is found through its task, step, hint, route or the helper's module, not by its own name.
 - The registries name what the runner runs; work that a registered task or step starts inside itself is found only through its routes and GitHub calls.
 - The scan is a net, not a proof (`REVIEW.md`, "Hub work runs only on the hub").

@@ -56,6 +56,7 @@ import traceback
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -86,10 +87,11 @@ from agent_hub.directmessages import store as dm_store
 from agent_hub.errors import HubError
 from agent_hub.events.notify import announce
 from agent_hub.events.store import StoredEvent, append_events
+from agent_hub.glance.check import flows as core_flows
 from agent_hub.log.entries import entry_hash, sign_log_entry
 from agent_hub.orgs.append import Appender, AppendResult, append_batch
 from agent_hub.orgs.genesis import create_org
-from agent_hub.pulls import overview
+from agent_hub.pulls import derive, overview
 from agent_hub.stream.publish import Audience, publish
 from agent_hub.subscriptions import store as subscription_store
 from agent_hub.subscriptions.outbox import UPSERT as USAGE_UPSERT
@@ -149,6 +151,13 @@ COUNTS: dict[str, int] = {
     "core_pulls": 120,
     "pull_overview": 50,
     "children": 500,
+    "watchers": 200,
+    "worklogs": 250,
+    "topics": 60,
+    "timeline_epics": 150,
+    "timeline_links": 100,
+    "issue_types": 100,
+    "resolutions": 100,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
@@ -176,7 +185,14 @@ hold (`agent_hub.pulls.overview.MAX_REPOS`), so its landing page shows ten rows 
 `/o/:org/pulls/repos` all of them; the first is the core repository of `core_pulls`, read and kept current
 (`Seeder.read_core`), so its page `/o/:org/pulls/repos/DFXswiss/agent` lists its open pull requests in two pages.
 `children`: the children of the big task, made an epic (work management, WM-08): the hub's bound of children per parent,
-so the tab "Details" shows ten of them and the full list `/o/:org/t/:task/children` all, in more than one page."""
+so the tab "Details" shows ten of them and the full list `/o/:org/t/:task/children` all, in more than one page.
+`watchers`: the open watches of the big task (work management, WM-17), the hub's bound per task, by the founder and the
+members (as many as there are), so the detail column shows five and `/o/:org/t/:task/watchers` all.
+`worklogs`: the work logs of the big task (WM-17), every tenth voided, more than one page of the hub's list (200), so
+the detail column shows the newest five and `/o/:org/t/:task/worklogs` all, in more than one page.
+`timeline_epics`, `timeline_links`: the epics of the first topic with their start and due dates (WM-22), more than the
+timeline shows (ten) and more than one page of its full list `/o/:org/topics/:topic/timeline/all` (100), and the
+`blocks` links between consecutive epics, every fifth one late, so the timeline draws its arrows."""
 READ_CORE_SECONDS = 60.0
 """How often the core repository of `core_pulls` is marked read again (`Seeder.read_core`), the reader's interval."""
 FLEET_ONLINE = 3
@@ -196,10 +212,10 @@ SAMPLE_ROW = (
 )
 WORK_START_ROW = (
     "INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, disk_mib, kind, created_at, expires_at,"
-    " retry_at, reason) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " retry_at, reason, operation_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
-WORK_STARTS_PER_DEVICE = 12
-"""Central work starts that wait for each device of the fleet (`work_starts`): each of the hub's five reasons twice,
+WORK_STARTS_PER_DEVICE = 14
+"""Central work starts that wait for each device of the fleet (`work_starts`): each of the hub's six reasons twice,
 and two not judged yet."""
 GIB = 1024**3
 Sample = tuple[str, str, str, str | None, float, int, str, int, list[str]]
@@ -409,6 +425,10 @@ NEVER_SEEDED = {
     "chat:session.input": (
         "the hub takes no session.input since the local session was removed (ADR-484); the volume data set has none"
     ),
+    "list:subscriptions.org-waiting": (
+        "the volume data set holds no subscription owned by an organization (ADR-1892), so the list of the waiting"
+        " ones of an organization is empty"
+    ),
 }
 """Covered ids the data set never contains, with the reason (listed in `web/e2e/volume/gaps.ts` `UNSEEDABLE`)."""
 
@@ -585,8 +605,8 @@ class Seeder:
         lap("core pulls")
         self.pull_overview(org, founder, counts["pull_overview"])
         lap("pull overview")
-        self.children(tasks[0], tasks[100 : 100 + counts["children"]])
-        lap("children")
+        topic = self.work_management(founder, org, tasks, [founder.id, *(member.id for member in members)], counts)
+        lap("children, watchers, work logs and topics")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
         self.community(founder, counts["community_messages"])
@@ -604,6 +624,7 @@ class Seeder:
             "small_session": small["session"],
             "deep_session": tree,
             "whiteboard_entry": boards["history"],
+            "topic": topic,
             "members": len(members),
             "unseedable": self.unseedable,
             "counts": counts,
@@ -1319,6 +1340,23 @@ class Seeder:
         self.store(founder, edits)
         return {"history": history}
 
+    def topics(self, founder: Actor, org: Org, count: int) -> str:
+        """`count` topics of the organization (`topic.profile`, ADR-107 section 7), every second one with a key prefix
+        (`topic.key`, WM-03): more than the sidebar (eight) and the landing page of the topics (ten) show, so the
+        navigation of work management (WM-18) is measured with its full list. Returns the first topic by name, the one
+        the volume spec opens."""
+        events: list[Json] = []
+        first = ""
+        for index in range(count):
+            ref = str(uuid7())
+            first = first or ref
+            events.append(org.seal(founder, "topic.profile", {"name": f"Topic {index:03d}"}, scope="org", ref=ref))
+            if index % 2 == 0:
+                key = {"key": f"T{index:03d}", "former_keys": []}
+                events.append(org.seal(founder, "topic.key", key, scope="org", ref=ref))
+        self.store(founder, events)
+        return first
+
     @staticmethod
     def version_text(version: int) -> str:
         """About 64 KiB of lines, a few of them changed in every version."""
@@ -1421,6 +1459,116 @@ class Seeder:
                 ],
             )
 
+    def work_management(
+        self, founder: Actor, org: Org, tasks: Sequence[str], people: Sequence[str], counts: dict[str, int]
+    ) -> str:
+        """The data of work management: the children of the big task (WM-08), its watchers and work logs (WM-17), the
+        topics of the organization (WM-18), the timeline of the first topic (WM-22), the organization's own issue
+        types and resolutions (WM-19a) and the list of types of the first topic (WM-19b). Returns the first topic by
+        name (`topics`)."""
+        self.children(tasks[0], tasks[100 : 100 + counts["children"]])
+        self.watchers(org, tasks[0], people[: counts["watchers"]], counts)
+        self.work_config(founder, org, counts["issue_types"], counts["resolutions"])
+        topic = self.topics(founder, org, counts["topics"])
+        # tasks no other part of the data set uses (the AI value's are the first 1 200 after the live sessions)
+        self.timeline(org, founder.id, topic, tasks[2_000 : 2_000 + counts["timeline_epics"]], counts["timeline_links"])
+        self.topic_types(org, topic)
+        return topic
+
+    def topic_types(self, org: Org, topic: str) -> None:
+        """The list of types of `topic` (work management, WM-19b): the five built-in types, then every live own type of
+        the organization (`work_config`: 50, the live bound), every seventh entry hidden - 55 entries, more than the
+        topic's settings show (ten), so the full list of its types is measured. Rows inserted directly like the tasks
+        themselves."""
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            own = [
+                row[0]
+                for row in cursor.execute(
+                    "SELECT id FROM hub.issue_type WHERE org_id = %s AND archived_at IS NULL ORDER BY id DESC",
+                    (org.id,),
+                ).fetchall()
+            ]
+            entries = [(code, None) for code in ("epic", "story", "task", "bug", "subtask")]
+            entries += [("custom", type_id) for type_id in own]
+            hidden = now() - timedelta(days=1)
+            cursor.executemany(
+                "INSERT INTO hub.topic_type (id, topic_id, org_id, issue_type, type_id, position, hidden_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                [
+                    (str(uuid7()), topic, org.id, code, type_id, position, hidden if position % 7 == 6 else None)
+                    for position, (code, type_id) in enumerate(entries)
+                ],
+            )
+
+    def work_config(self, founder: Actor, org: Org, types: int, resolutions: int) -> None:
+        """The organization's own issue types and resolutions (work management, WM-19a; `issue_types` and `resolutions`
+        of `COUNTS`): the stored bound of each (100), the first half of the types and the first 20 resolutions live (the
+        live bounds), the rest archived - more than the landing pages show (ten), so the configuration pages are
+        measured with their full lists. Rows inserted directly like the tasks themselves, each named by its sealed
+        profile (`type.profile`, `resolution.profile`)."""
+        start = now() - timedelta(days=3)
+        icons = ("feature", "improvement", "spike", "research", "incident", "risk", "question", "chore")
+        type_rows = [
+            (str(uuid7()), index, start + timedelta(minutes=index), None if index < types // 2 else start)
+            for index in range(types)
+        ]
+        resolution_rows = [
+            (str(uuid7()), index, start + timedelta(minutes=index), None if index < 20 else start)
+            for index in range(resolutions)
+        ]
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.issue_type (id, org_id, level, icon, color, created_by, created_at, archived_at)"
+                " VALUES (%s, %s, 'standard', %s, NULL, %s, %s, %s)",
+                [(ref, org.id, icons[index % len(icons)], founder.id, at, gone) for ref, index, at, gone in type_rows],
+            )
+            cursor.executemany(
+                "INSERT INTO hub.resolution (id, org_id, position, created_by, created_at, archived_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s)",
+                [(ref, org.id, index, founder.id, at, gone) for ref, index, at, gone in resolution_rows],
+            )
+        events = [
+            org.seal(founder, "type.profile", {"name": f"Type {index:03d}"}, scope="org", ref=ref)
+            for ref, index, _at, _gone in type_rows
+        ]
+        events += [
+            org.seal(founder, "resolution.profile", {"name": f"Resolution {index:03d}"}, scope="org", ref=ref)
+            for ref, index, _at, _gone in resolution_rows
+        ]
+        self.store(founder, events)
+
+    def timeline(self, org: Org, author: str, topic: str, epics: Sequence[str], links: int) -> None:
+        """`epics` epics of `topic` with their start and due dates, two weeks apart and ten days long from 60 days ago,
+        and `links` `blocks` links from each epic to the next one, every fifth one late (the next starts before its
+        blocker ends): rows written directly like the tasks themselves (WM-22, `timeline_*` of `COUNTS`)."""
+        first = now().date() - timedelta(days=60)
+        rows = [
+            (topic, first + timedelta(days=14 * index), first + timedelta(days=14 * index + 9), epic)
+            for index, epic in enumerate(epics)
+        ]
+        created = now()
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "UPDATE hub.task SET issue_type = 'epic', topic_id = %s, start_date = %s, due_date = %s WHERE id = %s",
+                rows,
+            )
+            cursor.executemany(
+                "INSERT INTO hub.task_link (id, org_id, from_task_id, to_task_id, kind, created_by, created_at)"
+                " VALUES (%s, %s, %s, %s, 'blocks', %s, %s)",
+                [
+                    (str(uuid7()), org.id, epics[index], epics[index + 1], author, created)
+                    for index in range(min(links, len(epics) - 1))
+                ],
+            )
+            # every fifth link late: the blocked epic starts a week before its blocker ends
+            cursor.executemany(
+                "UPDATE hub.task SET start_date = %s WHERE id = %s",
+                [
+                    (first + timedelta(days=14 * (index + 1) - 7), epics[index + 1])
+                    for index in range(0, min(links, len(epics) - 1), 5)
+                ],
+            )
+
     def children(self, parent: str, children: Sequence[str]) -> None:
         """`parent` an epic and `children` its stories (work management, WM-08; `children` of `COUNTS`): rows written
         directly like the tasks themselves, through the hub's triggers, which check the tree (`task_tree`: one level
@@ -1432,31 +1580,88 @@ class Seeder:
                 [(parent, child) for child in children],
             )
 
+    def watchers(self, org: Org, task: str, people: Sequence[str], counts: dict[str, int]) -> None:
+        """The open watches of `task` by `people` and the work logs of its first person, every tenth voided (work
+        management, WM-17; `watchers` and `worklogs` of `COUNTS`): rows without content, inserted directly like the
+        tasks themselves; a watch the hub already holds (the creator's) is kept as it is."""
+        start = now() - timedelta(days=2)
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.task_watcher (id, task_id, org_id, user_id, since, source)"
+                " VALUES (%s, %s, %s, %s, %s, 'manual') ON CONFLICT DO NOTHING",
+                [
+                    (str(uuid7()), task, org.id, person, start + timedelta(seconds=index))
+                    for index, person in enumerate(people)
+                ],
+            )
+            rows: list[tuple[Any, ...]] = []
+            for index in range(counts["worklogs"]):
+                at = start + timedelta(minutes=index)
+                voided = index % 10 == 9
+                rows.append(
+                    (
+                        str(uuid7()),
+                        org.id,
+                        task,
+                        people[0],
+                        at,
+                        1800,
+                        at,
+                        people[0],
+                        at if voided else None,
+                        people[0] if voided else None,
+                    )
+                )
+            cursor.executemany(
+                "INSERT INTO hub.work_log (id, org_id, task_id, user_id, started_at, seconds, created_at, created_by,"
+                " voided_at, voided_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                rows,
+            )
+
     def core_pulls(self, org: Org, task: str, count: int) -> None:
         """`count` pull requests of a core repository linked to the big task (TASK-GLANCE; the glance lists at most
         100): every third one merged with its stages on `staging` (reached) and `main` (outstanding), the others open,
-        as the pull reader of ADR-1137 and the job `glance.stages` write them - rows without content, inserted directly
-        like the tasks themselves."""
+        and after them the open release pull requests of the repository's flow, linked to no task, as the pull reader of
+        ADR-1137 and the job `glance.stages` write them - rows without content, inserted directly like the tasks
+        themselves."""
         start = now() - timedelta(days=1)
         repo = str(uuid7())
         sha = "a" * 40
         pulls: list[tuple[Any, ...]] = []
         links: list[tuple[Any, ...]] = []
         stages: list[tuple[Any, ...]] = []
+        # the class, `counted`, `merge_ready` and `release` the hub derives at write time (`agent_hub.pulls.derive`),
+        # so the seed stores a pull request as the reader of ADR-1137 does: a release pull request is class `release`
+        # and never counted
+        flow = core_flows()["dfxswiss/agent"]  # the flow of the core repository (`core_repos.json`)
+        counting = derive.counting_base(flow, flow[0])
+
+        def pull(number: int, title: str, state: str, branches: tuple[str, str]) -> tuple[Any, ...]:
+            base, head = branches
+            at = start + timedelta(minutes=number)  # the higher number the newer one, as on GitHub
+            done = at if state == "merged" else None
+            facts = derive.Facts(state=state, draft=False, title=title, labels=(), base=base, head=head, head_sha=sha)
+            found = derive.derive(facts, counting)
+            return (
+                str(uuid7()), org.id, repo, number, title, "volume", False, state, base, head, sha, at, at, done, done,
+                found.pull_class, found.counted, found.merge_ready, found.release, start,
+            )  # fmt: skip
+
         for number in range(1, count + 1):
             at = start + timedelta(minutes=number)
             merged = number % 3 == 0
-            pulls.append(
-                (
-                    str(uuid7()), org.id, repo, number, f"Volume pull request {number}", "volume", False,
-                    "merged" if merged else "open", f"feature-{number}", sha, at, at, at if merged else None,
-                    at if merged else None, "waiting",
-                )
-            )  # fmt: skip
+            state = "merged" if merged else "open"
+            pulls.append(pull(number, f"Volume pull request {number}", state, ("develop", f"feature-{number}")))
             links.append((str(uuid7()), org.id, repo, number, task, str(uuid7()), at))
             if merged:
                 stages.append((str(uuid7()), org.id, repo, number, "staging", "reached", "ancestor", at, sha, at))
                 stages.append((str(uuid7()), org.id, repo, number, "main", "outstanding", None, None, None, at))
+        # the two open release pull requests of the release flow (`develop` -> `staging`, then `staging` -> `main`),
+        # opened after every feature pull request (the higher number the newer one, as on GitHub) and linked to no
+        # task: the one page lists them apart (ADR-1516 section 10), and the outstanding `main` stage of every merged
+        # pull request above names the open `staging` -> `main` one as its release pull request (TASK-GLANCE)
+        for offset, (head, base) in enumerate(pairwise(flow)):
+            pulls.append(pull(count + 1 + offset, f"Release: {head} -> {base}", "open", (base, head)))
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
             # read and reconciled now, as the reader of ADR-1137 leaves it; `read_core` keeps the read current
             cursor.execute(
@@ -1467,9 +1672,9 @@ class Seeder:
             cursor.executemany(
                 "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head,"
                 " head_sha, created_at, updated_at, merged_at, closed_at, class, counted, merge_ready, release,"
-                " read_at, written_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'develop', %s, %s, %s, %s, %s, %s, %s,"
-                " true, false, false, %s, 'reconcile')",
-                [(*pull, start) for pull in pulls],
+                " read_at, written_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+                " %s, %s, %s, %s, 'reconcile')",
+                pulls,
             )
             cursor.executemany(
                 "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
@@ -1864,19 +2069,26 @@ class Seeder:
         """The central work starts that wait for each of `devices` (WORK-DISK, `agent_hub.capacity.starts.waiting`): the
         rows of the hub's queue without content (`hub.work_start`), as `POST /v1/device/work-start` stores a ticket
         (one start of a live session asked by its device, without a grant), `WORK_STARTS_PER_DEVICE` per device,
-        asked over the last hour and judged with every reason the hub gives (`starts.REASONS`; every sixth not judged
-        yet), their lease a day ahead, so every row still waits while the lane runs - the rows of the platform
-        overview's section of central work starts and its sub-page `/platform/fleet/work-starts`. None without a live
-        session (a data set shrunk to none)."""
+        asked over the last hour and judged with every reason the hub gives (`starts.REASONS`, `ineligible` only on a
+        start of kind `run` with its operation, ADR-1776; every seventh not judged yet), their lease a day ahead, so
+        every row still waits while the lane runs - the rows of the platform overview's section of central work starts
+        and its sub-page `/platform/fleet/work-starts`. None without a live session (a data set shrunk to none)."""
         if not self.live:
             return []
         rows: list[tuple[object, ...]] = []
         for number, device in enumerate(devices):
+            judged = 0
             for index in range(WORK_STARTS_PER_DEVICE):
                 position = number * WORK_STARTS_PER_DEVICE + index
                 asked = at - timedelta(minutes=5 + (position * 7) % 55)
-                reason = None if index % 6 == 5 else starts.REASONS[index % len(starts.REASONS)]
+                reason = None
+                if index % 7 != 6:  # every seventh not judged yet
+                    reason = starts.REASONS[judged % len(starts.REASONS)]
+                    judged += 1
                 cpus = (2, 4, 8)[index % 3]
+                # `ineligible` is the reason of a `test.run` only: a start of kind `run` with its operation (ADR-1776)
+                run = reason == starts.INELIGIBLE
+                kind = "run" if run else "ci" if index % 4 == 3 else "work"
                 rows.append(
                     (
                         self.live[position % len(self.live)][1],
@@ -1885,11 +2097,12 @@ class Seeder:
                         cpus,
                         cpus * 2048,
                         cpus * 15 * 1024,
-                        "ci" if index % 4 == 3 else "work",
+                        kind,
                         asked,
                         at + timedelta(days=1),
                         at + timedelta(days=1),
                         reason,
+                        str(uuid7()) if run else None,
                     )
                 )
         return rows

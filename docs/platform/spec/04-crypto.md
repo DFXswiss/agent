@@ -267,6 +267,8 @@ their vectors: [key model](../key-model.md)** (§11).
   - Definition: `HKDF(ikm=WK_e, info=P‖"pr-notice-key")`: the HMAC key of the conflict key of a linked pull request (§4.11b)
 - Name: `k_notice` **(new, ADR-608)**
   - Definition: `HKDF(ikm=WK_e, info=P‖"pr-notice-body")`: the AES-256-GCM key of a sealed conflict notice (§4.11b)
+- Name: `k_placement` **(new, ML-20)**
+  - Definition: `HKDF(ikm=WK_e, info=P‖"ci-placement")`: the AES-256-GCM key of the order and the result of a CI check placed on another device (§4.11e)
 - Name: `k_monitor` **(new, ADR-940 P2)**
   - Definition: `HKDF(ikm=WK_e, info=P‖"monitor")`: the AES-256-GCM key of a monitor's sealed check versions, run results and states (§4.11d)
 - Name: `k_head` **(new, ADR-695)**
@@ -500,7 +502,9 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 `cloudflare_pages`, `telegram_bot`, `openai_api_key`, `openai_subscription`}; `openai_api_key {key}` and
 `openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?}` are the second agent program's API key and subscription login, handled
 exactly like `anthropic_api_key` and `claude_subscription` (the owner decision of 2026-12-14, ADR-1027 and ADR-538:
-the same readers, every device the owner's `CK` reaches); `cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API
+the same readers, every device the owner's `CK` reaches).
+An organization holds at most one primary `openai_subscription` record, its subscription of the second agent program, sealed under its credential key (the `cred` scope of the organization, KM-35, ADR-1892) and read by that scope's readers, among devices only the central executors (ADR-1892 §6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95); ADR-1882 as amended on 2026-12-21).
+`cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API
 token for Pages deployments with its account, the owner's list of projects and the release (ADR-524; only the device
 opens it, for `cloudflare.pages_deploy` and `cloudflare.pages_rollback`).
 Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}` (or, for a company record
@@ -1024,6 +1028,33 @@ The hub reads only the plain head - the prefix and the epoch - of the current ch
 successful run's state (`agent_hub.monitor.keys`), to place the monitor's session only on a device that holds those
 epochs (a device assigned later holds only the epochs from its assignment on); it never opens a part.
 
+### 4.11e Sealed order and result of a placed CI check **(new, ML-20)**
+
+A CI check whose controller's device has no room runs on another device of the pull request's workgroup that the hub
+chose (spec 16 §18.1a, `agent_runner.ci.placed`).
+The controller's device seals the order, the device the check runs on opens it and seals the result, and the
+controller's device opens the result; the hub stores both and opens neither:
+
+- `k_placement = HKDF(WK_e, info=P‖"ci-placement")`;
+- `sealed = b64u("cip1"‖epoch (4 bytes, big endian)‖nonce12‖AES-256-GCM(k_placement, canonical JSON, AAD))` with
+  `AAD = P‖"ci-placement\0"‖kind‖"\0"‖wg_id‖"\0"‖epoch‖"\0"‖ref` (epoch in decimal; `kind` `order` with the ticket as
+  `ref`, `result` with the placement's ID as `ref`), so an order never opens as a result and a result opens only for
+  its placement;
+- the order `{"key", "nonce", "owner", "check", "head", "url"}`: the check's key, the run nonce, its owner (organization, workgroup, task,
+  session), the check of `.agent/ci.json` (name, command, directory, cores, time limit), the head (repository, number,
+  SHA, base) and the head's download link at GitHub - a codeload link that carries GitHub's own short-lived grant for
+  that one archive; never a token of the controller;
+- the ticket the hub keys the placement by is the first 32 hex digits of the SHA-256 of the check's key, a zero byte and
+  the run nonce of that run of the check (the order names both); the device the check runs on refuses an order whose
+  key and nonce do not give the ticket it was listed with, or whose owner names another workgroup;
+- the result: state, reason, exit code, times, the summary counts, the log reference and the masked failure tail of a
+  red check (ADR-080), the VM and job IDs.
+
+Refused: a text that is no such form, a key the device does not hold, or a binding that does not fit
+(`sealed_invalid`, `key_missing`).
+Like the monitor's parts the format is runner-only and has no reference in `agent_hub/crypto`; the hub bounds the order
+to 16 KiB and the result to 32 KiB, so it can never hold code (E-67).
+
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
@@ -1033,7 +1064,7 @@ epochs (a device assigned later holds only the epochs from its assignment on); i
 
 No log is written in this format any more (ADR-080, addendum of 2026-12-12: the hub stores no full log);
 it is kept for reading the logs the hub stored before.
-A log (ADR-080 §3) is the kept output of one `test.run` or one long work VM job: at most `LOG_MAX_MIB` (the last part
+A log (ADR-080 §3) is the kept output of one `test.run` or one long work VM job: at most `decisions.log_max_mib` (the last part
 of a longer output), split into pieces of at most 256 KiB **uncompressed** bytes, so a reader can fetch any window:
 
 - chunk `i` = `nonce12‖AES-256-GCM(k_log, piece, AAD = P‖"run-log-chunk\0"‖canonical({"index":i,"object":object_id}))`
@@ -1408,14 +1439,15 @@ The guest's part is built with the guest change `ADR-538-P4-transfer` (`agent_gu
 - **Chunked form of a large archive, result or git metadata.**
   The sender draws a data key `K` of 32 random bytes for one transfer and never uses it for another.
   `header = {"bytes", "direction", "kind", "operation_id", "parts", "session_id", "sha256", "v": 1}`: `direction` `down` (executor to guest) or `up` (guest to executor), `kind` as below, `bytes` and `sha256` (b64u) of the whole plaintext, `parts` its number of parts.
-  `kind` is one of `checkout`, `bundle`, `merge_base`, `keeper_import`, `result` (`down`; `result` the whole body above, at most 64 MiB) or `commit_snapshot`, `workspace_listing`, `keeper_export` (`up`), and `gitstate` in both directions (a git metadata item of §4.15g upwards, a git metadata answer downwards, each above 256 KiB).
+  `kind` is one of `checkout`, `bundle`, `merge_base`, `result` (`down`; `result` the whole body above, at most 64 MiB) or `commit_snapshot`, `workspace_listing` (`up`), and `gitstate` in both directions (a git metadata item of §4.15g upwards, a git metadata answer downwards, each above 256 KiB).
+  The branch keeper's kinds `keeper_import` (`down`) and `keeper_export` (`up`) left with the keeper (ADR-1316 P9a); nothing ever produced them, and a header that names one is `header_invalid`.
   The image builds of ADR-538 §4c point 4 add `ci_head` (`down`): the tarball of a branch head, at most 512 MiB, the key item of `K` sealed to the device key of the device the hub placed the build on, each part signed by the executor with `archive-channel`.
   They add `ci_image` (`up`): the OCI image archive, at most 64 GiB (the largest `max_bytes` of a build rule), the key item sealed to the executor's device key, each request signed by the device.
   In the headers of both the build ID takes the place of `operation_id` and the device of the build's placement that of `session_id` (`agent_runner.central.builds.build_header`).
   The archive channel of the image builds (built, pull request #1632, `agent_runner.central.archive`) seals and opens these two kinds one part at a time (`handover.seal_part`, `handover.open_part`, the same parts as `seal_parts`), checks the whole against `bytes` and `sha256` after the last part.
   And carries the descriptor of `ci_head` in the executor's signed opening answer next to the key item, which opens only for that descriptor; every request of the device is signed with its device key under `P‖"archive-request\0"` (03-api.md §4.16a).
-  `commit_snapshot` is the plain tar of the one snapshot of a `github.commit` with its modes, `workspace_listing` the export of a `github.merge_base` as canonical lines `path\0blob\0mode` without content, `keeper_export` the plain tar of the keeper's export (ADR-538 §4b points 5 and 7; the keeper's kinds are used only if ADR-1316 D-4 gives its merge commit to the central executor).
-  `K` is sealed once to each recipient: the single-shot HPKE seal of §1 to the boot key (`down`), to the device `kem` of the session's runner (`down`, kind `gitstate`), or to the device `kem` of the central executor the hub named for the operation or the keeper's round (`up`, §4.15g), `info = P‖"transfer-key\0"‖canonical(header + {"recipient"})`, empty AAD, body `K`.
+  `commit_snapshot` is the plain tar of the one snapshot of a `github.commit` with its modes, `workspace_listing` the export of a `github.merge_base` as canonical lines `path\0blob\0mode` without content.
+  `K` is sealed once to each recipient: the single-shot HPKE seal of §1 to the boot key (`down`), to the device `kem` of the session's runner (`down`, kind `gitstate`), or to the device `kem` of the central executor the hub named for the operation (`up`, §4.15g), `info = P‖"transfer-key\0"‖canonical(header + {"recipient"})`, empty AAD, body `K`.
   `recipient` is `"boot"` for the guest, the device ID of the session's runner for a downward `gitstate`, and the device ID of the central executor for `up` and for the executor's own copy of a key.
   Part `i` (from 0) is `nonce(12) ‖ AES-256-GCM(K, nonce, part plaintext, AAD = P‖"transfer-part\0"‖canonical(header + {"part": i}))`, each part's plaintext at most 1 MiB.
   The receiver writes nothing before every part opened in order and the whole plaintext matches `bytes` and `sha256`.
@@ -1439,7 +1471,7 @@ The hub's route `POST /v1/device/central-checks` takes such items and checks the
 The guest seals its `params` item with the guest change `ADR-538-P4-transfer` (`agent_guest.handover.seal_item`, the control route `.../handover/{operation_id}/params` of 03-api.md §7.1).
 This narrows "sealed to the central executor" of ADR-538 §1 (one entry per valid executor) for the content of one operation, which is never stored at the hub; only the named executor keeps it, sealed to its device key, for the execution and at least 30 minutes after the operation ended (ADR-538 §4b point 2).
 The guest seals the parameters; the session's runner seals with the same form the git metadata it keeps itself.
-The workspace content goes up in the chunked form of §4.15f (`commit_snapshot`, `workspace_listing`, `keeper_export`), never as such an item.
+The workspace content goes up in the chunked form of §4.15f (`commit_snapshot`, `workspace_listing`), never as such an item.
 
 - **Recipient.**
   The hub names it; the runner checks its central certificate (§4.15a) and its device key at the named `seq` against its own verified platform log, and hands that key to the guest; it chooses no recipient.
@@ -1449,7 +1481,7 @@ The workspace content goes up in the chunked form of §4.15f (`commit_snapshot`,
 - **Body.**
   Body JSON: `params` `{"params"}`; `gitstate` `{"base_sha", "merge_prep", "modes_kept", "workspace_digest"}`, each null when the runner holds none.
   A `gitstate` item above 256 KiB (`merge_prep.changed` has no bound) goes up in the chunked form of §4.15f (kind `gitstate`, `direction` `up`, its key sealed to the named executor) over the archive channel; the request then carries a `gitstate` item whose body is only `{"transfer"}`, the envelope below.
-  The descriptor of an upward transfer travels inside the item, never in clear: a `params` item whose operation sends a `commit_snapshot`, `workspace_listing` or `keeper_export`, and a large `gitstate` item, carry `transfer = {"bytes", "key", "kind", "parts", "sha256"}`, the transfer's descriptor with its kind next to `key`, the key item of its `K` sealed to the named executor (§4.15f).
+  The descriptor of an upward transfer travels inside the item, never in clear: a `params` item whose operation sends a `commit_snapshot` or `workspace_listing`, and a large `gitstate` item, carry `transfer = {"bytes", "key", "kind", "parts", "sha256"}`, the transfer's descriptor with its kind next to `key`, the key item of its `K` sealed to the named executor (§4.15f).
 - **Sealing: the content once, the key to the recipient.**
   The sender draws a data key `K` of 32 random bytes for one item and never uses it for another.
   `content = nonce(12) ‖ AES-256-GCM(K, nonce, body, AAD = P‖"central-item\0"‖canonical(fields))`, at most 256 KiB measured on its encoded text (the rule of §4.15f).
@@ -2232,6 +2264,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   the newest failed read of the repository by the hub's reader until a reconciliation succeeds (`hub.core_repo.read_failure*`, ADR-1316 P5): GitHub's code, the HTTP status, GitHub's own message of at most 200 printable characters, the time, the points remaining and the reset of the App's budget then;
   per link of auto-merge what the hub knows about a reason without facts of its head (`hub.auto_merge_state.reason_detail`, ADR-1316 P5): the source of the failed read, GitHub's code, HTTP status and message, the time, the points remaining, the reset and the period of the reader's reconciliation - flags, codes, counts, times and GitHub's message only, never a name, path or text of a repository;
   the GitHub logins of the one-review waiver of its `.github/pr-guard.json` (`one_review_authors`);
+  per link of the conflict watch of the core organization the core pull request it opens to, as the watching device names it (`hub.pr_link_watch.repo_id` and `number`, ADR-1316 P3; the link's tag and sealed body stay as §4.11a says, and a link of any other repository or organization stays sealed);
   per listed branch its name, head SHA, CI state and counts, the time of its read, when it was listed and unlisted;
   per pull request its number, title (at most 300 characters), author login, the names of its labels, GitHub's review decision (`reviewDecision`), draft, state, base and head branch, head SHA;
   its merge state with the SHAs it was computed for, the CI of the head with its counts, the A38 review state (count, newest result, the head it names, whether it is current), the count of comments and the newest one's ID, author and time, who merged it, GitHub's times, `release`, `counted`, `merge_ready`, its class, and what wrote the row when;
@@ -2248,6 +2281,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   Nothing a device sealed: the hub builds every field from the row "Pull requests of the core repositories" and its own state
   - Purpose: deciding, handing over and showing the fix of a conflict as priority 1 (ADR-1088 §4 to §10), its report to a person
 - Data: GitHub's webhooks (ADR-798 addendum 1, ADR-1937 W1): per hook the GitHub owner's login, the hub's own HMAC secret (made by the hub, answered once to the platform operator, never to a device), who created it and when, when it ends;
+  since 2026-12-22 (ADR-1937 W2, ADR-2032 S2) also its kind, `owner` or `app`, and for an `app` hook the numeric ID of the GitHub App whose webhook it is (its login then the account the App belongs to); the secret of an `app` hook is entered only in that App's webhook settings, and GitHub signs every delivery of every installation of the App with it;
+  the hub stores such a delivery only for an installation a public organization bound - an unverified choice of its admin, which proves that the installation is this App's (GitHub signed it), not that the organization owns it - and, until ADR-2032 S5, hands none of them to the pull reader: the platform devices read their routed fields sealed in the feed, operators their counts (Review 1 of #2092);
   per accepted delivery of any event, completely and in the clear for every repository (rule E-94, the owner's decision of 2026-12-21; `hub.github_delivery_raw`): its GitHub delivery ID, hook, event, action, the owner and repository it names, GitHub's delivery headers with the signature,
   the body byte for byte with every text, code excerpt and name it carries, its size and SHA-256, and the receipt time;
   the relay's position in them (`hub.github_delivery_relay`); per delivery of an event the feed routes its feed position, the time the payload names and the receipt time, and the daily counts of received deliveries by event, refused ones by reason and failed hand-offs by event.
@@ -2288,6 +2323,13 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   The check script with its salt (`hub.monitor_check`, with the SHA-256 of the sealed bytes and the size of the script), the result of a run (hits with key, text and data, the note) and the state the check keeps (`hub.monitor_run`) are sealed under the workgroup key on the device; the hub stores the sealed bytes and never opens them
   - Plain head of the sealed parts: the hub reads only the key epoch of the current check version and of the newest successful run's state (§4.11d).
   - Purpose: the schedule of the runs, which hits are new, changed or cleared, the wakes, the brakes (degraded, wake cap, cost cap, pause), the monitor of the monitors and their notices (`monitor.alert`), the notices to the owner's hosted orchestrator and when they are delivered, the restart of a failed monitor session and the dead-man alert to the owner's Telegram chats (ADR-1495)
+- Data: Placed CI checks (ML-20; `hub.ci_placement`): the controller's device, the device the check runs on and the
+  devices that refused its VM, the session, workgroup and key epoch, the cores, the ticket (a digest of the check's
+  key and the run's nonce), the state, the reason of a check that went back or was lost, the controller's cancel and the times.
+  The order (head, check, owner, download link) and the result are sealed under the workgroup key (§4.11e); the hub
+  stores them and never opens them
+  - Purpose: placing the check on a device with room, the device's desired state, the occupancy of the devices, the
+    acceptance figure of ML-20
 - Data: Milestones (ADR-1049; `hub.milestone`, `hub.milestone_pr`, `hub.milestone_task`, `hub.milestone_item`, `hub.milestone_transition`): IDs, organization, workgroup, responsible person, target day, time and zone, the computed due time, the IDs of linked tasks and of linked pull-request link rows, checklist positions, who ticked an item and when, every state and its reason codes.
   Title, goal and item texts stay sealed (`milestone.profile`, `milestone.item`)
   - Purpose: the state of a milestone (open, at risk, overdue, reached) computed once by the hub, its figures and its notifications to the responsible person
@@ -2316,6 +2358,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   The name of an own type and the key prefix of a topic are sealed events (`type.profile`, `topic.key`) and never reach the hub in clear
   - Purpose: enforcing the hierarchy, the progress of children, numbering keys for every writer, resolving a key to its task, filters
 - Data: Time logging and estimates (ADR-906 §9): per work log of a task (`hub.work_log`) whose work it is, from when and how many seconds, who wrote it when, who voided it when and which log it replaced; a task's original and remaining estimate in seconds (`task.estimate_seconds`, `task.remaining_seconds`);
+  a task's time spent in seconds, the sum of its live logs kept by the triggers `work_log_spent` and `work_log_spent_void` (`task.spent_seconds`);
   the audit rows `task.worklog` and `task.worklog_void` with the remaining estimate before and after.
   Never the note of a log: it stays sealed in the workgroup event `task.worklog`
   - Purpose: the time spent on a task and the sums over its children, the order and the query of a list by an estimate or the time spent, who may correct or void which log

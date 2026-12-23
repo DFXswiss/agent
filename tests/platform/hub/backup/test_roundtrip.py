@@ -21,15 +21,50 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub.audit.query import verify as verify_audit
 from agent_hub.backup.export import write_export
 from agent_hub.backup.restore import SESSION_STATEMENTS, restore
-from agent_hub.backup.tables import EXCLUDED, RULES
+from agent_hub.backup.tables import EXCLUDED, EXCLUDED_SEEDED, RULES
 from agent_hub.boards import rank
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.pool import open_pool
-from tests.platform.hub.backup.support import Estate, lines, rows_of, table_rows
+from tests.platform.hub.backup.support import LAUNCHER_ORDER, Estate, lines, rows_of, table_rows
 from tests.platform.hub.conftest import HubDatabase, HubHarness, hub_environ, start_hub
 from tests.platform.hub.orgs.support import new_id
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
+SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
+    "github_delivery_relay": [("(1,0,)",)],
+    "gh_position": [("(compare_pull,0,,,,f,,,)",), ("(compare_review,0,,,,f,,,)",), ("(projector,0,,,,f,,,)",)],
+}
+"""The rows a restored hub holds of a table no export carries (`tables.EXCLUDED_SEEDED`): as its migration seeded them
+- the relay's position at 0, before any delivery (ADR-1937), and the positions of the mirror's projector and comparison
+at their start (ADR-2032)."""
+assert set(SEEDED_EXCLUDED_ROWS) == EXCLUDED_SEEDED
+RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
+"""The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:
+the numbers of open sessions per workgroup and VM, counted from the restored sessions as delta rows (migration
+`20261222182519_session_active_order`), so the restored hub holds the source's numbers (`open_numbers`: the totals and
+the deltas summed, as the overview reads them; how they are split between the two tables depends on the folds)."""
+OPEN_NUMBERS = (
+    "SELECT wg_id::text, vm_id, sum(sessions)::integer FROM (SELECT wg_id, vm_id, sessions FROM hub.session_open_count"
+    " UNION ALL SELECT wg_id, vm_id, sessions FROM hub.session_open_delta) x GROUP BY 1, 2 HAVING sum(sessions) <> 0"
+    " ORDER BY 1, 2"
+)
+
+
+def open_numbers(database: HubDatabase) -> list[tuple[Any, ...]]:
+    """The open sessions per workgroup and VM of `database` (`OPEN_NUMBERS`)."""
+    with database.admin() as connection:
+        return connection.execute(OPEN_NUMBERS).fetchall()
+
+
+def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: str) -> None:
+    """A restored hub holds of a table no export carries the source's open numbers for a recounted table (non-empty:
+    the estate has open sessions, one of them on a VM), else the seeded rows."""
+    if table in RECOUNTED_EXCLUDED:
+        expected = open_numbers(source)
+        assert any(row[1] != "" for row in expected), table
+        assert open_numbers(target) == expected, table
+    else:
+        assert table_rows(target, table) == SEEDED_EXCLUDED_ROWS.get(table, []), table
 
 
 def restored(target: HubDatabase, files: list[bytes]) -> int:
@@ -70,7 +105,7 @@ def test_restore_of_every_org_reproduces_every_table(
     files = [estate.export(), estate.export(estate.other_org)]
     count = restored(target, files)
     assert count == len({(item["table"], str(item["row"])) for data in files for item in lines(data)[1:-1]})
-    changed_on_export = {"agent", "ceremony", "device_presence", "device_vm_queue", "row_history"}
+    changed_on_export = {"agent", "ceremony", "device_presence", "device_vm_queue", "launcher_order", "row_history"}
     for rule in RULES:
         if rule.table not in changed_on_export:
             assert table_rows(target, rule.table) == table_rows(migrated_db, rule.table), rule.table
@@ -135,7 +170,33 @@ def test_restore_of_every_org_reproduces_every_table(
     assert {row[7] for row in restored_ceremonies} == {True}
     assert table_rows(target, "request_nonce_removed") == table_rows(migrated_db, "request_nonce_removed") != []
     for table in sorted(set(EXCLUDED) - {"schema_version"}):
-        assert table_rows(target, table) == [], table
+        assert_excluded_restored(target, migrated_db, table)
+
+
+def test_a_queued_launcher_start_comes_back_without_its_boot_data(
+    estate: Estate, migrated_db: HubDatabase, target: HubDatabase
+) -> None:
+    """ML-03 (migration 20261222201830_launcher_orders): the export carries a queued start of the minimal VM launcher
+    without its boot data (the single-use enrollment code of D-2020-9 never leaves the hub); the restored row is the
+    source's otherwise, still queued and valid under the table's checks."""
+    files = [estate.export(), estate.export(estate.other_org)]
+    [exported_order] = rows_of(files[0], "launcher_order")
+    assert exported_order["id"] == LAUNCHER_ORDER
+    assert exported_order["boot"] is None
+    restored(target, files)
+    order = (
+        "SELECT id::text, device_id, kind, spec, state, created_at, expires_at, ended_at, boot IS NULL"
+        " FROM hub.launcher_order"
+    )
+    with migrated_db.admin() as connection:
+        [source_order] = connection.execute(order).fetchall()
+    with target.admin() as connection:
+        [restored_order] = connection.execute(order).fetchall()
+    assert source_order[-1] is False
+    assert restored_order == (*source_order[:-1], True)
+    assert restored_order[0] == LAUNCHER_ORDER
+    assert restored_order[4] == "queued"
+    assert restored_order[7] is None
 
 
 def test_a_restored_hub_exports_byte_identical_files(estate: Estate, target_hub: HubHarness) -> None:

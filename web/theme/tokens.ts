@@ -180,6 +180,11 @@ export const OWN_TOKENS: readonly OwnToken[] = [
   // the mark of a closed task (`ui/screens/tasks/StatusMark.tsx`): a filled disc with a check
   { name: 'mark-closed', light: '#0b1426', dark: '#c4c4ca' },
   { name: 'mark-closed-check', light: '#ffffff', dark: '#111214' },
+  // the marks of the two kinds of a member's permanent access (`ui/screens/members/AccessParts.tsx`, ADR-1811): a
+  // sign-in passkey (a disc) and an agent pairing (a square), the first two chart series, so the split bar reads like a
+  // chart; each at least 3:1 on the surface of its theme
+  { name: 'access-passkey', light: '#1d4ed8', dark: '#7aa7ff' },
+  { name: 'access-agent', light: '#b45309', dark: '#f0a04b' },
   // the fill of the design's ghost button (the organization switch of the header, `shell/header/org-switcher.tsx`):
   // the surface in the light theme, one step lighter than the surface in the dark one (the prototype's `surface-2`
   // under `.btn-ghost` in theme-dark.css), so it stands out from the header as in the prototype
@@ -249,6 +254,7 @@ const ON_DARK = 'light text on a surface that stays dark (toasts, tooltips, the 
  */
 export const SAME: Readonly<Record<string, string>> = {
   'bg-blue-700': SOLID,
+  'bg-blue-800': SOLID,
   'bg-red-600': SOLID,
   'bg-red-700': SOLID,
   'bg-red-800': SOLID,

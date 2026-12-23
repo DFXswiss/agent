@@ -21,6 +21,7 @@
 // keeps its look.
 import { type ComponentType, useId } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { workManagementOn } from '../../core/work/features';
 import { badgeText, inCategory, isCurrent, menuItems, type NavEntry, navEntries, useNavState } from '../nav';
 import { SidebarWorkgroups } from '../responsive/Workgroups';
 import { useI18n } from '../i18n';
@@ -29,6 +30,7 @@ import { Brand } from './Brand';
 import { useAppEnv } from './context';
 import { ShellIcon } from './icons';
 import { Avatar, usePerson } from './person';
+import SidebarTopics from '../work/SidebarTopics';
 
 export { initials } from './person';
 
@@ -169,12 +171,26 @@ export function Nav({ entries = navEntries() }: { readonly entries?: readonly Na
               );
             })}
           </ul>
-          <div className="hidden lg:block">{org !== null && <SidebarWorkgroups org={org} />}</div>
+          <div className="hidden lg:block">
+            {org !== null && <SidebarWorkgroups org={org} />}
+            {org !== null && <TopicsSlot org={org} />}
+          </div>
         </nav>
       )}
       <SidebarPerson />
     </aside>
   );
+}
+
+/** The topics of work management below the workgroups (ADR-906 section 10; WM-18): shown only while the hub has work
+ *  management on; off, nothing renders and nothing is read. The sidebar itself loads with the first signed-in screen
+ *  (`ui/shell/layout.tsx`), so the first load carries none of it. */
+
+function TopicsSlot({ org }: { readonly org: string }) {
+  const { app } = useAppEnv();
+  const on = useStore(workManagementOn, app.store);
+  if (!on) return null;
+  return <SidebarTopics org={org} />;
 }
 
 /** The person at the foot of the sidebar (the design's profile row): the initials in a circle, from `lg` the own name

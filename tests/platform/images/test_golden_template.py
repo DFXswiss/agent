@@ -99,7 +99,7 @@ def test_versions_have_exactly_the_pinned_fields(versions: dict[str, str]) -> No
 
 
 def test_claude_code_is_the_specified_baseline(versions: dict[str, str]) -> None:
-    assert versions["claude_code"] == "2.1.330"
+    assert versions["claude_code"] == "2.1.355"
     version = versions["claude_code"]
     assert versions["claude_code_tarball_url"] == (
         f"https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-{version}.tgz"

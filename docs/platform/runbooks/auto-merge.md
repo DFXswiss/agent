@@ -7,7 +7,10 @@ hub's one merge writer ([ADR-1660](../adr/1660-merge-requests-merge-grants-and-o
 Since WP-29a (2026-12-21, RG-04, [ADR-1932](../adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)) no device merges: the hub orders no device to merge, and a runner records an attempt an older hub still orders `outdated` without any GitHub write.
 The hub hands an attempt to its executor while it runs it with the shared provider of DFX Agent's one App and `merge_criteria_hub` on and keeps the workgroups' own merge constraints (ADR-1316 D-7).
 It does so for a link whose workgroup is judged (`mergepolicy.constraints.judged`: kept constraints of its newest settings event, undisputed, without passed verdicts and without separate duties) and whose organization the merge writer can write for now (`merging.policy.hand_over_orgs`: the shared provider's organization while it is ready).
-Every other link whose conditions all hold waits with the reason why and is decided again at its next report (section "Faults").
+Every other link whose conditions all hold waits with the reason why and is decided again at its next report (section "Faults"), or by the hub itself (below).
+Since ADR-695 §10 point 9 (2026-12-22, #2083) the hub also decides a link whose pull request its own records show finished without a report: right after a facts build that finds it finished, and in its job `automerge.hub_decide` every few seconds (`agent_hub.automerge.hubdecide`).
+It keeps such a decision only when it handed an attempt to the executor; the wait reasons, the Ready of a draft (until WP-29b, #1939), the start of the light checks and the notices to the task stay with the device's report.
+Its audit rows `pr.auto_merge` name the actor `hub`.
 `executor_unavailable`: the hub hands nothing over or the writer cannot write for the organization (also while the provider is not ready: no key yet, a failed delivery, a refusal).
 `out_of_scope`: the repository is outside the organization's authorized scope.
 `constraints_unjudged`: the workgroup has no kept constraints, stale or disputed ones, or constraints that ask for passed verdicts or separate duties.
@@ -16,7 +19,7 @@ A request written already is only marked for the executor, and its link stays `m
 Before an operator switches `merge_executor` off or the shared provider is taken away, the executor's live requests of auto-merge are drained: no request of origin `auto_merge` or `merge_order` is `queued` or `running` any more (`GET /v1/workgroups/{wg}/merge-requests`).
 A request written already (running, in a base's merge queue, or queued again after an unclear write) is let go only by the executor, and its link stays `merging` until the executor runs again with a writer for its organization.
 The order: first `merge_criteria_hub` off, which ends the hand-over in every process, so no report hands a new attempt over and each report stops its handed request; then wait until the still running executor has let every marked request go; only then `merge_executor` off or the shared provider away.
-From then on every finished link waits `executor_unavailable` and nothing merges automatically, since no device takes over; a person merges what cannot wait, and switching the executor on again lets the links merge at their next report.
+From then on every finished link waits `executor_unavailable` and nothing merges automatically, since no device takes over; a person merges what cannot wait, and switching the executor on again lets the links merge within seconds by the hub's own decision (`automerge.hub_decide`) or at their next report.
 Agent CI's merge gate (spec 16 §18.1 step 7) holds an automatic merge only for a repository the hub declares in `agent_hub.automerge.hubfacts.MERGE_GATE`, with the account whose statuses count: the hub's facts of a head the gate holds carry `checks` `failure`, and the executor refuses it.
 A device's `merge_gate` of `ci/area.json` holds no merge of the executor: on develop before WP-29a the executor already merged without agent CI's gate (the links auto-merge handed over since #1689, and `github.merge` since #1905, apart from the session device's own pre-check), and only the links that went to a device were gated there.
 WP-29a widens nothing: those links now wait instead of going to a device.
@@ -174,7 +177,20 @@ The hub's answer tells the device what to tell the task's live session, and the 
 - `merged`: "The hub merged pull request <repo>#<n> at head <sha>", once the hub took the merge;
 - `refused` with GitHub's code, and `stopped` after three refusals of one head;
 - the reason that holds a head whose Review 1 and Review 2 are clean: a red check, a red guard (named by its source: the guard's status `A38 / report`, or the gate's `agent/approval` where the guard is removed), the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, or no allowed merge method.
-- `readied` once a finished draft was marked ready, and the device's own notices of a call that failed: the draft could not be marked ready (`not_ready`), the device's own Ready rule of ADR-1298 refused the hub's order for the head (`ready_refused` with `ready_rule=<code>`), the repository has no CI gate (`no_workflow`), or the start of the light checks failed otherwise (`dispatch_failed`).
+- `readied` once the hub had a finished draft marked ready - since WP-29b (ADR-1939) with its own writer, only where
+  it cannot write for the organization by the order of before to a runner of version 7 or later without `ready.hub`
+  (a runner below 7 or of an unknown version gets no `ready` order, ADR-1932 amendment of 2026-12-22 point 3) -, and
+  `not_ready` when
+  the hub's own Ready of the head ended without the write (`merge_outdated` when the pull request or the hub's facts
+  no longer allowed it, else `upstream_error`; the hub wants it again on its next report, at most three hub Ready
+  intents per head, and the third failure is told with the reason `stopped`: a person marks it ready or pushes a new
+  head), or with the reason `ready_writer_unavailable` once per head where the hub has no writer for the organization
+  and the device writes no Ready (a person marks it ready; the hub writes it itself once it has the writer; for a
+  runner below 7, which would word it as its own failed call, it is only audited, not told); the
+  hub's writer is the organization's pull request lifecycle writer of the coordinator role, never the merge
+  executor's `merge` token; `not_ready` with the reason `ready_reverted` once when a push during the hub's Ready made
+  a newer, unreviewed head ready and the hub set it back to draft (ADR-1939 section 2);
+  the device's own notices of a call that failed: the repository has no CI gate (`no_workflow`), or the start of the light checks failed otherwise (`dispatch_failed`); a runner before WP-29b still adds its own `not_ready` and `ready_refused` for a `ready` order it carried out.
 
 Each is told once per head and reason, like its audit row `pr.auto_merge`; a session that cannot take it now gets it after the next report while the link is assigned, and a closed task is told nothing.
 Notices that wait are handed in the order the hub told them, and a newer one never replaces one that waits.
@@ -259,15 +275,40 @@ every pull request a person set `off`.
 - Shown: `merge_method`
   - Meaning: GitHub allows neither a merge commit nor a squash on the base, or the methods could not be read
   - Remedy: allow a squash or a merge commit in the base's ruleset
-- Told: the draft is still a draft (`not_ready`), or the start of the light checks failed (`dispatch_failed`), each with GitHub's code
-  - Meaning: the device's call with the merge account failed, for example with `403` for a merge account without `Pull requests: write` or `Actions: write`; the hub does not order the Ready step or the start again for the same head
+- Told: the hub stopped asking for the Ready of the head (`not_ready` with `stopped`) or has no writer for the
+  organization (`not_ready` with `ready_writer_unavailable`)
+  - Meaning: three hub Ready intents of the head ended without the write, or no pull request lifecycle writer of the
+    coordinator role is registered for the organization (`prflow.live.WRITER`, `OrgWriters.writer_of`, ADR-1759
+    section 7; the merge executor's `merge` token never writes Ready, ADR-1939 section 2)
+  - Remedy: a person marks the draft ready (or pushes a new head); for the writer an operator registers the
+    organization's coordinator-role writer, after which the hub writes the Ready of a head still a draft by itself
+- Audited, not told: `not_ready` with `ready_writer_unavailable` for a watching runner below version 7 or of an unknown
+  version
+  - Meaning: such a runner's own Ready rule would judge Review 2 with the base's `review2_model`, so the hub gives it no
+    `ready` order (ADR-1932, amendment of 2026-12-22 point 3), and the hub has no writer for the organization; the
+    runner's sessions get `runner_outdated` for every `github.update_pull_request`, while their VM work goes on
+  - Remedy: update the device to a runner of version 7 or later; meanwhile a person marks the draft ready, or the hub
+    writes it once the organization's coordinator-role writer is registered
+- Told: the hub set a newer head back to draft (`not_ready` with `ready_reverted`)
+  - Meaning: a push reached the pull request while the hub wrote the Ready of the older head, so GitHub marked the
+    unreviewed newer head ready; the hub converted it back to draft through the same writer (ADR-1939 section 2)
+  - Remedy: the task's session posts Review 1 and Review 2 of the new head; the hub then writes its Ready
+- Told: the start of the light checks failed (`dispatch_failed`) with GitHub's code, or - only on a runner before WP-29b
+  (a runner without the raise file `ADR-1939.json`, which does not announce `ready.hub`), which still carries out an older hub's Ready order - the draft is still a draft (`not_ready` with
+  GitHub's code)
+  - Meaning: the device's call with the merge account failed, for example with `403` for a merge account without `Actions: write` (or, on such an older runner, `Pull requests: write`); the hub does not order the start again for the same head
   - Remedy: an admin of the organization grants the merge account the missing right; then a new head, a person who marks the draft ready, or a start of the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) goes on
+- Told: the hub's own Ready of the head did not happen (`not_ready` with `merge_outdated` or `upstream_error`), only
+  through a runner of WP-29b
+  - Meaning: the hub's job `prflow.ready` ended without the write; the hub asks for it again, at most three times per
+    head
+  - Remedy: nothing to do; after the third, `not_ready` with `stopped` above
 - Shown: `review2`, `checks`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head
   - Remedy: the task's session goes on as usual; nothing to do (missing light checks are started by the hub, "Missing light checks")
 - Shown: `executor_unavailable`
   - Meaning: every condition holds, but the hub hands no attempt to its merge executor now: the executor or `merge_criteria_hub` is off, the shared provider is not ready, or the merge writer cannot write for the link's organization; no device merges instead (WP-29a)
-  - Remedy: an operator switches the executor on or makes the provider ready for the organization (ADR-1660); the link is decided again at its next report, or a person merges it
+  - Remedy: an operator switches the executor on or makes the provider ready for the organization (ADR-1660); the hub decides a finished link again within seconds (`automerge.hub_decide`), any other at its next report, or a person merges it
 - Shown: `out_of_scope`
   - Meaning: every condition holds, but the repository is outside the organization's authorized scope of the merge executor (not listed or not coordinated for the organization)
   - Remedy: an admin adds the repository to the organization's coordinated repositories; otherwise a person merges it

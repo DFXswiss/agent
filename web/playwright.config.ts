@@ -41,6 +41,18 @@ const MOBILE_SPECS = [
   'task-page.spec.ts',
   // the query field and the saved filters of the task overview (ADR-906 sections 6 and 10, WM-11) on a phone too
   'query.spec.ts',
+  // the navigation of work management (ADR-906 section 10, WM-18): the page bar of a topic and the header's dialogs
+  'work-navigation.spec.ts',
+  // watchers, time, mentions and preferences on the task page (ADR-906 section 9, WM-17) on a phone too
+  'task-watchers-time.spec.ts',
+  // the query in the header search (ADR-906 sections 6 and 10, WM-11b): in the header's dialog on a phone
+  'header-query.spec.ts',
+  // the timeline of a topic and the dates of a task (ADR-906 sections 5 and 10, WM-22): no sideways scroll on a phone
+  'timeline.spec.ts',
+  // the organization's configuration of work management (ADR-906 section 10, WM-19a): its pages and dialogs on a phone
+  'work-config.spec.ts',
+  // the settings of a topic (ADR-906 section 10, WM-19b): its view, its dialogs and the full list of its types on a phone
+  'topic-settings.spec.ts',
 ].map((name) => `**/e2e/${name}`);
 /** Device specs that also run on the phones (the waiting card of KOR-25 and the platform browser must work on a phone). */
 const MOBILE_DEVICE_SPECS = [

@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
-from agent_runner.metrics import cpu, outbox
+from agent_runner.metrics import cpu, guestdisk, outbox
 from agent_runner.metrics import vm as metrics_vm
 from agent_runner.metrics import workvm as workvm_metrics
 from agent_runner.metrics.memory import Watch
@@ -29,7 +29,7 @@ from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.service import install
 from agent_runner.workvm.shell import SlotCommand, VmShell
 
-from ..workvm.kit import CHILD, PROC_TEXT, SESSION, START, World, session
+from ..workvm.kit import CHILD, GUEST_DISK_TEXT, PROC_TEXT, SESSION, START, World, session
 from .test_sinks import DEVICE_ID, snapshot
 
 REPO = Path(__file__).parents[4]
@@ -107,8 +107,13 @@ def test_entries_of_the_live_work_vms(world: World, monkeypatch: pytest.MonkeyPa
         cpus=first.cpus,
         cpu_reading=cpu.parse_proc(FILES),
         probed=True,
+        disk=guestdisk.Reading(guestdisk.OK, guestdisk.parse(GUEST_DISK_TEXT.decode())),
+        disk_host_probe="ok",
     )
     assert first.cpus is not None
+    # the guest's disk is read inside every running work VM, independent of the host probes (DISK-SERIES, #1865)
+    assert second.disk == first.disk
+    assert second.disk_host_probe == "failed"  # it runs, but no host values reached it in self mode
     assert second.cpus is not None
     assert second.cpus >= first.cpus >= 1
     # the CPU is read inside every running work VM, also where the host probes do not reach (slot accounts)
@@ -125,6 +130,7 @@ def test_entries_of_the_live_work_vms(world: World, monkeypatch: pytest.MonkeyPa
     assert len(seen[0]) == 2
     # a slot whose listing fails is left out of the host values, its VM is still an entry
     assert sorted(entry.workvm_id for entry in partial) == sorted([task_vm["workvm_id"], own["workvm_id"]])
+    assert {entry.disk_host_probe for entry in partial if entry.workvm_id == own["workvm_id"]} == {"failed"}
     assert lines == [f"workvm_list_failed slot={broken} code=lima_failed"]
 
 
@@ -153,20 +159,24 @@ def test_a_hanging_listing_does_not_hold_up_the_round(world: World, monkeypatch:
 
 
 @pytest.mark.parametrize(
-    ("answer", "probe"),
+    ("answer", "probe", "disk"),
     [
-        (ShellResult(0, PROC_TEXT, False), "ok"),
-        (ShellResult(1, PROC_TEXT, False), "ok"),  # `tail` of a kernel without /proc/pressure/cpu
-        (ShellResult(124, b"", False), "unavailable"),  # no answer within the probe's time
-        (ShellResult(255, b"", False), "unavailable"),  # the shell refused
-        (ShellResult(0, PROC_TEXT, True), "unavailable"),  # more than the probe reads
-        (ShellResult(0, b"garbage", False), "unavailable"),
-        (OSError("no limactl"), "unavailable"),
+        (ShellResult(0, GUEST_DISK_TEXT + PROC_TEXT, False), "ok", guestdisk.OK),
+        # `tail` of a kernel without /proc/pressure/cpu
+        (ShellResult(1, GUEST_DISK_TEXT + PROC_TEXT, False), "ok", guestdisk.OK),
+        (ShellResult(0, PROC_TEXT, False), "ok", guestdisk.FAILED),  # the counters printed nothing
+        (ShellResult(124, b"", False), "unavailable", guestdisk.TIMEOUT),  # no answer within the probe's time
+        (ShellResult(255, b"", False), "unavailable", guestdisk.FAILED),  # the shell refused
+        (ShellResult(0, GUEST_DISK_TEXT + PROC_TEXT, True), "unavailable", guestdisk.FAILED),  # more than it reads
+        (ShellResult(0, b"garbage", False), "unavailable", guestdisk.FAILED),
+        (OSError("no limactl"), "unavailable", guestdisk.FAILED),
+        (TimeoutError(), "unavailable", guestdisk.TIMEOUT),
     ],
 )
-def test_the_cpu_probe_of_a_work_vm(answer: ShellResult | Exception, probe: str) -> None:
-    """CPU-HEALTH: one bounded `tail` over the VM's control channel; anything but an answer in the format is
-    `unavailable` (no reading), never 0 and never an older value."""
+def test_the_cpu_and_disk_probe_of_a_work_vm(answer: ShellResult | Exception, probe: str, disk: str) -> None:
+    """CPU-HEALTH and DISK-SERIES: one bounded call over the VM's control channel prints the file systems' counters and
+    then the CPU files (E-96: the disk starts no process of its own); anything but an answer in the format is
+    `unavailable` for the CPU (no reading), never 0 and never an older value, and a disk read with its reason."""
     calls: list[tuple[list[str], float, int]] = []
 
     async def shell(argv: Any, *, stdin: Any, timeout: float, limit: int, out: Any = None) -> ShellResult:
@@ -175,13 +185,15 @@ def test_the_cpu_probe_of_a_work_vm(answer: ShellResult | Exception, probe: str)
             raise answer
         return answer
 
-    reading = asyncio.run(workvm_metrics.cpu_health(shell))
+    reading, found = asyncio.run(workvm_metrics.guest_probe(shell))
     if probe == "unavailable":
         assert reading is None or reading.counters is None
     else:
         assert reading == cpu.parse_proc(FILES)
+    assert found.status == disk
     # the guest probe's limit, as for the memory read of the same VM and a workgroup VM's guest read
-    assert calls == [(list(cpu.WORKVM_ARGV), metrics_vm.GUEST_TIMEOUT_S, cpu.PROBE_LIMIT)]
+    limit = cpu.PROBE_LIMIT + guestdisk.LIMIT
+    assert calls == [(list(guestdisk.probe_argv(cpu.WORKVM_ARGV)), metrics_vm.GUEST_TIMEOUT_S, limit)]
 
 
 def test_a_starting_work_vm_has_no_cpu_probe(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -355,13 +367,13 @@ if [ "$name" = "$(cat "{blocked}")" ]; then
 fi
 case "$1" in
     cat) exec cat "{proc}" ;;
-    tail) exec cat "{cpu}" ;;
+    sh) exec cat "{disk}" "{cpu}" ;;
 esac
 exit 2
 """
 
 
-def test_a_guest_that_does_not_answer_holds_up_neither_the_round_nor_the_other_vms(
+def test_a_guest_that_does_not_answer_holds_up_neither_the_round_nor_the_other_vms(  # noqa: PLR0915 - one scene
     world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Seen 2026-12-17: two guests did not answer the SSH banner, every metrics round waited in the cleanup of their
@@ -375,9 +387,10 @@ def test_a_guest_that_does_not_answer_holds_up_neither_the_round_nor_the_other_v
         return {}
 
     monkeypatch.setattr(metrics_vm, "host_values", host_values)
-    files = {name: tmp_path / name for name in ("starts", "blocked", "orphans", "proc", "cpu")}
+    files = {name: tmp_path / name for name in ("starts", "blocked", "orphans", "proc", "cpu", "disk")}
     files["proc"].write_text(PROC, encoding="ascii")
     files["cpu"].write_bytes(PROC_TEXT)
+    files["disk"].write_bytes(GUEST_DISK_TEXT)
     limactl = tmp_path / "limactl"
     limactl.write_text(LIMACTL.format(**files), encoding="utf-8")
     limactl.chmod(0o755)
@@ -426,9 +439,15 @@ def test_a_guest_that_does_not_answer_holds_up_neither_the_round_nor_the_other_v
         assert fresh.cpu_reading == cpu.parse_proc(FILES)
         assert (silent.probed, silent.cpu_reading) == (True, None)
         assert silent.memory is None or silent.memory.memory is None
+        # DISK-SERIES: the healthy guest's file systems every round; the silent one's read says why it has none
+        assert fresh.disk == guestdisk.Reading(guestdisk.OK, guestdisk.parse(GUEST_DISK_TEXT.decode()))
+        # it did not answer, or, once its probes linger, no call was started (`EXIT_REFUSED`)
+        assert silent.disk.status in (guestdisk.TIMEOUT, guestdisk.NO_CHANNEL)
+        assert silent.disk.disk is None
     starts = [line.split() for line in lines("starts")]
-    # two rounds of two probes reach `LINGER_LIMIT` (4): the third round starts none
-    assert sorted(probe for name, probe in starts if name == blocked_name) == ["cat", "cat", "tail", "tail"]
+    # the probes of the first two rounds (two each: the disk rides on the CPU call, E-96) reach `LINGER_LIMIT` (4): no
+    # further one starts
+    assert sorted(probe for name, probe in starts if name == blocked_name) == ["cat", "cat", "sh", "sh"]
     assert len([name for name, _probe in starts if name != blocked_name]) == 6  # two probes per round
     assert cleared
 

@@ -1,6 +1,8 @@
 # ADR-1478: In the working mode coordinator the light checks start on push, in parallel with Review 1
 
 Status: Proposed (2026-12-17); amends [ADR-902](902-no-ci-before-review-1.md) narrowly, [ADR-1259](1259-sessions-start-allowed-workflows.md) (the allowlist gains the light checks, check H4c the fact `light`) and [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) §3 and §5.
+Amended on 2026-12-21 by the owner's extension of D-1 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) to the process writes ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6): the hub also writes the review comments, the label `ci` and the closing comment, and Ready with #1939.
+The dispatch of the light checks is not among them: the statements below that the session starts them hold as they are.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59), [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -45,6 +47,9 @@ The decision text for this ADR, one sentence per line:
 - In `DFXswiss/agent` these are `pr` and `head` for `platform-pr-check.yml` and `platform-static.yml`; in `DFXswiss/app` `pr`, `head` and `base` (the pull request's base branch) for `pr.yml`, which without `base` would run the whole Jest suite instead of the tests the change touches (`light.WITH_BASE`).
 - It names them only while the switch is on and the hub's last build of the pull request's facts says the head is no fork's.
 - The first head of a pull request without such a build gets no dispatch and keeps ADR-902.
+- Amended on 2026-12-23 (the two lines above): the hub names them while the switch is on unless that build says the head is a fork's; without a build, or one that does not tell, it names them too.
+  In the evidence run of #2149 the first head's first `review_1` job, the head's only one that names them, came before auto-merge built any facts of the new pull request, so the head got no light checks.
+  Check H4c still admits only the head branch of the task's own pull request in the repository itself, so a dispatch named for a fork's branch is refused there and starts nothing ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum of 2026-12-23).
 - Every later `review_1` job of the same head names none, also one after a fix job that ended Review 1 (`State.lit`).
 
 ### 2. A red light check before Review 2
@@ -55,6 +60,7 @@ The decision text for this ADR, one sentence per line:
 - When Review 1 of the head found defects, the same fix job names its review comment as well, so one push fixes the findings and the failed check (the bundling of the owner's decision).
 - The job `rerun`, and a fix job without run 1, leave a running review as it is: once the re-run shows or the session ends its turn without a new head, the machine waits for that review's result again with its tries and from the start of its wait, so an invalid record posted meanwhile starts the run again at once, and it never orders the same run a second time (`State.running`).
 - The job `rerun` names such a review: its session lets the review run to its end - a clean review posts its comment itself, and the session fixes and pushes the findings of one with defects as the review job says - and changes nothing else.
+  Amended on 2026-12-23: a review subagent that answers with its comment (Review 1, and Review 2 where the central policy governs it) has that comment posted unchanged by the session (`texts.REVIEWING_STEP`).
 - The re-run's wait of ADR-1467 counts from the delivery of the job `rerun`, also after the machine went back to the wait for such a review, and an invalid record of either review counts as none.
 - The hub cannot stop a session's subagent: a review that the session does not end runs to its end and reviews a head that the fix replaces; its record names that head and counts for nothing on the new one.
 - A Review 1 that passed before the light check went red is not repeated for that head: the fix makes a new head, which gets both reviews again as today.

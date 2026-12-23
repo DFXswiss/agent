@@ -1,0 +1,377 @@
+"""The device state's `decisions` (ADR-820, rule E-76, work package WP-00; `agent_hub.device.decisions`): the former
+device settings, stored per field as the platform default, a default per device kind and an override per device, sent in
+the form of the contract, within 100 ms per request (ADR-1191)."""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+from uuid import UUID
+
+import pytest
+
+from agent_hub import vm_size
+from agent_hub.config import parse_model_catalog
+from agent_hub.device import decisions
+from agent_hub.models import decisions as model_decisions
+from agent_hub.registry import DECISION_FIELDS, OPERATION_DECISION_FIELDS, SESSION_DECISION_FIELDS, RegistryError
+from tests.platform.hub.conftest import HubDatabase, contracts_registry
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.device.test_state import PLATFORM_DECISIONS
+from tests.platform.hub.orgs.support import World
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+BUDGET_S = 0.1
+"""Every request and statement within 100 ms (ADR-1191, the owner's rule of priority 1)."""
+
+
+def _whole(fleet: Fleet, device: str) -> dict[str, Any]:
+    """The device state of `device`, checked against its contract."""
+    response = fleet.client(_ACTORS[device]).get("/v1/device/state")
+    assert response.status_code == 200, response.text
+    found: dict[str, Any] = response.json()
+    contracts_registry().validate("api/device-state.response.json", found)
+    return found
+
+
+_ACTORS: dict[str, Any] = {}
+"""The enrolled devices of a test by ID (their signing keys)."""
+
+
+def _state(fleet: Fleet, device: str) -> dict[str, Any]:
+    response = fleet.client(_ACTORS[device]).get("/v1/device/state")
+    assert response.status_code == 200, response.text
+    return dict(response.json()["decisions"])
+
+
+def _platform(fleet: Fleet) -> str:
+    device, _ = fleet.platform_device()
+    _ACTORS[device.id] = device
+    return str(device.id)
+
+
+def _write(fleet: Fleet, field: str, value: object, **scope: Any) -> None:
+    with fleet.hub.pool.connection() as connection, connection.transaction():
+        decisions.write(connection, field, value, now=fleet.hub.clock(), **scope)
+
+
+def test_a_platform_device_gets_the_seeded_defaults_in_the_form_of_the_contract(fleet: Fleet) -> None:
+    device = _platform(fleet)
+    assert _whole(fleet, device)["decisions"] == PLATFORM_DECISIONS
+
+
+def test_vm_size_follows_the_class_of_the_device(fleet: Fleet) -> None:
+    """The cores stored; RAM and disk of that size in the device's class; none without a class (the hub places no new
+    VM there either) and none for cores the class does not offer."""
+    device = _platform(fleet)
+    assert "vm_size" not in _state(fleet, device)
+    fleet.execute("UPDATE hub.device SET vm_class = %s WHERE id = %s", vm_size.SOLD, device)
+    expected = {"cpus": 4, "memory_mib": vm_size.memory_mib(4, vm_size.SOLD), "disk_gib": vm_size.disk_gib(4)}
+    assert _whole(fleet, device)["decisions"]["vm_size"] == expected
+    # a stored size the class does not offer (the device's class changed after the override) is left out
+    missing = next(cpus for cpus in range(1, 17) if cpus not in vm_size.CLASSES[vm_size.SOLD].cpus)
+    fleet.execute(
+        "INSERT INTO hub.device_decision (id, device_id, field, value, updated_at)"
+        " VALUES (gen_random_uuid(), %s, 'vm_size.cpus', to_jsonb(%s::int), now())",
+        device,
+        missing,
+    )
+    assert "vm_size" not in _state(fleet, device)
+
+
+def test_a_size_leaf_takes_only_a_size_of_the_class_table(fleet: Fleet) -> None:
+    """Rule E-84 (Review 1 of #1966): `vm_size.cpus` and `workvm.max_size` take a size the device's class offers for a
+    device override and a size every class offers for a platform or kind default; 3 cores are never stored."""
+    device = UUID(_platform(fleet))
+    everywhere = sorted(set.intersection(*(set(entry.cpus) for entry in vm_size.CLASSES.values())))
+    only_some = sorted({cpus for entry in vm_size.CLASSES.values() for cpus in entry.cpus} - set(everywhere))
+    scopes: list[dict[str, Any]] = [{}, {"kind": "org"}, {"device_id": device}]  # the device has no class yet
+    for field in decisions.SIZE_LEAVES:
+        for scope in scopes:
+            with pytest.raises(decisions.DecisionSizeInvalid, match="cores not offered"):
+                _write(fleet, field, 3, **scope)
+            for cpus in only_some:
+                with pytest.raises(decisions.DecisionSizeInvalid):
+                    _write(fleet, field, cpus, **scope)
+        _write(fleet, field, everywhere[-1], kind="org")
+    fleet.execute("UPDATE hub.device SET vm_class = %s WHERE id = %s", vm_size.SOLD, str(device))
+    sold = vm_size.CLASSES[vm_size.SOLD].cpus
+    _write(fleet, "vm_size.cpus", sold[-1], device_id=device)  # the class's largest size, offered by it alone
+    assert _state(fleet, str(device))["vm_size"]["cpus"] == sold[-1]
+    beyond = next(cpus for entry in vm_size.CLASSES.values() for cpus in entry.cpus if cpus not in sold)
+    with pytest.raises(decisions.DecisionSizeInvalid):
+        _write(fleet, "workvm.max_size", beyond, device_id=device)
+
+
+def test_the_most_specific_value_wins_and_a_withdrawn_override_falls_back(world: World, fleet: Fleet) -> None:
+    device, other = _platform(fleet), _platform(fleet)
+    _write(fleet, "idle.session_s", 900, device_id=UUID(device))
+    _write(fleet, "idle.vm_s", 1200, kind="platform")
+    found = _state(fleet, device)
+    assert (found["idle"]["session_s"], found["idle"]["vm_s"]) == (900, 1200)
+    # another device keeps the platform default; two devices of one kind get the same values whatever they ran with
+    assert (_state(fleet, other)["idle"]["session_s"], _state(fleet, other)["idle"]["vm_s"]) == (1800, 1200)
+    _write(fleet, "idle.session_s", None, device_id=UUID(device))
+    assert _state(fleet, device)["idle"]["session_s"] == 1800
+    # the platform default changes every device at once
+    _write(fleet, "pool.workvm", 0)
+    assert _state(fleet, device)["pool"]["workvm"] == _state(fleet, other)["pool"]["workvm"] == 0
+    # rule E-66: every overwritten value is kept
+    kept = fleet.rows("SELECT count(*) FROM hub.row_history WHERE table_name = 'device_decision'")[0][0]
+    assert kept == 2  # the withdrawn override and the changed platform default
+
+
+def test_the_carry_of_operator_root_writes_what_differs_from_the_kind_default(world: World, fleet: Fleet) -> None:
+    """`carry_operator_root` (Review 1 of #1966): an explicit former value is carried over once where it differs from
+    the default of the device's kind - `on` on an organization's device (default off), `off` on a platform device
+    (default on, ADR-465 section 6) - and never again while the device has an override row; a value equal to the kind
+    default writes nothing."""
+    platform = UUID(_platform(fleet))
+    other_platform = UUID(_platform(fleet))
+    device = UUID(fleet.org_device(world.public_org(), {}).id)
+    now = fleet.hub.clock()
+    with fleet.hub.pool.connection() as connection, connection.transaction():
+        assert decisions.carry_operator_root(connection, other_platform, True, now=now) is False  # the kind default
+        assert decisions.carry_operator_root(connection, device, False, now=now) is False  # the kind default
+        assert decisions.carry_operator_root(connection, platform, False, now=now) is True
+        assert decisions.carry_operator_root(connection, platform, False, now=now) is False
+        assert decisions.carry_operator_root(connection, device, True, now=now) is True
+        assert decisions.carry_operator_root(connection, device, True, now=now) is False
+    rows = fleet.rows(
+        "SELECT device_id, value FROM hub.device_decision WHERE field = 'guest_operator_root' AND device_id IS NOT NULL"
+        " ORDER BY updated_at, device_id"
+    )
+    assert sorted((str(row[0]), row[1]) for row in rows) == sorted([(str(platform), False), (str(device), True)])
+    assert _state(fleet, str(platform))["guest_operator_root"] is False
+    audit = fleet.rows(
+        "SELECT actor_kind, org_id, device_id, detail FROM hub.audit WHERE action = 'device.decision' ORDER BY seq"
+    )
+    assert [(row[0], row[1], row[2], row[3]["value"]) for row in audit] == [
+        ("device", None, platform, False),  # a platform device: no organization's audit
+        ("device", audit[1][1], device, True),
+    ]
+    assert audit[1][1] is not None
+    assert decisions.carried_value({"alert": "guest_operator_root_on", "value": 1}) is True
+    assert decisions.carried_value({"alert": "guest_operator_root_off", "value": 0}) is False
+    assert decisions.carried_value({"alert": "config_moved", "value": 1}) is None
+    assert decisions.carried_value({"value": 1}) is None
+
+
+def test_a_carry_that_fails_stays_open_and_the_others_go_on(
+    world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`carry_pass`: a device whose carry fails is logged and stays open for the next run; the job goes on with the
+    others, writes theirs and hints them."""
+    failing = UUID(fleet.org_device(world.public_org(), {}).id)
+    carried = UUID(fleet.org_device(world.public_org(), {}).id)
+    with fleet.hub.pool.connection() as connection, connection.transaction():
+        decisions.ask_carry(connection, failing, True, now=fleet.hub.clock())
+        decisions.ask_carry(connection, carried, True, now=fleet.hub.clock())
+    original = decisions.carry_operator_root
+
+    def carry(connection: Any, device: UUID, value: bool, *, now: Any) -> bool:
+        if device == failing:
+            raise RuntimeError("the device's row is gone")
+        return original(connection, device, value, now=now)
+
+    monkeypatch.setattr(decisions, "carry_operator_root", carry)
+    assert decisions.carry_pass(fleet.hub) == [carried]
+    assert "the carry of a former operator root failed" in caplog.text
+    open_rows = fleet.rows("SELECT device_id FROM hub.device_decision_carry WHERE decided_at IS NULL")
+    assert [row[0] for row in open_rows] == [failing]
+    monkeypatch.setattr(decisions, "carry_operator_root", original)
+    assert decisions.carry_pass(fleet.hub) == [failing]  # the next run takes it
+
+
+def test_the_default_models_come_from_the_catalog_and_need_no_statement() -> None:
+    """decisions/CLI-355.md decision 9: `default_models` is the catalog's `first_program_defaults`, read from the
+    hub's configuration (no statement, ADR-1191); a catalog without them leaves the field out, and the device then
+    refuses such a start (`decision_missing default_models.opus`)."""
+    document = json.loads((REPO_ROOT / "contracts/model-catalog.example.json").read_text(encoding="utf-8"))
+    without = {key: value for key, value in document.items() if key != "first_program_defaults"}
+
+    def request(catalog: dict[str, Any]) -> Any:
+        config = SimpleNamespace(model_catalog=parse_model_catalog(catalog))
+        return SimpleNamespace(state=SimpleNamespace(config=config, connection=None))
+
+    assert model_decisions.provide(request(document)) == {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5"}
+    assert model_decisions.provide(request(without)) is decisions.OMIT
+
+
+def test_compose_of_an_unknown_device_names_nothing(fleet: Fleet) -> None:
+    """A device the hub does not know (removed between the request's check and the read) gets no decisions."""
+    with fleet.hub.pool.connection() as connection:
+        state = cast(Any, SimpleNamespace(connection=connection, device_id=uuid.uuid4()))
+        assert decisions.compose(state) == {}
+
+
+def test_a_stored_value_of_no_leaf_or_outside_its_form_counts_as_none() -> None:
+    """`resolve` passes over a field `LEAVES` does not name (a row of a later package's field before its hub) and a
+    value outside its form; the next less specific value applies."""
+    rows: list[tuple[str, object, int]] = [
+        ("nothing.known", 1, 2),
+        ("idle.vm_s", 600, 0),
+        ("idle.vm_s", "900", 2),
+    ]
+    assert decisions.resolve(rows) == {"idle.vm_s": 600}
+    with pytest.raises(decisions.DecisionInvalid, match="is no decision"):
+        decisions.check("nothing.known", 1)
+
+
+@pytest.mark.parametrize("url", ["https://[::1/?q={q}", "https://search.example:99999/?q={q}", "https://:0/?q={q}"])
+def test_a_search_url_that_cannot_be_parsed_is_refused(url: str) -> None:
+    """A template `urlsplit` refuses (an open IPv6 bracket, a port out of range) or without a host is no value."""
+    with pytest.raises(decisions.DecisionInvalid):
+        decisions.check("browser.search_url", url)
+
+
+def test_an_org_device_gets_no_operator_root(world: World, fleet: Fleet) -> None:
+    draft = world.public_org()
+    device = fleet.org_device(draft, {})
+    _ACTORS[device.id] = device
+    found = _state(fleet, device.id)
+    assert found["guest_operator_root"] is False
+    assert {name: value for name, value in found.items() if name != "guest_operator_root"} == {
+        name: value for name, value in PLATFORM_DECISIONS.items() if name != "guest_operator_root"
+    }
+
+
+def test_a_leaf_without_a_value_is_left_out(fleet: Fleet) -> None:
+    """The device then refuses the work that needs it (`decision_missing <field>`); the hub sends no stand-in."""
+    device = _platform(fleet)
+    fleet.execute("UPDATE hub.device_decision SET value = NULL WHERE field IN ('queue.workvm_s', 'queue.mac_s')")
+    fleet.execute("UPDATE hub.device_decision SET value = NULL WHERE field = 'log_max_mib'")
+    found = _state(fleet, device)
+    assert "queue" not in found
+    assert "log_max_mib" not in found
+    fleet.execute("UPDATE hub.device_decision SET value = 'false' WHERE field = 'idle.mac_s'")  # outside its form
+    assert "mac_s" not in _state(fleet, device)["idle"]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("idle.session_s", 59),
+        ("idle.session_s", "1800"),
+        ("idle.session_s", True),
+        ("pool.session", 2),
+        ("workvm.max_size", 17),
+        ("guest_operator_root", 1),
+        ("browser.search_url", "https://search.example/?q=x"),
+        ("browser.search_url", "ftp://search.example/?q={q}"),
+        ("vm_size.memory_mib", 8192),
+        ("nothing", 1),
+    ],
+)
+def test_a_value_outside_its_form_is_never_written(fleet: Fleet, field: str, value: object) -> None:
+    device = _platform(fleet)
+    with pytest.raises(decisions.DecisionInvalid):
+        _write(fleet, field, value, device_id=UUID(device))
+
+
+def test_the_scopes_of_a_write_are_checked(fleet: Fleet) -> None:
+    device = _platform(fleet)
+    with pytest.raises(decisions.DecisionInvalid):
+        _write(fleet, "idle.vm_s", 600, device_id=UUID(device), kind="org")
+    with pytest.raises(decisions.DecisionInvalid):
+        _write(fleet, "idle.vm_s", 600, kind="central")
+    with pytest.raises(decisions.DecisionInvalid):
+        _write(fleet, "idle.vm_s", None)
+    # operator root has only the defaults of the two kinds: withdrawing one would leave those devices without it
+    with pytest.raises(decisions.DecisionInvalid, match="no platform default"):
+        _write(fleet, "guest_operator_root", None, kind="org")
+    _write(fleet, "idle.vm_s", 900, kind="org")
+    _write(fleet, "idle.vm_s", None, kind="org")  # the platform default applies again
+    _write(fleet, "browser.search_url", "https://search.example/?q={q}", device_id=UUID(device))
+    assert _state(fleet, device)["browser"]["search_url"] == "https://search.example/?q={q}"
+
+
+def test_the_registries_of_the_later_packages(fleet: Fleet) -> None:
+    """A later package adds a file of its own area (`<area>/decisions.py`, `<area>/session_decisions.py`,
+    `<area>/operation_decisions.py`); a field is provided by one area only, and never replaces a field of the entry."""
+
+    def provide(_request: object) -> object:
+        return 1
+
+    with pytest.raises(RegistryError, match="provided by a and b"):
+        decisions.collect([("a", {"x": provide}), ("b", {"x": provide})], DECISION_FIELDS)
+    with pytest.raises(RegistryError, match="must be a mapping"):
+        decisions.collect([("a", [provide])], SESSION_DECISION_FIELDS)
+    with pytest.raises(RegistryError, match="needs a name and a provider"):
+        decisions.collect([("a", {"x": 1})], OPERATION_DECISION_FIELDS)
+    device = _platform(fleet)
+    try:
+        decisions.configure(DECISION_FIELDS, [("device", decisions.FIELDS), ("later", {"vm_health": lambda _r: {}})])
+        assert _state(fleet, device)["vm_health"] == {}
+        decisions.configure(DECISION_FIELDS, [("later", {"later": lambda _r: decisions.OMIT})])
+        assert _state(fleet, device) == {}
+        sessions = [{"session_id": "a", "vm": "kept"}, {"session_id": "b"}, {"session_id": "c"}]
+        decisions.configure(SESSION_DECISION_FIELDS, [("later", {"vm": lambda _s, _e: {"a": "x", "b": "y"}})])
+        decisions.session_fields(Any, sessions)  # type: ignore[arg-type]
+        assert sessions == [{"session_id": "a", "vm": "kept"}, {"session_id": "b", "vm": "y"}, {"session_id": "c"}]
+        body: dict[str, Any] = {"state": "accepted", "hold": "kept"}
+        decisions.configure(OPERATION_DECISION_FIELDS, [("later", {"hold": provide, "wait": provide})])
+        decisions.operation_fields(Any, body)  # type: ignore[arg-type]
+        assert body == {"state": "accepted", "hold": "kept", "wait": 1}
+    finally:
+        for point in (DECISION_FIELDS, SESSION_DECISION_FIELDS, OPERATION_DECISION_FIELDS):
+            decisions.configure(point)
+    # as discovered: the fields of WP-00 and the first program's default models (decisions/CLI-355.md decision 9), no
+    # session or operation field yet
+    assert sorted(decisions.providers(DECISION_FIELDS)) == sorted([*decisions.FIELDS, model_decisions.FIELD])
+    assert dict(decisions.providers(SESSION_DECISION_FIELDS)) == {}
+    assert dict(decisions.providers(OPERATION_DECISION_FIELDS)) == {}
+
+
+def test_the_read_stays_within_100_ms_with_many_devices_and_overrides(fleet: Fleet, migrated_db: HubDatabase) -> None:
+    """ADR-1191: one statement per device state, three index lookups; measured with 2,000 other devices' overrides
+    (8,000 rows, in a transaction that is rolled back, so no device row is needed for them)."""
+    device = _platform(fleet)
+    _write(fleet, "idle.session_s", 3600, device_id=UUID(device))
+    with migrated_db.connect(migrated_db.owner_role) as connection, connection.transaction(force_rollback=True):
+        connection.execute("ALTER TABLE hub.device_decision DROP CONSTRAINT device_decision_device_id_fkey")
+        with connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.device_decision (id, device_id, field, value, updated_at)"
+                " VALUES (%s, %s, %s, %s, now())",
+                [
+                    (uuid.uuid4(), other, field, json.dumps(600))
+                    for other in (uuid.uuid4() for _ in range(2000))
+                    for field in ("idle.session_s", "idle.vm_s", "idle.workvm_s", "idle.browser_s")
+                ],
+            )
+        connection.execute("ANALYZE hub.device_decision")
+        plan = "\n".join(
+            str(row[0]) for row in connection.execute("EXPLAIN " + decisions.STORED_SQL, (UUID(device),)).fetchall()
+        )
+        assert "Seq Scan on device_decision" not in plan, plan
+        worst = 0.0
+        for _ in range(20):
+            started = time.perf_counter()
+            row = connection.execute(decisions.STORED_SQL, (UUID(device),)).fetchone()
+            worst = max(worst, time.perf_counter() - started)
+        assert row is not None
+        assert decisions.resolve([(str(i[0]), i[1], int(i[2])) for i in row[2]])["idle.session_s"] == 3600
+    assert worst < BUDGET_S, worst
+
+
+def test_the_hub_counts_the_slots_of_an_enrollment() -> None:
+    """A runner of WP-00 reports no slots before `vm_size` (`agent_runner.decisions.UNKNOWN_SLOTS`): the hub counts them
+    from the reported memory in its size of a new session VM; an older runner's figures are replaced the same way."""
+    from agent_hub.device.enroll import Capacity, enrolled_capacity  # noqa: PLC0415
+
+    size = vm_size.memory_mib(vm_size.DEFAULT_SESSION_CPUS)
+    reported = Capacity(
+        vm_memory_budget_mib=4 * size + 100, vm_memory_used_mib=size, vm_slots_total=0, vm_slots_free=0, pool_ready=0
+    )
+    assert enrolled_capacity(reported) == {
+        "vm_memory_budget_mib": 4 * size + 100,
+        "vm_memory_used_mib": size,
+        "vm_slots_total": 4,
+        "vm_slots_free": 3,
+        "pool_ready": 0,
+    }

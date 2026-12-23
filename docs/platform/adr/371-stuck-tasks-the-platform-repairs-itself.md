@@ -359,7 +359,7 @@ smallest ID, so mostly on the device it had just failed on.
 - The attempt found nothing to take - no undelivered prompt, and the turn had ended, so it was no cut - and the task stood `failed` until a person wrote; the subagent's end woke nobody.
 - The runner leaves a resume that answered `retry` after its `resuming` transition in `resuming` (`agent_runner.prompts.resume`), and no caller retries it by itself.
 - The prompt delivery retries it only for a prompt of the queue, a terminal wake only when a person opens the terminal, and the continuations of a credit or model pause only for a recorded pause.
-- The runner's notice callers (pull request watch, keeper, moved target, auto-fix) resume only a `suspended` session and skip a `resuming` one.
+- The runner's notice callers (pull request watch, moved target, auto-fix; the keeper until ADR-1316 P9a) resume only a `suspended` session and skip a `resuming` one.
 
 ### Decision
 - When the watchdog ends a main session in `resuming` whose newest turn ended with an `idle` that is no cut while a subagent or an operation below it was at work (`recovery.open_below`), the attempt takes its last instruction again, as for a cut turn, unless a prompt reached the hub after the rest began (`recovery._repeats_open`).
@@ -370,6 +370,21 @@ smallest ID, so mostly on the device it had just failed on.
 ### Consequences
 - A stalled resume of a resting session never leaves its task `failed` by itself, except after a credit, budget, model-quota or model-switch pause after its turn; the attempts stay bounded by `MAX_ATTEMPTS`.
 - Still open: a resume failure the runner reports itself after an ended turn (`vm_start_failed`, `agent_start_failed`, `guest_unreachable`) is neither avoided nor rests, and the runner's resume has no deadline of its own.
+
+## Addendum (2026-12-22, later): an agent that exits while its session rests with work below it
+
+### Finding
+- Task 01a29fc0: four main sessions failed `agent_exited` on 2026-12-22 (19:38:44, 20:37:54, 21:52:35, 22:15:27Z), each `idle` after its turn while its subagents worked.
+- The runner stopped the subagents with their parent and deleted the task's work VM; the hub took nothing, because the turn had ended and no prompt was undelivered, and the task stood `failed` until a person wrote.
+- The addendum of 2026-12-14 to ADR-076 (#1198) kept such a task `failed` on purpose, because nothing would wake it; the addendum above repeats the instruction only for a resume the watchdog ended.
+
+### Decision
+- A main session that fails `agent_exited` from `idle`, or from a `suspended` after its turn, while a subagent or an operation below it was at work when its rest began (`recovery.open_below`), is started again like a stalled resume: the attempt takes its last instruction again, once per failure (`recovery._repeats_open`), unless a prompt reached the hub after the rest began, which replaces it.
+- A pause for a credit, budget, model quota or model switch after the turn keeps the task `failed`, as above; without work below it the session only rests, as before.
+
+### Consequences
+- The task shows `scheduling` with the reason `recovering`, the attempt names `recovery_cause` `agent_exited`, and the audit has `session.recovered`; the attempts stay bounded by `MAX_ATTEMPTS`.
+- Still open: the attempt starts with the newest checkpoint, not in the work VM of the failed session, which the runner deleted with the failure when no other session of the task was active.
 
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and

@@ -8,7 +8,9 @@ request only a merge request named."""
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -22,6 +24,7 @@ from agent_hub.merging.policy import Pinned
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_decision import setting
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import HEAD, Scene, built, scene
+from tests.platform.hub.seeding import seeding
 
 __all__ = ["scene"]
 
@@ -103,6 +106,182 @@ def test_with_the_executor_off_nothing_is_added(scene: Scene, stub_inputs: list[
 def _due(scene: Scene) -> list[int]:
     with scene.desk.hub.pool.connection() as connection:
         return [pull.number for pull in hubfacts.due(connection, scene.desk.hub.clock())]
+
+
+def test_a_live_merge_request_and_a_changed_pull_request_are_built_before_facts_that_merely_aged(scene: Scene) -> None:
+    """Incident of 2026-12-22: agent#2034 and #2035 were finished, the reader reported `ok`, and still the hub had no
+    fresh facts of their heads - the least recently built pull request came first, so the rebuild after a Review 2
+    waited behind the routine rebuild of every other candidate, and the merge requests found no facts. Red on the old
+    state: with one build per pass the never-built candidate came first, before the requested one."""
+    scene.desk.execute("UPDATE hub.core_repo SET full_name = 'dfxswiss/app' WHERE id = %s", str(scene.repo.id))
+    other = support.NUMBER + 1
+    scene.desk.execute(
+        "INSERT INTO hub.core_pull SELECT (jsonb_populate_record(NULL::hub.core_pull,"
+        " to_jsonb(p) || jsonb_build_object('id', %s::uuid, 'number', %s::int))).*"
+        " FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s",
+        uuid7(),
+        other,
+        str(scene.repo.id),
+        support.NUMBER,
+    )
+    now = scene.desk.hub.clock()
+    # the requested pull request was built a minute ago and changed since (a Review 2 comment); the candidate has none
+    # a build keeps its head, base and facts with whether the checks were read (`core_pull_facts_check`)
+    scene.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT p.repo_id, p.number, %s, %s, p.base, '{}'::jsonb, true, %s, %s FROM hub.core_pull p"
+        " WHERE p.repo_id = %s AND p.number = %s",
+        scene.desk.org,
+        HEAD,
+        now - timedelta(minutes=1),
+        now - timedelta(minutes=1),
+        str(scene.repo.id),
+        other,
+    )
+    scene.desk.execute(
+        "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = %s", now, str(scene.repo.id), other
+    )
+    scene.desk.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+        " idempotency_key, state, created_at, updated_at) VALUES (%s, %s, %s, 'dfxswiss/app', %s, 'develop', %s,"
+        " 'hub', 'auto_merge', 'key-00002', 'queued', now(), now())",
+        uuid7(),
+        scene.desk.org,
+        scene.desk.wg,
+        other,
+        HEAD,
+    )
+    with scene.desk.hub.pool.connection() as connection:
+        assert [pull.number for pull in hubfacts.due(connection, now, limit=1)] == [other]
+        assert [pull.number for pull in hubfacts.due(connection, now, limit=2)] == [other, support.NUMBER]
+
+
+MANY = 360
+"""Open pull requests in the incident of 2026-12-22 (360 of 367 kept facts rows were of open pull requests)."""
+
+
+def _many(scene: Scene, count: int = MANY) -> None:
+    """`count` more open pull requests of the scene's link, each a candidate (an involvement row of the link and a task
+    link of its own number) without kept facts - all changed."""
+    ids = [str(uuid7()) for _ in range(count)]
+    with seeding(scene.desk.hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
+        connection.execute(
+            "WITH src AS (SELECT ct.id FROM hub.core_pull_task ct"
+            " WHERE ct.repo_id = %(repo)s AND ct.number = %(number)s LIMIT 1),"
+            " gen AS (SELECT g.id, g.n FROM unnest(%(ids)s::uuid[]) WITH ORDINALITY AS g(id, n)),"
+            " a AS (INSERT INTO hub.pr_involvement SELECT (jsonb_populate_record(NULL::hub.pr_involvement,"
+            " to_jsonb(i) || jsonb_build_object('id', gen.id))).* FROM hub.pr_involvement i JOIN src ON i.id = src.id"
+            " CROSS JOIN gen RETURNING 1),"
+            " b AS (INSERT INTO hub.core_pull_task SELECT (jsonb_populate_record(NULL::hub.core_pull_task,"
+            " to_jsonb(t) || jsonb_build_object('id', gen.id, 'number', t.number + gen.n))).* FROM hub.core_pull_task t"
+            " JOIN src ON t.id = src.id CROSS JOIN gen RETURNING 1),"
+            " c AS (INSERT INTO hub.core_pull SELECT (jsonb_populate_record(NULL::hub.core_pull,"
+            " to_jsonb(p) || jsonb_build_object('id', gen.id, 'number', p.number + gen.n))).* FROM hub.core_pull p"
+            " CROSS JOIN gen WHERE p.repo_id = %(repo)s AND p.number = %(number)s RETURNING 1)"
+            " SELECT (SELECT count(*) FROM a), (SELECT count(*) FROM b), (SELECT count(*) FROM c)",
+            {"repo": str(scene.repo.id), "number": support.NUMBER, "ids": ids},
+        )
+
+
+FINISHED = {
+    "review1_on_head": True,
+    "review1_result": "no_defect",
+    "review2_on_head": True,
+    "review2_result": "no_defect",
+    "ci": "success",
+    "draft": False,
+    "mergeable": "clean",
+}
+"""The reader's row of a pull request that may be finished (`hubfacts._FINISHED`)."""
+
+
+def _row(scene: Scene, number: int, **columns: Any) -> None:
+    """Set columns of the reader's row of `number` (the trigger moves `changed_at` as it does for the reader)."""
+    sets = ", ".join(f"{name} = %({name})s" for name in columns)
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            f"UPDATE hub.core_pull SET {sets} WHERE repo_id = %(repo)s AND number = %(number)s",
+            {**columns, "repo": str(scene.repo.id), "number": number},
+        )
+
+
+def _kept(
+    scene: Scene,
+    number: int,
+    *,
+    built: Any,
+    changed: bool,
+    facts: str = "{}",
+    failure: str | None = None,
+) -> None:
+    """Kept facts of `number`, built at `built` for its current head, read before (`changed`) or after the reader's
+    newest change of its row; a `failure` is a build of another head that failed after that change. Facts keep the
+    head, the base and whether the checks were read together (`core_pull_facts_check`)."""
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, failure,"
+            " built_at, source_read_at) SELECT p.repo_id, p.number, p.org_id,"
+            " CASE WHEN %(failure)s::text IS NULL THEN p.head_sha ELSE repeat('d', 40) END, p.base, %(facts)s::jsonb,"
+            " true, %(failure)s, CASE WHEN %(failure)s::text IS NULL THEN %(built)s"
+            " ELSE GREATEST(p.read_at, p.changed_at, %(built)s) + interval '1 second' END,"
+            " p.changed_at + CASE WHEN %(changed)s THEN interval '-1 second' ELSE interval '1 second' END"
+            " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s",
+            {
+                "failure": failure,
+                "facts": facts,
+                "built": built,
+                "changed": changed,
+                "repo": str(scene.repo.id),
+                "number": number,
+            },
+        )
+
+
+def test_every_rank_of_the_builds(scene: Scene) -> None:
+    """`hubfacts._RANK` (incident of 2026-12-22, Review 1 of #2043): a pull request taken out of draft whose facts are
+    not current (1) and a finished one whose facts merely aged (2) are urgent; a moved head - here none built yet -
+    (3), a change (4), aged facts (5), and last the aged facts of one that cannot be merged and a build that failed
+    after the last change (6), however finished it is. Red on the old order: least recently built first."""
+    _many(scene, 6)
+    now = scene.desk.hub.clock()
+    first, readied, changed, aged, red, failed = (support.NUMBER + n for n in range(1, 7))
+    for number in (readied, changed, aged):
+        _row(scene, number, draft=False, ci="success", mergeable="clean")
+    _row(scene, first, **FINISHED)
+    _row(scene, red, draft=False, ci="failure", mergeable="clean")
+    _row(scene, failed, **FINISHED)
+    _kept(scene, first, built=now - timedelta(minutes=10), changed=False)
+    _kept(scene, readied, built=now - timedelta(minutes=1), changed=True, facts='{"draft": true}')
+    _kept(scene, changed, built=now - timedelta(minutes=1), changed=True)
+    _kept(scene, aged, built=now - timedelta(minutes=10), changed=False)
+    _kept(scene, red, built=now - timedelta(minutes=12), changed=False)
+    _kept(scene, failed, built=now - timedelta(minutes=1), changed=False, failure="not_found")
+    with scene.desk.hub.pool.connection() as connection:
+        order = [pull.number for pull in hubfacts.due(connection, now, limit=20)]
+        urgent = [pull.number for pull in hubfacts.due(connection, now, limit=20, urgent=True)]
+    assert order == [readied, first, support.NUMBER, changed, aged, red, failed]
+    assert urgent == [readied, first]
+
+
+def test_a_finished_pull_request_among_hundreds_that_changed_is_built_first(scene: Scene) -> None:
+    """Incident of 2026-12-22: 360 open pull requests, nearly all changed, about two builds a minute; agent#1980 was
+    finished and its kept facts were of 13:18, before its reviews. Red on the old state: the least recently built came
+    first, so the finished one - built a minute ago, changed since - was behind all 360. Now it is the first build of
+    the next pass (`urgent`, before the reader's queued reads), and the statement stays within 100 ms."""
+    _many(scene)
+    finished = support.NUMBER + 200
+    now = scene.desk.hub.clock()
+    _row(scene, finished, **FINISHED)
+    _kept(scene, finished, built=now - timedelta(minutes=1), changed=True)
+    with scene.desk.hub.pool.connection() as connection:
+        assert len(hubfacts.due(connection, now, limit=MANY + 10)) == MANY + 1  # every one is due
+        assert [pull.number for pull in hubfacts.due(connection, now, limit=1)] == [finished]
+        hubfacts.due(connection, now, hubfacts.URGENT_PER_PASS, urgent=True)  # warm
+        started = time.perf_counter()
+        urgent = hubfacts.due(connection, now, hubfacts.URGENT_PER_PASS, urgent=True)
+        elapsed = time.perf_counter() - started
+    assert [pull.number for pull in urgent] == [finished]  # only the one that may be finished: none of the 360
+    assert elapsed < 0.1, elapsed
 
 
 def test_a_live_merge_request_makes_its_pull_request_due(scene: Scene) -> None:

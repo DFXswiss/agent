@@ -12,6 +12,7 @@ addresses of the doubles and the hub.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -94,6 +95,23 @@ class RunConfig:
         return f"http://localhost:{self.port('public')}"
 
 
+VM_CATALOGUE = Path("contracts") / "vm" / "packages.json"
+"""The VM classes of the checkout (`agent_hub.vm_size`, ADR-1085): the sizes every class offers."""
+MIB_PER_CPU = 2048
+"""The RAM per core of the class sold (`agent_hub.vm_size.MIB_PER_CPU`)."""
+
+
+def default_sizes(core_src: Path) -> tuple[int, ...]:
+    """The sizes in cores every class of the checkout's catalogue offers - what the hub takes as a platform default of
+    `vm_size.cpus` (`agent_hub.device.decisions.SIZE_LEAVES`) - (`ConfigError` without a class)."""
+    try:
+        catalogue = json.loads((core_src / VM_CATALOGUE).read_text(encoding="utf-8"))
+        found = [{int(size["cpus"]) for size in entry["sizes"]} for entry in catalogue["classes"].values()]
+        return tuple(sorted(set.intersection(*found)))
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        raise ConfigError(f"{VM_CATALOGUE} names no class in {core_src}") from None
+
+
 def home_relative(path: Path, home: Path) -> str:
     """`~/<rel>` for a path below `home` (the same layout on the runner device), else the path itself."""
     try:
@@ -152,8 +170,15 @@ def build_config(  # noqa: PLR0912 - one validation per option
     if not 1 <= numbers["E2E_RUNNERS"] <= 4:
         raise ConfigError("E2E_RUNNERS must be 1..4")
     if numbers["E2E_POOL_SIZE"] > 1:
-        # The runner's warm pool is fixed at 1 (ADR-009 addendum); 0 holds it empty (AGENT_RUNNER_TEST_POOL_EMPTY).
+        # The runner's warm pool is fixed at 1 (ADR-009 addendum); 0 holds it empty (the hub's pool.session, ADR-820).
         raise ConfigError("E2E_POOL_SIZE must be 0 (pool held empty) or 1 (the runner's fixed pool)")
+    sizes = default_sizes(core_src)
+    memory = numbers["E2E_VM_MEMORY_MIB"]
+    if memory % MIB_PER_CPU or memory // MIB_PER_CPU not in sizes:
+        # the run sets the hub's platform default `vm_size.cpus` from it (ADR-820): the hub takes only a size every
+        # class offers (`400 vm_size_invalid` otherwise), so another number would leave the runner's pool waiting
+        offered = ", ".join(str(cpus * MIB_PER_CPU) for cpus in sizes)
+        raise ConfigError(f"E2E_VM_MEMORY_MIB must be the memory of a size every class offers ({offered})")
     budget_text = environ.get("E2E_VM_MEMORY_BUDGET_MIB")
     if budget_text is not None and not budget_text.isdigit():
         raise ConfigError("E2E_VM_MEMORY_BUDGET_MIB must be a number of MiB")

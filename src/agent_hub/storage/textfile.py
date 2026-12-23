@@ -17,9 +17,10 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_data_volume_free_bytes` | gauge | - (what an unprivileged writer may still use) |
 | `agent_hub_data_volume_used_ratio` | gauge | - (1 - free / size, 0 to 1) |
 | `agent_hub_github_deliveries_total` | counter | `event` (GitHub webhook deliveries stored, ADR-798 A1) |
-| `agent_hub_github_deliveries_refused_total` | counter | `reason` (`headers`, `signature`, `body`, `owner`, `replay`) |
+| `agent_hub_github_deliveries_refused_total` | counter | `reason` (`routes.REFUSALS`, ADR-798 A1) |
 | `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` | gauge | - (payload time to receipt, last hour) |
 | `agent_hub_github_handoff_failures_total` | counter | `event` (failed hand-offs to the pull reader, ADR-1137) |
+| `agent_hub_github_handoff_skipped_total` | counter | `reason` (`app_hook`: left out on purpose, ADR-2032 S2) |
 | `agent_hub_device_start_failures` | gauge | `device` (failed starts there in the window, `scheduler.health`) |
 | `agent_hub_github_budget_limit`, `_remaining` | gauge | `identity`, `resource` (the view of ADR-1051) |
 | `agent_hub_github_budget_reset_timestamp_seconds` | gauge | `identity`, `resource` |
@@ -27,6 +28,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_budget_rate` | gauge | `identity`, `resource`, `lane` (counted requests per hour) |
 | `agent_hub_github_budget_held` | gauge | `identity`, `resource`, `lane` (holds of the last 15 minutes) |
 | `agent_hub_github_budget_held_longest_seconds` | gauge | `identity`, `resource`, `lane` |
+| `agent_hub_github_quota_waits_total` | counter | `identity`, `resource`, `lane` (every GitHub quota wait, ADR-1914) |
 | `agent_hub_github_app_events_missing` | gauge | `app` (webhook events the App does not send, ADR-1051) |
 | `agent_hub_github_hook_silent_seconds` | gauge | `owner` (an active hook's silence while it has open pulls) |
 | `agent_hub_pulls_read_seconds` | histogram | `route` (a read of the core pull requests, ADR-1137 section 7) |
@@ -42,6 +44,45 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_request_open_call` | gauge | `method`, `route` (1 per open call of ADR-1191 section 5, alarmed apart) |
 | `agent_hub_urgency_holds` | gauge | `urgency` (`low`, `normal`, `high`: open holds of live sessions, ADR-1148) |
 | `agent_hub_urgency_holds_total` | counter | `urgency` (every hold so far; the rows are never deleted) |
+| `agent_hub_github_requests_total` | counter | exit, identity, caller, resource, endpoint, outcome, status |
+| `agent_hub_github_request_count_failures_total` | counter | - (requests the counter above could not count) |
+| `agent_hub_github_delivery_bytes_total` | counter | `event` (bytes of the stored deliveries' bodies) |
+| `agent_hub_github_hook_unhealthy` | gauge | `hook`, `reason` (1 while a compared webhook is not healthy for it) |
+| `agent_hub_github_hook_compared_age_seconds` | gauge | `hook` (since its list of deliveries was compared) |
+| `agent_hub_github_hook_open_gaps` | gauge | `hook`, `reason` (`failed`, `signature`) |
+| `agent_hub_github_delivery_gaps_total` | counter | `hook`, `reason` (listed deliveries the hub did not hold) |
+| `agent_hub_github_delivery_gaps_closed_total` | counter | `hook`, `closed_by` (`stored`, `expired`, `import`) |
+| `agent_hub_github_delivery_lists_total` | counter | `hook`, `outcome` (`ok` or a failure code) |
+| `agent_hub_github_delivery_gaps_beyond_margin_total` | counter | `hook`, `reason` (gaps found below a walk's floor) |
+| `agent_hub_starts` | gauge | `window` (`1h`, `24h`: starts of the hub process, this one included) |
+| `agent_hub_unclean_starts` | gauge | `window` (`24h`: starts whose process before ended without its orderly stop) |
+| `agent_hub_memory_events_total` | counter | `event` (`max`, `oom`, `oom_kill` of the container's `memory.events`) |
+| `agent_hub_github_mirror_*` | gauge, counter | the mirror of ADR-2032 S3 (`agent_hub.ghmirror.figures`) |
+
+`agent_hub_github_requests_total`, `agent_hub_github_request_count_failures_total` and
+`agent_hub_github_delivery_bytes_total` are kept in the hub process (`agent_hub.github_calls`,
+`agent_hub.webhooks.sizes`, ADR-2032 package S0): cumulative since its start, no statement; the bytes per delivery
+are `agent_hub_github_delivery_bytes_total` over `agent_hub_github_deliveries_total`, which counts the stored
+deliveries per event already. The alert rule `agent-hub-github-deliveries-fill-disk` fires while the free bytes of the
+data volume would last fewer than 30 days at the stored deliveries' bytes per day of the last six hours (W4 of
+ADR-1937).
+
+The seven lines of the ledger of GitHub's deliveries (ADR-2032 package S1a, `agent_hub.deliveryledger.ledger.lines`):
+the first three from the hooks' rows (`hub.gh_hook_health`, one statement of at most 50 rows), the counters kept in the
+hub process like those of S0. The first three show the hooks the job compares now (`hooks` of `write`), and a hook of
+those or an expected one without a row (`expected`: an App the hub is configured for while the switch is on, whose
+provider is refused or unverified or whose installation's setting is incomplete; or a hook not yet compared once) as
+`not_compared`; the counters hold every value of their label for each hook compared now from zero on, so an alert sees
+the first increase; with the switch `github_delivery_ledger` off, or for the row of a source the hub is no longer
+configured for, the hook lines hold only their `HELP` and `TYPE` lines. The alert rule
+`agent-hub-github-hook-unhealthy` fires while a hook is not healthy for one reason for 5 minutes and names the reason;
+`agent-hub-github-deliveries-lost` fires when a listed delivery is older than GitHub's three days without having
+arrived (`expired`) or an import was asked for instead (`import`) within the last hour.
+
+The three lines of the hub's own starts come from the memory of the process (`agent_hub.health.restarts.STATE`, no
+statement): none before the start is recorded, and no line of `memory.events` where the file is not read. The alert
+rule `agent-hub-restarts-unclean` fires while more than one start of the last 24 hours followed a process that ended
+without its orderly stop (a kill for memory among them).
 
 The alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route of the core pull requests stays above 100 ms
 for 10 minutes (ADR-1137 section 7; the histogram of `agent_hub.pulls.metrics`, cumulative in the hub process).
@@ -58,13 +99,20 @@ The two lines of the urgency rule (ADR-1148 section 8 point 3) are written only 
 is on (`urgency_holds`; switched off the rule is not asked). No alert: a hold is the intended behaviour.
 
 The alert rule `agent-hub-github-budget-low` fires while less than 30 % of a GitHub budget is left more than 15
-minutes before its reset, `agent-hub-github-budget-person-held` (critical) while a read or a write - a step a person
-waits for - was held for the quota in the last 15 minutes (ADR-1051 section 5); `agent-hub-github-app-events-missing`
+minutes before its reset (ADR-1051 section 5); a hold is alarmed by the counter rules of ADR-1914 below, which replace
+the former gauge rule `agent-hub-github-budget-person-held`; `agent-hub-github-app-events-missing`
 (critical) while a GitHub App does not send an event the hub routes, `agent-hub-github-hook-silent` while an owner's
 active hook has been silent for 30 minutes and the owner has open pull requests; `agent-hub-github-handoff-failed`
 while the hand-off of a stored delivery to the pull reader failed within 15 minutes (`agent_hub.pulls.handoff`; the
 log line `pulls.handoff event= seq= failed` names the delivery). Every handed-off event has its line from the start, so
 the first failure is an increase of the counter.
+
+The alert rule `agent-hub-github-quota-wait` (critical) fires on any increase of `agent_hub_github_quota_waits_total`
+of the lanes `write`, `read` or `operation` within 15 minutes, and `agent-hub-github-quota-wait-background` (warning)
+on any increase of the lane `background`: by the owner's rule of 2026-12-21 every wait for a GitHub quota is a defect
+(ADR-1914, `agent_hub.github_budgets.defects`), the executors' and the hub's own clients' alike (`hub_meter`). The file
+always carries the counter, with a zero line for every lane of each budget of the view, of each identity the hub's
+meter measured and for `operation`, so the first wait is an increase.
 
 The alert rule `agent-hub-device-start-failing` fires while a device has `health.FAILING_THRESHOLD` (3) or more start
 failures in the window: it takes no new work then while another device can (rule E-78 point 6), and the operator looks
@@ -95,14 +143,16 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.ghmirror import figures
+from agent_hub.github_budgets import defects, hub_meter, view
 from agent_hub.github_budgets import store as budget_store
-from agent_hub.github_budgets import view
+from agent_hub.health import restarts
 from agent_hub.http import timing
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.handoff import HANDLERS
 from agent_hub.scheduler import health
 from agent_hub.storage.sizes import Sizes, measure
-from agent_hub.webhooks.store import Measure
+from agent_hub.webhooks.store import SKIP_REASONS, Measure
 from agent_hub.webhooks.store import measure as webhook_measure
 
 FILE_NAME = "agent_hub.prom"
@@ -183,7 +233,18 @@ def _webhooks(found: Measure | None) -> list[str]:
         " reader failed, by event.",
         "# TYPE agent_hub_github_handoff_failures_total counter",
         *(f'agent_hub_github_handoff_failures_total{{event="{event}"}} {count}' for event, count in _failed(found)),
+        "# HELP agent_hub_github_handoff_skipped_total Relayed GitHub webhook deliveries the relay did not hand to the"
+        " pull reader on purpose, by reason.",
+        "# TYPE agent_hub_github_handoff_skipped_total counter",
+        *(f'agent_hub_github_handoff_skipped_total{{reason="{reason}"}} {count}' for reason, count in _skipped(found)),
     ]
+
+
+def _skipped(found: Measure) -> list[tuple[str, int]]:
+    """The skipped hand-offs by reason: a line for every reason of `store.SKIP_REASONS` (0 without one), so the series
+    exists before the first skip; the set is closed, so the counter stays bounded."""
+    counted = dict(found.handoff_skipped)
+    return [(reason, counted.get(reason, 0)) for reason in SKIP_REASONS]
 
 
 def _failed(found: Measure) -> list[tuple[str, int]]:
@@ -221,7 +282,7 @@ def _budgets(found: Sequence[view.View]) -> list[str]:
     gauge("limit", "The limit of a GitHub budget as GitHub names it.", [(i, None, i.limit) for i in found])
     gauge(
         "remaining",
-        "The lowest remaining of a GitHub budget the executors report.",
+        "The remaining of a GitHub budget the executors report: of their word with the most used in the window.",
         [(i, None, i.remaining) for i in found],
     )
     gauge(
@@ -248,6 +309,19 @@ def _budgets(found: Sequence[view.View]) -> list[str]:
         [(i, lane, round(i.longest.get(lane, 0.0), 3)) for i, lane in lanes],
     )
     return lines
+
+
+def _quota_waits(found: Sequence[tuple[str, str, str, int]]) -> list[str]:
+    """The counter of every wait for a GitHub quota (ADR-1914, `agent_hub.github_budgets.defects.totals`): always
+    written, with a zero line for each lane of every budget, so the first wait is an increase."""
+    return [
+        "# HELP agent_hub_github_quota_waits_total Waits for a GitHub quota so far, each a defect (ADR-1914).",
+        "# TYPE agent_hub_github_quota_waits_total counter",
+        *(
+            f'agent_hub_github_quota_waits_total{{identity="{identity}",resource="{resource}",lane="{lane}"}} {waits}'
+            for identity, resource, lane, waits in found
+        ),
+    ]
 
 
 def _webhook_alarms(apps: Sequence[tuple[str, list[str]]], owners: Sequence[tuple[str, int, int]]) -> list[str]:
@@ -311,15 +385,21 @@ def render(
     data: Volume | None = None,
     start_failures: Mapping[str, int] | None = None,
     budgets: Sequence[view.View] = (),
+    quota_waits: Sequence[tuple[str, str, str, int]] = (),
     apps: Sequence[tuple[str, list[str]]] = (),
     owners: Sequence[tuple[str, int, int]] = (),
     pulls_reads: Sequence[str] = (),
     timings: timing.Snapshot | None = None,
     holds: Holds | None = None,
+    github_counts: Sequence[str] = (),
+    starts: Sequence[str] = (),
+    mirror: Sequence[str] = (),
 ) -> str:
     """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
     failures per device, GitHub budgets, the reads of the core pull requests, the durations of requests and
-    statements and the holds of the urgency rule at Unix time `wall`."""
+    statements, the holds of the urgency rule, the in-process GitHub counters of ADR-2032 S0 (`github_counts`) and the
+    hub's own starts and memory events (`starts`, `agent_hub.health.restarts`) and the figures of the mirror of
+    ADR-2032 S3 (`mirror`, `agent_hub.ghmirror.figures`) at Unix time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -340,10 +420,14 @@ def render(
         *_webhooks(webhooks),
         *_start_failures(start_failures or {}),
         *_budgets(budgets),
+        *(_quota_waits(quota_waits) if quota_waits else []),
         *_webhook_alarms(apps, owners),
         *pulls_reads,
         *(timing.prom_lines(timings) if timings is not None else []),
+        *github_counts,
+        *mirror,
         *_holds(holds),
+        *starts,
     ]
     return "\n".join(lines) + "\n"
 
@@ -367,13 +451,28 @@ def write_atomic(directory: Path, text: str) -> Path:
     return target
 
 
-def write(connection: psycopg.Connection[Any], directory: Path, wall: float, data_dir: Path | None = None) -> Path:
-    """Measure and write the file (the job `storage.textfile`); `data_dir` is `AGENT_HUB_DATA_VOLUME_DIR`. The longest
+def write(
+    connection: psycopg.Connection[Any],
+    directory: Path,
+    wall: float,
+    data_dir: Path | None = None,
+    *,
+    hooks: frozenset[str] = frozenset(),
+    expected: frozenset[str] = frozenset(),
+) -> Path:
+    """Measure and write the file (the job `storage.textfile`); `data_dir` is `AGENT_HUB_DATA_VOLUME_DIR`, `hooks` the
+    webhooks the ledger compares now and `expected` those it should compare (`agent_hub.deliveryledger.ledger`
+    `current_hooks`, `expected_hooks`). The longest
     durations of requests and statements are those since the copy behind the file written before: the copy taken here
     starts the next interval, which the next file shows once this one was written, and a failed write keeps them for
     the next one (`agent_hub.http.timing.Timings.written`)."""
+    from agent_hub import github_calls, github_echo  # noqa: PLC0415 - the counters of ADR-2032 S0 and S1b, as below
+    from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1, as above
+    from agent_hub.webhooks import sizes  # noqa: PLC0415 - as above
+
     now = datetime.fromtimestamp(wall, UTC)
     taken = timing.TIMINGS.snapshot(interval=True)
+    budgets = budget_store.views(connection, now)
     target = write_atomic(
         directory,
         render(
@@ -383,12 +482,23 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             webhook_measure(connection, now),
             data=volume(data_dir),
             start_failures=health.failures(connection, now),
-            budgets=budget_store.views(connection, now),
+            budgets=budgets,
+            quota_waits=defects.totals(
+                connection, [*((item.identity, item.resource) for item in budgets), *hub_meter.METER.known()]
+            ),
             apps=budget_store.apps(connection, now),
             owners=budget_store.owners(connection, now),
             pulls_reads=[*pull_metrics.READ_SECONDS.lines(), *pull_metrics.READ_FAILURES.lines()],
             timings=taken,
             holds=urgency_holds(connection),
+            github_counts=[
+                *github_calls.CALLS.lines(),
+                *sizes.SIZES.lines(),
+                *github_echo.ECHO.lines(),
+                *ledger.lines(connection, now, hooks, expected),
+            ],
+            starts=restarts.prom_lines(restarts.STATE, now),
+            mirror=figures.lines(figures.measured(connection, now)),
         ),
     )
     timing.TIMINGS.written()

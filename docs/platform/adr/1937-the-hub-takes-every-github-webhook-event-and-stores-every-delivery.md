@@ -3,7 +3,9 @@
 Status: Proposed (2026-12-21); the concept of step 1 of rule [E-94](../KONZEPT.md#e-94), which the owner decided on 2026-12-21.
 It changes no code, no runtime behaviour, no permission and no secret by itself; the implementation follows in the pull requests of section 5.
 Built: W1 (#1964) - every event accepted and every accepted delivery stored whole and in the clear (`hub.github_delivery_raw`), the readers of today fed after the commit by the job `webhooks.relay`, the test double covering every event, and the figures of section 7 measured ([measurements/github-webhooks.md](../measurements/github-webhooks.md), "W1"); the body limit stays 1 MiB.
-Open: W2, W3, W4 and the raise of the body limit of section 4.6.
+Open: W3, W4, the owner's steps at GitHub of W2 and the raise of the body limit of section 4.6.
+Built on 2026-12-22: W2 (#2092, ADR-2032 S2) - the hook kinds of section 4.3 behind the switch `github_hook_kinds` and the runbook of section 6 ([hub-operation.md](../runbooks/hub-operation.md) section 2.4); the owner's steps at GitHub are still open.
+Amended on 2026-12-22: step 2, the use of the stored deliveries, has its proposed decision in [ADR-2032](2032-webhook-deliveries-replace-github-reads.md), which takes W2, W3 and W4 into its packages S2, S1 and S0.
 
 - [KONZEPT](../KONZEPT.md): [E-94](../KONZEPT.md#e-94), [E-93](../KONZEPT.md#e-93), [E-88](../KONZEPT.md#e-88), [E-87](../KONZEPT.md#e-87), [E-83](../KONZEPT.md#e-83), [E-67](../KONZEPT.md#e-67), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -87,6 +89,7 @@ Every GitHub owner the platform works for gets both:
 So each owner sends the 76 events GitHub offers it; that a later event arrives without a change at the hub is expected, not documented.
 "DFX Agent" already holds write access to Checks ([ADR-1759](1759-one-github-app-for-dfx-agent.md), context), so the actions of section 3 that need it arrive as well; for every other event this decision asks for read level.
 An event both kinds bring arrives twice, as two deliveries with two delivery IDs; the hub stores both, because each is a message GitHub sent, and step 2 treats them as one fact.
+Amended on 2026-12-22: whether the two hooks use two delivery IDs or one is not documented by GitHub (V2 of [webhook-facts.md](../github-request-inventory/webhook-facts.md)); with one ID the second copy is refused as a replay, and ADR-2032 treats both cases as one fact.
 Each App with an active webhook sends its own copy: while the reader App of [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 3 still has its webhook, its deliveries arrive beside those of "DFX Agent" (section 7).
 The changes at GitHub are actions of the owner, listed in section 6.
 This changes ADR-798 A1.1 (event list, 1 MiB, check 4 for an `app` hook), A1.2 (a hook belongs to one owner) and A1.7 (individual events; step 4's deletion of the organization webhook no longer applies).
@@ -107,6 +110,12 @@ A hook gets a kind:
 
 Today a delivery of the App for an owner without a hook of its own is refused with the reason `owner`; with the kind `app` it is stored.
 A delivery without a valid signature is no message of GitHub and stays refused and counted.
+Built on 2026-12-22 (ADR-2032 S2, #2092, behind the switch `github_hook_kinds`), narrowing "every owner that installed the App": "installed the App" is read from the rows the hub already holds, not from GitHub.
+An `app` hook speaks for an installation that a public organization of the platform chose for that App (`hub.github_app`, ADR-1759), looked up after the signature verified, in the first statement of the transaction that stores the delivery (Review 1 of #2092, second pass).
+A delivery of another installation or without one is refused and counted with the reason `installation`, one that names no owner with `owner`; the App webhook's own `ping` is accepted when its `hook.app_id` is the hook's App.
+That choice is the organization admin's, unverified: it proves that GitHub signed the delivery for an installation of this App and that a public organization named it, not that the organization owns or installed it.
+So until package S5 of ADR-2032 replaces it by GitHub's own installation facts (`gh_installation`), an `app` hook's deliveries are stored, for the mirror's later projection and replay, and fed to the platform devices' sealed feed, but never handed to the pull reader, whose rows the members of an organization read (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`); they are not read.
+An `owner` hook is checked against its owner as before, also while an `app` hook is active, and only one hook of the same kind rotates another.
 
 ### 4.4 Store the complete delivery, in the clear
 
@@ -147,18 +156,22 @@ Two things keep the limit:
 - the first pull request measures the size of every body and the time of its insert, and a body that cannot be stored within the limit in one statement is written in bounded parts.
 
 Which bound that is follows from the measurement, not from a guess; until it exists, the limit is a known open point of section 7 and no exception.
+Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes, as its open decision O-10, to fetch a delivery the route refused for its size from GitHub's record of it instead of raising the route's limit; the limit itself stays this section's open point.
 
 ### 4.7 Nothing is lost when a delivery fails
 
 GitHub does not send a failed delivery again by itself, and offers a redelivery only for 3 days.
 So the hub's background synchronizer ([E-93](../KONZEPT.md#e-93)) compares, per hook, GitHub's list of deliveries with the stored rows and asks GitHub to redeliver each one the hub does not hold.
 It runs at least once a day, so a gap is closed within the 3 days, and an alarm names a delivery that could not be recovered.
+Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) section 3.4 proposes to run this comparison every 30 seconds per hook, because it then proves for every fact at once that no delivery is missing.
 For the organization webhook, listing its deliveries needs the organization permission "Webhooks" at read and a redelivery that permission at write (or an organization owner).
 For the webhook of "DFX Agent" both use the App's JWT, signed with the App's key the hub already holds under KM-36, which is no new credential but a use of it that the operation catalogue of [ADR-1759](1759-one-github-app-for-dfx-agent.md) does not list yet.
 A redelivery is a write at GitHub, so under [E-93](../KONZEPT.md#e-93) point 7 a central executor sends it; the credential for the organization webhook is a new exception to [E-62](../KONZEPT.md#e-62) and KM-36 for the owner to decide.
 Both are open points of section 7.
 The job runs on the hub ([E-88](../KONZEPT.md#e-88)).
 These calls, the listing as a read and the redelivery as a write, are the only requests step 1 makes to GitHub.
+Amended on 2026-12-22: W3 is built in parts by ADR-2032 S1 (switch `github_delivery_ledger`) for the webhooks of the GitHub Apps the hub holds the key of, every 30 seconds per hook, with the App's JWT: the comparison and the hook health by S1a (#2090), the redelivery by S1c; [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 2 names that use now.
+A delivery that cannot be had again raises the alarm `agent-hub-github-deliveries-lost`; the organization webhook stays unlisted until the owner decides O-3 of ADR-2032.
 
 ### 4.8 Disk
 
@@ -173,6 +186,7 @@ After seven days of measurement the operator sizes the disk from the measured by
 Step 1 adds no route that serves a stored body.
 The operator sees counts, sizes and the state of the redelivery job.
 Who may read which body, per organization, is part of step 2.
+Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) section 3.9 proposes that no route serves a stored delivery as such and that a text is served only as part of its object, to the readers of that object.
 The hub's backup contains the stored bodies from then on and is protected as the database is.
 
 ### 4.10 Environments
@@ -214,8 +228,10 @@ The runbook of W2 lists each step with its check.
 - Whether a body of up to 25 MB is received within 100 ms (E-87 counts the receipt of the body) is not measured; W1 measures the receipt time per size before the limit is raised.
   Measured by W1 on loopback only (25 MB in 5 ms to 12 ms): the receipt from GitHub is bound by the network's bandwidth, which is still to be measured on the production hub.
 - The redelivery job of section 4.7 writes at GitHub: for the organization webhook it needs the organization permission "Webhooks", a credential that would be a new exception to E-62 and KM-36, for the owner to decide; for the webhook of "DFX Agent" it uses the App's JWT, a use of the existing key that ADR-1759's catalogue must add.
+  Amended on 2026-12-22: ADR-1759 section 2 names the use of the App's JWT (#2090); the organization webhook's credential stays open as O-3 of ADR-2032.
 - Whether the webhook of the reader App of ADR-1137 stays active until that App is retired (ADR-1759), and so delivers its own copies, is not decided.
 - Step 2, the use of the stored deliveries, has no decision yet: which jobs stop asking GitHub, in which order, and who may read a stored body.
+  Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) is the proposed decision, and [github-request-inventory.md](../github-request-inventory.md) is its plan with the inventory of every request, the verdict for every read and the order of the packages.
   [github-events.md](../github-events.md) lists the jobs that still ask GitHub on a timer and the event that reports the same change.
 
 ## 8. What this decision does not do

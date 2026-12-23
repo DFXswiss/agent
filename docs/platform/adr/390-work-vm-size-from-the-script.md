@@ -8,6 +8,7 @@ Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84)
 §3 chooses no named size, the VM has the declared or requested cores; §5 is replaced: without a declaration and without `cpus` a request is refused with `vm_size_invalid`, there is no `standard` default.
 Amended 2026-12-15 (owner decision, [KONZEPT E-84](../KONZEPT.md#e-84) point 2, ADR-1085 addendum): without a declaration and without `cpus` a request gets 1 core, the default the hub names; only an invalid size is refused.
 Amended by [ADR-1594](1594-agent-tests-run-in-test-vms.md) (2026-12-18, [KONZEPT E-90](../KONZEPT.md#e-90)): a test suite's declaration sizes its test run, never the work VM, since the test runs only in `test.run`; the harness rules ask a script to declare cores only when it needs more than one.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the largest work VM (`WORKVM_MAX_SIZE`, since ADR-1085 `WORKVM_MAX_CPUS`) is the hub's `workvm.max_size`, sent in the device state's `decisions`.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
@@ -120,3 +121,8 @@ None.
 
 While the switch `work_vm_one_core` is on, a declaration sizes no ordinary work VM above the hub's cap (`work_max_cpus`, 1 core): `workvm_exec` and `workvm_browse` refuse it with `params_invalid`, `workvm.request` with `vm_size_invalid`, each naming the declaration's file and line.
 A declaration still sizes the test VM of `test.run`, which the cap leaves out ([ADR-1836](1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md)).
+
+## Amendment of 2026-12-22 (ADR-2054)
+
+While the switch `work_vm_one_core_all` is on, a declaration sizes no work VM above one core, the test VM of `test.run` included: `test.run` refuses it with `vm_size_invalid`, naming the declaration's file and line ([KONZEPT E-97](../KONZEPT.md#e-97), [ADR-2054](2054-every-work-vm-has-one-core-test-run-included.md)).
+A declaration of `cpus=1`, or none, is the only one that starts a work VM then.

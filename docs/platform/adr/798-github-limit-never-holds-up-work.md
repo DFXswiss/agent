@@ -7,6 +7,7 @@ for the keeper's merge commit and `github.rebase` (§2), GraphQL batch reads of 
 Amended by [ADR-1051](1051-github-budget-shared-across-the-executors.md) (2026-12-12): §3's scheduler goes by one view
 across the central executors with floors the hub decides (writes never wait and are sent once at a closed gate; every
 request of a writing type is a write; the executor's own floors are 40 % and 15 % while it holds no view).
+Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone, with its merge commit and its rounds; the background type `keeper` (§3) counts the reads of the conflict watch (and of the moved-target check until ADR-1316 P9b), and the watch skips a link for a round where the keeper skipped its round.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-62](../KONZEPT.md#e-62); addendum 1 also [E-50](../KONZEPT.md#e-50), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -161,7 +162,7 @@ Its lane comes from the method and the type of work
   - What: the reads of operations and of everything a person waits for
   - Goes while the budget's share left is: at least 5 % (`FLOOR_READ`)
 - Lane: `background`
-  - What: the branch keeper with the conflict watch and the moved-target check (`keeper`), the outcome reads (`outcomes`), since 2026-12-15 the auto-merge facts of the watch's rounds (`auto_merge`)
+  - What: the branch keeper with the conflict watch (`keeper`; the moved-target check runs on the hub since ADR-1316 P9b, `agent_hub.movedtarget`), the outcome reads (`outcomes`), since 2026-12-15 the auto-merge facts of the watch's rounds (`auto_merge`)
   - Goes while the budget's share left is: at least 30 % (`RESERVE_SHARE`, ADR-370's 20 % raised)
 
 Below 50 % (`FAIR_FROM`), and only while the budget is used faster than its window passes - less of it left than of
@@ -486,6 +487,7 @@ The harness tells agents to wait this way.
 The wait costs one read at its start and one after each event that changed the commit's checks; an event only says
 that something changed - the executor reads the checks themselves, so a forged or partial event never makes a session
 believe CI is green.
+Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) section 3.2 proposes that the stored delivery carries the checks' state and a wait costs no read of its own; one read of all waited heads every 60 seconds is its proposed fallback (open decision O-9), and only a delivery whose signature verified is stored, so a forged event still reaches nobody.
 
 ### A1.6 Monitoring
 

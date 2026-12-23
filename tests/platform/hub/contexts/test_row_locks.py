@@ -57,6 +57,18 @@ the lock before the audit lock."""
 _SUFFIX = 'suffix = " FOR UPDATE" if lock else ""'
 SEEN: dict[tuple[str, str], str] = {
     ("auth/passkeys_manage.py", _SUFFIX): "passkey",
+    # ADR-1433: a person's merge order, read again locked before it ends (`read` is a local statement)
+    (
+        "automerge/orders.py",
+        'row = cast(tuple[Any, ...], connection.execute(f"{read} FOR UPDATE", (order_id, wg)).fetchone())'
+        "  # never deleted",
+    ): "auto_merge_order",
+    # ADR-849: a deploy target's row lock for the appends of its mailbox (`load(..., lock=True)`)
+    ("deploy/targets.py", _SUFFIX): "deploy_target",
+    # ADR-1660: a live merge manager, read again locked before it ends (`found` is a local statement)
+    ("merging/managers.py", 'row = connection.execute(found + " FOR UPDATE", (manager_id, org)).fetchone()'): (
+        "merge_manager"
+    ),
     ("boards/store.py", 'held = _row(connection, board, " FOR UPDATE")'): "board",
     ("boards/store.py", 'stored = {row[0]: row for row in _columns(connection, board, " FOR UPDATE")}'): "board_column",
     (

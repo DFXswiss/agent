@@ -86,7 +86,7 @@ from agent_runner.sessions.desired import Desired, desired_sessions, program_fie
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.records import LocalSession
-from agent_runner.sessions.start import OrderPending, Starter, StartFailed, boot_key, refusal_reason
+from agent_runner.sessions.start import OrderPending, Starter, StartFailed, boot_key, model_body, refusal_reason
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import instructions
 from agent_runner.vm import records as vm_records
@@ -334,7 +334,7 @@ class Resumer:
         `retry`. It is never waited for here - a resume runs inside reconcile steps, and only the next device state
         brings the order - and it is not counted as an attempt: `model.ordered` bounds it (`NEXT_S`, `TRIES`). A
         session this resume took out of `suspended` goes back to `suspended` (`_suspended_again`): the callers that
-        resume a `suspended` session only - the continuation after a rate limit (`model.retry`), the GitHub keeper,
+        resume a `suspended` session only - the continuation after a rate limit (`model.retry`), the conflict watch,
         the next prompt - try again with the hub's next order, where a session left `resuming` would be tried by
         none of them. A failed step: `retry` for a guest that cannot be reached, `MAX_ATTEMPTS` times, else the
         session fails with the step's reason."""
@@ -396,7 +396,9 @@ class Resumer:
                 "parent_session_id": session.parent_id,
                 "depth": session.depth,
                 "harness": {"context_markdown": await self.starter._context(desired)},
-                "model": {"access": choice.access, "model_id": choice.model_id, "env": dict(choice.env)},
+                # the first program's default models the hub decided, for the guest of the VM it resumes on
+                # (decisions/CLI-355.md decision 9)
+                "model": await model_body(env, desired, choice, row.id),
                 # on the VM it resumes on: the hosted orchestrator's main session keeps no lifetime across a pause,
                 # a golden switch and a move (`sessions.lifetime`, ADR-320 section 4)
                 "limits": await lifetime.limits(env, session.id, session.depth, row.id),

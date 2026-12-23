@@ -10,6 +10,11 @@ Until then this decision holds as written.
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): a work VM has a size of the class table of its device (class M6: 1, 2, 4, 8 or 12 cores; class M5: 1, 2, 4, 8 or 16); the implicit start of `workvm_exec` and `workvm_browse` has no standard size and needs `cpus` or a declaration, and `workvm.request` names `cpus`.
 Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the hub switch `AGENT_HUB_CAPACITY_MOVE` named below is removed, so a task whose work VM start waits on a short or full device always moves (ADR-631, ADR-953); and a request or implicit start that names no size gets 1 core, named by the hub ([KONZEPT E-84](../KONZEPT.md#e-84) point 2, ADR-1085 addendum of 2026-12-15).
 Amended by [ADR-1594](1594-agent-tests-run-in-test-vms.md) (2026-12-18, [KONZEPT E-90](../KONZEPT.md#e-90)): the work VM allows everything except an agent's tests of a private repository, which run in a test VM of `test.run`; a `workvm_exec` of a test program the hub names is refused.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the idle and keep times of work VMs (addendum 4), their queue time and warm pool are the hub's `idle.workvm_s`, `idle.workvm_keep_stopped_s`, `queue.workvm_s` and `pool.workvm` - the device state's `decisions`, which the hub stores per device; the device holds no default of its own.
+Corrected by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (2026-12-22, rule [E-96](../KONZEPT.md#e-96)): the slot accounts, their group, their homes on the volume `AgentWorkVM`, the `limactl` wrapper, the sudo rule and the root watcher of the packet filter on macOS are today's state that ADR-2020 removes, never the target.
+The boundary of the VMs without slot accounts is its open decision O-2020-2.
+Corrected by the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 ("es muss vollständig egal sein auf welchem gerät die vm läuft", ADR-2020 D-2020-14): decision 11 ("work VMs are local to the device of the requesting session") and addendum 4 point 9 ("A work VM still runs on the device of its session") are today's state, an open deviation, never a rule.
+Packages ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end it; the workspace crosses devices as ADR-2020 D-2020-13 says.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§9](../KONZEPT.md#k-9), [§10](../KONZEPT.md#k-10), [§11](../KONZEPT.md#k-11), [Idee 27](../KONZEPT.md#k-idee-27), [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [Idee 46](../KONZEPT.md#k-idee-46)
 - Deviates from DESIGN.md: no
@@ -353,6 +358,30 @@ which is a work VM of scope `ci`: its CPU each round and the job of its check (1
 No command, output, file or address
 is read for this.
 Specification: 08-monitoring.md §1, §4.1 and §6, 13-work-vm.md §5 and §10, 16-ci-runners.md §6.4.
+
+### Addendum 9 (2026-12-22): the disk of every work VM (DISK-SERIES, #1865)
+**Finding in operation (2026-12-19).**
+No work VM sample since 2 December carried a disk figure (2,037,845 samples of 44,935 work VMs): the
+runner read a work VM's disk only from the host, and its disk file lies in a slot account's home of mode 0700, so the
+read failed every time and the sample said nothing, not even why.
+
+**Decision of the owner (2026-12-19).**
+Every device and every VM has its disk measured, stored and logged beside its CPU and RAM.
+
+**Consequence.**
+The call of addendum 8 that reads the CPU files of a running work VM first prints the counters of its two
+file systems: one `sh -c` over the VM's control channel runs `stat -f` of `/` and `/workspace` (file system ID, block
+size, total, free and available blocks, total and free inodes; its own errors dropped) and then the unchanged `tail` of
+the CPU files in its place (`agent_runner/metrics/guestdisk.py`, `metrics/workvm.py` `guest_probe`).
+It is the same call, bounded by the same 2 s: the runner starts no further process on the host for it (E-96,
+ADR-2020), and nothing is started, installed or left behind inside the VM.
+The host's figure of a work VM in a slot account's home is not read (status `no_permission`).
+
+**Relation to addendum 1.**
+Addendum 1 stays: the counters are the file systems' own figures, the same kind of operational value as the
+CPU and memory reads - no file of the workspace, no file name, no file content, no directory tree, no activity of the
+session.
+Specification: 08-monitoring.md §1, 13-work-vm.md §10, contracts/changes/DISK-SERIES.md.
 
 ### Addendum 2 (complete concept, 2026-11-23 19:30)
 The complete [KONZEPT](../KONZEPT.md#k-titel) (47 ideas) describes temporary test VMs (idea 27: "Lint, Prettier, Unit- und

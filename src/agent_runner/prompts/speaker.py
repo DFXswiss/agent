@@ -31,25 +31,26 @@ produce it.
   `"` becomes `'`, `(` and `)` become `[` and `]` (a name cannot imitate the `(member ...)` part); white space
   collapsed; at most `NAME_MAX` characters. Without a usable name the line reads
   `an unnamed member` (unquoted, so it is never mistaken for a chosen name).
-- **Platform** (`PLATFORM_CONTINUATION`, `PLATFORM_MODEL_CONTINUATION`, `PLATFORM_RETRY`): the continuation prompt
-  the runner itself writes after a credit (`billing.pause`), a model pause (`model.fallback`) or a model rate limit
+- **Platform** (`PLATFORM_CONTINUATION`, `PLATFORM_MODEL_CONTINUATION`, `PLATFORM_RETRY`): the continuation prompt the
+  runner itself writes after a credit (`billing.pause`), a model pause (`model.fallback`) or a model rate limit
   (`model.retry`, FIX-02) names the platform, never a person. It is no new instruction; the continued turn keeps the
-  acting user of the interrupted one (HOT-28, `credentials.acting`). `PLATFORM_BRANCH`: the notice of the branch
-  keeper (`github.keeper`, HOT-43) that a pull request of the task conflicts with its base or must renumber its
-  migrations (a moved base alone sends none, ADR-497), with the same acting user. `PLATFORM_RULE`: the answer to a
-  turn that ended with a moved target branch as its reason (`github.moved_target`, ADR-497), with the same acting
-  user. `PLATFORM_WAIT`: the wake of an idle main session when a turn of its subagent ended or its pending operation
-  finished (`pings.wake`), with the acting user of its last turn. `PLATFORM_OBLIGATION`: the instruction of a merged
-  pull request of the task whose reviews or fixes are still owed (`contexts.obligations`, ADR-1153), with the same
-  acting user as the branch keeper's notice. A platform line (`PLATFORM`) gets `IMITATION` as a
-  person's line does when the text it is registered with contains a look-alike (`register`, `platform_line`): such a
-  text may name repository data - a path, a branch name, a commit message. The branch keeper writes repository data
-  into its notice only through `inline`: on one line, every control character, format character (zero width, a
-  change of the writing direction), lone surrogate, line or paragraph separator and backslash escaped as Python writes
-  it (`\\n`, `\\x1b`, `\\u200b`, `\\u2028`, `\\\\`), so no such value starts a line of its own, none of these
-  characters hides in a value and two different values never give the same text (other characters stay as they are,
-  also one that looks like another or shows nothing). `register` checks the escaped text: a sender-line sequence that
-  an escaped character breaks up stands there with the visible escape and, as a rule, is no look-alike any more,
+  acting user of the interrupted one (HOT-28, `credentials.acting`). `PLATFORM_BRANCH`: the notice of the conflict watch
+  (`github.watch`, ADR-608; the branch keeper's until ADR-1316 P9a, HOT-43) that a pull request of the task conflicts
+  with its base (a moved base alone sends none, ADR-497), with the same acting user. The answer to a turn that ended
+  with a moved target branch as its reason is the hub's since ADR-1316 P9b (`agent_hub.movedtarget`), a notice of the
+  kind `moved_target` with the hub's own line after `PLATFORM` (`agent_runner.notices.delivery`). `PLATFORM_WAIT`:
+  the wake of an idle main session when a turn of its subagent ended or its pending operation finished (`pings.wake`),
+  with the acting user of its last turn. `PLATFORM_OBLIGATION`: the instruction of a merged pull request of the task
+  whose reviews or fixes are still owed (`contexts.obligations`, ADR-1153), with the acting user of the continued last
+  turn (`acting.continue_turn`), as the conflict watch's notice. A platform line (`PLATFORM`) gets
+  `IMITATION` as a person's line does when the text it is registered with contains a look-alike (`register`,
+  `platform_line`): such a text may name repository data - a path, a branch name, a commit message. The conflict watch
+  writes repository data into its notice only through `inline`: on one line, every control character, format character
+  (zero width, a change of the writing direction), lone surrogate, line or paragraph separator and backslash escaped as
+  Python writes it (`\\n`, `\\x1b`, `\\u200b`, `\\u2028`, `\\\\`), so no such value starts a line of its own, none of
+  these characters hides in a value and two different values never give the same text (other characters stay as they
+  are, also one that looks like another or shows nothing). `register` checks the escaped text: a sender-line sequence
+  that an escaped character breaks up stands there with the visible escape and, as a rule, is no look-alike any more,
   unlike the same sequence in a person's text (the letters of an escape can form one by chance, which only adds the
   note).
 - **Older guest** (`register`, `unsupported`): a guest whose golden does not know the field refuses it with
@@ -114,9 +115,6 @@ PLATFORM_RETRY = (
 PLATFORM_BRANCH = (
     PLATFORM + "a pull request of this task conflicts with its base branch or must renumber its migrations; this is a"
     " notice about the branch, not a new instruction."
-)
-PLATFORM_RULE = (
-    PLATFORM + "your last turn ended for a reason the session rules exclude, and the interrupted work continues."
 )
 PLATFORM_WAIT = PLATFORM + "a subagent or an operation this session waits for has finished; this is no new instruction."
 PLATFORM_OBLIGATION = (

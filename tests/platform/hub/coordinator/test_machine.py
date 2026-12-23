@@ -4,15 +4,23 @@
 from __future__ import annotations
 
 import itertools
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import UUID
 
+import pytest
+
+from agent_hub.audit.detail_schemas import DETAIL_SCHEMAS
+from agent_hub.automerge import declared
 from agent_hub.coordinator import machine, store, texts
 from agent_hub.coordinator.machine import Facts, Order, Review, State, decide
+from agent_hub.pulls import a38_reviews
 from agent_hub.supervision.rules import DELIVERY_BOUND
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+ROOT = Path(__file__).resolve().parents[4]
 HEAD = "a" * 40
 OTHER = "b" * 40
 REPO = "invented-org/invented-core"
@@ -435,6 +443,283 @@ def test_a_red_run_is_re_run_once_before_the_fix_job() -> None:
     assert (fresh.head, fresh.order.kind, fresh.order.head, fresh.reran) == (OTHER, "rerun", OTHER, ((5, 1),))
 
 
+def test_the_hub_sets_the_label_ci_itself_while_it_writes_for_the_organization() -> None:
+    """The owner's decision of 2026-12-21 (ADR-1417 section 6): with the hub's writer the label `ci` of a draft before
+    Review 2 is the hub's own write of the head, recorded once, and the job names no label step for the session."""
+    found = facts(review1=clean(1), hub_writes=True)
+    ordered = step(found, State())
+    assert ordered.order is not None
+    assert (ordered.order.kind, ordered.order.labels, ordered.order.hub) == ("review_2", None, True)
+    [write] = ordered.writes
+    assert (write.kind, write.head, write.open, write.run) == (machine.LABEL_CI, HEAD, True, None)
+    prompt = texts.text(ordered.order, REPO, 7)
+    assert texts.HUB_LABEL in prompt
+    assert "github.update_pull_request" not in prompt
+    again = step(found, delivered(ordered), machine.REVIEW_WAIT + timedelta(seconds=1))  # the second try of the run
+    assert again.order is not None
+    assert (again.tries, again.order.hub, again.writes) == (2, True, (write,))  # recorded once per head
+    assert State.of(again.json(NOW)) == again
+    # a draft that carries the label, a pull request that is ready, or no writer: no write, the job as before
+    assert step(facts(review1=clean(1), hub_writes=True, labels=("ci",)), State()).writes == ()
+    assert step(facts(review1=clean(1), hub_writes=True, draft=False), State()).writes == ()
+    before = step(facts(review1=clean(1)), State())
+    assert before.order is not None
+    assert (before.order.labels, before.order.hub, before.writes) == (("platform", "ci"), False, ())
+    # a new head drops the write of the old one
+    moved = step(replace(found, head=OTHER, turn_ended=False), again)
+    assert (moved.head, moved.writes) == (OTHER, ())
+
+
+def test_the_hub_posts_the_closing_comment_itself_while_it_writes_for_the_organization() -> None:
+    reviewed = {"review1": clean(1), "review2": clean(2), "ci": "success", "hub_writes": True}
+    closing = step(facts(**reviewed), State())
+    assert closing.order is not None
+    assert (closing.step, closing.order.kind, closing.order.hub, closing.closed_head) == (
+        "closing",
+        "closing",
+        True,
+        True,
+    )
+    [write] = closing.writes
+    assert (write.kind, write.comments, write.carried) == (machine.CLOSING_COMMENT, (101, 102), (None, None))
+    prompt = texts.text(closing.order, REPO, 7)
+    assert texts.HUB_CLOSING in prompt
+    assert texts.READY in prompt
+    assert "Finished at head" not in prompt  # the session posts no closing comment
+    assert texts.hub_closing_comment(write, REPO, 7) == texts.closing_comment(closing.order, REPO, 7)
+    done = step(facts(**reviewed), delivered(closing))
+    assert (done.step, done.writes) == ("done", (write,))
+    assert State.of(done.json(NOW)) == done
+
+
+def test_a_write_the_hub_could_not_make_goes_back_to_the_session_once() -> None:
+    """Review 1 of #1950: a label or closing comment that ended without being written is given back to the session
+    once as the job `write_back`, in the same step; a stale one and a review comment are not; a later `review_2` job
+    of the head names the label again for the session."""
+    reviewed = {"review1": clean(1), "review2": clean(2), "ci": "success", "hub_writes": True}
+    closing = delivered(step(facts(**reviewed), State()))
+    [write] = closing.writes
+    failed = replace(closing, writes=(replace(write, claimed_at=NOW, outcome="refused:http_404"),))
+    back = step(facts(**reviewed), failed)
+    assert back.order is not None
+    assert (back.step, back.order.kind, back.order.reason, back.order.outcome) == (
+        "closing",
+        machine.WRITE_BACK,
+        machine.CLOSING_COMMENT,
+        "refused:http_404",
+    )
+    prompt = texts.text(back.order, REPO, 7)
+    assert texts.WRITE_BACK_CLOSING.split("(", 1)[0] in prompt
+    assert "Finished at head" in prompt
+    assert back.writes[0].back is True
+    assert State.of(back.json(NOW)) == back
+    assert step(facts(**reviewed), delivered(back)).order == delivered(back).order  # once
+    stale = replace(closing, writes=(replace(write, claimed_at=NOW, outcome="stale"),))
+    assert step(facts(**reviewed), stale).order == closing.order
+    # a closing comment that may have reached GitHub is never posted a second time
+    unclear = replace(closing, writes=(replace(write, claimed_at=NOW, outcome="unclear:http_502"),))
+    assert step(facts(**reviewed), unclear).order == closing.order
+    # the label: given back, and a second Review 2 job of the head names it for the session
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    refused = replace(labelled, writes=(replace(label, claimed_at=NOW, outcome="unclear:http_502"),))  # idempotent
+    given = delivered(step(found, refused))
+    assert given.order is not None
+    assert (given.step, given.order.kind, given.order.labels) == ("review_2", machine.WRITE_BACK, ("platform", "ci"))
+    assert '["platform", "ci"]' in texts.text(given.order, REPO, 7)
+    again = step(found, given, machine.REVIEW_WAIT + timedelta(seconds=1))
+    assert again.order is not None
+    assert (again.order.kind, again.order.labels, again.order.hub) == ("review_2", ("platform", "ci"), False)
+
+
+def test_every_job_kind_is_one_the_audit_takes() -> None:
+    """Review 1 of #1950: the hub audits every new job as `task.mode_driver {job}`, so the audit's enum of `job` - in
+    the hub's detail schema and in the contract - names exactly the machine's job kinds, `write_back` included."""
+    [schema] = DETAIL_SCHEMAS["task.mode_driver"]["properties"]["job"]
+    contract = json.loads((ROOT / "contracts/audit/task.mode_driver.json").read_text(encoding="utf-8"))
+    assert set(schema["enum"]) == set(machine.KINDS) == set(contract["properties"]["job"]["enum"])
+
+
+def test_a_review_comment_the_hub_could_not_post_goes_back_with_its_record() -> None:
+    """Review 2 of #1950: a recorded review comment that ended refused goes back to the session once as `write_back`,
+    carrying its write, so the job text rebuilds the record and the run never waits `REVIEW_WAIT` for it; an `unclear`
+    one is never given back."""
+    found = facts(base="develop")
+    review = delivered(step(found, State()))
+    assert review.order is not None
+    write = machine.Write(id=make_id(), kind=machine.REVIEW_COMMENT, head=HEAD, at=NOW, run=1, passes=1, model=_MODEL)
+    refused = replace(review, writes=(replace(write, claimed_at=NOW, outcome="refused:http_403"),))
+    back = step(found, refused, timedelta(minutes=1))
+    assert back.order is not None
+    assert (back.step, back.order.kind, back.order.reason, back.order.run, back.order.base) == (
+        "review_1",
+        machine.WRITE_BACK,
+        machine.REVIEW_COMMENT,
+        1,
+        "develop",
+    )
+    assert back.order.write is not None
+    assert State.of(back.json(NOW)) == back
+    prompt = texts.text(back.order, REPO, 7)
+    assert texts.WRITE_BACK_REVIEW.format(run=1, outcome="refused:http_403") in prompt
+    record = texts.review_record(back.order.write, REPO, 7, "develop")
+    assert record in prompt
+    assert a38_reviews.read_comment(record) == a38_reviews.Review(1, HEAD, "no_defect", 0)
+    unclear = replace(review, writes=(replace(write, claimed_at=NOW, outcome="unclear:http_502"),))
+    assert step(found, unclear, timedelta(minutes=1)).order == review.order
+
+
+def test_a_write_given_back_never_replaces_a_fix_job() -> None:
+    """Review 2 of #1950: the label claimed without an outcome, Review 2 with defects gives `fix_review`; after
+    `CLAIM_WAIT` the label ends `unclear:no_outcome`, but the fix job stays - no second `fix_review`, no second round -,
+    and the wait for the push goes on to `no_push`."""
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    claimed = replace(labelled, writes=(replace(label, claimed_at=NOW),))
+    defects = replace(found, review2=Review(machine.DEFECTS, 52, NOW))
+    fixing = delivered(step(defects, claimed, timedelta(minutes=1)))
+    assert fixing.order is not None
+    assert (fixing.step, fixing.order.kind, fixing.rounds) == ("fixing", "fix_review", 1)
+    later = step(defects, fixing, machine.CLAIM_WAIT + timedelta(minutes=2))
+    assert later.order == fixing.order  # no write_back, no second fix job
+    assert (later.rounds, later.writes[0].outcome, later.writes[0].back) == (1, machine.NO_OUTCOME, False)
+    asked = step(defects, later, machine.FIX_WAIT + timedelta(minutes=2))
+    assert asked.order is not None
+    assert (asked.order.kind, asked.order.reason) == ("ask", "no_push")
+
+
+def test_a_given_back_write_keeps_the_wait_of_the_running_review() -> None:
+    """Review 1 of #1950: the job `write_back` replaces a delivered `review_2` job, but the review's wait still counts
+    from that job's delivery, so no second `review_2` job comes before `REVIEW_WAIT` after it."""
+    found = facts(review1=clean(1), hub_writes=True)
+    ordered = step(found, State())
+    assert ordered.order is not None
+    late = NOW + timedelta(hours=3)
+    handed = replace(ordered, order=replace(ordered.order, delivered_at=late, session_id=UUID(int=7)))
+    [label] = handed.writes
+    failed = replace(handed, writes=(replace(label, claimed_at=NOW, outcome="refused:http_403"),))
+    back = step(found, failed, timedelta(hours=3, minutes=5))
+    assert back.order is not None
+    assert (back.order.kind, back.since) == (machine.WRITE_BACK, late)
+    given = replace(back, order=replace(back.order, delivered_at=late, session_id=UUID(int=7)))
+    assert step(found, given, timedelta(hours=6)) == given  # 3 hours after the review job's delivery: still waiting
+    again = step(found, given, timedelta(hours=7, seconds=1))
+    assert again.order is not None
+    assert (again.order.kind, again.tries) == ("review_2", 2)
+
+
+def test_review_2_s_record_carries_its_answering_prompt_where_the_policy_names_the_model() -> None:
+    """ADR-1882: where the central policy names Review 2's model for the base, the run's prompt that the record names
+    carries the answering sentence instead of the posting sentence, and the guard copy still reads it clean."""
+    repo = "DFXswiss/agent"
+    assert texts.review2_model(repo, "develop") is not None
+    prompt = texts.run_prompt(2, repo, 7, HEAD, "develop")
+    assert texts.REVIEW2_ANSWER.format(run=2) in prompt
+    assert texts.REVIEW2_POSTING.format(run=2) not in prompt
+    write = machine.Write(make_id(), machine.REVIEW_COMMENT, HEAD, NOW, run=2, passes=1, model=_MODEL)
+    body = texts.review_record(write, repo, 7, "develop")
+    assert body.count(texts.REVIEW2_ANSWER.format(run=2).strip()) >= 2  # both lanes' prompts
+    assert a38_reviews.read_comment(body) == a38_reviews.Review(2, HEAD, "no_defect", 0, "claude-fable-5-2")
+
+
+_MODEL = ("Anthropic", "Claude Fable 5.2", "claude-fable-5-2")
+
+
+def test_a_later_review_2_job_names_the_label_once_the_hub_s_write_ended() -> None:
+    """Review 1 of #1950: once the hub's one label write of the head ended - `done` and the label removed since, or
+    `stale` - a later `review_2` job of the head names the label for the session instead of telling it to set none."""
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    for outcome in ("done", "stale"):
+        ended = replace(labelled, writes=(replace(label, claimed_at=NOW, outcome=outcome),))
+        again = step(found, ended, machine.REVIEW_WAIT + timedelta(seconds=1))
+        assert again.order is not None
+        assert (again.order.kind, again.order.labels, again.order.hub, again.writes) == (
+            "review_2",
+            ("platform", "ci"),
+            False,
+            ended.writes,
+        )
+
+
+def test_a_failed_label_needs_no_job_once_the_pull_request_carries_ci_or_is_ready() -> None:
+    """Review 1 of #1950: a label the hub could not set is marked given back without a job when the draft carries
+    `ci` again or is no draft any more."""
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    failed = replace(labelled, writes=(replace(label, claimed_at=NOW, outcome="refused:http_403"),))
+    for now_facts in (replace(found, labels=("ci",)), replace(found, draft=False)):
+        quiet = step(now_facts, failed)
+        assert quiet.order == failed.order  # no job
+        assert quiet.writes[0].back is True
+
+
+def test_a_claim_without_its_outcome_is_ended_unclear_after_the_wait() -> None:
+    """Review 1 of #1950: a write claimed without a recorded outcome is never left open - after `CLAIM_WAIT` the
+    machine ends it `unclear:no_outcome`; the label goes back to the session, the closing comment is never posted
+    twice."""
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    claimed = replace(labelled, writes=(replace(label, claimed_at=NOW),))
+    assert step(found, claimed, timedelta(minutes=5)) == claimed  # within the wait: the outcome may still come
+    back = step(found, claimed, machine.CLAIM_WAIT + timedelta(seconds=1))
+    assert back.order is not None
+    assert (back.order.kind, back.order.outcome, back.writes[0].outcome) == (
+        machine.WRITE_BACK,
+        machine.NO_OUTCOME,
+        machine.NO_OUTCOME,
+    )
+    reviewed = {"review1": clean(1), "review2": clean(2), "ci": "success", "hub_writes": True}
+    closing = delivered(step(facts(**reviewed), State()))
+    [comment] = closing.writes
+    lost = replace(closing, writes=(replace(comment, claimed_at=NOW),))
+    ended = step(facts(**reviewed), lost, machine.CLAIM_WAIT + timedelta(seconds=1))
+    assert (ended.step, ended.order, ended.writes[0].outcome) == ("done", closing.order, machine.NO_OUTCOME)
+
+
+def test_a_state_without_writes_keeps_its_stored_form() -> None:
+    """A state and a job of a task without the hub's writes are stored as before (no `writes`, no `hub` key)."""
+    state = delivered(step(facts(), State()))
+    stored = state.json(NOW)
+    assert "writes" not in stored
+    assert "hub" not in stored["order"]
+    assert State.of(stored) == state
+
+
+def test_the_hub_s_review_record_is_a_clean_record_of_its_run_and_head() -> None:
+    """The record the hub posts for a review run without any defect (`texts.review_record`): the hub's copy of the A38
+    guard's parser reads it as a clean review of exactly that run and head, with the model of the reviewer's session
+    in the title and on both lanes, and the confirmed auto-merge class outside the machine block."""
+    model = ("Anthropic", "Claude Opus 5.5", "claude-opus-5-5")
+    for run, confirmed in ((1, None), (2, "bugfix")):
+        write = machine.Write(
+            id=make_id(),
+            kind=machine.REVIEW_COMMENT,
+            head=HEAD,
+            at=NOW,
+            run=run,
+            passes=2,
+            model=model,
+            confirmed=confirmed,
+        )
+        body = texts.review_record(write, REPO, 7, "develop")
+        assert a38_reviews.declaration_reasons(body) == []
+        # a Review 2 names its model (the parser's `model`, develop's ADR-1882 read); a Review 1 names none
+        named = "claude-opus-5-5" if run == 2 else None
+        assert a38_reviews.read_comment(body) == a38_reviews.Review(run, HEAD, "no_defect", 0, named)
+        title = ("First" if run == 1 else "Second") + " review with Claude Opus 5.5"
+        assert body.splitlines()[:2] == ["EN:", title]
+        assert body.count("Model number: claude-opus-5-5") == 2
+        assert texts.REMINDER in body
+        assert (declared.CONFIRMED_LINE.search(body) is not None) == (confirmed is not None)
+        assert State.of(replace(State(), writes=(write,)).json(NOW)).writes == (write,)
+
+
 def test_the_failures_of_an_older_head_are_counted_whatever_the_step() -> None:
     """ADR-1467 section 5: the most left-out failures of the head stay in the state, also while the turn runs."""
     counted = step(facts(turn_ended=False, stale=2), State())
@@ -457,6 +742,112 @@ def test_a_state_and_a_job_stored_before_the_triage_still_read() -> None:
 
 
 LIGHT = ("platform-pr-check.yml", "platform-static.yml")
+
+
+EMPTY = facts(unchanged=True, light=LIGHT, branch="feature", base="develop")
+"""A head that adds nothing to its base: the signed empty start commit of a new draft (live run of 2026-12-22)."""
+
+
+@pytest.mark.parametrize(
+    ("found", "later", "wanted"),
+    [
+        # a head without change gets no job, whatever else its facts say
+        pytest.param(EMPTY, timedelta(), (machine.OBSERVE, "no_change_yet", None), id="empty"),
+        pytest.param(replace(EMPTY, ci="failure"), timedelta(), (machine.OBSERVE, "no_change_yet", None), id="red"),
+        pytest.param(replace(EMPTY, ci="pending"), timedelta(), (machine.OBSERVE, "no_change_yet", None), id="pending"),
+        pytest.param(
+            replace(EMPTY, review1=clean(1), review2=clean(2), ci="success"),
+            timedelta(),
+            (machine.OBSERVE, "no_change_yet", None),
+            id="reviewed-and-green",
+        ),
+        pytest.param(
+            replace(EMPTY, review1=Review(machine.DEFECTS, 41, NOW)),
+            timedelta(),
+            (machine.OBSERVE, "no_change_yet", None),
+            id="findings",
+        ),
+        pytest.param(
+            replace(EMPTY, mergeable="conflict"), timedelta(), (machine.OBSERVE, "no_change_yet", None), id="conflict"
+        ),
+        pytest.param(EMPTY, timedelta(days=3), (machine.OBSERVE, "no_change_yet", None), id="days-later"),
+        # the reader has not counted the head's changed files yet: a while without a job and without a reason
+        pytest.param(
+            replace(EMPTY, unchanged=False, change_read=False),
+            machine.CARRY_WAIT,
+            (machine.OBSERVE, None, None),
+            id="unread",
+        ),
+        pytest.param(
+            replace(EMPTY, unchanged=False, change_read=False),
+            machine.CARRY_WAIT + timedelta(seconds=1),
+            (machine.REVIEW_1, None, "review_1"),
+            id="unread-too-long",
+        ),
+        # a head with a change: the normal flow
+        pytest.param(replace(EMPTY, unchanged=False), timedelta(), (machine.REVIEW_1, None, "review_1"), id="changed"),
+        pytest.param(
+            replace(EMPTY, unchanged=False, review1=clean(1)),
+            timedelta(),
+            (machine.REVIEW_2, None, "review_2"),
+            id="changed-reviewed-1",
+        ),
+        pytest.param(
+            replace(EMPTY, unchanged=False, mergeable="conflict"),
+            timedelta(),
+            (machine.CONFLICT, None, "conflict"),
+            id="changed-conflict",
+        ),
+    ],
+)
+def test_a_head_without_change_gets_no_job_and_a_head_with_one_does(
+    found: Facts, later: timedelta, wanted: tuple[str, str | None, str | None]
+) -> None:
+    """ADR-1417 addendum of 2026-12-22 (task #2407: `review_1` of the signed empty start commit of DFXswiss/agent#2041
+    at `09f9515` and #2144 at `0367779`): a head whose diff against its merge base is empty gets neither a review job
+    nor a check job; `observe` names `no_change_yet`. The head is observed at `NOW` and decided `later`."""
+    observed = step(replace(found, turn_ended=False), State())
+    assert (observed.step, observed.order) == (machine.OBSERVE, None)
+    decided = step(found, observed, later)
+    assert (decided.step, decided.wait_reason, None if decided.order is None else decided.order.kind) == wanted
+
+
+def test_the_first_change_after_an_empty_head_starts_the_normal_flow() -> None:
+    """The draft's empty start head waits in `observe`; the session's turn opening and ending keeps it there with its
+    reason; its first pushed change is a new head whose first `review_1` job names the light checks (ADR-1478)."""
+    empty = step(EMPTY, State())
+    assert (empty.step, empty.wait_reason, empty.order, empty.lit) == (machine.OBSERVE, "no_change_yet", None, False)
+    assert step(EMPTY, empty, timedelta(minutes=5)) == empty  # the same reason: nothing new to audit
+    assert State.of(empty.json(NOW)) == empty
+    busy = step(replace(EMPTY, turn_ended=False), empty, timedelta(minutes=6))
+    assert (busy.step, busy.wait_reason) == (machine.OBSERVE, "turn_open")
+    again = step(EMPTY, busy, timedelta(minutes=7))
+    assert (again.step, again.wait_reason, again.order) == (machine.OBSERVE, "no_change_yet", None)
+    pushed = step(replace(EMPTY, head=OTHER, unchanged=False), again, timedelta(minutes=8))
+    assert pushed.order is not None
+    assert (pushed.step, pushed.head, pushed.wait_reason, pushed.order.kind, pushed.order.head, pushed.order.light) == (
+        machine.REVIEW_1,
+        OTHER,
+        None,
+        "review_1",
+        OTHER,
+        LIGHT,
+    )
+    # a count that names a change after all for the same head clears the reason and gives the head's job
+    counted = step(replace(EMPTY, unchanged=False), empty, timedelta(minutes=9))
+    assert counted.order is not None
+    assert (counted.step, counted.wait_reason, counted.order.kind) == (machine.REVIEW_1, None, "review_1")
+    # a head that got its job keeps it when a count of no change comes late
+    assert step(EMPTY, delivered(counted), timedelta(minutes=10)) == delivered(counted)
+
+
+def test_every_wait_reason_is_one_the_audit_takes() -> None:
+    """The hub audits each new wait reason as `task.mode_driver {reason}`: every reason of `machine.WAITS`,
+    `no_change_yet` included, is in the audit's enum of the hub's detail schema and of the contract."""
+    [schema] = DETAIL_SCHEMAS["task.mode_driver"]["properties"]["reason"]
+    contract = json.loads((ROOT / "contracts/audit/task.mode_driver.json").read_text(encoding="utf-8"))
+    assert set(machine.WAITS) <= set(schema["enum"])
+    assert set(machine.WAITS) <= set(contract["properties"]["reason"]["enum"])
 
 
 def test_the_first_review_1_job_of_a_head_starts_its_light_checks() -> None:
@@ -942,7 +1333,9 @@ def test_the_job_of_a_scoped_review_1_names_its_scope() -> None:
     assert "earlier review comments" not in plain
     assert plain.endswith("- (none: no file of the pull request changed since then)")
     unscoped = texts.review_prompt(_order("review_1", run=1), REPO, 7)
-    assert unscoped == texts.REVIEW_PROMPT.format(title="Review 1", run=1, repo=REPO, number=7, head=HEAD)
+    fixed = texts.REVIEW_PROMPT.format(title="Review 1", run=1, repo=REPO, number=7, head=HEAD)
+    # Review 1's subagent of the profile `review` answers with its comment (amendment of 2026-12-23)
+    assert unscoped == fixed.replace(texts.REVIEW2_POSTING.format(run=1), texts.REVIEW2_ANSWER.format(run=1))
 
 
 def _order(kind: str, **params: object) -> Order:
@@ -966,7 +1359,7 @@ def test_every_job_has_the_hub_s_text() -> None:
     assert quality in review1
     # today's loop: findings go to the session, the comment only without a defect
     assert "If you find any defect, post nothing on GitHub" in review1
-    assert all(line in review1 for line in texts.REVIEW_LOOP)
+    assert all(line in review1 for line in texts.REVIEW_LOOP[:-1])
     review2 = texts.text(_order("review_2", run=2, comments=(101,), labels=("x", "ci"), report=True), REPO, 7)
     assert "(comment 101)" in review2
     assert '["x", "ci"]' in review2
@@ -1056,3 +1449,156 @@ def test_every_question_names_its_reason() -> None:
         assert words in text
         assert "human.question" in text
     assert set(reasons) == set(machine.REASONS)
+
+
+def test_no_review_is_ordered_while_the_merge_state_is_unknown() -> None:
+    """Evidence run of #2149 (2026-12-22, head bc96745): the hub ordered Review 1 on a head that conflicted with the
+    moved base, because an `unknown` merge state (no answer yet after the push, or one for an older head or base tip)
+    counted as clean. Now no review job while it is unknown: the machine waits with `merge_unknown`, a conflict once
+    known is the job `conflict` (ADR-1469), and a clean one orders the review."""
+    unknown = facts(mergeable="unknown")
+    waiting = step(unknown, State())
+    assert (waiting.step, waiting.order, waiting.wait_reason) == (machine.OBSERVE, None, machine.MERGE_UNKNOWN)
+    assert step(unknown, waiting, timedelta(minutes=5)) == waiting  # the same reason: nothing new to audit
+    conflict = step(facts(mergeable="conflict"), waiting, timedelta(minutes=6))
+    assert conflict.order is not None
+    assert (conflict.step, conflict.order.kind, conflict.wait_reason) == (machine.CONFLICT, "conflict", None)
+    reviewed = step(facts(), waiting, timedelta(minutes=6))
+    assert reviewed.order is not None
+    assert (reviewed.step, reviewed.order.kind, reviewed.wait_reason) == ("review_1", "review_1", None)
+    # Review 2 after a clean Review 1 waits too, and so does the second start of a review
+    second = step(facts(mergeable="unknown", review1=clean(1)), State())
+    assert (second.order, second.wait_reason) == (None, machine.MERGE_UNKNOWN)
+    again = step(unknown, delivered(reviewed), machine.REVIEW_WAIT + timedelta(hours=1))
+    assert again.order == delivered(reviewed).order  # no second start of Review 1 on an unknown merge state
+    assert (again.step, again.tries, again.wait_reason) == ("review_1", 1, machine.MERGE_UNKNOWN)
+    assert machine.MERGE_UNKNOWN in machine.WAITS
+    # the wait is bounded (Round 1 of #2159): after `MERGE_WAIT` from its start the session merges the base
+    assert waiting.merge_since == NOW
+    assert State.of(waiting.json(NOW)) == waiting
+    held = step(unknown, waiting, machine.MERGE_WAIT)
+    assert (held.order, held.wait_reason, held.merge_since) == (None, machine.MERGE_UNKNOWN, NOW)
+    merging = step(unknown, waiting, machine.MERGE_WAIT + timedelta(seconds=1))
+    assert merging.order is not None
+    assert (merging.step, merging.order.kind, merging.order.reason, merging.rounds, merging.merge_since) == (
+        machine.CONFLICT,
+        "conflict",
+        machine.MERGE_UNKNOWN,
+        1,
+        None,
+    )
+    text = texts.text(merging.order, REPO, 7)
+    assert f"for {int(machine.MERGE_WAIT.total_seconds() // 60)} minutes, so the hub orders no review" in text
+    assert "2. When github.merge_base lists no conflict" in text
+    assert "3. Commit with merge: true" in text
+    # the base merge is given once: the machine waits for its push, then asks the person (`no_push`)
+    merged = delivered(merging)
+    assert step(unknown, merged, machine.FIX_WAIT) == replace(merged, wait_reason=None)
+    asked = step(unknown, merged, machine.FIX_WAIT + timedelta(seconds=1))
+    assert asked.order is not None
+    assert (asked.order.kind, asked.order.reason) == ("ask", "no_push")
+    # a state known meanwhile orders the review, the wait's start cleared with it
+    known = step(facts(), merged, timedelta(minutes=1))
+    assert known.order is not None
+    assert (known.order.kind, known.merge_since) == ("review_1", None)
+    # the turn that runs meanwhile keeps the wait's start
+    busy = step(facts(mergeable="unknown", turn_ended=False), waiting, timedelta(minutes=1))
+    assert (busy.wait_reason, busy.merge_since) == (machine.TURN_OPEN, NOW)
+    # the audit takes the reason, in the hub's detail schema and in the contract
+    [schema] = DETAIL_SCHEMAS["task.mode_driver"]["properties"]["reason"]
+    contract = json.loads((ROOT / "contracts/audit/task.mode_driver.json").read_text(encoding="utf-8"))
+    assert set(machine.WAITS) <= set(schema["enum"]) == set(contract["properties"]["reason"]["enum"])
+
+
+def _unknown_again(waiting: State, known: Facts, unknown: Facts) -> None:
+    """The wait `merge_unknown` began at `NOW`; the state is known at +5 minutes (`known`, a pass that orders no
+    review), unknown again at +21 minutes (`unknown`): the known state ended the first wait, so the second one starts
+    at +21 and gives no base merge before its own `MERGE_WAIT` (Review 2 of #2159)."""
+    assert (waiting.wait_reason, waiting.merge_since) == (machine.MERGE_UNKNOWN, NOW)
+    seen = step(known, waiting, timedelta(minutes=5))
+    assert seen.merge_since is None
+    assert seen.wait_reason != machine.MERGE_UNKNOWN
+    again = step(unknown, seen, timedelta(minutes=21))
+    assert again.order == seen.order  # no base merge with a false "15 minutes"
+    assert (again.wait_reason, again.merge_since) == (machine.MERGE_UNKNOWN, NOW + timedelta(minutes=21))
+    later = step(unknown, again, timedelta(minutes=21) + machine.MERGE_WAIT + timedelta(seconds=1))
+    assert later.order is not None
+    assert (later.order.kind, later.order.reason) == ("conflict", machine.MERGE_UNKNOWN)
+
+
+def test_a_merge_state_known_while_the_turn_runs_ends_the_wait() -> None:
+    """Review 2 of #2159: the start and the reason of the wait `merge_unknown` are cleared as soon as the merge state is
+    known, not only by a new job - here while the session's turn runs, which decides nothing else (`_merge_known`)."""
+    unknown = facts(mergeable="unknown")
+    _unknown_again(step(unknown, State()), facts(turn_ended=False), unknown)
+
+
+def test_a_merge_state_known_while_the_head_awaits_its_scope_ends_the_wait() -> None:
+    """Review 2 of #2159: a known merge state while the newly observed head awaits the hub's scope of Review 1
+    (`_awaits_carry`, within `CARRY_WAIT`) gives no review job, and ends the wait all the same."""
+    unknown = facts(mergeable="unknown")
+    _unknown_again(step(unknown, State()), facts(scopable=True, scope_on=True), unknown)
+
+
+def test_a_merge_state_known_while_review_2_is_unread_ends_the_wait() -> None:
+    """Review 2 of #2159: a known merge state while the head's Review 2 waits for its model to be read
+    (`Facts.review2_unread`) gives no review job, and ends the wait all the same."""
+    review2 = facts(mergeable="unknown", review1=clean(1))
+    _unknown_again(step(review2, State()), facts(review1=clean(1), review2_unread=True), review2)
+
+
+def test_a_merge_state_known_under_the_reason_turn_open_ends_the_wait() -> None:
+    """Review 2 of #2159 at 02e81c6: the wait `merge_unknown` whose reason the open turn replaced (`turn_open`) keeps
+    its start; a known state seen while the turn still runs clears that start and leaves the reason `turn_open`
+    (`_merge_known`, the arm without the reason `merge_unknown`), so a later `unknown` waits anew."""
+    unknown = facts(mergeable="unknown")
+    waiting = step(unknown, State())
+    assert (waiting.wait_reason, waiting.merge_since) == (machine.MERGE_UNKNOWN, NOW)
+    busy = step(facts(mergeable="unknown", turn_ended=False), waiting, timedelta(minutes=1))
+    assert (busy.wait_reason, busy.merge_since) == (machine.TURN_OPEN, NOW)
+    known = step(facts(turn_ended=False), busy, timedelta(minutes=5))
+    assert (known.wait_reason, known.merge_since, known.order) == (machine.TURN_OPEN, None, None)
+    later = NOW + machine.MERGE_WAIT + timedelta(minutes=6)  # past the first wait's bound
+    again = step(unknown, known, later - NOW)
+    assert (again.order, again.wait_reason, again.merge_since) == (None, machine.MERGE_UNKNOWN, later)
+
+
+def test_the_first_review_1_job_of_a_new_head_names_the_light_checks() -> None:
+    """ADR-1478 as amended on 2026-12-23 (evidence run of #2149, head 123f23a): the head's first `review_1` job is its
+    only one that names the light checks, so it must name them whenever the facts name them."""
+    lit = facts(light=("platform-pr-check.yml", "platform-static.yml"), branch="feature", base="develop")
+    first = step(lit, State())
+    assert first.order is not None
+    assert (first.order.kind, first.order.light, first.order.branch, first.lit) == (
+        "review_1",
+        ("platform-pr-check.yml", "platform-static.yml"),
+        "feature",
+        True,
+    )
+    again = step(lit, delivered(first), machine.REVIEW_WAIT + timedelta(seconds=1))
+    assert again.order is not None
+    assert (again.order.kind, again.order.light) == ("review_1", ())  # the head's later jobs name none
+    text = texts.text(first.order, "DFXswiss/agent", 7)
+    for workflow in first.order.light:
+        call = (
+            f'{{"repo": "DFXswiss/agent", "workflow": "{workflow}", "ref": "feature", "inputs": {{"pr": "7", "head":'
+            f' "{HEAD}"}}}}'
+        )
+        assert call in text  # every dispatch names `pr` and `head`; the light workflows require `head`
+
+
+def test_the_review_1_subagent_answers_and_the_session_posts_its_comment() -> None:
+    """Evidence run of #2149: the `review_1` job told its subagent to post the A38 comment, which the profile `review`
+    refuses (`github.comment`), so the session posted it unasked. The job now says what the job `review_2` says: the
+    subagent of the profile `review` answers with the comment, and the session posts it unchanged with
+    `"a38_review": true` (ADR-1417 section 6, amendment of 2026-12-23)."""
+    for order in (_order("review_1", run=1), _order("review_1", run=1, scope=scoped())):
+        text = texts.text(order, REPO, 7)
+        assert 'Request subagent.request with an explicit model_id, the profile "review", the purpose' in text
+        assert texts.REVIEW2_ANSWER.format(run=1) in text
+        assert texts.REVIEW2_POSTING.format(run=1) not in text
+        assert texts.REVIEW2_LOOP[-1] in text
+        assert texts.REVIEW_LOOP[-1] not in text
+    assert texts.REVIEW2_ANSWER.format(run=1) in texts.run_prompt(1, REPO, 7, HEAD, None)
+    assert texts.answers(1, REPO, None)
+    assert not texts.answers(2, REPO, None)  # a Review 2 outside the policy keeps the job before it

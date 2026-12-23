@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["credential_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["cause", "text"],
+    ["blocker", "text"],
+    ["since", "timestamp with time zone"],
+    ["fetched_at", "timestamp with time zone"],
+    ["device_id", "uuid"]
+  ],
+  "indexes": [
+    "(owner_id)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "what a subscription needs before it can be measured again (SUB-NEED, migration 0052)"
+    ],
+    "indexes": [
+      "SUB-NEED, migration 0052"
+    ]
+  }
+}

@@ -4,7 +4,7 @@
 The hub writes every text and decides who gets it; this device writes no text and judges nothing. It fetches the hub's
 notices for the sessions it runs, hands each one's text unchanged to its session and reports what happened.
 
-- **Fetch** (`fetch`, on the hint `notice_now` and with the branch keeper's tick for a lost hint, `run`):
+- **Fetch** (`fetch`, on the hint `notice_now` and with the watch's tick `events.TICK_S` for a lost hint, `run`):
   `GET /v1/device/notices` answers `{notices: [...]}`, each `{id, kind, session_id, prompt_id, text, line, covers}`
   (`notice_of`), only of sessions this device runs. A malformed notice, or a hub without the route (an older one), hands
   nothing.
@@ -15,7 +15,12 @@ notices for the sessions it runs, hands each one's text unchanged to its session
   `held` while the session cannot take it now; the hub lists a held notice again. Each outcome is reported once while
   the hub lists the notice. It counts as told only when the hub took it or answered that the notice is no longer open
   (`404`); after any other refusal or a hub that cannot be reached it is reported with a later fetch, after a refusal
-  with `Retry-After` (`429`, `5xx`) not before the hub's time, and a delivered notice is never handed twice.
+  with `Retry-After` (`429`, `5xx`) not before the hub's time, and a delivered notice is never handed twice. The
+  `delivered` of a moved-target answer (`delivery.REPORT_UNLISTED`) is reported until the hub took it, also once the
+  hub no longer lists it - its session took the prompt and works -, so the session's audit names the delivery and the
+  hub's bound of answers in a row need not wait for it longer than its hold (`DELIVERY_HOLD_MAX` of
+  `agent_hub.movedtarget.store`, after which the hub counts the answer as delivered anyway); every other kind is
+  forgotten with its listing.
 
 Nothing is logged with a text.
 """

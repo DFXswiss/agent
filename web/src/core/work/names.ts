@@ -16,7 +16,7 @@ import type { ScopeEvents } from '../store/slices/events';
 import { orgEntry } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
 import { isRecord } from '../registry';
-import { pullOnce, type TasksContext } from '../tasks/pull';
+import { pullEvents, pullOnce, type TasksContext } from '../tasks/pull';
 
 export const TOPIC_KEY_KIND = 'topic.key';
 export const TYPE_KIND = 'type.profile';
@@ -47,12 +47,12 @@ export interface WorkNames {
 const isName = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 60 && !/[\r\n]/.test(value);
 
+/** A body of `topic.key` as the sidebar names it: the one check `topicKeyBody` (end of this module), which the agent
+ *  tool's `taskkeys.fits` mirrors and the settings of a topic share, so every reader takes the same newest body in
+ *  form. */
 function topicKey(body: unknown): TopicKey | null {
-  if (!isRecord(body) || typeof body.key !== 'string' || !PREFIX_RE.test(body.key)) return null;
-  const former = Array.isArray(body.former_keys) ? body.former_keys : null;
-  if (former === null || former.length > 10) return null;
-  if (!former.every((item) => typeof item === 'string' && PREFIX_RE.test(item) && item !== body.key)) return null;
-  return { key: body.key, former: former as string[] };
+  const found = topicKeyBody(body);
+  return found === null ? null : { key: found.key, former: found.former };
 }
 
 function statusNames(body: unknown): [string, string][] | null {
@@ -96,18 +96,27 @@ export const selectWorkNames =
     return scope === undefined ? NO_NAMES : namesOf(scope);
   };
 
+/** Whether the signed-in person can open the sealed events of `org` (invariant 16), told apart from not knowing yet:
+ *  `unknown` while the person or the verified log is not read, `readable` with the organization scope, `none` without
+ *  it (a support person of a released workgroup). The one check of it; `orgSealed` is its yes-or-no form. */
+export const orgScope =
+  (org: string) =>
+  (state: StoreState): 'unknown' | 'readable' | 'none' => {
+    const user = state.me.userId;
+    const log = orgEntry(state.orgs, org).log;
+    if (user === null || log === null) return 'unknown';
+    return log.state.canRead(user, ORG, org) ? 'readable' : 'none';
+  };
+
 /**
  * Whether the signed-in person can open the sealed events of `org` (invariant 16): a member whose verified log gives
  * them the organization scope. A support person of a released workgroup, a person whose log is not verified yet and a
- * signed-out browser cannot.
+ * signed-out browser cannot (`orgScope` `readable`).
  */
 export const orgSealed =
   (org: string) =>
-  (state: StoreState): boolean => {
-    const user = state.me.userId;
-    const log = orgEntry(state.orgs, org).log;
-    return user !== null && log !== null && log.state.canRead(user, ORG, org);
-  };
+  (state: StoreState): boolean =>
+    orgScope(org)(state) === 'readable';
 
 /**
  * Pulls the key prefixes, the names of the own types and the names of the workflows' statuses of `org` once per
@@ -115,6 +124,13 @@ export const orgSealed =
  */
 export function loadWorkNames(context: TasksContext, org: string): Promise<number> {
   return pullOnce(context, org, org, { kinds: [TOPIC_KEY_KIND, TYPE_KIND, WORKFLOW_KIND], pages: NAME_PAGES });
+}
+
+/** Reads the key prefixes of the topics of `org` again (newest pages first): at every visit of a page that shows them -
+ *  the list of topics and the shell of a topic (WM-18; 06-web.md section 12.2a). Only while the hub has work management
+ *  on and only for a reader of the organization's scope. */
+export function readTopicKeys(context: TasksContext, org: string): Promise<number> {
+  return pullEvents(context, org, org, { kinds: [TOPIC_KEY_KIND], pages: NAME_PAGES });
 }
 
 /** The name of a resolution of the organization (ADR-906 section 1): read only by the status button (WM-08). */
@@ -183,4 +199,20 @@ export function topicsOfPrefix(names: WorkNames, prefix: string): { current: str
     else if (key.former.includes(prefix)) former.push(topic);
   }
   return { current: current.sort(), former: former.sort() };
+}
+
+/** The former prefixes a topic's key keeps at most (`body_topic_key`, `agent_platform.taskkeys.FORMER_MAX`). */
+export const FORMER_MAX = 10;
+
+/** The body of a `topic.key` event in its contract, as the agent tool checks it (`agent_platform.taskkeys.fits`): the
+ *  two fields `key` and `former_keys`, the former prefixes each once, at most `FORMER_MAX`, none of them the key; else
+ *  null - a member wrote it, the hub cannot check a sealed body, so one that does not fit is no prefix. */
+export function topicKeyBody(body: unknown): { key: string; former: string[] } | null {
+  if (!isRecord(body) || Object.keys(body).length !== 2 || typeof body.key !== 'string') return null;
+  if (!PREFIX_RE.test(body.key) || !Array.isArray(body.former_keys) || body.former_keys.length > FORMER_MAX)
+    return null;
+  const former = body.former_keys;
+  if (!former.every((item) => typeof item === 'string' && PREFIX_RE.test(item) && item !== body.key)) return null;
+  if (new Set(former).size !== former.length) return null;
+  return { key: body.key, former: former as string[] };
 }

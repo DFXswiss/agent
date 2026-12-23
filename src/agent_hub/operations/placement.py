@@ -7,14 +7,16 @@ already holds the global audit lock (`agent_hub.operations.register`), so two re
 - a child of a test workgroup (ADR-112, `hub.wg_vm_policy.vm_per_task`) shares its parent's VM, made for their task
   alone, and always stays with its parent; so does a child of a task that holds a dedicated Mac (ADR-325: the Mac is
   in the stock of the parent's device and steered by its runner; the same condition as the release decision of
-  ADR-631 section 5 uses);
+  ADR-631 section 5 uses) - except a child with its own program, which is denied there (below);
 - otherwise the candidates are the scheduler's for the task (`agent_hub.scheduler.load.inputs` with its owner; a
   device chosen for the task by hand binds no child to it, rule E-78 point 6) that are eligible as the scheduler
   judges them (`agent_hub.capacity.room.eligible`: online, at or above the minimum runner version, with the keys of
   the workgroup's scope and the owner's credential key, paid, with a fresh load score and a free place), in one order
   for every candidate (`order`): the least strained first (`agent_hub.scheduler.core.room_key`, ADR-1284: VMs wait in
   its queue, or it has no free VM slot and no ready pool VM), then the scheduler's order among equals (the smallest
-  occupancy once it takes the child, then the lowest load score, then the turn of the decision's round, ADR-1452);
+  occupancy once it takes the child, then the lowest load score - or, while the switch `placement_free_figure` is on
+  and every eligible device has a free figure, that figure, the freer first, ADR-2020 D-2020-15, ML-22 - then the turn
+  of the decision's round, ADR-1452);
 - the child goes to the first candidate in that order that may take it (`usable`: the parent's device, or another
   device when both runners announced `capacity.move`, below) and has **room** for it - which says that it is not
   **short** either: a short device's capacity warning is on (`agent_hub.capacity.room.is_short`), and a device whose
@@ -46,6 +48,32 @@ tied to the parent's device is protocol or ownership, never the order:
   to its parent's device: the parent's runner starts only a child it requested itself (`subagent_not_requested`), so
   that device is no candidate of a placement after the registration until a runner feature lets it start a child the
   hub placed there (ADR-1774 gap V5 (a), open).
+
+**The switch `child_anywhere`** (ADR-2020 package ML-17, ADR-1774 gap V5, `agent_hub.scheduler.load.child_anywhere`):
+everything above holds while the hub switch is on - in `dev`, and in `stg` and `prd` only after the acceptance of
+ADR-1774 section 6 on two devices has passed, the condition whose absence made #2036 revert #1845. While it is off,
+`device_for` decides as before it (`_beside_parent`) and never answers `Waits`:
+
+- the candidates and their order are the same, but the parent's device keeps the child while it is a candidate with
+  room that is not strained (`room_key` is `NOT_STRAINED`) and is as little occupied as the best other candidate with
+  room (`balance_key`: the strain, the occupancy once it takes the child, then - by ML-22 - the free figure; a tie
+  keeps the child with its parent);
+- else the first other candidate with room whose runner announced `capacity.move`; with none, the parent's device -
+  also a full one - except below the minimum runner version or for a child with its own program (None);
+- a bound child (`_bound`) and a parent without `capacity.move` stay with the parent's device, under the same two
+  exceptions.
+
+The sweep places a first child that waits without a device only while the switch is on
+(`agent_hub.scheduler.reschedule`); off, no such child is created.
+
+**A child with its own program** (a review subagent of the second program, ADR-1882 decision 4, and its amendment
+"the reviewer never starts on its parent's device" of 2026-12-21): never the parent's device - not in the order, not
+for a bound task (test workgroup, dedicated Mac) or a parent without `capacity.move` - because the parent's runner
+starts a kept child from the registration answer, which names no program. Only another candidate that announced the
+program's runtime and `capacity.move`; without another candidate that runs it, and for a bound task or a parent
+without `capacity.move`, `device_for` answers None and the registration denies the request (`model_not_allowed`); with
+one that runs it but none usable with room now it answers `Waits` with `routable` False, denied `workvm_unavailable`.
+No child exists in either case.
 
 **Protocol compatibility** (ADR-1284 decision 6, no switch): a child goes elsewhere only when the parent's device and
 the child's both announced `capacity.move` (`agent_hub.device.features.CAPACITY_MOVE`): an older runner's parser refuses
@@ -88,8 +116,10 @@ moved sessions without a VM).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
+from fractions import Fraction
 from typing import Any, cast
 from uuid import UUID
 
@@ -98,13 +128,17 @@ import psycopg
 from agent_hub.capacity import room as capacity_room
 from agent_hub.device import runner_version
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, TASK_MODEL, announced, outdated_devices
-from agent_hub.scheduler import load
+from agent_hub.scheduler import load, occupancy
 from agent_hub.scheduler.core import (
     CAPACITY_EXHAUSTED,
     DEVICE_OUTDATED,
+    NOT_STRAINED,
     Candidate,
+    Fit,
     NoPlacement,
     choose,
+    free_key,
+    free_ordered,
     room_key,
 )
 from agent_hub.sessions.taskstate import TaskRow
@@ -128,6 +162,22 @@ def booked_mib(connection: Connection, device_id: UUID | str) -> int:
         (device_id,),
     ).fetchone()
     return int(cast(tuple[int], row)[0]) * CHILD_MIB
+
+
+def booked_many(connection: Connection, device_ids: list[str]) -> dict[str, int]:
+    """`booked_mib` of several devices in one statement (`agent_hub.capacity.room.booked_many`): the same children,
+    counted per device; a device without one is absent."""
+    if not device_ids:
+        return {}
+    rows = connection.execute(
+        "SELECT c.device_id::text, count(*) FROM hub.session c LEFT JOIN hub.device_presence d"
+        " ON d.device_id = c.device_id WHERE c.device_id = ANY(%s::uuid[]) AND c.parent_session_id IS NOT NULL"
+        " AND c.state NOT IN ('stopping', 'stopped', 'failed') AND NOT EXISTS (SELECT 1 FROM hub.session_transition t"
+        " WHERE t.session_id = c.id AND t.state = 'vm_ready' AND d.last_heartbeat_at > t.received_at)"
+        " GROUP BY c.device_id",
+        (device_ids,),
+    ).fetchall()
+    return {str(row[0]): int(row[1]) * CHILD_MIB for row in rows}
 
 
 def room(connection: Connection, item: Candidate, now: datetime) -> bool:
@@ -193,30 +243,53 @@ def device_for(
     when no usable eligible device has room for it now (it waits without a device, or - `routable` False - the request
     is denied); None whenever the parent's device does not run the task's chosen model (`outdated_parent`), for a child
     that takes the subagent setting (`setting`) has not announced `model.access_order` (`outdated_for_setting`), or
-    holds a bound child below the minimum runner version or without the child's program: the request is refused.
+    holds a bound child below the minimum runner version or of its own program: the request is refused.
     `runtime`: the child runs another program than its task (a review subagent of the second program, ADR-1882,
-    `agent_hub.agents.review_child`) and goes only to a device that announced that program's runtime - the parent's
-    device only when it announced it; with no candidate that runs it the answer is None (`model_not_allowed`, as
-    ADR-1882 refuses it), and such a child never waits without a device (`other_mover` asks only for another device of
-    `capacity.move`, not for one that runs the child's program, so such a child could wait for a device that never
-    starts it), so with candidates that run it but none usable with room the request is denied as well (`Waits`,
-    `routable` False: `workvm_unavailable`)."""
+    `agent_hub.agents.review_child`) and goes only to another device that announced that program's runtime and takes a
+    remote child (`capacity.move`), never to the parent's device (ADR-1882, amendment "the reviewer never starts on its
+    parent's device" of 2026-12-21: the parent's runner would start it without its program); with no other candidate
+    that runs it the answer is None (`model_not_allowed`, as ADR-1882 refuses it), and such a child never waits without
+    a device (`other_mover` asks only for another device of `capacity.move`, not for one that runs the child's program,
+    so such a child could wait for a device that never starts it), so with candidates that run it but none usable with
+    room the request is denied as well (`Waits`, `routable` False: `workvm_unavailable`). That is `_by_order` while the
+    switch `child_anywhere` is on; off, the decision is `_beside_parent`'s, never `Waits` (module docstring)."""
+    decide = _by_order if load.child_anywhere() else _beside_parent
+    return decide(connection, task, parent_device, now, online_seconds, setting=setting, runtime=runtime)
+
+
+def _by_order(
+    connection: Connection,
+    task: TaskRow,
+    parent_device: UUID,
+    now: datetime,
+    online_seconds: int,
+    *,
+    setting: bool = False,
+    runtime: str | None = None,
+) -> UUID | Waits | None:
+    """`device_for` while the switch `child_anywhere` is on (module docstring, rule E-92)."""
     outdated = outdated_parent(connection, task, parent_device)
     if outdated or (setting and outdated_for_setting(connection, parent_device)):
         return None
     # KONZEPT E-89: a parent device below the minimum runner version takes no child (it is no eligible candidate)
     old = below_minimum(connection, parent_device)
-    parent_runs = runtime is None or announced(connection, parent_device, runtime)
+    # a child of its own program never stays with its parent (ADR-1882, amendment "the reviewer never starts on its
+    # parent's device" of 2026-12-21): the parent's runner starts a child it keeps before any device state lists it,
+    # from the registration answer, which names no program - it would start the task's program on the child's model
+    # and refuse it (`model_not_served`); another device starts the child from its entry of the device state, which
+    # names its program and model
+    parent_runs = runtime is None
     if _bound(connection, task):
         # a child in its task's one shared VM, or of a task whose dedicated Mac the parent's device steers: no
         # independent VM placed by load (module docstring, ADR-1774 gap V5 (b), open); refused below the minimum
-        # runner version or on a parent without the child's program (ADR-1882)
+        # runner version and for a child of its own program, which never stays with its parent (above)
         return None if old or not parent_runs else parent_device
     # an older parent's runner refuses `child_elsewhere` (ADR-1284 decision 6): only its own device is usable for it
     moving = announced(connection, parent_device, CAPACITY_MOVE)
     if not moving and not parent_runs:
-        return None  # its only usable device does not run the child's program (ADR-1882)
-    # only devices that run the task's program (ADR-1027, `load.with_runtime`): the parent's device runs it already
+        return None  # its only usable device is the parent's, which never takes a child of its own program (ADR-1882)
+    # only devices that run the task's program (ADR-1027) and, for a child of its own program, that program's runtime
+    # (`load.with_runtime`, ADR-1882); the parent's device is a candidate only for a child of the task's program
     found = load.for_model(
         connection,
         load.inputs(connection, task.wg_id, now, online_seconds, owner=task.owner_id, task=task.id),
@@ -224,8 +297,10 @@ def device_for(
     )
     candidates = _for_setting(connection, found.candidates) if setting else found.candidates
     candidates = load.with_runtime(connection, candidates, runtime)  # the child's own program (ADR-1882)
+    if not parent_runs:
+        candidates = [item for item in candidates if item.device_id != str(parent_device)]
     if runtime is not None and not candidates:
-        return None  # no device of the workgroup runs the child's program: refused as ADR-1882 refuses it
+        return None  # no other device of the workgroup runs the child's program: refused as ADR-1882 refuses it
     # ADR-1452: the occupancy of now and the decision's round (the registration holds the audit lock already, so the
     # lock costs nothing)
     candidates = load.refreshed(connection, candidates)
@@ -311,3 +386,98 @@ def usable(
     others = [item.device_id for item in ordered if item.device_id != own]
     older = set(outdated_devices(connection, others, CAPACITY_MOVE))
     return [item for item in ordered if item.device_id == own or item.device_id not in older]
+
+
+def _beside_parent(
+    connection: Connection,
+    task: TaskRow,
+    parent_device: UUID,
+    now: datetime,
+    online_seconds: int,
+    *,
+    setting: bool = False,
+    runtime: str | None = None,
+) -> UUID | None:
+    """`device_for` while the switch `child_anywhere` is off (module docstring, "The switch"): the decision before
+    ML-17, unchanged - the parent's device keeps the child while it has room, is not strained and is as little
+    occupied as the best other candidate with room, else the first other candidate with room, else the parent's
+    device; None whenever the parent's device does not run the task's chosen model (`outdated_parent`) or, for a child
+    that takes the subagent setting (`setting`), has not announced `model.access_order` (`outdated_for_setting`): the
+    request is refused. `runtime`: the child runs another program than its task (a review subagent of the second
+    program, ADR-1882, `agent_hub.agents.review_child`) and goes only to another device that announced that program's
+    runtime and takes a remote child (`capacity.move`), never to the parent's device (ADR-1882, amendment "the reviewer
+    never starts on its parent's device" of 2026-12-21: the parent's runner would start it without its program), else
+    None."""
+    if outdated_parent(connection, task, parent_device):
+        return None
+    if setting and outdated_for_setting(connection, parent_device):
+        return None
+    # KONZEPT E-89: a parent device below the minimum runner version takes no child, also not as a fallback
+    old = below_minimum(connection, parent_device)
+    # a child of its own program never stays with its parent (ADR-1882, amendment "the reviewer never starts on its
+    # parent's device" of 2026-12-21): the parent's runner starts a child it keeps from the registration answer, which
+    # names no program - it would start the task's program on the child's model; another device starts the child from
+    # its entry of the device state, which names its program and model
+    parent_runs = runtime is None
+    if _bound(connection, task) or not announced(connection, parent_device, CAPACITY_MOVE):
+        # an older parent's runner refuses `child_elsewhere` (ADR-1284 decision 6): the child stays with its parent,
+        # or, on a parent below the minimum runner version or for a child of its own program, is refused
+        return None if old or not parent_runs else parent_device
+    # only devices that run the task's program (ADR-1027) and, for a child of its own program, that program's runtime
+    # (`load.with_runtime`, ADR-1882); the parent's device is a candidate only for a child of the task's program
+    found = load.for_model(
+        connection,
+        load.inputs(connection, task.wg_id, now, online_seconds, owner=task.owner_id, task=task.id),
+        load.task_model(connection, task.id),
+    )
+    candidates = _for_setting(connection, found.candidates) if setting else found.candidates
+    candidates = load.with_runtime(connection, candidates, runtime)  # the child's own program (ADR-1882)
+    if not parent_runs:
+        candidates = [item for item in candidates if item.device_id != str(parent_device)]
+    # ADR-1452: the occupancy of now (the registration holds the audit lock already, so the lock costs nothing)
+    candidates = load.refreshed(connection, candidates)
+    # the least strained first (`room_key`, ADR-1284), the scheduler's order among equals - the smallest occupancy
+    # once it takes the child (ADR-1452) - (the sort is stable)
+    judged = sorted(capacity_room.eligible(candidates, now), key=lambda pair: room_key(*pair))
+    weights = occupancy.weights({item.device_id: item.cores for item, _fit in judged})
+    # ML-22: among equal occupancies the freer device, while every eligible one has a free figure (`core.free_ordered`)
+    by_free = free_ordered(item for item, _fit in judged)
+    own = str(parent_device)
+    parent = next(
+        (
+            (item, fit)
+            for item, fit in judged
+            if item.device_id == own and room_key(item, fit) == NOT_STRAINED and room(connection, item, now)
+        ),
+        None,
+    )
+    # a child elsewhere only on a device whose runner takes a remote child (`capacity.move`)
+    older = set(outdated_devices(connection, [item.device_id for item, _fit in judged], CAPACITY_MOVE))
+    other = next(
+        (
+            (item, fit)
+            for item, fit in judged
+            if item.device_id != own and item.device_id not in older and room(connection, item, now)
+        ),
+        None,
+    )
+    if parent is not None and (
+        other is None or balance_key(parent, weights, by_free=by_free) <= balance_key(other, weights, by_free=by_free)
+    ):
+        return parent_device  # the parent's device is as little occupied as any other: the child stays with it
+    if other is not None:
+        return UUID(other[0].device_id)
+    return None if old or not parent_runs else parent_device
+
+
+def balance_key(
+    pair: tuple[Candidate, Fit], weights: Mapping[str, int], *, by_free: bool = False
+) -> tuple[tuple[int, int, int], Fraction, int]:
+    """How strained a device is for the child (`room_key`), its occupancy once it takes the child (ADR-1452,
+    `occupancy.after`) and, when the decision orders by the free figure (`by_free`, `core.free_ordered`, ADR-2020
+    D-2020-15, ML-22), that figure, the freer first: the parent's device keeps the child unless another device is less
+    strained, less occupied or, at equal occupancy, freer. Without `by_free` the last place is 0 for every device, so
+    the parent keeps the child at equal occupancy, as before."""
+    item, fit = pair
+    free = free_key(item, 0, by_free=by_free)
+    return room_key(item, fit), occupancy.after(item.occupancy, weights.get(item.device_id, 1)), free

@@ -16,10 +16,10 @@ untouched. A waiting child attempt after a refusal for capacity (`agent_hub.sess
 device the filter of its creation lets through (`child_retry.fitting`: announced `subagent.retry`, not its parent's
 device, room for a child, the subagent setting, and for a review child of its own program (ADR-1882) the program's
 runtime); without one it waits on and its task is left as it is. So does a first child that waits since its
-registration (rule E-92, `agent_hub.operations.placement.Waits`; its device needs `capacity.move` instead of
-`subagent.retry`) - and once its `subagent.request` ended, no device will start it, so the hub ends it `stopped`
-(`child_retry.orphaned`), which also releases its parent's task. Each session
-is handled in its own short transaction under the lock order of the tasks area (task row, then session row); a session
+registration (rule E-92, `agent_hub.operations.placement.Waits`, only while the switch `child_anywhere` is on; its
+device needs `capacity.move` instead of `subagent.retry`) - and once its `subagent.request` ended, no device will start
+it, so the hub ends it `stopped` (`child_retry.orphaned`), which also releases its parent's task. Each session is
+handled in its own short transaction under the lock order of the tasks area (task row, then session row); a session
 that got a device or ended meanwhile is skipped. The effects go out after each commit.
 """
 
@@ -95,8 +95,12 @@ def reschedule(context: Any, wg_ids: Iterable[UUID], *, children: bool = True) -
             session = cast(SessionRow, lock_session(connection, session_id))
             if task.state == "closed" or session.device_id is not None or session.state != "requested":
                 continue
-            # a waiting child (an attempt, or a first child that waits since its registration), read once
+            # a waiting child (an attempt, or a first child that waits since its registration), read once; a first
+            # child only while the switch `child_anywhere` is on (ML-17): off, none is created (`placement.device_for`)
+            # and a session that looks like one is handled as before, like a main session
             child = child_retry.waiting(connection, session_id)
+            if child is not None and not child.attempt and not load.child_anywhere():
+                child = None
             if child is not None and child.orphaned:
                 # a first child whose `subagent.request` ended meanwhile: no device will ever start it, so the hub
                 # ends it, as a waiting child of an ended parent (rule E-92, `child_retry.Waiting.orphaned`)

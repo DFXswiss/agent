@@ -11,7 +11,7 @@
 - `POST /v1/platform/invites`, `GET /v1/platform/invites` (optional `before`/`limit`), `POST
   /v1/platform/invites/{id}/revoke` (browser, `platform:inviter`): platform invitations (`agent_hub.platform.invites`);
 - `GET /v1/platform/fleet` (browser, `platform:admin`): every device and VM of the platform with operational data
-  only (`agent_hub.platform.fleet`);
+  only (`agent_hub.platform.fleet`), and the hub's own starts (`hub_starts`, `agent_hub.health.restarts`);
 - `PUT /v1/platform/devices/{device}/pause` (browser, `platform:operator`): close a device for new sessions or open it
   again (`agent_hub.platform.pause`); after an opening that changed the device the signal `device.pause`, which
   re-runs the scheduler for its workgroups' waiting sessions (`agent_hub.scheduler.signals`);
@@ -29,24 +29,27 @@ The request bodies are closed (`extra="forbid"`, strict types): an unknown field
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import Query, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
 
 from agent_hub import signals, vm_size
 from agent_hub.agents import orchestrator
 from agent_hub.agents.keys import key_id_of as agent_key_id
 from agent_hub.agents.notify import account_change
 from agent_hub.auth.fields import B64u64, Uuid7
+from agent_hub.capacity import starts
 from agent_hub.db.pool import transaction
+from agent_hub.device import decisions
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.features import DEVICE_RETIREMENT
+from agent_hub.health import restarts
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import lookup as invite_lookup
@@ -117,6 +120,24 @@ class VmClassRequest(Closed):
         if not vm_size.is_class(value):
             raise ValueError("vm_class is no class of the catalogue")
         return value
+
+
+class DecisionValueRequest(Closed):
+    """A value of a decision of the devices (`agent_hub.device.decisions.set_value`, ADR-820): the field (a leaf of
+    `decisions.LEAVES`), its value (null withdraws a kind default or a device override) and the scope - the platform,
+    one device kind or one device."""
+
+    field: StrictStr = Field(pattern=r"^[a-z][a-z0-9_]{0,31}(\.[a-z][a-z0-9_]{0,31})?$")
+    value: StrictBool | StrictInt | StrictStr | None
+    scope: Literal["platform", "kind", "device"]
+    kind: Literal["platform", "org"] | None = None
+    device_id: Uuid7 | None = None
+
+
+class OperatorRootRequest(Closed):
+    """Whether the runner account gets root in the guest VMs of the device; null: the kind default (off) applies."""
+
+    guest_operator_root: StrictBool | None
 
 
 class RetireRequest(Closed):
@@ -284,17 +305,60 @@ def _fleet_ended(loop: asyncio.AbstractEventLoop, task: asyncio.Task[bytes]) -> 
         del _FLEET_RUNNING[loop]
 
 
+async def _fleet_overview(context: HubContext, now: datetime, online: int) -> bytes:
+    """The answer of `agent_hub.platform.fleet.overview`, encoded (`fleet.encode`, as FastAPI would write it), read in
+    two steps on at most two pooled connections at once (rule E-87): the work VMs (the largest read, which selects the
+    listed devices itself, `fleet.of_devices`) beside the listed devices and then their agent VMs, each side in a
+    transaction of its own, so the database reads both at the same time while the hub turns the rows into the answer;
+    each side also reads the orgs its rows name (`fleet.org_rows`), and the device side the devices' waiting work
+    starts; then, in one worker step and without a connection, `fleet.assemble` and the encoding - a connection only
+    for the summary of a cut list or an org the sides did not ask for. Every statement sees the data committed when it
+    starts (READ COMMITTED), as in one transaction, so the answer is the one `overview` gives."""
+
+    # each side reads the central executors' hosts itself (`fleet.central_hosts`, one small read), so neither waits for
+    # the other; such a host is in no list or total (`fleet`, "Runner devices only")
+    def device_side(connection: Any) -> tuple[Any, Any, Any, Any, Any]:
+        hidden = fleet.central_hosts(connection)
+        listed = fleet.devices_of(connection, now, online, hidden)
+        ids = [device["device_id"] for device in listed[0]]
+        agent = fleet.agent_vms(connection, ids)
+        refs = [*fleet.device_refs(listed[0]), *(vm["org_id"] for vm in agent[0])]
+        return hidden, listed, agent, starts.waiting(connection, ids, now), fleet.org_rows(connection, refs)
+
+    def work_side(connection: Any) -> tuple[Any, Any]:
+        work = fleet.work_vms(connection, None, now, fleet.central_hosts(connection))
+        return work, fleet.org_rows(connection, (vm["org_id"] for vm in work[0]))
+
+    (hidden, listed, agent, waits, device_orgs), (work, work_orgs) = await asyncio.gather(
+        in_transaction(context, device_side), in_transaction(context, work_side)
+    )
+    vms = ([*agent[0], *work[0]], agent[1] or work[1])
+
+    def read(work_on: Callable[[Any], Any]) -> Any:
+        with transaction(context.pool) as connection:
+            return work_on(connection)
+
+    def answer() -> bytes:
+        body = fleet.assemble(
+            read,
+            now,
+            online,
+            listed_devices=listed,
+            listed_vms=vms,
+            waits=waits,
+            orgs={**work_orgs, **device_orgs},
+            hidden=hidden,
+        )
+        # the hub's own starts, counted from the memory of the process (agent_hub.health.restarts, no statement)
+        body["hub_starts"] = restarts.STATE.served(now)
+        return fleet.encode(body)
+
+    return await asyncio.to_thread(answer)
+
+
 async def _fleet_answer(context: HubContext) -> bytes:
-    """The fleet's answer (`agent_hub.platform.fleet.overview`) read in one transaction and encoded off the event loop,
-    as FastAPI would write it."""
-    now = context.clock()
-    online = context.config.device_online_seconds
-    body = await in_transaction(context, lambda c: fleet.overview(c, now, online))
-
-    def encode() -> bytes:
-        return json.dumps(body, ensure_ascii=False, allow_nan=False, indent=None, separators=(",", ":")).encode()
-
-    return await asyncio.to_thread(encode)
+    """The fleet's answer (`_fleet_overview`)."""
+    return await _fleet_overview(context, context.clock(), context.config.device_online_seconds)
 
 
 @router.get("/v1/platform/fleet", auth="browser", right="platform:admin", read_resource="platform.fleet")
@@ -345,6 +409,49 @@ async def put_device_vm_class(
     if answer["changed"]:
         # after commit: the waiting sessions of the device's workgroups are placed by the new class
         signals.emit("device.pause", device_id=device_id)
+    return answer
+
+
+@router.put("/v1/platform/decisions", auth="browser", right="platform:operator")
+async def put_platform_decision(
+    body: DecisionValueRequest, context: Context, principal: CurrentPrincipal
+) -> dict[str, Any]:
+    """A platform operator sets a decision of the devices for the platform, a kind or a device (ADR-820)."""
+    now = context.clock()
+    user = user_of(principal)
+    device_id = None if body.device_id is None else UUID(body.device_id)
+    answer = await in_transaction(
+        context,
+        lambda c: decisions.set_value(
+            c,
+            user,
+            field=body.field,
+            value=body.value,
+            scope=body.scope,
+            kind=body.kind,
+            device_id=device_id,
+            now=now,
+        ),
+    )
+    if answer["changed"] and device_id is not None:
+        publish(Audience(kind="device", id=device_id), "reconcile", {})  # the device takes it at once
+    return answer
+
+
+@router.put("/v1/orgs/{org}/devices/{device}/operator-root", auth="browser", right="org:admin")
+async def put_device_operator_root(
+    org: str, device: str, body: OperatorRootRequest, context: Context, principal: CurrentPrincipal
+) -> dict[str, Any]:
+    """An organisation's admin sets operator root in the guest VMs of one device of the organisation (ADR-820)."""
+    now = context.clock()
+    user = user_of(principal)
+    org_id, device_id = path_id(org), path_id(device)
+    answer = await in_transaction(
+        context,
+        lambda c: decisions.set_operator_root(c, user, org_id, device_id, body.guest_operator_root, now=now),
+    )
+    if answer["changed"]:
+        publish(Audience(kind="device", id=device_id), "reconcile", {})
     return answer
 
 

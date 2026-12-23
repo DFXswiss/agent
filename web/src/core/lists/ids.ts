@@ -33,6 +33,10 @@ export const LIST_IDS = [
   'open-pulls.all',
   // the open pull requests of one repository of that overview, loaded in pages of 50 (ADR-1516 section 5)
   'open-pulls.repo',
+  // every open pull request of the repositories of that overview on the one page, the feature and the release pull
+  // requests, loaded in pages of 50 (ADR-1516 section 10)
+  'open-pulls.every',
+  'open-pulls.every.release',
   // the VMs of one group of a device on its page (ADR-796)
   'platform.fleet.vms',
   'settings.agents.activity',
@@ -43,6 +47,19 @@ export const LIST_IDS = [
   'task.charges',
   // the full list of the children of a task by rank (work management, WM-08; ADR-796 C4)
   'task.children',
+  // the full lists of the watchers and of the work logs of a task (work management, WM-17; ADR-796 C4)
+  'task.watchers',
+  'task.worklogs',
+  // every topic of an organization by name (work management, WM-18; ADR-796 C4)
+  'topics',
+  // every epic on the timeline of a topic, or every child of one epic, by rank (work management, WM-22; ADR-796 C4)
+  'topic.timeline',
+  // every own issue type and every resolution of an organization, the archived ones too (work management, WM-19a;
+  // ADR-796 C4)
+  'work.types',
+  'work.resolutions',
+  // every type the list of a topic names, in its order, the hidden ones too (work management, WM-19b; ADR-796 C4)
+  'topic.types',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
   'task.queue',
@@ -85,6 +102,9 @@ export const LIST_IDS = [
   // the full list of the subscriptions waiting for a login or a check of their owner, `/subscriptions/all?waiting=1`
   // (ADR-796 C3: the landing page shows three of them and ten more behind a closed line)
   'subscriptions.waiting',
+  // on the same full list the waiting subscriptions of an organization the user is an active admin of (ADR-1892), one
+  // list per organization (at most 200)
+  'subscriptions.org-waiting',
   // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)
   'settings.vault',
   // the full list of the page "Monitors" (ADR-940 P4, at most 100)

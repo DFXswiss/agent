@@ -284,6 +284,71 @@ def test_failed_state_writes_a_status_event_and_refused_prompts_an_audit(rig: Ri
     run(rig, body)
 
 
+def test_how_the_agent_ended_goes_into_the_status_event(rig: Rig) -> None:
+    """The guest's account of an agent's end (task 01a29fc0, 2026-12-22: four sessions failed `agent_exited` after
+    8 h without a word why) reaches the `session.status` event (the form of each value: `end_details`)."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        details = {
+            "exit_status": 143,
+            "run_seconds": 28800,
+            "runtime_limit": True,
+            "main_exit": "killed 15/TERM",
+            "unit_result": "timeout",
+        }
+        found.guest.emit(sid, "session.state", {"state": "failed", "reason": "agent_exited", "at": AT,
+                                                "details": details})  # fmt: skip
+        await consume(found, reader)
+        assert (await found.transitions(sid))[-1] == ("failed", "agent_exited"), found.lines
+        events = await found.pushed_events()
+        assert events[-1][0]["kind"] == "session.status"
+        assert events[-1][1] == {"state": "failed", "reason": "agent_exited", "details": details}
+
+    run(rig, body)
+
+
+def test_a_main_session_the_guest_suspended_at_its_runtime_limit_rests(rig: Rig) -> None:
+    """The guest ends a resting main session whose unit reached its runtime limit `suspended` (task 01a29fc0): the
+    runner records the suspend as after its own idle suspend - no failure, no status event."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        found.guest.emit(sid, "session.state", state("agent_starting"))
+        found.guest.emit(sid, "session.state", state("idle"))
+        found.guest.emit(sid, "session.state", state("suspended"))
+        await consume(found, reader)
+        assert (await found.transitions(sid))[-2:] == [("idle", None), ("suspended", None)], found.lines
+        assert (await found.stored(sid)).state == "suspended"
+        assert not [header for header, _ in await found.pushed_events() if header["kind"] == "session.status"]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("found", "expected"),
+    [
+        (None, None),
+        ("x", None),
+        ({}, None),
+        ({"exit_status": True, "run_seconds": -1, "runtime_limit": 1}, None),
+        ({"exit_status": 256}, None),
+        ({"exit_status": 1, "unit_result": "timeout; text", "extra": "no"}, {"exit_status": 1}),
+        ({"exit_status": -1, "unit_result": "oom-kill"}, {"exit_status": -1, "unit_result": "oom-kill"}),
+        ({"main_exit": "exited 143/n/a"}, {"main_exit": "exited 143/n/a"}),
+        ({"main_exit": "killed 37/RTMIN+3"}, {"main_exit": "killed 37/RTMIN+3"}),
+        ({"main_exit": "exited 243/CONFIGURATION_DIRECTORY"}, {"main_exit": "exited 243/CONFIGURATION_DIRECTORY"}),
+        ({"main_exit": "killed 15/TERM; x"}, None),
+        ({"main_exit": "exited 1/FAILURE", "runtime_limit": False}, {"main_exit": "exited 1/FAILURE",
+                                                                      "runtime_limit": False}),
+    ],
+)  # fmt: skip
+def test_end_details_keep_only_their_form(found: object, expected: dict[str, object] | None) -> None:
+    assert journal_module.end_details(found) == expected
+
+
 def test_prompt_refused_without_new_id_changes_nothing_else(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found, reader = await started(env)
@@ -757,6 +822,34 @@ def test_a_normal_turn_end_is_the_fact_turn_finished(rig: Rig) -> None:
         facts = [item["detail"] for item in await found.of_kind("audit") if item["action"] == "session.context_fact"]
         assert [fact["fact"] for fact in facts] == ["turn_finished"]
         assert facts[0]["at"] in {record.ts for record in found.guest.records}
+
+    run(rig, body)
+
+
+def test_a_turn_end_the_guest_matched_against_the_hubs_rule_reaches_the_hub_as_its_version(rig: Rig) -> None:
+    """ADR-1316 P9b: the guest names only the version of the hub's moved-target rule the final text matched; the runner
+    carries it as the outbox audit `session.target_moved {rule, at}` and decides nothing. A failed turn, a repeated
+    idle (an ID update) and a value that is no version carry nothing."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        found.guest.emit(sid, "session.state", state("prompt_delivering"))
+        for ended in (
+            state("idle", moved_target=3),
+            state("idle", stop_error="rate_limit", moved_target=5),
+            state("idle", moved_target=True),
+            state("idle", moved_target=0),
+            state("idle", moved_target=4),
+        ):
+            found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+            found.guest.emit(sid, "session.state", ended)
+        found.guest.emit(sid, "session.state", state("idle", moved_target=6))  # no turn end: the session is idle
+        await consume(found, reader)
+        audits = [item for item in await found.of_kind("audit") if item["action"] == "session.target_moved"]
+        assert [item["detail"]["rule"] for item in audits] == [3, 4]
+        assert audits[0]["detail"]["at"] in {record.ts for record in found.guest.records}
+        assert (audits[0]["session_id"], audits[0]["result"]) == (sid, "ok")
 
     run(rig, body)
 

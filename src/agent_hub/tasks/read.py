@@ -75,7 +75,7 @@ from agent_hub.models import explain
 from agent_hub.sessions import controls, rows
 from agent_hub.stream import presence
 from agent_hub.subscriptions import sessions as served
-from agent_hub.tasks import query
+from agent_hub.tasks import query, query_fields
 
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
@@ -93,6 +93,11 @@ NONE = "none"
 Condition = tuple[list[str], list[Any]]
 """Conditions over `hub.task t` with their parameters."""
 NO_CONDITION: Condition = ([], [])
+JoinedCondition = tuple[list[str], list[Any], list[str]]
+"""Conditions with their parameters and the joins after `hub.task t` they read (`query.joined_condition`)."""
+COUNTED_SOURCES = {query_fields.ATTENTION[0]: query_fields.ATTENTION_CODES}
+"""The derived sources the counters' statement holds itself (`query.joined_condition`, `provided`): it joins the
+attention record of each task as `a` (`_counted`), so `overview` and `situation` are read from that join."""
 
 
 OVERVIEW_SQL = (
@@ -413,14 +418,18 @@ def _counted(
     group: str | None,
     *,
     today: datetime,
+    joins: Sequence[str] = (),
 ) -> tuple[list[tuple[Any, ...]], list[tuple[str | None, int]]]:
     """The rows of the counters - `(status, urgency, category, reason, fresh, count)` of the tasks of the conditions,
     `fresh` whether the record entered its category at or after `today` (the start of the reader's day) - and, with
     `group`, the tasks that match every filter of `ticket` per value of that field: both from one statement, so the
     groups add up to the `total` of the same snapshot. The groups come in their order (the largest count first, then
-    the value, null last) and are one more than `GROUPS_MAX` at most (the hub answers no more)."""
+    the value, null last) and are one more than `GROUPS_MAX` at most (the hub answers no more). `joins` are the
+    derived sources the clauses read (`agent_hub.tasks.query.joined_condition`), joined after the attention record;
+    they take no parameters."""
     selected = "SELECT t.status, t.urgency, a.category, a.reason, COALESCE(a.since >= %s, FALSE) AS fresh"
-    source = f"FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id WHERE {' AND '.join(clauses)}"
+    joined = "".join(f" {join}" for join in joins)
+    source = f"FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id{joined} WHERE {' AND '.join(clauses)}"
     grouping = "GROUP BY 1, 2, 3, 4, 5"
     if group is None:
         return connection.execute(f"{selected}, count(*) {source} {grouping}", [today, *params]).fetchall(), []
@@ -445,6 +454,7 @@ def count_tasks(
     state: str | None,
     ticket: TicketFilter,
     where: Condition = NO_CONDITION,
+    joined: JoinedCondition | None = None,
     group: str | None = None,
     today: datetime,
 ) -> dict[str, Any]:
@@ -457,14 +467,19 @@ def count_tasks(
     `agent_hub.tasks.days.start_of`; a closed task's `since` is its close), and `total`
     the tasks that match all of them - so a click on a counter gives that many. `where` is the condition of a query's
     hub part (`agent_hub.tasks.query`): one more filter of every counter. With `group`, a hub field of the query
-    language, the answer also holds `groups`: the tasks `total` counts, per value of that field (`_counted`)."""
-    clauses = ["t.wg_id = ANY(%s)", *where[0]]
-    params: list[Any] = [wgs, *where[1]]
+    language, the answer also holds `groups`: the tasks `total` counts, per value of that field (`_counted`).
+    `joined` is the same condition with its derived sources as joins of the statement
+    (`agent_hub.tasks.query.joined_condition`), taken instead of `where` when given: the attention record is then read
+    with the statement's join of the tasks, not by a sub-select per task, so a tree over `situation` or `overview`
+    stays within 100 ms on a large workgroup (ADR-1191)."""
+    clauses_of, params_of, joins = (*where, []) if joined is None else joined
+    clauses = ["t.wg_id = ANY(%s)", *clauses_of]
+    params: list[Any] = [wgs, *params_of]
     if state is not None:
         clauses.append("t.state = %s")
         params.append(state)
     more, values = TicketFilter(assignee=ticket.assignee, topic=ticket.topic, mine=ticket.mine).clauses()
-    found, grouped = _counted(connection, clauses + more, params + values, ticket, group, today=today)
+    found, grouped = _counted(connection, clauses + more, params + values, ticket, group, today=today, joins=joins)
     by_status = dict.fromkeys(STATUS_KEYS, 0)
     by_urgency = dict.fromkeys(URGENCY_KEYS, 0)
     by_overview = dict.fromkeys(OVERVIEW, 0)
@@ -513,15 +528,19 @@ MODEL_SWITCHED = "session.model_switched"
 """The audit action of a model switch of a session (ADR-081 section 5)."""
 SWITCH_FIELDS = ("from_access", "to_access", "from_model", "to_model", "cause", "until")
 """The detail of a model switch (`agent_hub.audit.detail_schemas`) that `model_switch` serves."""
+MODEL_SWITCH_SQL = (
+    "SELECT at, session_id, detail FROM hub.audit"
+    f" WHERE task_id = %s AND action = '{MODEL_SWITCHED}' ORDER BY seq DESC LIMIT 1"
+)
+"""The task's newest model switch through the partial index `audit_task_rare` (migration
+`20261219184500_audit_task_rare`): the action is a literal, so a generic plan of the prepared statement matches the
+index's predicate as well; with a parameter it walked `audit_task` and filtered every audit row of the task."""
 
 
 def model_switch(connection: Connection, task: UUID) -> dict[str, Any] | None:
     """The task's newest model switch (`session.model_switched`, ADR-081 section 5) with its time and session, null
     without one; its detail is the one the audit row's schema checked when it was written."""
-    found = connection.execute(
-        "SELECT at, session_id, detail FROM hub.audit WHERE task_id = %s AND action = %s ORDER BY seq DESC LIMIT 1",
-        (task, MODEL_SWITCHED),
-    ).fetchone()
+    found = connection.execute(MODEL_SWITCH_SQL, (task,)).fetchone()
     if found is None:
         return None
     at, session, detail = found

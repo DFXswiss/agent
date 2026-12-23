@@ -28,6 +28,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, NoReturn
 
+from agent_runner import rlimits
 from agent_runner.errors import RunnerError
 from agent_runner.install import daemons, hosttools, owner, release, runnerctl, update
 from agent_runner.install.layout import (
@@ -544,6 +545,7 @@ def maintain(
     detach: Callable[[str], None] = detach_bootout,
 ) -> dict[str, Any]:
     require_root(system)
+    rlimits.bound_root()  # ADR-2020 L3: the round and what it starts bound their open files and core files
     check_ancestors(system)
     layout = system.layout
     version = active_version(system)

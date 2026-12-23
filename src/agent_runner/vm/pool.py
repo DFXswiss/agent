@@ -1,8 +1,8 @@
 """Warm pool and clone provisioning (docs/platform/spec/05-runner.md sections 3.2, 3.3, 4.5; ADR-009).
 
 `Provisioner.create(golden, pool=..., cpus=N)` makes one VM of N cores, `2048 * N` MiB RAM and `15 * N` GiB disk
-(`agent_runner.vm_size`; a pool VM has the pool's `VM_POOL_CPUS`; the golden has the disk of one package, which the
-clone grows) from the ready golden:
+(`agent_runner.vm_size`; a pool VM has the pool's `decisions.vm_size.cpus`; the golden has the disk of one package,
+which the clone grows) from the ready golden:
 
 1. `limactl clone --tty=false --set .cpus=N --set .memory="XGiB" --set .disk="DGiB" [--set <self-test provisioning>]
    <golden>
@@ -39,14 +39,14 @@ anyway: a VM of a daemon killed with SIGKILL, or of a clone whose queued work it
 deletion took it; neither has a row, and the startup reconciliation deletes it before any other VM work
 (`VmManager.reconcile`).
 
-`Pool` keeps `POOL_SIZE` (fixed 1 on every device, `agent_runner.config.POOL_SIZE`, ADR-009 addendum) neutral running
+`Pool` keeps the hub's `pool.session` (`Config.pool_size`, the device state's decisions, ADR-820) neutral running
 clones while the hub's device state names warm reserve VMs (`warm_pool`, the switch `warm_vm_pool`, ADR-1824;
 `VmEnv.warm_pool`, `VmEnv.pool_size`); otherwise it keeps none, `take` hands none out and `purge` gives back the ready
 ones, and a session's VM is cloned on demand: `refill()` (asynchronous, at most 2 clones in parallel, only while a
 slot is free, never on the hot path), `take(...)` (hot path: the oldest pool VM of the ready golden, only for a
-placement whose `vm_cpus` are the pool's `VM_POOL_CPUS` - another size is cloned fresh -, `POST /v1/assign`, row
-`assigning` -> `running`) and `purge(...)` (pool VMs of a retired golden or of another size than `VM_POOL_CPUS` are
-deleted, so the pool follows the setting, HOT-32).
+placement whose `vm_cpus` are the pool's `decisions.vm_size.cpus` - another size is cloned fresh -, `POST /v1/assign`,
+row `assigning` -> `running`) and `purge(...)` (pool VMs of a retired golden or of another size than
+`decisions.vm_size.cpus` are deleted, so the pool follows the setting, HOT-32).
 
 `VmEnv` bundles every collaborator (Lima, store, settings, token files, guest client factory, clocks, random
 sources, the `vm_state` sink, the log, the usage of other runner areas and the host facts of the capacity report), so
@@ -64,14 +64,14 @@ import secrets
 import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner import vm_size
+from agent_runner import decisions, vm_size
 from agent_runner.admission import SESSION, Admission
-from agent_runner.config import POOL_SIZE, Config
+from agent_runner.config import Config
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
@@ -277,16 +277,16 @@ CONTAINER_GROWTH = "disk_container_growth_mib"
 @dataclass(frozen=True)
 class VmSettings:
     cpus: int
-    """The cores of a pool VM (`VM_POOL_CPUS`); a new workgroup VM has the `vm_cpus` of its placement."""
+    """The cores of a pool VM (`decisions.vm_size.cpus`); a new workgroup VM has the `vm_cpus` of its placement."""
     memory_mib: int
     """The RAM of a pool VM: twice its cores in GiB (`agent_runner.vm_size`)."""
     disk_gib: int
     memory_reserve_mib: int | None
     """The host reserve when set; None: the rule of every device (`capacity.host_reserve_mib`)."""
     vm_idle_seconds: int
-    pool_size: int = POOL_SIZE
-    """`Config.pool_size`: the fixed `POOL_SIZE` (1, ADR-009 addendum), 0 only while an E2E test holds the pool empty
-    (`TEST_POOL_EMPTY`, test mode). Unit tests also build settings with other values to isolate a scenario."""
+    pool_size: int
+    """`Config.pool_size`: the ready VMs of the warm pool as the hub decides them (`pool.session` of the device state's
+    decisions, ADR-820; 0 holds it empty). Unit tests also build settings with other values to isolate a scenario."""
     operator_root: bool = False
     """`Config.guest_operator_root`: the value of `OPERATOR_ROOT_PARAM` at every start (`guest_params`); off unless
     the device says on (ADR-465 addendum)."""
@@ -296,16 +296,16 @@ class VmSettings:
 
     @classmethod
     def from_config(cls, config: Config) -> VmSettings:
-        return cls(
-            cpus=config.vm_pool_cpus,
-            memory_mib=config.vm_pool_memory_mib,
-            disk_gib=config.vm_disk_gib,
-            pool_size=config.pool_size,
-            memory_reserve_mib=config.memory_reserve_mib,
-            vm_idle_seconds=config.vm_idle_seconds,
-            operator_root=config.guest_operator_root,
-            vm_class=config.vm_class,
-        )
+        """The settings of the daemon: the hub's decisions read where they are used (`DecidedVmSettings`)."""
+        return DecidedVmSettings(config)
+
+    def size_known(self) -> bool:
+        """Whether the size of a pool VM is known (`cpus`, `memory_mib`, `disk_gib`); always for fixed settings."""
+        return True
+
+    def pool_known(self) -> bool:
+        """Whether the size of the warm pool is known (`pool_size`); always for fixed settings."""
+        return True
 
     def memory_of(self, cpus: int) -> int:
         """The RAM of a new VM of `cpus` cores on this device (its class's table; a size that is to get all the device's
@@ -317,8 +317,60 @@ class VmSettings:
         return vm_size.disk_gib(cpus, self.vm_class)
 
     def current_size(self, row: VmRow) -> bool:
-        """True when the VM has the pool's size (`VM_POOL_CPUS`; HOT-32: a pool VM of an older size is replaced)."""
+        """True when the VM has the pool's size (`decisions.vm_size.cpus`; HOT-32: a pool VM of an older size is
+        replaced)."""
         return has_size(row, self.cpus, self.vm_class)
+
+
+class DecidedVmSettings(VmSettings):
+    """The settings of the daemon's VM manager (ADR-820, WP-00): the hub's decisions of `Config` read at each use - the
+    pool's size when the pool fills or hands out a VM, a new VM's size when one is made, the idle time when the idle
+    pass runs, operator root when a VM starts. So the manager starts and keeps its running VMs (health, idle stop,
+    heartbeat) while a decision is missing; the work that needs the missing one is refused (`decision_missing
+    <field>`): no pool VM, no VM of the pool's size, no slots counted in a size of its own."""
+
+    _config: Config
+
+    def __init__(self, config: Config) -> None:
+        object.__setattr__(self, "_config", config)
+        object.__setattr__(self, "memory_reserve_mib", config.memory_reserve_mib)
+        object.__setattr__(self, "vm_class", config.vm_class)
+
+    @property
+    def cpus(self) -> int:
+        return self._config.vm_pool_cpus
+
+    @property
+    def memory_mib(self) -> int:
+        return self._config.vm_pool_memory_mib
+
+    @property
+    def disk_gib(self) -> int:
+        return self._config.vm_disk_gib
+
+    @property
+    def pool_size(self) -> int:
+        return self._config.pool_size
+
+    @property
+    def vm_idle_seconds(self) -> int:
+        return self._config.vm_idle_seconds
+
+    @property
+    def operator_root(self) -> bool:
+        return self._config.guest_operator_root
+
+    def size_known(self) -> bool:
+        try:
+            return self.cpus > 0 and self.memory_mib > 0 and self.disk_gib > 0
+        except decisions.DecisionMissing:
+            return False
+
+    def pool_known(self) -> bool:
+        try:
+            return self.pool_size >= 0
+        except decisions.DecisionMissing:
+            return False
 
 
 def has_size(row: VmRow, cpus: int, vm_class: str = vm_size.DEFAULT_CLASS) -> bool:
@@ -413,12 +465,19 @@ class VmEnv:
         otherwise and none while this installation is a central executor."""
         if self.central() or self.warm_pool() is not True:
             return 0
+        if not self.settings.pool_known() or not self.settings.size_known():  # ADR-820: no pool without them
+            return 0
         return self.settings.pool_size
 
     def pool_unknown(self) -> bool:
         """True while the device state has not named `warm_pool` yet (`warm_pool` is None) on a device whose pool would
         otherwise hold VMs: the pool fills nothing and gives nothing back until the hub named it (`Pool.purge`)."""
-        return not self.central() and self.settings.pool_size > 0 and self.warm_pool() is None
+        if self.central():
+            return False
+        # without the hub's pool size or the pool's VM size (ADR-820) the pool fills nothing and gives nothing back
+        if not self.settings.pool_known() or not self.settings.size_known():
+            return True
+        return self.settings.pool_size > 0 and self.warm_pool() is None
 
     # -- helpers shared by pool and lifecycle ------------------------------------------------------------------
 
@@ -585,15 +644,18 @@ class VmEnv:
         other = await self.other_usage()
         # a settling entry counts while its VM holds memory: the workgroup VMs here, the other areas' by their keys
         alive = {row.id for row in await records.live(self.db, *SLOT_STATES)} | other.keys
-        return compute(
+        known = self.settings.size_known()
+        found = compute(
             physical_mib=self.physical_mib(),
             reserve_mib=self.settings.memory_reserve_mib,
-            vm_memory_mib=self.settings.memory_mib,
+            vm_memory_mib=self.settings.memory_mib if known else 0,
             vms=await records.slot_rows(self.db),
             in_flight=in_flight,
             other=other + Usage(settling_mib=self.admission.settling_mib(alive)),
             measured_used_mib=await self.blocking(self.measured_used_mib),
         )
+        # no slots in a size of the device's own while the hub names no `vm_size` (ADR-820): the hub places no VM
+        return found if known else replace(found, slots_total=0, slots_free=0, slots_yielding=0)
 
     def new_ids(self) -> tuple[str, str]:
         """`(vm_id, lima_name)`: two independent random values."""
@@ -722,7 +784,7 @@ class Provisioner:
         disk_gib: int | None = None,
     ) -> str:
         """Provision a VM of `cpus` cores (a size of the device class's table - 1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on
-        M5 -, with RAM and disk from that row; None: the pool's `VM_POOL_CPUS`); returns its
+        M5 -, with RAM and disk from that row; None: the pool's `decisions.vm_size.cpus`); returns its
         Lima name. Retries once under a new name, then `vm_start_failed`. `disk_gib` is the clone's disk as the caller
         booked it (`clone_disk_gib`); None: read here the same way.
 
@@ -851,7 +913,7 @@ class Pool:
         """GiB of workgroup VMs in flight that no row shows yet (`disk_reserved` and the pool VMs being filled): the
         device's `Admission.pending_disk`, which every area's disk room counts (ADR-1085 D3; review 1 of #1306: a
         restart's growth was invisible to the work VMs)."""
-        return self.disk_reserved + self.filling * self.env.settings.disk_gib
+        return self.disk_reserved + (self.filling * self.env.settings.disk_gib if self.filling else 0)
 
     async def disk_room_gib(self) -> int | None:
         """The device's last physical check of a new workgroup VM's disk, measured (owner order of 2026-12-19, #1855;
@@ -906,7 +968,7 @@ class Pool:
         return None
 
     async def missing(self, golden: GoldenRef | None, disk_gib: int | None = None) -> int:
-        """Clones to start now: up to POOL_SIZE, at most 2 in flight, only into free slots, and only as many as the
+        """Clones to start now: up to the pool size, at most 2 in flight, only into free slots, and only as many as the
         measured disk room holds with the disk each clone really gets (`disk_gib`, `clone_disk_gib`: a larger golden's
         own disk; None: the cores' disk)."""
         if golden is None or self.env.stopping():
@@ -937,6 +999,8 @@ class Pool:
         took, so a VM `take` moved to `assigning` stays with its workgroup."""
         removed = 0
         settings = self.env.settings
+        if not settings.size_known():  # no size from the hub (ADR-820): the pool is held as it is
+            return 0
         disabled = self.env.pool_size() == 0 and not self.env.pool_unknown()
         wanted = None if golden is None or disabled else await self.pool_disk_gib(golden)
         for row in await records.live(self.env.db, "pool"):
@@ -1032,7 +1096,7 @@ class Pool:
     async def take(self, golden: GoldenRef, org_id: str, wg_id: str, cpus: int | None = None) -> VmRow | None:
         """Hot path: assign the oldest pool VM of `golden` and of the pool's size to the workgroup; None when the pool
         has none, or when the placement asks for another size (`cpus`, the hub's `vm_cpus`, not the pool's
-        `VM_POOL_CPUS`: such a VM is cloned fresh).
+        `decisions.vm_size.cpus`: such a VM is cloned fresh).
 
         A pool VM that refuses the assignment or does not answer is deleted and the next one is tried, and so is one
         that booted with another operator-root value than the device's now (`VmEnv.operator_root_stale`).
@@ -1041,7 +1105,7 @@ class Pool:
         session's VM is cloned on demand, and a warm VM left from before goes with the next `purge`.
         """
         env = self.env
-        if (cpus is not None and cpus != env.settings.cpus) or env.pool_size() == 0:
+        if env.pool_size() == 0 or not env.settings.size_known() or (cpus is not None and cpus != env.settings.cpus):
             return None
         while True:
             size = (env.settings.cpus, env.settings.memory_mib)

@@ -7,8 +7,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 |---|---|---|
 | `pull` | `repo`, `number`, `org_id` (optional) | `owner`: task, workgroup, organization and creating session |
 | `review` | `repo`, `sha` | `first`: the defect-free Review 1 comment of the head was posted (`full_suite.reviewed`) |
-| `capacity` | `cpus` | `fits`: a CI VM would start now (`can_start`) |
-| `check` | `owner`, `key`, `archive`, `check` (name, command, cwd, cpus, timeout_seconds), `head` | `check_id` |
+| `capacity` | `cpus`, `owner`? | `fits`: a CI VM would start (`elsewhere`: on another device); else `reason` |
+| `check` | `owner`, `key`, `archive`, `check` (name, command, cwd, cpus, timeout), `head`, `fetch`? | `check_id` |
 | `result` | `check_id` | `state`; final: `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM, job |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
 | `audit` | `task_id`, `target_id` (opaque, `TARGET`), `result`, `detail` | an audit row `ci.job` through the outbox |
@@ -118,10 +118,18 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 - **browser** acts only for the open main session of a task that the workgroup's latest verified `settings.workgroup`
   names in `fixed_tasks` (CI-04) and that this device runs; any other `owner` is refused `owner_not_fixed`.
 
-**A device short of room**: a check runs on the device whose controller holds its head archive; it is never handed to
-another device (ADR-631, addendum of 2026-12-12: the hub stores no copy of code, and the head archive is one).
-`capacity` answers `fits` only when the admission would start a CI VM now; the controller keeps the other checks
-queued until it does.
+**A device short of room** (ML-20, spec 16 section 18.1a, `agent_runner.ci.placed`): `capacity` answers `fits` when
+the admission would start a CI VM now, and otherwise what keeps it (`reason`: no ready image, no free slot, the
+admission's reason or the disk room). While the hub names `ci_place` true in the device state (only while the switch
+`ci_check_anywhere` is on; `ci_placements` alone also comes while it is off and placements here are open) and the
+controller names the owner, a device without room asks the hub whether another device of the owner's workgroup has room
+and answers `elsewhere`; the controller then names the head's download link (`fetch`), and `check` hands the check to
+the hub (`_remote`), which places it on a device with room. That device claims the check at the hub before it obtains
+the VM (`placed.carry`, D-14) and only then runs it (`placed_check`), and its CI VM
+downloads the head from GitHub itself (`FETCH_SCRIPT`): the hub stores no copy of code (ADR-631, addendum of
+2026-12-12), and the device's runner none either (D-2020-14). Without room anywhere,
+and while the switch is off, the controller keeps the check queued here and names the reason in its status. A
+controller before the reason reads only `fits`.
 
 Every step is a log line with IDs only (`runner.ci ...`); refusals and failures never carry the request's content.
 """
@@ -144,17 +152,18 @@ from typing import Any, BinaryIO
 from psycopg.rows import dict_row
 
 from agent_runner import bulkio, vm_size
-from agent_runner.admission import CI
+from agent_runner.admission import CI, REASONS
 from agent_runner.ci.build import COPY_SCRIPT, IMAGE_PATH, external_command
 from agent_runner.ci.build import SHA as BUILD_SHA
 from agent_runner.ci.build import command as build_command
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
-from agent_runner.ci.github import REF
+from agent_runner.ci.github import ARCHIVE_MAX, REF
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import SIZE_CODE, CpusInvalid, cpus_of, old_cpus, repo_name
 from agent_runner.ci.setup import SLUG
 from agent_runner.ci.tail import TAIL_STATES, failure_tail
 from agent_runner.crypto.encoding import format_time
+from agent_runner.github import budgets as budget_reports
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions import records as session_records
@@ -171,6 +180,19 @@ LOST_S = LOST_SECONDS
 KEEP_S = 3600.0
 NUMBER_MAX = 2**31 - 1
 UNPACK_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -xz --no-same-owner --strip-components=1 -f - -C "$1"'
+FETCH_SCRIPT = (
+    'umask 077 && IFS= read -r url && t="$(mktemp)"'
+    ' && curl -fsS --proto =https --max-redirs 0 --max-filesize "$2" --max-time "$3" -o "$t" -- "$url"'
+    ' && [ "$(wc -c < "$t")" -le "$2" ]'
+    ' && umask 022 && mkdir -p "$1" && tar -xz --no-same-owner --strip-components=1 -f "$t" -C "$1" && rm -f "$t"'
+)
+"""A check the hub placed on this device (ML-20, `Check.fetch`): the CI VM downloads the head's archive from the
+order's short-lived codeload link itself, from inside the VM (the link on stdin, never in an argument; at most
+`ARCHIVE_MAX` bytes, no redirect followed, only HTTPS), and unpacks it as `UNPACK_SCRIPT` does. The runner on the host
+neither downloads it nor keeps a copy (D-2020-14)."""
+FETCH_SECONDS = int(SYNC_TIMEOUT) - 30
+"""The download's own bound inside the VM, below the shell call's (`SYNC_TIMEOUT`): transport
+(`tests/platform/runner_decisions/not-decisions.json`)."""
 ARCHIVE = re.compile(r"[A-Za-z0-9_-]{1,120}\.tar\.gz")
 CHECK_ID = re.compile(r"ck-[0-9a-f]{12}")
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -217,6 +239,9 @@ REPORT_KIND = "ci.check"
 NOT_READY = "not_ready"
 """The answer to a final report of a check the area has not ended yet (summary and log reference not taken): ask
 again."""
+ROOM_REASONS = frozenset({*REASONS, "image", "slot"})
+"""What `capacity` names against a CI VM (`reason`): the admission's reasons and `workvm.manager.NO_IMAGE`,
+`NO_SLOT` (`WorkVms.start_refusal`)."""
 REPORT_STATES = frozenset({"held", "queued", "running", "superseded"}) | FINAL
 """The states of a `ci.check` event (`contracts/events/objects.json#/$defs/body_ci_check`)."""
 REPORT_FINAL = REPORT_STATES - {"held", "queued", "running"}
@@ -455,7 +480,8 @@ class Check:
     key: str
     owner: Owner
     spec: Spec
-    archive: Path
+    archive: Path | None
+    """The head archive in the controller's spool; None for a check the hub placed here (`fetch`)."""
     env: tuple[tuple[str, str], ...] = ()
     """The command's environment (`head_env`)."""
     state: str = "queued"
@@ -487,6 +513,17 @@ class Check:
     """A build: the file of `images` its archive is copied into."""
     image: dict[str, Any] | None = None
     """A build that passed: the archive's `name`, `bytes` and `sha256` (`Area.build`)."""
+    url: str | None = None
+    """The head's short-lived download link the controller named (ML-20): the check may run on another device."""
+    placement: str | None = None
+    """The hub's placement of a check that runs on another device (`agent_runner.ci.placed`); None: on this one."""
+    nonce: str = field(default_factory=lambda: secrets.token_hex(16))
+    """The run nonce of this record, made when the check starts: with the key it gives the ticket of the hub's placement
+    (`agent_runner.ci.placed.ticket_of`), reused only for the repeats of a request whose answer was lost (`_remote`), so
+    a re-run of the same key never adopts the placement of an earlier run (Review 2 defect 2)."""
+    fetch: str | None = None
+    """A check the hub placed on this device (ML-20, `Area.placed_check`): the head's short-lived codeload link, which
+    its CI VM downloads itself (`FETCH_SCRIPT`)."""
 
     def end(self, state: str, *, reason: str | None = None, exit_code: int | None = None) -> None:
         self.state, self.reason, self.exit_code = state, reason, exit_code
@@ -545,6 +582,16 @@ class Area:
     budgets: Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any] | None]] | None = None
     """Sends the controller's GitHub budgets to the hub and answers its view (`github.budgets.exchange`, ADR-1051);
     None: not offered (`unknown_op`)."""
+    placer: Any = None
+    """The hub's placement of a check on another device with room (`agent_runner.ci.placed.Placer`, ML-20); None:
+    every check runs on this device."""
+
+    def _anywhere(self) -> bool:
+        """A check may go to another device: a placer, and the newest device state names `ci_place` true (the switch
+        `ci_check_anywhere` is on and the hub knows this runner's feature). `ci_placements` alone is no such signal:
+        the hub also sends it while the switch is off and placements on this device are open (Review 1 pass 10)."""
+        desired = getattr(self.env, "desired", None)
+        return self.placer is not None and isinstance(desired, Mapping) and desired.get("ci_place") is True
 
     @property
     def db(self) -> Any:
@@ -574,13 +621,17 @@ class Area:
 
     async def github_budgets(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """The controller's GitHub budgets, its App's webhook events and the open pull requests per owner to the hub
-        (`github.budgets.exchange`, which raises the alarms); the hub's answer. `hub_unavailable` when the hub did not
-        take it, `request_invalid` for a body without the three lists."""
+        (`github.budgets.exchange`, which raises the alarms); the hub's answer. `hub_unavailable` when the hub surely
+        did not take it, `hub_unconfirmed` when it went out without an answer (`github.budgets.Unconfirmed`),
+        `request_invalid` for a body without the three lists."""
         if self.budgets is None:
             raise LinkRefused("unknown_op")
         if not all(isinstance(body.get(name), list) for name in ("budgets", "apps", "owners")):
             raise LinkRefused("request_invalid")
-        answer = await self.budgets({name: body[name] for name in ("budgets", "apps", "owners")})
+        try:
+            answer = await self.budgets({name: body[name] for name in ("budgets", "apps", "owners")})
+        except budget_reports.Unconfirmed:  # it went out without an answer: the controller must not send it again
+            raise LinkRefused("hub_unconfirmed") from None
         if answer is None:
             raise LinkRefused("hub_unavailable")
         return dict(answer)
@@ -622,8 +673,17 @@ class Area:
             return {"first": await full_suite.reviewed(conn, repo, sha)}
 
     async def capacity(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Whether a CI VM of the cores would start now (`fits`) and, when not, what keeps it (`reason`, one of
+        `ROOM_REASONS`: `WorkVms.start_refusal`). A controller before the reason reads `fits` alone."""
         cpus = cpus_in(body, class_of(self.workvms))
-        return {"fits": await self.workvms.can_start(cpus, kind=CI)}
+        reason = await self.workvms.start_refusal(cpus, kind=CI)
+        named = body.get("owner")
+        if reason is not None and named is not None and self._anywhere():
+            # ML-20: no room here, but the controller named the owner: another device of its workgroup may take it
+            owner = owner_of(named)
+            if await self.placer.room(owner.session_id, cpus):
+                return {"fits": True, "reason": None, "elsewhere": True}
+        return {"fits": reason is None, "reason": reason}
 
     async def app(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         slug = body.get("slug")
@@ -671,12 +731,14 @@ class Area:
         head = body.get("head")
         head_env(head)  # refused before anything else; a head it takes is a dict with every key of `HEAD_KEYS`
         facts = {name: head[name] for name in HEAD_KEYS} if isinstance(head, dict) else None
-        key = body.get("key")
+        key, fetch = body.get("key"), body.get("fetch")
+        url = fetch.get("url") if isinstance(fetch, dict) else None
         if (
             not isinstance(archive, str)
             or ARCHIVE.fullmatch(archive) is None
             or not isinstance(key, str)
             or KEY.fullmatch(key) is None
+            or (fetch is not None and (not isinstance(url, str) or not url.startswith("https://") or len(url) > 4096))
         ):
             raise LinkRefused("request_invalid")
         if self.spool is None:
@@ -684,7 +746,7 @@ class Area:
         spool = self.spool
         # the key is reserved across the awaited look at the archive: a second `check` of it (a controller that asks
         # again before the first answer) waits and then joins the check, so it is never started twice
-        return await self._locked(key, lambda: self._check(key, owner, spec, spool / archive, facts))
+        return await self._locked(key, lambda: self._check(key, owner, spec, spool / archive, facts, url=url))
 
     async def _locked(self, key: str, work: Callable[[], Awaitable[Mapping[str, Any]]]) -> Mapping[str, Any]:
         """`work` while it holds the key (`check`, `build`): a second call of the key waits and then joins."""
@@ -805,9 +867,10 @@ class Area:
         return found
 
     async def _check(
-        self, key: str, owner: Owner, spec: Spec, path: Path, head: dict[str, Any] | None
+        self, key: str, owner: Owner, spec: Spec, path: Path, head: dict[str, Any] | None, *, url: str | None = None
     ) -> Mapping[str, Any]:
-        """`check` while it holds the key; `head` as `check` took it (`head_env`)."""
+        """`check` while it holds the key; `head` as `check` took it (`head_env`); `url` the head's download link of a
+        check that may go to another device (ML-20, `_remote`)."""
         self._prune()
         # a restarted controller asks again for a check that runs or ran; one it superseded is wanted again (the head
         # or the base's definition came back) and runs anew, and so does one it stopped (`NOT_JOINED`)
@@ -819,7 +882,12 @@ class Area:
             raise LinkRefused("archive_missing")
         found = Check("ck-" + secrets.token_hex(6), key, owner, spec, path, head_env(head))
         self.checks[found.check_id] = found
-        self._start(found)
+        if url is not None and self._anywhere() and await self.workvms.start_refusal(spec.cpus, kind=CI) is not None:
+            found.url = url  # no room here: the hub places it on a device with room (ML-20)
+            found.task = asyncio.ensure_future(self._remote(found, head))
+            found.task.add_done_callback(lambda task: self._settled(found, task))
+        else:
+            self._start(found)
         self.log(f"runner.ci check_started check_id={found.check_id} task_id={owner.task_id}")
         # the cores the check's VM gets on this device (a former size name read by its class, ADR-1085 D10)
         return {"check_id": found.check_id, "cpus": spec.cpus}
@@ -827,6 +895,137 @@ class Area:
     def _start(self, found: Check) -> None:
         found.task = asyncio.ensure_future(self._run(found))
         found.task.add_done_callback(lambda task: self._settled(found, task))
+
+    def placed_check(self, owner: Owner, key: str, spec: Spec, url: str, head: object) -> Check:
+        """A check the hub placed on this device (ML-20, `agent_runner.ci.placed.carry`), run exactly as a check of the
+        controller's device (`_run`: a fresh CI VM of the owner, the same unpacking, command, environment, limits and
+        end states), its VM placed by the hub - except that its CI VM downloads the head from `url` itself
+        (`FETCH_SCRIPT`): nothing is downloaded or kept on this host. Answers the record at once; its task runs to the
+        check's end."""
+        found = Check("ck-" + secrets.token_hex(6), key, owner, spec, None, head_env(head), hub_placed=True, fetch=url)
+        self.checks[found.check_id] = found
+        self._start(found)
+        self.log(f"runner.ci placed_check_started check_id={found.check_id} task_id={owner.task_id}")
+        return found
+
+    async def _remote(self, found: Check, head: dict[str, Any] | None) -> None:
+        """A check on another device (ML-20, `agent_runner.ci.placed`): handed to the hub and followed there; its record
+        takes the placement's states and the opened result, so `result`, `cancel` and `report` answer as for a check of
+        this device. The hub stores the request (`requested`) and its job places it; the area polls until the hub
+        answers otherwise and keeps no deadline of its own (E-76): a request the hub could not place it ends itself
+        (`gone` with `unplaced`). Without a placement (the hub refused the request, or the hub found no device with
+        room), or when the placement came back before it ran (`placed.BACK`), the check runs here as before, from the
+        archive the controller holds - only on that answer of the hub. A request whose answer was lost is asked again
+        with the same order (the same run nonce, so the same ticket) every `poll_s` until the hub answers definitely
+        (`placed.Placer.place` None): the check never runs here while a placement of it may exist."""
+        from agent_runner.ci import placed  # noqa: PLC0415 - the placement module imports this one
+
+        order = {
+            "key": found.key,
+            "nonce": found.nonce,
+            "owner": found.owner.body(),
+            "check": {
+                "name": found.spec.name,
+                "command": found.spec.command,
+                "cwd": found.spec.cwd,
+                "cpus": found.spec.cpus,
+                "timeout_seconds": found.spec.timeout_seconds,
+            },
+            "head": head,
+            "url": found.url,
+        }
+        owner = found.owner
+        while True:
+            answer = await self.placer.place(owner.wg_id, owner.session_id, found.key, found.spec.cpus, order)
+            if answer is not None:
+                break
+            # the answer was lost: a placement may exist, so the same ticket is asked again (the hub answers its row)
+            self.log(f"runner.ci placement_unsure check_id={found.check_id}")
+            await self.workvms.deps.sleep(self.poll_s)
+        ident = answer.get("id")
+        if not isinstance(ident, str):
+            self.log(f"runner.ci placement_none check_id={found.check_id} state={answer.get('state')}")
+            await self._local(found)
+            return
+        found.placement = ident
+        self.log(f"runner.ci placed check_id={found.check_id} placement={ident}")
+        asked, heard = False, self.clock()
+        while True:
+            if found.cancel is not None and not asked:
+                asked = await self.placer.cancel(ident, found.cancel)
+            current = await self.placer.poll(ident)
+            if current is not None and current.get("state") == placed.REQUESTED and found.state == "running":
+                found.state = "queued"  # claimed there, its VM refused before it existed: nothing ran
+            if current is not None:
+                heard = self.clock()
+            elif self.clock() - heard >= self.lost_s:
+                # the hub did not answer for as long as a silent VM may be (`LOST_S`): the check ends `vm_lost`
+                self.log(f"runner.ci placement_unheard check_id={found.check_id} placement={ident}")
+                found.end("error", reason="vm_lost")
+                self._closed(found)
+                return
+            if current is not None and await self._followed(found, current):
+                return
+            await self.workvms.deps.sleep(self.poll_s)
+
+    async def _followed(self, found: Check, current: Mapping[str, Any]) -> bool:
+        """The placement's state at the hub on the check's record (`_remote`); True once the check ended or runs here
+        after all."""
+        from agent_runner.ci import placed  # noqa: PLC0415 - the placement module imports this one
+
+        state = current.get("state")
+        if state == "running" and found.state == "queued":
+            found.state = "running"
+        elif state == "ended":
+            await self._take(found, current)
+            return True
+        elif state == "gone":
+            reason = current.get("reason")
+            if found.state in ("queued", "running") and reason in placed.BACK:
+                # nothing ran anywhere (a claimed check comes back only when its VM was refused before it existed):
+                # here as before, or `cancelled` when the controller cancelled meanwhile
+                self.log(f"runner.ci placement_back check_id={found.check_id} reason={reason}")
+                found.placement, found.state = None, "queued"
+                await self._local(found)
+                return True
+            found.end("error", reason=str(reason or "vm_lost"))
+            self._closed(found)
+            return True
+        return False
+
+    async def _local(self, found: Check) -> None:
+        """A check that runs here after all: as `_start` would (a cancel that came meanwhile ends it, nothing ran); from
+        now on a cancel reaches it as any check of this device (`cancel`)."""
+        found.url = None
+        if found.cancel is not None:
+            found.end("cancelled", reason=found.cancel)
+            self._closed(found)
+            return
+        await self._run(found)
+
+    async def _take(self, found: Check, current: Mapping[str, Any]) -> None:
+        """The end of a placed check: the opened result in the check's record; a result that does not open ends it
+        `error` (a check the controller cancelled before it started has none: `cancelled`)."""
+        sealed = current.get("result_sealed")
+        if not isinstance(sealed, str):
+            found.end("cancelled", reason=found.cancel or "stopped")
+            self._closed(found)
+            return
+        result = await self.placer.result(found.owner.wg_id, str(found.placement), sealed)
+        if result is None or result.get("state") not in FINAL:
+            found.end("error", reason="result_invalid")
+            self._closed(found)
+            return
+        found.end(str(result["state"]), reason=result.get("reason"), exit_code=result.get("exit_code"))
+        for name in ("duration_ms", "output_bytes"):
+            setattr(found, name, int(result.get(name) or 0))
+        found.ready_ms = result.get("ready_ms")
+        found.summary, found.log, found.tail = result.get("summary"), result.get("log"), result.get("tail")
+        found.workvm_id, found.job_id = result.get("workvm_id"), result.get("job_id")
+        found.started = result.get("started")
+        self._closed(found)
+        found.finished = result.get("finished") or found.finished
+        self.log(f"runner.ci placed_ended check_id={found.check_id} state={found.state}")
 
     async def result(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         return self._check_of(body).answer()
@@ -837,6 +1036,8 @@ class Area:
             raise LinkRefused("request_invalid")
         if found.state not in FINAL:
             found.cancel = found.cancel or str(reason)
+            if found.url is not None and found.workvm_id is None:
+                return {}  # a check handed to the hub: `_remote` passes the cancel on, or ends it before it runs here
             if found.workvm_id is None:
                 assert found.task is not None  # every check starts its task with its record (`_start`)
                 found.task.cancel()  # still waiting for its VM: nothing ran
@@ -909,13 +1110,13 @@ class Area:
 
     async def _execute(self, vm: WorkVm, found: Check, life: lifetime.Lifetime | None = None) -> None:
         shell = self.workvms.deps.shell_for(vm)
+        if found.fetch is not None:  # placed here (ML-20): the VM downloads the head itself, the link on stdin
+            argv = ["sudo", "-n", "/bin/sh", "-c", FETCH_SCRIPT, "sh", WORKSPACE, str(ARCHIVE_MAX), str(FETCH_SECONDS)]
+            stdin: bytes | Path | None = (found.fetch + "\n").encode("ascii")
+        else:
+            argv, stdin = ["sudo", "-n", "/bin/sh", "-c", UNPACK_SCRIPT, "sh", WORKSPACE], found.archive
         try:
-            unpacked = await shell(
-                ["sudo", "-n", "/bin/sh", "-c", UNPACK_SCRIPT, "sh", WORKSPACE],
-                stdin=found.archive,
-                timeout=SYNC_TIMEOUT,
-                limit=4096,
-            )
+            unpacked = await shell(argv, stdin=stdin, timeout=SYNC_TIMEOUT, limit=4096)
         except WorkVmError:
             unpacked = None
         if unpacked is None or unpacked.returncode != 0:
@@ -1301,6 +1502,14 @@ class Area:
     async def close(self) -> None:
         """Stop the checks (daemon shutdown): each deletes its VM; the rest goes with the work VM reconciliation."""
         running = [found.task for found in self.checks.values() if found.task is not None and not found.task.done()]
+        placements = [
+            found.placement
+            for found in self.checks.values()
+            if found.placement is not None and found.state not in FINAL
+        ]
         for task in running:
             task.cancel()
         await asyncio.gather(*running, return_exceptions=True)
+        for ident in placements:  # a check on another device: its target stops it (a restart ends every check, D-14)
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(self.placer.cancel(ident, STOPPED), timeout=5.0)

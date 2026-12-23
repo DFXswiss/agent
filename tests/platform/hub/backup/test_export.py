@@ -98,6 +98,9 @@ VALUES = [
         ["01a20491-a8c7-7645-8beb-c2984e623d82", "01a20491-a8c7-7645-8beb-c2984e623d83"],
     ),
     ("uuid[]", [], []),
+    # GitHub's IDs of the labels of a pull request of the mirror (ADR-2032 S3a)
+    ("int8[]", [31, 2**62], [31, 2**62]),
+    ("int8[]", [], []),
 ]
 
 
@@ -131,6 +134,8 @@ def test_values_are_written_by_column_type_and_read_back(kind: str, stored: obje
         ("text[]", [1]),
         ("uuid[]", ["01a20491-a8c7-7645-8beb-c2984e623d82"]),
         ("uuid[]", "not-a-list"),
+        ("int8[]", [True]),
+        ("int8[]", "not-a-list"),
         ("ARRAY", ["usb"]),
         ("int4[]", [1]),
         ("money", 1),
@@ -173,6 +178,9 @@ def test_a_value_outside_its_form_is_unwritable(kind: str, stored: object) -> No
         ("uuid[]", "01a20491-a8c7-7645-8beb-c2984e623d82"),
         ("uuid[]", ["01A20491-A8C7-7645-8BEB-C2984E623D82"]),
         ("uuid[]", [1]),
+        ("int8[]", "31"),
+        ("int8[]", ["31"]),
+        ("int8[]", [2**63]),
     ],
 )
 def test_a_written_value_outside_its_form_is_invalid(kind: str, written: object) -> None:
@@ -453,14 +461,24 @@ def test_a_work_start_goes_with_the_org_of_its_session(estate: Estate) -> None:
     """WORK-START (migration 20261217193407_work_start_queue): the work VM starts of the org's sessions are the org's
     rows, numbered and with their lease, grant and close as stored; another org's export holds none of them. Before the
     table had its rule every export of a hub with that migration was refused `failed value_unwritable`."""
-    own = rows_of(estate.export(), "work_start")
+    own = sorted(rows_of(estate.export(), "work_start"), key=lambda row: str(row["ticket"]))
     assert [(row["session_id"], row["ticket"], row["kind"], row["cpus"], row["memory_mib"]) for row in own] == [
-        (estate.session, "0123456789abcdef", "work", 2, 4096)
+        (estate.session, "0123456789abcdef", "work", 2, 4096),
+        (estate.session, "fedcba9876543210", "run", 2, 4096),  # a placed test run's ticket (ADR-1776)
     ]
-    assert isinstance(own[0]["seq"], int)
-    assert own[0]["closed_at"] is not None
-    assert own[0]["target"] is None
+    assert all(isinstance(row["seq"], int) for row in own)
+    assert all(row["closed_at"] is not None and row["target"] is None for row in own)
     assert rows_of(estate.export(estate.other_org), "work_start") == []
+
+
+def test_the_attempts_of_a_placed_run_go_with_the_org_of_its_session(estate: Estate) -> None:
+    """ADR-1776 (migration 20261219103000_run_placement): the attempts of the org's placed test runs are the org's rows
+    with their devices, size, states and times; another org's export holds none of them."""
+    own = rows_of(estate.export(), "run_placement")
+    assert [(row["session_id"], row["state"], row["outcome"], row["cpus"]) for row in own] == [
+        (estate.session, "ended", "passed", 2)
+    ]
+    assert rows_of(estate.export(estate.other_org), "run_placement") == []
 
 
 def test_an_unknown_org_is_refused(hub: HubHarness) -> None:

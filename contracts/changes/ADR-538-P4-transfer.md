@@ -22,7 +22,7 @@ Producer of the requests: the runner; consumer: the guest's control process.
 
 - A part on the wire of these routes is its length as 4 bytes big-endian followed by its bytes; the descriptor `{bytes, parts, sha256}` of a transfer travels only inside a seal (the result sealed to the boot key, or the envelope inside the `params` item), never in a header or a query.
 - The guest's control process holds the executor, the envelope of an export and the transfer a result named in its memory only, per session and operation; they go with the session and with a restart of the process (a result for an earlier boot key is then `stale`).
-- The keeper's archives (`keeper_export`, `keeper_import`) are not offered: ADR-1316 D-4 is open (ADR-538 section 4b point 7).
+- The keeper's archives (`keeper_export`, `keeper_import`) were never offered and left with the branch keeper (ADR-1316 P9a, decision D-4: the hub orders the fix, the session commits); the runner's `central.handover` refuses a header that names one (`header_invalid`).
 
 ## Compatibility
 
