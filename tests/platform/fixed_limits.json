@@ -2661,6 +2661,13 @@
   "src/agent_hub/release/trust.py": {
    "MAX_BYTES": "size"
   },
+  "src/agent_hub/contexts/same.py": {
+   "ALIASES_MAX": "answer",
+   "PLACES_MAX": "answer"
+  },
+  "src/agent_runner/contexts/prlinks.py": {
+   "ALIASES_MAX": "answer"
+  },
   "src/agent_hub/automation/catalog.py": {
    "ACTIONS_MAX": "answer",
    "WHERE_MAX": "size"
@@ -3634,7 +3641,8 @@
    "/$defs/workflow_summary/properties/live_statuses/maximum": "open",
    "/$defs/workflow_summary/properties/live_transitions/maximum": "open",
    "/$defs/workflow_summary/properties/version/maximum": "integer",
-   "/$defs/workflow_transition/properties/conditions/maxItems": "open"
+   "/$defs/workflow_transition/properties/conditions/maxItems": "open",
+   "/$defs/pr_link_aliases/maxItems": "answer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -5404,6 +5412,9 @@
   "contracts/api/device-core-pull.response.json": {
    "/$defs/facts/properties/number/maximum": "integer",
    "/$defs/pull/properties/number/maximum": "integer"
+  },
+  "contracts/api/workgroup-pr-links-same-post.request.json": {
+   "/properties/places/maxItems": "answer"
   },
   "contracts/api/device-ci-placements-poll-post.request.json": {
    "/properties/ids/maxItems": "answer"

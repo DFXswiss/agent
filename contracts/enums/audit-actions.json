@@ -554,6 +554,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.same",
+      "group": "pr"
+    },
+    {
       "action": "model.provider_outside_allowlist",
       "group": "runner"
     },

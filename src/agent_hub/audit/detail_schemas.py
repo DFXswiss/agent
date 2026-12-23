@@ -3117,6 +3117,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["event", "pull", "state", "reason", "count"],
     },
+    "pr.same": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "same_epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}, {"type": "null"}],
+            "same_tag": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}, {"type": "null"}],
+        },
+        "required": ["epoch", "same_epoch", "same_tag"],
+    },
     "pr.unattended": {
         "properties": {
             "pull_id": [
