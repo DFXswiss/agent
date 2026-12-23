@@ -7,7 +7,7 @@ import itertools
 import os
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -164,6 +164,64 @@ def test_the_stop_waits_for_the_running_pass_and_leaves_no_thread() -> None:
     assert began[0] is not began[1]  # the new start runs on a new thread
     assert {thread.name.startswith(THREAD_PREFIX) for thread in began} == {True}
     assert alive(began) == []
+
+
+def test_a_restart_beside_stuck_passes_runs_no_job_twice_and_keeps_the_bound() -> None:
+    """A stop whose grace period expired leaves its passes running on threads of their own; a start before they end
+    admits no second pass of a job that still runs and no more passes at once than the runner's workers, across both
+    generations of threads (each pass stands for one connection of the general pool). The stop does not wait for the
+    stuck passes, and once they end the new loops run every job again. Before, the new start launched a fresh pass of
+    every job beside the stuck ones: two passes of one job at once and twice `JOB_WORKERS_MAX` passes."""
+    release = threading.Event()
+    lock = threading.Lock()
+    now: dict[str, int] = {}
+    most: dict[str, int] = {"total": 0}
+    passes: dict[str, int] = {}
+    began: list[threading.Thread] = []
+
+    def blocked(name: str) -> Callable[[Any], None]:
+        def run(_context: Any) -> None:
+            with lock:
+                began.append(threading.current_thread())
+                now[name] = now.get(name, 0) + 1
+                passes[name] = passes.get(name, 0) + 1
+                most[name] = max(most.get(name, 0), now[name])
+                most["total"] = max(most["total"], sum(now.values()))
+            try:
+                release.wait(10)
+            finally:
+                with lock:
+                    now[name] -= 1
+
+        return run
+
+    names = [f"test.restart.n{number}" for number in range(JOB_WORKERS_MAX)]
+    jobs = [Job(name, 0.01, blocked(name)) for name in names]
+    runner = JobRunner(jobs, "context", workers=JOB_WORKERS_MAX, start_offsets=no_offsets)
+
+    async def scenario() -> float:
+        runner.start()
+        deadline = time.monotonic() + 5
+        while len(began) < JOB_WORKERS_MAX and time.monotonic() < deadline:
+            await asyncio.sleep(0.005)
+        assert len(began) == JOB_WORKERS_MAX, "the first passes never began"
+        started = time.monotonic()
+        await runner.stop(grace_seconds=0.1)  # expires: every pass is stuck
+        took = time.monotonic() - started
+        runner.start()  # before the stuck passes end
+        await asyncio.sleep(0.3)  # a fresh pass of each job would have begun by now
+        release.set()
+        while min(passes.values()) < 2 and time.monotonic() < deadline + 5:
+            await asyncio.sleep(0.005)
+        await runner.stop(grace_seconds=5)
+        return took
+
+    took = asyncio.run(scenario())
+    assert took < 1.0, f"the stop waited {took:.2f} s for the stuck passes"
+    assert {name: most[name] for name in passes} == dict.fromkeys(passes, 1), "a job ran twice at once"
+    assert most["total"] <= JOB_WORKERS_MAX
+    assert min(passes.values()) >= 2, "the new loops did not run every job after the stuck passes ended"
+    assert wait_until_gone(began) == []
 
 
 def test_no_two_jobs_start_together() -> None:
