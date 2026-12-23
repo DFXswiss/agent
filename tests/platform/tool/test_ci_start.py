@@ -122,8 +122,9 @@ def test_a_cut_page_names_the_next_and_the_next_page_is_asked_before_it(tool: To
     serve(hub, "GET", f"/v1/workgroups/{wg}/ci-starts", 200, {"starts": [newer, older], "cut": True})
     found = tool.run("pr", "ci-starts", PULL, "--wg", wg)[1]
     assert (found["cut"], found["next"]) == (True, older["id"])
-    assert found["lines"][-1] == f"  > older starts: pr ci-starts DFXswiss/agent#42 --before {older['id']}"
-    assert tool.run("pr", "ci-starts", PULL, "--wg", wg, "--before", older["id"])[1]["ok"] is True
+    hint = f"  > older starts: pr ci-starts DFXswiss/agent#42 --wg {wg} --before {older['id']}"
+    assert found["lines"][-1] == hint
+    assert tool.run(*hint.removeprefix("  > older starts: ").split())[1]["ok"] is True  # the command as printed
     asked = [r.query for r in hub.requests if r.method == "GET" and r.path.endswith("/ci-starts")]
     assert asked == [
         {"repo": "dfxswiss/agent", "number": "42"},
@@ -159,6 +160,25 @@ def test_without_wg_the_workgroup_is_that_of_the_pull_requests_task(tool: Tool, 
     assert asked == [
         ("POST", f"/v1/workgroups/{scene.wg}/ci-starts"),
         ("GET", f"/v1/workgroups/{scene.wg}/ci-starts"),
+    ]
+
+
+def test_the_next_page_of_a_resolved_workgroup_names_it_and_reads_the_same_list(tool: Tool, scene: Scene) -> None:
+    """Without `--wg` the workgroup is that of the pull request's task; the printed command of the next page names it,
+    and run as printed it reads the same workgroup's list."""
+    task = uuid7()
+    scene.keep(row(task={"id": task}))
+    tasked(scene, task)
+    newer, older = start(), start(state="taken")
+    serve(scene.hub, "GET", f"/v1/workgroups/{scene.wg}/ci-starts", 200, {"starts": [newer, older], "cut": True})
+    found = tool.run("pr", "ci-starts", PULL)[1]
+    hint = found["lines"][-1]
+    assert hint == f"  > older starts: pr ci-starts DFXswiss/agent#42 --wg {scene.wg} --before {older['id']}"
+    assert tool.run(*hint.removeprefix("  > older starts: ").split())[1]["wg_id"] == scene.wg
+    asked = [(r.path, r.query) for r in scene.hub.requests if r.method == "GET" and r.path.endswith("/ci-starts")]
+    assert asked == [
+        (f"/v1/workgroups/{scene.wg}/ci-starts", {"repo": "dfxswiss/agent", "number": "42"}),
+        (f"/v1/workgroups/{scene.wg}/ci-starts", {"repo": "dfxswiss/agent", "number": "42", "before": older["id"]}),
     ]
 
 

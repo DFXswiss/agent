@@ -1501,7 +1501,7 @@ class Controller:
             listed.append((repository, pulls))
             await self._close_gone(repository, {pull.number for pull in pulls})
             await self._orders(repository, pulls)
-            await self._starts(repository, starts)
+            await self._starts(repository, pulls, starts)
             for pull in pulls:
                 await self._supersede(repository, pull)
             await self._settle(repository, pulls)
@@ -2332,12 +2332,15 @@ class Controller:
         found = answer.get("starts")
         return [start for start in found if isinstance(start, Mapping)] if isinstance(found, list) else None
 
-    async def _starts(self, repository: Repository, starts: Sequence[Mapping[str, Any]] | None) -> None:
+    async def _starts(
+        self, repository: Repository, pulls: Sequence[Pull], starts: Sequence[Mapping[str, Any]] | None
+    ) -> None:
         """Take the hub's starts of the repository (step 2b of the module docstring). A start the hub lists becomes an
         intent (`start_intents`, saved in the ledger) and nothing more; an intent whose end was never asked and that the
         hub no longer lists is dropped - another controller ended it, it expired, its head was pushed over or its pull
         request closed, all of which the hub decides from its own records. Then each intent of the repository is
-        settled (`_start_end`). `starts` is None when the read failed: the intents are settled as they are."""
+        settled (`_start_end`) against this poll's open pull requests `pulls`. `starts` is None when the read failed:
+        the intents are settled as they are."""
         if starts is not None:
             listed = {str(start.get("id")) for start in starts}
             for ident, intent in list(self.start_intents.items()):
@@ -2348,7 +2351,7 @@ class Controller:
                     self._intend(start)
         for ident, intent in list(self.start_intents.items()):
             if intent.repo == repository.key:
-                await self._start_end(ident, intent)
+                await self._start_end(ident, intent, pulls)
         self._save_ledger()
 
     def _intend(self, start: Mapping[str, Any]) -> None:
@@ -2364,7 +2367,7 @@ class Controller:
         while len(self.start_intents) > ORDERS_SEEN_MAX:
             del self.start_intents[next(iter(self.start_intents))]
 
-    async def _start_end(self, ident: str, intent: StartIntent) -> None:
+    async def _start_end(self, ident: str, intent: StartIntent, pulls: Sequence[Pull]) -> None:
         """Settle one intent (step 2b of the module docstring). While its head is not followed under the base's
         definition, it waits (`_pull` follows such a head, as for a pending command; the hub's expiry bounds the wait).
         Then its names are judged with the definition the controller follows that head with and the comment command's
@@ -2372,8 +2375,11 @@ class Controller:
         end is written into the intent and the ledger before it is asked, so a restart asks the same end again. Only an
         end the hub confirmed counts: a confirmed `taken` - also the hub's answer to the repeat of this device's own
         end, after a lost answer - becomes a pending command exactly as a comment's (none: every heavy check), from
-        where it starts like a comment (`_take_orders`, `_grow`), but only while the followed head of the pull request
-        is still the start's head (else it is dropped, the hub reads it `not_the_head`); a confirmed refusal, or a
+        where it starts like a comment (`_take_orders`, `_grow`), but only while this poll's list of the open pull
+        requests (`pulls`) names the pull request with exactly the start's head - followed yet or not, also a draft
+        without the label `ci`, as for a comment's command. Else it is dropped (`not_the_head`, or `not_open` when the
+        list does not name the pull request), so it never replaces the pending command of a newer head: a pending
+        command it joins is of the same head (`_add_pending`), any other is of an older one. A confirmed refusal, or a
         refusal of the hub (another controller ended it, it expired, its head was pushed over, its pull request closed),
         drops the intent; an unknown outcome keeps it, and the end is asked again on the next poll."""
         if intent.end is None:
@@ -2397,11 +2403,12 @@ class Controller:
         if reason is not None:
             self.log(f"ci.start_ended number={intent.number} reason={reason}")
             return
-        followed = self.heads.get((intent.repo, intent.number))
-        if followed is None or followed.sha != intent.sha:
-            # pushed over since the end was asked (a lost answer, then a push): the hub reads it `not_the_head`, and a
-            # pending command of the newer head - a comment's - must not be replaced by one of the old head
-            self.log(f"ci.start_dropped number={intent.number} reason=not_the_head")
+        current = next((pull.head_sha for pull in pulls if pull.number == intent.number), None)
+        if current != intent.sha:
+            # pushed over or closed since the end was asked (a lost answer, then a push): the hub reads it
+            # `not_the_head` or `not_open`, and a pending command of the newer head - a comment's - stays as it is
+            dropped = "not_open" if current is None else "not_the_head"
+            self.log(f"ci.start_dropped number={intent.number} reason={dropped}")
             return
         self._add_pending((intent.repo, intent.number), intent.sha, intent.names)
         self.log(f"ci.start number={intent.number} checks={len(intent.names) or 'heavy'}")

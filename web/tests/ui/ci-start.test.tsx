@@ -7,6 +7,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
+import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { CiStartSection } from '../../src/ui/cistart/CiStartSection';
 import { CiStartsAllScreen } from '../../src/ui/cistart/CiStartsAll';
@@ -15,6 +16,7 @@ import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 
 const HEAD = 'a'.repeat(40);
+const NEW_HEAD = 'b'.repeat(40);
 const TIME = '2026-12-23T18:00:00.000Z';
 const PULL = '/github/DFXswiss/agent/pull/42';
 const ALL_ROUTE = '/github/:owner/:repo/pull/:number/ci-starts/:wg';
@@ -56,9 +58,9 @@ const onlyHub = (t: TaskWorld) => t.client.calls.every((call) => call.target.sta
 const switchOn = (t: TaskWorld, on: boolean) =>
   act(() => setConfig(t.store, { features: { ci_start_action: on } } as unknown as PlatformConfig));
 
-/** The section of the world's workgroup on a page of its own, the hub answering the head and `listed`. */
-function section(t: TaskWorld, listed: () => unknown, wg = t.wg) {
-  t.client.on(`GET /v1/orgs/${t.org}/pulls/DFXswiss/agent/42`, () => row());
+/** The section of the world's workgroup on a page of its own, the hub answering the head (`pull`) and `listed`. */
+function section(t: TaskWorld, listed: () => unknown, wg = t.wg, pull: () => unknown = row) {
+  t.client.on(`GET /v1/orgs/${t.org}/pulls/DFXswiss/agent/42`, pull);
   t.client.on(`GET ${startsPath(wg)}`, listed);
   return mount(
     t,
@@ -136,6 +138,57 @@ describe('the section "Heavy checks"', () => {
     expect(screen.queryByTestId('ci.start.overview.remainder')).toBeNull();
   });
 
+  it('shows the reason of a refused start and, after a moved head, the head the hub keeps now', async () => {
+    const t = await taskWorld();
+    let head = HEAD;
+    t.client.on(`POST ${startsPath(t.wg)}`, () => {
+      head = NEW_HEAD; // pushed meanwhile: the hub refuses the old head and keeps the new one
+      throw new HubError('conflict', 409, { reason: 'not_the_head' });
+    });
+    section(t, () => ({ starts: [], cut: false }), t.wg, () => ({ ...row(), head_sha: head }));
+    expect(await screen.findByTestId('ci.start.head')).toHaveAttribute('data-sha', HEAD);
+    fireEvent.click(screen.getByTestId('ci.start.ask'));
+    const refusal = await screen.findByTestId('ci.start.refusal');
+    expect(refusal).toHaveTextContent('This is not the current head of the pull request.');
+    expect(within(refusal).getByTestId('ci.start.refusal.reason')).toHaveAttribute('data-reason', 'not_the_head');
+    // the section read the hub's state again: the form now names the new head, and a start asks for exactly it
+    await waitFor(() => expect(screen.getByTestId('ci.start.head')).toHaveAttribute('data-sha', NEW_HEAD));
+    expect(t.client.of(`GET ${startsPath(t.wg)}`)).toHaveLength(2);
+    t.client.on(`POST ${startsPath(t.wg)}`, () => start({ state: 'open', head_sha: NEW_HEAD, ended_at: null }));
+    fireEvent.click(screen.getByTestId('ci.start.ask'));
+    await waitFor(() => expect(screen.queryByTestId('ci.start.refusal')).toBeNull());
+    const sent = t.client.of(`POST ${startsPath(t.wg)}`).map((call) => (call.body as { head_sha: string }).head_sha);
+    expect(sent).toEqual([HEAD, NEW_HEAD]);
+    expect(onlyHub(t)).toBe(true);
+  });
+
+  it('says that the head or the starts could not be read, and reads them again on request', async () => {
+    const t = await taskWorld();
+    let failing = true;
+    section(
+      t,
+      () => {
+        if (failing) throw new HubError('unavailable', 503);
+        return { starts: [start()], cut: false };
+      },
+      t.wg,
+      () => {
+        if (failing) throw new HubError('unavailable', 503);
+        return row();
+      },
+    );
+    expect(await screen.findByTestId('ci.start.target.failed')).toBeVisible();
+    expect(await screen.findByTestId('ci.start.list.failed')).toBeVisible();
+    expect(screen.queryByTestId('ci.start.form')).toBeNull();
+    expect(screen.queryByTestId('ci.start.row')).toBeNull();
+    failing = false;
+    fireEvent.click(screen.getByTestId('ci.start.read'));
+    expect(await screen.findByTestId('ci.start.form')).toBeVisible();
+    await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(1));
+    expect(screen.queryByTestId('ci.start.target.failed')).toBeNull();
+    expect(screen.queryByTestId('ci.start.list.failed')).toBeNull();
+  });
+
   it('offers no control in a workgroup the person cannot write', async () => {
     const t = await taskWorld();
     section(t, () => ({ starts: [], cut: false }), OTHER_WG);
@@ -194,6 +247,33 @@ describe('the sub-page of every start', () => {
     fireEvent.click(screen.getByTestId('ci.starts.all.back'));
     expect(await screen.findByTestId('pull-page')).toBeVisible();
     expect(onlyHub(t)).toBe(true);
+  });
+
+  it('says that the first page could not be read', async () => {
+    const t = await taskWorld();
+    switchOn(t, true);
+    t.client.on(`GET ${startsPath(t.wg)}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    open(t, `${PULL}/ci-starts/${t.wg}`);
+    expect(await screen.findByTestId('ci.starts.all.failed')).toBeVisible();
+    expect(screen.queryByTestId('ci.start.row')).toBeNull();
+    expect(screen.queryByTestId('ci.starts.all.empty')).toBeNull();
+  });
+
+  it('says that the next page could not be read', async () => {
+    const t = await taskWorld();
+    switchOn(t, true);
+    const first = Array.from({ length: 20 }, () => start());
+    t.client.on(`GET ${startsPath(t.wg)}`, (_body, target) => {
+      if (target.includes('before=')) throw new HubError('unavailable', 503);
+      return { starts: first, cut: true };
+    });
+    open(t, `${PULL}/ci-starts/${t.wg}`);
+    await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(20));
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(await screen.findByTestId('ci.starts.all.failed')).toBeVisible();
+    expect(t.client.of(`GET ${startsPath(t.wg)}`)).toHaveLength(2);
   });
 
   it('says that the action is off and reads nothing while the switch is off', async () => {

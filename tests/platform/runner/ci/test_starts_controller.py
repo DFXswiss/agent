@@ -13,7 +13,6 @@ end again by the same device answered with the same state, every other end refus
 
 from __future__ import annotations
 
-import asyncio
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,8 +22,9 @@ import pytest
 
 from agent_runner.ci import controller as controller_module
 from agent_runner.ci.controller import ALL_HEAVY, LEDGER, Controller, StartIntent, start_intent_of
-from agent_runner.ci.github import Pull
+from agent_runner.ci.github import Commands, Order, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
+from agent_runner.ci.repos import Repository
 
 from .kit import REPO, SHA
 from .test_controller import DEFINITION, HEAVY_DEFINITION, NEW, FakeLink, _controller, _tick
@@ -195,27 +195,61 @@ def test_an_unknown_outcome_keeps_the_intent_and_asks_the_same_end_again(tmp_pat
     assert control.start_intents == {}
 
 
-def test_a_confirmed_start_of_a_head_pushed_over_meanwhile_is_dropped(tmp_path: Path) -> None:
-    """The hub took the end but its answer was lost, then the pull request was pushed and a person's comment command
-    of the newer head waits: the hub's confirmation of the repeat adds no command of the old head and leaves the newer
-    head's command as it is; the start is dropped (the hub reads it `not_the_head`)."""
+def test_a_confirmed_start_of_a_head_pushed_over_in_the_same_poll_is_dropped(tmp_path: Path) -> None:
+    """The hub took the end but its answer was lost; in the next poll the pull request has a newer head and a person's
+    comment command names it. The hub's confirmation of the repeat comes while the controller still follows the old
+    head: the start is dropped (the poll's list names another head, the hub reads it `not_the_head`), and the newer
+    head's comment command is kept and applied."""
     control, link, github, clock, logs = _setup(tmp_path)
+    orders: list[Order] = []
+
+    async def commands(repository: Repository) -> Commands:
+        return Commands(tuple(orders))
+
+    control.commands = commands
     link.hub.starts[START] = start()
     link.lose = 1
     _ticks(control, clock, 2)
     assert link.hub.ended == {START: ("taken", None, "device-a")}
+    assert control.start_intents[START].end == "taken"
     github.open = [Pull(7, NEW, "develop")]
-    link.fail["start_end"] = [LinkDown("x"), LinkDown("x")]
-    _ticks(control, clock, 2)
-    key = (REPO.lower(), 7)
-    assert control.heads[key].sha == NEW
-    control.pending[key] = (NEW, {"unit"})  # the comment command of the newer head, read and not yet applied
-    asyncio.run(control._start_end(START, control.start_intents[START]))
-    assert link.ops("start_end") == [TAKEN] * 4
-    assert control.pending[key] == (NEW, {"unit"})
-    assert control.start_intents == {}
+    orders.append(Order(1, 7, NEW, ("unit",), 2_000_100.0))
+    _ticks(control, clock, 3)
+    assert link.ops("start_end") == [TAKEN, TAKEN]
     assert "ci.start_dropped number=7 reason=not_the_head" in logs
-    assert (7, SHA, "unit") not in _started(link)
+    assert control.start_intents == {}
+    assert _started(link) == [(7, NEW, "unit")]
+
+
+def test_a_confirmed_start_of_a_closed_pull_request_is_dropped(tmp_path: Path) -> None:
+    control, link, github, clock, logs = _setup(tmp_path)
+    link.hub.starts[START] = start()
+    link.lose = 1
+    _ticks(control, clock, 2)
+    github.open = []
+    _ticks(control, clock, 2)
+    assert link.ops("start_end") == [TAKEN, TAKEN]
+    assert "ci.start_dropped number=7 reason=not_open" in logs
+    assert (_started(link), control.start_intents) == ([], {})
+
+
+def test_after_a_restart_a_confirmed_start_runs_before_its_head_is_followed_also_on_a_draft(tmp_path: Path) -> None:
+    """The restarted controller follows no head yet when it settles the intent of its ledger (`_starts` runs before
+    `_pull`): the poll's list names the pull request at the start's head, so the hub's confirmation of the repeat
+    becomes the pending command, and the head - an unlabelled draft - is followed for it, as for a comment's command."""
+    hub = Hub()
+    hub.starts[START] = start()
+    first, link, _github, clock, _logs = _setup(tmp_path, hub)
+    link.lose = 1
+    _ticks(first, clock, 2)
+    assert _started(link) == []
+    again, relink, github, clock, logs = _setup(tmp_path, hub)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _ticks(again, clock, 3)
+    assert relink.ops("start_end") == [TAKEN]
+    assert "ci.start number=7 checks=heavy" in logs
+    assert _started(relink) == [(7, SHA, "unit"), (7, SHA, "lint")]
+    assert again.start_intents == {}
 
 
 @pytest.mark.parametrize("failure", [LinkRefused("hub_unavailable"), LinkRefused("internal"), LinkDown("x")])

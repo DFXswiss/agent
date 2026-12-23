@@ -115,8 +115,8 @@ def ci_starts(account: Account, ref: str, *, wg: str | None, before: str | None 
     lines = [_line(item) for item in starts]
     cut = found.get("cut") is True
     following = str(starts[-1].get("id")) if cut and starts else None
-    if following is not None:
-        lines.append(f"  > older starts: pr ci-starts {repo}#{number} --before {following}")
+    if following is not None:  # the workgroup it read, given or resolved, so the next page reads the same list
+        lines.append(f"  > older starts: pr ci-starts {repo}#{number} --wg {place} --before {following}")
     return {"pull": f"{repo}#{number}", "wg_id": place, "starts": starts, "cut": cut, "next": following, "lines": lines}
 
 
