@@ -9,11 +9,20 @@
     ["runner_reported", "boolean"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["device_presence_kept", "O", ["row", "before", "delete", "update"], "device_presence_kept"],
+    ["device_presence_kept_after", "O", ["row", "delete"], "device_presence_kept"]
+  ],
   "notes": {
     "columns": [
       "migration 0063_device_pull_epochs: the scopes the device's last pull drained",
       "migration 0095_device_presence_kept: when the row's connection ended",
       "migration 20261215141500_device_runner_version: the connection's runner version was judged (E-89)"
+    ],
+    "triggers": [
+      "the other triggers: the guard of the kept presence rows before every update and delete, also against the",
+      "previous hub code (migration 0095_device_presence_kept);",
+      "and after a delete, which writes the deleted row back as ended (0 = after)"
     ]
   }
 }

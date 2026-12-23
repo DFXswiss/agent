@@ -12,10 +12,23 @@
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "id": {"uuid": "new"},
+    "org_id": {"uuid": "new"},
+    "wg_id": {"uuid": "new"},
+    "person_id": {"uuid": "new"},
+    "credential_id": {"bytes": "01"},
+    "fingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "signature": "s",
+    "at": {"time": "now"}
+  },
   "notes": {
     "append_only": [
       "a verified approval of a release of DFXswiss/agent stays as it was given (ADR-1821, migration",
       "20261219170459_release_approvals)"
+    ],
+    "append_only_sample": [
+      "one verified release approval (ADR-1821, migration 20261219170459_release_approvals)"
     ]
   }
 }
