@@ -1482,7 +1482,8 @@ class Seeder:
             own = [
                 row[0]
                 for row in cursor.execute(
-                    "SELECT id FROM hub.issue_type WHERE org_id = %s AND archived_at IS NULL ORDER BY id DESC", (org.id,)
+                    "SELECT id FROM hub.issue_type WHERE org_id = %s AND archived_at IS NULL ORDER BY id DESC",
+                    (org.id,),
                 ).fetchall()
             ]
             entries = [(code, None) for code in ("epic", "story", "task", "bug", "subtask")]
