@@ -126,13 +126,16 @@ def defer(connection: Connection, task: UUID) -> None:
     connection.execute("SELECT set_config(%s, %s, true)", (SETTING, str(task)))
 
 
-def room(connection: Connection, topic: UUID | None, count: int) -> None:
+def room(connection: Connection, org: UUID, topic: UUID | None, count: int) -> None:
     """A move that leaves `count` sub-tasks to the job is refused like the move of the triggers before it (`409
-    conflict`, `keys_exhausted`) when `topic` has keys and fewer than `count` numbers left after the request's own
-    task got its number. The caller holds `KEY_LOCK` (`store.LOCK_ORDER`, step 2), so nothing numbers meanwhile."""
+    conflict`, `keys_exhausted`) when `topic` of the organization `org` has keys and fewer than `count` numbers left
+    after the request's own task got its number. The caller holds `KEY_LOCK` (`store.LOCK_ORDER`, step 2), so nothing
+    numbers meanwhile."""
     if topic is None or count == 0:
         return
-    found = connection.execute("SELECT last FROM hub.topic_key_counter WHERE topic_id = %s", (topic,)).fetchone()
+    found = connection.execute(
+        "SELECT last FROM hub.topic_key_counter WHERE org_id = %s AND topic_id = %s", (org, topic)
+    ).fetchone()
     if found is not None and int(found[0]) + count > store.KEY_NUMBER_MAX:
         raise HubError("conflict", detail={"reason": KEYS_EXHAUSTED})
 

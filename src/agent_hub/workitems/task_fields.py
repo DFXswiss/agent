@@ -269,7 +269,7 @@ def after_update(  # noqa: PLR0917 - the signature of the extension point `agent
     if not (moved or reparented):
         return
     if moved:
-        follow.room(connection, changed[TOPIC], deferred)
+        follow.room(connection, task.org_id, changed[TOPIC], deferred)
     topic = changed[TOPIC] if TOPIC in changed else _topic(connection, task.id)
     follow.record(connection, task, topic, actor, now, frames=reparented)
     if moved and not deferred:

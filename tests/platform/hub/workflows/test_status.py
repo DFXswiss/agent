@@ -470,9 +470,9 @@ def test_a_topic_given_another_workflow_meanwhile_is_no_place(desk: Desk, monkey
     subject = topic(desk)
     assert assign(desk, subject, flow.id).status_code == 200
     found = iter([UUID(flow.id), UUID(other.id)])
-    monkeypatch.setattr(store, "topic_workflow", lambda connection, topic, lock="": next(found))
+    monkeypatch.setattr(store, "topic_workflow", lambda connection, org, topic, lock="": next(found))
     with desk.hub.pool.connection() as connection, pytest.raises(HubError) as error:
-        status_module.place(connection, UUID(subject), hold=True)
+        status_module.place(connection, UUID(desk.org), UUID(subject), hold=True)
     assert (error.value.code, error.value.headers) == ("unavailable", {"Retry-After": "1"})
 
 
@@ -482,9 +482,12 @@ def test_place_and_its_statuses(desk: Desk) -> None:
     subject = topic(desk)
     assert assign(desk, subject, flow.id).status_code == 200
     with desk.hub.pool.connection() as connection:
-        built_in = status_module.place(connection, None)
-        own = status_module.place(connection, UUID(subject))
-        assert store.topic_workflow(connection, UUID(new_id())) is None
+        org = UUID(desk.org)
+        built_in = status_module.place(connection, org, None)
+        own = status_module.place(connection, org, UUID(subject))
+        assert store.topic_workflow(connection, org, UUID(new_id())) is None
+        # the same ref in another organization is another topic, without a workflow of its own
+        assert store.topic_workflow(connection, UUID(new_id()), UUID(subject)) is None
     assert (built_in.workflow, built_in.effective("todo", None), built_in.keeps("todo", UUID(review))) == (
         None,
         None,
