@@ -57,19 +57,23 @@ export type MissingReason =
  * a subscription of another owner (an organization's, a person's share, the operator's pool) by the address sealed
  * for the organization's members (`core/subscriptions/addresses.ts`, `useAddressBook`). Never a person's name and
  * never a placeholder: where no address can be shown the title says exactly that, with the subscription's ID and the
- * step that repairs it (`missingText`). A record that does not verify is never named by what it claims (ADR-082
- * section 9.14): it says that its address cannot be read. The own name, the use or the program of a row is its second
- * line (`detail`).
+ * step that repairs it (`missingText`) - while no sealed address is written, a subscription of another owner says
+ * that its address is not stored yet and a coming change stores it, a pool's where the operator is no member why it
+ * cannot be stored there, and the second program's login only that it is not stored. A record that does not verify
+ * is never named by what it claims (ADR-082 section 9.14): it says that its address cannot be read. The own name, the
+ * use or the program of a row is its second line (`detail`).
  */
 export function subscriptionNames(t: ReturnType<typeof useI18n>['t'], address: AddressOf) {
-  /** Where no address can be shown (function comment): the reason, the ID and the step that repairs it. */
+  /** Where no address can be shown (function comment): the reason, the ID and the step that repairs it, where one
+   *  works while the writes are stopped. */
   const missingText = (reason: MissingReason, id: string, extra: { code?: string; label?: string } = {}): string =>
     reason === 'loading'
       ? t('subscriptions.address.loading')
       : t(`subscriptions.address.missing.${reason}`, { id, code: extra.code ?? '', label: extra.label ?? '' });
   /** The title of a subscription known only by its ID and its owner as the hub names it (the usage overview, the
    *  served subscriptions, the access of a session): its sealed address (`useAddressBook`) - also of another person's
-   *  own subscription, whose owner seals it where a row of it is visible to the members. */
+   *  own subscription, whose owner sealed it where a row of it is visible to the members (no new one is sealed while
+   *  the writes are stopped). */
   const titleById = (id: string, owner: string | null): string => {
     const found = address(id, owner);
     if (found.status === 'found') return found.email;
@@ -81,8 +85,8 @@ export function subscriptionNames(t: ReturnType<typeof useI18n>['t'], address: A
     if (row.source === 'shared') return titleById(row.key, row.shared?.owner ?? null);
     if (row.source === 'operator') return missingText('file', row.key, { label: row.name ?? row.key });
     if (row.source === 'program') {
-      // the own login of the second program: the address its access token names, which the owner's browser sealed
-      // (`ownProgramRecord`); this page opens nothing of the login itself
+      // the own login of the second program: the address its access token names, as the owner's browser sealed it
+      // before the writes were stopped; this page opens nothing of the login itself
       if (unverifiable(row)) return missingText('unverifiable', row.key);
       const found = address(row.key, SELF);
       if (found.status === 'found') return found.email;
