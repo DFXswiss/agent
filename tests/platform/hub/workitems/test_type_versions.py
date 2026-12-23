@@ -103,6 +103,38 @@ def test_a_writer_that_knows_no_version_moves_it_too(desk: Desk) -> None:
     assert _codes(_read(desk, subject)) == [("story", False), ("bug", True)]
 
 
+def test_a_list_at_the_highest_version(desk: Desk) -> None:
+    """A list at the highest version (2,147,483,647, the CHECK of `hub.topic_type_list` and the contract's bound of
+    `expected_version`) is changed no more by this hub: a PUT that would change it is `409 conflict` with the reason
+    `version_exhausted` before its first row is written - with or without `expected_version` - and leaves the list, its
+    version and the audit as they were; a PUT of the stored list still answers it. A writer that knows no version (the
+    previous hub code) is not failed by the trigger there: its write is stored and the version stays at the highest."""
+    highest = 2**31 - 1
+    subject = topic(desk)
+    assert _put(desk, subject, [BUG, STORY], 0).status_code == 200
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.topic_type_list SET version = %s WHERE topic_id = %s", (highest, subject))
+    exhausted = (409, "conflict", {"reason": "version_exhausted"})
+    assert refusal(_put(desk, subject, [STORY, BUG], highest)) == exhausted
+    assert refusal(_put(desk, subject, [BUG, STORY, TASK])) == exhausted
+    assert refusal(_put(desk, subject, [BUG, {**STORY, "hidden": True}], highest)) == exhausted
+    found = _read(desk, subject)
+    assert (_codes(found), found["version"]) == ([("bug", False), ("story", False)], highest)
+    assert len(audited(desk, "topic.types")) == 1
+    # a stale version is still the conflict it was, naming the stored one
+    assert refusal(_put(desk, subject, [STORY, BUG], 1)) == (409, "version_conflict", {"expected": highest})
+    # the stored list again changes nothing and answers
+    same = _put(desk, subject, [BUG, STORY], highest)
+    assert same.status_code == 200, same.text
+    assert same.json()["topic"]["version"] == highest
+    assert len(audited(desk, "topic.types")) == 1
+    # the previous hub code writes the rows without a version: the trigger keeps the highest and fails no writer
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.topic_type SET position = 1 - position WHERE topic_id = %s", (subject,))
+    found = _read(desk, subject)
+    assert (_codes(found), found["version"]) == ([("story", False), ("bug", False)], highest)
+
+
 class _Interleaved:
     """A reading connection that lets `write` commit on another connection right after its first statement that reads
     the rows of `hub.topic_type`: a read that takes the list and its version in two statements answers a list with the
