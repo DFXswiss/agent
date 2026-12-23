@@ -812,7 +812,10 @@ test('a member sees the subscription another member released for the organizatio
   await answer(device, [{ body: { step: 'done', email: LONG_ADDRESS }, final: true, store: { kind: 'claude_subscription', email: LONG_ADDRESS } }]); // prettier-ignore
   await page.goto('/subscriptions/all');
   await page.getByTestId('login.submit').click();
-  await expect(page.getByTestId('subscriptions.all')).toContainText(LONG_ADDRESS);
+  // the category starts closed without a search: open it, then the owner's row is titled with the address
+  await page.getByTestId('subscriptions.section').getByTestId('subscriptions.section.toggle').click();
+  const titled = page.getByTestId('subscriptions.account.title').filter({ hasText: LONG_ADDRESS });
+  await expect(titled.first()).toBeVisible();
   // the long address wraps within the owner's row on every viewport of the run (desktop and both phones)
   expect(await layoutProblems(page)).toEqual([]);
   await page.waitForTimeout(3_000);
@@ -1020,7 +1023,10 @@ test("a subscription of the operator's pool: the sentence of its address, also a
   await joinWithCode(operator, origin, code, 'Operator Example');
   await page.goto('/subscriptions/all');
   await page.getByTestId('login.submit').click();
-  await expect(page.getByTestId('subscriptions.all')).toContainText(LONG_ADDRESS);
+  // the category starts closed without a search: open it, then the operator's own row is titled with the address
+  await page.getByTestId('subscriptions.section').getByTestId('subscriptions.section.toggle').click();
+  const titled = page.getByTestId('subscriptions.account.title').filter({ hasText: LONG_ADDRESS });
+  await expect(titled.first()).toBeVisible();
   // the long address wraps within the operator's own row on every viewport of the run (desktop and both phones)
   expect(await layoutProblems(page)).toEqual([]);
   await page.waitForTimeout(3_000);

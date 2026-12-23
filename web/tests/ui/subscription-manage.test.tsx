@@ -164,7 +164,9 @@ describe('Manage subscriptions: the landing page', () => {
     const { SubscriptionLoginsSection } = await import('../../src/ui/settings/sections/subscription-logins');
     mount(t, [{ path: '/s', element: <SubscriptionLoginsSection /> }], '/s', 'de');
     const own = await screen.findByTestId(`subcard.${id(0)}`);
-    expect(own).toHaveTextContent('Eigene Sessions');
+    // the card's title is the subscription's address, the use of the own sessions its second line (ADR-1892 §6b)
+    expect(within(own).getByTestId('subcard.title')).toHaveTextContent(/^team@example\.com$/);
+    expect(within(own).getByTestId('subcard.detail')).toHaveTextContent(/^eigene Sessions$/);
     expect(within(own).getByTestId('subcard.use-kind')).toHaveTextContent('eigene Sessions');
     // the design's card: no sentence under the heading
     expect(screen.getByTestId('subscription-logins.section')).not.toHaveTextContent('auf deinem Rechner läuft nichts');

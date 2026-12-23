@@ -125,12 +125,16 @@ afterEach(() => {
 });
 
 describe('refusals and limits of a subscription', () => {
-  it('names a subscription whose record names no address by its name alone, without a placeholder', async () => {
+  it('names a subscription whose record names no address by the sentence why, with its ID and its name', async () => {
     const t = await world({ email: null });
     t.client.on(LIMITS, () => page(EVERY));
     open(t);
+    // the title of a subscription is its address; without one it is the sentence why, never a name in its place
+    // (ADR-1892 §6b), and the own name stays the second part
     await waitFor(() =>
-      expect(screen.getByTestId('sublimits.page.title')).toHaveTextContent(/^Refusals and limits: Team$/),
+      expect(screen.getByTestId('sublimits.page.title')).toHaveTextContent(
+        `Refusals and limits: No address stored (subscription ${SUB}) – log the subscription in again, which stores its account's address. (Team)`,
+      ),
     );
   });
 
@@ -149,10 +153,10 @@ describe('refusals and limits of a subscription', () => {
       'blocked',
       'blocked',
     ]);
-    // the subscription's name with the address of its account, once its record is opened
+    // the address of its account as the title, the subscription's own name after it, once its record is opened
     await waitFor(() =>
       expect(screen.getByTestId('sublimits.page.title')).toHaveTextContent(
-        /^Refusals and limits: Team \(claude@example\.com\)$/,
+        /^Refusals and limits: claude@example\.com \(Team\)$/,
       ),
     );
     expect(screen.getByTestId('sublimits.intro')).toHaveTextContent("The provider's own error text is not stored");
