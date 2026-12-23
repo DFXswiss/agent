@@ -49,7 +49,9 @@ A repository fact a delivery writes as new or newer for its owner while other ow
 (`OTHERS`) marks each row older than it with the reason `moved` (`MOVED`), and its own row when another owner's is as
 new or newer: by GitHub's time only the newest row of a repository ID is current. Such a pair is a transfer, or a hook
 that names a foreign object - the hub cannot tell them apart without a read -, so a marked row is no longer current
-until a newer fact of its own owner closes the reason (`CLOSE`) or a read decides (S3c). A delivery whose owner is unknown writes nothing (`agent_hub.ghmirror.projector`).
+until a newer fact of its own owner closes the reason (`CLOSE`) or a read decides (S3c). A delivery whose owner is
+unknown writes nothing (`agent_hub.ghmirror.projector`). The rows of S4's tables (`agent_hub.ghmirror.checkstore`) are
+not bound to an owner yet; their reasons are, like every other reason.
 """
 
 from __future__ import annotations
@@ -114,8 +116,8 @@ WRITE_REPO = (
     "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
     " deleted, fact_digest, seq, as_of, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
     " %s, 'delivery') ON CONFLICT (id, owner) DO UPDATE SET owner_id = EXCLUDED.owner_id, owner_login ="
-    " EXCLUDED.owner_login, full_name = EXCLUDED.full_name, private = EXCLUDED.private, fork = EXCLUDED.fork, archived ="
-    " EXCLUDED.archived, default_ref = EXCLUDED.default_ref, deleted = EXCLUDED.deleted, fact_digest ="
+    " EXCLUDED.owner_login, full_name = EXCLUDED.full_name, private = EXCLUDED.private, fork = EXCLUDED.fork,"
+    " archived = EXCLUDED.archived, default_ref = EXCLUDED.default_ref, deleted = EXCLUDED.deleted, fact_digest ="
     " EXCLUDED.fact_digest, seq = EXCLUDED.seq, as_of = EXCLUDED.as_of, written_at = EXCLUDED.written_at, source ="
     " EXCLUDED.source"
 )
@@ -127,10 +129,10 @@ MOVED_MAX = 8
 not marked (`moved`), which the comparison shows as a difference."""
 FIND_PULL = "SELECT as_of, fact_digest, false FROM hub.gh_pull WHERE id = %s AND owner = %s FOR UPDATE"
 WRITE_PULL = (
-    "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login, head_ref,"
-    " head_sha, head_repository_id, base_ref, base_sha, label_ids, labels, created_at, closed_at, merged_at, merged_by,"
-    " merge_sha, auto_merge, declared_class, declared_switches, text_seq, text_digest, fact_digest, seq, as_of,"
-    " written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+    "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
+    " head_ref, head_sha, head_repository_id, base_ref, base_sha, label_ids, labels, created_at, closed_at, merged_at,"
+    " merged_by, merge_sha, auto_merge, declared_class, declared_switches, text_seq, text_digest, fact_digest, seq,"
+    " as_of, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
     " %s, %s, %s, %s, %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id, owner) DO UPDATE SET repository_id ="
     " EXCLUDED.repository_id, number = EXCLUDED.number, state = EXCLUDED.state, merged = EXCLUDED.merged, draft ="
     " EXCLUDED.draft, author_id = EXCLUDED.author_id, author_login = EXCLUDED.author_login, head_ref ="
