@@ -3057,7 +3057,7 @@
     },
     "question_reason": {
       "type": "string",
-      "description": "ADR-2194 (contracts/changes/QUESTION-RULE.md): why only a person can answer - sign_in (a login, captcha or second factor), missing_access (a missing right, connection or secret), reserved_approval (an approval the rules reserve for a person, such as production) or order_conflict (a contradiction to an explicit order of the person or a change of its decided core); while the hub names a question rule (question_rule of the device state, the switch work_through) a human.question, human.approval or person.request of a main session whose reason is none of the rule's is refused with question_needs_reason; without a rule it is accepted and ignored; the same form as guest/objects.json#/$defs/question_reason",
+      "description": "ADR-2194 (contracts/changes/QUESTION-RULE.md): why only a person can answer - sign_in (a login, captcha or second factor), missing_access (a missing right, connection or secret), reserved_approval (an approval the rules reserve for a person, such as production) or order_conflict (a contradiction to an explicit order of the person or a change of its decided core); while the hub names a question rule (question_rule of the device state, the switch work_through) a human.question, human.approval or person.request of a main session whose reason is none of the rule's is refused with question_needs_reason; without a rule it is not checked, but it still travels with the operation and is shown to the person (pull request #2310); the same form as guest/objects.json#/$defs/question_reason",
       "pattern": "^[a-z][a-z_]{0,31}$"
     },
     "params_human_approval": {

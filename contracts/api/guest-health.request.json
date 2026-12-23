@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/guest-health.request.json",
+  "title": "POST /v1/guest/health request",
+  "description": "ML-06, first part: the signed health report of the guest of a work VM, measured inside the VM - whether its job helper answers, how many of its jobs run and its uptime; no content of the VM; seq rises with every report; sig is the guest's Ed25519 signature over the text agent-guest-health/v1, link, seq, sent_at, uptime_s, helper_ok (true or false) and jobs_running, each on a line of its own",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "guest-health/v1"
+    },
+    "link": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "sent_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "uptime_s": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 31622400000
+    },
+    "helper_ok": {
+      "type": "boolean"
+    },
+    "jobs_running": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    },
+    "sig": {
+      "$ref": "../common.json#/$defs/b64u_64"
+    }
+  },
+  "required": ["schema", "link", "seq", "sent_at", "uptime_s", "helper_ok", "jobs_running", "sig"],
+  "additionalProperties": false
+}

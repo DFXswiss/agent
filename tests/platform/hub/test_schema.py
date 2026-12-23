@@ -211,6 +211,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("core_pull_responsible_now",),
             ("core_pull_title_lock",),
             ("core_pull_title_task",),
+            # a deleted record ends its pending transfer items (ADR-1882 amendment, migration
+            # 20261223172212_subscription_transfer_item_further)
+            ("credential_ends_transfer_items",),
             ("device_presence_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
@@ -238,6 +241,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("session_open_delta",),
             ("session_open_fold",),
             ("session_transition_active_at",),  # V57, the same migration: the order key moved by a new transition
+            # the mark of a transfer item of a further subscription (ADR-1882 amendment, migration
+            # 20261223172212_subscription_transfer_item_further)
+            ("subscription_transfer_item_further",),
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
             # the marks of the kept task counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept)
             ("task_attention_count_mark",),

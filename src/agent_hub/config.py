@@ -280,6 +280,13 @@ _BUDGET_RE = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,6})?")
 _MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 _LABEL_TEXT_RE = re.compile(r"[ -~]{1,64}")
 _DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_GUEST_CHANGE_RE = re.compile(r"[A-Z0-9][A-Za-z0-9._-]{0,63}")
+"""The name of a guest contract change (`agent_guest.contract_version.NAME_RE`, the hub imports nothing of the guest):
+`requires_guest_change` of a model entry."""
+GUEST_CHANGES_MAX = 64
+"""The most models of a catalog that may name `requires_guest_change`: the map the hub sends
+(`decisions.model_guest_changes`) holds at most as many entries as its contract (`maxProperties`) and the runner
+(`agent_runner.decisions.MODEL_CHANGES_MAX`) take."""
 _COMMIT_RE = re.compile(r"[0-9a-fA-F]{40}")
 WITHHELD_REASONS = ("verified_organizations_only", "retired")
 DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -325,6 +332,8 @@ class ModelCatalog:
     platform_default: str
     allowed: Mapping[str, tuple[str, ...]]
     document: Mapping[str, Any] = field(repr=False)
+    guest_change_of: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    """`requires_guest_change` by model (`guest_changes`), taken from `document` once by `parse_model_catalog`."""
 
     def models(self) -> Mapping[str, Mapping[str, Any]]:
         """Every model of the catalog in catalog order with its entry (context window, output limit, prices and,
@@ -341,6 +350,14 @@ class ModelCatalog:
         9); None when the catalog names none. The hub sends them to every device (`decisions.default_models`,
         `agent_hub.models.decisions`)."""
         return cast(Mapping[str, str] | None, self.document.get("first_program_defaults"))
+
+    def guest_changes(self) -> Mapping[str, str]:
+        """Each model of the catalog that names `requires_guest_change`, with that guest contract change: the change a
+        VM's golden must hold for the first agent program to know the model (decisions/CLI-355.md decision 9, amendment
+        of 2026-12-23). The hub sends it to every device (`decisions.model_guest_changes`,
+        `agent_hub.models.decisions`); empty when no model names one. Computed once when the catalog is read
+        (`parse_model_catalog`), so a device state repeats no work for it (ADR-1191)."""
+        return self.guest_change_of
 
     def offered(self, model_id: str) -> bool:
         """The catalog allows `model_id` for at least one access kind (the check of `PUT /v1/me/settings` with `auto`
@@ -753,6 +770,28 @@ def _first_program_defaults(value: object, allowed: Mapping[str, tuple[str, ...]
             raise CatalogInvalid(f"first_program_defaults.{key} must be allowed for api_key and subscription")
 
 
+def _guest_change(entry: Mapping[str, Any]) -> None:
+    """`requires_guest_change` of one model entry (decisions/CLI-355.md decision 9, amendment of 2026-12-23): absent, or
+    the name of a guest contract change."""
+    change = entry.get("requires_guest_change", _ABSENT)
+    if change is not _ABSENT and (not isinstance(change, str) or not _GUEST_CHANGE_RE.fullmatch(change)):
+        raise CatalogInvalid("requires_guest_change must be the name of a guest contract change")
+
+
+def _guest_changes(models: Mapping[str, Any]) -> dict[str, str]:
+    """The model ID -> guest change map of the checked `models` (`ModelCatalog.guest_changes`), at most
+    `GUEST_CHANGES_MAX` entries; a key that is no model ID is never named by an access, so it needs no guest change
+    either."""
+    changes = {
+        model: spec["requires_guest_change"]
+        for model, spec in models.items()
+        if "requires_guest_change" in spec and _MODEL_ID_RE.fullmatch(model)
+    }
+    if len(changes) > GUEST_CHANGES_MAX:
+        raise CatalogInvalid(f"at most {GUEST_CHANGES_MAX} models may name requires_guest_change")
+    return changes
+
+
 def _model_id(value: object, where: str) -> str:
     if not isinstance(value, str) or _MODEL_ID_RE.fullmatch(value) is None:
         raise CatalogInvalid(f"{where} must be a model ID")
@@ -810,12 +849,13 @@ def parse_model_catalog(document: object) -> ModelCatalog:
             spec,
             "a model entry",
             frozenset({"context_window", "max_output", "price_per_mtok"}),
-            frozenset({"label", "retires"}),
+            frozenset({"label", "retires", "requires_guest_change"}),
         )
         if "label" in entry:
             _label(entry["label"], "label")
         if "retires" in entry and (not isinstance(entry["retires"], str) or not _DAY_RE.fullmatch(entry["retires"])):
             raise CatalogInvalid("retires must be a day YYYY-MM-DD")
+        _guest_change(entry)
         _token_count(entry["context_window"], "context_window")
         _token_count(entry["max_output"], "max_output")
         prices = _object(entry["price_per_mtok"], "price_per_mtok", PRICE_KEYS)
@@ -835,6 +875,7 @@ def parse_model_catalog(document: object) -> ModelCatalog:
         platform_default=platform_default,
         allowed=MappingProxyType(allowed),
         document=MappingProxyType(top),
+        guest_change_of=MappingProxyType(_guest_changes(models)),
     )
 
 
