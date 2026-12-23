@@ -225,6 +225,10 @@ Amended on 2026-12-22: S0 (#2065) measures per call site without #1914, which is
 Amended on 2026-12-22: S1 is delivered in three parts (S1a the comparison and the hook health, S1b the echo of own writes, S1c the redelivery); S1a (#2090) builds the comparison, the hook health, the route and the alarms for the webhooks of the GitHub Apps the hub holds the key of, behind the switch `github_delivery_ledger`;
 the organization webhooks wait for O-3, and the echo of own writes is the named second step S1b ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
 
+Amended on 2026-12-22 (#2092, Review 1): S2 narrows its row "so every owner's deliveries arrive" and ADR-1937 section 4.3 ("every owner that installed the App").
+An `app` hook speaks only for an installation a public organization of the platform bound, which is that organization's unverified choice; until S5 replaces it by GitHub's own installation facts (`gh_installation`), an `app` hook's deliveries are stored and fed to the platform devices' sealed feed but never handed to the pull reader (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`).
+With S2 alone the deliveries of owners without a hook of their own are stored for S3's projector and import and feed no reader; S2's measurable effect is that the refusal reason `owner` disappears for bound installations.
+
 ## 10. Open decisions of the owner
 
 - O-1: stretch the anchor reconciliation from 60 to 900 seconds for a healthy owner after seven clean days (recommended), or keep 60 seconds.

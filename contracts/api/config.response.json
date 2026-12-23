@@ -362,6 +362,10 @@
         "work_vm_anywhere": {
           "type": "boolean",
           "description": "ML-18 of docs/platform/runner-host-inventory.md, second part (ADR-1774 V1 and V4, ADR-2020 D-2020-13): POST /v1/device/work-start places a start of the kind work of a caller that announced work.placed on the first eligible device with room, the caller's own device one candidate among the others, without moving its session or task, the target lists it in work_placements of GET /v1/device/state and reports it with POST /v1/device/work-placements/report, the source ends it with POST /v1/device/work-placements/cancel; off, no new placement is made and every work start is admitted as before, while the placements made when it was on are settled: their routes and work_placements stay served, an unstarted one is withdrawn at its ticket's next poll or close; absent from a hub older than the feature, which a client reads as off"
+        },
+        "github_hook_kinds": {
+          "type": "boolean",
+          "description": "ADR-1937 W2, ADR-2032 S2: the hub's webhook route accepts a delivery of an app hook for an installation of its App that a public organization of the platform has bound (an unverified choice until ADR-2032 S5; until then such deliveries are stored and fed, never handed to the pull reader), and an operator may create an app hook (POST /v1/platform/github-hooks kind app); no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

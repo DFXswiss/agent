@@ -202,7 +202,11 @@ def admit(
     caller = str(device)
     if turn:
         return ("waiting", starts.TURN), None
-    candidates = load.candidates(db, task.wg_id, now, online)
+    # the disk reservations of this judgement, each device's read once (V23 of the hub call inventory): the caller
+    # holds the placement lock already, under which every promise of disk is written, so the candidates' read decides
+    # (#1855, ADR-1452) and their refresh and the judgement of the disk below take it
+    reads = disk.Reads(db, now)
+    candidates = load.candidates(db, task.wg_id, now, online, reads=reads)
     classes, held = eligible(db, caller, [item.device_id for item in candidates], seq, now, org=task.org_id)
     sized = {
         item.device_id: cls
@@ -215,8 +219,8 @@ def admit(
     offering = starts._offering(db, list(sized), cpus, now)
     # the occupancy under the placement lock (the caller holds it) and this decision's round, then the reservations
     # whole: a placed work VM must not take the disk a pending session VM of its own workgroup was promised (#1855)
-    fresh = load.refreshed(db, [item for item in candidates if item.device_id in sized])
-    reserved = disk.reservations(db, list(sized), now)
+    fresh = load.refreshed(db, [item for item in candidates if item.device_id in sized], reads=reads)
+    reserved = reads.of(list(sized))
     sizes: dict[str, tuple[int, int]] = {}
     fits_somewhere = False
     for item in fresh:

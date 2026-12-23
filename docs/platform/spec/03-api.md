@@ -4370,11 +4370,18 @@ The hub makes and keeps each hook's secret; it never reaches a device.
   - Auth, right: anon (rate class `webhook`: 3 000 per minute and source), verified by `X-Hub-Signature-256`
   - Answer: GitHub's delivery of any event (`X-GitHub-Event` matching `^[a-z][a-z0-9_]{0,63}$`, `X-GitHub-Delivery`, `Content-Type: application/json`, body at most 1 MiB, else `413 size_exceeded`) → `{status:"stored",seq}`, `seq` the delivery's place in `hub.github_delivery_raw` **(ADR-1937 W1)**;
     refused and counted by reason: headers `400 request_invalid`, a signature of no active hook `401 signature_invalid`, a body that is no JSON object `400 request_invalid`, an owner other than the hook's `403 forbidden`, a delivery ID stored before `409 id_conflict`;
+    since 2026-12-22, while the switch `github_hook_kinds` is on (ADR-1937 section 4.3, ADR-2032 S2), a delivery verified by an `app` hook is checked against the installation it names (`installation.id`) instead of an owner:
+    the App webhook's own `ping`, which names no installation, is accepted when its `hook.app_id` is the hook's App, its row stored as the hook's owner's (the account the App belongs to);
+    any other delivery of an installation that no public organization has bound to the hook's App, or of none (`github_app_authorization`, `security_advisory`, a `ping` of another App), is `403 forbidden`, counted with the reason `installation`;
+    a delivery of a bound installation that names no owner (a repository whose owner login differs from its full name; `installation`, `installation_repositories` and `installation_target` name the account of their installation, never their sender) is `403 forbidden`, counted with the reason `owner`;
+    the binding is an organization admin's unverified choice (Review 1 of #2092, `agent_hub.webhooks.store.BOUND_LOCK`); it is checked only after the signature verified and the body was parsed, in the first statement of the store transaction together with the order's lock, and a refusal for it is counted in that transaction:
+    a stored delivery makes 10 statements through either kind of hook, a refused one 8, a refusal `installation` or `owner` of a named installation 9;
     stores the delivery completely and in the clear in one statement - GitHub's headers with the signature, the body byte for byte, its size and SHA-256, event, action, owner and repository (`hub.github_delivery_raw`, rule E-94) - counts it by its event and answers; audit: the generic row;
     nothing that uses the delivery runs in the request: after the commit the job `webhooks.relay` hands each stored delivery on in the order of arrival, once (ADR-1937 section 4.5):
     a delivery of `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `push`, `issues` or `ping` gets its feed row,
     with the routed fields (repository, head commit, pull request number, state) only sealed for the newest certified epoch of the platform key (`hub.github_delivery`, `04-crypto.md` §4.15), and every active platform device the hint `github_events`;
     every other event is stored and handed to no reader;
+    since 2026-12-22 (ADR-2032 S2) a delivery that came through an `app` hook is fed but never handed to the pull reader until package S5 (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`): the relay counts it in `hub.github_delivery_count` with the outcome `handoff_skipped` and the reason `app_hook` (metric `agent_hub_github_handoff_skipped_total`) and moves on;
     a stored delivery of a listed core repository (`hub.core_repo`, ADR-1137 section 3) is handed in the relay's transaction to the hub's pull reader (`agent_hub.pulls.handoff`):
     a `pull_request` payload's fields are written into `hub.core_pull` when its `updated_at` is not older than the stored one,
     `check_run`, `check_suite` and `status` into `hub.core_check` with the CI rollup of every pull request and listed branch of that head computed again, reading and writing only the rows whose rollup changes (a re-run takes the row of its check suite, and only the newest run of a name counts),
@@ -4390,9 +4397,14 @@ The hub makes and keeps each hook's secret; it never reaches a device.
 - Method and path: `POST /v1/platform/github-hooks`
   - Auth, right: browser, `platform:operator`
   - Answer: body `{owner}` (a GitHub login) → `{id, owner, url, content_type, events, secret, rotated}`: the hub's new secret (64 hex characters) answered only this once; older hooks of the owner stay valid one more day (`rotated`); at most 20 active (`413 quota_exceeded`); audit `github_hook.create {owner, rotated}`
+    Since 2026-12-22 (ADR-2032 S2): body `{owner, kind?, app_id?}` → `{id, owner, kind, app_id?, url, content_type, events, secret, rotated}`;
+    `kind` `owner` (the default) or `app` with `app_id`, the App's numeric ID (1 to 2^53-1, a safe integer, since the audit chain and the answers take no larger one; `owner` then the account the App belongs to), only while the switch `github_hook_kinds` is on;
+    an `owner` hook with `app_id`, an `app` hook without it (the two branches of the request contract's `anyOf`) or while the switch is off `400 request_invalid`;
+    a new `app` hook rotates the older ones of its App, a new `owner` hook those of its owner, never one of the other kind; audit `github_hook.create {owner, rotated, kind, app_id?}`
 - Method and path: `GET /v1/platform/github-hooks`
   - Auth, right: browser, `platform:admin`
-  - Answer: `{hooks:[{id, owner, created_at, retired_at?, active, deliveries, last_delivery_at?}], truncated}` the newest 100, `truncated` when older ones were left out, never a secret (read resource `platform.github_hooks`)
+  - Answer: `{hooks:[{id, owner, kind, app_id?, created_at, retired_at?, active, deliveries, last_delivery_at?}], truncated}` the newest 100, `truncated` when older ones were left out, never a secret (read resource `platform.github_hooks`)
+    Since 2026-12-22 (ADR-1937 section 4.3, ADR-2032 S2) each hook names its `kind`, `owner` or `app`, and an `app` hook its `app_id`, two columns of the hook's own row read in the same statement.
     Since 2026-12-22 (the repair of V-PR2114 of `hub-call-inventory.md`) `deliveries` and `last_delivery_at` are read by key from `hub.github_hook_delivered`, which the feed's write keeps, not counted from the feed at each request; the answer is the same.
 - Method and path: `POST /v1/platform/github-hooks/{id}/retire`
   - Auth, right: browser, `platform:operator`

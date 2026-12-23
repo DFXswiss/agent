@@ -87,8 +87,9 @@ test('the dark pages keep their contrast, and the header shows the logo with lig
   await addAuthenticator(page);
   const { org } = await onboard(page, { origin: baseURL! });
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  // the header and the navigation stand on the token `surface`
-  const surface = 'rgb(17, 27, 46)';
+  // the header and the navigation stand on the token `surface` (`--theme-surface: 26 27 30` of the dark theme since the
+  // DFX Work design, #1608; tests/build/theme-tokens.test.ts)
+  const surface = 'rgb(26, 27, 30)';
   expect(
     await page
       .getByTestId('shell.logo')

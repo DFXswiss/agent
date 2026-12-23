@@ -11,15 +11,14 @@ import { closeMoreFilters, freshUser, openMoreFilters } from '../helpers/tasks.t
 import { openPage } from '../helpers/nav.ts';
 
 /**
- * Opens the overview the way a user does: the bottom bar on a phone, else the main navigation. "Tasks" is the calm
- * landing page (ADR-796); its figure "All tasks" leads to the full list with the capture form and every filter.
+ * Opens the overview the way a user does: the bottom bar on a phone, else the main navigation. "Tasks" is the full
+ * list with the capture form and every filter.
  */
 async function openTasks(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.tasks');
   if (await bottom.isVisible()) await bottom.click();
   else await openPage(page, 'tasks');
-  await expect(page.getByTestId('tasks.landing')).toBeVisible();
-  await page.getByTestId('tasks.summary.link.total').click();
+  // the full list itself since the DFX Work design (#1608): no landing page with a figure "All tasks" before it
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
 }
 

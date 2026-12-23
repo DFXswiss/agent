@@ -17,9 +17,10 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_data_volume_free_bytes` | gauge | - (what an unprivileged writer may still use) |
 | `agent_hub_data_volume_used_ratio` | gauge | - (1 - free / size, 0 to 1) |
 | `agent_hub_github_deliveries_total` | counter | `event` (GitHub webhook deliveries stored, ADR-798 A1) |
-| `agent_hub_github_deliveries_refused_total` | counter | `reason` (`headers`, `signature`, `body`, `owner`, `replay`) |
+| `agent_hub_github_deliveries_refused_total` | counter | `reason` (`routes.REFUSALS`, ADR-798 A1) |
 | `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` | gauge | - (payload time to receipt, last hour) |
 | `agent_hub_github_handoff_failures_total` | counter | `event` (failed hand-offs to the pull reader, ADR-1137) |
+| `agent_hub_github_handoff_skipped_total` | counter | `reason` (`app_hook`: left out on purpose, ADR-2032 S2) |
 | `agent_hub_device_start_failures` | gauge | `device` (failed starts there in the window, `scheduler.health`) |
 | `agent_hub_github_budget_limit`, `_remaining` | gauge | `identity`, `resource` (the view of ADR-1051) |
 | `agent_hub_github_budget_reset_timestamp_seconds` | gauge | `identity`, `resource` |
@@ -149,7 +150,7 @@ from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.handoff import HANDLERS
 from agent_hub.scheduler import health
 from agent_hub.storage.sizes import Sizes, measure
-from agent_hub.webhooks.store import Measure
+from agent_hub.webhooks.store import SKIP_REASONS, Measure
 from agent_hub.webhooks.store import measure as webhook_measure
 
 FILE_NAME = "agent_hub.prom"
@@ -230,7 +231,18 @@ def _webhooks(found: Measure | None) -> list[str]:
         " reader failed, by event.",
         "# TYPE agent_hub_github_handoff_failures_total counter",
         *(f'agent_hub_github_handoff_failures_total{{event="{event}"}} {count}' for event, count in _failed(found)),
+        "# HELP agent_hub_github_handoff_skipped_total Relayed GitHub webhook deliveries the relay did not hand to the"
+        " pull reader on purpose, by reason.",
+        "# TYPE agent_hub_github_handoff_skipped_total counter",
+        *(f'agent_hub_github_handoff_skipped_total{{reason="{reason}"}} {count}' for reason, count in _skipped(found)),
     ]
+
+
+def _skipped(found: Measure) -> list[tuple[str, int]]:
+    """The skipped hand-offs by reason: a line for every reason of `store.SKIP_REASONS` (0 without one), so the series
+    exists before the first skip; the set is closed, so the counter stays bounded."""
+    counted = dict(found.handoff_skipped)
+    return [(reason, counted.get(reason, 0)) for reason in SKIP_REASONS]
 
 
 def _failed(found: Measure) -> list[tuple[str, int]]:

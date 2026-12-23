@@ -333,6 +333,14 @@ a placement made while it was on is settled after it went off - an unstarted one
 poll or close, a running one keeps its reports, its cancel and its target's `work_placements` until its VM ends - so
 switching off never strands a live placement. It stays off until the session's calls can reach a placed VM between two
 devices (the stream of #1776, the runner's wiring)."""
+GITHUB_HOOK_KINDS = "github_hook_kinds"
+"""The kinds `owner` and `app` of a GitHub webhook (ADR-1937 W2, ADR-2032 S2, `agent_hub.webhooks`): on, the webhook
+route accepts a delivery signed with an `app` hook for an installation of its App that a public organization of the
+platform has bound (`hub.github_app.installation_id`; an unverified choice until ADR-2032 S5, until then such
+deliveries are stored and fed, never handed to the pull reader, `relay.APP_HOOK_HANDOFF`) instead of checking one
+owner, and an operator may create an `app` hook (`POST /v1/platform/github-hooks` with `kind` `app` and `app_id`). Off,
+every hook is checked against its own owner as before and an `app` hook cannot be created; a stored `app` hook stays
+stored. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -386,6 +394,7 @@ FEATURES = (
     PLACED_TEST_RUNS,
     CI_CHECK_ANYWHERE,
     WORK_VM_ANYWHERE,
+    GITHUB_HOOK_KINDS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

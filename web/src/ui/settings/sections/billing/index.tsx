@@ -555,7 +555,9 @@ function BillingMarket({ prices, inForce }: MarketPrices) {
               readOn: price.readOn,
             })}{' '}
             <a
-              className="text-blue-800 hover:underline"
+              // underlined: inside the sentence of the source a link must not differ by its colour alone (WCAG 1.4.1,
+              // axe `link-in-text-block`, which the dark theme's blue fails against the text)
+              className="text-blue-800 underline"
               href={price.url}
               target="_blank"
               rel="noreferrer noopener"

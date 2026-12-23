@@ -7,6 +7,9 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
 - a delivery of `deliveries.EVENTS` goes into the feed of the platform devices (`store.record`, its routed fields sealed
   as ADR-798 A1.3a says, `received_at` the delivery's own time of arrival) and, when it is new there, to the hub's
   pull reader (`agent_hub.pulls.handoff.hand_off_safely`, with the feed's `seq` as before);
+- a delivery that came through an `app` hook (the hook's kind, read with the row, `store.NEXT_RAW`) is fed like any
+  other but never handed to the pull reader while `APP_HOOK_HANDOFF` is off (ADR-2032 S2, until S5): that is counted
+  (`store.HANDOFF_SKIPPED`, reason `app_hook`) and the position moves on as for every delivery;
 - every other event is stored and handed to no reader of today (ADR-1937 section 4.2; using it is step 2);
 - after the commit the reads the hand-off asked for go into the reader's dirty queue (`handoff.enqueue`), and every
   active platform device gets the content-free hint `github_events` once per `HINT_EVERY` relayed feed rows and at the
@@ -49,6 +52,17 @@ PASS_LIMIT = 500
 """Deliveries one pass relays at most; GitHub sent up to 76,049 a day (about one a second) in the week of 2026-12-15."""
 HINT_EVERY = 50
 """Relayed feed rows after which the platform devices are hinted within a pass (and once at its end)."""
+APP_HOOK_HANDOFF = False
+"""Whether a delivery that came through an `app` hook (ADR-1937 section 4.3, ADR-2032 S2) is handed to the pull reader.
+
+Off until package S5 of ADR-2032: such a delivery is accepted for an installation a public organization of the platform
+bound by its own unverified choice (`store.BOUND_LOCK`), and the pull reader writes what it is handed into the rows
+of every organization whose list names the repository, which that organization's members read
+(`agent_hub.pulls.handoff.listed_repos`). So the relay stores it, feeds it to the platform devices' sealed feed like
+every delivery, counts the left-out hand-off (`store.HANDOFF_SKIPPED`, reason `app_hook`) and moves on; the deliveries
+stay stored for the mirror's later projection and replay (S3). S5 lifts this - one change of this constant with its
+tests - once `gh_installation` holds GitHub's own installation facts instead of the self-declared binding. The
+deliveries of an `owner` hook are handed on as before."""
 
 
 @dataclass(frozen=True)
@@ -79,6 +93,9 @@ def _hand_on(connection: Any, stored: store.Stored, now: datetime) -> tuple[bool
     seq = store.record(connection, stored.delivery_id, stored.hook_id, found, stored.received_at)
     if seq is None:  # its delivery ID is in the feed already (stored there before this table existed)
         return False, []
+    if stored.kind == store.APP and not APP_HOOK_HANDOFF:  # stored and fed, never read by the pull reader before S5
+        store.count(connection, store.HANDOFF_SKIPPED, store.APP_HOOK, now)
+        return True, []
     return True, handoff.hand_off_safely(connection, stored.event, payload, seq, now)
 
 

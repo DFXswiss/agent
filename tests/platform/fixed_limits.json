@@ -2004,6 +2004,7 @@
   },
   "src/agent_hub/webhooks/deliveries.py": {
    "MAX_NUMBER": "integer",
+   "MAX_BIGINT": "integer",
    "MAX_HEADERS": "answer",
    "MAX_HEADER_VALUE": "size"
   },
@@ -4634,10 +4635,15 @@
    "/properties/events/maxItems": "page",
    "/properties/hooks/maxItems": "answer"
   },
+  "contracts/api/platform-github-hooks-create.request.json": {
+   "/anyOf/1/properties/app_id/maximum": "integer"
+  },
   "contracts/api/platform-github-hooks-create.response.json": {
+   "/properties/app_id/maximum": "integer",
    "/properties/rotated/maxItems": "answer"
   },
   "contracts/api/platform-github-hooks.response.json": {
+   "/properties/hooks/items/properties/app_id/maximum": "integer",
    "/properties/hooks/maxItems": "page"
   },
   "contracts/api/platform-github-mirror.response.json": {
@@ -4647,6 +4653,7 @@
    "/properties/hooks/maxItems": "answer"
   },
   "contracts/audit/github_hook.create.json": {
+   "/properties/app_id/maximum": "integer",
    "/properties/rotated/maximum": "answer"
   },
   "contracts/api/vault-item-vm-put.request.json": {
