@@ -442,11 +442,11 @@ WARM_SQL = (
     # the next tasks' rows, which their update rewrites
     "SELECT max(t.status_at) FROM hub.task t WHERE t.id = ANY(%(tasks)s::uuid[])",
     # the place of each task's newest audit row in every index of the audit by task, where the append writes its new
-    # entry: audit_task, audit_org_target, audit_org_target_newest and audit_org_target_action_newest
+    # entry: audit_task, audit_org_target_newest and audit_org_target_action_newest (each read takes its index, checked
+    # by the volume test's plans); the leaf of `audit_hash_key` a new row goes to follows from its hash, which only the
+    # append computes, so it cannot be read ahead
     "SELECT (SELECT a.seq FROM hub.audit a WHERE a.task_id = x ORDER BY a.seq DESC LIMIT 1)"
     " FROM unnest(%(tasks)s::uuid[]) x",
-    "SELECT (SELECT a.seq FROM hub.audit a WHERE a.org_id = %(org)s AND a.target_id = x::text"
-    " ORDER BY a.target_id, a.seq DESC LIMIT 1) FROM unnest(%(tasks)s::uuid[]) x",
     "SELECT (SELECT a.seq FROM hub.audit a WHERE a.org_id = %(org)s AND a.target_id = x::text AND a.seq > 0"
     " ORDER BY - a.seq LIMIT 1) FROM unnest(%(tasks)s::uuid[]) x",
     "SELECT (SELECT a.seq FROM hub.audit a WHERE a.org_id = %(org)s AND a.target_id = x::text"
