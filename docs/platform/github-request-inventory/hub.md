@@ -86,6 +86,12 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
 - **E3:** `Scope.refresh_installed` (the same four jobs) and `InstallationTokens.token` ← `AppWriter._token`, only with a provisioning record `writer=yes`.
 - Amended on 2026-12-22: package S1a (#2090) adds one caller to E2 and E3 each, the job `deliveryledger.compare`: `DfxAppProvider.hook_page` (E2) and `AppHookDeliveries.page`, a subclass of `_AppHttp` (E3), list the deliveries of the App's own webhook with its JWT (`GET /app/hook/deliveries`); no new exit.
   The redelivery (`POST /app/hook/deliveries/{id}/attempts`) comes with S1c.
+- Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
+  - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.
+  - E3, the reader App's JWT: `AppHookDeliveries.redeliver` and `AppHookDeliveries.address`, the same two endpoints.
+  - E2, the owners' webhooks (decision O-3, only while the switch `github_owner_hook_ledger` is on): the mint of the token of exactly "Webhooks" of the organization at write (`DfxAppProvider._owner_token`, `POST /app/installations/{id}/access_tokens`) and `DfxAppProvider.owner_hooks` (`GET /orgs/{org}/hooks`, once an hour, at most 4 pages).
+    Per webhook followed: `owner_hook_page` (`GET /orgs/{org}/hooks/{id}/deliveries`) and `owner_hook_redeliver` (`POST /orgs/{org}/hooks/{id}/deliveries/{attempt}/attempts`).
+    The mint and the hourly list are requests of the ledger too (its budget floor, a rate limit answer holds only the ledger).
 - **E4:** job `merging.execute` → `executor.run_pass` → `_run` → `_look`, `_retried`, `_record`, `_out_of_queue` → `merged_at`, `queued`, `dequeue`, `merge`.
 - **E5:** job `release.facts` → `collect` → `read_facts`.
 - **E6:** job `prflow.live` → `sweep` → `run_pass` → `_carried_out` → `OrgWriters.write`.

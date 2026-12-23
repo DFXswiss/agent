@@ -232,7 +232,7 @@ Amended on 2026-12-23 (#2177): S1b measures the echo of the hub's own writes in 
 The missing echoes of section 3's health are measured so for the hub's writes only: a session's write runs on a device with its parameters sealed, so the hub cannot know its object.
 Amended on 2026-12-23 (#2187): S1c asks GitHub to redeliver the missing deliveries behind the switch `github_delivery_redelivery`, bounded at 4 a pass and 300 an hour per hook.
 So the plan's bound of 90 seconds from the listing to the stored redelivery holds for the first 4 of a pass, and a larger burst takes longer ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
-O-3's owners' webhooks are built behind their own switch `github_owner_hook_ledger`, whose activation in production waits for the owner's decision.
+O-3's owners' webhooks are built behind their own switch `github_owner_hook_ledger`, which keeps them apart from the App's webhooks.
 
 ## 10. Open decisions of the owner
 

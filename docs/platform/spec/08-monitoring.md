@@ -381,7 +381,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   a walk that is no sweep counts nothing, since its floor lies only 60 seconds back); kept in the hub process since its start (hub textfile, ADR-2032 S1a)
   - Type: counter
   - Labels: `hook`, `outcome` / `hook`, `reason`
-- Metric: `agent_hub_github_redeliveries_total` (redeliveries the hub asked GitHub for, ADR-2032 S1c, by outcome: `asked` - GitHub took it -, `gone` - GitHub cannot send it again, the gap closes `expired` -, `refused`, and the webhook's own `unauthorized`, `forbidden`, `rate_limited` and `server_error`, which hold its asks; `no_answer` - none came, the gap's ask -, `unrecorded` - a pass ended before the answer's record -, and without a request `not_sent` and `error`, a failure of the step itself; Grafana rules `agent-hub-github-redelivery-refused` and `agent-hub-github-redelivery-failing`);
+- Metric: `agent_hub_github_redeliveries_total` (redeliveries the hub asked GitHub for, ADR-2032 S1c, by outcome: `asked`, `gone`, `refused`, the webhook's own `unauthorized`, `forbidden`, `rate_limited` and `server_error`, `no_answer`, `unrecorded`, and without a request `not_sent` and `error`; Grafana rules `agent-hub-github-redelivery-refused` and `agent-hub-github-redelivery-failing`);
   kept in the hub process since its start (hub textfile); every outcome of a hook the job compares now is written from 0 on
   - Type: counter
   - Labels: `hook`, `outcome`
