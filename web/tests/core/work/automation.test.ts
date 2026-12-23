@@ -342,7 +342,9 @@ describe('the writes of the rules', () => {
   it('says a switch the hub refuses because the rule names a person who is no longer a member', async () => {
     const t = await taskWorld();
     const put = `PUT /v1/orgs/${t.org}/rules/${A}`;
-    t.client.on(`GET /v1/orgs/${t.org}/rules/${A}`, () => ({ rule: rule(A, { actions: [{ kind: 'notify', to: USER }] }) }));
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${A}`, () => ({
+      rule: rule(A, { actions: [{ kind: 'notify', to: USER }] }),
+    }));
     // every save re-checks the people a rule names as active members (`_check_names`), the switch's too
     for (const pointer of ['/actions/0/to', '/actions/3/who', '/condition/actor']) {
       t.client.on(put, () => {

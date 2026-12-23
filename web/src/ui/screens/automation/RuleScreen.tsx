@@ -228,7 +228,10 @@ function RunsSection({
 }) {
   const { t } = useI18n();
   const reason = useReason();
-  const { wg, wgs, choose } = useChosenWorkgroup(org);
+  const chosen = useChosenWorkgroup(org);
+  // only a reader of the organization's scope reads runs (invariant 16): another reader reads nothing
+  const wg = readable ? chosen.wg : null;
+  const { wgs, choose } = chosen;
   const runs = useRuns(org, rule, wg, RUNS_SHOWN);
   const items = useMemo(() => runs.runs.map((run) => ({ ...run, org })), [runs.runs, org]);
   return (
@@ -467,7 +470,11 @@ function RunsBody({ org, rule }: { readonly org: string; readonly rule: string }
   const value = page.read.value;
   const shown = useMemo(() => (value === null ? [] : [value]), [value]);
   const label = ruleLabel(t, useRuleProfiles(org, shown).get(rule));
-  const { wg, wgs, choose } = useChosenWorkgroup(org);
+  const chosen = useChosenWorkgroup(org);
+  // a reader without the organization's scope - a support person of a released workgroup - reads no runs and is
+  // offered no workgroup (invariant 16; ADR-906 section 8, 06-web.md 12.1g)
+  const wg = readable ? chosen.wg : null;
+  const { wgs, choose } = chosen;
   const runs = useRuns(org, rule, wg, 50);
   const items = useMemo(() => runs.runs.map((run) => ({ ...run, org })), [runs.runs, org]);
   const sorts = useMemo<readonly SortDef<Run & { readonly org: string }>[]>(
@@ -515,6 +522,10 @@ function RunsBody({ org, rule }: { readonly org: string; readonly rule: string }
       empty={
         page.scope === 'none' ? (
           <NotOpen testId="automation.runs.not-open" />
+        ) : page.scope === 'unknown' ? (
+          <p role="status" className="text-sm text-theme-text-body" data-testid="automation.runs.loading">
+            {t('automation.runs.loading')}
+          </p>
         ) : wg === null ? (
           <p className="text-sm text-theme-text-body" data-testid="automation.runs.no-workgroup">
             {t('automation.runs.no-workgroup')}

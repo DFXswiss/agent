@@ -391,7 +391,9 @@ const PERSON_POINTER = /^\/(condition\/actor|actions\/[0-9]+\/(to|who))$/;
 export function namesFormerMember(error: unknown): boolean {
   if (!(error instanceof HubError) || error.code !== 'request_invalid' || !isRecord(error.detail)) return false;
   const pointers = error.detail.pointers;
-  return Array.isArray(pointers) && pointers.some((pointer) => typeof pointer === 'string' && PERSON_POINTER.test(pointer));
+  return (
+    Array.isArray(pointers) && pointers.some((pointer) => typeof pointer === 'string' && PERSON_POINTER.test(pointer))
+  );
 }
 
 /**
