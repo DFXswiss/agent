@@ -100,33 +100,38 @@ type Read = {
   readonly total: number | null;
 } & ({ readonly status: 'loading' | 'ready' } | { readonly status: 'error'; readonly code: string });
 
-const FIRST_READ: Read = { status: 'loading', ids: [], spans: {}, next: null, total: null };
-const FIRST_CURSOR = { at: null, attempt: 0 } as const;
+/** The epic the address names (`?parent=`), null for the epics of the topic. */
+function useParent(): string | null {
+  const [params] = useSearchParams();
+  const asked = params.get('parent');
+  return isUuid7(asked) ? asked : null;
+}
 
+/** The full list: one list per organization, topic and epic - the route keeps the screen mounted when only the topic
+ *  or the epic of the address changes (a history jump between two such entries), and the list of another one starts
+ *  from its first page; the reads of the list before write nothing more (their effect ended). */
 export function TimelineAllScreen() {
+  const { org, topic } = useTopicView();
+  const parent = useParent();
+  return <TimelineAllList key={`${org} ${topic} ${parent ?? ''}`} />;
+}
+
+function TimelineAllList() {
   const { org, topic, name } = useTopicView();
   const { app } = useAppEnv();
   const { t, error } = useI18n();
-  const [params] = useSearchParams();
-  const asked = params.get('parent');
-  const parent = isUuid7(asked) ? asked : null;
+  const parent = useParent();
   const parentRow = useStore((state) => (parent === null ? undefined : state.tasks.tasks[parent]), app.store);
   // the epic's row names the page (a link opened directly reads it once; a failed read leaves the title loading)
   const missing = parent !== null && parentRow === undefined;
   useEffect(() => {
     if (missing) void loadTask(app.tasks, parent).catch(() => undefined);
   }, [app, missing, parent]);
-  const [read, setRead] = useState<Read>(FIRST_READ);
-  const [cursor, setCursor] = useState<{ readonly at: string | null; readonly attempt: number }>(FIRST_CURSOR);
-  // the pages read belong to one request: another topic or another epic in the address starts the list again, from its
-  // first page (adjusted while rendering, before the effect reads, React's pattern for state derived from the address)
-  const request = `${org} ${topic} ${parent ?? ''}`;
-  const [readFor, setReadFor] = useState(request);
-  if (readFor !== request) {
-    setReadFor(request);
-    setRead(FIRST_READ);
-    setCursor(FIRST_CURSOR);
-  }
+  const [read, setRead] = useState<Read>({ status: 'loading', ids: [], spans: {}, next: null, total: null });
+  const [cursor, setCursor] = useState<{ readonly at: string | null; readonly attempt: number }>({
+    at: null,
+    attempt: 0,
+  });
   useEffect(() => {
     let live = true;
     loadTimeline(app.tasks, org, topic, { window: null, parent, cursor: cursor.at, limit: TIMELINE_PAGE }).then(

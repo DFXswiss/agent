@@ -241,7 +241,15 @@ function useTimelinePage(
   return { read, reload, current };
 }
 
+/** The timeline of the open topic: one page per organization and topic - the route keeps the view mounted when only
+ *  the topic of the address changes, and a page of another topic starts fresh (its reads, its open epics, a move on its
+ *  way and the reader's day); the reads of the page before write nothing more (`useTimelinePage`). */
 export function TimelineScreen() {
+  const { org, topic } = useTopicView();
+  return <TopicTimeline key={`${org} ${topic}`} />;
+}
+
+function TopicTimeline() {
   const { org, topic, name } = useTopicView();
   const { t } = useI18n();
   const [params, setParams] = useSearchParams();
