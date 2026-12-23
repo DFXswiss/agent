@@ -57,6 +57,11 @@ FACTS_PENDING = "facts_pending"
 failed, so the executor keeps the request queued and assesses it again once the reader built the facts - a live request
 makes them due first (`agent_hub.automerge.hubfacts.due`) - instead of refusing it (incident of 2026-12-22: agent#2035
 was refused three times for it and then merged by hand)."""
+FROZEN = "frozen"
+"""The first reason of an assessment that found the organization's merges frozen (the stored decision's gate
+`agent_hub.evaluation.decide.FROZEN`, ADR-2363): nothing of the head failed, so the executor puts the request back to
+`queued` without an attempt, as its own freeze check does (`executor.REQUEUED`), also when the freeze ended before its
+second check, and never refuses it."""
 
 
 @dataclass(frozen=True)

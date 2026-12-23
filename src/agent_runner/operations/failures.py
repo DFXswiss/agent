@@ -93,23 +93,10 @@ REVIEW_ENDED = (
     "The hub refused this review comment: the review of this pull request is a record, so give it with review.verdict"
     " and its record (run, passes, findings) and post no review comment on GitHub; nothing was done."
 )
-"""The reason of the hub's `params_invalid` for a review comment whose facts the registration named
-(`agent_hub.operations.reviews.ended`, switch `records_decide`, docs/platform/pull-request-records.md, "When the
-comments end"): the hub refuses a registration without facts with the same code, so the facts tell the two apart
-(`ended_review`)."""
-
-
-def ended_review(op_type: str, code: str, facts: object, *, sent: bool) -> bool:
-    """Whether a refusal is the hub's end of the review comment (`REVIEW_ENDED`): a `params_invalid` of a
-    `github.comment` whose registration named (`sent`) facts of a review - the hub refuses the missing facts alone
-    with that code otherwise."""
-    return (
-        code == "params_invalid"
-        and op_type == "github.comment"
-        and sent
-        and isinstance(facts, dict)
-        and facts.get("review") is True
-    )
+"""The reason of the hub's `params_invalid` for a review comment that check H3b ended while the switch `records_decide`
+is on (`agent_hub.operations.reviews.ended`, docs/platform/pull-request-records.md, "When the comments end"), named only
+when the hub's answer says so (`register.Decision.review_ended`, contracts/changes/PULL-RECORDS-REVIEW-ENDED.md): the
+code and the facts alone do not tell it from a merge signal of the wrong shape or a registration without facts."""
 
 
 OUTDATED_CODE = "runner_outdated"

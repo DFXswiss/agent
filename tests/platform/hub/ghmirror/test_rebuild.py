@@ -132,7 +132,8 @@ def test_a_replayed_fact_writes_its_rows_and_its_event_once_and_opens_no_reason(
     with writer.transaction():
         for payload in (one_way, gh.through_app(one_way, 1), other, future):
             found = facts.read("pull_request", payload)
-            assert store.apply(writer, found, store.Delivery(1, NOW), NOW, record=False).ties == []
+            delivery = store.Delivery(1, NOW, "invented-org")
+            assert store.apply(writer, found, delivery, NOW, record=False).ties == []
     assert one(writer, "SELECT count(*) FROM hub.gh_pull") == (1,)
     events = "SELECT action, at FROM hub.gh_pull_event ORDER BY at, action"
     assert [row[0] for row in writer.execute(events).fetchall()] == ["labeled", "edited"]  # one copy over two hooks
@@ -352,7 +353,7 @@ def test_a_replayed_older_fact_repairs_its_object_though_it_writes_nothing(
 def test_a_later_failure_supersedes_the_open_reason_and_an_earlier_one_keeps_it(writer: Connection) -> None:
     """The open reason names the newest failing delivery: a later failure supersedes it (closed by that delivery, one at
     it opened, the total unchanged), an earlier one - a replay's - leaves it."""
-    subject = store.Subject("pull", 77, 7)
+    subject = store.Subject("pull", 77, 7, "invented-org")
     store.note_reason(writer, subject, "failed", 3, NOW, detail="RuntimeError")
     store.note_reason(writer, subject, "failed", 5, NOW, detail="KeyError")
     store.note_reason(writer, subject, "failed", 4, NOW, detail="ValueError")
@@ -415,7 +416,9 @@ def test_the_future_margin_is_measured_from_the_arrival_also_in_a_replay(writer:
     assert writer.execute(taken).fetchall() == [(12,)]
 
 
-PROGRESS = "SELECT clear_table, cleared_through FROM hub.gh_position WHERE name = 'projector'"
+PROGRESS = (
+    "SELECT clear_table, cleared_through, cleared_attempt, cleared_owner FROM hub.gh_position WHERE name = 'projector'"
+)
 
 
 def test_a_step_of_the_clearing_deletes_forward_from_its_table_s_last_id_and_the_next_table_from_its_start(
@@ -424,22 +427,48 @@ def test_a_step_of_the_clearing_deletes_forward_from_its_table_s_last_id_and_the
     digest = b"\x00" * 32
     for number in range(1, 6):
         owner.execute(
-            "INSERT INTO hub.gh_label (id, repository_id, name, fact_digest, seq, written_at, source)"
-            " VALUES (%s, 7, %s, %s, 1, now(), 'delivery')",
+            "INSERT INTO hub.gh_label (id, owner, repository_id, name, fact_digest, seq, written_at, source)"
+            " VALUES (%s, 'invented-org', 7, %s, %s, 1, now(), 'delivery')",
             (number, f"l{number}", digest),
         )
     deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(labels=[]), "opened", 2000))], NOW)
     writer.execute(rebuild.START, (NOW,))
     with writer.transaction():
-        assert rebuild.clear_step(writer, NOW, "gh_label", 3) == "gh_label"
+        assert rebuild.clear_step(writer, NOW, "gh_label", (3, 0, "invented-org")) == "gh_label"
     assert writer.execute("SELECT id FROM hub.gh_label ORDER BY id").fetchall() == [(1,), (2,), (3,)]
-    assert one(writer, "SELECT clear_table, cleared_through FROM hub.gh_position WHERE name = 'projector'") == (
-        "gh_label",
-        5,
-    )
-    with writer.transaction():
-        assert rebuild.clear_step(writer, NOW, "gh_label", 5) == "gh_pull"  # the next table from its start
+    assert one(writer, PROGRESS) == ("gh_label", 5, 0, "invented-org")
+    with writer.transaction():  # the next table from its start
+        assert rebuild.clear_step(writer, NOW, "gh_label", (5, 0, "invented-org")) == "gh_pull"
     assert one(writer, "SELECT count(*) FROM hub.gh_pull") == (0,)
+
+
+def test_a_batch_of_the_clearing_deletes_at_most_its_bound_however_many_owners_hold_one_id(
+    writer: Connection, owner: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Five owners' rows of one repository ID (ADR-2032 S3b) and a bound of two rows: each step deletes at most two, by
+    the whole primary key, and goes on behind the last key it deleted, so no step takes an ID's rows whole."""
+    monkeypatch.setattr(rebuild, "BATCH", 2)
+    logins = [f"owner-{number}" for number in range(1, 6)]
+    for login in logins:
+        owner.execute(
+            "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived,"
+            " default_ref, fact_digest, seq, as_of, written_at, source) VALUES (7, %s, 70, %s, %s, false, false,"
+            " false, 'main', %s, 1, now(), now(), 'delivery')",
+            (login, login, f"{login}/mirror", b"\x00" * 32),
+        )
+    writer.execute(rebuild.START, (NOW,))
+    left: list[tuple[int, tuple[int, int, str]]] = []
+    cursor = rebuild.START_KEY
+    for _ in logins:  # more steps than the rows need
+        with writer.transaction():
+            name = rebuild.clear_step(writer, NOW, "gh_repo", cursor)
+        if name != "gh_repo":
+            break
+        found = one(writer, PROGRESS)
+        cursor = (int(found[1]), int(found[2]), str(found[3]))
+        left.append((int(one(writer, "SELECT count(*) FROM hub.gh_repo")[0]), cursor))
+    assert name == "cleared"
+    assert left == [(3, (7, 0, "owner-2")), (1, (7, 0, "owner-4")), (0, (7, 0, "owner-5"))]
 
 
 def test_the_clearing_goes_forward_by_key_while_another_snapshot_is_held(
@@ -463,9 +492,9 @@ def test_the_clearing_goes_forward_by_key_while_another_snapshot_is_held(
                 break
             progress.append(one(writer, PROGRESS))
         reader.rollback()
-    assert progress[0][1] > 0  # the last cleared ID is kept from the first batch on
+    assert progress[0][1] > 0  # the last cleared key is kept from the first batch on
     for table in rebuild.TABLES:
-        through = [after for name, after in progress if name == table]
+        through = [tuple(row[1:]) for row in progress if row[0] == table]
         assert through == sorted(through), table  # each batch starts behind the one before
     project_all(writer, NOW)
     assert digests(writer) == before
@@ -494,13 +523,14 @@ def test_a_rebuild_repairs_a_damaged_mirror(writer: Connection, owner: Connectio
     owner.execute("UPDATE hub.gh_pull SET draft = NOT draft")
     owner.execute("DELETE FROM hub.gh_label")
     owner.execute(
-        "INSERT INTO hub.gh_label (id, repository_id, name, fact_digest, seq, written_at, source)"
-        " VALUES (77, 7, 'stale', %s, 1, now(), 'delivery')",
+        "INSERT INTO hub.gh_label (id, owner, repository_id, name, fact_digest, seq, written_at, source)"
+        " VALUES (77, 'invented-org', 7, 'stale', %s, 1, now(), 'delivery')",
         (b"\x00" * 32,),
     )
     owner.execute(
-        "INSERT INTO hub.gh_comment (id, repository_id, number, target, created_at, text_digest, fact_digest, seq,"
-        " as_of, written_at, source) VALUES (99, 7, 1, 'issue', now(), %s, %s, 1, now(), now(), 'delivery')",
+        "INSERT INTO hub.gh_comment (id, owner, repository_id, number, target, created_at, text_digest, fact_digest,"
+        " seq, as_of, written_at, source) VALUES (99, 'invented-org', 7, 1, 'issue', now(), %s, %s, 1, now(), now(),"
+        " 'delivery')",
         (b"\x00" * 32, b"\x00" * 32),
     )
     owner.execute("UPDATE hub.gh_repo SET written_at = now()")

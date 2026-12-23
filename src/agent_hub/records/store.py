@@ -860,6 +860,12 @@ def record(connection: Any, org: UUID, record_id: UUID) -> Record | None:
     return None if row is None else _record(row)
 
 
+def coordinated(connection: Any, org: UUID, repo: UUID) -> bool:
+    """Whether the repository `repo` of the organization is listed and coordinated (`COORDINATED`, primary key): the
+    repositories whose records the routes answer, as `PULL_OF` holds for the records of a pull request."""
+    return connection.execute(COORDINATED, (repo, org)).fetchone() is not None
+
+
 def records_of_pull(
     connection: Any, org: UUID, repo: UUID, number: int, before: tuple[datetime, UUID] | None = None
 ) -> Page:

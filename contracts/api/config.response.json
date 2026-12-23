@@ -349,7 +349,7 @@
         },
         "github_delivery_ledger": {
           "type": "boolean",
-          "description": "ADR-2032 S1: the job deliveryledger.compare compares the list of deliveries of every App webhook the hub may list with the stored deliveries and records the missing ones as gaps, asking GitHub for nothing, and the route GET /v1/platform/github-mirror shows the hook health; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-2032 S1: the job deliveryledger.compare compares the list of deliveries of every App webhook the hub may list with the stored deliveries and records the missing ones as gaps, asking GitHub for nothing by itself (the redelivery is github_delivery_redelivery), and the route GET /v1/platform/github-mirror shows the hook health; absent from a hub older than the feature, which a client reads as off"
         },
         "placement_free_figure": {
           "type": "boolean",
@@ -382,6 +382,10 @@
         "github_write_echo": {
           "type": "boolean",
           "description": "ADR-2032 S1b: the hub matches each of its own writes at GitHub to the webhook delivery that echoes it and measures in its monitoring how long the echo takes and how often it is late or missing, in comparison only; no read is switched off and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "github_delivery_redelivery": {
+          "type": "boolean",
+          "description": "ADR-2032 S1c: the job deliveryledger.compare asks GitHub to send again the deliveries the ledger found missing, bounded per pass, per hour and per gap, and records each ask; off, it asks nothing and a gap closes only when a person redelivers it or after GitHub's three days; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "github_mirror": {
           "type": "boolean",
@@ -426,6 +430,10 @@
         "ci_start_action": {
           "type": "boolean",
           "description": "docs/platform/pull-request-records.md, \"The comments end\": a member with write rights starts the heavy checks of a pull request head as a platform action (POST /v1/workgroups/{wg}/ci-starts, the CI controller takes it through GET /v1/device/ci-starts); off, the routes answer 404 and the comment /agent-ci run is the only way; absent from a hub older than the feature, which a client reads as off"
+        },
+        "github_owner_map": {
+          "type": "boolean",
+          "description": "ADR-2032 S3b: an organization's admin asks for the mapping of a GitHub owner to the organization (PUT /v1/orgs/{org}/github-owners/{owner}), a platform operator confirms it (POST /v1/platform/github-owners/{owner}/confirm) and either ends it (DELETE /v1/orgs/{org}/github-owners/{owner}); nothing reads the mapping yet; absent from a hub older than the feature, which a client reads as off"
         },
         "guest_hub_link": {
           "type": "boolean",
