@@ -18,18 +18,20 @@ from typing import Any, cast
 import httpx
 import pytest
 
-from agent_platform import devicereq, kas, kas_mailbox, orgkas, orgsubs, relay, subscriptions
+from agent_platform import devicereq, identities, kas, kas_mailbox, orgkas, orgsubs, relay, subscriptions
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
+from agent_runner.crypto.log.state import DEVICE
 from agent_runner.crypto.log.verify import VerifiedLog, verify_log
 from agent_runner.crypto.log.wraps import cred_readers
 
 from .fakes.kas import PASSWORD, KasFake
 from .fakes.kas import account as mail_account
+from .test_identities import COMPANY
 
 Json = dict[str, Any]
 TS = "2026-12-23T12:00:00.000Z"
@@ -106,6 +108,8 @@ class Hub:
         self.before_write: list[Any] = []
         """Steps run once right before the next write of the KAS login or rotation is judged: another admin's change
         that lands between the caller's read and its write."""
+        self.company: dict[str, Json] = {}
+        """The organization's company GitHub records (`PUT /v1/github-identities/{id}` with `key`)."""
 
     @property
     def epoch(self) -> int:
@@ -175,8 +179,34 @@ class Hub:
         if (method, path) == ("GET", "/v1/me/mailboxes"):
             return {"mailboxes": []}
         if (method, path) == ("GET", "/v1/me/github-identities"):
-            return {"identities": [], "defaults": [], "choices": []}
+            metas = [{**self._meta(rid, record, self.org), "owner_kind": "org"} for rid, record in self.company.items()]
+            return {"identities": metas, "defaults": [], "choices": []}
+        if method == "GET" and path.startswith("/v1/github-identities/"):
+            rid = path.rsplit("/", 1)[1]
+            return {"owner_id": self.org, "owner_kind": "org", "primary": False, "record": self.company[rid]}
+        if method == "PUT" and path.startswith("/v1/github-identities/"):
+            return self._put_company(caller, path.rsplit("/", 1)[1], body)
         raise AssertionError((method, path))
+
+    def _put_company(self, caller: Person, rid: str, body: Json) -> Json:
+        """A company record with the next epoch of the organization's key (`records.put_identity` with `key`): the
+        epoch first (`version_conflict` with the expected one), then the rule of `records._new_org_epoch` - never while
+        the organization's KAS login has an author that reads the key no more (`409 conflict` `org_rotate_first`)."""
+        key = body["key"]
+        if key["epoch"] != self.epoch + 1:
+            raise refused("version_conflict", expected=self.epoch + 1)
+        if self.org_record is not None:
+            state = self.log.state
+            persons = {r for r in cred_readers([state], self.org, frozenset()) if state.principals[r].kind != DEVICE}
+            if self.org_record["header"]["author"] not in persons:
+                raise refused("conflict", reason="org_rotate_first")
+        recipients = set()
+        for wrap in key["wraps"]:
+            recipients.add(wrap["recipient_id"])
+            self.wraps.append({**wrap, "wrapped_by": caller.actor})
+        self.keys[key["epoch"]] = (self.drawn, recipients)
+        self.company[rid] = body["record"]
+        return {"version": body["record"]["header"]["version"]}
 
     def _kas(self, caller: Person, method: str, part: str, body: Any) -> Json:  # noqa: PLR0912 - one per route
         stored = self.org_record
@@ -266,6 +296,8 @@ class Hub:
                 assert self.org_record is not None
                 assert header["id"] == self.org_record["header"]["id"]
                 self.org_record = record
+            elif header["kind"] == "github":
+                self.company[header["id"]] = record
             else:
                 self.subs[header["id"]] = record
         # each person holds the epoch exactly when the tool sent a wrap of it for that person (as `GET /v1/wraps` would
@@ -346,6 +378,9 @@ class Person:
         return {}
 
     def refresh_wraps(self) -> None:
+        return None
+
+    def forget(self, _org: str) -> None:
         return None
 
 
@@ -596,6 +631,47 @@ def test_a_kas_login_whose_author_left_is_read_and_rotated_by_the_remaining_admi
     with pytest.raises(PlatformError) as former:
         orgkas.show(cast(Any, carol), _args())
     assert former.value.fields["reason"] == "org_kas_missing"
+
+
+def test_a_company_account_waits_for_the_rotation_while_the_kas_logins_author_left(hub: Hub) -> None:
+    """A company account makes a new epoch of the organization's key without sealing the KAS login again, while a
+    record of an author who left opens only under the newest epoch: so after the login's author left, the hub refuses
+    the company account (`org_rotate_first`) and the tool names the rotation by an admin who stays. That admin
+    rotates, then the company account is stored; the KAS login opens all along."""
+    hub.features["org_subscriptions"] = True  # the admins get the wraps of every new epoch (ADR-1892)
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    orgsubs.ensure_key(cast(Any, alice), hub.org)  # an admin who stays made the epoch (else `org_key_missing`)
+    store(carol)
+    hub.demote("carol")
+    before = (hub.epoch, dict(hub.company), hub.org_record)
+    with pytest.raises(PlatformError) as caught:
+        identities.store_company(cast(Any, alice), hub.org, dict(COMPANY), None)
+    found = caught.value.to_json()
+    assert (found["error"], found["reason"], found["org_id"]) == ("hub_refused", "org_rotate_first", hub.org)
+    assert "agent-platform subscriptions org-rotate --org <org_id>" in str(found["next"])
+    assert (hub.epoch, dict(hub.company), hub.org_record) == before
+    assert orgkas.show(cast(Any, alice), _args())["kas"]["login"] == KAS_LOGIN
+    rotated = orgsubs.org_rotate(cast(Any, alice), _args(org=hub.org), cast(Any, None))
+    assert (rotated["epoch"], rotated["kinds"]) == (2, {"kas": 1})
+    assert hub.org_record is not None
+    assert hub.org_record["header"]["author"] == alice.actor
+    stored = identities.store_company(cast(Any, alice), hub.org, dict(COMPANY), None)
+    assert (stored["version"], stored["epoch"]) == (1, 3)
+    assert orgkas.show(cast(Any, alice), _args())["kas"]["login"] == KAS_LOGIN
+    assert _opened(hub, 2)["password"] == SECRET
+
+
+def test_the_next_of_not_in_session_names_the_kas_refusals_whatever_the_switch_says(hub: Hub) -> None:
+    """The second change of an existing answer whatever `org_kas` says (`agent_platform.orgsubs`, module docstring):
+    the `next` of `not_in_session` is built without an account (`relay.not_in_session_next`), so it names the commands
+    of the KAS login a session refuses and ends with `relay.ORG_KAS_IN_SESSION` also while the switch is off, and
+    building it calls the hub not at all."""
+    hub.features["org_kas"] = False
+    found = str(PlatformError("not_in_session").to_json()["next"])
+    assert found.endswith(relay.ORG_KAS_IN_SESSION)
+    for command in ("credentials show-kas", "credentials reveal-kas", "credentials move-kas", "credentials delete-kas"):
+        assert command in found
+    assert hub.calls == []
 
 
 def test_a_kas_login_of_an_author_who_never_read_the_key_stays_refused(hub: Hub) -> None:

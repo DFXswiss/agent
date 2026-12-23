@@ -513,6 +513,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "repairs that. To avoid it, an admin who stays runs `agent-platform subscriptions org-rotate --org <org_id>` "
         "before the admin who made the current epoch is removed or demoted."
     ),
+    ("hub_refused", "org_rotate_first"): (
+        "The organization's KAS login was stored by an admin who has left, and this write would create a new epoch of "
+        "the organization's credential key without sealing that login again, so nobody could open it any more; nothing "
+        "was stored. An admin who stays rotates the key first with `agent-platform subscriptions org-rotate --org "
+        "<org_id>`, which seals the KAS login again under that admin's name; then run the command again."
+    ),
     ("hub_refused", "kas_unverifiable"): (
         "Your own KAS login does not open on this computer (another agent of yours wrote it, or your credential key "
         "changed), so it was not moved. Rotate your credential key (`agent-platform credentials rotate`) and run the "

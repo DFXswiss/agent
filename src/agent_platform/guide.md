@@ -2573,6 +2573,9 @@ gives a session that login, so your user rotates.
 A KAS login whose author was an admin who left still opens, only under the newest key epoch (ADR-418 as amended), so it
 does not block the rotation - but only while the current epoch of the organization's key was made by an admin who
 stays; a tool from before blocks on it, which is why `org_kas` is switched on only after every admin's tool is updated.
+A company GitHub account (`github connect --org`) makes a new key epoch without sealing the KAS login again, so while
+the login's author has left, the hub refuses it with `org_rotate_first` and stores nothing: an admin who stays runs
+`agent-platform subscriptions org-rotate --org <org>` first, then connects the account again.
 The admin who makes an epoch (`org-rotate`, or the first `set-kas`, `move-kas` or transfer of a new organization)
 signs every admin's key of it, and those keys count only while that admin is an admin.
 When that admin is removed or demoted, no remaining admin holds the current epoch any more, also one that still holds
@@ -2621,12 +2624,16 @@ your user's own login does not open here, so it was not moved; in a `--from-kas`
 and `failed` `store_failed` (`hub_refused`: `owner_changed` or `mailbox_present`) when a transfer or another admin
 came first.
 On a hub without `org_kas` the KAS login is your user's own as before (`credentials set-kas`, `credentials list`
-shows the login only).
-One answer changed whatever the hub's switch says: when an epoch of an organization's key lies above every epoch your
+shows the login only): nothing of the organization's is stored, moved or shown.
+An organization's KAS login stored while the switch was on stays stored all the same: every rotation seals it again, a
+session gets none of it (and its rotation of that organization stays refused), `github connect --org` answers
+`org_rotate_first` while its author has left, and `subscriptions org` names it.
+Two answers changed whatever the hub's switch says: when an epoch of an organization's key lies above every epoch your
 user holds, `subscriptions org-rotate` answers `org_key_missing` (before: `epoch_stale`, `author_not_writer` or
 `version_conflict`), and `subscriptions org`, `login`, `mailbox`, `rename`, `note`, `logout` and `use` with `--id` and
-`transfer --back` name such a subscription `org_key_missing` (before: `epoch_stale` or `author_not_writer`); every
-other answer is as before.
+`transfer --back` name such a subscription `org_key_missing` (before: `epoch_stale` or `author_not_writer`); and the
+`next` of `not_in_session` names the KAS commands a session refuses.
+Every other answer is as before.
 The command lists the provider's mail accounts
 and matches every subscription without an own mailbox by its address, exactly and ignoring case; one that matches no
 mail account, or two, stays `unchanged`, and so does one whose mail account already serves a stored own mailbox

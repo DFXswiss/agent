@@ -14,12 +14,16 @@ organization's record, and `ROTATIONS` rotations of the organization's key with 
 subscriptions sealed again. The paths the KAS login adds to existing routes are measured as well: a user's
 `PUT /v1/me/credentials/kas` refused with `org_owned`, a device's read of the organization's `kas` record (`404`), and
 every refusal of an admin's agent paired to a platform session (`403 human_only` on each route of the KAS login and on
-the rotation while the organization holds it, the list of its subscriptions without the `kas` item). Every route is
+the rotation while the organization holds it, the list of its subscriptions without the `kas` item), and a company write
+of `PUT /v1/github-identities/{id}` with a new epoch of the organization's key: `TRIES` versions while the KAS login's
+author reads the key, and its refusal `409 conflict` `org_rotate_first` once that author was demoted (the probe of the
+login's author, `records._kas_author_left`). Every route is
 also taken from the hub's own figures (`agent_hub.http.timing`, the measure
 of ADR-1191 section 2) with the longest statement of its requests; the bound holds for both figures of every route."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -33,7 +37,7 @@ from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.subscriptions import test_org_owned as first_program
-from tests.platform.hub.subscriptions.test_org_kas import KAS, _body, _in_session, _org_record, _url
+from tests.platform.hub.subscriptions.test_org_kas import KAS, _body, _in_session, _org_record, _url, demote
 from tests.platform.hub.subscriptions.test_org_owned import _key_epoch
 from tests.platform.hub.subscriptions.test_org_owned_timing import _seed, slowest_once
 from tests.platform.hub.subscriptions.test_org_program_subscription_timing import _OTHER_RECORDS, _at_hub
@@ -165,6 +169,42 @@ def _other_kas_paths(studio: Studio) -> dict[str, float]:
     }
 
 
+def _unmeasured(monkeypatch: pytest.MonkeyPatch, at_hub: timing.Timings, step: Callable[[], object]) -> None:
+    """`step` outside the hub's figures of the test (a change of the verified log is no route of this test)."""
+    monkeypatch.setattr(timing, "TIMINGS", timing.Timings())
+    step()
+    monkeypatch.setattr(timing, "TIMINGS", at_hub)
+
+
+def _company_writes(studio: Studio, record_id: str) -> float:
+    """`TRIES` versions of a company record, each with a new epoch of the organization's key, while the organization's
+    KAS login has an author that reads the key: the probe of the login's author passes (`records._kas_author_left`)."""
+    worst = 0.0
+    for version in range(1, 1 + TRIES):
+        record = studio.company(record_id=record_id, version=version)
+        worst = max(worst, slowest_once(lambda r=record, v=version: status(studio.put_company(r, v - 1), 200)))
+    return worst
+
+
+def _rotate_first(
+    studio: Studio, monkeypatch: pytest.MonkeyPatch, at_hub: timing.Timings, record_id: str
+) -> dict[str, float]:
+    """A company write refused with `409 conflict` `org_rotate_first`: an admin stores the KAS login and is demoted in
+    the verified log (both outside the figures), so the login's author reads the key no more; the refusal changes
+    nothing, so it is repeated."""
+    author = studio.scene.writer
+    _unmeasured(monkeypatch, at_hub, lambda: studio.promote(author))
+    kas = {"record": _org_record(studio, uuid7(), 1, author), "expected_version": 0}
+    status(author.browser.put(_url(studio), json=kas), 200)
+    _unmeasured(monkeypatch, at_hub, lambda: demote(studio, author))
+    record = studio.company(record_id=record_id, version=1 + TRIES)
+    return {
+        "PUT /v1/github-identities/{id} (company: 409 org_rotate_first)": slowest(
+            lambda: status(studio.put_company(record, TRIES), 409)
+        )
+    }
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_routes_of_the_organizations_kas_login_answer_within_100_ms(
@@ -202,10 +242,15 @@ def test_the_routes_of_the_organizations_kas_login_answer_within_100_ms(
     figures["POST /v1/orgs/{org}/credentials/rotate (the kas record and 200 subscriptions)"] = _rotations(
         studio, recipients, record_id, 1 + TRIES, ids
     )
+    company = uuid7()
+    figures["PUT /v1/github-identities/{id} (company, new epoch, the kas author a reader)"] = _company_writes(
+        studio, company
+    )
     figures.update(_other_kas_paths(studio))
     figures.update(_session_refusals(session, studio, record_id, 1 + TRIES + ROTATIONS))
     status(admin.browser.delete(_url(studio)), 200)
     figures.update(_moves(studio))
+    figures.update(_rotate_first(studio, monkeypatch, at_hub, company))
     figures.update(_at_hub(at_hub))
     report(figures)
     assert "at the hub: POST /v1/orgs/{org}/kas/move" in figures, figures

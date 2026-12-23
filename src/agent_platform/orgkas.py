@@ -6,7 +6,8 @@ hub's switch `org_kas` is on (`features.org_kas` of `GET /v1/config`; a hub with
 commands below address that record; while it is off, `credentials set-kas` stores the user's own record exactly as
 before, and the other commands and `set-kas --org` answer `hub_refused` with `org_kas_off`. Whatever the switch says,
 the subscription commands name an organization's record under an epoch above every one the caller holds
-`org_key_missing` - the one change of existing answers (`agent_platform.orgsubs`, module docstring).
+`org_key_missing`, and the `next` of `not_in_session` names the refusals of this module - the changes of existing
+answers (`agent_platform.orgsubs`, module docstring).
 
 The organization: `--org` names it (also a private organization, which the hub treats like any organization).
 Without it the tool takes the caller's team organizations (never its private one): none is `invalid_argument`

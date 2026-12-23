@@ -1,7 +1,8 @@
 # ORG-KAS – contract changes of the organization's KAS login
 
 ADR-027 section 3, additive; ADR-418 and ADR-1892 as amended on 2026-12-23 (the owner decision of that day: the KAS login of the mail provider belongs to the organization, and every active admin has access to it without a grant per person).
-Everything new is behind the feature `org_kas` (`config.response.json`); off, nothing below exists and a user stores a `kas` record as before.
+Everything new is behind the feature `org_kas` (`config.response.json`); off, nothing new is stored, moved or shown and a user stores a `kas` record as before.
+A record of an organization stored while the switch was on stays stored: it is listed in `program_records`, sealed again by every rotation, kept from sessions (a session's rotation stays refused while it is held) and blocks a company write of a new epoch while its author left (`org_rotate_first`, below), and `subscriptions org` names it.
 
 ## API (`api/`)
 - New `GET /v1/orgs/{org}/kas` (`org-kas-get`, read log `read.org.kas`): the organization's sealed `kas` record and `updated_at`, for every active admin and an admin's agent that is not paired to a platform session; `404 not_found` without one and for anybody else.
@@ -16,9 +17,12 @@ Everything new is behind the feature `org_kas` (`config.response.json`); off, no
 - `PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned` while `org_kas` is on; a user's stored record stays readable (`GET`), deletable (`DELETE`) and is rotated with the user's `CK` as before.
 - `org-subscriptions.response.json`: `program_records` may hold the organization's `kas` record too (kind `kas`, at most 2 items): a client seals each item again with every rotation of the organization's key, by its header, and shows only the kinds it knows.
 - `org-credentials-rotate.request.json`: `records` takes one more record (222), the organization's `kas` record.
+- `github-identity-put.request.json`: a company write with `key` (a new epoch of the organization's credential key, which seals no other record again) is `409 conflict` with reason `org_rotate_first` while the organization holds its `kas` record whose author (an admin or an admin's agent) is no reader of the organization's key any more.
+  Nothing is stored then, and an admin who stays rotates first (`POST /v1/orgs/{org}/credentials/rotate`).
+  A client opens a former author's record only under the newest epoch it holds, so without the refusal that write would leave the record unreadable and block every rotation; without a `kas` record nothing changes.
 
 ## Common (`common.json`)
-- The error detail `reason` takes `org_owned` and `human_only`.
+- The error detail `reason` takes `org_owned`, `human_only` and `org_rotate_first`.
 
 ## Audit (`audit/`, `enums/audit-actions.json`)
 - New action `credential.reveal` (`audit/credential.reveal.json`: `kind` `kas`, `version`, `owner_kind` `org`) and the read action `read.org.kas`.
@@ -28,10 +32,12 @@ Everything new is behind the feature `org_kas` (`config.response.json`); off, no
 - `subscriptions mailbox --from-kas [--org]` takes the organization's login and subscriptions only and names `org_id` and `own_kas`; `subscriptions org-rotate` seals the `kas` record again and answers `kinds` when it is among the records; `subscriptions org` names `kas` while the organization holds one.
 - In a session (`agent_platform.relay`): `show-kas`, `reveal-kas`, `move-kas`, `delete-kas` and `subscriptions mailbox --from-kas` are refused (`not_in_session`); `set-kas` is refused there while `org_kas` is on (off, it stores the user's own record as before), and `subscriptions org-rotate` of an organization that holds its `kas` record (the hub's `human_only`, nothing changes).
 - New tool reasons: `org_kas_off`, `org_kas_missing`, `org_kas_login_missing`, `org_kas_exists`, `kas_org_missing`, `kas_org_ambiguous`, `kas_org_option`, `kas_not_org`, `kas_unverifiable`, `owner_changed` and `mailbox_present` (the error of a `store_failed` row of `--from-kas`), and the hub's `org_owned` and `human_only`; a row of `--from-kas` may be `unchanged` `candidate_changed`.
-- With the switch off (or against an older hub) every answer, `next` text and error of the tool's existing commands is the one of before; only the new commands and `--org` answer `org_kas_off`, and the `next` of `not_in_session`, which lists the commands a session refuses, names the new ones and the refusals of `set-kas` and `org-rotate` in part.
-- The one exception, whatever the switch says (ADR-1892, open questions; `agent_platform.orgsubs`): when an epoch of the organization's key lies above every epoch the admin holds, `subscriptions org-rotate` answers `hub_refused` `org_key_missing` instead of `epoch_stale`, `author_not_writer` or `version_conflict`.
+- With the switch off (or against an older hub) every answer, `next` text and error of the tool's existing commands is the one of before, with the two exceptions below; only the new commands and `--org` answer `org_kas_off`.
+- The first exception, whatever the switch says (ADR-1892, open questions; `agent_platform.orgsubs`): when an epoch of the organization's key lies above every epoch the admin holds, `subscriptions org-rotate` answers `hub_refused` `org_key_missing` instead of `epoch_stale`, `author_not_writer` or `version_conflict`.
   In that case `subscriptions org` (a row's `unverifiable`), `subscriptions login`, `mailbox`, `rename`, `note`, `logout` and `use` with `--id` (`hub_refused`) and `subscriptions transfer --back` (an item's `failed` reason) name such a subscription `org_key_missing` instead of `epoch_stale` or `author_not_writer`, with a hint of its own; everything else is as before.
   The web's views of the organization's subscriptions are unchanged; only the KAS card names the case.
+- The second exception, whatever the switch says (`agent_platform.relay.not_in_session_next`): the `next` of `not_in_session`, which lists the commands a session refuses, names the new commands and ends with the refusals of `set-kas` and `org-rotate` (`relay.ORG_KAS_IN_SESSION`); the text is built without an account, so it cannot read the switch without a call to the hub in the refusal's path.
+- Once an organization holds its `kas` record (stored only while the switch was on), `github connect --org` answers `hub_refused` `org_rotate_first` (new tool reason, the hub's; with `org_id`, its `next` names `agent-platform subscriptions org-rotate --org <org_id>` by an admin who stays) while that record's author left; without a `kas` record it is as before.
 
 ## Order of deployment
 - The hub deploys first.

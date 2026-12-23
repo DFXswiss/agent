@@ -163,7 +163,14 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 - Why: when the admin who stored the KAS login is removed or demoted, its record would otherwise not open any more, and `org-rotate`, which is all or nothing, would be blocked for the whole organization exactly when the rotation must run.
   The rotation then seals the record again, signed by the rotating admin under the new epoch.
   This holds only while the remaining admins hold the current epoch of `OCK`, that is while the admin who made that epoch stays an admin: the rule of a former author concerns the record's signature, not the wraps of the key (below, "The key the remaining admins need").
-- Why this suffices: every rotation seals every record of the organization again, signed by the rotating admin, so a legitimate record of an author who left lies under the newest epoch until the next rotation.
+- Why this suffices: a rotation seals every record of the organization again, signed by the rotating admin, but it is not the only write that makes a new epoch of `OCK`: a company GitHub record is stored with an epoch of its own (`PUT /v1/github-identities/{id}` with `key`, ADR-078 section 1), which seals no other record again.
+  So the hub refuses such a write while the organization's `kas` record has an author that is no reader of `OCK` any more by the hub's own rule (`org_cred_readers` with the admins: an admin or an admin's agent that left).
+  The answer is `409 conflict` with reason `org_rotate_first`, nothing stored (`agent_hub.credentials.records._new_org_epoch`; one probe of `credential_owner_primary` beside the reader set the route reads anyway).
+  An admin who stays rotates first (`agent-platform subscriptions org-rotate --org <org>`), which seals the record again under that admin's name; then the company write goes on.
+  The rotation itself is never refused for this, and without a `kas` record nothing changes.
+  So a record of an author who left lies under the newest epoch until the next rotation.
+- What the refusal does not cover: a company write while the record's author is still a reader, followed by that author leaving before any rotation, leaves the record under an epoch below the newest one, so it does not open and the rotation is blocked.
+  The safe order of "The key the remaining admins need" below covers it: an admin who stays rotates before an admin is removed or demoted.
 - What stays refused:
   - After a rotation, anything a former admin signs under an older epoch it still holds (admins keep the old epochs, and a hub could serve such a record): it is not under the newest epoch.
   - The former admin gets no wrap of an epoch made after it left (the rotation wraps only the current readers), so it cannot seal anything under the newest epoch after the rotation.
@@ -192,7 +199,9 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 - `GET /v1/orgs/{org}/subscriptions` leaves the `kas` item out of `program_records` for such an agent.
 - `POST /v1/orgs/{org}/credentials/rotate` is `403 forbidden` `human_only` for such an agent while the organization holds its `kas` record: the rotation must carry every record, all or nothing, and a session never holds this one; without a `kas` record its rotation is the one of before.
 - The tool in a session refuses `credentials show-kas`, `reveal-kas`, `move-kas`, `delete-kas` and `subscriptions mailbox --from-kas` (`not_in_session`), `credentials set-kas` while `org_kas` is on, and `subscriptions org-rotate` of an organization that holds its KAS login (the hub's `human_only`, nothing changes); ADR-1750 gap G1 names them.
-- While `org_kas` is off nothing of this changes: the organization holds no `kas` record, and `set-kas` stores the user's own record in a session as before.
+- While `org_kas` is off nothing new is stored, moved or shown, and `set-kas` stores the user's own record in a session as before.
+  A `kas` record of the organization stored while the switch was on stays stored: it is listed in `program_records`, sealed again by every rotation and kept from sessions.
+  The list and the rotation above hold whatever the switch says, so a session's rotation stays refused while the record is held; a company write of a new epoch is refused with `org_rotate_first` while its author left, and `subscriptions org` names the record while it is held.
 
 ### `subscriptions mailbox --from-kas`
 
@@ -229,6 +238,7 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 - An agent tool or web client from before against the new hub: `credentials set-kas` gets `403 forbidden` (`org_owned`) and stores nothing; a user's record stays as it is.
   `subscriptions org-rotate` of a tool from before seals the organization's `kas` record again from `program_records` by its header, but it knows only the rule of the current readers: it rotates only while the record's author is still a reader, and once that admin has left, its all-or-nothing rotation is blocked by the record.
 - **Condition of switching `org_kas` on**: every admin's agent tool (and the web client) has the version that knows the rule of a former admin above; the switch is turned on only after the tools are updated.
+  At the merge `org_kas` is on in the environments `dev` and `local` (`src/agent_hub/features.json`), as the repository's new switches are, and off in `stg` and `prd`; the condition concerns `stg` and `prd`, which a person switches on in a later pull request.
 - A new tool against a hub from before: the hub names no `org_kas` in `GET /v1/config`, so the tool keeps the user's record as before and the organization's commands answer `hub_refused` (`org_kas_off`); a route the hub does not have answers `404`, which the tool reports as `org_kas_missing`.
 
 ## Alternatives considered

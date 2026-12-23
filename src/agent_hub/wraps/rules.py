@@ -117,10 +117,20 @@ def org_cred_readers(connection: Connection, org_id: UUID, root_key: bytes, *, a
     workgroup of it, decertified platform devices left out (KM-35), and - with `admins` (ADR-1892) - also its active
     admins and their agents that are not revoked; without `admins` the devices alone. The switch `org_subscriptions`
     is not read here: like the wraps of admins (`store_wraps`), the readers are the same whatever the switch."""
+    devices, persons = org_cred_reader_sets(connection, org_id, root_key)
+    return devices | persons if admins else devices
+
+
+def org_cred_reader_sets(
+    connection: Connection, org_id: UUID, root_key: bytes
+) -> tuple[frozenset[str], frozenset[str]]:
+    """The readers of `org_cred_readers` from one read of the verified log, split: `(devices, persons)` - the org's
+    reader devices, and its active admins and their agents that are not revoked (ADR-1892)."""
     loaded = _Logs(connection, root_key, {})
     log = loaded.of(org_id)
     readers = cred_readers([log.state], str(org_id), loaded.excluded(log))
-    return readers if admins else frozenset(reader for reader in readers if _is_device(log, reader))
+    devices = frozenset(reader for reader in readers if _is_device(log, reader))
+    return devices, readers - devices
 
 
 def _is_device(log: VerifiedLog, principal: str) -> bool:

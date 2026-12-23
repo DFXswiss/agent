@@ -48,14 +48,21 @@ caller then, which is a real concurrent change and keeps its answer), and if it 
 holds no epoch at all. A record counts so also when its author left and is no reader now, checked with the key the
 author had (`above_held`): the admin who made the epoch sealed every record again under it.
 
-The one change of the answers of existing commands, whatever the switch `org_kas` says (everything else is as before):
-in that key case `subscriptions org-rotate` answers `hub_refused` `org_key_missing` instead of `epoch_stale` or
-`author_not_writer` (a record it opens) or `version_conflict` (the hub's current epoch), and an organization's
-subscription is named `org_key_missing` instead of `epoch_stale` or `author_not_writer`, without the second read, by
-`subscriptions org` (the row's `unverifiable`), by `subscriptions login`, `mailbox`, `rename`, `note`, `logout` and
-`use` with `--id` of such a subscription (`hub_refused`) and by `subscriptions transfer --back` (the item's `failed`
-reason). `subscriptions transfer` to the organization keeps the hub's `epoch_stale` for an item written under an
-epoch the caller lacks.
+The changes of the answers of existing commands whatever the switch `org_kas` says (everything else is as before):
+
+1. The key case: `subscriptions org-rotate` answers `hub_refused` `org_key_missing` instead of `epoch_stale` or
+   `author_not_writer` (a record it opens) or `version_conflict` (the hub's current epoch), and an organization's
+   subscription is named `org_key_missing` instead of `epoch_stale` or `author_not_writer`, without the second read, by
+   `subscriptions org` (the row's `unverifiable`), by `subscriptions login`, `mailbox`, `rename`, `note`, `logout` and
+   `use` with `--id` of such a subscription (`hub_refused`) and by `subscriptions transfer --back` (the item's `failed`
+   reason). `subscriptions transfer` to the organization keeps the hub's `epoch_stale` for an item written under an
+   epoch the caller lacks.
+2. The `next` of `not_in_session` (`relay.not_in_session_next`) also names the new commands a session refuses and ends
+   with `relay.ORG_KAS_IN_SESSION`, also while the switch is off: the text is built without an account, so it cannot
+   read the switch without a call to the hub in the refusal's path.
+
+A third answer exists only once an organization holds its KAS login, which a hub stores only while the switch is on:
+`github connect --org` is `hub_refused` `org_rotate_first` while that login's author left (`agent_platform.identities`).
 """
 
 from __future__ import annotations

@@ -396,11 +396,16 @@ reveals (each reveal audited without the value) and removes the organization's o
 record from before to the organization (the routes `/v1/orgs/{org}/kas`, `/kas/reveal` and `/kas/move`); a user's
 `PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned`, while the user's stored record stays readable,
 deletable and rotated with the user's `CK`. The routes work together with `org_subscriptions`, whose wraps give the
-admins the organization's key: without it they answer `404 not_found`. Off, the routes do not exist and a user stores a
-`kas` record as before; a record of an organization stored while it was on stays stored, is listed for and sealed again
-by every rotation of the organization's key, and no device reads it. Condition of switching it on (ADR-418 as amended):
-every admin's agent tool and the web client are updated first - a tool from before knows only the rule of the current
-readers, so its rotation of the organization's key is blocked once the admin who stored the record has left."""
+admins the organization's key: without it they answer `404 not_found`. Off, nothing new is stored, moved or shown: the
+routes do not exist and a user stores a `kas` record as before; a record of an organization stored while it was on
+stays stored, is listed in `program_records` and sealed again by every rotation of the organization's key, is kept from
+sessions (the list leaves it out for an agent paired to a session, and such an agent's rotation stays refused while it
+is held), refuses a company write of a new epoch while its author left (`org_rotate_first`, `records._new_org_epoch`),
+and no device reads it. On in `dev` and `local` at the merge (`features.json`), as new switches of this repository are,
+and off in `stg` and `prd`. Condition of switching it on in `stg` and `prd` (ADR-418 as amended), a later pull request
+of a person: every admin's agent tool and the web client are updated first - a tool from before knows only the rule of
+the current readers, so its rotation of the organization's key is blocked once the admin who stored the record has
+left."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

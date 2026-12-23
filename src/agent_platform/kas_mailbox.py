@@ -14,9 +14,10 @@ run without a failure) names `org_id` and, while the caller still holds an own `
 with the command that moves it; without the organization's login the command is `invalid_argument` with `reason:
 org_kas_login_missing`. While the switch is off the KAS login is the user's `kas` credential and the candidates are the
 user's own subscriptions, exactly as before; without a login the command is `invalid_argument` with `reason:
-kas_missing`. The one change of existing answers whatever the switch says (`agent_platform.orgsubs`, module
-docstring: an organization's record under an epoch above every one the caller holds is `org_key_missing`) concerns
-only an organization's records, so it leaves this command's path with the switch off as before.
+kas_missing`. The changes of existing answers whatever the switch says (`agent_platform.orgsubs`, module docstring:
+an organization's record under an epoch above every one the caller holds is `org_key_missing`, and the `next` of
+`not_in_session`) concern only an organization's records and the refusal in a session, so they leave this command's
+path with the switch off as before.
 
 1. The subscriptions: `--id` names one, `--all-missing` takes every further subscription of `subscriptions list`.
    A subscription is a candidate when it is not the primary one, opens, has an address to sign in with (`email`) and

@@ -441,6 +441,82 @@ def test_the_rotation_of_the_organizations_key_keeps_it_for_the_remaining_admins
     assert studio.rows("SELECT count(*) FROM hub.credential_notice WHERE kind = 'kas'") == [(0,)]
 
 
+ROTATE_FIRST = {"error": "conflict", "detail": {"reason": "org_rotate_first"}}
+
+
+def demote(studio: Studio, user: Actor) -> None:
+    """The scene's admin makes `user` a member again in the verified log (log entry `role`), so it reads the
+    organization's key no more (`org_cred_readers`)."""
+    draft = studio.scene.draft
+    draft.add("role", studio.scene.admin, subject=user.id, role="member")
+    response = draft.post(studio.scene.admin)
+    assert response.status_code == 200, response.text
+
+
+def _companies(studio: Studio) -> list[tuple[Any, ...]]:
+    return studio.rows(
+        "SELECT id::text, version, epoch FROM hub.credential WHERE owner_id = %s AND kind = 'github' ORDER BY id",
+        studio.org,
+    )
+
+
+def test_a_company_write_waits_for_the_rotation_while_the_kas_logins_author_left(desk: Any) -> None:
+    """A company write creates a new epoch of the organization's key and seals no other record again, while a client
+    opens a record of an author that left only under the newest epoch it holds: so while the organization's KAS login
+    has an author that is no reader of the key any more, the write is `409 conflict` `org_rotate_first` and nothing is
+    stored. Without a KAS login, while its author reads the key and after an admin who stays rotated the key (which
+    seals the login again under that admin's name) the write makes its epoch as before; the rotation itself is
+    unchanged."""
+    studio = Studio(desk)
+    scene, admin = studio.scene, studio.scene.admin
+    author = studio.promote(scene.writer)
+    _first_key(studio, author)
+    # without a KAS login of the organization: as before
+    company = studio.company()
+    assert studio.put_company(company, 0).json() == {"version": 1}
+    # the KAS login of an admin who reads the key: a company write goes on
+    record_id = uuid7()
+    stored = _put(author, studio, _org_record(studio, record_id, 1, author), 0)
+    assert (stored.status_code, stored.json()) == (200, {"version": 1})
+    second = studio.company(record_id=company["header"]["id"], version=2)
+    assert studio.put_company(second, 1).json() == {"version": 2}
+    assert studio.org_epoch() == 3
+    # its author leaves: the next company write would leave the login unreadable, so it is refused and nothing changes
+    demote(studio, author)
+    before = (_companies(studio), _owners(studio), studio.audit("credential.put"))
+    third = studio.company(record_id=company["header"]["id"], version=3)
+    refused = studio.put_company(third, 2)
+    assert (refused.status_code, refused.json()) == (409, ROTATE_FIRST)
+    new = studio.put_company(studio.company(), 0)
+    assert (new.status_code, new.json()) == (409, ROTATE_FIRST)
+    assert (_companies(studio), _owners(studio), studio.audit("credential.put")) == before
+    assert studio.org_epoch() == 3
+    # the rotation by an admin who stays is unchanged: it seals every record again, the login under that admin's name
+    readers = [scene.device, scene.other_device, admin]
+    resealed = [
+        _org_record(studio, record_id, 2, admin, epoch=4),
+        studio.company(record_id=company["header"]["id"], version=3, epoch=4),
+    ]
+    rotated = _key_epoch(studio, 4, readers, resealed)
+    assert (rotated.status_code, rotated.json()) == (200, {"epoch": 4, "records": 2})
+    # then the company write goes on, and the login stays readable
+    again = studio.company(record_id=company["header"]["id"], version=4)
+    assert studio.put_company(again, 3).json() == {"version": 4}
+    assert studio.org_epoch() == 5
+    assert _opened(studio, admin, admin.browser.get(_url(studio)).json(), admin) == _body("-v2")
+
+
+def test_a_company_write_goes_on_while_an_admins_agent_wrote_the_kas_login(desk: Any) -> None:
+    """The author of the KAS login may be an admin's agent; while it reads the organization's key, a company write
+    makes its epoch as before."""
+    studio = Studio(desk)
+    _first_key(studio)
+    agent = admin_agent(desk).actor
+    stored = _put(agent, studio, _org_record(studio, uuid7(), 1, agent), 0)
+    assert (stored.status_code, stored.json()) == (200, {"version": 1})
+    assert studio.put_company(studio.company(), 0).json() == {"version": 1}
+
+
 def test_the_password_never_reaches_the_hub_in_clear(desk: Any, caplog: pytest.LogCaptureFixture) -> None:
     """Every row of every table and every log line of the whole flow - store, replace, reveal, move attempt, rotation,
     delete - holds the password only sealed."""
