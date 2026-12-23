@@ -313,8 +313,8 @@ the contract changes `contracts/changes/WM-02.md`).
   The request's share of 2,000 tasks took a change of a topic's workflow about 1.3 s and an archive of a status about
   1.5 s at 100,000 tasks of the topic (the violation V-PR2182).
   The repair brings both requests to the figures of hub-call inventory [M-PR2190](../hub-call-inventory/M-PR2190.md);
-  at 100,000 tasks on the work VM of one core the cells named in point 6 still went over 100 ms through page reads
-  that were not in the shared buffers.
+  at 100,000 tasks on the work VM of one core the cells named in point 6 still went over 100 ms through commits that
+  waited for the disk.
   By REVIEW.md that stays open until a volume-gate run on the CI's hardware, which a person starts, measures them
   within the bound; the pull request is not merged as the repair before that.
   The steps of 5 tasks (kept against steps of 1 by the measurement of point 6), the count capped at 100 and the
@@ -335,6 +335,8 @@ the contract changes `contracts/changes/WM-02.md`).
      reads those of the tasks the step before moved (`moves.warm`, from the move's `swept` to its cursor), so the index
      marks them dead and no probe reads their rows again: a probe that had to read 100,000 of them first took 402.0 to
      420.3 ms with a cold cache, 60.0 ms when every step's tasks were read so (inventory M-PR2190).
+     A move the previous hub code made during the rollout is not read so: the first probe of its topic can take that long
+     once with a cold cache, until the table is vacuumed.
      A status that is live for a topic again (it goes back to the workflow, an archive is taken back) leaves the move's
      list with a cursor on it and its skipped tasks (`moves.forget_live`), so no probe skips a task a person gives it
      and the read counts none of them as pending.
@@ -343,8 +345,10 @@ the contract changes `contracts/changes/WM-02.md`).
      topic's tasks go holds `FOR UPDATE`, never the organization's lock of the configuration, so no configuration
      request of another topic or workflow waits for these rows, and a row a change holds gives the move back at once;
      a change of the moving topic or of its workflow takes them under the organization's lock and waits for the step's
-     commit, and every later configuration change of the organization waits behind it (the waits are measured in
-     inventory M-PR2190) -, the
+     commit, and every later configuration change of the organization waits behind it (measured in inventory
+     M-PR2190: such a change beside the running job 11.3 to 13.5 ms in the median and at most 18.8 ms, against 6.0 ms
+     with the job not running; a step holds the rows 2.0 to 2.2 ms in the median, and as long as its commit waits for
+     the disk) -, the
      move's row, then at most 5 tasks of its first status above the move's cursor (the highest task ID
      it moved of that status, so no step and no read walks the index entries of the tasks moved before), moves them to
      their final status with one append of their audit rows, commits, then reads their frames outside every lock, and
@@ -434,18 +438,18 @@ the contract changes `contracts/changes/WM-02.md`).
      and the audit padded (hub-call inventory [M-PR2190](../hub-call-inventory/M-PR2190.md)): the change, the archive,
      the move's read and its retry (also of a member who reads one of 400 workgroups), configuration requests of the
      moving topic, of another topic and of another workflow beside the running job, a plain audited request and steps
-     beside checkpoints, and every step of the job (5 tasks) with the time it held the audit lock against one audited
-     write of one row; M-PR2190 names the figures and the cells over 100 ms.
-     Every request of the moves stayed within 100 ms there, the configuration requests beside the job too (at most
-     54.0 ms); 18 of 47,655 steps did not, through commits and audit appends that waited for the disk or read pages
-     outside the 128 MB of shared buffers, and 2 audit appends of steps took 147.2 and 126.3 ms.
-     5 of them held their topic's configuration rows over 100 ms (up to 151.2 ms), 3 the audit lock (up to 150.1 ms); a
-     step holds the audit lock 0.8 to 0.9 ms in the median, a plain audited write of one row 0.5 to 0.6 ms.
-     In the run before, one step's `COMMIT` waited 5,190.8 ms for the WAL flush while a checkpoint wrote, holding the
-     audit lock that long, as any audited write's commit would; beside checkpoints a plain audited request of a workflow
-     no move concerns took 113.9 ms.
-     The read ahead fetches the leaves of the hash index (`audit_hash_key`) the append will touch, yet the appends
-     still read cold pages under the audit lock.
+     beside checkpoints, a whole round of the reconciliation over 2,004 topics, and every step of the job (5 tasks)
+     with its wait to acquire the audit lock and the time from its acquisition to its commit, against one audited write
+     of one row; M-PR2190 names the figures and the cells over 100 ms.
+     Every request of the moves stayed within 100 ms there, and so did every pass of the reconciliation (at most 37.2
+     ms); 17 of 47,755 steps did not, the slowest two at 5,329.2 and 5,336.1 ms, `COMMIT`s that waited for the disk
+     while the whole work VM stalled on I/O (a read outside every lock and a statement of another job of the hub took
+     5,168.4 and 3,155.2 ms in the same seconds).
+     A step waited at most 4.8 ms to acquire the audit lock and held it 0.6 to 0.7 ms in the median to its commit, a
+     plain audited write of one row 0.4 to 0.5 ms; the audited requests beside the running job waited at most 2.5 ms
+     for it.
+     A write of another workflow beside the job took 154.1 ms once (its own cold reads, an audit lock wait of 2.5 ms),
+     and beside checkpoints a plain audited request of a workflow no move concerns took 147.1 ms (its own `COMMIT`).
      Steps of 1 task do not avoid it: in the same scene they had 16 steps and 15 holds over 100 ms against 12 and 2
      with steps of 5, their longest hold 671.3 ms against 1,075.0 ms in that run (a stall of the disk), and the job took
      4.3 to 4.6 times as long (the change's move 2,674.5 s against 615.7 s, the archive's 5,387.4 s against
