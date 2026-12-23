@@ -493,6 +493,24 @@ def _move_mirrors(connection: Connection, record_id: UUID, owner: UUID) -> None:
         connection.execute(f"UPDATE {table} SET owner_id = %s WHERE credential_id = %s", (owner, record_id))
 
 
+def _mark_done(connection: Connection, transfer_id: UUID, record_id: UUID, now: datetime) -> None:
+    """The item becomes done, numbered by the trigger `subscription_transfer_item_done_seq`. The trigger
+    `subscription_transfer_item_login_open` refuses an item of a second-program login while its former owner has an
+    active `program.login` without a binding (the migration `20261223200001_transfer_login_replay_order`, part 3): that
+    request's write may have committed through the previous hub code, so it must never bind for the first time after
+    the move. Its refusal - the one check this update can break, as the numbering trigger runs first and always numbers
+    - is `409 conflict` with the reason `in_use`, and the caller's transaction with the record's write rolls back; the
+    person repeats the move once that request ended (`--job`)."""
+    try:
+        connection.execute(
+            "UPDATE hub.subscription_transfer_item SET state = 'done', updated_at = %s"
+            " WHERE transfer_id = %s AND credential_id = %s",
+            (now, transfer_id, record_id),
+        )
+    except psycopg.errors.CheckViolation:
+        raise HubError("conflict", detail={"reason": "in_use"}) from None
+
+
 def put_item(
     connection: Connection,
     *,
@@ -551,11 +569,7 @@ def put_item(
         (target, target_kind, header["version"], header["epoch"], *content, now, record_id),
     )
     _move_mirrors(connection, record_id, target)
-    connection.execute(
-        "UPDATE hub.subscription_transfer_item SET state = 'done', updated_at = %s"
-        " WHERE transfer_id = %s AND credential_id = %s",
-        (now, transfer_id, record_id),
-    )
+    _mark_done(connection, transfer_id, record_id, now)
     connection.execute(
         "UPDATE hub.subscription_transfer SET done = done + 1, updated_at = %s WHERE id = %s", (now, transfer_id)
     )

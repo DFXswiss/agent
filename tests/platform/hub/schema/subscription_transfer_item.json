@@ -23,7 +23,8 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
     ["subscription_transfer_item_done_seq", "A", ["row", "before", "insert", "update"], "subscription_transfer_item_done_seq"],
-    ["subscription_transfer_item_further", "A", ["row", "before", "insert"], "subscription_transfer_item_further"]
+    ["subscription_transfer_item_further", "A", ["row", "before", "insert"], "subscription_transfer_item_further"],
+    ["subscription_transfer_item_login_open", "A", ["row", "before", "insert", "update"], "subscription_transfer_item_login_open"]
   ],
   "notes": {
     "columns": [
@@ -48,7 +49,9 @@
       "the completion order of an item that becomes done, for every writer (ADR-1882 amendment, migration",
       "20261223200001_transfer_login_replay_order; 1 = row, 2 = before, 4 = insert, 16 = update of state); the mark of",
       "a further subscription on insert, for every writer (ADR-1882 amendment, migration",
-      "20261223172212_subscription_transfer_item_further; 1 = row, 2 = before, 4 = insert)"
+      "20261223172212_subscription_transfer_item_further; 1 = row, 2 = before, 4 = insert); no move of a login while",
+      "its former owner has an active login request without a binding, for every writer (Review 2 of #2325, the same",
+      "migration 20261223200001_transfer_login_replay_order; 1 = row, 2 = before, 4 = insert, 16 = update of state)"
     ],
     "writer": [
       "never deleted (E-66, ADR-1892)"

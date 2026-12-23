@@ -247,6 +247,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the mark of a transfer item of a further subscription (ADR-1882 amendment, migration
             # 20261223172212_subscription_transfer_item_further)
             ("subscription_transfer_item_further",),
+            # no move of a login while its former owner has an open login request without a binding (Review 2 of
+            # #2325, migration 20261223200001_transfer_login_replay_order)
+            ("subscription_transfer_item_login_open",),
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
             # the marks of the kept task counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept)
             ("task_attention_count_mark",),

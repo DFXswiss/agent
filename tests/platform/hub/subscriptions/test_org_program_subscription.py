@@ -20,10 +20,12 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.credentials import eligibility, notices
 from agent_hub.crypto.ids import uuid7
+from agent_hub.requests.store import expire_due
 from tests.platform.hub.credentials.test_device import (
     LOGIN_BODY,
     PROGRAM_LOGIN,
@@ -1377,9 +1379,7 @@ def test_a_repeated_login_write_after_a_move_never_recreates_the_login_under_the
         400,
         {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}},
     )
-    assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [
-        (record_id, "org")
-    ]
+    assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [(record_id, "org")]
 
 
 def test_a_repeated_login_write_of_the_organization_after_the_way_back_creates_nothing(desk: Any) -> None:
@@ -1405,9 +1405,47 @@ def test_a_repeated_login_write_of_the_organization_after_the_way_back_creates_n
         400,
         {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}},
     )
-    assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [
-        (record_id, "user")
-    ]
+    assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [(record_id, "user")]
+
+
+def test_a_login_written_through_the_previous_hub_code_never_moves_while_its_request_is_open(desk: Any) -> None:
+    """Review 2 of #2325 at 578ed9f5, the upgrade boundary of finding 5: the device's write of version 2 answering the
+    person's `program.login` commits through the previous hub code, which binds nothing (the binding is cleared here
+    as that code leaves it), and its answer is lost. While that request is active, the move of the login is refused -
+    the item through the endpoint with `409 conflict` (`in_use`), the previous hub code's item write by the trigger
+    `subscription_transfer_item_login_open` - and the record stays the person's. Once the request has expired, the
+    move goes through, and the runner's write for the former owner's empty slot is refused (the request no longer
+    authorizes a write, `403`): one record of the login, the organization's."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    record_id = _own(studio, second)
+    request_id = _request(desk, second, scene.device, "program.login", body=LOGIN_BODY)
+    client = desk.client(scene.device)
+    written = desk.record(second, KIND, author=scene.device, version=2, record_id=record_id, body=PROGRAM_LOGIN)
+    assert _device_put(client, second, written, 1, request_id).json() == {"version": 2}
+    studio.execute("UPDATE hub.device_request SET credential_id = NULL WHERE id = %s", request_id)
+    job = _job(studio, second, "to_org", record_id)
+    moved = _record(studio, second, version=3, record_id=record_id)
+    refused = _item(studio, second, job, moved, 2)
+    assert (refused.status_code, refused.json()) == (409, {"error": "conflict", "detail": {"reason": "in_use"}})
+    assert _owner(studio, record_id) == [(second.id, "user", True, 2)]
+    done = "UPDATE hub.subscription_transfer_item SET state = 'done' WHERE transfer_id = %s AND credential_id = %s"
+    with (
+        pytest.raises(psycopg.errors.CheckViolation) as previous,
+        studio.hub.pool.connection() as connection,
+        connection.transaction(),
+    ):
+        connection.execute(done, (UUID(job), UUID(record_id)))
+    assert previous.value.diag.constraint_name == "subscription_transfer_item_login_open"
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        assert expire_due(connection, studio.hub.clock() + timedelta(hours=1), user_id=UUID(second.id)) == 1
+    assert _item(studio, second, job, moved, 2).json() == {"state": "done", "version": 3}
+    fresh = desk.record(second, KIND, author=scene.device, version=1, body=PROGRAM_LOGIN)
+    assert _device_put(client, second, fresh, 0, request_id).status_code == 403
+    assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [(record_id, "org")]
 
 
 def test_the_way_back_reads_the_last_done_move_by_its_completion_order(desk: Any) -> None:
@@ -1585,8 +1623,6 @@ def test_a_further_subscription_is_reserved_once_and_its_deletion_ends_one_item(
     while the first one's item is pending is `409 conflict` `duplicate`, a second pending item written past the
     route is refused by the store, and the record's deletion ends exactly one item and counts it in one job (the
     trigger `credential_ends_transfer_items`)."""
-    import psycopg  # noqa: PLC0415
-
     studio = Studio(desk)
     admin = studio.scene.admin
     _first_key(studio)
@@ -1667,16 +1703,18 @@ def test_the_reservation_migration_keeps_the_newest_pending_item_and_counts_the_
 
 
 REPLAY_ORDER = (
-    Path(__file__).resolve().parents[4]
-    / "src/agent_hub/db/migrations/20261223200001_transfer_login_replay_order.sql"
+    Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations/20261223200001_transfer_login_replay_order.sql"
 ).read_text(encoding="utf-8")
 
 UNDO_REPLAY_ORDER = (
     "DROP INDEX hub.subscription_transfer_item_credential_last",
     "ALTER TABLE hub.subscription_transfer_item DROP CONSTRAINT subscription_transfer_item_done_numbered",
+    "DROP TRIGGER subscription_transfer_item_login_open ON hub.subscription_transfer_item",
+    "DROP FUNCTION hub.subscription_transfer_item_login_open()",
     "DROP TRIGGER subscription_transfer_item_done_seq ON hub.subscription_transfer_item",
     "DROP FUNCTION hub.subscription_transfer_item_done_seq()",
     "ALTER TABLE hub.subscription_transfer_item DROP COLUMN done_seq",
+    "DROP INDEX hub.device_request_program_login_unbound",
     "ALTER TABLE hub.device_request DROP COLUMN credential_id",
 )
 """The objects `20261223200001_transfer_login_replay_order` adds, dropped in the order that frees each."""
@@ -1687,7 +1725,7 @@ DONE_ITEM = (
 
 
 def _done_move(
-    connection: Any, studio: Studio, person: Any, job: UUID, record: UUID, at: Any, seq: int | None = None
+    connection: Any, studio: Studio, person: Any, job: UUID, record: UUID, *, at: Any, seq: int | None = None
 ) -> None:
     """A done move of `record` from `person` to the scene's organization in its own job `job` at `at`; `seq` names its
     `done_seq` as a restored row holds it, None leaves the number to the trigger (or to a store without the column)."""
@@ -1719,10 +1757,10 @@ def test_the_replay_order_migration_numbers_the_done_moves_of_each_record_by_tim
     with studio.hub.pool.connection() as connection, connection.transaction():
         for statement in UNDO_REPLAY_ORDER:
             connection.execute(statement)
-        _done_move(connection, studio, admin, tied_high, first, now - timedelta(hours=1))
-        _done_move(connection, studio, admin, tied_low, first, now - timedelta(hours=1))
-        _done_move(connection, studio, admin, old, first, now - timedelta(hours=2))
-        _done_move(connection, studio, admin, other, second, now)
+        _done_move(connection, studio, admin, tied_high, first, at=now - timedelta(hours=1))
+        _done_move(connection, studio, admin, tied_low, first, at=now - timedelta(hours=1))
+        _done_move(connection, studio, admin, old, first, at=now - timedelta(hours=2))
+        _done_move(connection, studio, admin, other, second, at=now)
         connection.execute(REPLAY_ORDER)
     numbers = (
         "SELECT transfer_id::text, done_seq FROM hub.subscription_transfer_item WHERE credential_id = %s"
@@ -1736,7 +1774,7 @@ def test_the_replay_order_migration_numbers_the_done_moves_of_each_record_by_tim
     assert studio.rows(index, "subscription_transfer_item_credential_last") == [(1,)]
     later, restored = UUID(uuid7()), UUID(uuid7())
     with studio.hub.pool.connection() as connection, connection.transaction():
-        _done_move(connection, studio, admin, later, first, now)
-        _done_move(connection, studio, admin, restored, second, now, 9)
+        _done_move(connection, studio, admin, later, first, at=now)
+        _done_move(connection, studio, admin, restored, second, at=now, seq=9)
     assert studio.rows(numbers, str(first))[-1] == (str(later), 4)
     assert studio.rows(numbers, str(second)) == [(str(other), 1), (str(restored), 9)]
