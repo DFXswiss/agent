@@ -4,7 +4,7 @@
 # tests/platform/tool/realhub, which run in the job `realhub` with two workers per part; the Linux-only guest tests run
 # in the reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
 # .coveragerc-platform. Lint and types: platform-static.yml; the web client: platform-web.yml. Every job stays under ten
-# minutes (shards, timing and guest at most 9, plan 4, combine 2).
+# minutes (shards, realhub, timing and guest at most 9, plan 4, combine 2).
 # ADR-863, ADR-889: this is a heavy suite and runs only on an explicit manual start, when a person asks for it: `gh
 # workflow run platform-runner.yml --ref <branch>`, or Actions -> platform-runner -> Run workflow. No pull request
 # event, no label (also not the label `ci`), no ready for review, no Review 1 comment and no push starts it, and none of
