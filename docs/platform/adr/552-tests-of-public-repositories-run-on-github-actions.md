@@ -136,6 +136,8 @@ removed it until the pin moved); its pull requests need no author report, and th
   A shard takes whole test files, dealt out by their measured seconds (the committed
   table `tests/platform/shard_seconds.json`, the longest file first to the shard with the fewest seconds; a hash of the
   path balanced only the number of files, and on 8 December six of twelve shards of a push ran out of time).
+  Since the shards run two workers, a platform test file above `SHARD_SECONDS` goes in pieces of its tests to several
+  shards instead (`PYTEST_SHARD_SPLIT`, below).
   Even
   balanced, twelve shards held about 445 s of tests each on GitHub's runners, more than the about 390 s the 9-minute
   job leaves after its setup.

@@ -933,7 +933,8 @@ Store wipe: the runner's store is deleted (identity kept); the first new outbox 
 All jobs run on GitHub-hosted runners (this repository is public: its tests run on GitHub Actions, never in a work VM,
 [ADR-552](../adr/552-tests-of-public-repositories-run-on-github-actions.md)); every job stays under ten minutes: a
 suite that takes longer runs as a matrix of shards (`scripts/pytest_shard.py`, `PYTEST_SHARD=<index>/<count>`, the
-tests of every test file on one shard, the files dealt out by their measured seconds in
+tests of every test file on one shard, except that the job `runner` of `platform-runner` deals a file above
+`PYTEST_SHARD_SPLIT` out in pieces of its tests to several shards, the files dealt out by their measured seconds in
 `tests/platform/shard_seconds/` (one file per test file), the longest first to the shard with the fewest seconds, and with
 `PYTEST_SHARD_REPORT` the measured seconds per test file in the job summary and in the git-ignored run artifact
 `shard-times.json`), a shard and the other test jobs have at most 9 minutes (the legacy shards and `timing` of `test`
