@@ -25,10 +25,14 @@ The reason for the second part is that reviews hold pull requests today which im
 - The CI gate starts the light checks when the Review 1 comment of a head arrives on GitHub ([no CI before Review 1](adr/902-no-ci-before-review-1.md)).
 - A merge needs Review 1 and a Review 2 that reports zero defects at the merged head ([a merge never waives Review 2](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
   The pull request quality rules of [`docs/a38.md`](../a38.md) say that a finding of a review is fixed in the pull request and not deferred.
-- The hub already keeps one decision per pull request in its own database and is the only place that decides ([Agent database authority](adr/1869-e93-agent-db-authority-implementation.md)).
+- Behind the switch `e93_agent_db_authority`, the hub keeps one stored decision per open pull request of the coordinated core repositories in its own database and recomputes it from that database ([Agent database authority](adr/1869-e93-agent-db-authority-implementation.md)).
+  No consumer reads that decision, the Agent API does not offer it, and it does not judge the conditions of a single merge request, which are judged outside it ([KONZEPT.md, open deviation of E-93](KONZEPT.md#d-offen)).
 - The page `/github/:owner/:repo/pull/:number` exists ([web specification](spec/06-web.md), "Deep link of a pull request").
-  It shows the tasks that touched the pull request and one row of state; it shows no review.
-- A task has a state and a title; it has no list of what remains to be done.
+  It shows the tasks that touched the pull request, each with its one row of state, which includes the newest `review.verdict` of that task as "Review passed" or "Review rejected".
+  It shows no A38 review comment, no finding and no record of Review 1 or Review 2.
+- A task has a state and a title, and it may have sub-tasks: tasks of their own, each with its own assignee and status ([work management](adr/906-work-management.md)).
+  A milestone has checklist items ([milestones](adr/1049-milestones.md)).
+  A task has no list of what remains to be done.
 - Besides reviews, these records are posted as comments today: the local CI report, the visual review, the release record, the coordinator's closing comment, the lists of findings a session posts, notices that a pull request waits or is blocked, and, in repositories that run the guard workflow, the guard's own records.
 
 Measured on the production hub on 2026-12-22 for one hour of the platform's main workgroup ([GitHub request inventory](github-request-inventory.md)): 28 comment operations of sessions, each counted with about 6 GitHub requests, and 65 `issue_comment` deliveries, each of which the hub's reader answers with a read of the pull request.
@@ -61,6 +65,7 @@ https://agent.dfx.swiss/github/DFXswiss/agent/pull/2029
 - The number exists only after GitHub created the pull request.
   The component that sends the creation to GitHub, today the runner (`agent_runner.github.pulls`), therefore writes the text a second time, with the line, as part of the same operation; a session never writes the line itself.
 - A later change of the text keeps the line: the same component puts it first whatever the session sent.
+- A change of the text on GitHub itself gets the line back by the same job, which the hub starts when the `edited` delivery arrives.
 - A pull request a person opened on GitHub directly gets the line by a job the hub starts when the `opened` delivery arrives.
 - The rule for pull request texts ([pull request text sections](adr/702-pull-request-text-sections.md), `CONTRIBUTING.md` "Pull request text") is amended: the line stands before the summary and counts for no limit.
   Both copies of the rule, the device's and the hub's, change together, and their parity test covers the line.
@@ -88,6 +93,13 @@ A record has two halves.
   For a review these are the run (1 or 2), the count of complete passes, the model of each lane, and the counts of findings per class.
 - The sealed half is an event of the workgroup with the text: the summary, each finding with its file and line, the prompt, the evidence.
   The row's ID is the reference of that event, as a milestone's checklist item is kept today ([milestones](adr/1049-milestones.md)).
+- Only a record a session gives has a sealed half, because the session authors the event.
+  The hub cannot author a sealed event: the author of an event is a user, a device or an agent (`hub.event.author_kind`, migration `0026_agent_own_identity.sql`), and the hub never holds the workgroup key (`agent_hub.mergepolicy.constraints`).
+  A record the hub gives (`closing`, `notice`) therefore has only its clear half; its facts are codes, and the page words them from the catalog.
+- The sealed half never holds file contents, a patch or a diff ([E-67](KONZEPT.md#e-67)).
+  A finding names file and line and says in words what is wrong.
+  A prompt is kept without the diff it carried, as the start text of a reduced review does ([`docs/a38.md`](../a38.md), "Reduced review of a later head"), and the record names the commits it was built from.
+  The component that seals the record leaves such content out.
 
 ### How a review is recorded
 
@@ -184,7 +196,11 @@ Where a reviewer cannot decide between merge blocker and to-do, the harms `secur
 A task gets a list of to-dos.
 The list is what "done" means for the task: a task with an open to-do is not finished.
 
-- A to-do is a row of the hub with the task, its position, its origin, its state and, where it came from a review, the record and the finding.
+A to-do is neither a sub-task nor a checklist item.
+A sub-task ([work management](adr/906-work-management.md)) is a task with its own assignee, status, sessions and place on the board; a to-do has none of these, is done by a pull request of the same task, and is written by a review from a finding.
+A checklist item ([milestones](adr/1049-milestones.md)) belongs to a milestone, not to a task.
+
+- A to-do is a row of the hub with the task, its position, its origin, its state and, where it came from a review, the record, the finding and the pull request of origin.
   Its text is a sealed event of the workgroup, like the text of a record.
 - Origins: `order` (written when the task was ordered or planned), `review` (a finding of the class `task_todo`), `person`, `session`.
 - States: `open`, `done`, `dropped`.
@@ -236,6 +252,8 @@ The reviewer cannot forget it, and the finding and the to-do cannot differ.
 - Open to-dos never hold a release (decided by the owner on 2026-12-23).
 - A release into production is the decision of an admin, taken on the admin's own responsibility.
   The rules of the platform do not bind an admin in it; the page of a release pull request shows the count of open to-dos of the tasks it contains, as information.
+- That count is a kept column of the release pull request's row.
+  A job changes it, queued in the transaction that changes the count of open to-dos of a contained task or the contents of the release.
 
 ### After the merge
 
@@ -249,12 +267,17 @@ Clear columns only; every text is a sealed event.
 
 | Table | One row is | Key and indexes |
 |---|---|---|
-| `hub.pull_record` | one record | ID; unique on repository, number, head, kind, run; index on repository, number, time |
+| `hub.pull_record` | one record | ID; the unique index and the two indexes below |
 | `hub.pull_finding` | one finding of a review record | record and position; class, harm, the to-do it opened |
-| `hub.task_todo` | one to-do | ID; index on task and position; index on the record of origin |
+| `hub.task_todo` | one to-do | ID; index on task and position; the two indexes of origin below |
 | `hub.core_review` | one review, as today | gets the record as a second possible source |
-| `hub.core_pull` | one pull request, as today | gets the counts of open merge blockers and of to-dos left |
+| `hub.core_pull` | one pull request, as today | gets the counts below |
 | `hub.task` | one task, as today | gets the count of open to-dos |
+
+- `hub.pull_record` is unique on repository, number, head and run where the kind is `review`, so a head has one review record per run and any number of records of the other kinds.
+  It has an index on repository, number, head, kind and time, and an index on repository, number and time.
+- `hub.task_todo` has an index on the record of origin and an index on repository and number of the pull request of origin, which reads the to-dos a pull request left.
+- `hub.core_pull` gets the count of open merge blockers, the count of to-dos left, and for a release pull request the count of open to-dos of the tasks it contains.
 
 - The tables are append-only in the sense of the rule that the hub does not delete: a state changes, a row stays, and each table is registered for history, bounds and backup like every other.
 - A record has at most 50 findings and a task at most 200 open to-dos.
@@ -265,7 +288,7 @@ Clear columns only; every text is a sealed event.
 
 | Call | Returns | Read |
 |---|---|---|
-| `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (exists) | in addition: the counts, and the newest record per kind and run at the head | one row by key, then at most eight rows by the unique index |
+| `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (exists) | in addition: the counts, the review record of each run at the head, the newest record of every other kind there | one row by key, then at most seven rows, each the first of an index range named above |
 | `GET …/pulls/{owner}/{name}/{number}/records` | the records of the pull request, newest first, 50 per page | one index range |
 | `GET …/records/{record}/findings` | the findings of one record, at most 50 | one index range |
 | `GET /v1/tasks/{task}/todos` | the to-dos of a task, 50 per page | one index range |
@@ -278,7 +301,7 @@ The limit and its measurement are those of [every hub API call answers within 10
 
 - Every read is a read by key or one bounded range of an index named above.
   No read counts, sorts without an index or joins more than the rows of one page.
-- Every count the page shows is a column, changed in the transaction that changes what it counts.
+- Every count the page shows is a column, changed in the transaction that changes what it counts; the count of a release pull request is changed by the job that transaction queues.
 - Every write is one transaction with a fixed number of statements: the findings of a record and the to-dos they open are each one statement with several rows, bounded by the limits above.
 - No call makes a GitHub request: the link line, the dispatch of checks and the recomputed decision are jobs queued in the transaction.
 - No call opens a sealed text: the hub cannot, and the browser does it after the answer.

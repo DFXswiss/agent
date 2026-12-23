@@ -4659,6 +4659,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - Die Zitate des Entscheids vom 2026-12-16 in der Umsetzung von [E-62](#e-62) sind schriftliche Anweisungen mit ihren Tippfehlern; der Name des Hub-Hosts ist durch „[…]“ ersetzt, gemeint ist der Hub-Host.
 - Die Zitate von [E-96](#e-96) sind schriftliche Anweisungen mit ihren Tippfehlern; im zweiten ist der Name eines Runner-Geräts durch „[a production runner device]“ ersetzt, gemeint ist das Runner-Gerät der Produktion, das am 2026-12-22 hing.
   „Lim VM“ und „LIM VM“ stehen für Lima-VM, „agent core“ und „die Zentrale“ für den Hub.
+- Die Zitate der Regel [zu den Einträgen eines Pull Requests](#regel-pull-request-records) sind Auszüge aus schriftlichen Anweisungen, mit ihren Tippfehlern; jede Auslassung ist mit „[…]“ gekennzeichnet und verbirgt keinen Namen.
 - Das Zitat von [E-77](#e-77) ist ein Auszug aus einem längeren schriftlichen Auftrag in englischer Sprache; jede
   Auslassung ist mit „[…]“ gekennzeichnet, und das Zitat folgt der Reihenfolge des Auftrags.
   Nicht wiedergegeben ist
@@ -5087,3 +5088,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: Ideen 27–47, §16
   - Gebauter Stand heute: Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16
   - Schließt: dort genannt
+- Regel / Stelle: [Einträge eines Pull Requests](#regel-pull-request-records) – Reviews, Merge-Bedingung und To-dos
+  - Gebauter Stand heute: Ein Review ist ein Kommentar auf GitHub, den der Hub liest (`agent_hub.pulls.a38_reviews`).
+    Ein Merge verlangt einen Review 2 ohne Mangel am gemergten Commit ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), und die Qualitätsregeln in `docs/a38.md` verlangen, dass jeder Fund im Pull Request behoben wird.
+    Ein Task hat keine Liste von To-dos.
+  - Schließt: das Konzept in [pull-request-records.md](pull-request-records.md), Schritt für Schritt hinter seinen Schaltern
