@@ -18,6 +18,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.credentials import eligibility
 from agent_hub.credentials.eligibility import owners_by_device
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import limits
@@ -299,6 +300,90 @@ def test_no_device_lacks_when_none_is_asked(two: Desk) -> None:
         assert owners_by_device(connection, [two.scene.device.id], [two.scene.writer.id]) == {
             two.scene.device.id: {two.scene.writer.id}
         }
+
+
+FORMER_OWNERS_BY_DEVICE = (
+    "SELECT d.device_id, a.user_id"
+    + eligibility._RULE
+    + " AND a.user_id = ANY(%(users)s::uuid[]) AND d.device_id = ANY(%(devices)s::uuid[])"
+    + " UNION SELECT d.device_id, w.org_id"
+    + eligibility.ORG_KEY_HOLDER
+    + " AND d.device_id = ANY(%(devices)s::uuid[]) AND w.org_id = ANY(%(users)s::uuid[])"
+)
+"""`eligibility._OWNERS_BY_DEVICE` as it read before V7's repair: the two whole rules."""
+FORMER_ELIGIBLE = (
+    "SELECT dv.id, dv.kind, w.org_id, d.wg_id, dv.enrolled_at" + eligibility._RULE + " AND a.user_id = %(user)s"
+)
+"""`eligibility._ELIGIBLE` as it read before V7's repair: `_RULE` with the user's condition."""
+
+
+def _same_rows(desk: Desk) -> int:
+    """Every pair of the scene's users and organization with its devices: the rewritten statements return the rows of
+    their former forms (as multisets), also `is_eligible`'s form with a device; the number of owner rows found."""
+    scene = desk.scene
+    people = [scene.admin.id, scene.writer.id, scene.reader.id, scene.stranger.id, new_id()]
+    devices = [scene.device.id, scene.other_device.id]
+    found = 0
+    with desk.hub.pool.connection() as connection:
+
+        def rows(statement: str, params: dict[str, Any]) -> list[tuple[Any, ...]]:
+            return sorted(connection.execute(statement, params).fetchall(), key=str)
+
+        for asked in ([devices[0]], [devices[1]], devices, [new_id()]):
+            for owners in (people, [desk.org], [*people, desk.org], [scene.writer.id]):
+                pairs: dict[str, Any] = {"devices": asked, "users": owners}
+                now = rows(eligibility._OWNERS_BY_DEVICE, pairs)
+                assert now == rows(FORMER_OWNERS_BY_DEVICE, pairs), (asked, owners)
+                found += len(now)
+        for person in people:
+            alone: dict[str, Any] = {"user": person}
+            assert rows(eligibility._ELIGIBLE, alone) == rows(FORMER_ELIGIBLE, alone), person
+            for device in devices:
+                one = {"user": person, "device": device}
+                suffix = " AND d.device_id = %(device)s LIMIT 1"
+                assert rows(eligibility._ELIGIBLE + suffix, one) == rows(FORMER_ELIGIBLE + suffix, one)
+    return found
+
+
+def test_the_rewritten_eligibility_reads_return_the_rows_of_their_former_forms(two: Desk) -> None:
+    """V7 (#2161): `_OWNERS_BY_DEVICE` and `_ELIGIBLE` read their common part once in a materialized CTE; their rows are
+    those of the former statements in every state below - as the scene stands, with the org's credential key held by
+    one device, after a newer org epoch nobody holds, with a device's principal disabled, with a device out of the org
+    and with the writer's membership not consented."""
+    scene = two.scene
+    now = two.hub.clock()
+    assert _same_rows(two)
+    two.execute(
+        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)", two.org, now
+    )
+    two.execute(
+        "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
+        " VALUES ('cred', %s, 1, %s, '\\x00', %s, decode(repeat('00', 64), 'hex'), %s)",
+        two.org,
+        scene.device.id,
+        scene.admin.id,
+        now,
+    )
+    with two.hub.pool.connection() as connection:
+        held = owners_by_device(connection, [scene.device.id, scene.other_device.id], [two.org])
+    assert held == {scene.device.id: {two.org}}, "the org arm is exercised"
+    _same_rows(two)
+    for step in (
+        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %(org)s, 2, %(now)s)",
+        "UPDATE hub.principal SET disabled_at = %(now)s WHERE id = %(other)s",
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %(org)s AND principal_id = %(device)s",
+        "UPDATE hub.org_member SET consented = false WHERE org_id = %(org)s AND principal_id = %(writer)s",
+    ):
+        with two.hub.pool.connection() as connection, connection.transaction():
+            values = {
+                "org": two.org,
+                "now": now,
+                "other": scene.other_device.id,
+                "device": scene.device.id,
+                "writer": scene.writer.id,
+            }
+            connection.execute(step, values)
+        _same_rows(two)
 
 
 def test_a_session_on_the_default_access_may_run_on_a_subscription(two: Desk) -> None:
