@@ -7016,7 +7016,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Result: `{todos, next_after, open_todos}` (as `GET /v1/tasks/{task}/todos`) / `{todo, open_todos}`; only the session's own task; the hub answers when it accepts the registration, a repetition answers the to-do as it stands; 200 open to-dos ⇒ `limit_exceeded`; while the feature is off ⇒ `unknown_type`
   - Repetition (`task.todo_list`, `task.todo_add`, `task.todo_done`): the hub keeps the SHA-256 of the first accepted registration's `task_todo` in its audit row `operation.accepted` (`task_todo`), never the field itself.
     A repeated field that does not fit its type ⇒ `400 params_invalid` with the pointer `/task_todo`; a different or missing field ⇒ `409 id_conflict`; registrations accepted before the digest existed keep the check by the facts.
-    An unchanged `task.todo_done` answers the to-do it did, else the refusal the facts give now, or `todo_state`; one whose first work was refused for facts that hold now ⇒ `params_invalid` reason `first_refused` (the to-do stays open).
+    The work runs before that row, which also keeps whether this operation's work was refused (`task_todo_refused`), so a repetition answers what its own operation did, never another operation's success.
+    An unchanged `task.todo_done` whose work was done answers the to-do as it stands now; else the refusal the facts give now, or `todo_state`; one whose work was refused for facts that hold now ⇒ `params_invalid` reason `first_refused` (the to-do stays open).
 - Type: `task.todo_done` / `task.todo_drop` (pull-request-records.md; feature `task_todos`)
   - Params: `{todo_id, repo, number, head_sha}` / `{todo_id}`
   - Formal checks (runner): `repo` and `number` as `github.get_pull_request`, `head_sha` a full SHA; class `write`; the registration carries `task_todo` with the same fields

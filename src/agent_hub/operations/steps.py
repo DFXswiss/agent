@@ -88,9 +88,11 @@ def audit_step(
     local_check: str | None = None,
     on_behalf_of: UUID | None = None,
     task_todo: str | None = None,
+    task_todo_refused: bool | None = None,
 ) -> None:
     """The audit row `operation.<state>` (module docstring); `task_todo`, the digest of an accepted to-do
-    registration's clear field (`agent_hub.records.operations.fingerprint`), only where it is given."""
+    registration's clear field (`agent_hub.records.operations.fingerprint`), and `task_todo_refused`, whether the work
+    of that registration was refused (`agent_hub.records.operations.refused`), each only where it is given."""
     append_audit(
         connection,
         AuditRow(
@@ -113,6 +115,7 @@ def audit_step(
                 "local_check": local_check,
                 **identity_detail(operation.github_identity, operation.triggered_by),
                 **({} if task_todo is None else {"task_todo": task_todo}),
+                **({} if task_todo_refused is None else {"task_todo_refused": task_todo_refused}),
             },
             on_behalf_of=on_behalf_of,
         ),

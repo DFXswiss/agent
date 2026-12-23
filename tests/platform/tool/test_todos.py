@@ -213,8 +213,8 @@ def _added(ref: str, text: str) -> dict[str, Any]:
 
 def test_list_opens_the_text_of_each_todo_of_its_page_by_its_ref(monkeypatch: pytest.MonkeyPatch) -> None:
     """`_texts`: one read of the events of each to-do's own `ref` (`task.todo` for a person's, `operation.params` for a
-    session's), the newest verified event decides; an event that does not verify, of another task or ref, or of
-    another operation is passed over, and a to-do without a readable event is `none`."""
+    session's), the newest verified event decides; an event that does not verify, of another task or ref, of
+    another operation or whose body is no object is passed over, and a to-do without a readable event is `none`."""
     person, newer, locked, foreign, session, sealed, unknown, other = (uuid7() for _ in range(8))
     origins = {person: "person", newer: "person", locked: "person", foreign: "person"}
     origins |= {session: "session", sealed: "session", unknown: "session", other: "session"}
@@ -222,7 +222,11 @@ def test_list_opens_the_text_of_each_todo_of_its_page_by_its_ref(monkeypatch: py
         person: [_event(person, body={"text": "a person's"})],
         newer: [_event(newer, body={"text": "older"}), None, _event(newer, body={"text": "newer"})],
         locked: [_event(locked, body={"text": "readable"}), _event(locked, locked=True)],
-        foreign: [_event(foreign, body={"text": "elsewhere"}, task=uuid7()), _event(uuid7(), body={"text": "other"})],
+        foreign: [
+            _event(foreign, body={"text": "elsewhere"}, task=uuid7()),
+            _event(uuid7(), body={"text": "other"}),
+            _event(foreign, body="a text without its object"),
+        ],
         session: [_event(session, body=_added(session, "a session's"))],
         sealed: [_event(sealed, body=_added(sealed, "readable")), _event(sealed, locked=True)],
         unknown: [],

@@ -21,8 +21,9 @@ scene's workgroup with `PER_TASK` to-dos each (20 open, 20 done, 10 dropped: a m
 on the measured pull request, each with 50 to-dos on one of the further tasks (2,000 to-dos the pull request left).
 The kept counts of the tasks match their rows. Each call is measured from the client's request to its answer through
 the hub app, every single one held to the bound - no percentile, no second round (ADR-1191 section 2) -, and the hub's
-own figures of every statement of those requests (`agent_hub.http.timing`) are held to it as well. The figures are
-printed (`pytest -s`) for the pull request and the inventory; a failure names each request over the bound.
+own figures of every statement of those requests (`agent_hub.http.timing`) are held to it as well. The figures go to
+the job summary of the GitHub Actions run (`timing_links.job_summary`; CI captures a passing test's output) and are
+printed for `pytest -s`, for the pull request and the inventory; a failure names each request over the bound.
 
 Not measured here: the append of the audit chain at a production-sized `hub.audit` (the hub's existing append, the same
 for every audited write) and the calls while another writer holds the global audit lock (they wait for it by design:
@@ -52,6 +53,7 @@ from tests.platform.hub.contexts.support import WK
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_task_todos import HEAD, NUMBER, REPO, _ours, _repo
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
 BOUND_MS = 100.0
@@ -283,12 +285,17 @@ def test_the_todo_list_answers_within_100_ms_at_volume(
     statements = [kept for kept in figures.snapshot().statements if kept.owner in OWNERS]
     assert {kept.owner for kept in statements} == OWNERS
     longest = max(statements, key=lambda kept: kept.largest)
-    for call, ms in sorted(clock.ms.items()):
-        print(f"E-87 {call}: {len(ms)} requests, slowest {max(ms):.1f} ms, median {sorted(ms)[len(ms) // 2]:.1f} ms")
-    print(
+    lines = [
+        f"E-87 {call}: {len(ms)} requests, slowest {max(ms):.1f} ms, median {sorted(ms)[len(ms) // 2]:.1f} ms"
+        for call, ms in sorted(clock.ms.items())
+    ]
+    lines.append(
         f"E-87 to-do list: {sum(kept.count for kept in statements)} statements, the longest"
         f" {longest.largest * 1000:.1f} ms ({longest.owner}: {longest.shape.text!r})"
     )
+    for line in lines:
+        print(line)  # `pytest -s` locally
+        job_summary(line)  # the job summary of the GitHub Actions run, where a passing test's output is never shown
     over = [
         f"{call}: request {index + 1} of {len(ms)} took {took:.1f} ms"
         for call, ms in sorted(clock.ms.items())
