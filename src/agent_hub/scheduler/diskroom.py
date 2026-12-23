@@ -5,7 +5,8 @@ The runner measures, the hub decides (rule E-76): the device reports per volume 
 may still take (`agent_runner.vm.diskfit`); the hub subtracts what it promised since that measurement (`reservations`)
 and compares the room with the need of a new VM. Both the work start (`agent_hub.capacity.disk`, `capacity.starts`) and
 the session placement (`agent_hub.scheduler.core.Candidate.fit`, `scheduler.load.candidates`) use it; it imports only
-the leaf modules `agent_hub.vm_size` and `scheduler.occupancy`, so the scheduler's core and the capacity package both
+the leaf modules `agent_hub.vm_size`, `agent_hub.crypto.encoding`, `agent_hub.images.states` and
+`scheduler.occupancy`, so the scheduler's core and the capacity package both
 depend on it.
 """
 
@@ -17,6 +18,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from agent_hub import vm_size
+from agent_hub.crypto.encoding import MAX_SAFE_INTEGER
 from agent_hub.images.states import LIVE_SQL as IMAGE_LIVE_SQL
 from agent_hub.scheduler import occupancy
 
@@ -240,16 +242,12 @@ STAMPED = (*MEASURED, MEASURED_AT)
 time of the measurement."""
 
 
-_FIGURE_MAX = 9007199254740991
-"""The largest figure the scheduler reads from a stored capacity (`agent_hub.scheduler.core.MAX_COUNT`, 2^53 - 1)."""
-
-
 def _figure(value: object) -> int:
     """A stored figure as the scheduler reads it (`agent_hub.scheduler.core.Capacity.of`): a non-negative integer,
-    anything else 0."""
+    anything else 0, at most the largest safe integer (`MAX_SAFE_INTEGER`, the value of `core.MAX_COUNT`)."""
     if isinstance(value, bool) or not isinstance(value, int):
         return 0
-    return min(max(value, 0), _FIGURE_MAX)
+    return min(max(value, 0), MAX_SAFE_INTEGER)
 
 
 def stamp(figures: Mapping[str, Any]) -> tuple[tuple[str, int], ...]:
