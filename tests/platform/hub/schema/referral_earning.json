@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["invite_id", "text"],
+    ["day", "date"],
+    ["earning_micro_usd", "bigint"],
+    ["sources", "integer"],
+    ["booked_entry_n", "integer"],
+    ["booked_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["org_id", "invite_id", "day"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "primary_key": [
+      "ADR-1104: one row per referrer, invitation and day"
+    ]
+  }
+}

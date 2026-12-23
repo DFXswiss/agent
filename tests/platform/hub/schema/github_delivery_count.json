@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["day", "date"],
+    ["outcome", "text"],
+    ["reason", "text"],
+    ["count", "bigint"]
+  ],
+  "primary_key": ["day", "outcome", "reason"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "primary_key": [
+      "ADR-798 addendum 1"
+    ]
+  }
+}

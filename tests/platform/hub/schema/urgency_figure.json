@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["variant", "text"],
+    ["free_percent", "real"],
+    ["measured_at", "timestamp with time zone"],
+    ["computed_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["org_id", "variant"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the figure of an organization per variant as the hub last computed it for the holds (ADR-1148 section 7,",
+      "migration 20261215092422_urgency_figure): an ID, a code, a figure and times"
+    ],
+    "primary_key": [
+      "the figure of an organization per variant the hub last computed for the holds by urgency (ADR-1148 section 7,",
+      "migration 20261215092422_urgency_figure)"
+    ]
+  }
+}

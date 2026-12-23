@@ -1,0 +1,32 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["mode", "text"],
+    ["version", "integer"],
+    ["state", "text"],
+    ["chosen_by", "uuid"],
+    ["way", "text"],
+    ["op_id", "uuid"],
+    ["origin_task", "uuid"],
+    ["changed_at", "timestamp with time zone"],
+    ["changed_by", "uuid"],
+    ["reason", "text"],
+    ["driver_state", "jsonb"],
+    ["settings_sealed", "jsonb"]
+  ],
+  "primary_key": ["task_id", "mode"],
+  "indexes": [
+    "(chosen_by) WHERE (state = 'on'::text)"
+  ],
+  "closed": [
+    ["state", ["on", "off"]],
+    ["way", ["web", "tool", "sentence", "inherited"]],
+    ["reason", ["person", "session", "chooser_left"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the working modes of tasks (KOR-75, migration 0057, ADR-098)"
+    ]
+  }
+}

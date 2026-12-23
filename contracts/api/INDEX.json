@@ -5147,6 +5147,59 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/launcher/orders",
+      "name": "device-launcher-orders",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-launcher-orders.request.json",
+      "response": "api/device-launcher-orders.response.json",
+      "read_resource": "device.launcher_orders",
+      "streaming": false,
+      "owner": "ML-03"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/launcher/orders/{id}/result",
+      "name": "device-launcher-result",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-launcher-result.request.json",
+      "response": "api/device-launcher-result.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-03"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/launcher/report",
+      "name": "device-launcher-report",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-launcher-report.request.json",
+      "response": "api/device-launcher-report.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-03"
+    },
+    {
+      "method": "GET",
       "path": "/v1/platform/github-budgets",
       "name": "platform-github-budgets",
       "section": "4.17",
@@ -8843,6 +8896,40 @@
     },
     {
       "method": "POST",
+      "path": "/v1/device/run-placements/report",
+      "name": "device-run-placements-report",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-run-placements-report.request.json",
+      "response": "api/device-run-placements-report.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1776"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/run-placements/cancel",
+      "name": "device-run-placements-cancel",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-run-placements-cancel.request.json",
+      "response": "api/device-run-placements-cancel.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1776"
+    },
+    {
+      "method": "POST",
       "path": "/v1/workgroups/{wg}/deploy-targets",
       "name": "deploy-targets-create",
       "section": "4.21",
@@ -9012,6 +9099,91 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-849"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-placements/room",
+      "name": "device-ci-placements-room-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-ci-placements-room-post.request.json",
+      "response": "api/device-ci-placements-room-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2020"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-placements",
+      "name": "device-ci-placements-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-ci-placements-post.request.json",
+      "response": "api/device-ci-placements-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2020"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-placements/poll",
+      "name": "device-ci-placements-poll-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-ci-placements-poll-post.request.json",
+      "response": "api/device-ci-placements-poll-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2020"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-placements/cancel",
+      "name": "device-ci-placements-cancel-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-ci-placements-cancel-post.request.json",
+      "response": "api/device-ci-placements-cancel-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2020"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-placements/report",
+      "name": "device-ci-placements-report-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-ci-placements-report-post.request.json",
+      "response": "api/device-ci-placements-report-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2020"
     }
   ]
 }

@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["credential_id", "bytea"],
+    ["user_id", "uuid"],
+    ["public_key", "bytea"],
+    ["sign_count", "bigint"],
+    ["created_at", "timestamp with time zone"],
+    ["retired_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(user_id, created_at)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the approval passkeys of deploy approvals (migration 20261216011500_approval_passkey, ADR-849 section 5)"
+    ],
+    "indexes": [
+      "migration 20261216011500_approval_passkey (ADR-849)"
+    ]
+  }
+}

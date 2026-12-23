@@ -49,6 +49,11 @@ OTHER_BRACES = {
     "20261221135740_merge_operation": "'^[a-z0-9._-]{1,100}/[a-z0-9._-]{1,100}$'",
     "20261221172108_core_review_model": "'^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$'",
     "20261221213000_github_delivery_raw": "'^[A-Za-z0-9-]{1,64}$'",
+    # the closed form of a launcher order's fault and the routes of the launcher in the check of the waiting audit rows
+    # (ADR-2020, ML-03)
+    "20261222201830_launcher_orders": "'/v1/device/launcher/orders/{id}/result'",
+    # the same check widened again for the routes of a placed CI check (ML-20), keeping the launcher's routes
+    "20261222210500_audit_wait_ci_placement": "'/v1/device/launcher/orders/{id}/result'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

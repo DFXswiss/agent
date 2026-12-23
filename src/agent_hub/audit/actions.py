@@ -321,6 +321,7 @@ AUDIT_ACTIONS = frozenset(
         "device.resume",
         "device.retire",
         "device.vm_class",
+        "device.launcher_order",  # ADR-2020 section 4, ML-03
         "device_request.answered",
         "device_request.delivered",
         "device_request.expired",
@@ -395,6 +396,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.pr_link",
         "read.device.pr_watch",
         "read.device.fix_orders",  # ADR-1088 section 6
+        "read.device.launcher_orders",  # ADR-2020 section 4, ML-03
         "read.device.notices",  # ADR-1316 P4
         "read.org.pulls_auto_fix",  # ADR-1088 section 13
         "read.device.core_repos",
@@ -499,6 +501,8 @@ AUDIT_ACTIONS = frozenset(
         "vnc.close",
         "terminal.connect",
         "terminal.close",
+        "run_stream.connect",
+        "run_stream.close",
         "read.stream.terminal",
         "read.task",
         "read.task.charges",

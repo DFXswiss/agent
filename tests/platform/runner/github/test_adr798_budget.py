@@ -129,9 +129,10 @@ def test_writes_always_go_background_keeps_the_last_40_percent_reads_the_last_15
     now = 100.0
     assert budget(1).hold("write", "s", now) is None
     assert budget(2000).hold("background", None, now) is None
-    assert budget(1999).hold("background", None, now) == 900.0  # until the reset GitHub named
+    # below the daemon's own floors: checked again within a view's life, never past the reset GitHub named
+    assert budget(1999).hold("background", None, now) == quota.OWN_FLOOR_RECHECK_S
     assert budget(750).hold("read", "s", now) is None
-    assert budget(749).hold("read", "s", now) == 900.0
+    assert budget(749).hold("read", "s", now) == quota.OWN_FLOOR_RECHECK_S
     assert quota.Budget().hold("background", None, now) is None  # GitHub named nothing yet
     assert budget(10, reset=50.0).hold("read", "s", now) is None  # the window has ended: full again
     nameless = quota.Budget(limit=LIMIT, remaining=10)
@@ -242,8 +243,9 @@ def test_a_held_background_read_fails_rate_limited_and_is_noted(github: GitHub) 
         finally:
             quota.NOTE.reset(tokens[0])
             quota.CALLER.reset(tokens[1])
-        assert (held.value.kind, held.value.retryable, held.value.retry_after) == ("rate_limited", True, 600.0)
-        assert note.seconds == 600.0
+        wait = quota.OWN_FLOOR_RECHECK_S  # the daemon's own floor: checked again, not held to the reset 600 s away
+        assert (held.value.kind, held.value.retryable, held.value.retry_after) == ("rate_limited", True, wait)
+        assert note.seconds == wait
         assert github.journal() == []  # nothing was sent
 
     run(body)

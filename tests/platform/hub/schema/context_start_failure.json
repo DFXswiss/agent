@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["task_id", "uuid"],
+    ["object_id", "uuid"],
+    ["failed_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "failed starts from a checkpoint (migration 0073_context_start_failures)"
+    ]
+  }
+}

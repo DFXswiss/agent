@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["transfer_id", "uuid"],
+    ["credential_id", "uuid"],
+    ["from_owner", "uuid"],
+    ["to_owner", "uuid"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["transfer_id", "credential_id"],
+  "indexes": [
+    "(credential_id)",
+    "(to_owner) WHERE (state = 'pending'::text)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "primary_key": [
+      "one item per transfer job and record (ADR-1892, migration 20261221110000_subscription_transfer)"
+    ],
+    "writer": [
+      "never deleted (E-66, ADR-1892)"
+    ]
+  }
+}

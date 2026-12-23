@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["label", "text"],
+    ["bucket", "timestamp with time zone"],
+    ["at", "timestamp with time zone"],
+    ["entry", "jsonb"]
+  ],
+  "primary_key": ["device_id", "label", "bucket"],
+  "indexes": [
+    "(bucket)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

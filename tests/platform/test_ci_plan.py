@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -82,8 +83,7 @@ def test_the_realhub_parts_name_their_files_and_the_shards_leave_them_out(
     for name in files:
         (root / name).write_text("def test_x(): ...\n")
     (root / "test_top.py").write_text("def test_y(): ...\n")
-    table = {"files": {**files, "test_top.py": 5}}
-    (root / "shard_seconds.json").write_text(json.dumps(table), encoding="utf-8")
+    PLAN.affected_tests.SHARD_PLUGIN.write_seconds(root / "shard_seconds", {**files, "test_top.py": 5})
     push = {"EVENT": "push", "BASE_REF": ""}
     assert PLAN.main(["platform"], push, tmp_path) == 0
     out, err = capsys.readouterr()
@@ -172,13 +172,14 @@ def test_the_command_reads_the_change_against_the_target_branch(
         (root / f"tests/platform/test_new_{index}.py").unlink()
     # a test file no shard count can split runs in a shard of its own, and the log of `plan` names it
     table = {"files": {"test_top.py": PLAN.affected_tests.SHARD_SECONDS + 1}}
-    (root / "tests/platform/shard_seconds.json").write_text(json.dumps(table), encoding="utf-8")
+    shard_table = root / "tests/platform" / PLAN.affected_tests.SHARD_TABLE
+    PLAN.affected_tests.SHARD_PLUGIN.write_seconds(shard_table, table["files"])
     assert PLAN.main(["platform"], push, root) == 0
     out, err = capsys.readouterr()
     assert "shards=1\n" in out
     top = PLAN.affected_tests.SHARD_SECONDS + 1
     assert err.startswith(f"tests/platform/test_top.py holds {top:g} measured worker-seconds")
-    (root / "tests/platform/shard_seconds.json").unlink()
+    shutil.rmtree(shard_table)
     # a pull request the selection cannot narrow runs everything, with the whole coverage gate
     (root / "pyproject.toml").write_text("")
     _git(root, "add", ".")
@@ -203,20 +204,21 @@ def test_the_plan_fails_for_a_test_file_without_measured_seconds(
     (root / "test_new.py").write_text("def test_b(): ...\n")
     (root / "hub/test_slow.py").write_text("@pytest.mark.timing\ndef test_c(): ...\n")
     shards = {"files": {"test_known.py": 3, "hub/test_slow.py": 40}}
-    (root / "shard_seconds.json").write_text(json.dumps(shards), encoding="utf-8")
-    (root / "timing_seconds.json").write_text(json.dumps({"files": {}}), encoding="utf-8")
+    write = PLAN.affected_tests.SHARD_PLUGIN.write_seconds
+    write(root / "shard_seconds", shards["files"])
+    (root / "timing_seconds").mkdir()  # a table without an entry
     push = {"EVENT": "push", "BASE_REF": ""}
     assert PLAN.main(["platform"], push, tmp_path) == 1
     out, err = capsys.readouterr()
     assert out == ""  # no matrix from a guessed figure
     tail = ": no measured seconds; add its entry before the plan deals it out"
     assert err.splitlines() == [
-        f"tests/platform/test_new.py (shard_seconds.json){tail}",
-        f"tests/platform/hub/test_slow.py (timing_seconds.json){tail}",
+        f"tests/platform/test_new.py (shard_seconds){tail}",
+        f"tests/platform/hub/test_slow.py (timing_seconds){tail}",
     ]
     # with both entries the plan deals every file out by its measured seconds
-    (root / "shard_seconds.json").write_text(json.dumps({"files": {**shards["files"], "test_new.py": 2}}))
-    (root / "timing_seconds.json").write_text(json.dumps({"files": {"hub/test_slow.py": 30}}), encoding="utf-8")
+    write(root / "shard_seconds", {"test_new.py": 2})
+    write(root / "timing_seconds", {"hub/test_slow.py": 30})
     assert PLAN.main(["platform"], push, tmp_path) == 0
     assert "timing_count=1\n" in capsys.readouterr().out
 
@@ -228,12 +230,12 @@ def test_the_committed_tables_name_every_test_file_of_the_plan() -> None:
 
 
 def test_the_timing_table_names_only_files_with_a_test_marked_timing() -> None:
-    """A removed or renamed file, or one whose last test marked `timing` lost the mark, leaves `timing_seconds.json`
-    with it, as a stale entry of `shard_seconds.json` fails `test_pytest_shard.py::test_the_committed_table`."""
+    """A removed or renamed file, or one whose last test marked `timing` lost the mark, leaves `timing_seconds/` with
+    it (its file there), as a stale file of `shard_seconds/` fails `test_pytest_shard.py::test_the_committed_table`."""
     script = PLAN.affected_tests
     table = script.SHARD_PLUGIN.load_seconds(REPO_ROOT / script.TESTS / script.TIMING_TABLE)
     stale = sorted(set(table) - set(script.timing_files(REPO_ROOT, [script.TESTS])))
-    assert stale == [], f"remove these entries of {script.TESTS}/{script.TIMING_TABLE} (or rename them)"
+    assert stale == [], f"remove their files from {script.TESTS}/{script.TIMING_TABLE} (or rename them)"
 
 
 def _coverage_of(root: Path, *modules: str) -> None:

@@ -23,7 +23,9 @@ The injections (ADR-1027 section 7; ADR-538 section 3a, the rows ``openai`` and 
 
 * ``openai`` / ``api_key`` -> the owner's record ``openai_api_key`` under ``CK``, upstream ``MODEL_UPSTREAM_OPENAI``
   (the direct path's base, ``model.access.UPSTREAMS``), ``Authorization: Bearer <key>``;
-* ``openai`` / ``subscription`` -> the owner's record ``openai_subscription`` under ``CK``, upstream
+* ``openai`` / ``subscription`` -> the owner's record ``openai_subscription`` under ``CK`` (an order ``own``), or the
+  organization's record of the kind under the organization's credential key (an order ``shared`` with its ID, ADR-1882
+  as amended on 2026-12-21, ``relay.resolver.ExecutorResolver._organization``), upstream
   ``MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`` (the direct path's base, ``model.access.UPSTREAMS``), ``Authorization: Bearer
   <access token>`` and ``chatgpt-account-id: <account>`` (the headers of the direct path, ``model.provision``), the
   wire's ``/v1/responses`` sent to ``/responses`` (the direct path's ``agent_guest.relay_gateway.UPSTREAM_PATHS``);
@@ -88,10 +90,12 @@ check uses)."""
 KINDS = frozenset({fmt.GOOGLE_API_KEY})
 """The record kinds the relay opens from the records sealed only to the central executors (``secret``): the family
 ``google``'s API key (ADR-1027 section 12 b and c). The family ``openai``'s kinds are the owner's records under ``CK``
-(``OWN_KINDS``), never these."""
+and the organization's subscription under its credential key (``OWN_KINDS``), never these."""
 OWN_KINDS = frozenset(provision.CREDENTIAL_KINDS[provision.OPENAI].values())
 """The second program's record kinds (``openai_api_key``, ``openai_subscription``): owner records under ``CK``, opened
-by the relay exactly as the first program's own records (module docstring); disjoint from ``KINDS``."""
+by the relay exactly as the first program's own records, and the organization's ``openai_subscription`` under its
+credential key, opened as the first program's organization subscriptions are for an order ``shared`` (module
+docstring); disjoint from ``KINDS``."""
 
 
 def _json(body: bytes) -> object:

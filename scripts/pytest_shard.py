@@ -14,10 +14,14 @@ the fewest seconds so far (ties: the lowest index). It reads nothing but those p
 runner and every xdist worker of a matrix computes the same assignment: the shards are disjoint and together the whole
 suite. A pull request that runs only some targets deals those files out over its own shard count.
 
-`SECONDS_FILE` (`tests/platform/shard_seconds.json`) holds `{"files": {<test file>: <seconds>}}`: the seconds a whole
-run of `tests/platform` measured per file under coverage, as the shards run it (the paths as pytest names them under
-`-c tests/platform/pytest.ini`), in the format of the report below, so a new measurement replaces it as it is. Only the
-proportions matter for the assignment.
+`SECONDS_FILE` (the directory `tests/platform/shard_seconds/`) holds the seconds a whole run of `tests/platform`
+measured per file under coverage, as the shards run it (the paths as pytest names them under
+`-c tests/platform/pytest.ini`), one file per test file: `<test file without .py>.json` at the test file's path below
+the directory, holding its seconds as one JSON number (`hub/test_schema.py` -> `shard_seconds/hub/test_schema.json`).
+A pull request that adds, renames or removes a test file adds, renames or removes that one file, so two of them never
+change the same line. `python3 scripts/pytest_shard.py <table> <report>...` renews the table from the reports below
+(`write_seconds`). Only the proportions matter for the assignment. `load_seconds` reads such a directory and a report
+or a table of the report's format `{"files": {<test file>: <seconds>}}`.
 A suite whose files it does not name (the legacy suite of `test.yml`) gets the default for every file and so the same
 number of files per shard, give or take one.
 
@@ -46,6 +50,7 @@ import fnmatch
 import json
 import os
 import re
+import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -57,7 +62,10 @@ shards `--ignore` the directory). `listed_files` leaves them out, so the shards 
 plan counts them (`scripts/affected_tests.py`)."""
 VARIABLE = "PYTEST_SHARD"
 REPORT_VARIABLE = "PYTEST_SHARD_REPORT"
-SECONDS_FILE = Path(__file__).resolve().parents[1] / "tests" / "platform" / "shard_seconds.json"
+SECONDS_FILE = Path(__file__).resolve().parents[1] / "tests" / "platform" / "shard_seconds"
+"""The committed table: a directory of one file per test file (module docstring)."""
+SUFFIX = ".json"
+"""The suffix that takes the place of `.py` in the name of a test file's file in a table directory."""
 DEFAULT_SECONDS = 12.0
 """The seconds of a test file `SECONDS_FILE` does not name: above the mean of the measured files (11.2 s; median 4.1 s),
 so a few new files do not crowd one shard before the table is renewed."""
@@ -80,18 +88,54 @@ def parse(value: str) -> tuple[int, int]:
     return index, count
 
 
+def _is_seconds(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+
+
+def _load_directory(path: Path) -> dict[str, float]:
+    """The table directory `path`: every file `<test file without .py>.json` holding one JSON number >= 0."""
+    found: dict[str, float] = {}
+    for file in sorted(path.rglob("*")):
+        if file.is_dir():
+            continue
+        name = file.relative_to(path).as_posix()
+        if not name.endswith(SUFFIX) or name.startswith(".") or "/." in name:
+            raise ShardError(f"{path}: {name} is no file of seconds (<test file without .py>{SUFFIX})")
+        try:
+            seconds = json.loads(file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise ShardError(f"{path}: {name} holds no seconds ({error})") from error
+        if not _is_seconds(seconds):
+            raise ShardError(f"{path}: {name} must hold its seconds >= 0 as one number")
+        found[name.removesuffix(SUFFIX) + ".py"] = float(seconds)
+    return found
+
+
 def load_seconds(path: Path = SECONDS_FILE) -> dict[str, float]:
-    """The measured seconds per test file of `path`; a missing or malformed table stops the run."""
+    """The measured seconds per test file of `path`, a table directory (module docstring) or a file of the report's
+    format; a missing or malformed table stops the run."""
+    if path.is_dir():
+        return _load_directory(path)
     try:
         files = json.loads(path.read_text(encoding="utf-8"))["files"]
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise ShardError(f"{path}: no table of seconds per test file ({error})") from error
     if not isinstance(files, dict) or not all(
-        isinstance(name, str) and isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds >= 0
-        for name, seconds in files.items()
+        isinstance(name, str) and _is_seconds(seconds) for name, seconds in files.items()
     ):
         raise ShardError(f"{path}: files must map test files to seconds >= 0")
     return {name: float(seconds) for name, seconds in files.items()}
+
+
+def write_seconds(path: Path, files: Mapping[str, float]) -> None:
+    """Write `files` into the table directory `path`, one file per test file (module docstring), each replaced if it
+    is there; the files of other test files stay. A name that is no test file `*.py` below the directory is refused."""
+    for name, seconds in files.items():
+        if not name.endswith(".py") or name.startswith("/") or ".." in name.split("/") or not _is_seconds(seconds):
+            raise ShardError(f"{path}: {name!r}: no test file with seconds >= 0")
+        file = path / (name.removesuffix(".py") + SUFFIX)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(seconds) + "\n", encoding="utf-8")
 
 
 def assign(paths: Iterable[str], count: int, seconds: Mapping[str, float]) -> dict[str, int]:
@@ -203,3 +247,33 @@ def pytest_configure(config: Any) -> None:
     # an xdist worker sends its reports to the controller, which counts every test once
     if path and not hasattr(config, "workerinput"):
         config.pluginmanager.register(Report(path, os.environ.get(VARIABLE, "")), "pytest_shard_report")
+
+
+def main(argv: list[str]) -> int:
+    """`pytest_shard.py <table directory> <report>...`: renew the table from the reports of the shards of a run (each
+    test file runs in one shard, so a file two reports name is refused); a test file no report names keeps its file."""
+    if len(argv) < 2:
+        print("usage: pytest_shard.py <table directory> <report>...", file=sys.stderr)
+        return 2
+    table, reports = Path(argv[0]), [Path(name) for name in argv[1:]]
+    if not table.is_dir():
+        print(f"{table}: no table directory", file=sys.stderr)
+        return 2
+    files: dict[str, float] = {}
+    try:
+        for report in reports:
+            measured = load_seconds(report)
+            twice = sorted(set(files) & set(measured))
+            if twice:
+                raise ShardError(f"{report}: test files another report names too: {twice}")
+            files.update(measured)
+        write_seconds(table, files)
+    except ShardError as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(f"{len(files)} test files written to {table}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

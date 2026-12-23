@@ -1,0 +1,24 @@
+{
+  "columns": [
+    ["operation_id", "uuid"],
+    ["seq", "integer"],
+    ["state", "text"],
+    ["error_code", "text"],
+    ["at", "timestamp with time zone"],
+    ["by_id", "uuid"]
+  ],
+  "primary_key": ["operation_id", "seq"],
+  "plaintext_allowed": [
+    "error_code"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "operation_id": {"uuid": "new"},
+    "seq": 1,
+    "state": "received",
+    "error_code": null,
+    "at": {"time": "now"},
+    "by_id": null
+  }
+}

@@ -5,7 +5,10 @@ workgroup (directly or through the organization). The rule is the owner's (E-71 
 amending ADR-819 section 4): all work is distributed symmetrically across the eligible devices. The session goes to
 the **eligible device with the smallest occupancy once it takes the work** (`occupancy.after`: its active and reserved
 work units across every organization, `Candidate.occupancy`, plus one, per its weight from `Candidate.cores`); among
-equal occupancies the **lowest stored load score** (ADR-819), and among those the devices **take turns** by the
+equal occupancies the **lowest stored load score** (ADR-819) - while the switch `placement_free_figure` is on and every
+eligible device has a free figure, the **highest free figure** instead (ADR-2020 D-2020-15, package ML-22:
+`free_ordered`, `free_key`; the figure counts the disk, the score does not) -, and among those the devices **take
+turns** by the
 decision's round (`occupancy.turn`) - no device ID is preferred for good. Only when
 every eligible device is strained (point 7) does how strained it is come before the occupancy (`room_key`, ADR-1284).
 
@@ -43,7 +46,12 @@ that fails one point is no candidate, whatever its score:
    (after the pending sessions' new VMs) and, when the device reports `disk_free_mib`, at least `NEW_VM_DISK_MIB` free.
    No fixed number of VMs per workgroup exists: the free resources of the devices decide. Which case applies gives the
    countdown estimate (`Candidate.estimate_ms`: a running VM 2500 ms, a stopped one 6500 ms, another state or a new VM
-   3000 ms with `pool_ready > 0` and 8000 ms without) and nothing else;
+   3000 ms with `pool_ready > 0` and 8000 ms without) and nothing else. For a new session (`choose`) of a device with a
+   free figure while the switch `placement_free_figure` is on, the room also holds the work VMs the sessions placed
+   there let expect, this one included (ML-22, `Candidate.expected_work_vms`: one work VM of 1 core of the device's
+   class each, KONZEPT E-84 point 2): their disk beside the session VMs' and their RAM within `memory_free_mib` less
+   the queue - so a device whose CPU and RAM are free but whose disk cannot hold the session VM and its work VM gets no
+   new session;
 6. **not refused since its last report** (`Candidate.refused`, KOR-14, ADR-049): a device that refused a session of the
    workgroup for lack of capacity is no candidate for the workgroup until its next heartbeat; then it is judged from
    its report like every other device. There is no last resort: when no device is eligible the session waits.
@@ -347,8 +355,8 @@ class Load:
     cpu_use_pct: int | None = None
     memory_use_pct: int | None = None
     free: Free | None = None
-    """The free figure of the measurement where a device list reads it; None for a placement, which does not read it
-    (ML-22 orders by it)."""
+    """The free figure of the measurement where a device list reads it; None for a placement, which reads the stored
+    figure alone into `Candidate.free_milli` (ML-22)."""
 
     def age_seconds(self, now: datetime) -> int:
         """The seconds since the measurement, by the hub's clock, rounded up to whole seconds (0 for a time ahead of
@@ -614,8 +622,35 @@ class Candidate:
     """The workgroup of the placement (`load.candidates`): its own pending sessions are left out of `reserved`."""
     read_at: datetime | None = None
     """The hub clock of `load.candidates`: `load.refreshed` reads `reserved` again at it; None: kept as given."""
+    free_milli: int | None = None
+    """The device's stored free figure in thousandths (`hub.device.free_milli`, ADR-2020 D-2020-15), which the order
+    takes in the place of the score (`order`, ML-22); None for a device without a figure and while the switch
+    `placement_free_figure` is off (`agent_hub.scheduler.load.candidates`): then the device is ordered as before."""
+    work_disk_mib: int = 0
+    """The disk of the work VM a new session lets expect on this device (one VM of `vm_size.DEFAULT_CPUS` cores of the
+    device's class, KONZEPT E-84 point 2; ADR-2020 D-2020-15, ML-22); 0 while it is not counted (the switch is off, the
+    device has no free figure or no class): then the room test is the one before."""
+    work_memory_mib: int = 0
+    """The RAM of that expected work VM (`vm_size.memory_mib` of the class); 0 while it is not counted."""
 
-    def disk_fits(self, new_vms: int) -> bool:
+    def expected_work_vms(self) -> int:
+        """The work VMs the sessions placed here let expect once this one is placed too (ML-22): this session, the
+        workgroup's pending sessions and those of the other workgroups (`Reserved.sessions`), each one work VM until it
+        has its session VM; 0 while the expected work VM is not counted (`work_disk_mib` and `work_memory_mib` 0)."""
+        if not self.work_disk_mib and not self.work_memory_mib:
+            return 0
+        return self.pending + 1 + self.reserved.expected_sessions
+
+    def work_fits(self) -> bool:
+        """Whether the device's RAM holds the expected work VMs (`expected_work_vms`, ML-22): the RAM a new VM may still
+        take beyond the reserve and the queue (`Capacity.host_free_mib`) holds their RAM. A device that does not report
+        its free RAM is not judged by it, as before (no figure is guessed)."""
+        need = self.expected_work_vms() * self.work_memory_mib
+        if need == 0 or "memory_free_mib" not in self.capacity.optional:
+            return True
+        return need <= self.capacity.host_free_mib
+
+    def disk_fits(self, new_vms: int, extra_mib: int = 0) -> bool:
         """Whether the device's disk holds the session VMs a placement here adds (#1855): `new_vms` new VMs - the
         pending sessions' and this one -, of which the ready agent pool VMs of the workgroup's size need no new disk
         (the runner hands them out only when their cores are the session VM's, `vm_pool_cpus`). A device that reports
@@ -628,7 +663,8 @@ class Candidate:
         all those claims and this placement's only the ones beyond the pool need disk - what the pool takes of theirs
         comes back here, and one pool VM is never counted for two placements. A VM taken from the pool whose row
         exists holds its whole disk in `reserved` until a measurement holds it, and a work start's `grant_yield`
-        promises the pool's disk to itself (`reserved.work_mib`): both leave no room for a claim on that pool VM."""
+        promises the pool's disk to itself (`reserved.work_mib`): both leave no room for a claim on that pool VM.
+        `extra_mib`: disk that must fit beside them, the expected work VMs of a new session (ML-22, `fit`)."""
         capacity = self.capacity
         disk = self.session_disk_mib or NEW_VM_DISK_MIB
         pooled = capacity.optional.get("vm_pool_cpus")
@@ -639,17 +675,17 @@ class Candidate:
             per_vm = other_mib // other_vms if other_vms else disk
             cloned = max(mine + other_vms - capacity.pool_ready, 0)
             need = (new_vms - mine) * disk + cloned * per_vm - other_mib
-        return self._disk_holds(need)
+        return self._disk_holds(need + extra_mib)
 
-    def restart_fits(self, vm: Vm) -> bool:
+    def restart_fits(self, vm: Vm, extra_mib: int = 0) -> bool:
         """Whether the device's disk holds the restart of the workgroup's stopped VM `vm` (review 2 of #1855): a stopped
         session VM is not in the measured growth (`agent_runner.vm.diskfit.session_disks`), so its restart grows its
         disk again - its whole disk, the blocks it holds counted as possibly shared - and never from the pool. Nothing
         more when the hub already reserves that restart for an occupying session that names the VM
-        (`Reserved.restarts`): the disk is promised once."""
+        (`Reserved.restarts`): the disk is promised once. `extra_mib` as for `disk_fits`."""
         if self.reserved.restarting(vm.vm_id):
-            return self._disk_holds(0)
-        return self._disk_holds(vm.disk_mib or self.session_disk_mib or NEW_VM_DISK_MIB)
+            return self._disk_holds(extra_mib)
+        return self._disk_holds((vm.disk_mib or self.session_disk_mib or NEW_VM_DISK_MIB) + extra_mib)
 
     def _disk_holds(self, need: int) -> bool:
         """`need` MiB fit the container's room less every reservation (`diskroom.session_room_mib`), an older runner's
@@ -668,8 +704,17 @@ class Candidate:
         found = [vm for vm in self.vms if self.pinned_vm is None or vm.vm_id == self.pinned_vm]
         return sorted(found, key=lambda vm: (_ORDER[vm.state], vm.vm_id))
 
-    def fit(self) -> Fit:
-        """The room for one more session (module docstring, point 5)."""
+    def fit(self, *, expect_work: bool = False) -> Fit:
+        """The room for one more session (module docstring, point 5). `expect_work`: a new session (`choose`), whose
+        room also holds the work VMs it and the sessions placed before it let expect (`expected_work_vms`, ML-22): their
+        disk beside the session VMs' and their RAM (`work_fits`)."""
+        extra = self.expected_work_vms() * self.work_disk_mib if expect_work else 0
+        if expect_work and (not self.work_fits() or (extra and not self._disk_holds(extra))):
+            return Fit(0, False, self.capacity.vm_slots_free, 0)
+        return self._fit(extra)
+
+    def _fit(self, extra: int) -> Fit:
+        """`fit` with `extra` MiB of disk that must fit beside the session VMs (the expected work VMs, ML-22)."""
         capacity = self.capacity
         remaining = self.pending
         left: dict[str, int] = {RUNNING: 0, OTHER: 0, STOPPED: 0}
@@ -688,7 +733,7 @@ class Candidate:
         # (05-runner.md section 3.3): the hub reserves that VM for every session placed there until the runner names its
         # VM (`diskroom.RESERVED_SQL`, `pending_vms`), so it places one beside a live, stopped or pending VM only where
         # that one new VM fits - the disk is promised once, whichever placement comes first (#1855)
-        if capacity.sessions_per_vm == 0 and self.pinned_vm is None and not self.disk_fits(max(pending_new, 1)):
+        if capacity.sessions_per_vm == 0 and self.pinned_vm is None and not self.disk_fits(max(pending_new, 1), extra):
             return Fit(0, False, slots, pending_new)
         if left[RUNNING] > 0:
             return Fit(1, False, slots, pending_new)
@@ -696,11 +741,11 @@ class Candidate:
             # the session restarts the first stopped VM with room (the order of `considered`): its disk must fit, since
             # the measured figures leave a stopped VM out (review 2 of #1855)
             restarted = next(vm for vm in self.considered() if vm.state == STOPPED and capacity.room(vm.sessions) > 0)
-            return Fit(2 if self.restart_fits(restarted) else 0, False, slots, pending_new)
+            return Fit(2 if self.restart_fits(restarted, extra) else 0, False, slots, pending_new)
         if left[OTHER] > 0:
             return Fit(3, False, slots, pending_new)
         # a new VM takes a ready pool VM (no further slot) or a free slot
-        if self.pinned_vm is None and slots + capacity.pool_ready > 0 and self.disk_fits(pending_new + 1):
+        if self.pinned_vm is None and slots + capacity.pool_ready > 0 and self.disk_fits(pending_new + 1, extra):
             return Fit(3, True, slots, pending_new)
         return Fit(0, False, slots, pending_new)
 
@@ -764,7 +809,7 @@ def _absent(item: Candidate) -> str | None:
     return None if item.runs_model else "outdated"
 
 
-def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = False) -> Judged:
+def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = False, expect_work: bool = False) -> Judged:
     """Which candidates are eligible at `now` (module docstring): the yes or no of every point in its order, the
     first failed point named as the placement log names it - `offline`, `below_minimum_version` (its runner is below
     the minimum runner version, KONZEPT E-89), `keys`, `subscriptions` (it opens no subscription the session may run
@@ -775,11 +820,12 @@ def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = Fals
     `strained(<strains>)` (its work would wait while another device that passed the points before has room for it,
     point 7 of the module docstring, ADR-910; the strains joined by `+`). Without `strain` (the targets of ADR-631,
     `agent_hub.capacity.room.eligible`) that point is left out: their own room test decides. Then `failing(<n>)` (point
-    8, with and without `strain`). The eligible ones are in the order of the decision (`order`, ADR-1452)."""
+    8, with and without `strain`). The eligible ones are in the order of the decision (`order`, ADR-1452).
+    `expect_work`: the room of a new session also holds the work VMs it lets expect (`Candidate.fit`, ML-22)."""
     eligible: list[tuple[int, Candidate, Fit]] = []
     others: list[tuple[Candidate, str]] = []
     for item in candidates:
-        fit = item.fit()
+        fit = item.fit(expect_work=expect_work)
         load = item.load
         reason = _absent(item)
         if reason is not None:
@@ -819,24 +865,40 @@ def order(
 ) -> list[tuple[int, Candidate, Fit]]:
     """The whole order of the eligible devices (ADR-1452 amending ADR-819 section 4; ADR-1284): with `strain`, the
     least strained device first (`room_key`; equal for every device that is not strained), then the smallest
-    occupancy once it takes the work (`occupancy.after`), then the lowest stored score, then the turn of the decision's
-    round (`occupancy.turn` with `occupancy.round_of`: the hub's counter the candidates carry, `Candidate.turn` from
-    `occupancy.next_turn`; for candidates of no database decision the sum of their units), so equal devices take
-    turns."""
+    occupancy once it takes the work (`occupancy.after`), then the lowest stored score - or the highest free figure
+    (`free_key`, ML-22) -, then the turn of the decision's round (`occupancy.turn` with `occupancy.round_of`: the hub's
+    counter the candidates carry, `Candidate.turn` from `occupancy.next_turn`; for candidates of no database decision
+    the sum of their units), so equal devices take turns."""
     rows = list(eligible)
     round_ = occupancy.round_of((row[1].occupancy for row in rows), (row[1].turn for row in rows))
     ranks = occupancy.turns(row[1].device_id for row in rows)
+    by_free = free_ordered(row[1] for row in rows)
 
     def key(row: tuple[int, Candidate, Fit]) -> tuple[Any, ...]:
         value, item, fit = row
         return (
             room_key(item, fit) if strain else NOT_STRAINED,
             occupancy.after(item.occupancy, weights.get(item.device_id, 1)),
-            value,
+            free_key(item, value, by_free=by_free),
             occupancy.turn(ranks, round_, item.device_id),
         )
 
     return sorted(rows, key=key)
+
+
+def free_ordered(items: Iterable[Candidate]) -> bool:
+    """Whether a decision orders its devices of equal occupancy by the free figure (ADR-2020 D-2020-15, ML-22): when
+    every one of them has one (`Candidate.free_milli`, set only while the switch `placement_free_figure` is on). A
+    device without a figure is never given one - no fallback, no default (D-2020-15) -, and a score and a free figure
+    measure different things, so while one device lacks it the whole decision keeps the score, as before."""
+    found = list(items)
+    return bool(found) and all(item.free_milli is not None for item in found)
+
+
+def free_key(item: Candidate, score_pct: int, *, by_free: bool) -> int:
+    """The place of the score in the order (`order`, `free_ordered`): the free figure, the freer device first (its
+    negative), when the decision orders by it; else the score, the lower first, as before."""
+    return -(item.free_milli or 0) if by_free else score_pct
 
 
 NOT_STRAINED = (0, 0, 0)
@@ -881,7 +943,8 @@ def _placed(judged: Judged, *, pinned: bool, left: str = "") -> str:
     the point it failed on (`left`: `preferred=<device>:<reason>`, rule E-78), every eligible device with the score the
     decision used in the order of the decision, every other device with the first point it failed on, and - for a
     decision of the database - its round (`round=`, the hub's counter `occupancy.next_turn`), so a tie between equal
-    devices can be replayed from the log (ADR-1452)."""
+    devices can be replayed from the log (ADR-1452); when the decision orders by the free figure (`free_ordered`, ML-22)
+    also every eligible device's figure in thousandths (`free=`)."""
     score_pct, _item, fit = judged.eligible[0]
     listed = ",".join(f"{item.device_id}:{value}" for value, item, _fit in judged.eligible)
     occupied = occupancy.text(
@@ -889,9 +952,14 @@ def _placed(judged: Judged, *, pinned: bool, left: str = "") -> str:
         for _value, item, _fit in judged.eligible
     )
     counter = max((item.turn for _value, item, _fit in judged.eligible), default=-1)
+    free = (
+        " free=" + ",".join(f"{item.device_id}:{item.free_milli}" for _value, item, _fit in judged.eligible)
+        if free_ordered(item for _value, item, _fit in judged.eligible)
+        else ""
+    )
     return (
         f"score={score_pct} new_vm={'yes' if fit.new_vm else 'no'} pinned={'yes' if pinned else 'no'}"
-        f"{f' {left}' if left else ''} candidates={listed} {occupied} {_not_eligible(judged)}"
+        f"{f' {left}' if left else ''} candidates={listed} {occupied}{free} {_not_eligible(judged)}"
         f"{f' round={counter}' if counter >= 0 else ''}"
     )
 
@@ -947,7 +1015,7 @@ def choose(
         # without its chosen VM the chosen device is judged like every other one
         items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
     elif any(item.device_id == preferred for item in items):
-        judged = judge(items, now, strain=True)
+        judged = judge(items, now, strain=True, expect_work=True)
         for row in judged.eligible:
             if row[1].device_id == preferred:
                 # the chosen device first, every other candidate as judged
@@ -961,7 +1029,7 @@ def choose(
         left = f"preferred={preferred}:{reason}"
         # without its chosen VM the chosen device is judged like every other one
         items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
-    judged = judge(items, now, strain=True)
+    judged = judge(items, now, strain=True, expect_work=True)
     if not judged.eligible:
         detail = _not_eligible(judged)
         return NoPlacement(_reason(items, now), detail=f"{left} {detail}" if left else detail)

@@ -661,6 +661,36 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["device_kind"],
     },
+    "device.launcher_order": {
+        "properties": {
+            "order_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "kind": [{"type": "string", "enum": ["start", "stop", "delete"]}],
+            "event": [{"type": "string", "enum": ["queued", "done", "failed", "expired"]}],
+            "fault": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "deadline",
+                        "signature",
+                        "schema",
+                        "order_unknown",
+                        "order_expired",
+                        "budget",
+                        "image_fetch",
+                        "image_digest",
+                        "exists",
+                        "not_found",
+                        "disk",
+                        "limactl",
+                    ],
+                },
+                {"type": "null"},
+            ],
+        },
+        "required": ["order_id", "kind", "event", "fault"],
+    },
     "device.pause": {"properties": {}, "required": []},
     "device.resume": {
         "properties": {
@@ -942,7 +972,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["workgroups", "added", "removed"],
     },
-    "github.installation": {
+    "github.head_read_installation": {
         "properties": {
             "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "installation_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}],
@@ -950,7 +980,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["app_id", "installation_id", "account_id"],
     },
-    "github.head_read_installation": {
+    "github.installation": {
         "properties": {
             "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "installation_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}],
@@ -2794,7 +2824,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "event": [
                 {
                     "type": "string",
-                    "enum": ["ordered", "merged", "refused", "outdated", "stopped", "waiting", "dispatched", "readied"],
+                    "enum": [
+                        "ordered",
+                        "merged",
+                        "refused",
+                        "outdated",
+                        "stopped",
+                        "waiting",
+                        "dispatched",
+                        "readied",
+                        "not_ready",
+                    ],
                 }
             ],
             "attempt": [
@@ -2842,6 +2882,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "stopped",
                     ],
                 },
+                {"type": "string", "enum": ["ready_writer_unavailable", "ready_reverted"]},
                 {"type": "null"},
             ],
             "code": [
@@ -3077,13 +3118,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.central_secrets": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
-    "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.core_pull": {"properties": {}, "required": []},
+    "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
+    "read.device.launcher_orders": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},
     "read.device.mailboxes": {"properties": {}, "required": []},
     "read.device.model_credential": {"properties": {}, "required": []},
@@ -3188,10 +3230,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull": {"properties": {}, "required": []},
     "read.org.pull_changes": {"properties": {}, "required": []},
     "read.org.pull_ignores": {"properties": {}, "required": []},
+    "read.org.pull_open_all": {"properties": {}, "required": []},
     "read.org.pull_open_counts": {"properties": {}, "required": []},
     "read.org.pull_open_history": {"properties": {}, "required": []},
     "read.org.pull_open_list": {"properties": {}, "required": []},
-    "read.org.pull_open_all": {"properties": {}, "required": []},
     "read.org.pull_overview": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
@@ -4448,6 +4490,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "conflict_list",
                         "rerun_pending",
                         "turn_open",
+                        "no_change_yet",
+                        "merge_unknown",
                     ],
                 }
             ],
@@ -4956,6 +5000,24 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "requested": [{"type": "boolean"}],
         },
         "required": ["vm_id", "device_id", "requested"],
+    },
+    "run_stream.close": {
+        "properties": {
+            "phase": [{"type": "string", "enum": ["workspace", "result"]}],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": ["source_left", "target_left", "flow", "expired"],
+                }
+            ],
+            "seconds": [{"type": "integer", "minimum": 0}],
+            "bytes": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["phase", "reason", "seconds", "bytes"],
+    },
+    "run_stream.connect": {
+        "properties": {"phase": [{"type": "string", "enum": ["workspace", "result"]}]},
+        "required": ["phase"],
     },
     "vnc.close": {
         "properties": {

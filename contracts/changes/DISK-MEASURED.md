@@ -28,12 +28,14 @@ A volume's free space comes with its growth or not at all; incomplete figures ar
 
 The hub computes the room per volume: its free space less the growth of its disks less what the hub promised on the
 device that the measurement does not hold (`agent_hub.scheduler.diskroom.reservations`): the work starts granted
-(`hub.work_start.granted_at`) and the session VMs created or taken from the pool (`hub.vm.disk_gib`, `taken_at`) after
+(`hub.work_start.granted_at`), the live attempts of placed test runs on the device as their target
+(`hub.run_placement.created_at`, ADR-1776) and the session VMs created or taken from the pool (`hub.vm.disk_gib`, `taken_at`) after
 `disk_measured_s` less a margin of
 60 seconds (clocks, the time from a grant to the runner's row) - for a runner without it, after the hub received its
 capacity -, and for every workgroup with sessions placed on the device whose VM is not known yet the disk of the new
 session VMs they need by the placement's own count (one for a runner that measures each VM's room), also beside a live
 VM of the workgroup: the runner clones a new VM when that one is full, which the hub cannot see.
+A placed test run has live attempts only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`); while it is off the job `runplace.switched_off` ends every live attempt.
 A placement reads them again after the placement lock (`scheduler.load.refreshed`), so nothing placed meanwhile is
 promised twice.
 The smaller room of the volumes a disk lands on binds: a work VM on a legacy work volume needs both, a session VM only

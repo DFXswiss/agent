@@ -43,7 +43,7 @@ unknown revision the selection is the whole of `tests/platform`.
 `plan(paths)` is what the platform suite of a pull request that changes code runs (`scripts/ci_plan.py` writes it as
 the outputs of the job `plan` of `platform-runner.yml`): the platform targets and how many shards they need, the
 changed platform modules whose coverage is gated and whether the Linux guest tests run. The shards are the fewest among
-which the shard plugin's assignment by measured seconds (`tests/platform/shard_seconds.json`, a file it lacks at the
+which the shard plugin's assignment by measured seconds (`tests/platform/shard_seconds/`, a file it lacks at the
 plugin's default) keeps each within `SHARD_SECONDS`, at most `MAX_SHARDS`; also for the whole suite, whose count
 `whole_suite_shards` computes on every run instead of a constant. The test files of `tests/platform/tool/realhub` are
 no shard's: they run in the parts of the job `realhub` (`realhub_parts`, two workers each within `REALHUB_SECONDS`),
@@ -104,7 +104,7 @@ DATA_SUFFIXES = (".json", ".md", ".txt", ".toml", ".yaml", ".yml", ".sql", ".sh"
 """Source files besides modules that can name other files (`ORIGIN.json` names the hub files the runner copies)."""
 DATA_LIMIT = 1_000_000
 SHARD_SECONDS = 360.0
-"""The measured worker-seconds of `tests/platform/shard_seconds.json` (under coverage, `scripts/pytest_shard.py`) one
+"""The measured worker-seconds of `tests/platform/shard_seconds/` (under coverage, `scripts/pytest_shard.py`) one
 platform shard may hold. GitHub's runners differ in speed by up to 1.6 times: in the pull request run of 9 December
 (48185335087, nineteen shards dealt by the table of 8 December) a shard of 627 worker-seconds (by the table renewed that
 day) took 467 s of tests and ran out of its 9 minutes, one of 586 took 305 s, and one of 811 passed. On 14 December the
@@ -123,10 +123,10 @@ the agent tool and device doubles in one test process each, and four of them bes
 runner's four CPUs made their hub statements wait for a CPU (the release suites of staging 15b1ccc3, run
 51161075853)."""
 REALHUB_SECONDS = SHARD_SECONDS * REALHUB_WORKERS / SHARD_WORKERS
-"""The measured worker-seconds of `tests/platform/shard_seconds.json` one part of the job `realhub` may hold: a shard's
+"""The measured worker-seconds of `tests/platform/shard_seconds/` one part of the job `realhub` may hold: a shard's
 `SHARD_SECONDS` per worker times the part's `REALHUB_WORKERS`, so a part takes no longer than a shard (180)."""
 TIMING_SECONDS = 180.0
-"""The measured seconds of `tests/platform/timing_seconds.json` one part of the job `timing` of `platform-runner.yml`
+"""The measured seconds of `tests/platform/timing_seconds/` one part of the job `timing` of `platform-runner.yml`
 may hold: its tests marked `timing`, one at a time (`-n 0`), under `coverage run` with their calls untraced. The table
 holds the seconds of a serial run on a 4-CPU machine times 1.9, the ratio of the runner's seconds to that machine's in
 the parts of run 49736944530 that named theirs (develop f2d1c1e4: 2136 s in 43 files, the longest file 159 s). A part
@@ -143,9 +143,12 @@ TIMING_PART_MINUTES = 6
 """The minutes one part of the job `timing` may take with its setup (`TIMING_SECONDS`), of the job's 9."""
 TIMING_SETUP_SECONDS = 144
 """The longest setup seen for the steps of a part (a shard of `platform-runner.yml`, 87 to 144 s)."""
-TIMING_TABLE = "timing_seconds.json"
-"""The table of measured seconds of the tests marked `timing` per test file (`tests/platform/`, the format of
-`shard_seconds.json`, renewed from the summaries of the job `timing`)."""
+SHARD_TABLE = "shard_seconds"
+"""The table of measured worker-seconds per test file (`tests/platform/`, a directory of one file per test file,
+`scripts/pytest_shard.py`)."""
+TIMING_TABLE = "timing_seconds"
+"""The table of measured seconds of the tests marked `timing` per test file (`tests/platform/`, the form of
+`SHARD_TABLE`, renewed from the summaries of the job `timing` with `python3 scripts/pytest_shard.py`)."""
 TIMING_MARK = re.compile(r"^[ \t]*@?pytest\.mark\.timing\b|^pytestmark\b.*\btiming\b", re.MULTILINE)
 """A test file with a test marked `timing`: a line that starts with the decorator `@pytest.mark.timing`, with the mark
 as an item of a `pytestmark` list, or is a one-line `pytestmark` that names it (a mention inside a string or a comment
@@ -571,7 +574,7 @@ def _shard_files(root: Path, targets: list[str]) -> list[str]:
 
 def realhub_parts(root: Path, targets: list[str]) -> list[list[str]]:
     """The parts of the job `realhub` for `targets`: their test files of `tests/platform/tool/realhub` dealt out by
-    their measured seconds in `shard_seconds.json` as the shards deal theirs (`pytest_shard.assign`), in the fewest
+    their measured seconds in `shard_seconds/` as the shards deal theirs (`pytest_shard.assign`), in the fewest
     parts that keep each within `REALHUB_SECONDS` (`shard_count`; no file of the directory may hold more, which
     `budget_notes` names and the repository's test refuses),
     each part's files as paths below the repository root; none without such a file."""
@@ -651,8 +654,8 @@ def budget_notes(targets: list[str], root: Path = REPO_ROOT) -> list[str]:
 
 def _seconds(root: Path) -> dict[str, float]:
     """The committed table of `root`; none (the default for every file) in a tree without it."""
-    table = root / TESTS / "shard_seconds.json"
-    return cast(dict[str, float], SHARD_PLUGIN.load_seconds(table)) if table.is_file() else {}
+    table = root / TESTS / SHARD_TABLE
+    return cast(dict[str, float], SHARD_PLUGIN.load_seconds(table)) if table.is_dir() else {}
 
 
 def whole_suite_shards(root: Path = REPO_ROOT) -> int:
@@ -678,24 +681,22 @@ def timing_files(root: Path, targets: list[str]) -> list[str]:
 def _timing_seconds(root: Path) -> dict[str, float] | None:
     """The committed table `TIMING_TABLE` of `root`; None in a tree without it."""
     table = root / TESTS / TIMING_TABLE
-    return cast(dict[str, float], SHARD_PLUGIN.load_seconds(table)) if table.is_file() else None
+    return cast(dict[str, float], SHARD_PLUGIN.load_seconds(table)) if table.is_dir() else None
 
 
 def unmeasured(root: Path, targets: list[str]) -> list[str]:
     """The test files of `targets` the plan would deal out on a guessed figure, as paths below the repository root,
-    each with the table it lacks: a test file `shard_seconds.json` does not name, and a file with a test marked `timing`
+    each with the table it lacks: a test file `SHARD_TABLE` does not name, and a file with a test marked `timing`
     (`timing_files`) `TIMING_TABLE` does not name. The plan refuses such a file (`ci_plan.py`): counted at the shard
     plugin's default of 12 s, the files of the second program's credentials (#1248, 4 tests with seeds of 500,000 rows
     each) put part 2 of the job `timing` of run 49758868584 past its 9 minutes, and 229 files without an entry put shard
     7 past its own. A tree without a table (a test's temporary tree) checks nothing against it."""
     found: list[str] = []
-    shards = root / TESTS / "shard_seconds.json"
-    if shards.is_file():
+    shards = root / TESTS / SHARD_TABLE
+    if shards.is_dir():
         seconds = _seconds(root)
         found += [
-            f"{TESTS}/{name} (shard_seconds.json)"
-            for name in sorted(set(_test_files(root, targets)))
-            if name not in seconds
+            f"{TESTS}/{name} ({SHARD_TABLE})" for name in sorted(set(_test_files(root, targets))) if name not in seconds
         ]
     timing = _timing_seconds(root)
     if timing is not None:

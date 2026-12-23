@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["slug", "text"],
+    ["events", "ARRAY"],
+    ["received_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["slug", "device_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

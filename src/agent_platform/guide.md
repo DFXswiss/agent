@@ -1051,10 +1051,13 @@ and says what it ended.
 **Working modes** (the field "Arbeitsweisen" of the task form and the chips of the task page, ADR-098): a mode adds a
 way of working to a task (for example `a38`).
 None is ever on by itself; choose one only when your user asks for it.
+The one exception is `coordinator`: while the hub has the switch `coordinator_default` on (`src/agent_hub/features.json`), `task create` names it with the task unless you give `--no-coordinator`, as the task form shows it ticked (ADR-1417, addendum "The chosen default").
+As a main orchestrator made from a session you may not choose a mode: there the hub refuses it, and `task create` then creates the task without the default's `coordinator`, so the default never makes it fail.
 
 ```sh
 agent-platform modes list                                         # the catalogue: one line per mode, what it needs
 agent-platform task create --wg <wg_id> --text - --mode <mode>  < prompt.txt   # choose modes with the task
+agent-platform task create --wg <wg_id> --text - --no-coordinator  < prompt.txt  # without the coordinator default
 agent-platform task create --wg <wg_id> --text - --auto-merge  < prompt.txt    # short for --mode auto_merge (only when your user asks)
 agent-platform task mode on --task <task_id> --mode <mode>        # several --mode: in this order, needed ones first
 agent-platform task mode off --task <task_id> --mode <mode>       # off at once for new steps
@@ -1682,6 +1685,8 @@ agent-platform claude login                                      # Claude login 
 printf '%s' "<code>" | agent-platform claude login --request <request_id> --code
 agent-platform program login           # the second agent program's subscription on a device (multi_agent on): your
                                        # user opens the address and enters the code; the device stores the login
+agent-platform program login --org <org_id>  # admins: the organization's subscription of that program, stored under
+                                             # the organization's key on a central executor that holds it, for every session
 agent-platform github status
 agent-platform github connect --from-gh    # the GitHub CLI login of this computer: no browser, every repository
 agent-platform github connect              # opens GitHub's device page for your user; returns request_id, user_code

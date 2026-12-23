@@ -6,8 +6,9 @@ three minutes 475 slow outbox pushes, 223 pulls and 220 GitHub event polls, and 
 The hub runs as served: its loop's default executor is the hub's `TimedExecutor` with the 8 threads of a 4-core host
 (`default_workers`), and its pool and read log are the served hub's (`open_pool` with the general pool where the code
 has one, `agent_hub.db.pool.GENERAL_POOL_MAX`; the read log on that pool). Device work runs throughout: `DEVICE_WORK`
-pieces, each a device request's work on its own connection for `HOLD_SECONDS`, handed over in a device request's
-context as `asyncio.to_thread` hands it over, so every thread it can use is busy and more waits; and `HOLDERS` more
+pieces, each a device request's work holding its own connection in an open transaction for `HOLD_SECONDS` (idle in
+Python, so no statement of the test's own runs over the budget), handed over in a device request's context as
+`asyncio.to_thread` hands it over, so every thread it can use is busy and more waits; and `HOLDERS` more
 device borrowers outside the worker threads (as a device request's late work), so the connections the device work can
 use are all held and more device work waits for one (`pool_available=0`, `pool_waiting` above 0). Meanwhile a member
 reads the counts `CALLS` times through the hub app (signature, rights, read log, statement, encoding) at the volume of
@@ -80,7 +81,11 @@ class DeviceLoad:
             with self._count:
                 self.holding += 1
             try:
-                connection.execute("SELECT pg_catalog.pg_sleep(%s)", (HOLD_SECONDS,))
+                # the transaction begins, then the connection is held idle in Python: a `pg_sleep` here was this test's
+                # own statement over the budget on the hub's connection, which the statement guard rightly fails
+                # (`tests/platform/hub/statement_budget.py`; as `boards/test_sequence.py` holds its transaction)
+                connection.execute("SELECT 1")
+                time.sleep(HOLD_SECONDS)
             finally:
                 with self._count:
                     self.holding -= 1

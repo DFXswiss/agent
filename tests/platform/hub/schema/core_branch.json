@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["name", "text"],
+    ["listed_at", "timestamp with time zone"],
+    ["unlisted_at", "timestamp with time zone"],
+    ["head_sha", "text"],
+    ["ci", "text"],
+    ["ci_counts", "jsonb"],
+    ["read_at", "timestamp with time zone"]
+  ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

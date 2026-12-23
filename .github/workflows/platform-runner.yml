@@ -300,7 +300,7 @@ jobs:
     # (`RESET ALL; SET ROLE NONE; ...`, no I/O, no lock) took 100 to 453 ms and `BEGIN` up to 128 ms there, at a CPU
     # stall of 12 to 44 % and a load of 4 to 6. Here they run in the parts `plan` computes (`realhub_parts`,
     # scripts/affected_tests.py realhub_parts): their files dealt out by their measured seconds in
-    # tests/platform/shard_seconds.json within REALHUB_SECONDS (180 worker-seconds: a shard's SHARD_SECONDS per worker
+    # tests/platform/shard_seconds/ within REALHUB_SECONDS (180 worker-seconds: a shard's SHARD_SECONDS per worker
     # times the part's two workers, so a part takes no longer than a shard; no file of the directory holds more, which
     # tests/platform/test_affected_tests.py checks), two workers each, the same markers and the same coverage as a
     # shard; the shards leave these files out (`--ignore`, scripts/pytest_shard.py REALHUB). Nothing else changes: no

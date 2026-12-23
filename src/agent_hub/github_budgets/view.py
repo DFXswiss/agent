@@ -12,7 +12,8 @@ the hub adds those up per minute (`Count`).
 
 **The view** (`merge`): of each daemon's newest word - younger than `FRESH_S` and of a window that has not ended - the
 window of the word GitHub gave last wins (`window_of`, by `Word.seen`; among equally new words the earliest reset)
-and, of the words of that window, the lowest remaining and the highest limit; the sessions are those of every daemon
+and, of the words of that window, the limit and remaining of the one that shows the most used (`limit_and_remaining`:
+the lowest remaining while the limit stays); the sessions are those of every daemon
 in the window. The rates per lane are the requests counted by all daemons in the last `RATE_S`, per hour.
 
 **The floors** (`floors`, decided here, carried out by the daemons): a request of a lane waits while the remaining is
@@ -203,6 +204,23 @@ def window_of(words: Sequence[Word]) -> float:
     return newest.reset
 
 
+def limit_and_remaining(window: Sequence[Word]) -> tuple[int, int]:
+    """GitHub's limit and remaining of one window's words, both of the word that shows the most used (`limit -
+    remaining`; of equally used ones the newer reading, `Word.seen` or else the hub's receipt, and then the higher
+    limit: a 304 counts nothing, so the first answer after a raise shows the same used as the last word before it, and
+    that older word must not win). What was used in a window only grows, also when the limit
+    changes: an App installation's limit grows with its repositories and users, GitHub keeps what was used and answers
+    the new limit less it. So the word with the most used is the newest reading, and its limit and remaining belong to
+    one answer of GitHub. Pairing the highest limit of one word with the lowest remaining of another took the remaining
+    of the old limit for the new one (5 000 with 200 left next to 7 850 with 3 040 left: 7 850 with 200), and the floors
+    held every read. While the limit stays, this is the lowest remaining."""
+    newest = max(
+        window,
+        key=lambda item: (item.limit - item.remaining, item.seen if item.seen is not None else item.at, item.limit),
+    )
+    return newest.limit, newest.remaining
+
+
 def merge(
     identity: str, resource: str, words: Sequence[Word], counts: Sequence[Count], *, sessions: int, now: float
 ) -> View | None:
@@ -213,8 +231,7 @@ def merge(
         return None
     reset = window_of(current)
     window = [item for item in current if item.reset == reset]
-    limit = max(item.limit for item in window)
-    remaining = min(item.remaining for item in window)
+    limit, remaining = limit_and_remaining(window)
     measured = rates(counts, now)
     start = reset - HOUR_S
     # every minute that overlaps the window counts in full: a window turns at any second, the minute it turns in too
