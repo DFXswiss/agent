@@ -48,7 +48,7 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   without a device: whose releases (`released_in`) and whose operator's pool a view of `org` counts - the default
   access kind (`agent_hub.agents.defaults`) and the explanation of a decision (`agent_hub.models.explain`) ask it.
   `admin_orgs_of` reads the same as the reading without a device for several private organizations at once (the figure
-  of `agent_hub.subscriptions.summary`, the health state, the job `urgency.sweep`, the occasions). The list
+  of `agent_hub.subscriptions.summary`, the job `urgency.sweep`, the occasions). The list
   (`usable_by`) needs no change: the owner is an active member of each of them, so the
   owner's list shows their releases already (what a session may be placed on is shown, ADR-788 section 2 l).
   `admin_private_of(connection, orgs, on=...)` is the reading without a device the other way: the private
