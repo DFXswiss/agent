@@ -211,12 +211,22 @@ describe('the one name of every subscription', () => {
     mount(t, [{ path: '/', element: <Titles rows={[shared(POOLED, null, [])]} /> }], '/');
     await waitFor(() =>
       expect(titleOf(POOLED)).toBe(
-        `No address can be stored here (subscription ${POOLED}) – it comes from the operator's pool, and the operator is a member of none of your organizations; an admin invites the operator, who then opens “My subscriptions”, which stores it for the members.`,
+        `Address not stored (pool subscription ${POOLED}) – its address reaches only organizations with a platform operator as a member; an admin of this organization adds a platform operator as a member, then the operator's next visit to “My subscriptions” stores it.`,
       ),
     );
     // once the operator is a member (here: the admin holds the role), its own step is named again
     act(() => withOperator(t.store, t.ada.id));
     await waitFor(() => expect(titleOf(POOLED)).toContain('the operator opens “My subscriptions”'));
+  });
+
+  it("says that a pool's address is not loaded while the platform log that names the operators cannot be read", async () => {
+    // Review 1 of pull request 2260 (D8): without the verified platform log nobody is known as the operator
+    const t = await credWorld({ member: true });
+    setPhase(t.store, 'unlocked');
+    t.store.update('orgs', (orgs) => ({ ...orgs, platform: null }));
+    mount(t, [{ path: '/', element: <Titles rows={[shared(POOLED, null, [])]} /> }], '/');
+    await waitFor(() => expect(titleOf(POOLED)).toBe(`Address not loaded (subscription ${POOLED}) – reload the page.`));
+    expect(document.body).not.toHaveTextContent('the operator opens');
   });
 
   it("titles an organization's subscription by its admins' step also where the reader cannot open the organization", async () => {

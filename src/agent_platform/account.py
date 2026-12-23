@@ -67,6 +67,10 @@ MEMBER_NAME = "member.name"
 """The kind of a name an admin gives to a member or an invitation (ADR-073)."""
 SUBSCRIPTION_ADDRESS = "subscription.address"
 """The kind of a subscription's address sealed for the organization's members (ADR-1892 amendment of 2026-12-23)."""
+ADDRESS_PAGES = 5
+"""Pages of `subscription.address` read per organization, newest first (`ADDRESS_PAGES` of the web)."""
+NEWEST = 9_007_199_254_740_991
+"""`before` of the newest page: above every `scope_seq` (the web's `NEWEST`)."""
 KeyRing = dict[tuple[str, str, int], bytes]
 
 
@@ -710,19 +714,23 @@ class Account:
     def subscription_addresses(self, org: str) -> list[tuple[str, str, str]]:
         """The verified `subscription.address` events of the org scope (ADR-1892 amendment of 2026-12-23) as `(ref,
         address, author)` in `scope_seq` order: each passes the reader checks (E1-E5) and opens with a held key, its
-        body is `{email}`; whom to trust is the caller's rule (`agent_platform.subaddresses`)."""
+        body is `{email}`; whom to trust is the caller's rule (`agent_platform.subaddresses`). The newest
+        `ADDRESS_PAGES` pages of `PAGE` events at most, newest first - the bound of the web's read
+        (`web/src/core/subscriptions/addresses.ts`), which the hub's bound per record (`ADDRESSES_PER_REF` of
+        `agent_hub.events.addresses`) keeps a flood from filling."""
         log = self.org_log(org)
         ring = self.keys(org)
-        found: list[tuple[str, str, str]] = []
+        found: list[tuple[int, tuple[str, str, str]]] = []
         query = urlencode({"kinds": SUBSCRIPTION_ADDRESS, "limit": PAGE})
-        after = 0
-        while True:
-            page = self.call("GET", f"/v1/scopes/{segment(org)}/events?{query}&after={after}")
+        before = NEWEST
+        for _ in range(ADDRESS_PAGES):
+            page = self.call("GET", f"/v1/scopes/{segment(org)}/events?{query}&before={before}")
             items = page.get("events")
             if not isinstance(items, list):
                 raise unverified("response_invalid")
             for item in items:
                 event = item.get("event") if isinstance(item, dict) else None
+                seq = item.get("scope_seq") if isinstance(item, dict) else None
                 try:
                     header, _rule = check_event(event, log)
                     author = log.state_at(cast(int, header["lh"])).principals[str(header["author"])]
@@ -730,12 +738,14 @@ class Account:
                     body = parse_json(open_event(key, event, b64u_decode(author.sig)))
                 except (CryptoError, KeyError):
                     continue
-                if isinstance(body, dict) and set(body) == {"email"} and isinstance(body["email"], str):
-                    found.append((str(header["ref"]), body["email"], author.id))
-            following = page.get("next_after")
-            if not isinstance(following, int) or following <= after:
-                return found
-            after = following
+                email = body.get("email") if isinstance(body, dict) and set(body) == {"email"} else None
+                if isinstance(seq, int) and isinstance(email, str):
+                    found.append((seq, (str(header["ref"]), email, author.id)))
+            following = page.get("next_before")
+            if not isinstance(following, int) or following >= before:
+                break
+            before = following
+        return [address for _seq, address in sorted(found)]
 
     def display_name(self, skip: str | None = None) -> str | None:
         """The user's own display name from the first org (but `skip`) whose own member profile verifies (None if

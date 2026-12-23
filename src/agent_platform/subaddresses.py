@@ -52,9 +52,9 @@ MISSING = {
         " members."
     ),
     "outside": (
-        "No address can be stored here (subscription {id}) - it comes from the operator's pool, and the operator is a"
-        " member of none of your organizations; an admin invites the operator, who then opens “My subscriptions”, which"
-        " stores it for the members."
+        "Address not stored (pool subscription {id}) - its address reaches only organizations with a platform operator"
+        " as a member; an admin of this organization adds a platform operator as a member, then the operator's next"
+        " visit to “My subscriptions” stores it."
     ),
     "none": (
         "No address stored (subscription {id}) - log the subscription in again, which stores its account's address."
@@ -114,11 +114,11 @@ class Book:
         return sorted({*self.orgs, *self.failed})
 
     def operator_reachable(self) -> bool:
-        """Whether a holder of the platform role `operator` is an active member of one of the read organizations (an
-        unverified platform log: unknown, taken as yes); else nobody can store a pool's address for the reader."""
-        if self.platform is None:
-            return True
+        """Whether a holder of the platform role `operator` is an active member of one of the read organizations by
+        the verified platform log (none read: no); else nobody can store a pool's address for the reader."""
         platform = self.platform
+        if platform is None:
+            return False
         return any(
             log.member(principal) is not None and platform.has_role(principal, OPERATOR)
             for log in self.logs.values()
@@ -191,6 +191,9 @@ def named(book: Book, record_id: str, owner: str | None) -> dict[str, Any]:
         return {"title": email, "email": email}
     kind, org = writer_of(owner, book.known)
     if (org in book.failed) if kind == "admins" else bool(book.failed):
+        return missing("unloaded", record_id)
+    # a pool's writer is known only by the verified platform log: without it the address is not loaded either
+    if kind == "operators" and book.platform is None:
         return missing("unloaded", record_id)
     if kind == "operators" and not book.operator_reachable():
         return missing("outside", record_id)

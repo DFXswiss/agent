@@ -8,6 +8,9 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
+from agent_platform import account as account_module
 from agent_platform import subaddresses
 from agent_platform.errors import PlatformError
 from agent_platform.subaddresses import Book
@@ -66,13 +69,14 @@ def test_a_persons_share_takes_only_its_owners_address_also_through_its_agent() 
 def test_a_pool_subscription_takes_only_an_operators_address() -> None:
     found = book({ORG: [(REC, "pool@example.com", OPERATOR)]})
     assert subaddresses.named(found, REC, None)["title"] == "pool@example.com"
+    # without the verified platform log nobody is known as the operator: the address is not loaded (D8), never "not
+    # stored"
     found.platform = None
     missing = subaddresses.named(found, REC, None)
-    assert missing["address_missing"] == "operators"
-    assert missing["title"] == (
-        f"Address not stored yet (subscription {REC}) - the operator opens “My subscriptions”, which stores it for the"
-        " members."
-    )
+    assert missing == {
+        "title": f"Address not loaded (subscription {REC}) - run the command again.",
+        "address_missing": "unloaded",
+    }
 
 
 def test_a_pool_subscription_where_the_operator_is_no_member_says_who_can_make_it_stored() -> None:
@@ -90,10 +94,22 @@ def test_a_pool_subscription_where_the_operator_is_no_member_says_who_can_make_i
     found.platform = Platform()  # type: ignore[assignment]
     outside = subaddresses.named(found, REC, None)
     assert outside["address_missing"] == "outside"
-    assert outside["title"].startswith(f"No address can be stored here (subscription {REC}) - it comes from the")
+    assert outside["title"] == (
+        f"Address not stored (pool subscription {REC}) - its address reaches only organizations with a platform"
+        " operator as a member; an admin of this organization adds a platform operator as a member, then the operator's"
+        " next visit to “My subscriptions” stores it."
+    )
+    assert "the operator opens" not in outside["title"]
     # once the operator is a member, its step is named again
     members.principals[OPERATOR] = object()
-    assert subaddresses.named(found, REC, None)["address_missing"] == "operators"
+    stored = subaddresses.named(found, REC, None)
+    assert stored == {
+        "title": (
+            f"Address not stored yet (subscription {REC}) - the operator opens “My subscriptions”, which stores it for"
+            " the members."
+        ),
+        "address_missing": "operators",
+    }
 
 
 def test_an_organization_that_could_not_be_read_says_not_loaded_never_not_stored() -> None:
@@ -109,11 +125,14 @@ def test_an_organization_that_could_not_be_read_says_not_loaded_never_not_stored
     assert subaddresses.named(found, REC, MEMBER)["address_missing"] == "unloaded"
 
 
-def test_a_member_of_another_organization_reads_nothing_of_it() -> None:
-    # the reader opens only OTHER_ORG: an organization's subscription of ORG has no address for it
-    found = book({OTHER_ORG: [(REC, "elsewhere@example.com", ADMIN)]})
+def test_an_address_in_another_organizations_scope_never_names_an_organizations_subscription() -> None:
+    # the reader is a member of both: ORG's subscription is looked up in ORG's scope only, never in OTHER_ORG's (where
+    # another organization's admin wrote one); ORG is an organization of the reader, so its admins store it (D9)
+    found = book({ORG: [], OTHER_ORG: [(REC, "elsewhere@example.com", ADMIN)]})
     missing = subaddresses.named(found, REC, ORG)
-    assert (missing["address_missing"], REC in missing["title"]) == ("person", True)
+    assert missing["address_missing"] == "admins"
+    assert missing["title"].startswith(f"Address not stored yet (subscription {REC}) - an admin of the organization")
+    assert "elsewhere@example.com" not in str(missing)
 
 
 def test_an_own_record_by_its_address_or_why_it_shows_none() -> None:
@@ -130,6 +149,67 @@ def test_an_own_record_by_its_address_or_why_it_shows_none() -> None:
 def test_the_own_keys_are_the_records_a_user_sealed_itself() -> None:
     found = book({ORG: [(REC, "mine@example.com", AGENT), ("other", "x@example.com", ADMIN)]})
     assert found.own_keys(MEMBER) == [REC]
+
+
+def test_the_read_takes_the_newest_pages_only_and_a_flood_hides_no_trusted_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Review 1 of pull request 2260 (D2): the tool reads the newest `ADDRESS_PAGES` pages, as the web does; the hub's
+    # receipt check lets only the record's writers write, so a member's flood (an older hub's events) stays untrusted
+    total = account_module.ADDRESS_PAGES * account_module.PAGE + 500
+    stored: list[dict[str, Any]] = [
+        {"scope_seq": seq, "event": {"ref": REC, "author": MEMBER, "email": f"flood-{seq}@example.com"}}
+        for seq in range(1, total)
+    ]
+    stored.append({"scope_seq": total, "event": {"ref": REC, "author": ADMIN, "email": "admin@example.com"}})
+    asked: list[str] = []
+
+    class Author:
+        def __init__(self, principal: str) -> None:
+            self.id, self.sig = principal, "AA"
+
+    class At:
+        def __init__(self) -> None:
+            self.org = ORG
+            self.principals = {MEMBER: Author(MEMBER), ADMIN: Author(ADMIN)}
+
+    class Verified:
+        def __init__(self) -> None:
+            self.state = At()
+
+        def state_at(self, _lh: int) -> At:
+            return self.state
+
+    class Reader:
+        def org_log(self, _org: str) -> Verified:
+            return Verified()
+
+        def keys(self, _org: str) -> dict[tuple[str, str, int], bytes]:
+            return {("org", ORG, 1): b"k"}
+
+        def call(self, _method: str, target: str) -> dict[str, Any]:
+            asked.append(target)
+            before = int(target.rsplit("before=", 1)[1])
+            older = [item for item in reversed(stored) if item["scope_seq"] < before]
+            page = older[: account_module.PAGE]
+            more = len(older) > len(page)
+            return {"events": page, "next_before": page[-1]["scope_seq"] if more else None}
+
+    def checked(event: dict[str, Any], _log: Any) -> tuple[dict[str, Any], None]:
+        return {"ref": event["ref"], "author": event["author"], "lh": 1, "epoch": 1}, None
+
+    monkeypatch.setattr(account_module, "check_event", checked)
+    monkeypatch.setattr(
+        account_module, "open_event", lambda _key, event, _sig: f'{{"email":"{event["email"]}"}}'.encode()
+    )
+    found = account_module.Account.subscription_addresses(Reader(), ORG)  # type: ignore[arg-type]
+    # five requests of the newest pages, oldest first as the book reads them; the oldest 500 events are never read
+    assert len(asked) == account_module.ADDRESS_PAGES
+    assert len(found) == account_module.ADDRESS_PAGES * account_module.PAGE
+    assert found[-1] == (REC, "admin@example.com", ADMIN)
+    assert found[0][1] == "flood-501@example.com"
+    # the member's flood names nothing: the organization's subscription takes its admin's address
+    assert subaddresses.named(book({ORG: found}), REC, ORG)["title"] == "admin@example.com"
 
 
 def test_reading_the_book_leaves_out_an_organization_that_cannot_be_read() -> None:

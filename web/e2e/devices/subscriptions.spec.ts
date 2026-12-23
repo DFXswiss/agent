@@ -902,7 +902,7 @@ test("a subscription of the operator's pool: the step that works where the opera
   };
   const outside = await poolRow();
   await expect(outside.getByTestId('subscriptions.account.title')).toContainText(
-    `No address can be stored here (subscription ${record}) – it comes from the operator's pool, and the operator is a member of none of your organizations; an admin invites the operator`,
+    `Address not stored (pool subscription ${record}) – its address reaches only organizations with a platform operator as a member; an admin of this organization adds a platform operator as a member`,
   );
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText(LONG_ADDRESS);
   expect(await layoutProblems(memberPage)).toEqual([]);

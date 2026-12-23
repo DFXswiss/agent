@@ -155,9 +155,10 @@ const bookSelector = cachedSelector(
     return {
       orgs,
       known: knownOrgs(state),
+      // the verified platform log names who is an operator: without it a pool's address is not loaded (D8)
+      platformKnown: (state.orgs.platform?.state ?? null) !== null,
       // whether the operator is a member of one of the reader's organizations: else nobody stores a pool's address
-      // (unknown while the platform log is not verified: then the operator's step is named)
-      operatorReachable: (state.orgs.platform?.state ?? null) === null || orgs.some((org) => operatorIn(state, org)),
+      operatorReachable: orgs.some((org) => operatorIn(state, org)),
       me: state.me.userId,
       find: (ref: string, owner: string | null) => findAddress(state, ref, owner),
     };
@@ -199,6 +200,7 @@ export function useAddressBook(): AddressOf {
       // a failed read is no answer: the reload repairs it (never "not stored" while it is unknown)
       if (needed.some((org) => reads.failed.has(org))) return { status: 'unloaded' };
       if (needed.some((org) => !reads.read.has(org) && env !== null)) return { status: 'loading' };
+      if (writer.kind === 'operators' && !book.platformKnown) return { status: 'unloaded' };
       if (writer.kind === 'operators' && !book.operatorReachable)
         return { status: 'missing', writer: 'outside', org: null };
       return { status: 'missing', writer: writer.kind, org: writer.kind === 'admins' ? writer.org : null };

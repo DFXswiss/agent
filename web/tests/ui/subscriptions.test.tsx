@@ -1596,7 +1596,7 @@ describe('the page', () => {
     // the operator's pool without a stored address: exactly that, with its ID and the step that works - never a name;
     // the operator is a member of none of the reader's organizations here, so only an admin's invitation lets it store
     // the address (Review 1 of pull request 2260, D3)
-    const missing = `No address can be stored here (subscription ${id(70)}) – it comes from the operator's pool, and the operator is a member of none of your organizations; an admin invites the operator, who then opens “My subscriptions”, which stores it for the members.`;
+    const missing = `Address not stored (pool subscription ${id(70)}) – its address reaches only organizations with a platform operator as a member; an admin of this organization adds a platform operator as a member, then the operator's next visit to “My subscriptions” stores it.`;
     expect(pooled.getByTestId('subscriptions.account.title')).toHaveTextContent(missing);
     expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(missing);
     expect(pooled.getByTestId('subscriptions.account.free')).toHaveTextContent('net 50% free');
@@ -1642,7 +1642,7 @@ describe('the page', () => {
     // its address came from its owner, whom the older hub does not name: only the operator's word would count, and
     // the operator is a member of none of the reader's organizations here (Review 1 of pull request 2260, D3)
     expect(within(account(id(71))).getByTestId('subscriptions.account.title')).toHaveTextContent(
-      `No address can be stored here (subscription ${id(71)}) – it comes from the operator's pool`,
+      `Address not stored (pool subscription ${id(71)}) – its address reaches only organizations with a platform operator`,
     );
   });
 
