@@ -1,6 +1,6 @@
 // The e-mail address of every subscription a reader may see, the one name of a subscription (owner order of
-// 2026-12-23: "bei all diesen abos muss die email addresse des abos stehen. 'name nocht nicht bekannt' ist nicht
-// erlaubt"; ADR-1892 section 6c as amended on 2026-12-23).
+// 2026-12-23: every subscription shows its e-mail address, a placeholder name is not allowed; ADR-1892 section 6c as
+// amended on 2026-12-23).
 //
 // The address stands in the subscription's sealed record, which only its owner opens - a person with the own `CK`, an
 // organization's admins with the organization's credential key (ADR-1892 section 2). A member who sees a subscription

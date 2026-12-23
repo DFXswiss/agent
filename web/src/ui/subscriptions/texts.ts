@@ -32,8 +32,8 @@ export const TICK_MS = 30_000;
 export type { MissingReason };
 
 /**
- * THE ONE NAME OF A SUBSCRIPTION (owner order of 2026-12-23: "bei all diesen abos muss die email addresse des abos
- * stehen. 'name nocht nicht bekannt' ist nicht erlaubt"; ADR-1892 section 6c as amended on 2026-12-23), for every
+ * THE ONE NAME OF A SUBSCRIPTION (owner order of 2026-12-23: every subscription shows its e-mail address, a
+ * placeholder name is not allowed; ADR-1892 section 6c as amended on 2026-12-23), for every
  * place that names a subscription - the subscriptions page, the usage screens, the access of a session, what a
  * subscription needs, its limits, the served subscriptions: its e-mail address, for every row alike - an own record by
  * the address it names, the own login of the second program by the address its opened record names, a subscription of

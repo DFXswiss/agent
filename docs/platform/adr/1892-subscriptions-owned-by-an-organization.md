@@ -155,7 +155,7 @@ After the device choice (section 3) an admitted admin still could not take a wai
 
 ### 6b. Amended 2026-12-23: every subscription is titled with its address, sealed for the members
 
-The owner's order of 2026-12-23 (verbatim): "bei all diesen abos muss die email addresse des abos stehen. 'name nocht nicht bekannt' ist nicht erlaubt".
+The owner's order of 2026-12-23: every one of these subscriptions shows its e-mail address; the placeholder "Name not known yet" is not allowed for a subscription.
 
 Section 6c replaces the event `subscription.address` of this section and everything built around it (the writer check, the bound per record, the paged reads, the readers' second check); the defect, the display rule, the second program's address and the pool's limit stay as written here, with the reasons of section 6c.
 

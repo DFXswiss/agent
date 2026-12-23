@@ -2,7 +2,8 @@
 
 Contract change (ADR-027 section 3) of the second amendment of 2026-12-23 to
 [ADR-1892](../../docs/platform/adr/1892-subscriptions-owned-by-an-organization.md), section 6c (owner order of
-2026-12-23: every subscription is titled with its e-mail address; "Name noch nicht bekannt" is not allowed).
+2026-12-23: every subscription is titled with its e-mail address; the placeholder "Name not known yet" is not
+allowed).
 It replaces the event kind `subscription.address` of the first amendment (section 6b), which never reached a release.
 
 ## Objects (`api/objects.json`)
