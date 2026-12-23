@@ -347,6 +347,30 @@ describe('the issue types', () => {
     expect(within(item).getByTestId('workconfig.type.name')).toHaveTextContent('Type without a name');
   });
 
+  it('says that a name this browser cannot open cannot be replaced here, without offering to save again', async () => {
+    const t = await world();
+    types(t, () => [ownType(id(2))]);
+    lockedName(t, TYPE_KIND, id(2));
+    t.client.on(`PUT /v1/orgs/${t.org}/issue-types/${id(2)}`, (body) => ({ type: ownType(id(2), body as never) }));
+    await mount(t, `/o/${t.org}/settings/issue-types`);
+    await choose(
+      await screen.findByTestId('workconfig.types.list.item'),
+      'workconfig.type.menu',
+      'workconfig.type.edit',
+    );
+    const dialog = await screen.findByTestId('workconfig.type.dialog');
+    fireEvent.change(within(dialog).getByTestId('workconfig.type.name-field'), { target: { value: 'Chore' } });
+    fireEvent.click(within(dialog).getByTestId('workconfig.type.save'));
+    const failed = await within(dialog).findByTestId('workconfig.type.failed');
+    expect(failed).toHaveAttribute('data-code', 'locked');
+    expect(failed).toHaveTextContent(
+      'The name cannot be read in this browser, so it cannot be replaced here. Leave the field empty to keep the name and save the rest.',
+    );
+    expect(failed).not.toHaveTextContent('Save again');
+    expect(failed).not.toHaveTextContent('Unexpected error');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
   it('says a refused row, and Escape and Cancel close the dialog', async () => {
     const t = await world();
     types(t, () => []);
@@ -633,6 +657,26 @@ describe('the resolutions', () => {
     await waitFor(() => expect(reads()).toBe(before + 1));
     const item = await screen.findByTestId('workconfig.resolutions.list.item');
     expect(within(item).getByTestId('workconfig.resolution.name')).toHaveTextContent('Resolution without a name');
+  });
+
+  it('says that a name this browser cannot open cannot be replaced by a rename', async () => {
+    const t = await world();
+    resolutions(t, () => [resolution(id(1), 0)]);
+    lockedName(t, RESOLUTION_KIND, id(1));
+    await mount(t, `/o/${t.org}/settings/resolutions`);
+    await choose(
+      await screen.findByTestId('workconfig.resolutions.list.item'),
+      'workconfig.resolution.menu',
+      'workconfig.resolution.rename',
+    );
+    const dialog = await screen.findByTestId('workconfig.resolution.dialog');
+    fireEvent.change(within(dialog).getByTestId('workconfig.resolution.name-field'), { target: { value: 'Fixed' } });
+    fireEvent.click(within(dialog).getByTestId('workconfig.resolution.save'));
+    const failed = await within(dialog).findByTestId('workconfig.resolution.failed');
+    expect(failed).toHaveAttribute('data-code', 'locked');
+    expect(failed).toHaveTextContent('The name cannot be read in this browser, so it cannot be replaced here.');
+    expect(failed).not.toHaveTextContent('Unexpected error');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 
   it('says a refused new resolution, and a refused rename in its own words', async () => {
