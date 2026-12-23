@@ -45,20 +45,24 @@ ADR-1191: every function issues a fixed, small number of statements over the pri
 the live attempts (`run_placement_live`, `run_placement_target`, `run_placement_source`); nothing loops over a
 stream, a fleet or the history.
 
-**No wait for the disk** (ADR-1191 section 4, V66 of docs/platform/hub-call-inventory/): a report that only renews the
-lease of a live attempt - `alive`, and `accepted` of an attempt already accepted - commits without waiting for the
-flush of the write-ahead log (`agent_hub.db.flush.later`, as the work start does, V23). A crash of the database inside
-the log writer's interval (at most 600 ms) loses at most that renewal; the target renews every thirty seconds and the
-lease lasts `ATTEMPT_LEASE` (90 s), so the next renewal comes long before the lease could lapse, and every later
-synchronous commit flushes the lost one's place first.
+**No wait for the disk** (ADR-1191 section 4, V66 of docs/platform/hub-call-inventory/): the reports `accepted` and
+`alive` commit without waiting for the flush of the write-ahead log (`agent_hub.db.flush.later`, as the work start
+does, V23). A crash of the database inside the log writer's interval (at most 600 ms) loses at most such a write:
+
+- A lost renewal (`alive`, a repeated `accepted`): the target renews every thirty seconds and the lease lasts
+  `ATTEMPT_LEASE` (90 s), so the next renewal comes long before the lease could lapse.
+- A lost first `accepted`: the attempt is `placed` again while its target streams the workspace (the stream admits a
+  `placed` attempt, `stream.admitted`). The target's next report restores it: `alive` of a `placed` attempt is its
+  acceptance (`ACCEPTED`, the target reports `alive` only after it accepted), and `started` of a `placed` attempt
+  accepts and starts it in one transaction (`_started`). Until then the ticket's grant books the target again, at most
+  until that next report; the transfer window counts from the restored acceptance.
 
 Every other report and the cancel wait for the flush, because the device acts on their answer in a way the record must
 keep true: the start that `go: true` answers (a forgotten one could be placed and run again), the end with the run's
-outcome (a forgotten one loses the result), the first `accepted` (the target streams its workspace from then on; a
-forgotten one would leave the attempt `placed` until its lease ends it `lost` with `device_lost`), and every answer
-that ends an attempt - a refusal, a cancel of the source, an end by the transfer window or by the gone source: the
-target stops on it, so a forgotten end would revive an attempt that no longer runs and later record a false loss of the
-device. Those commits can still wait longer than 100 ms on a busy disk (V66).
+outcome (a forgotten one loses the result), and every answer that ends an attempt - a refusal, a cancel of the source,
+an end by the transfer window or by the gone source: the target stops on it, so a forgotten end would revive an
+attempt that no longer runs and later record a false loss of the device. Those commits can still wait longer than
+100 ms on a busy disk (V66).
 """
 
 from __future__ import annotations
@@ -548,7 +552,10 @@ def report(  # noqa: PLR0911 - each event, and an attempt past its transfer wind
     if event == "refused":
         return _refused(connection, found, now, reason)
     if event == "alive":
-        flush.later(connection)  # only a renewal of the lease (module docstring, "No wait for the disk")
+        flush.later(connection)  # a renewal, or a lost acceptance restored (module docstring, "No wait for the disk")
+        if found.state == "placed":  # the target reports `alive` only once it accepted: its acceptance was lost
+            connection.execute(ACCEPTED, {"now": now, "lease": lease, "id": found.id})
+            return {"state": "accepted", "go": False}
         _renew(connection, found.id, lease)
         return {"state": found.state, "go": False}
     if event == "started":
@@ -643,6 +650,7 @@ def _accepted(connection: Connection, found: Attempt, now: datetime, lease: date
     a work VM's grant ends after its boot. The ticket stays open and its source keeps renewing its time
     (`source_gone`); the attempt counts on the target from now on by its own row and lease (`occupancy.COUNTS`)."""
     if found.state == "placed":
+        flush.later(connection)  # a lost acceptance is restored by the next report (module docstring)
         connection.execute(ACCEPTED, {"now": now, "lease": lease, "id": found.id})
         return {"state": "accepted", "go": False}
     if found.state == "accepted":
@@ -669,11 +677,13 @@ def _started(
     if _started_elsewhere(connection, found):  # the operation started under another attempt: never a second start
         _end(connection, found.id, "cancelled", "duplicate", now=now)
         return {"state": "cancelled", "go": False}
-    if found.state == "accepted":
+    if found.state in ("placed", "accepted"):
+        # a `placed` attempt: the target accepted it and its acceptance was lost (module docstring, "No wait for the
+        # disk"), so it is accepted and started at once; this commit waits for the disk
         connection.execute(
-            "UPDATE hub.run_placement SET state = 'running', started_at = %s, start_nonce = %s, expires_at = %s"
-            " WHERE id = %s AND state = 'accepted'",
-            (now, token, lease, found.id),
+            "UPDATE hub.run_placement SET state = 'running', accepted_at = coalesce(accepted_at, %s), started_at = %s,"
+            " start_nonce = %s, expires_at = %s WHERE id = %s AND state IN ('placed', 'accepted')",
+            (now, now, token, lease, found.id),
         )
         connection.execute(
             "UPDATE hub.work_start SET closed_at = %s, target = NULL WHERE seq = %s AND closed_at IS NULL",

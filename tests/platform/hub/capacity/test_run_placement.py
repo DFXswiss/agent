@@ -509,7 +509,8 @@ def test_each_report_of_the_target_answers_from_the_attempts_state(scene: Moves)
         return target.post(REPORT, json={"placement_id": pid, "event": event, **extra})
 
     assert other.post(REPORT, json={"placement_id": pid, "event": "alive"}).status_code == 404
-    assert report("alive").json() == {"state": "placed", "go": False}
+    # `alive` of a `placed` attempt is its acceptance (a lost `accepted` restored, `store` "No wait for the disk")
+    assert report("alive").json() == {"state": "accepted", "go": False}
     assert report("accepted").json() == {"state": "accepted", "go": False}
     assert report("accepted").json() == {"state": "accepted", "go": False}
     assert report("ended").status_code == 400  # no outcome, and not running
@@ -524,6 +525,67 @@ def test_each_report_of_the_target_answers_from_the_attempts_state(scene: Moves)
     cancel = {"placement_id": pid, "reason": "operation_ended"}
     assert scene.fleet.client(scene.short).post(CANCEL, json=cancel).json() == {"state": "ended"}
     assert attempts(scene, session) == [(answer["device_id"], "ended", None)]
+
+
+def _lose_acceptance(scene: Moves, pid: str) -> None:
+    """A crash of the database lost the commit of the first `accepted` (it commits without waiting for the disk,
+    `store` "No wait for the disk"): the attempt is `placed` again and its ticket's grant books the target again."""
+    scene.desk.execute("UPDATE hub.run_placement SET state = 'placed', accepted_at = NULL WHERE id = %s", pid)
+    scene.desk.execute(
+        "UPDATE hub.work_start w SET target = p.target FROM hub.run_placement p"
+        " WHERE p.id = %s AND w.seq = p.work_start",
+        pid,
+    )
+
+
+def _acceptance(scene: Moves, pid: str) -> list[tuple[Any, ...]]:
+    return scene.desk.rows(
+        "SELECT p.state, p.accepted_at IS NOT NULL, w.target IS NULL FROM hub.run_placement p"
+        " JOIN hub.work_start w ON w.seq = p.work_start WHERE p.id = %s",
+        pid,
+    )
+
+
+def test_a_lost_acceptance_is_restored_by_the_targets_next_alive(scene: Moves) -> None:
+    """The target streams its workspace after its `accepted` and reports `alive`: an `alive` of a `placed` attempt is
+    its acceptance, so the attempt is `accepted` again and its ticket's grant goes back, as the lost commit had it."""
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op).json()
+    target = scene.fleet.client(_target_of(scene, answer))
+    pid = answer["placement_id"]
+    assert target.post(REPORT, json={"placement_id": pid, "event": "accepted"}).json()["state"] == "accepted"
+    _lose_acceptance(scene, pid)
+    assert _acceptance(scene, pid) == [("placed", False, False)]
+    assert target.post(REPORT, json={"placement_id": pid, "event": "alive"}).json() == {
+        "state": "accepted",
+        "go": False,
+    }
+    assert _acceptance(scene, pid) == [("accepted", True, True)]
+    started = {"placement_id": pid, "event": "started", "token": "d" * 32}
+    assert target.post(REPORT, json=started).json() == {"state": "running", "go": True}
+
+
+def test_a_lost_acceptance_is_restored_by_the_targets_start(scene: Moves) -> None:
+    """The target reports `started` before any `alive` after its acceptance was lost: the `placed` attempt is accepted
+    and started at once, its start answered `go: true` exactly once, and the ticket closes as with an acceptance."""
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op).json()
+    target = scene.fleet.client(_target_of(scene, answer))
+    pid = answer["placement_id"]
+    assert target.post(REPORT, json={"placement_id": pid, "event": "accepted"}).json()["state"] == "accepted"
+    _lose_acceptance(scene, pid)
+    started = {"placement_id": pid, "event": "started", "token": "e" * 32}
+    assert target.post(REPORT, json=started).json() == {"state": "running", "go": True}
+    assert _acceptance(scene, pid) == [("running", True, True)]
+    assert scene.desk.rows(
+        "SELECT closed_at IS NOT NULL FROM hub.run_placement p JOIN hub.work_start w"
+        " ON w.seq = p.work_start WHERE p.id = %s",
+        pid,
+    ) == [(True,)]
+    other = {**started, "token": "f" * 32}
+    assert target.post(REPORT, json=other).json() == {"state": "running", "go": False}  # never a second start
 
 
 def test_an_attempt_of_an_operation_started_under_another_attempt_never_starts(scene: Moves) -> None:

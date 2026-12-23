@@ -1,8 +1,8 @@
 """U-HUB-capacity (timing, rule E-87, ADR-1191 sections 2 and 4, V66 of docs/platform/hub-call-inventory/):
-`POST /v1/device/run-placements/report` and `/cancel` answer within 100 ms at a volume like production's; a report that
-only renews a lease (`alive`, a repeated `accepted`) commits without waiting for the flush of the write-ahead log, and
-every other report and the cancel wait for it (`agent_hub.runplace.store`, "No wait for the disk";
-`agent_hub.db.flush`).
+`POST /v1/device/run-placements/report` and `/cancel` answer within 100 ms at a volume like production's; the reports
+`accepted` and `alive` commit without waiting for the flush of the write-ahead log (a lost acceptance is restored by
+the target's next report), and every other report and the cancel wait for it (`agent_hub.runplace.store`, "No wait for
+the disk"; `agent_hub.db.flush`).
 
 A synchronous commit returns only once the log is on the disk, and a disk that other writes keep busy makes that flush
 take far longer than the commit's own work: a cancel's `COMMIT` took 107.9 ms in the timing runs of #1776 (V66.md),
@@ -19,9 +19,8 @@ cancel of a placed attempt).
 
 Each call also states how its transaction committed: `store.report` and `store.cancel` are wrapped to read the setting
 `synchronous_commit` at their end, inside the request's transaction (one statement more, measured with the call); on
-the code before the repair every call read `on`, and on the code of #2167 before its Review 1 every one but `started`
-and `ended` read `off`. The hub's own record of its statements (`agent_hub.http.timing`)
-gives the slowest `COMMIT` of the routes in each call, which the report prints.
+the code before the repair every call read `on`. The hub's own record of its statements (`agent_hub.http.timing`) gives
+the slowest `COMMIT` of the routes in each call, which the report prints.
 """
 
 from __future__ import annotations
@@ -66,7 +65,7 @@ TRIES = 20
 _SETTING = "SELECT pg_catalog.current_setting('synchronous_commit')"
 _COMMIT = timing.command_shape(b"COMMIT")
 _ROUTES = (f"POST {REPORT}", f"POST {CANCEL}")
-LATER = frozenset({"run report accepted, repeated", "run report alive"})
+LATER = frozenset({"run report accepted", "run report accepted, repeated", "run report alive"})
 """The calls whose commit does not wait for the disk (`agent_hub.runplace.store`, "No wait for the disk"); every other
 one waits."""
 
@@ -162,7 +161,7 @@ class _Calls:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
-def test_the_reports_and_the_cancel_answer_within_100_ms_and_skip_the_wait_only_to_renew_a_lease(
+def test_the_reports_and_the_cancel_answer_within_100_ms_and_skip_the_wait_only_to_accept_or_renew(
     world: World,
     fleet: Fleet,
     estate: tuple[Desk, list[str], dict[str, str]],
