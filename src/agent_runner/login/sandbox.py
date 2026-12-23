@@ -13,7 +13,8 @@ Every automatic login drives its own browser, nothing is shared between logins:
   on the central executor's Linux host, removed with the login; the page calls are those of `ProcessSandbox`.
 
 Both answer the same calls: `goto`, `evaluate` (the JSON text of a script's value), `type` and `click` at a CSS
-selector, `click_at` a viewport point, and `picture` (the viewport as JPEG, at most `IMAGE_BYTES`, or None). Every
+selector, `click_at` a viewport point, `picture` (the viewport as JPEG, at most `IMAGE_BYTES`, or None) and `observe`
+(a script's value and the picture of the same moment, one helper call in the login VM). Every
 failure is `SandboxError` with a short reason (never a page text or secret); the automation treats it as
 `browser_failed`.
 """
@@ -143,10 +144,17 @@ class HelperSandbox:
         await self._call("browser_click", {"x": x, "y": y})
 
     async def picture(self) -> Picture | None:
-        """The viewport for a check for humans; only this call asks the helper for a picture, and it goes to the hub's
-        relay only, never into a stored response or event (ADR-100 amendment of 2026-12-12)."""
+        """The viewport for a check for humans; only this call and `observe` ask the helper for a picture, and it goes
+        to the hub's relay only, never into a stored response or event (ADR-100 amendment of 2026-12-12)."""
         image = (await self._call("browser_evaluate", {"expression": "0"}, picture=True))[1]
         return None if image is None else Picture(image.width, image.height, image.jpeg)
+
+    async def observe(self, script: str) -> tuple[str, Picture | None]:
+        """`evaluate(script)` and the picture of the same moment in one helper call: a check for humans looks at the
+        page once per round instead of twice (each call goes through the VM's shell, 2026-12-22)."""
+        answer, image = await self._call("browser_evaluate", {"expression": script}, picture=True)
+        picture = None if image is None else Picture(image.width, image.height, image.jpeg)
+        return answer.result or "null", picture
 
     async def close(self) -> None:
         await self.release()
@@ -269,6 +277,10 @@ class ProcessSandbox:
             if len(data) <= IMAGE_BYTES:
                 return Picture(int(size["width"]), int(size["height"]), data)
         return None
+
+    async def observe(self, script: str) -> tuple[str, Picture | None]:
+        """`evaluate(script)` and the picture (`HelperSandbox.observe`); here both are local calls."""
+        return await self.evaluate(script), await self.picture()
 
     async def close(self) -> None:
         try:

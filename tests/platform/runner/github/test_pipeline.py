@@ -87,7 +87,8 @@ def test_an_open_pull_request_at_github_succeeds_as_existing_and_is_answered_dup
         assert op.answer["result"]["existing"] is True
         assert op.answer["result"]["number"] == 1
         # the comment gate reads the rule of the text at the base branch first (ADR-382)
-        rule = [f"GET /repos/{REPO}/contents/{path}?ref=main" for path in text_gate.CONTRIBUTING]
+        # the listing of `.github` names no `CONTRIBUTING.md`, so that path is not asked (`pull_text._named`)
+        rule = [f"GET /repos/{REPO}/contents/{path}?ref=main" for path in (".github", *text_gate.CONTRIBUTING[1:])]
         assert github.journal() == [
             "GET /user",
             f"GET /repos/{REPO}",

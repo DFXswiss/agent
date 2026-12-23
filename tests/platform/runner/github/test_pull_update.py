@@ -66,7 +66,7 @@ def test_a_task_changes_the_title_and_the_text_of_its_pull_request(store_dsn: st
             "Closes #17.\n\nTested on Safari.",
             "open",
         )
-        assert github.journal() == [f"GET {PULL}", f"PATCH {PULL}", f"GET {PULL}"]
+        assert github.journal() == [f"GET {PULL}", f"PATCH {PULL}"]  # the PATCH answers the result (ADR-2032 B)
         sent = [r for r in github.double.journal.records() if r["method"] == "PATCH"]
         assert [r["body"] for r in sent] == [{"title": "Fix the login", "body": "Closes #17.\n\nTested on Safari."}]
         # only the text: the title stays
@@ -83,7 +83,7 @@ def test_draft_and_ready_go_through_graphql_and_labels_through_the_issue(store_d
         drafted = await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "draft": True})
         assert drafted["draft"] is True
         assert pull_of(github)["draft"] is True
-        assert github.journal() == [f"GET {PULL}", "POST /graphql", f"GET {PULL}"]
+        assert github.journal() == [f"GET {PULL}", "POST /graphql", f"GET {PULL}"]  # `isDraft` alone is no result
         sent = [r["body"] for r in github.double.journal.records() if r["path"] == "/graphql"]
         assert "convertPullRequestToDraft" in sent[0]["query"]
         assert set(sent[0]["variables"]) == {"id"}
@@ -102,7 +102,7 @@ def test_draft_and_ready_go_through_graphql_and_labels_through_the_issue(store_d
         ready = await execute(env, "github.update_pull_request", asked, checked=accepted, data=MAY_LABEL)
         assert (ready["draft"], ready["labels"]) == (True, ["bug", "ui"])
         sent = github.journal()[start + 1 :]
-        assert sent == [f"GET {PULL}", f"PATCH /repos/{REPO}/issues/1", f"GET {PULL}"]
+        assert sent == [f"GET {PULL}", f"PATCH /repos/{REPO}/issues/1"]
         stored = pull_of(github)
         assert (stored["draft"], stored["labels"], stored["state"]) == (True, ["bug", "ui"], "open")
         cleared = await execute(
@@ -260,14 +260,15 @@ def test_through_the_pipeline_a_task_changes_title_and_text(store_dsn: str, gith
         assert op.result is not None
         assert (op.result["title"], op.result["draft"]) == ("Fix the login", False)
         # the comment gate reads the base branch and the repository's rule of the text first (ADR-382)
-        gate = [f"GET {PULL}", *(f"GET /repos/{REPO}/contents/{path}" for path in text_gate.CONTRIBUTING)]
+        # the listing of `.github` names no `CONTRIBUTING.md`, so that path is not asked (`pull_text._named`)
+        rule = (".github", *text_gate.CONTRIBUTING[1:])
+        gate = [f"GET {PULL}", *(f"GET /repos/{REPO}/contents/{path}" for path in rule)]
         assert github.paths() == [
             "GET /user",
             f"GET /repos/{REPO}",
             *gate,
             f"GET {PULL}",
             f"PATCH {PULL}",
-            f"GET {PULL}",
         ]
         assert (pull_of(github)["title"], pull_of(github)["body"]) == ("Fix the login", "Closes #17.")
         # registered at the hub like every operation (audited there); no dedupe fields: setting values is idempotent

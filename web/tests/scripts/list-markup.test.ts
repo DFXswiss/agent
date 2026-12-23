@@ -55,6 +55,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       ' fields of a source (ADR-433)',
   },
   'src/ui/screens/task/Tabs.tsx': { count: 1, reason: 'task tabs of the registry (a handful)' },
+  'src/ui/screens/deploy/DeployApprovalScreen.tsx': {
+    count: 5,
+    reason:
+      'the lines of one signed deploy request, shown whole before a signature (the text is at most 1024 bytes, ' +
+      'ADR-849 sections 3.3 and 7), its one image artifact (the gate takes at most one), its three time lines, the ' +
+      "result lines of the device's newest status about this request (one run), and the reasons signing is refused " +
+      '(a closed set of eleven); the approval keys go through the shared list',
+  },
   'src/ui/screens/workgroups/WorkgroupsScreen.tsx': {
     count: 3,
     reason:

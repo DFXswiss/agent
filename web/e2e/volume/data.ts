@@ -19,6 +19,9 @@ export interface VolumeData {
   readonly small_session: string;
   readonly deep_session: string;
   readonly whiteboard_entry: string;
+  /** The deploy target of the volume workgroup and its one open request (ADR-849 section 7). */
+  readonly deploy_target: string;
+  readonly deploy_request: string;
   /** The first topic by name (`topics` of the seed: work management, WM-18). */
   readonly topic: string;
   /** The newest automation rule, with the runs of the seed (work management, WM-15a). */
