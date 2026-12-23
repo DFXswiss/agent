@@ -129,7 +129,7 @@ def _reader(
 
 
 def _writes(
-    writer: psycopg.Connection[Any], repo: UUID, number: int, found: tuple[Any, ...], now: Any, revision: int
+    writer: psycopg.Connection[Any], repo: UUID, number: int, found: tuple[Any, ...], now: Any, *, revision: int
 ) -> None:
     """The decision's writes of the pull request `number` (`found`, its row of `decide._ROW`), each call within 100 ms.
     The write while the switch `records_decide` is off (`decide._WRITE`, the one from before) replaces the stored
@@ -218,7 +218,7 @@ def test_every_statement_of_the_decision_job_stays_within_100_ms(
         assert reading(statement)() is not None
         _each_call(name, reading(statement))
     _frozen_reads(writer, owner, repo, middle, clock)
-    _writes(writer, repo, middle, tuple(found), now, 2)  # the freeze revision after the freeze and the thaw
+    _writes(writer, repo, middle, tuple(found), now, revision=2)  # the freeze revision after the freeze and the thaw
     ended: list[int] = []
 
     def end() -> None:
