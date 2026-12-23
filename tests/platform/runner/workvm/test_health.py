@@ -650,6 +650,198 @@ def test_a_refused_link_with_the_hubs_delay_holds_every_new_link_until_the_delay
     assert not any("runner.workvm guest_link_unread" in line for line in world.logs)
 
 
+def test_a_probe_that_cannot_run_counts_as_a_failed_ask_and_a_later_live_spares_nothing(world: World) -> None:
+    """Review 2 of #2235 at 94bde651: an exception while the probe starts or reads (here the shell cannot be started)
+    is logged by the pass's step as before and counts as a failed ask: the VM's last own answer no longer spares an
+    ask and its silence goes on, so the hub's `live` of the next pass does not spare it on that older answer."""
+    states: dict[str, GuestState] = {}
+
+    async def body(vms: WorkVms) -> tuple[str, bool, bool, bool]:
+        _linking(vms, states)
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        states[vm.id] = GuestState(state="live", enrolled=True, own_ask_max_s=OWN_ASK)
+        await vms.health_pass()  # no own answer yet: asked, it answers
+        plain = vms.deps.shell_for
+
+        def broken(_vm: WorkVm) -> Any:
+            raise OSError("the shell cannot be started")
+
+        vms.deps.shell_for = broken
+        states[vm.id] = GuestState(state="silent", enrolled=True, own_ask_max_s=OWN_ASK)  # nothing spares the ask
+        world.now += timedelta(seconds=30)
+        await vms.health_pass()
+        forgotten, silent = vm.id not in vms.asked, vm.id in vms.silent
+        vms.deps.shell_for = plain
+        states[vm.id] = GuestState(state="live", enrolled=True, own_ask_max_s=OWN_ASK)
+        world.now += timedelta(seconds=30)
+        await vms.health_pass()  # its last own answer is 60 s old, but the ask after it failed: asked itself
+        return vm.id, forgotten, silent, vm.id in vms.silent
+
+    vm_id, forgotten, silent, still_silent = world.run(body)
+    assert forgotten and silent
+    assert not still_silent
+    assert _asks(world, vm_id) == ["list", "list"]
+    assert sum(line.startswith(f"runner.workvm step_failed step=health_pass workvm_id={vm_id}") for line in world.logs)
+
+
+def test_a_code_whose_ask_failed_is_not_handed_over_and_the_next_pass_asks_for_a_link_again(world: World) -> None:
+    """Review 2 of #2235 at 94bde651: the ask that carries the hub's code fails, so the code counts as not handed over;
+    the next pass asks the hub for a link again (the hub names no enrolled link of the VM) and hands that code."""
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> tuple[str, bool]:
+        _linking(vms, {}, asked)
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        world.helper_fail["guestlink.link"] = ShellResult(124, b"", False)
+        await vms.health_pass()
+        held = vm.id in vms.linked
+        del world.helper_fail["guestlink.link"]
+        await vms.health_pass()
+        await vms.health_pass()
+        return vm.id, held
+
+    vm_id, held = world.run(body)
+    assert not held
+    assert asked == [vm_id] * 2
+    assert _asks(world, vm_id) == ["guestlink.link", "guestlink.link", "list"]
+
+
+def test_a_cancelled_pass_cancels_its_link_phase_during_the_state_read(world: World) -> None:
+    """Review 2 of #2235 at 94bde651: the pass is cancelled while the link phase reads the hub's state; the phase is
+    cancelled and reaped with it at once (not at its deadline), and no link is asked for."""
+    events: list[str] = []
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> tuple[str, float]:
+        entered = asyncio.Event()
+
+        async def hanging() -> dict[str, GuestState]:
+            entered.set()
+            try:
+                await asyncio.sleep(3600)  # the hub has not answered yet
+            except asyncio.CancelledError:
+                events.append("read cancelled")
+                raise
+            return {}
+
+        _linking(vms, {}, asked)
+        vms.deps.guest_states = hanging
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        running = asyncio.create_task(vms.health_pass())
+        await entered.wait()
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+        events.append("pass ended")
+        return vm.id, loop.time() - started
+
+    vm_id, took = world.run(body)
+    assert events == ["read cancelled", "pass ended"]  # reaped before the cancellation went on
+    assert took < manager.LINK_PHASE_SECONDS / 2
+    assert not any("runner.workvm guest_link_phase_ended" in line for line in world.logs)
+    assert asked == []
+    assert _asks(world, vm_id) == []
+
+
+def test_a_cancelled_pass_cancels_its_link_phase_during_issuance_and_hands_over_nothing(world: World) -> None:
+    """Review 2 of #2235 at 94bde651: the pass is cancelled while the hub makes the first of two links; the phase is
+    cancelled with it, asks for no further link and marks no VM as linked, so the next pass asks for both links and
+    hands both codes."""
+    events: list[str] = []
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> tuple[str, str, bool]:
+        entered = asyncio.Event()
+
+        async def hanging(_vm: WorkVm) -> bytes | None:
+            events.append("link")
+            entered.set()
+            try:
+                await asyncio.sleep(3600)  # the hub is still making it
+            except asyncio.CancelledError:
+                events.append("link cancelled")
+                raise
+            return GRANT
+
+        _linking(vms, {})
+        vms.deps.guest_link = hanging
+        first = await vms.obtain(session(), scope="task", cpus=4)
+        second = await vms.obtain(session(SECOND_SESSION, task_id=TASK_B), scope="task", cpus=4)
+        world.shell_calls.clear()
+        running = asyncio.create_task(vms.health_pass())
+        await entered.wait()
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+        events.append("pass ended")
+        held = bool(vms.linked)
+        _linking(vms, {}, asked)  # the next pass, with a hub that answers
+        await vms.health_pass()
+        return first.id, second.id, held
+
+    first, second, held = world.run(body)
+    assert events == ["link", "link cancelled", "pass ended"]  # one link asked for, none after the cancellation
+    assert not held
+    assert sorted(asked) == sorted([first, second])
+    assert sorted(vm for vm, _code in world.guest_codes) == sorted([first, second])
+
+
+def test_a_code_no_probe_took_is_not_handed_over(world: World) -> None:
+    """Review 2 of #2235 at 94bde651: the hub gives a code after the VM's probe stopped waiting for it; the phase does
+    not count the link as handed over, so the next pass asks for it again."""
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> tuple[str, bool]:
+        _linking(vms, {}, asked)
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        gone: asyncio.Future[manager.GuestWord] = asyncio.get_running_loop().create_future()
+        gone.cancel()  # its probe was cancelled before the hub answered
+        await vms._link_phase([vm], {vm.id: gone})
+        return vm.id, vm.id in vms.linked
+
+    vm_id, held = world.run(body)
+    assert asked == [vm_id]
+    assert not held
+
+
+def test_a_cancelled_pass_without_the_links_ends_with_its_probes(world: World) -> None:
+    """Review 2 of #2235 at 94bde651: a pass without the guest links (no link phase) is cancelled during an ask; it
+    ends at once, and a cancelled ask is no failed one: the VM's silence does not start."""
+
+    async def body(vms: WorkVms) -> tuple[bool, float]:
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        entered = asyncio.Event()
+        plain = vms.deps.shell_for
+
+        def hanging(_vm: WorkVm) -> Any:
+            async def shell(*_args: Any, **_kwargs: Any) -> ShellResult:
+                entered.set()
+                await asyncio.sleep(3600)
+                return ShellResult(0, b"[]\n", False)
+
+            return shell
+
+        vms.deps.shell_for = hanging
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        running = asyncio.create_task(vms.health_pass())
+        await entered.wait()
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+        vms.deps.shell_for = plain
+        return vm.id in vms.silent, loop.time() - started
+
+    silent, took = world.run(body)
+    assert not silent
+    assert took < 1
+
+
 def test_a_guest_links_that_is_no_boolean_calls_no_route_and_is_reported_once_per_change(world: World) -> None:
     """Review 2 of #2235 at fb6ceffa (ADR-820 §4 and §5, as `warm_pool`): a `guest_links` of the device state that is
     no boolean calls no route, as when it is off, and the device says so once (`decision_missing`); each later change

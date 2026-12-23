@@ -4066,8 +4066,9 @@ class WorkVms:
         `live` (its guest reported within the hub's bound and its job helper answered, `Deps.guest_states`) answered
         through the hub, and this pass starts no process for it - until the `own_ask_max_s` of this pass's answer
         (`GuestState.own_ask_max_s`, the hub's figure, rule E-76) after the VM last answered an ask itself, when it is
-        asked as before; an answer that names no such figure spares no VM. A failed ask counts as before and the VM is
-        asked at every pass until it answers. Every other VM is asked as before.
+        asked as before; an answer that names no such figure spares no VM. A failed ask - also a probe that raised -
+        counts as before and the VM is asked at every pass until it answers (`_ask_failed`). Every other VM is asked as
+        before. A cancelled pass cancels and reaps its link phase before the cancellation goes on.
 
         The link phase (`_link_phase`) runs beside the asks of the VMs and ends after `LINK_PHASE_SECONDS` at most: it
         reads the hub's state of the device's links once (`Deps.guest_states`), then asks the hub for the link of each
@@ -4076,7 +4077,8 @@ class WorkVms:
         answer in time. It asks one link after the other, as the hub makes a device's links one at a time, and stops at
         the first refusal or failure (a `429` while another link is made, a transport failure); what it did not reach
         is asked in the next pass, unless the refusal named a delay: then no link is asked for until it has passed
-        (`_guest_link`). A VM whose link the hub gave or has no route for (`404`) is not asked for one again.
+        (`_guest_link`). A VM whose link the hub gave or has no route for (`404`) is not asked for one again, unless
+        the code reached no waiting probe or the ask that carried it failed: then it counts as not handed over.
 
         Which VM waits for the phase: a VM that holds a link and has no answer of an own ask on record (none since the
         runner started, or its last own ask failed) is asked at once, as no state of the hub spares its ask. Only a VM
@@ -4121,30 +4123,49 @@ class WorkVms:
                 self.heard(vm)
                 return
             argv = jobs.list_argv() if stdin is None else jobs.link_argv()
-            result = await self.deps.shell_for(vm)(argv, stdin=stdin, timeout=HEALTH_TIMEOUT, limit=jobs.LIST_LIMIT)
+            try:
+                result = await self.deps.shell_for(vm)(argv, stdin=stdin, timeout=HEALTH_TIMEOUT, limit=jobs.LIST_LIMIT)
+            except Exception:  # a probe that could not even run counts as a failed ask; `_step` logs it (Review 2)
+                await self._ask_failed(vm, stdin)
+                raise
             if result.returncode == 0:
                 self.asked[vm.id] = self.deps.now()
                 self.heard(vm)
             else:
-                self.asked.pop(vm.id, None)
-                await self.unheard(vm)
+                await self._ask_failed(vm, stdin)
 
         # one VM whose probe fails (the shell cannot even be started) is logged; the others are still asked (HOT-59)
         try:
             await asyncio.gather(*(self._step("health_pass", f"workvm_id={vm.id}", probe(vm)) for vm in running))
-        finally:
+        except BaseException:  # the pass was cancelled with its probes: the phase has no one left to hand a link to
             if phase is not None:
-                await phase  # ends within `LINK_PHASE_SECONDS`; it never raises
+                phase.cancel()
+                await asyncio.wait({phase})  # reaped before the cancellation goes on
+            raise
+        if phase is not None:
+            await phase  # ends within `LINK_PHASE_SECONDS`; it never raises
+
+    async def _ask_failed(self, vm: WorkVm, stdin: bytes | None) -> None:
+        """An ask of the pass failed (no answer, or the probe could not run): the VM's last own answer no longer spares
+        an ask (`asked`), its silence goes on (`unheard`), and a code it was to get counts as not handed over, so the
+        next pass asks the hub for its link again unless the hub names an enrolled one (Review 2 of #2235)."""
+        self.asked.pop(vm.id, None)
+        if stdin is not None:
+            self.linked.discard(vm.id)
+        await self.unheard(vm)
 
     async def _link_phase(self, running: Sequence[WorkVm], words: Mapping[str, asyncio.Future[GuestWord]]) -> None:
         """The hub's state of the device's links and then the links of a pass, one after the other, ending at the first
         refusal or failure and after `LINK_PHASE_SECONDS` at most (`health_pass`); every future of `words` is done when
         it ends - with the VM's state and its link's stdin, or `(None, None)`: no word in time."""
 
-        def tell(vm: WorkVm, word: GuestWord) -> None:
+        def tell(vm: WorkVm, word: GuestWord) -> bool:
+            """Whether the VM's probe still waits and took the word."""
             future = words.get(vm.id)
-            if future is not None and not future.done():
-                future.set_result(word)
+            if future is None or future.done():
+                return False
+            future.set_result(word)
+            return True
 
         try:
             async with asyncio.timeout(LINK_PHASE_SECONDS):
@@ -4165,10 +4186,11 @@ class WorkVms:
                     return
                 for vm in needing:
                     answered, stdin = await self._guest_link(vm)
-                    tell(vm, (states.get(vm.id), stdin))
+                    delivered = tell(vm, (states.get(vm.id), stdin))
                     if not answered:  # the rest waits for the next pass
                         break
-                    self.linked.add(vm.id)
+                    if stdin is None or delivered:  # a code no probe took is not handed over: asked again next pass
+                        self.linked.add(vm.id)
         except TimeoutError:
             self.deps.log(f"runner.workvm guest_link_phase_ended after_s={LINK_PHASE_SECONDS:g}")
         finally:

@@ -5292,7 +5292,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Ended links are left out, and the one link per VM is chosen in the statement before the limit.
 - Endpoint: `POST /v1/device/guest-links/end` **(ML-06)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while `guest_hub_link` is on
-  - Request → Response: body `{vm_id}` → `{ended}`: the device deleted the work VM, and every live link of it ends (`end_reason` `deleted`, the rows stay); `ended` is how many, 0 on a repeat.
+  - Request → Response: body `{vm_id}` → `{ended}`: the device deleted the work VM, and every live link of it ends (`end_reason` `deleted`, the rows stay): its enrolled link and its codes that may still sign in, never a code that lapsed unused; `ended` is how many, 0 on a repeat.
     A runner calls it when it deletes a work VM, only while its device state names `guest_links`.
     While a sign-in of the VM holds the VM's link lock, the end is `429 rate_limited` with `Retry-After: 1`; the runner sends it again after the wait the hub names while its device state still names `guest_links`, and a refusal without one is logged, with the age bound of 7 days as the backstop.
 - Endpoint: `POST /v1/guest/enroll` **(ML-06)**
@@ -5305,6 +5305,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: body `{schema, link, seq, sent_at, uptime_s, helper_ok, jobs_running, sig}` (`guest-health/v1`; `sig` over `agent-guest-health/v1` and the fields in that order, each on a line of its own) → `{report_s}`.
     An unknown or not enrolled link is `401 key_unknown`, a wrong signature `401 signature_invalid`, a `sent_at` more than 120 s from the hub's time `401 time_skew`, a `seq` not above the last one `401 nonce_replayed`.
     A link that ended - its VM deleted, superseded by a newer link of the VM that signed in, or older than 7 days (`store.LINK_AGE_MAX`) - is `401 key_revoked` and its report refreshes nothing; a `sent_at` of the contract's form that is no date (February 31) is `400 request_invalid`.
+    The report writes under the VM's link lock, which the VM's sign-ins and its end hold as well and which is never waited for: while another request holds it, the report is `429 rate_limited` with `Retry-After: 1`, and a link that ended after the report first read it is `401 key_revoked`, never `nonce_replayed`.
     The report replaces the one before in `hub.guest_link` (no audit row of its own: the generic `request.write`); no content of the VM is sent or stored.
 - Endpoint: `POST /v1/device/github-budgets` **(ADR-1051)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)

@@ -1,5 +1,6 @@
 """The guest's own link to the hub (ML-06 of docs/platform/runner-host-inventory.md, first part; ADR-2020 D-2020-7 and
-D-2020-9; contracts/changes/ML-06.md; migration `20261223113814_guest_link`).
+D-2020-9; contracts/changes/ML-06.md; migrations `20261223113814_guest_link` and
+`20261223194408_guest_link_vm_indexes`).
 
 The guest of a work VM speaks to the hub itself instead of being asked by its device through `limactl shell`:
 
@@ -20,7 +21,9 @@ The guest of a work VM speaks to the hub itself instead of being asked by its de
    answers, how many of its jobs run and its uptime, signed with its key over `health_text` and numbered by `seq`.
    The hub takes a report only with a valid signature (`signature_invalid`), a time within the signature gate's
    window of its own (`agent_hub.auth.gate.TIME_WINDOW_SECONDS`, `time_skew`) and a `seq` above the last one
-   (`nonce_replayed`), so a report is never taken twice; an unknown or not yet enrolled link is `key_unknown`.
+   (`nonce_replayed`), so a report is never taken twice; an unknown or not yet enrolled link is `key_unknown`. It
+   writes under the VM's link lock as well (`429` with `Retry-After: 1` while another request holds it), so a report
+   never races the end or the supersession of its link and is told `key_revoked` when its link ended meanwhile.
 4. **State.** The device reads the state of its recent links (`states`, `GET /v1/device/guest-links`): `live` when the
    guest was heard within `LIVE` and its job helper answered, else `pending` (no report yet, within `LIVE` of the
    link or of its enrollment) or `silent`. The hub decides the state (E-76), and the answer names how long after the
@@ -35,9 +38,10 @@ The guest of a work VM speaks to the hub itself instead of being asked by its de
    link older than `LINK_AGE_MAX` counts as ended. A report of an ended link is `401 key_revoked` and refreshes nothing;
    `states` names it no more. The row stays (E-66).
 
-Each request is one short transaction of at most four statements, each a lock taken with `try` or one probe of an index
-(the primary key, `guest_link_enroll`, `guest_link_made`, `guest_link_seen` or `guest_link_vm`); no statement waits
-for the global audit lock, and the write log's rows of the four `POST` routes take the way of
+Each request is one short transaction of at most four statements, each a lock taken with `try` or one bounded probe of
+an index (the primary key, `guest_link_enroll`, `guest_link_made`, `guest_link_seen`, `guest_link_vm_enrolled` or
+`guest_link_vm_pending`, `_LIVE_OF_VM`); every writer of a VM's rows holds the VM's link lock, so no statement waits for
+a row lock, and none waits for the global audit lock, and the write log's rows of the four `POST` routes take the way of
 `agent_hub.audit.readwait.GUEST_LINK_ROUTES`. The hub stores no content of a VM (rule E-67): no log, no command, no
 output, only the figures of the report. No row is ever deleted (E-66).
 """
@@ -104,24 +108,37 @@ _RECENT_COUNT = (
 _CODE = "SELECT device_id, vm_id FROM hub.guest_link WHERE enroll_hash = %s"
 """The device and the VM of a code (unique index `guest_link_enroll`), read before the VM's lock is taken."""
 _VM_LOCK = "SELECT pg_try_advisory_xact_lock(hashtextextended('guest_vm:' || %s::text || ':' || %s, 0))"
-"""The VM's link lock, taken with `try` by `enroll` and `end` before either changes a row of the VM: two enrollments
-of one VM (or an enrollment and the VM's end) change its rows one after the other, so neither waits for a row the other
-holds (no deadlock); a request that finds it held is answered `429` with `Retry-After: 1` at once and never waits."""
+"""The VM's link lock, taken with `try` by `enroll`, `end` and `health` before any of them changes a row of the VM:
+every writer of the VM's rows holds it, so two of them change its rows one after the other, none waits for a row another
+holds (no deadlock), and a report never races the end or the supersession of its link; a request that finds it held is
+answered `429` with `Retry-After: 1` at once and never waits."""
 _ENROLL = (
     "UPDATE hub.guest_link SET public_key = %(key)s, enrolled_at = %(now)s, seen_at = %(now)s"
     " WHERE enroll_hash = %(hash)s AND enrolled_at IS NULL AND enroll_expires_at > %(now)s AND ended_at IS NULL"
     " RETURNING id, device_id, vm_id"
 )
+_LIVE_OF_VM = (
+    "SELECT id FROM hub.guest_link WHERE device_id = %(device)s AND vm_id = %(vm)s AND ended_at IS NULL"
+    " AND enrolled_at IS NOT NULL"
+    " UNION ALL SELECT id FROM hub.guest_link WHERE device_id = %(device)s AND vm_id = %(vm)s AND ended_at IS NULL"
+    " AND enrolled_at IS NULL AND enroll_expires_at > %(now)s"
+)
+"""The really live links of one VM, the rows `_SUPERSEDE` and `_END` end (Review 2 of #2235 at 94bde651): its enrolled
+link that has not ended (index `guest_link_vm_enrolled`; at most one, as every sign-in ends the others under the VM's
+link lock, and an enrolled link older than `LINK_AGE_MAX` that never ended is still that one) and its codes that may
+still sign in (index `guest_link_vm_pending`, read from `now` on: at most the `LINKS_MAX` links its device made within
+`ENROLL_TTL`, which is not longer than `RECENT`). A code that lapsed unused is never read again, however many lapsed
+over the VM's life, and is never written, so it fires no history row."""
 _SUPERSEDE = (
     "UPDATE hub.guest_link SET ended_at = %(now)s, end_reason = 'superseded'"
-    " WHERE device_id = %(device)s AND vm_id = %(vm)s AND id <> %(id)s AND ended_at IS NULL"
+    f" WHERE id IN ({_LIVE_OF_VM}) AND id <> %(id)s"
 )
-"""A link that signed in ends every other live link of its VM (index `guest_link_vm`, the few live links of one VM)."""
-_END = (
-    "UPDATE hub.guest_link SET ended_at = %(now)s, end_reason = 'deleted'"
-    " WHERE device_id = %(device)s AND vm_id = %(vm)s AND ended_at IS NULL RETURNING id"
-)
-_KEY = "SELECT public_key, ended_at IS NOT NULL OR created_at <= %s FROM hub.guest_link WHERE id = %s"
+"""A link that signed in ends every other live link of its VM (`_LIVE_OF_VM`)."""
+_END = f"UPDATE hub.guest_link SET ended_at = %(now)s, end_reason = 'deleted' WHERE id IN ({_LIVE_OF_VM}) RETURNING id"
+"""The device deleted the VM: its live links end (`_LIVE_OF_VM`)."""
+_KEY = "SELECT public_key, ended_at IS NOT NULL OR created_at <= %s, device_id, vm_id FROM hub.guest_link WHERE id = %s"
+"""A report's link by its primary key: its key, whether it ended (or is older than `LINK_AGE_MAX`), and its device and
+VM, whose link lock the report takes before it writes (`health`)."""
 _HEALTH = (
     "UPDATE hub.guest_link SET seq = %(seq)s, heard_at = %(now)s, seen_at = %(now)s, uptime_s = %(uptime)s,"
     " jobs_running = %(jobs)s, helper_ok = %(helper)s WHERE id = %(id)s AND public_key IS NOT NULL AND seq < %(seq)s"
@@ -224,7 +241,10 @@ def end(connection: Connection, device: UUID, vm_id: str, *, now: datetime) -> d
 
 
 def health(connection: Connection, body: HealthRequest, *, now: datetime) -> dict[str, Any]:
-    """The guest's signed health report (module docstring, point 3)."""
+    """The guest's signed health report (module docstring, point 3). The write runs under the VM's link lock
+    (`_lock_vm`, never waited for), which every writer of the VM's rows holds (Review 2 of #2235 at 94bde651): a report
+    whose VM's lock is held is `429` with `Retry-After: 1`, and a report that writes nothing reads its link again under
+    the lock, so a link that ended or was superseded after the first read is `key_revoked`, never `nonce_replayed`."""
     link, oldest = UUID(body.link), now - LINK_AGE_MAX
     row = connection.execute(_KEY, (oldest, link)).fetchone()
     if row is None or row[0] is None:
@@ -241,6 +261,7 @@ def health(connection: Connection, body: HealthRequest, *, now: datetime) -> dic
         raise HubError("request_invalid")
     if abs(sent_at - now) > timedelta(seconds=TIME_WINDOW_SECONDS):
         raise HubError("time_skew")
+    _lock_vm(connection, row[2], row[3])
     taken = connection.execute(
         _HEALTH,
         {
@@ -253,8 +274,9 @@ def health(connection: Connection, body: HealthRequest, *, now: datetime) -> dic
             "oldest": oldest,
         },
     ).fetchone()
-    if taken is None:
-        raise HubError("nonce_replayed")
+    if taken is None:  # under the lock nothing changes the link any more: ended meanwhile, or a number taken before
+        again = connection.execute(_KEY, (oldest, link)).fetchone()
+        raise HubError("key_revoked" if again is not None and again[1] else "nonce_replayed")
     return {"report_s": REPORT_S}
 
 

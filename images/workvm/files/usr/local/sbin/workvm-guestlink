@@ -58,6 +58,16 @@ ENROLL_CONTEXT = "agent-guest-enroll/v1"
 HEALTH_CONTEXT = "agent-guest-health/v1"
 HUB_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
 CODE_RE = re.compile(r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
+LINK_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+"""The form of the hub's link ID (`contracts/common.json#/$defs/uuid`, a UUIDv7)."""
+REPORT_S = 30
+"""The one `report_s` both answer contracts allow (`const` in `contracts/api/guest-enroll.response.json` and
+`guest-health.response.json`): the hub's period, checked here, never chosen here. An answer that names another is
+outside the contract: a sign-in fails visibly, and a report keeps the last period the hub named and says so."""
+ENROLL_FIELDS = frozenset({"link", "report_s"})
+"""The fields of the answer of `POST /v1/guest/enroll`, all required and no other (the contract closes it)."""
+HEALTH_FIELDS = frozenset({"report_s"})
+"""The fields of the answer of `POST /v1/guest/health`, all required and no other (the contract closes it)."""
 STDIN_LIMIT = 4096
 CALL_SECONDS = 10
 """The bound of one request to the hub and of one call of a program here, so no step hangs the ask or a report."""
@@ -210,8 +220,8 @@ def _taken(answer: bytes) -> bytes | None:
         or not isinstance(link.get("hub"), str)
         or not HUB_RE.match(link["hub"])
         or not isinstance(link.get("link"), str)
-        or not isinstance(link.get("report_s"), int)
-        or link["report_s"] < 1
+        or not LINK_RE.match(link["link"])
+        or not _hubs_period(link.get("report_s"))
     ):
         raise RuntimeError("sign_in_answer")
     return kept.encode("utf-8")
@@ -300,9 +310,15 @@ def enroll(granted: dict, deadline: Deadline) -> bytes | None:
                 raise
             time.sleep(wait)
     link, period = found.get("link"), found.get("report_s")
-    if not isinstance(link, str) or type(period) is not int or period < 1:
-        raise RuntimeError("enroll_answer")
-    return json.dumps({"hub": hub, "link": link, "report_s": period}).encode("utf-8")
+    if set(found) != ENROLL_FIELDS or not isinstance(link, str) or not LINK_RE.match(link) or not _hubs_period(period):
+        raise RuntimeError("enroll_answer")  # outside the contract: the sign-in fails visibly, nothing is kept
+    return json.dumps({"hub": hub, "link": link, "report_s": REPORT_S}).encode("utf-8")
+
+
+def _hubs_period(period: object) -> bool:
+    """Whether `period` is the `report_s` the answer contracts allow: a JSON number equal to `REPORT_S` (`const`; a
+    boolean is no number there)."""
+    return type(period) in (int, float) and period == REPORT_S
 
 
 def _remove_leftovers() -> None:
@@ -363,9 +379,10 @@ def uptime_s() -> int:
         return int(float(handle.read().split()[0]))
 
 
-def report(link: dict) -> int:
-    """One signed report; the period of the hub's answer. An answer without a valid one (the contract requires
-    it) keeps the hub's figure the guest holds and says so (`decision_missing`): the guest decides no period."""
+def report(link: dict, period: int) -> int:
+    """One signed report; the period of the hub's answer. An answer outside its contract (no `report_s`, another
+    value than the contract's `REPORT_S`, or another field) keeps `period`, the last period the hub named, and says so
+    (`decision_missing`): the guest decides no period."""
     helper_ok, jobs_running = helper()
     seq, sent_at = next_seq(), datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
     uptime = uptime_s()
@@ -382,20 +399,19 @@ def report(link: dict) -> int:
         "sig": b64u(sign(text)),
     }
     found = post(link["hub"], "/v1/guest/health", body)
-    period = found.get("report_s")
-    if type(period) is int and period >= 1:
-        return period
+    if set(found) == HEALTH_FIELDS and _hubs_period(found["report_s"]):
+        return REPORT_S
     note("report_s_unreadable cause=decision_missing")
-    return int(link["report_s"])
+    return period
 
 
 def cmd_report() -> None:
     with open(LINK, encoding="utf-8") as handle:
         link = json.load(handle)
-    period = int(link["report_s"])
+    period = int(link["report_s"])  # the hub's period of the sign-in, checked against the contract when it was kept
     while True:
         try:
-            period = report(link)
+            period = report(link, period)
         except urllib.error.HTTPError as error:
             if error.code == 401 and _code_of(error) == "key_revoked":
                 note("link_ended")  # the hub ended the link with its VM: reports stop, the unit ends without failure

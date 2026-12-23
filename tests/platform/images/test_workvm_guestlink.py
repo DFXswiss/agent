@@ -230,16 +230,62 @@ def test_the_ask_signs_in_with_a_real_key_starts_the_unit_and_answers_like_the_h
         {"link": LINK},
         {"link": LINK, "report_s": 0},
         {"link": LINK, "report_s": True},
+        {"link": LINK, "report_s": 45},
+        {"link": LINK, "report_s": 45.0},
+        {"link": "x", "report_s": 30},
+        {"link": LINK.upper(), "report_s": 30},
+        {"report_s": 30},
+        {"link": LINK, "report_s": 30, "more": 1},
         refusal(404, "not_found"),
     ],
-    ids=["no-object", "no-json", "no-period", "zero-period", "boolean-period", "refused"],
+    ids=[
+        "no-object",
+        "no-json",
+        "no-period",
+        "zero-period",
+        "boolean-period",
+        "period-outside-the-contract",
+        "float-period-outside-the-contract",
+        "link-no-uuid",
+        "link-upper-case",
+        "no-link",
+        "extra-field",
+        "refused",
+    ],
 )
-def test_a_sign_in_the_hub_does_not_answer_right_still_answers_the_ask(guest: Guest, answer: Any) -> None:
+def test_a_sign_in_the_hub_does_not_answer_right_still_answers_the_ask(
+    guest: Guest, capsys: pytest.CaptureFixture[str], answer: Any
+) -> None:
+    """An answer of the sign-in outside its contract (`guest-enroll.response.json`: exactly a UUIDv7 `link` and
+    `report_s` 30; Review 2 of #2235 at 94bde651) keeps no link, says so, and the helper answers the ask."""
     guest.transport.answers["/v1/guest/enroll"] = [answer]
     guest.ask(GRANT)
     assert not (guest.state / "link.json").exists()
     assert guest.started == []
     assert guest.executed == [[str(guest.helper), "list"]]
+    assert "workvm-guestlink: link_failed error=" in capsys.readouterr().err
+
+
+def _contract(name: str) -> dict[str, Any]:
+    found = json.loads((WORKVM.parents[1] / "contracts" / name).read_text(encoding="utf-8"))
+    assert isinstance(found, dict)
+    return found
+
+
+def test_the_guests_forms_of_the_hubs_answers_are_the_contracts(guest: Guest) -> None:
+    """Review 2 of #2235 at 94bde651: the guest's copy of what it checks in the hub's answers (`REPORT_S`,
+    `ENROLL_FIELDS`, `HEALTH_FIELDS`, `LINK_RE`) is tied to the contracts here, so it decides no period of its own and a
+    change of a contract fails this test."""
+    enroll = _contract("api/guest-enroll.response.json")
+    health = _contract("api/guest-health.response.json")
+    assert enroll["properties"]["report_s"] == health["properties"]["report_s"] == {"const": guest.program.REPORT_S}
+    assert frozenset(enroll["properties"]) == frozenset(enroll["required"]) == guest.program.ENROLL_FIELDS
+    assert frozenset(health["properties"]) == frozenset(health["required"]) == guest.program.HEALTH_FIELDS
+    assert enroll["additionalProperties"] is False
+    assert health["additionalProperties"] is False
+    assert enroll["properties"]["link"] == {"$ref": "../common.json#/$defs/uuid"}
+    assert _contract("common.json")["$defs"]["uuid"]["pattern"] == guest.program.LINK_RE.pattern
+    assert store.REPORT_S == guest.program.REPORT_S  # the hub answers the one value the contract allows
 
 
 @pytest.mark.parametrize(
@@ -258,13 +304,13 @@ def test_a_report_is_signed_over_the_hubs_text_and_numbered_across_restarts(gues
     guest.set_helper('[{"state":"running"},{"state":"exited"},{"state":"running"}]')
     guest.ask(GRANT)
     link = json.loads((guest.state / "link.json").read_text(encoding="utf-8"))
-    assert guest.program.report(link) == 30
+    assert guest.program.report(link, link["report_s"]) == 30
     restarted = load()  # a new process of the unit reads the number kept in the state
     for name in ("STATE", "KEY", "LINK", "SEQ", "HELPER", "run", "sign", "public_key"):
         guest.monkeypatch.setattr(restarted, name, getattr(guest.program, name))
     guest.monkeypatch.setattr(restarted.urllib.request, "urlopen", guest.transport)
-    guest.transport.answers["/v1/guest/health"] = [{"report_s": 45}]
-    assert restarted.report(link) == 45  # the hub's period
+    guest.transport.answers["/v1/guest/health"] = [{"report_s": 30.0}]  # the contract's 30 as a JSON number
+    assert restarted.report(link, link["report_s"]) == 30  # the hub's period
     reports = guest.transport.bodies("/v1/guest/health")
     assert [body["seq"] for body in reports] == [1, 2]
     for body in reports:
@@ -276,20 +322,30 @@ def test_a_report_is_signed_over_the_hubs_text_and_numbered_across_restarts(gues
 @needs_openssl
 @pytest.mark.parametrize(
     "answer",
-    [{}, {"report_s": 0}, {"report_s": True}, {"report_s": "45"}, {"report_s": 45.0}],
-    ids=["missing", "zero", "boolean", "text", "float"],
+    [
+        {},
+        {"report_s": 0},
+        {"report_s": True},
+        {"report_s": "45"},
+        {"report_s": 45.0},
+        {"report_s": 45},
+        {"report_s": 20},
+        {"report_s": 30, "more": 1},
+    ],
+    ids=["missing", "zero", "boolean", "text", "float", "longer", "shorter", "extra-field"],
 )
-def test_a_report_answer_without_a_valid_period_keeps_the_hubs_figure_and_says_so(
+def test_a_report_answer_outside_its_contract_keeps_the_hubs_last_period_and_says_so(
     guest: Guest, capsys: pytest.CaptureFixture[str], answer: dict[str, object]
 ) -> None:
-    """Review 2 of #2235 at fb6ceffa (E-76, ADR-820 §4 and §5): the contract requires `report_s`; an answer without a
-    valid one keeps the figure the hub named before (kept with the link), and the guest says so as `decision_missing`
-    instead of taking it silently."""
+    """Review 2 of #2235 at fb6ceffa and 94bde651 (E-76, ADR-820 §4 and §5): the contract allows exactly `report_s` 30
+    and no other field; an answer outside it - no period, another value, also a longer or shorter one, or an added
+    field - keeps the period the hub named last (passed in by the loop) and says so as `decision_missing` instead of
+    taking it silently."""
     guest.ask(GRANT)
     link = json.loads((guest.state / "link.json").read_text(encoding="utf-8"))
     capsys.readouterr()
     guest.transport.answers["/v1/guest/health"] = [answer]
-    assert guest.program.report(link) == 30
+    assert guest.program.report(link, 30) == 30
     assert "workvm-guestlink: report_s_unreadable cause=decision_missing" in capsys.readouterr().err
 
 
@@ -303,7 +359,7 @@ def test_a_helper_that_does_not_answer_is_reported_so(guest: Guest, script: str,
     guest.ask(GRANT)
     guest.set_helper(script, code)
     link = json.loads((guest.state / "link.json").read_text(encoding="utf-8"))
-    guest.program.report(link)
+    guest.program.report(link, 30)
     [body] = guest.transport.bodies("/v1/guest/health")
     assert (body["helper_ok"], body["jobs_running"]) == (False, 0)
 
@@ -325,8 +381,11 @@ def test_the_report_loop_survives_failures_and_ends_when_the_hub_ended_the_link(
     guest.monkeypatch.setattr(guest.program.time, "sleep", slept.append)
     guest.program.cmd_report()  # returns: the hub ended the link
     assert len(guest.transport.bodies("/v1/guest/health")) == 6
-    assert slept == [30, 30, 30, 20, 20]  # the period the hub named last, also after a failure
+    # the period the hub named last, also after a failure and after an answer outside the contract (Review 2 of #2235
+    # at 94bde651: 20 is no `report_s` the contract allows, so the guest keeps 30 and says so)
+    assert slept == [30, 30, 30, 30, 30]
     errors = capsys.readouterr().err
+    assert "report_s_unreadable cause=decision_missing" in errors
     assert "report_failed error=URLError" in errors
     assert "report_failed status=503" in errors
     assert "report_failed error=JSONDecodeError" in errors
@@ -479,6 +538,36 @@ def test_delayed_refusals_and_then_a_slow_hub_end_the_sign_in_at_its_deadline(
     assert not (guest.state / "link.json").exists()
     assert guest.executed == [[str(guest.helper), "list"]]
     assert "link_failed error=URLError" in capsys.readouterr().err
+
+
+@needs_openssl
+def test_a_sign_in_whose_deadline_passed_between_two_steps_runs_no_further_step(
+    guest: Guest, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Review 2 of #2235 at 94bde651 (the branch `deadline` of `Deadline.left`): reading the public key takes the whole
+    deadline, so the next step's `left()` finds none left. Nothing is signed, no request is sent, no link is kept, the
+    failure is noted as the deadline's and the job helper answers the ask."""
+    clock = Clock(guest)
+    _ed25519_key(guest)
+    signed = tmp_path / "signed"
+
+    def slow_public_key(_seconds: float = 10) -> bytes:
+        clock.now = guest.program.ENROLL_DEADLINE_S  # the whole deadline is spent in this step
+        return bytes(32)
+
+    def signer(argv: list[str], _fds: tuple[int, ...]) -> Any:
+        signed.write_text("signed", encoding="ascii")  # written by the sign-in's child, seen here
+        return subprocess.CompletedProcess(argv, 0, bytes(64), b"")
+
+    guest.monkeypatch.setattr(guest.program, "public_key", slow_public_key)
+    guest.signer = signer
+    guest.ask(GRANT)
+    assert not signed.exists()  # the step after the deadline never ran
+    assert guest.transport.requests == []
+    assert not (guest.state / "link.json").exists()
+    assert guest.started == []
+    assert guest.executed == [[str(guest.helper), "list"]]
+    assert "link_failed error=RuntimeError deadline" in capsys.readouterr().err
 
 
 class Trickle(Answer):
@@ -692,6 +781,8 @@ def _answering(raw: bytes) -> Callable[[int, int, Any], None]:
         b'{"kept": "{\\"hub\\": 5, \\"link\\": \\"x\\", \\"report_s\\": 30}"}',
         b'{"kept": "{\\"hub\\": \\"https://agent.example.org\\", \\"link\\": 7, \\"report_s\\": 30}"}',
         b'{"kept": "{\\"hub\\": \\"https://agent.example.org\\", \\"link\\": \\"x\\", \\"report_s\\": \\"30\\"}"}',
+        json.dumps({"kept": json.dumps({"hub": HUB, "link": "x", "report_s": 30})}).encode(),
+        json.dumps({"kept": json.dumps({"hub": HUB, "link": LINK, "report_s": 45})}).encode(),
         b'{"kept": "' + b"a" * 70_000 + b'"}',
         b"",
     ],
@@ -704,6 +795,8 @@ def _answering(raw: bytes) -> Callable[[int, int, Any], None]:
         "hub-no-text",
         "link-no-text",
         "period-no-number",
+        "link-no-uuid",
+        "period-outside-the-contract",
         "over-64-kib",
         "empty",
     ],
@@ -747,7 +840,7 @@ def test_a_signing_failure_is_one_failed_report(guest: Guest) -> None:
     guest.state.mkdir()
     link = {"hub": HUB, "link": LINK, "report_s": 30}
     with pytest.raises(RuntimeError, match="sign"):
-        guest.program.report(link)
+        guest.program.report(link, 30)
     assert guest.transport.requests == []
 
 

@@ -39,6 +39,7 @@ import functools
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -51,7 +52,9 @@ from typing import Any
 
 from agent_runner import admission, bulkio, spawner, vm_size
 from agent_runner.billing import state as billing_state
+from agent_runner.crypto.ids import is_uuid7
 from agent_runner.errors import RunnerError
+from agent_runner.github.app_form import TIME_RE
 from agent_runner.metrics.device import lima_home
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.events import session_event
@@ -212,7 +215,26 @@ OWN_ASK_FORM = range(1, 3601)
 """The values the contract allows for `own_ask_max_s` of `GET /v1/device/guest-links` (its `minimum` and `maximum`,
 `contracts/api/device-guest-links.response.json`): the form of the hub's figure, which `own_ask_of` checks; it decides
 nothing, the figure itself is the hub's."""
-IMPOSSIBLE = "impossible"
+GUEST_STATES = frozenset({"live", "pending", "silent"})
+"""The states of a guest link the contract allows in an entry of `GET /v1/device/guest-links` (its `state` enum,
+`contracts/api/device-guest-links.response.json`, which the hub's `store.LinkState.state` answers): the device's copy of
+the contract's form, tied to the contract by `tests/platform/runner/workvm/test_guest_hub_link.py`; the hub decides
+which state a link has."""
+GUEST_ENTRY_FIELDS = frozenset({"vm_id", "link", "state", "enrolled"})
+"""The fields of an entry of `GET /v1/device/guest-links`: all required, no other (the contract closes the object)."""
+GUEST_LINKS_MAX = 128
+"""The entries of `links` the contract allows in one answer (its `maxItems`, the hub's `store.LINKS_MAX`)."""
+GUEST_VM_ID = re.compile(r"wvm-[0-9a-f]{8}")
+"""The form of a work VM's ID (`contracts/common.json#/$defs/workvm_id`), matched whole."""
+GUEST_GRANT_FIELDS = frozenset({"link", "code", "expires_at", "hub"})
+"""The fields of an answer of `POST /v1/device/guest-links`: all required, no other (the contract closes the object)."""
+GUEST_CODE = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
+"""The form of the single-use code: b64u of 32 bytes (`contracts/common.json#/$defs/b64u_32`), matched whole."""
+GUEST_HUB = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?")
+"""The form of the hub's origin of the answer (its `pattern`, matched whole; `GUEST_HUB_LENGTH` its `maxLength`)."""
+GUEST_HUB_LENGTH = 256
+"""The most characters of the hub's origin the contract allows (`maxLength`)."""
+IMPOSSIBLE ="impossible"
 """The hub's final answer to a work start that no device of its session can ever hold (WORK-DISK.md)."""
 IMPOSSIBLE_TEXT = "No device this session may use can ever hold the disk of this VM size. Ask for fewer cores."
 """The message of `IMPOSSIBLE` when the hub's answer names none."""
@@ -255,15 +277,46 @@ def own_ask_fault(answer: Mapping[str, Any]) -> str | None:
 
 
 def guest_entry_valid(item: object) -> bool:
-    """Whether one entry of the `links` of `GET /v1/device/guest-links` has the form its contract requires
-    (`contracts/api/device-guest-links.response.json`): an object with the text `vm_id` and `state` and the boolean
-    `enrolled`. The route is new with ML-06, so no hub answers without `enrolled`."""
+    """Whether one entry of the `links` of `GET /v1/device/guest-links` has exactly the form its contract requires
+    (`contracts/api/device-guest-links.response.json`, Review 2 of #2235 at 94bde651): an object of exactly the fields
+    `GUEST_ENTRY_FIELDS` (the contract closes it), a work VM ID (`wvm-<8 hex>`), a UUIDv7 `link`, a `state` of
+    `GUEST_STATES` and the boolean `enrolled`. The route is new with ML-06, so no hub answers another form."""
     return (
         isinstance(item, dict)
-        and isinstance(item.get("vm_id"), str)
-        and isinstance(item.get("state"), str)
-        and isinstance(item.get("enrolled"), bool)
+        and set(item) == GUEST_ENTRY_FIELDS
+        and isinstance(item["vm_id"], str)
+        and GUEST_VM_ID.fullmatch(item["vm_id"]) is not None
+        and is_uuid7(item["link"])
+        and isinstance(item["state"], str)
+        and item["state"] in GUEST_STATES
+        and isinstance(item["enrolled"], bool)
     )
+
+
+def guest_grant_valid(answer: object) -> bool:
+    """Whether an answer of `POST /v1/device/guest-links` has exactly the form its contract requires
+    (`contracts/api/device-guest-link.response.json`, Review 2 of #2235 at 94bde651): the fields `GUEST_GRANT_FIELDS`
+    and no other, a UUIDv7 `link`, the code as b64u of 32 bytes, the time `expires_at` and the hub's origin. Any other
+    answer raises in `HubLink.guest_link`, so no VM is handed a code or an address outside the contract."""
+    return (
+        isinstance(answer, Mapping)
+        and set(answer) == GUEST_GRANT_FIELDS
+        and is_uuid7(answer["link"])
+        and all(isinstance(answer[name], str) for name in ("code", "expires_at", "hub"))
+        and GUEST_CODE.fullmatch(answer["code"]) is not None
+        and TIME_RE.fullmatch(answer["expires_at"]) is not None
+        and len(answer["hub"]) <= GUEST_HUB_LENGTH
+        and GUEST_HUB.fullmatch(answer["hub"]) is not None
+    )
+
+
+def guest_links_of(answer: Mapping[str, Any]) -> list[dict[str, Any]] | None:
+    """The `links` of an answer of `GET /v1/device/guest-links` when the list and every entry have the contract's form
+    (a list of at most `GUEST_LINKS_MAX` entries, each `guest_entry_valid`); None for any other form."""
+    links = answer.get("links")
+    if not isinstance(links, list) or len(links) > GUEST_LINKS_MAX:
+        return None
+    return links if all(guest_entry_valid(item) for item in links) else None
 
 
 class HubLink:
@@ -329,6 +382,8 @@ class HubLink:
             if exc.status == 404:
                 return None
             raise
+        if not guest_grant_valid(found):  # never hand a VM a code or an address outside the contract
+            raise HubTransportError("guest_link_invalid")
         return json.dumps({"hub": found["hub"], "code": found["code"]}, separators=(",", ":")).encode("ascii")
 
     async def guest_end(self, vm: WorkVm) -> None:
@@ -353,8 +408,8 @@ class HubLink:
             if exc.status == 404:
                 return {}
             raise
-        links = answer.get("links")
-        if not isinstance(links, list) or not all(guest_entry_valid(item) for item in links):
+        links = guest_links_of(answer)
+        if links is None:
             raise HubTransportError("guest_links_invalid")
         own_ask, fault = own_ask_of(answer), own_ask_fault(answer)
         return {

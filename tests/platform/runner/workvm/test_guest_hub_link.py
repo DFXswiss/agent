@@ -79,14 +79,45 @@ def _run(coroutine: Any) -> Any:
 POST = "POST /v1/device/guest-links"
 GET = "GET /v1/device/guest-links"
 END = "POST /v1/device/guest-links/end"
+REPO_ROOT = Path(__file__).resolve().parents[4]
+LINK_A = "0193f3a4-0000-7000-8000-00000000000a"
+LINK_B = "0193f3a4-0000-7000-8000-00000000000b"
+LINK_C = "0193f3a4-0000-7000-8000-00000000000c"
+CODE = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+"""b64u of the 32 bytes 0 to 31: a code of the contract's form."""
+GRANT = {"link": LINK_A, "code": CODE, "expires_at": "2026-12-23T12:10:00.000Z", "hub": "https://agent.example.org"}
+"""An answer of `POST /v1/device/guest-links` of exactly the contract's form."""
+
+
+def _contract(name: str) -> dict[str, Any]:
+    found = json.loads((REPO_ROOT / "contracts" / "api" / name).read_text(encoding="utf-8"))
+    assert isinstance(found, dict)
+    return found
+
+
+def test_the_devices_forms_of_the_guest_link_answers_are_the_contracts() -> None:
+    """Review 2 of #2235 at 94bde651: the device's copy of the forms it checks (`service.GUEST_STATES`,
+    `GUEST_ENTRY_FIELDS`, `GUEST_LINKS_MAX`, `GUEST_GRANT_FIELDS`, `GUEST_HUB_LENGTH`) is tied to the contracts here,
+    so a change of a contract fails this test instead of leaving the device on an older form."""
+    links = _contract("device-guest-links.response.json")["properties"]["links"]
+    entry = links["items"]
+    assert frozenset(entry["properties"]["state"]["enum"]) == service.GUEST_STATES
+    assert frozenset(entry["properties"]) == frozenset(entry["required"]) == service.GUEST_ENTRY_FIELDS
+    assert entry["additionalProperties"] is False
+    assert links["maxItems"] == service.GUEST_LINKS_MAX
+    grant = _contract("device-guest-link.response.json")
+    assert frozenset(grant["properties"]) == frozenset(grant["required"]) == service.GUEST_GRANT_FIELDS
+    assert grant["additionalProperties"] is False
+    assert grant["properties"]["hub"]["maxLength"] == service.GUEST_HUB_LENGTH
+    assert grant["properties"]["hub"]["pattern"] == f"^{service.GUEST_HUB.pattern}$"
 
 
 def test_a_link_is_asked_for_with_the_vm_and_answered_as_the_stdin_of_the_ask() -> None:
-    hub = Hub(**{POST: {"link": "x", "code": "C0de", "expires_at": "t", "hub": "https://agent.example.org"}})
+    hub = Hub(**{POST: GRANT})
     found = _run(_link(hub).guest_link(VM))
     assert hub.requests == [("POST", "/v1/device/guest-links", {"vm_kind": "work", "vm_id": VM.id})]
-    assert found == b'{"hub":"https://agent.example.org","code":"C0de"}'
-    assert json.loads(found) == {"hub": "https://agent.example.org", "code": "C0de"}  # nothing else reaches the VM
+    assert found == f'{{"hub":"https://agent.example.org","code":"{CODE}"}}'.encode("ascii")
+    assert json.loads(found) == {"hub": "https://agent.example.org", "code": CODE}  # nothing else reaches the VM
 
 
 def test_a_hub_without_the_route_gives_no_link_and_any_other_refusal_raises() -> None:
@@ -95,15 +126,59 @@ def test_a_hub_without_the_route_gives_no_link_and_any_other_refusal_raises() ->
         _run(_link(Hub(**{POST: HubRefusal(403, "forbidden")})).guest_link(VM))
     with pytest.raises(HubTransportError):
         _run(_link(Hub(**{POST: HubTransportError("hub_unreachable")})).guest_link(VM))
-    with pytest.raises(KeyError):  # an answer without the code is no link
-        _run(_link(Hub(**{POST: {"link": "x"}})).guest_link(VM))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"code": None},
+        {"link": None},
+        {"expires_at": None},
+        {"hub": None},
+        {"more": "x"},
+        {"link": "x"},
+        {"code": CODE[:-1]},
+        {"code": CODE[:-1] + "B"},
+        {"code": 7},
+        {"expires_at": "2026-12-23T12:10:00Z"},
+        {"hub": "ftp://agent.example.org"},
+        {"hub": "https://agent.example.org/path"},
+        {"hub": "https://" + "a" * 249},
+    ],
+    ids=[
+        "no-code",
+        "no-link",
+        "no-expiry",
+        "no-hub",
+        "extra-field",
+        "link-no-uuid",
+        "code-short",
+        "code-no-32-bytes",
+        "code-no-text",
+        "expiry-no-milliseconds",
+        "hub-other-scheme",
+        "hub-with-path",
+        "hub-too-long",
+    ],
+)
+def test_a_link_answer_outside_its_form_raises_and_hands_the_vm_nothing(change: dict[str, object]) -> None:
+    """Review 2 of #2235 at 94bde651 (the sweep for partial checks of the hub's answers): an answer of
+    `POST /v1/device/guest-links` the contract does not allow - a field missing (`None` here removes it) or added, or
+    one of another form - raises, so the health pass logs it (`guest_link_unread`), and no VM gets its code or its
+    address."""
+    answer = {name: value for name, value in {**GRANT, **change}.items() if value is not None}
+    with pytest.raises(HubTransportError, match="guest_link_invalid"):
+        _run(_link(Hub(**{POST: answer})).guest_link(VM))
+    assert service.guest_grant_valid(answer) is False
+    assert service.guest_grant_valid(GRANT) is True
+    assert service.guest_grant_valid([GRANT]) is False
 
 
 def test_the_states_are_read_per_vm_with_their_enrollment() -> None:
     answer = {
         "links": [
-            {"vm_id": "wvm-0a1b2c3d", "link": "a", "state": "live", "enrolled": True},
-            {"vm_id": "wvm-1b2c3d4e", "link": "b", "state": "pending", "enrolled": False},
+            {"vm_id": "wvm-0a1b2c3d", "link": LINK_A, "state": "live", "enrolled": True},
+            {"vm_id": "wvm-1b2c3d4e", "link": LINK_B, "state": "pending", "enrolled": False},
         ],
         "report_s": 30,
     }
@@ -115,24 +190,70 @@ def test_the_states_are_read_per_vm_with_their_enrollment() -> None:
     assert hub.requests == [("GET", "/v1/device/guest-links", None)]
 
 
+ENTRY = {"vm_id": "wvm-2c3d4e5f", "link": LINK_C, "state": "silent", "enrolled": True}
+"""An entry of `links` of exactly the contract's form."""
+
+
 @pytest.mark.parametrize(
-    "entry",
+    "change",
     [
-        {"vm_id": "wvm-2c3d4e5f", "link": "c", "state": "silent"},
-        {"vm_id": "wvm-2c3d4e5f", "link": "c", "state": "silent", "enrolled": "yes"},
-        {"vm_id": 7, "state": "live", "enrolled": True},
-        {"vm_id": "wvm-2c3d4e5f", "state": 3, "enrolled": True},
-        "live",
+        {"enrolled": None},
+        {"link": None},
+        {"vm_id": None},
+        {"state": None},
+        {"more": "x"},
+        {"enrolled": "yes"},
+        {"vm_id": 7},
+        {"vm_id": "wvm-2C3D4E5F"},
+        {"vm_id": "vm-2c3d4e5f"},
+        {"link": "c"},
+        {"link": "0193f3a4-0000-4000-8000-00000000000c"},
+        {"link": 7},
+        {"state": 3},
+        {"state": "dead"},
+        {"state": ["live"]},
     ],
-    ids=["no-enrolled", "enrolled-no-boolean", "vm-id-no-text", "state-no-text", "no-object"],
+    ids=[
+        "no-enrolled",
+        "no-link",
+        "no-vm-id",
+        "no-state",
+        "extra-field",
+        "enrolled-no-boolean",
+        "vm-id-no-text",
+        "vm-id-upper-case",
+        "vm-id-of-another-kind",
+        "link-no-uuid",
+        "link-no-uuid7",
+        "link-no-text",
+        "state-no-text",
+        "state-unknown",
+        "state-no-scalar",
+    ],
 )
-def test_an_entry_outside_its_form_fails_the_whole_read(entry: object) -> None:
-    """Review 2 of #2235 at fb6ceffa (E-76, ADR-820 §4 and §5): an entry the contract does not allow is never left out
-    silently (its VM would look unlinked and be asked for a new link): the read fails, and the health pass logs it as
-    `guest_states_unread` and asks for no link in that pass."""
-    good = {"vm_id": "wvm-0a1b2c3d", "link": "a", "state": "live", "enrolled": True}
+def test_an_entry_outside_its_form_fails_the_whole_read(change: dict[str, object]) -> None:
+    """Review 2 of #2235 at fb6ceffa and 94bde651 (E-76, ADR-820 §4 and §5): an entry the contract does not allow - a
+    field missing (`None` here removes it) or added, or one of another form - is never left out silently (its VM would
+    look unlinked and be asked for a new link): the read fails, and the health pass logs it as `guest_states_unread`
+    and asks for no link in that pass."""
+    good = {"vm_id": "wvm-0a1b2c3d", "link": LINK_A, "state": "live", "enrolled": True}
+    entry = {name: value for name, value in {**ENTRY, **change}.items() if value is not None}
+    assert service.guest_entry_valid(ENTRY) is True
+    assert service.guest_entry_valid(entry) is False
     with pytest.raises(HubTransportError):
         _run(_link(Hub(**{GET: {"links": [good, entry], "report_s": 30, "own_ask_max_s": 600}})).guest_states())
+
+
+def test_an_entry_that_is_no_object_and_too_many_entries_fail_the_whole_read() -> None:
+    """Review 2 of #2235 at 94bde651: an entry that is no object, and more entries than the contract's `maxItems`, fail
+    the read as well."""
+    with pytest.raises(HubTransportError):
+        _run(_link(Hub(**{GET: {"links": [ENTRY, "live"], "own_ask_max_s": 600}})).guest_states())
+    many = [{**ENTRY, "vm_id": f"wvm-{number:08x}"} for number in range(service.GUEST_LINKS_MAX + 1)]
+    with pytest.raises(HubTransportError):
+        _run(_link(Hub(**{GET: {"links": many, "own_ask_max_s": 600}})).guest_states())
+    states = _run(_link(Hub(**{GET: {"links": many[:-1], "own_ask_max_s": 600}})).guest_states())
+    assert len(states) == service.GUEST_LINKS_MAX
 
 
 @pytest.mark.parametrize(
@@ -159,8 +280,8 @@ def test_each_state_carries_the_hubs_own_ask_bound_of_the_answer() -> None:
     carries exactly it; the device has no figure of its own."""
     answer = {
         "links": [
-            {"vm_id": "wvm-0a1b2c3d", "link": "a", "state": "live", "enrolled": True},
-            {"vm_id": "wvm-1b2c3d4e", "link": "b", "state": "silent", "enrolled": True},
+            {"vm_id": "wvm-0a1b2c3d", "link": LINK_A, "state": "live", "enrolled": True},
+            {"vm_id": "wvm-1b2c3d4e", "link": LINK_B, "state": "silent", "enrolled": True},
         ],
         "report_s": 30,
         "own_ask_max_s": 600,
@@ -197,7 +318,7 @@ def test_an_own_ask_bound_outside_the_contract_is_none_and_named_as_unreadable(
     assert service.own_ask_fault({"links": [], "own_ask_max_s": value}) == fault
     assert service.own_ask_of({"links": []}) is None
     assert service.own_ask_fault({"links": []}) == "missing"
-    live = {"vm_id": "wvm-0a1b2c3d", "link": "a", "state": "live", "enrolled": True}
+    live = {"vm_id": "wvm-0a1b2c3d", "link": LINK_A, "state": "live", "enrolled": True}
     answer = {"links": [live], "own_ask_max_s": value}
     states = _run(_link(Hub(**{GET: answer})).guest_states())
     expected = GuestState(state="live", enrolled=True, own_ask_max_s=found, own_ask_fault=fault)

@@ -19,6 +19,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from agent_hub.launcher.models import Time, Uuid7
+
 SCHEMA_ENROLL = "guest-enroll/v1"
 SCHEMA_HEALTH = "guest-health/v1"
 VM_KINDS = ("work",)
@@ -27,15 +29,7 @@ JOBS_MAX = 50
 """Jobs of the job helper one report counts at most: its `list` answers the last 50 (13-work-vm.md section 5)."""
 
 VmId = Annotated[str, StringConstraints(pattern=r"^wvm-[0-9a-f]{8}$")]
-Uuid7 = Annotated[
-    str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
-]
-Time = Annotated[
-    str,
-    StringConstraints(
-        pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$"
-    ),
-]
+"""The work VM's ID (`common.json#/$defs/workvm_id`); `Uuid7` and `Time` are the launcher's identical field types."""
 Key32 = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")]
 """b64u of 32 bytes: an Ed25519 public key or an enrollment code."""
 Signature = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{85}[AQgw]$")]
