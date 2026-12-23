@@ -325,7 +325,7 @@ jobs:
           exit 1
 
   # a run cancelled after the jobs before `pytest` ended but before it started leaves no pending status (ADR-2111,
-  # amendment of 2026-12-23): this job runs in every dispatched run and posts `error` only when the run was cancelled
+  # amendment of 2026-12-23): this job runs in every dispatched run and posts `error` when the aggregator was skipped
   cancelled:
     name: cancelled run
     needs: [pytest]
@@ -337,7 +337,7 @@ jobs:
     timeout-minutes: 2
     steps:
       - name: Report the cancelled run as a commit status
-        if: cancelled() && github.event_name == 'workflow_dispatch'
+        if: needs.pytest.result == 'skipped' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: test (workflow_dispatch)

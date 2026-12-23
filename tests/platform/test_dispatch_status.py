@@ -92,9 +92,9 @@ HEAVY = [(name, job_name) for name, jobs in sorted(ds.HEAVY_STEPS.items()) for j
 @pytest.mark.parametrize(("name", "job_name"), HEAVY)
 def test_a_heavy_job_posts_its_suite_s_status_first_and_last(name: str, job_name: str) -> None:
     job = load(name)["jobs"][job_name]
-    context, kinds = ds.HEAVY_STEPS[name][job_name]
+    _context, kinds = ds.HEAVY_STEPS[name][job_name]
     workdir = ds.needs_workdir(job)
-    expected = {kind: ds.status_step(kind, context, workdir=workdir) for kind in kinds}
+    expected = {kind: ds.heavy_step(name, job_name, kind, workdir=workdir) for kind in kinds}
     steps = job["steps"]
     if "start" in expected:
         assert steps[0] == expected["start"]
@@ -128,7 +128,11 @@ def test_every_job_of_a_heavy_suite_takes_part_and_its_aggregator_decides(name: 
         # every other job posts `error` when the run is cancelled, so a cancelled run leaves no pending status where a
         # job ran
         others = set(ds.HEAVY_STEPS[name]) - {aggregator}
-        assert all("cancel" in ds.HEAVY_STEPS[name][job][1] for job in others)
+        assert all("cancel" in ds.HEAVY_STEPS[name][job][1] for job in others - {ds.CANCELLED_JOB})
+        assert ds.HEAVY_STEPS[name][ds.CANCELLED_JOB][1] == ("skipped",)
+        # the step reads the aggregator's result: `cancelled()` in a job that starts after the cancel is false
+        assert jobs[ds.CANCELLED_JOB]["steps"][0]["if"] == f"needs.{aggregator}.result == 'skipped' && {ds.DISPATCH}"
+        assert jobs[ds.CANCELLED_JOB]["steps"][0]["env"]["RESULT"] == "cancelled"
     else:
         # one context per job: each posts pending first and its own result last
         assert all(set(kinds) == {"start", "final"} for _context, kinds in ds.HEAVY_STEPS[name].values())
@@ -163,7 +167,9 @@ def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispat
             for step in status_steps(job):
                 found += 1
                 assert step["run"] == ds.STATUS_RUN, path.name
-                assert step["if"] in {condition for _name, condition, _result in ds.STEPS.values()}, path.name
+                conditions = {condition for _name, condition, _result in ds.STEPS.values()}
+                conditions |= {ds.skipped_condition(name) for name in ds.AGGREGATORS}
+                assert step["if"] in conditions, path.name
                 assert step["if"].endswith(ds.DISPATCH), path.name
     expected = 2 * len(ds.LIGHT_CONTEXTS) + sum(
         len(kinds) for jobs in ds.HEAVY_STEPS.values() for _c, kinds in jobs.values()

@@ -75,7 +75,7 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
         "shard": ("test (workflow_dispatch)", ("start", "cancel")),
         "timing": ("test (workflow_dispatch)", ("start", "cancel")),
         "pytest": ("test (workflow_dispatch)", ("final",)),
-        "cancelled": ("test (workflow_dispatch)", ("cancel",)),
+        "cancelled": ("test (workflow_dispatch)", ("skipped",)),
     },
     "platform-runner.yml": {
         "plan": ("platform-runner (workflow_dispatch)", ("start", "cancel")),
@@ -83,7 +83,7 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
         "realhub": ("platform-runner (workflow_dispatch)", ("cancel",)),
         "timing": ("platform-runner (workflow_dispatch)", ("cancel",)),
         "combine": ("platform-runner (workflow_dispatch)", ("final",)),
-        "cancelled": ("platform-runner (workflow_dispatch)", ("cancel",)),
+        "cancelled": ("platform-runner (workflow_dispatch)", ("skipped",)),
     },
     "platform-guest-linux.yml": {
         "guest-linux": ("platform-guest-linux / guest-linux (workflow_dispatch)", ("start", "final")),
@@ -97,7 +97,7 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
         "vitest": ("platform-web-e2e (workflow_dispatch)", ("start", "cancel")),
         "shard": ("platform-web-e2e (workflow_dispatch)", ("start", "cancel")),
         "merge": ("platform-web-e2e (workflow_dispatch)", ("final",)),
-        "cancelled": ("platform-web-e2e (workflow_dispatch)", ("cancel",)),
+        "cancelled": ("platform-web-e2e (workflow_dispatch)", ("skipped",)),
     },
 }
 """Each heavy suite's jobs with their context and status steps: a suite with an aggregator (`pytest`, `combine`,
@@ -121,13 +121,30 @@ CANCELLED_JOB = "cancelled"
 before the aggregator ended but before the aggregator started skips the aggregator, and no job of the suite runs any
 more to post its `cancel` step, so the `pending` its first jobs posted would stay on the head until a new run. This job
 needs the aggregator and runs in every dispatched run (`always()`), also a cancelled one, so it never stands skipped
-next to a passed suite; its one step is the pinned `cancel` step, which posts `error` (`cancelled`) only when the run
-was cancelled. It covers a suite's own run and the run the release suites call alike."""
+next to a passed suite. Its one step (kind `skipped`) is the `cancel` step with another condition: the aggregator was
+skipped, which happens only when the run was cancelled before it started (its one condition is `!cancelled()`). A
+job that starts after the cancel does not see it in `cancelled()`, since that function reads the job's own status;
+the aggregator's result is set before this job starts. It covers a suite's own run and the run the release suites
+call alike."""
+
+
+def skipped_condition(name: str) -> str:
+    """The condition of the step of kind `skipped` in the suite file `name`: its aggregator was skipped."""
+    return f"needs.{AGGREGATORS[name]}.result == 'skipped' && {DISPATCH}"
+
+
+def heavy_step(name: str, job_name: str, kind: str, *, workdir: bool = False) -> dict[str, Any]:
+    """The exact status step of `kind` of the job `job_name` of the heavy suite file `name`: kind `skipped` is the
+    `cancel` step on the condition `skipped_condition`."""
+    context = HEAVY_STEPS[name][job_name][0]
+    if kind != "skipped":
+        return status_step(kind, context, workdir=workdir)
+    step = status_step("cancel", context, workdir=workdir)
+    return {**step, "if": skipped_condition(name)}
 
 
 def cancelled_job(name: str) -> dict[str, Any]:
     """The job `CANCELLED_JOB` of the heavy suite file `name`, as the YAML loads it."""
-    context = HEAVY_STEPS[name][CANCELLED_JOB][0]
     return {
         "name": "cancelled run",
         "needs": [AGGREGATORS[name]],
@@ -135,7 +152,7 @@ def cancelled_job(name: str) -> dict[str, Any]:
         "runs-on": "ubuntu-latest",
         "permissions": dict(PERMISSIONS),
         "timeout-minutes": 2,
-        "steps": [status_step("cancel", context)],
+        "steps": [heavy_step(name, CANCELLED_JOB, "skipped")],
     }
 
 
