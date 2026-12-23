@@ -27,7 +27,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/shell/Nav.tsx': { count: 1, reason: 'navigation entries of the registry (a handful)' },
   'src/ui/shell/MoreNav.tsx': { count: 1, reason: 'remaining navigation entries of the registry (a handful)' },
   'src/ui/shell/CategoryNav.tsx': { count: 1, reason: 'the pages of one category of the navigation (a handful)' },
-  'src/ui/shell/Header.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
+  'src/ui/shell/HeaderSignedIn.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/UseEditor.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/screens/github-pull/PullDeepLinkScreen.tsx': {
@@ -390,7 +390,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/claude-items/mac.state.tsx': { count: 1, reason: 'the at most four fixed lines of one Mac state' },
   'src/ui/browser/ClaudeState.tsx': { count: 1, reason: 'the at most four fixed lines of one browser state' },
   'src/ui/countdown/CountdownPanel.tsx': { count: 1, reason: 'the fixed steps of the countdown' },
-  'src/ui/shell/header/bell.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/notifications.ts)' },
+  'src/ui/shell/bell/Bell.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/notifications.ts)' },
   'src/ui/shell/header/credentials.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/credentials.ts)' },
   'src/ui/settings/sections/model-quotas/index.tsx': {
     count: 1,
@@ -501,6 +501,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the closed lists of a type in its dialog: native <option>s of the three levels and of the eight colours, and ' +
       'the sixteen icon codes as radio buttons',
+  },
+  'src/ui/screens/topic-settings/TopicSettingsScreen.tsx': {
+    count: 1,
+    reason:
+      'the closed list of the dialog that adds a type to a topic: native <option>s of the types its list does not ' +
+      'name yet (at most the five built-in types and the 50 live own types)',
   },
 
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },

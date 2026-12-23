@@ -452,6 +452,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
     # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
     TableRule("merge_operation", "wg_id = ANY(%(wgs)s)", append_only=True),
+    # the cases of the moved-target check, every step append-only (ADR-1316 P9b, 20261221212136_moved_target_event)
+    TableRule("moved_target_event", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("merge_freeze", "org_id = %(org)s"),
     # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
     TableRule("merge_manager", "org_id = %(org)s"),
@@ -649,6 +651,8 @@ RULES: tuple[TableRule, ...] = (
     # the merge state of a link and the conflict notice that waits for a session (ADR-608): after their link
     TableRule("pr_link_watch", WG_ROWS),
     TableRule("pr_link_notice", WG_ROWS),
+    # the hub's own outcome of a link beside the booked one (ADR-1316 P8, `tasks.hub_outcomes`): after its link
+    TableRule("pr_link_outcome_compare", WG_ROWS),
     # auto-merge (ADR-695 section 10): the setting of a link and the hub's decision state, after their link
     TableRule("pr_link_auto_merge", WG_ROWS),
     TableRule("auto_merge_state", WG_ROWS),
@@ -677,6 +681,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("ui_health_daily", ALL_ROWS),
     # ... and their slots, which concurrent reports add to (20261219013056_ui_health_slot), likewise
     TableRule("ui_health_slot", ALL_ROWS),
+    # the changes of the outcome comparison's kinds per UTC day (ADR-1316 P8), hub-wide counts of kinds and kept (E-66)
+    TableRule("pr_link_outcome_compare_day", ALL_ROWS),
     # what the hub deleted or overwrote (rule E-66, `HISTORY_ROWS`)
     TableRule("row_history", HISTORY_ROWS, append_only=True, columns=HISTORY_EXPORT),
     TableRule("audit", ALL_ROWS, append_only=True),
@@ -725,6 +731,14 @@ EXCLUDED: Mapping[str, str] = {
         "the relay's position in github_delivery_raw (ADR-1937 section 4.5), which no export carries: a restored hub"
         " starts at 0 against an empty table"
     ),
+    "gh_hook_health": (
+        "how far the hub compared the list of deliveries of each GitHub webhook (ADR-2032 S1): no org's data; a"
+        " restored hub's first walk of each hook starts at its newest stored delivery, or the pass, less 600 s"
+    ),
+    "gh_delivery_gap": (
+        "the listed GitHub deliveries the hub did not hold, of every hooked owner (ADR-2032 S1): no org's data, like"
+        " github_delivery_raw, which no export carries either"
+    ),
     "hub_start": (
         "the starts and orderly stops of the hub process (agent_hub.health.restarts), no org's data: a restored hub"
         " starts its own record anew; the hub's backup of its database holds them"
@@ -756,6 +770,11 @@ EXCLUDED: Mapping[str, str] = {
         "the totals of an organization's accounts and access the job orgs.access_totals counts (migration"
         " 20261219165512_org_access_totals, ADR-1811), derived from the members, passkeys, agents and sessions: a"
         " restored hub counts again when an admin asks, and until then the first page says it counts"
+    ),
+    "pr_link_outcome_compare_cycle": (
+        "the newest complete cycle of the outcome comparison (ADR-1316 P8, migration"
+        " 20261223040233_pr_outcome_compare), a position of the hub's job: no org's data; a restored hub's next"
+        " complete cycle writes it again"
     ),
     "audit_verify": (
         "the hub-wide stored verification of the audit chain (migration 20261215151724_audit_verify), derived from"

@@ -8,6 +8,7 @@
 // each for the list (`useRowInfo` plus the attention map); rows are memoized on their content. The title search loads
 // at most `SCAN_PAGES` further pages per request and then says how many tasks were searched (`scan.ts`); "My tasks" is
 // a hub filter of the list key (`core/tasks/filters.ts`), complete without a scan.
+import '../../../core/i18n/lazy/home';
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import type { ListId } from '../../../core/lists/ids';

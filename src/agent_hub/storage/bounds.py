@@ -575,6 +575,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pr_link": ("entity", "one per pull request of a task"),
         "pr_link_watch": ("entity", "at most one per pull-request link (cascade)"),
         "pr_link_notice": ("entity", "at most one per pull-request link (cascade)"),
+        "pr_link_outcome_compare": ("entity", "at most one per pull-request link (cascade, ADR-1316 P8)"),
+        "pr_link_outcome_compare_cycle": ("latest", "one row: the newest complete cycle of the outcome comparison"),
+        "pr_link_outcome_compare_day": (
+            "record",
+            "the changes of the outcome comparison's kinds per UTC day and kind, at most five rows a day (ADR-1316 P8)",
+        ),
         "pr_link_auto_merge": ("entity", "at most one per pull-request link (cascade, ADR-695)"),
         "auto_merge_state": ("entity", "at most one per pull-request link (cascade, ADR-695)"),
         "pr_fix_setting": ("entity", "at most one per pull request of the central state (ADR-1088)"),
@@ -623,6 +629,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "the pinned answer of a session's github.merge, one per accepted operation, kept by decision (E-66,"
             " ADR-1905), append-only",
+        ),
+        "moved_target_event": (
+            "record",
+            "one per step of a case of the moved-target check: a guest's report of a matched turn end of a main"
+            " session, the hub's one decision and at most one delivery, kept by decision (E-66, ADR-1316 P9b),"
+            " append-only",
         ),
         "merge_freeze": ("latest", "one per organization: its merge freeze (ADR-1660)"),
         "access_pending": (
@@ -779,6 +791,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_hook_delivered": (
             "latest",
             "one row per GitHub hook with a row in the feed: its deliveries and newest one, kept by the feed's write",
+        ),
+        "gh_hook_health": ("latest", "one row per GitHub webhook whose list of deliveries the hub compares (ADR-2032)"),
+        "gh_delivery_gap": (
+            "record",
+            "one row per listed GitHub delivery the hub did not hold, closed once and never deleted (ADR-2032 S1,"
+            " E-66): it grows with the deliveries GitHub could not deliver and the refusals of the webhook route",
         ),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),

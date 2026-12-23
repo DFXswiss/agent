@@ -335,6 +335,10 @@
           "type": "boolean",
           "description": "ADR-1516 section 11 (contracts/changes/PULLS-AGE-FILTER.md): the one page /o/:org/pulls offers the age filter All, > 24h, > 3d, > 7d at its top, and the reads of the page take the query age (24h, 3d, 7d): open-counts, open-list, open-history and the workgroup's pr-links; GET /v1/orgs/{org}/pulls/open-all takes 24h, 3d or 7d as its age instead of day, week and month, the other set refused at /age; off, the query is no parameter of the first four routes and open-all keeps day, week and month; absent from a hub older than the feature, which a client reads as off"
         },
+        "github_delivery_ledger": {
+          "type": "boolean",
+          "description": "ADR-2032 S1: the job deliveryledger.compare compares the list of deliveries of every App webhook the hub may list with the stored deliveries and records the missing ones as gaps, asking GitHub for nothing, and the route GET /v1/platform/github-mirror shows the hook health; absent from a hub older than the feature, which a client reads as off"
+        },
         "placement_free_figure": {
           "type": "boolean",
           "description": "ADR-2020 D-2020-15, package ML-22: on, every placement orders devices of equal occupancy by their stored free figure (the freer first) while every eligible device has one, and a new session's room on a device with a figure also holds the expected 1-core work VM of every session placed there; off, the placement is as before; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
@@ -366,6 +370,10 @@
         "github_write_echo": {
           "type": "boolean",
           "description": "ADR-2032 S1b: the hub matches each of its own writes at GitHub to the webhook delivery that echoes it and measures in its monitoring how long the echo takes and how often it is late or missing, in comparison only; no read is switched off and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pr_outcomes_compare": {
+          "type": "boolean",
+          "description": "ADR-1316 P8, first slice: the hub's job derives the outcome of every covered link - a link a session made for which the watch serves its reader's state, also a closed task's link an open task adopted - and keeps it beside the booked outcome with the kind of their difference and the day's count of each new kind; it books, closes and answers nothing; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [
