@@ -77,7 +77,8 @@ OTHER_BRACES = {
     "20261223094944_task_counts_kept": "'^[A-Za-z][A-Za-z0-9_]{0,63}$'",
     # the quantifiers of the commits of the mirror's check runs, statuses, workflow runs and reasons (ADR-2032 S4)
     "20261223164829_github_mirror_checks": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
-    # the closed form of a work VM's ID and the same check widened again for the guest's link (ML-06, first part)
+    # the closed form of a work VM's ID and the check of the waiting audit rows widened again for the guest's link
+    # (ML-06, first part), keeping the launcher's routes
     "20261223113814_guest_link": "'/v1/device/launcher/orders/{id}/result'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
