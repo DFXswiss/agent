@@ -807,7 +807,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Amended on 2026-12-23 (#2318): `head_checks` reads the projector's position before and after a commit's rows and answers `unknown` with the reason `moved` when the position changed visibly between the two reads.
   Under READ COMMITTED each statement reads a snapshot of its own, so a step of the projector committed between the reads is seen by the last read.
   A caller already in a REPEATABLE READ transaction reads one snapshot, so its answer is of one state, without detecting a later commit.
-  This holds before any reader uses `head_checks` and before the switch `github_mirror_checks_model` goes on in stg or prd.
+  This change must be on develop before any reader uses `head_checks` and before the switch `github_mirror_checks_model` goes on in stg or prd.
 
 ### S5: refs, commits, installations
 

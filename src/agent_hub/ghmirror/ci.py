@@ -90,18 +90,21 @@ of `head_checks` reads a snapshot of its own, so the rows could mix the states b
 give a state no step ever had. A rebuild that started between `POSITION` and the rows - and cleared or replayed some of
 them - shows as a rebuild requested, clearing or replaying, or, when it ended meanwhile, as one more started rebuild
 (`checks_rebuilds`, counted by `rebuild.START`): the answer is then `unknown` with the reason `rebuilding`.
-A change of the position (`seq`) visible between the two reads of it means a projector step committed in between,
-which the last read sees under READ COMMITTED: the answer is then `unknown` with the reason `moved`.
+A change of the position (`seq`) visible between the two reads of it means a step of the projector committed in
+between, which the last read sees under READ COMMITTED: the answer is then `unknown` with the reason `moved`.
 A caller already in a REPEATABLE READ transaction reads all six statements in one snapshot: a step committed meanwhile
 is invisible, `seq` reads the same and the answer is of that one state, without detecting the later commit.
-Every step of the projector outside a rebuild moves `seq` in the transaction that writes its rows. A rebuild's start
-and its clearing batches write without moving `seq`, but they run only after `rebuild.START`, which sets the rebuild
-state and raises `checks_rebuilds` in its own transaction, so `POSITION` or `AGAIN` always shows them as `rebuilding`;
-only `rebuild.CLEARED` moves `seq` back, within the rebuild. So the same `seq`, no rebuild and the same rebuild count
-before and after mean that every read saw the rows of one state.
-This is exact without a transaction of its own: `head_checks` reads on the caller's connection, in whatever
-transaction the caller holds, as the hub's other readers read with READ COMMITTED, and a REPEATABLE READ snapshot could
-only be opened by a caller whose connection holds no transaction yet."""
+Only the projector's steps write the mirror's tables of S4 (`agent_hub.ghmirror.projector`, `.checkstore`,
+`.rebuild`); on the projector's row of `gh_position` the operator's request of a rebuild (`rebuild.REQUEST`) only sets
+the marker that `POSITION` and `AGAIN` read as `rebuilding`. Every step outside a rebuild moves `seq` in the
+transaction that writes its rows. The start of a rebuild is `rebuild.START`, which sets the rebuild state and raises
+`checks_rebuilds` in its own transaction; the clearing batches that follow it write without moving `seq`, and
+`POSITION` or `AGAIN` shows them as `rebuilding`; the end of the clearing (`rebuild.CLEARED`) moves `seq` back to 0,
+within the rebuild. So, under READ COMMITTED, the same `seq`, no rebuild and the same rebuild count at both reads mean
+that no step of the projector committed between them and every read saw the rows of one state.
+`head_checks` opens no transaction of its own: it reads on the caller's connection, with the snapshot semantics of the
+transaction the caller supplies, since a reader cannot in general change the isolation of a caller's established
+transaction."""
 RUNS = (
     "SELECT r.id, r.app_id, r.app_slug, r.name, r.suite_id, r.status, r.conclusion, r.as_of, "
     + _OPEN.format(kind="check_run", alias="r")
@@ -234,7 +237,7 @@ def head_checks(connection: Any, repository_id: int, head_sha: str, now: datetim
     assert again is not None
     still_rebuilding, rebuilds_after, seq_after = again
     rebuilding = bool(rebuilding or still_rebuilding or rebuilds_after != rebuilds)  # `AGAIN`
-    moved = seq_after != seq  # a projector step committed between the reads (`AGAIN`)
+    moved = seq_after != seq  # the position changed visibly between the reads (`AGAIN`)
     newest_statuses: dict[str, Any] = {}
     for row in statuses:  # newest first: the first status of a context is its newest (the highest ID)
         newest_statuses.setdefault(row[1], row)

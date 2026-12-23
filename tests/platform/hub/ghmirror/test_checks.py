@@ -723,11 +723,11 @@ def test_a_rebuild_between_the_reads_of_a_head_is_unknown(writer: Connection) ->
 
 
 def test_deliveries_projected_between_the_reads_of_a_head_are_unknown(writer: Connection) -> None:
-    """Review 2 of #2256: the head holds run 1 `success` and status 70 of its context `failure` (`failure`); after the
-    runs are read the projector takes run 2 `failure` (`failure`) and then status 71 of that context `success`
-    (`failure`, run 2 still failing). Every state the projector committed is not green, but the runs of before and the
-    statuses of after would give `success`: the position moved visibly between `ci.POSITION` and `ci.AGAIN`, so the
-    head is `unknown` (`moved`)."""
+    """Review 2 of #2256: the projector takes status 70 `failure` (`failure`) and then run 1 `success` (`failure`);
+    after the runs are read it takes run 2 `failure` (`failure`) and then status 71 of status 70's context `success`
+    (`failure`, run 2 still failing). No projected state is green, but the runs of before and the statuses of after
+    would give `success`: the position changed visibly between `ci.POSITION` and `ci.AGAIN`, so the head is `unknown`
+    (`moved`)."""
 
     def project() -> None:
         deliver(
@@ -739,8 +739,9 @@ def test_deliveries_projected_between_the_reads_of_a_head_are_unknown(writer: Co
         )
 
     with writer.transaction(force_rollback=True):
-        deliver(writer, [Sent("check_run", run(1, "completed", 2, conclusion="success"))])
         deliver(writer, [Sent("status", status(70, "failure", 3))])
+        assert head(writer).state == "failure"
+        deliver(writer, [Sent("check_run", run(1, "completed", 2, conclusion="success"))])
         assert head(writer).state == "failure"
         between = _Between(writer, {ci.STATUSES: project})
         found = ci.head_checks(between, REPO_ID, HEAD, NOW, enabled=True)
