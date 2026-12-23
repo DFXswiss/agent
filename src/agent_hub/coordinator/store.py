@@ -138,6 +138,37 @@ the machine never decides one, also once the reader reads it or a title link of 
 that picks the task's pull request takes it (`_PULLS`, `_WHY`, `carry.TASK_PULL`)."""
 _UNHANDED = _braced(UNHANDED)
 """`UNHANDED` for the format strings `_PULLS` and `_WHY`."""
+_TASK_LINK = (
+    "(ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL AND r.unlisted_at IS NULL"
+    " AND r.coordinated"
+)
+"""A link `ct` of the task by which the machine drives its pull request (ADR-1417 section 2): `created` or by the title,
+in a listed, coordinated repository `r` (`_PULLS`, `drives_open`)."""
+
+
+def drives_open(task: str) -> str:
+    """The SQL condition that the machine drives an open pull request of the task `task` (an SQL expression of the outer
+    query): a link of `_TASK_LINK` to an open pull request the hub keeps that the task did not hand back - the rows
+    `_OPEN` reads. Not a format string."""
+    return (
+        "EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id"
+        f" AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id WHERE ct.task_id = {task} AND {_TASK_LINK}"
+        f"{UNHANDED} AND p.state = 'open')"
+    )
+
+
+def normal_turns(task: str, state: str) -> str:
+    """The SQL condition that the hub gives the task `task` in the mode (its driver state `state`) the turn rules of a
+    task without the mode (`turns.of`, the addendum "The hand-back"): it keeps a hand-back (a key of `hand_key` in
+    `others`) and the machine drives no open pull request of it (`drives_open`), so no job of the hub continues the
+    task and an early turn end must be answered as for every task. While the machine drives one, its next job
+    continues the task and the mode's rules stay. Not a format string."""
+    return (
+        f"(EXISTS (SELECT 1 FROM jsonb_each(coalesce({state} -> '{OTHERS}', '{{}}'::jsonb)) ho"
+        f" WHERE left(ho.key, {len(HANDED)}) = '{HANDED}') AND NOT {drives_open(task)})"
+    )
+
+
 _PULLS = (
     "SELECT p.id, r.full_name, p.number, p.state, p.head_sha, p.draft, p.labels, coalesce(r.private, true),"
     " p.mergeable,"
@@ -148,8 +179,7 @@ _PULLS = (
     " r.read_failure, p.head, p.base, p.changed_files, p.changed_files_head FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
-    " WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
-    " AND r.unlisted_at IS NULL AND r.coordinated" + _UNHANDED + "{open} ORDER BY p.number DESC, p.read_at DESC"
+    " WHERE ct.task_id = %s AND " + _TASK_LINK + _UNHANDED + "{open} ORDER BY p.number DESC, p.read_at DESC"
 )
 """The pull requests of the task the hub keeps, the newest first (`_PULL`, `_OPEN`), but those it handed back
 (`_UNHANDED`)."""
@@ -499,10 +529,6 @@ NOT_NAMED = "not_named"
 HAND_BACK_REASONS = (*reads.READ_REASONS, NOT_NAMED)
 """Every reason a hand-back names: auto-merge's reasons of a link without facts (the machine's start reasons) and
 `not_named`."""
-NO_HAND_BACK = (*machine.WAITS, "undelivered", "session_ended")
-"""The machine's reasons that never hand back: the waits of a pull request it drives (`machine.WAITS`, `no_change_yet`
-of a head without change among them: a wait for the session's own push, not an outcome without a job) and the reasons
-of a job's own audit rows (`UNDELIVERED`, `SESSION_ENDED`)."""
 LASTING = (NOT_TIED, NOT_CORE, NOT_NAMED)
 """The reasons that hold until a person or a row changes something (`not_tied`, `not_core`, `not_named`): their
 hand-back comes at once. Every other reason is the reader's - it has not read the pull request yet, or cannot read it
@@ -605,11 +631,11 @@ def hand_backs(
             kept = was if named else replace(was, repo=place.repo, number=number)
             found.append(Decision(place.key, extra, was, _unconfirmed(kept, now)))
             continue
+        # a pull request the machine drives is never a candidate: its waits (`machine.WAITS`, `no_change_yet` among
+        # them) are waits for the session or the reader, no outcome without a job
         if not ended or (place.pull in driven if place.pull is not None else unnamed):
             continue
         why = (NOT_NAMED, None, ()) if place.pull is None else start_reason_of(connection, task_id, place.pull)
-        if why[0] not in HAND_BACK_REASONS:
-            continue  # a wait of the machine (`NO_HAND_BACK`) is no outcome without a job
         if why[0] not in LASTING and now - place.at < HAND_BACK_AFTER:
             continue  # the reader has not read it yet, or cannot read it now: the machine may still drive it
         found.append(Decision(place.key, extra, machine.State(), _handed(place, why, now)))

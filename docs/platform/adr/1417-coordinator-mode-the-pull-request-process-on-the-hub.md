@@ -260,6 +260,7 @@ The second live test of the mode (task 01a2977e, DFXswiss/agent#1880) found two 
     The device keeps them (`runner.task_mode.turns`, runner migration `20261221181125_task_mode_turns`) and carries them out; it holds no mode name and no list of its own, and every other mode gets null, for which it does as before.
   - The turn-end guard answers no turn end of such a task (`answer_turn_end` false): the hub's next job continues a session that stopped early, because a review of its head finds the unfinished work and the job `fix_review` follows.
     A case of ADR-497 is still counted (metric) and reported (`runner.alert`) as that ADR decides; only the answer is left out (`unanswered` in the log).
+    Amended by the addendum "The hand-back": a task that keeps a hand-back while the machine drives no open pull request of it gets no turn rules (null), so its turn ends are answered as for a task without the mode.
   - Neither the end of a quiet operation nor the end of a child the session stopped itself wakes the session (`agent_runner.pings.wake`, `pings.note.quiet`); the ping stays and the session sees it with its next prompt.
     The end of a child it waits for, its reviewer above all, and of every other operation wakes it as before.
 - **Runner version.**
@@ -377,7 +378,8 @@ This addendum is one rule on the outcome, not on the kind of pull request or rol
   A place no row names in the clear may be a pull request the machine drives through the task's title link, which has no involvement row.
   So such a place waits while the machine drives an open pull request of the task that no place of the task names in the clear, until a row names the place or no such pull request is left (`store.hand_backs`).
   A pull request of the task's own `created` or title link in a coordinated repository is the machine's once the reader read it, so a reason of the reader (`read_failed`, `read_throttled`, `not_read_yet`) counts only `READ_BOUND` (the supervision's bound of an unread pull request, ADR-1490, reused) after the task's newest working row of it; `not_tied`, `not_core` and `not_named` count at once.
-  A wait of a pull request the machine drives is no outcome without a job, so it never hands back (`store.NO_HAND_BACK`); among them is `no_change_yet` of the addendum "No job for a head without change".
+  A wait of a pull request the machine drives is no outcome without a job; among them is `no_change_yet` of the addendum "No job for a head without change".
+  It never hands back, because a pull request the machine drives is never a candidate of the hand-back (`store._DRIVEN` in `store.hand_backs`).
 - **Once.**
   The hand-back is kept in the driver state's `others` under the place's opaque key `link:<epoch>:<tag>`, never by repository and number, with the repository and number where the hub knows them.
   A later pass gives no second job, and a row that names the pull request only later puts its repository and number on the kept state, without a job.
@@ -392,6 +394,10 @@ This addendum is one rule on the outcome, not on the kind of pull request or rol
 - **A normal task from then on.**
   ADR-1517's guard (its rule 2, also the listing of its notices) and the supervision (ADR-1490, `facts.coordinator`) count the task as a normal one for a core pull request it handed back (`store.handed_back`); its other pull requests stay the hub's.
   A hand-back names its pull request by the repository and number its state keeps, or by its place, which an involvement row of the pull request names in the clear.
+- **The turn rules.**
+  While the task keeps a hand-back and the machine drives no open pull request of it, no job of the hub continues the task.
+  So the hub sends it the turn rules of a task without the mode: its entry of the section `task_modes` carries `turns` null (`store.normal_turns`, `turns.of`), and the device answers an early turn end and wakes the session on the end of every operation as for every task.
+  While the machine also drives an open pull request of the task, its next job continues the task, and the mode's turn rules stay.
 - **Limits.**
   A row that carries no pull request in the clear (a person's row, a row of an older device) is tied through another row of the same place where one carries it.
   A pull request of a workgroup gets a new place with a new epoch, and with it a hand-back of its own.
@@ -422,7 +428,7 @@ Such a head has no diff against its base: a review judges nothing, and the first
   Until then it reads as not counted yet: a newly observed head waits at most `CARRY_WAIT` for the count, and a head observed earlier decides as before.
 - **The hand-back of the addendum "The chosen default".**
   `no_change_yet` waits for the session's own first push, not for the hub: the hand-back rule, when it comes, must not count a task in this wait as one the machine gives no job.
-  The addendum "The hand-back" keeps it so (`store.NO_HAND_BACK`).
+  The addendum "The hand-back" keeps it so: a pull request the machine drives is never a candidate of the hand-back (`store._DRIVEN` in `store.hand_backs`).
 - No new rule, refusal or gate: the steps, the jobs and the waits of section 4 are unchanged for every head with a change.
 
 ## Later

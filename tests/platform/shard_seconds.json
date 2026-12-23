@@ -452,7 +452,7 @@
   "hub/coordinator/test_checks.py": 35.7,
   "hub/coordinator/test_coordinator.py": 14.9,
   "hub/coordinator/test_coordinator_timing.py": 0.0,
-  "hub/coordinator/test_hand_back.py": 23.6,
+  "hub/coordinator/test_hand_back.py": 24.5,
   "hub/coordinator/test_hand_back_timing.py": 0.0,
   "hub/coordinator/test_machine.py": 25.5,
   "hub/coordinator/test_scope.py": 8.5,

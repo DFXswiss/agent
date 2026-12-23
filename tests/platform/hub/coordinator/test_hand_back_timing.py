@@ -12,10 +12,12 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
-from agent_hub.coordinator import store
+from agent_hub.coordinator import store, turns
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.modes import device_state
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.coordinator.test_coordinator import _now, _on, _session
 from tests.platform.hub.coordinator.test_coordinator_timing import LINKS, _timed
@@ -26,7 +28,7 @@ INVOLVEMENT = 200_000
 """Involvement rows of another task (`hub.pr_involvement`), each its own place."""
 PLACES = 10
 """Places of the measured task; every second one names a read core pull request of another task (`not_tied`), the
-others none (`not_core`)."""
+others none (`not_named`)."""
 REPO = "invented-org/invented-hand-back"
 _TAG = "substr(md5(%s || n) || md5('x' || n), 1, 42) || 'A'"
 """A tag of the shape the table checks (43 characters, base64url) from the series' number."""
@@ -141,3 +143,59 @@ def test_the_hand_back_decision_stays_below_100_ms(
     [(value,)] = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)
     assert len(value[store.OTHERS]) == 1  # one job of the task at a time: the other places wait
     _timed(((f"step ({PLACES} places, a later pass)", later, kept),))
+
+
+TASKS = 100
+"""Tasks in the mode with a session on the measured device (the turn rules' timing test): each keeps a hand-back, and
+every second one has an open pull request the machine drives."""
+
+
+@pytest.mark.timing
+def test_the_turn_rules_of_the_device_state_stay_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """Round 5 of #2144: the statement of the section `task_modes` of `GET /v1/device/state` (`device_state.MODES`),
+    which now reads for each task in the mode whether it gets the turn rules of a task without the mode
+    (`store.normal_turns`), and the whole route, each below 100 ms in every one of `CALLS` calls, with `TASKS` tasks in
+    the mode on the device beside the volume of `_seed` (`INVOLVEMENT` involvement rows, `LINKS` links)."""
+    measured, session = _on(ops)
+    _session(ops, session, "idle")
+    repo = _seed(ops, owner, measured)
+    tasks = [measured] + [_on(ops)[0] for _ in range(TASKS - 1)]
+    driven = tasks[::2]
+    for index, task in enumerate(tasks):
+        handed = {store.OTHERS: {store.hand_key(1, f"{index:042d}A"): {"step": "handed_back"}}}
+        ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(handed), task)
+    for number, task in enumerate(driven, start=5000):
+        owner.execute(
+            "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head,"
+            " head_sha, created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s,"
+            " %s, %s, %s, 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft',"
+            " true, false, false, now(), 'reconcile')",
+            (str(uuid7()), ops.desk.org, repo, number, f"{number:040x}"),
+        )
+        owner.execute(
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+            " VALUES (%s, %s, %s, %s, %s, 'title', now())",
+            (str(uuid7()), ops.desk.org, repo, number, task),
+        )
+    tables = ("pr_involvement", "core_pull_task", "core_repo", "core_pull", "task_mode", "session")
+    quiet(migrated_db, *(f"hub.{table}" for table in tables))
+    pool, device, client = ops.hub.pool, ops.device.id, ops.fleet.client(ops.device)
+    expected = {task: task not in driven for task in tasks}
+
+    def statement() -> None:
+        with transaction(pool) as connection:
+            rows = connection.execute(device_state.MODES, (turns.MODE, device, [ops.desk.wg])).fetchall()
+        assert {str(row[0]): row[7] for row in rows if row[1] == turns.MODE} == expected
+
+    def route() -> None:
+        response = client.get("/v1/device/state")
+        assert response.status_code == 200
+        found = response.json()["task_modes"]["tasks"]
+        assert sum(entry[0]["turns"] is None for entry in found.values()) == TASKS - len(driven)
+
+    def kept() -> None:
+        return None
+
+    _timed((("device_state.MODES (turn rules)", statement, kept), ("GET /v1/device/state", route, kept)))

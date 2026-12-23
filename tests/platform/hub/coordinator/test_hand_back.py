@@ -23,7 +23,7 @@ import pytest
 
 from agent_hub.automerge import reads
 from agent_hub.contexts.watch import WORKING_ROLES
-from agent_hub.coordinator import machine, store, texts
+from agent_hub.coordinator import machine, store, texts, turns
 from agent_hub.db.pool import transaction
 from agent_hub.openpulls import store as openpulls
 from agent_hub.pulls import tasks
@@ -202,7 +202,8 @@ NEVER: dict[str, str] = {
     "undelivered": "the reason of a job's own audit row",
     "session_ended": "the reason of a job's own audit row",
 }
-"""Every reason of the machine that never hands back (`store.NO_HAND_BACK`), each named explicitly with why."""
+"""Every reason of the machine that never hands back, each named explicitly with why: a pull request the machine drives
+is never a candidate of `store.hand_backs` (`_DRIVEN`), so its waits never hand back; the others are job rows."""
 
 
 def test_the_table_names_every_reason_and_every_role() -> None:
@@ -211,7 +212,6 @@ def test_the_table_names_every_reason_and_every_role() -> None:
     contract = json.loads((ROOT / "contracts/audit/task.mode_driver.json").read_text(encoding="utf-8"))
     assert set(CASES) | set(NEVER) == set(contract["properties"]["reason"]["enum"])
     assert not set(CASES) & set(NEVER)
-    assert set(NEVER) == set(store.NO_HAND_BACK)
     assert set(machine.WAITS) <= set(NEVER)
     assert set(store.HAND_BACK_REASONS) == {*reads.READ_REASONS, store.NOT_NAMED}
     assert set(CASES) == set(store.HAND_BACK_REASONS)
@@ -388,6 +388,40 @@ def test_an_undelivered_hand_back_becomes_overdue_once_and_is_told_again(ops: Op
     _sweep(ops, later + timedelta(minutes=3))
     [review] = _jobs(ops)
     assert review["text"].startswith(f"Platform job review_1 of the working mode coordinator for pull request {CORE}#")
+
+
+def _turns(ops: Ops, task: str) -> Any:
+    """The turn rules of the task's mode `coordinator` as the runner reads them: the section `task_modes` of
+    `GET /v1/device/state`."""
+    response = ops.fleet.client(ops.device).get("/v1/device/state")
+    assert response.status_code == 200, response.text
+    [entry] = [item for item in response.json()["task_modes"]["tasks"][task] if item["mode"] == "coordinator"]
+    return entry["turns"]
+
+
+def test_a_task_whose_hand_back_no_job_continues_gets_the_turn_rules_of_a_task_without_the_mode(
+    ops: Ops, core_org: CoreOrg
+) -> None:
+    """Round 5 of #2144 (Review 2 at 3de646e, the decision E-76): while the task keeps a hand-back and the machine
+    drives no open pull request of it, no job of the hub continues it, so the hub sends no turn rules (null, as for a
+    task without the mode) and the device answers an early turn end; while the machine drives one, the mode's rules
+    stay."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    mode_rules = turns.of("coordinator")
+    assert _turns(ops, task) == mode_rules
+    _take_part(ops, task, session, "pushed", ELSEWHERE)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now)
+    assert len(_hand_backs(ops)) == 1
+    assert _turns(ops, task) is None  # handed back, nothing the machine drives
+    repo = _repo(ops)
+    _take_part(ops, task, session, "created", PULL, tag=OTHER)
+    _read(ops, repo)
+    assert _turns(ops, task) == mode_rules  # the machine drives an open pull request: its next job continues the task
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", repo)
+    assert _turns(ops, task) is None  # closed: no job of the hub continues the task
 
 
 def test_a_hand_back_drops_out_once_its_pull_request_has_an_outcome(ops: Ops, core_org: CoreOrg) -> None:

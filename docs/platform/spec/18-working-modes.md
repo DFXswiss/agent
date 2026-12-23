@@ -103,6 +103,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   A head that adds nothing to its base waits in `observe` with the reason `no_change_yet` (ADR-1417, addendum of
   2026-12-22).
   Such a wait, as every wait above, never hands a pull request back (ADR-1417, "The hand-back").
+  The reason is that a pull request the machine drives is never a candidate of the hand-back (`store._DRIVEN`).
   A row of a pull request of the task besides its newest one also names that pull request's `number`, also its last
   row `closed` once it is merged or closed (ADR-1417, addendum "Every open pull request").
   A hand-back's rows and its delivery's row name `number` only where the hub can name the pull request (ADR-1417, "The hand-back").
@@ -123,6 +124,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 - Device state section `task_modes {api: 1, tasks: {task_id: [{mode, version, chosen_by, way, changed_at, driver}]}}`
   for the tasks with live sessions on the device; the runner keeps it (`runner.task_mode`, migration 0053).
   Since the ADR-1417 addendum of 2026-12-21 each entry also carries `turns`, the turn rules of a mode whose next turn the hub gives (`agent_hub.coordinator.turns`): `answer_turn_end`, `quiet_operations` and `wake_on_stopped_child`, null for every mode but `coordinator` and absent from an older hub.
+  It is null for `coordinator` too while the task keeps a hand-back and the machine drives no open pull request of it (ADR-1417, "The hand-back").
   The runner keeps them in `runner.task_mode.turns` (runner migration `20261221181125_task_mode_turns`) and carries them out in the turn-end guard of ADR-497 and the wake of `pings.wake`.
 - `agent_runner.modes.drivers`: a driver per mode (`DRIVERS`); `run_once` (reconcile step `mode_drivers`) works each
   due mode once: state in `runner.mode_driver` (take-over from the hub's last reported state on a new device), rate

@@ -118,6 +118,8 @@ HAND_BACK_STEPS = (
     "3. Wait for what you start inside your turn (a subagent's answer, an operation, checks with github.get_checks and"
     " wait_seconds): no job of the hub follows for this pull request, and the hub counts this task as a normal one for"
     " it from now on.",
+    "4. While the hub drives no other pull request of this task, it also answers an early end of your turn as for a"
+    " task without the mode; while it drives one, its jobs for that one continue the task.",
 )
 HAND_BACK_END = "Never open another pull request for it; a decision only a person can make: ask with human.question."
 """The job `hand_back` (ADR-1417, the addendum "The hand-back"): the one job of a pull request the task takes part in
