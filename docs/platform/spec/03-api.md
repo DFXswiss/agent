@@ -6418,7 +6418,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     the body gives way first, to a part of at least one character from `body_offset` on that `body_next_offset` continues (null at its end; not `truncated`), then the newest comments (the last one cut instead of left out), the last files and the title (`truncated`);
     `body_offset` alone asks for the full answer, `brief: true` with it is `params_invalid`;
     with `body_offset` above 0 the answer continues the body only - one read of the pull request, `files` and `comments` empty;
-    `mergeable` `true`/`false`/`null` – GitHub computes it asynchronously: every answer reads the pull request once (ADR-2032), and an open pull request read with `null` is answered with `null`, which means "being checked", never "no conflict" (KOR-48, ADR-084 §2)
+    `mergeable` `true`/`false`/`null` – GitHub computes it asynchronously: an open pull request read with `null` is answered with `null`, which means "being checked", never "no conflict" (KOR-48, ADR-084 §2)
+    Every answer reads the pull request once (ADR-2032).
     `hub_read_at?` (ADR-1417 addendum of 2026-12-21, contract change `HUB-PULL-STATE`): only in a brief answer the hub's state of a core pull request gave (`GET /v1/device/core-pulls/{owner}/{name}/{number}`, `kept` true), the time of that state, at most 120 s before the read.
     Such an answer made no request to GitHub, and its `mergeable_state` is the hub's display word (`dirty`, `draft`, `unstable`, `clean`; `unknown` when closed).
     A guest without `HUB-PULL-STATE` gets the answer without `hub_read_at`.
