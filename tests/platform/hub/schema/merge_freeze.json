@@ -25,7 +25,8 @@
     ],
     "triggers": [
       "the freeze's revision: one more before every insert and update of the row, so it only moves forward (ADR-2363",
-      "point 5, migration 20261223215905_merge_freeze_revision; 4 = insert, 16 = update)"
+      "point 5, migration 20261223215905_merge_freeze_revision; 4 = insert, 16 = update); a backup restore keeps the",
+      "exported revision (migration 20261223225500_merge_freeze_revision_restore)"
     ]
   }
 }

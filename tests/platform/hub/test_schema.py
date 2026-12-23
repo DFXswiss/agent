@@ -101,8 +101,9 @@ def _names_pull_request(name: str) -> bool:
     if name.startswith("gh_"):
         # the mirror of GitHub's facts of every hooked owner, written from the deliveries the hub stores in the clear
         # since the owner's decision of 2026-12-21 (E-94, ADR-1937 section 4.4; ADR-2032 S3a, migration
-        # 20261222201947_github_mirror); who may read them the owner decided on 2026-12-23 (O-2), and no route reads
-        # them before S3b binds each row to its owner
+        # 20261222201947_github_mirror); who may read them the owner decided on 2026-12-23 (O-2), each row is bound to
+        # the owner whose hook spoke for it (ADR-2032 S3b, 20261223224127_github_mirror_owner), and no route reads them
+        # before the packages that serve them
         return False
     if name.startswith(("pull_record", "pull_finding")) or name == "task_todo_item_pull":
         # the records of a core pull request, their findings and the index of the to-dos a pull request left, in the
@@ -247,9 +248,15 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("session_open_delta",),
             ("session_open_fold",),
             ("session_transition_active_at",),  # V57, the same migration: the order key moved by a new transition
+            # the completion order of a record's done moves (ADR-1882 amendment, migration
+            # 20261223200001_transfer_login_replay_order)
+            ("subscription_transfer_item_done_seq",),
             # the mark of a transfer item of a further subscription (ADR-1882 amendment, migration
             # 20261223172212_subscription_transfer_item_further)
             ("subscription_transfer_item_further",),
+            # no move of a login while its former owner has an open login request without a binding (Review 2 of
+            # #2325, migration 20261223200001_transfer_login_replay_order)
+            ("subscription_transfer_item_login_open",),
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
             # the marks of the kept task counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept)
             ("task_attention_count_mark",),
