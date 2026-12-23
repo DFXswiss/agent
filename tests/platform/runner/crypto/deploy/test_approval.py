@@ -250,8 +250,9 @@ def test_expired_superseded_deployed_and_out_of_time() -> None:
     assert approval.open_requests(box.read(), NOW) == []
     third = Box(sig=box.sig, reader=box.reader, id=box.id)
     rid3 = third.propose(request_text())
+    # `meta.deployed` of the header is unsigned and informational (section 3.4): it closes nothing
     third.status(status_text(), deployed=rid3)
-    assert approval.state_of(third.read(), rid3, NOW).refusal == "request_deployed"
+    assert approval.state_of(third.read(), rid3, NOW).refusal is None
 
 
 def test_a_status_the_reader_refuses() -> None:

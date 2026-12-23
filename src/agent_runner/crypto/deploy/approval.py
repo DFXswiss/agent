@@ -18,7 +18,8 @@ key and decide the same way; this module is the one rule set (the agent tool run
 - `state_of` is the state of one request as section 7 shows it: the distinct fingerprints of the signatures that
   verify over its text ("signatures on the platform", a key counts once, T7), the newest status, and why it may not be
   signed any more: `request_expired`, `request_superseded` (a newer proposal the reader accepted), `request_deployed`
-  (a status names it) or `request_invalid` (the gate's time rules).
+  (the signed text of a status names it; `meta.deployed` of its header is informational) or `request_invalid` (the
+  gate's time rules).
 - `open_requests` are the requests of a target that may still be signed; `check_signable` adds that the key has not
   signed this request yet (`key_signed`).
 
@@ -283,7 +284,8 @@ def state_of(box: Mailbox, request_id: str, now: datetime) -> RequestState:
 
 def _why_closed(box: Mailbox, proposal: Proposal, now: datetime) -> tuple[str | None, str]:
     request = proposal.request
-    if any(request.request_id in (status.request, status.deployed) for status in box.statuses):
+    # only the device-signed status line counts; `meta.deployed` of the header is informational (section 3.4)
+    if any(status.request == request.request_id for status in box.statuses):
         return "request_deployed", ""
     if any(found.seq > proposal.seq for found in box.proposals):
         return "request_superseded", ""

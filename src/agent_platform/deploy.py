@@ -913,7 +913,7 @@ def _request_view(place: Place, state: approval.RequestState) -> dict[str, Any]:
         "label": place.target.shown["label"],
         "repository": request.repository,
         "request_id": request.request_id,
-        "commit": request.head if request.release else request.commit,
+        "commit": request.commit,
         "base": request.base,
         "release": request.release,
         "issued": gate.format_second(request.issued),

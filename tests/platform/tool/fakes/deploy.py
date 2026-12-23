@@ -25,6 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from agent_hub.crypto.errors import CryptoError as HubCryptoError
 from agent_hub.deploy.mailbox import check_entry
 from agent_platform import deploy
 from agent_runner.crypto import signed
@@ -183,7 +184,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return 404, {"error": "not_found"}
         try:
             check_entry(body, kind="signature", target=target)
-        except CryptoError:
+        except HubCryptoError:  # the hub's own class, which `check_entry` raises
             return 400, {"error": "header_invalid"}
         listed = found.entries.setdefault(target, [])
         listed.append(body)

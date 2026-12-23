@@ -28,7 +28,7 @@ from agent_runner.crypto.keys import ed25519_public_raw, x25519_public_raw
 
 from .conftest import Tool
 from .fakes.deploy import state_of
-from .hubfake import HubFake, Json, User, now_ms_text
+from .hubfake import HubFake, Json, Request, User, now_ms_text
 from .seeding import default_wg
 from .test_release_request import Gate, release_text
 
@@ -99,11 +99,14 @@ class Device:
         self.entries.append(mailbox.seal_entry(self.header("proposal", meta), body, {"reader": self.reader}))
         return mailbox.request_id(text)
 
-    def sign(self, text: str, key: Ed25519PrivateKey | None = None) -> None:
+    def signature(self, text: str, key: Ed25519PrivateKey | None = None) -> Json:
         armored = sshsig.sign_ed25519(key or Ed25519PrivateKey.generate(), text.encode("ascii"), sshsig.NS_PRD)
         meta = {"fingerprint": sshsig.key_fingerprint_of(armored), "request": mailbox.request_id(text)}
         recipients = {"device": x25519_public_raw(self.kem), "reader": self.reader}
-        self.entries.append(mailbox.seal_entry(self.header("signature", meta), {"sig": armored, "v": 1}, recipients))
+        return mailbox.seal_entry(self.header("signature", meta), {"sig": armored, "v": 1}, recipients)
+
+    def sign(self, text: str, key: Ed25519PrivateKey | None = None) -> None:
+        self.entries.append(self.signature(text, key))
 
     def deployed(self, request_id: str) -> None:
         text = f"dfx-deploy-status-v1\ntarget host-a/api/service\ntime {stamp(datetime.now(UTC))}\ndeployed none\n"
@@ -253,6 +256,29 @@ def test_sign_needs_a_terminal(tool: Tool, hub: HubFake, account: User, tmp_path
     code, refused = sign(tool, rid, make_key(tmp_path))
     assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", "no_terminal")
     assert [name for name, _body in state_of(hub).bodies if name == "signature"] == []
+
+
+def test_the_signatures_route_of_the_hub_double_refuses_as_the_hub(tool: Tool, hub: HubFake, account: User) -> None:
+    """The double's `POST /v1/deploy-targets/{id}/signatures` answers each refusal of the hub's route: an unknown
+    target and a retired one `404 not_found`, an entry the hub's own check refuses `400 header_invalid`."""
+    device = Device(tool, hub, account)
+    text = request_text()
+    device.propose(text)
+    route = next(found for method, path, found in hub.routes if method == "POST" and path.endswith("/signatures"))
+
+    def post(target: str, body: Json) -> tuple[int, Any]:
+        request = Request("POST", f"/v1/deploy-targets/{target}/signatures", {}, account.id, None, b"")
+        return route(request, body, target=target)
+
+    entry = device.signature(text)
+    assert post(uuid7(), entry) == (404, {"error": "not_found"})
+    wrong_kind = {**entry, "header": {**entry["header"], "kind": "status"}}
+    assert post(device.id, wrong_kind) == (400, {"error": "header_invalid"})
+    assert post(device.id, {"header": entry["header"]}) == (400, {"error": "header_invalid"})
+    assert post(device.id, entry) == (201, {"seq": 2})
+    tool.run("deploy", "target-retire", f"--wg={device.wg}", f"--id={device.id}")
+    assert post(device.id, device.signature(text)) == (404, {"error": "not_found"})
+    assert len(device.entries) == 2
 
 
 def _bad_signer(device: Device) -> str:
