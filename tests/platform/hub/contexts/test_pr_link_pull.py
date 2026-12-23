@@ -9,6 +9,8 @@ Red on develop: no `agent_hub.pulls.linked`, no `hub.pr_link_pull`; such a link 
 from __future__ import annotations
 
 import itertools
+import json
+import random
 import re
 import threading
 import time
@@ -26,6 +28,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Pull, Repo
 from agent_hub import github_access
 from agent_hub.contexts import jobs, watch
+from agent_hub.contexts import store as context_store
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
@@ -1350,30 +1353,19 @@ def concurrently(
     second: Callable[..., Any],
 ) -> tuple[Any, list[BaseException]]:
     """Run `first` on a plain connection; once it holds its first naming row (`linked._named`), start `second` on
-    another plain connection and let it reach its locks before `first` goes on. Plain connections: their waits for
-    each other are the test's own scene, not hub statements the statement budget measures. `first`'s result and every
-    failure of both (a deadlock aborts one of them)."""
-    with ops.hub.pool.connection() as connection:
-        dsn = connection.info.dsn
+    another plain connection and go on only once `second` waits for a lock or has ended (`Side`). Plain connections:
+    their waits for each other are the test's own scene, not hub statements the statement budget measures. `first`'s
+    result and every failure of both (a deadlock aborts one of them)."""
+    dsn = dsn_of(ops)
     failures: list[BaseException] = []
     original, calls = linked._named, []
-
-    def run_second() -> None:
-        try:
-            with psycopg.connect(dsn) as other, other.transaction():
-                other.execute("SET LOCAL lock_timeout = '5s'")
-                second(other)
-        except BaseException as caught:
-            failures.append(caught)
-
-    thread = threading.Thread(target=run_second)
+    other = Side(dsn, second, failures)
 
     def holding(connection: Any, link: Any, *, lock: bool = False) -> Any:
         found = original(connection, link, lock=lock)
         calls.append(link)
         if len(calls) == 1:  # the first item holds its row (or is the first new one): the second starts now
-            thread.start()
-            time.sleep(1.5)
+            other.start_and_wait()
         return found
 
     monkeypatch.setattr(linked, "_named", holding)
@@ -1384,9 +1376,48 @@ def concurrently(
             result = first(connection)
     except BaseException as caught:
         failures.append(caught)
-    thread.join(10)
+    other.join()
     monkeypatch.setattr(linked, "_named", original)
     return result, failures
+
+
+def dsn_of(ops: Ops) -> str:
+    with ops.hub.pool.connection() as connection:
+        return connection.info.dsn
+
+
+class Side:
+    """`run` on a plain connection of its own in a thread, in one transaction under a lock timeout of 5 s; its failure
+    goes into `failures`. `start_and_wait` starts it and returns once its backend waits for a lock another transaction
+    holds (`pg_blocking_pids`) or it has ended - a real signal, never a fixed sleep."""
+
+    def __init__(self, dsn: str, run: Callable[..., Any], failures: list[BaseException]) -> None:
+        self.dsn, self.run, self.failures = dsn, run, failures
+        self.pid: int | None = None
+        self.thread = threading.Thread(target=self._main)
+
+    def _main(self) -> None:
+        try:
+            with psycopg.connect(self.dsn) as connection, connection.transaction():
+                self.pid = connection.info.backend_pid
+                connection.execute("SET LOCAL lock_timeout = '5s'")
+                self.run(connection)
+        except BaseException as caught:
+            self.failures.append(caught)
+
+    def start_and_wait(self) -> None:
+        self.thread.start()
+        with psycopg.connect(self.dsn, autocommit=True) as monitor:
+            deadline = time.monotonic() + 10
+            while self.thread.is_alive() and time.monotonic() < deadline:
+                if self.pid is not None:
+                    found = monitor.execute("SELECT cardinality(pg_blocking_pids(%s)) > 0", (self.pid,)).fetchone()
+                    if found is not None and found[0]:
+                        return
+                time.sleep(0.01)
+
+    def join(self) -> None:
+        self.thread.join(15)
 
 
 def reversed_request(ops: Ops) -> list[linked.Naming]:
@@ -1395,15 +1426,14 @@ def reversed_request(ops: Ops) -> list[linked.Naming]:
     return [linked.Naming(1, tag, repo, number) for tag, repo, number in rows]
 
 
-@pytest.mark.parametrize("step", ["store_reads", "claim"])
+@pytest.mark.parametrize("step", ["store_reads", "claim", "hold_reads"])
 def test_a_members_request_and_the_job_take_the_naming_rows_in_key_order(
     ops: Ops, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
-    """Review 2 of 94248fbe: a member's request takes its items in key order whatever their order, and the job's
-    `store_reads` and `claim`, which write several naming rows in several statements (per code of a failure, per
-    repository), lock all of them in key order first. A request in reverse key order against either of them: the
-    later one waits for the earlier one and both commit - before, each held one row and waited for the other's (a
-    deadlock that aborted one of them)."""
+    """Review 2 of 94248fbe and Review 1 of 8d897b26: a member's request in reverse key order against the job's
+    `store_reads`, `claim` and `hold_reads` (across two repositories, the higher key's first), which write several
+    naming rows in several statements: under the names lock the later one waits for the earlier one and both commit -
+    before, each held one row and waited for the other's (a deadlock that aborted one of them)."""
     close(ops, scene(ops, core_org, unnamed=(544, 614)))
     path = f"/v1/workgroups/{ops.scene.wg}/pr-links/pulls"
     names = [
@@ -1413,10 +1443,11 @@ def test_a_members_request_and_the_job_take_the_naming_rows_in_key_order(
     assert error(ops.scene.writer.browser.post(path, json={"items": names}))[1]["named"] == 2
     (low, _), (high, _) = sorted([(TAG, 544), (OTHER, 614)])
     mark = uuid4()
-    if step == "claim":  # the job claims repository by repository: the higher key's repository first
-        ops.desk.execute("UPDATE hub.pr_link_pull SET repo = 'a-org/first' WHERE tag = %s", high)
-        ops.desk.execute("UPDATE hub.pr_link_pull SET repo = 'z-org/last' WHERE tag = %s", low)
-    else:  # the job's claim before its read
+    if step != "store_reads":  # the job writes repository by repository: the lower key's repository first, while
+        # the request (in reverse key order) takes the higher key first
+        ops.desk.execute("UPDATE hub.pr_link_pull SET repo = 'a-org/first' WHERE tag = %s", low)
+        ops.desk.execute("UPDATE hub.pr_link_pull SET repo = 'z-org/last' WHERE tag = %s", high)
+    if step != "claim":  # the job's claim before its read or hold
         with transaction(ops.hub.pool) as connection:
             assert linked.claim(connection, ops.scene.org, at(ops), mark=mark)
     numbers = dict(ops.desk.rows("SELECT tag, number FROM hub.pr_link_pull"))
@@ -1425,8 +1456,13 @@ def test_a_members_request_and_the_job_take_the_naming_rows_in_key_order(
     def job(connection: psycopg.Connection[Any]) -> None:
         if step == "claim":
             assert len(linked.claim(connection, ops.scene.org, at(ops), mark=uuid4())) == 2
-        else:  # the higher key's failure is written first (`not_found` before `failed`)
-            reads = [linked.Read(numbers[high], error="not_found"), linked.Read(numbers[low], error="failed")]
+        elif step == "hold_reads":
+            work = [("a-org/first", [numbers[low]]), ("z-org/last", [numbers[high]])]
+            github = GitHub()
+            github.guard.hold(at(ops, 600).timestamp())
+            linked.hold_reads(connection, ops.scene.org, work, cast(GitHubApp, github), at(ops), mark=mark)
+        else:  # the lower key's failure is written first (`not_found` before `failed`)
+            reads = [linked.Read(numbers[low], error="not_found"), linked.Read(numbers[high], error="failed")]
             linked.store_reads(connection, ops.scene.org, NAME, reads, at(ops), mark=mark)
 
     def member(connection: psycopg.Connection[Any]) -> dict[str, int]:
@@ -1440,8 +1476,10 @@ def test_a_members_request_and_the_job_take_the_naming_rows_in_key_order(
     )
     if step == "claim":
         assert kept == {low: ":true", high: ":true"}
+    elif step == "hold_reads":
+        assert kept == {low: "rate_limited:true", high: "rate_limited:true"}
     else:
-        assert kept == {low: "failed:true", high: "not_found:true"}
+        assert kept == {low: "not_found:true", high: "failed:true"}
 
 
 @pytest.mark.parametrize("existing", [True, False])
@@ -1449,8 +1487,8 @@ def test_two_members_requests_over_the_same_links_in_opposite_order(
     ops: Ops, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch, existing: bool
 ) -> None:
     """Two members' requests over the same two links in opposite order, once with existing naming rows (each locks
-    them) and once with new ones (each inserts them): both commit - the audit lock orders the two requests, and each
-    takes its items in key order."""
+    them) and once with new ones (each inserts them): both commit - each locks the links first and the names lock
+    after the audit lock, so one waits for the other before it holds any naming row."""
     close(ops, scene(ops, core_org, unnamed=(544, 614)))
     forward = [linked.Naming(1, TAG, REPO, 544), linked.Naming(1, OTHER, REPO, 614)]
     if existing:
@@ -1471,6 +1509,196 @@ def test_two_members_requests_over_the_same_links_in_opposite_order(
     assert counts == {"named": named_now, "unchanged": 2 - named_now, "kept": 0, "no_link": 0}
     assert answers == [{"named": 0, "unchanged": 2, "kept": 0, "no_link": 0}]
     assert named(ops) == [(544, "member", None, None), (614, "member", None, None)]
+
+
+def test_a_naming_row_committed_during_a_job_transaction_waits_for_it(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 1 of 8d897b26, defect 2: a new naming row of a pull request the job's transaction holds rows of, and a
+    delivery of that pull request, both started while the job's transaction runs, wait for it under the names lock and
+    every transaction commits - before, the new row (a lower key) committed at once, the delivery locked it and waited
+    for the job's higher key, and the job's next statement waited for the delivery's row (a deadlock)."""
+    close(ops, scene(ops, core_org, unnamed=(544, 614)))
+    (low, _), (high, _) = sorted([(TAG, 544), (OTHER, 614)])
+    with transaction(ops.hub.pool) as connection:
+        linked.name(
+            connection,
+            link=(UUID(ops.scene.wg), 1, high),
+            org_id=ops.scene.org,
+            pull=(REPO, 614),
+            source="device",
+            by=None,
+            now=at(ops),
+        )
+    dsn, failures, mark = dsn_of(ops), [], uuid4()
+
+    def insert(connection: psycopg.Connection[Any]) -> None:
+        linked.name(
+            connection,
+            link=(UUID(ops.scene.wg), 1, low),
+            org_id=ops.scene.org,
+            pull=(REPO, 614),
+            source="device",
+            by=None,
+            now=at(ops),
+        )
+
+    def deliver(connection: psycopg.Connection[Any]) -> None:
+        stamp = at(ops, 60).isoformat()
+        payload = {"pull_request": {"number": 614, "state": "closed", "merged": True, "updated_at": stamp}}
+        linked.from_delivery(connection, [ops.scene.org], REPO, payload, at(ops))
+
+    sides = [Side(dsn, insert, failures), Side(dsn, deliver, failures)]
+    try:
+        with psycopg.connect(dsn) as job, job.transaction():
+            job.execute("SET LOCAL lock_timeout = '5s'")
+            assert linked.claim(job, ops.scene.org, at(ops), mark=mark) == [(NAME, [614])]
+            for side in sides:
+                side.start_and_wait()
+            # the job's answer, as old as nothing stored: it writes every row of the number, the new one too
+            linked.store_reads(job, ops.scene.org, NAME, [linked.Read(614, "open", at(ops))], at(ops), mark=mark)
+    except BaseException as caught:
+        failures.append(caught)
+    for side in sides:
+        side.join()
+    assert failures == []
+    assert ops.desk.rows("SELECT state FROM hub.pr_link_pull WHERE tag = %s", high) == [("merged",)]
+
+
+def test_a_members_rename_and_a_persons_unlink_of_the_same_link(
+    ops: Ops, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of 8d897b26, defect 1: a member's rename and a person's unlink of the same link both commit - the
+    request locks its links before the audit lock, as the unlink does, so the unlink waits for the request before it
+    deletes the link (whose delete cascades to the watch row the rename writes); before, the rename held the audit
+    lock and waited for the watch row the unlink's cascade held, while the unlink waited for the audit lock."""
+    close(ops, scene(ops, core_org, unnamed=(544, 614)))
+    user, wg = UUID(ops.scene.writer.id), UUID(ops.scene.wg)
+    with transaction(ops.hub.pool) as connection:
+        linked.named_by_member(connection, user, wg, [linked.Naming(1, OTHER, REPO, 614)], now=at(ops))
+    ops.desk.execute(
+        "UPDATE hub.pr_link SET linked_by = %s, session_id = NULL WHERE tag = %s", ops.scene.writer.id, OTHER
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at) VALUES (%s, 1, %s, 'merged',"
+        " now(), now())",
+        ops.scene.wg,
+        OTHER,
+    )
+
+    def rename(connection: psycopg.Connection[Any]) -> dict[str, int]:
+        return linked.named_by_member(connection, user, wg, [linked.Naming(1, OTHER, REPO, 615)], now=at(ops))
+
+    def unlink(connection: psycopg.Connection[Any]) -> None:
+        context_store.unlink(connection, user, wg, epoch=1, tag=OTHER, now=at(ops))
+
+    counts, failures = concurrently(ops, monkeypatch, rename, unlink)
+    assert failures == []
+    assert counts == {"named": 1, "unchanged": 0, "kept": 0, "no_link": 0}
+    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link WHERE tag = %s", OTHER) == [(0,)]
+
+
+WRITERS = ("rename", "same", "device", "delivery", "claim_store", "claim_hold", "unreadable", "settle", "unlink")
+"""The writers `test_every_writer_against_every_other_in_random_order` lets run against each other."""
+
+
+def test_every_writer_against_every_other_in_random_order(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 1 of 8d897b26: every writer of the naming rows, the links and the watch rows this pull request adds or
+    joins - a member's rename and name, a device's name, a delivery, the job's claim with its read or hold,
+    `unreadable`, the settling and a person's unlink - runs against the others on the same few links, all started
+    together, in an order from fixed seeds; none may fail, a deadlock above all."""
+    close(ops, scene(ops, core_org, unnamed=(544, 614)))
+    user, wg = UUID(ops.scene.writer.id), UUID(ops.scene.wg)
+    with transaction(ops.hub.pool) as connection:
+        linked.named_by_member(
+            connection, user, wg, [linked.Naming(1, TAG, REPO, 544), linked.Naming(1, OTHER, REPO, 614)], now=at(ops)
+        )
+    ops.desk.execute(
+        "UPDATE hub.pr_link SET linked_by = %s, session_id = NULL WHERE tag = %s", ops.scene.writer.id, OTHER
+    )
+    [(saved,)] = ops.desk.rows("SELECT to_jsonb(l) FROM hub.pr_link l WHERE tag = %s", OTHER)
+    writers = Writers(ops)
+    started = time.monotonic()
+    for seed in range(40):
+        chosen = random.Random(seed).sample(WRITERS, 4)
+        failures = writers.round(chosen, seed)
+        assert failures == [], (seed, chosen, failures)
+        if not ops.desk.rows("SELECT 1 FROM hub.pr_link WHERE tag = %s", OTHER):
+            ops.desk.execute(
+                "INSERT INTO hub.pr_link SELECT (jsonb_populate_record(NULL::hub.pr_link, %s::jsonb)).*",
+                json.dumps(saved),
+            )
+    assert time.monotonic() - started < 60
+
+
+class Writers:
+    """The writers of `test_every_writer_against_every_other_in_random_order` on the scene's links, each in a
+    transaction of its own on a plain connection; `round` starts them together."""
+
+    def __init__(self, ops: Ops) -> None:
+        self.ops, self.dsn = ops, dsn_of(ops)
+        self.user, self.wg, self.org = UUID(ops.scene.writer.id), UUID(ops.scene.wg), ops.scene.org
+        self.app = GitHub()
+        self.app.guard.hold(at(ops, 600).timestamp())
+
+    def round(self, chosen: list[str], seed: int) -> list[BaseException]:
+        failures: list[BaseException] = []
+        barrier = threading.Barrier(len(chosen))
+
+        def each(kind: str) -> None:
+            try:
+                with psycopg.connect(self.dsn) as connection, connection.transaction():
+                    connection.execute("SET LOCAL lock_timeout = '5s'")
+                    barrier.wait(5)
+                    getattr(self, kind)(connection, seed)
+            except HubError:
+                pass  # an unlink of a link gone: no question of locks
+            except BaseException as caught:
+                failures.append(caught)
+
+        threads = [threading.Thread(target=each, args=(kind,)) for kind in chosen]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(20)
+        return failures
+
+    def rename(self, connection: psycopg.Connection[Any], seed: int) -> None:
+        items = [linked.Naming(1, OTHER, REPO, 614 if seed % 2 else 615)]
+        linked.named_by_member(connection, self.user, self.wg, items, now=at(self.ops, seed))
+
+    def same(self, connection: psycopg.Connection[Any], seed: int) -> None:
+        items = [linked.Naming(1, OTHER, REPO, 614), linked.Naming(1, TAG, REPO, 544)]
+        linked.named_by_member(connection, self.user, self.wg, items, now=at(self.ops, seed))
+
+    def device(self, connection: psycopg.Connection[Any], seed: int) -> None:
+        link = (self.wg, 1, linked_tag(9))
+        linked.name(
+            connection, link=link, org_id=self.org, pull=(REPO, 614), source="device", by=None, now=at(self.ops, seed)
+        )
+
+    def delivery(self, connection: psycopg.Connection[Any], seed: int) -> None:
+        now = at(self.ops, seed)
+        pull = {"number": 614, "state": "closed", "merged": seed % 3 == 0, "updated_at": now.isoformat()}
+        linked.from_delivery(connection, [self.org], REPO, {"pull_request": pull}, now)
+
+    def claim_store(self, connection: psycopg.Connection[Any], seed: int) -> None:
+        mark = uuid4()
+        work = linked.claim(connection, self.org, at(self.ops, seed * linked.RECHECK_CLOSED_S), mark=mark)
+        reads = [linked.Read(number, error="failed") for _repo, numbers in work for number in numbers]
+        linked.store_reads(connection, self.org, NAME, reads, at(self.ops, seed), mark=mark)
+
+    def claim_hold(self, connection: psycopg.Connection[Any], seed: int) -> None:
+        mark = uuid4()
+        work = linked.claim(connection, self.org, at(self.ops, seed * linked.RECHECK_CLOSED_S), mark=mark)
+        linked.hold_reads(connection, self.org, work, cast(GitHubApp, self.app), at(self.ops, seed), mark=mark)
+
+    def unreadable(self, connection: psycopg.Connection[Any], seed: int) -> None:
+        linked.unreadable(connection, None, "not_installed", at(self.ops, seed), own=False)
+
+    def settle(self, connection: psycopg.Connection[Any], seed: int) -> None:
+        linked.settle(connection, at(self.ops, seed))
+
+    def unlink(self, connection: psycopg.Connection[Any], seed: int) -> None:
+        context_store.unlink(connection, self.user, self.wg, epoch=1, tag=OTHER, now=at(self.ops, seed))
 
 
 def test_an_older_installation_list_never_replaces_a_newer_one(ops: Ops, core_org: CoreOrg) -> None:
