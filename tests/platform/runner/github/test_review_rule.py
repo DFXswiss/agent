@@ -369,9 +369,27 @@ def test_an_override_that_leaves_out_a_base_keeps_its_central_reviews_and_model(
             await review_rule.refusal(github(files), REPO, 1, head=HEAD, base_ref="main", failure=Refused)
         facts = await obligations.facts_of(PullGitHub(files), REPO, 1)  # type: ignore[arg-type]
         assert facts == ({"review1": "ok", "review2": "missing"}, HEAD, "main")
+        # ADR-1882 amendment of 2026-12-23: the model the hub's answer names for a task that fell back reaches the read
+        await obligations.facts_of(PullGitHub(files), REPO, 1, fallback="base-model-1")  # type: ignore[arg-type]
 
     asyncio.run(body())
-    assert asked == [{"model": FABLE}, {"model": FABLE}]
+    assert asked == [
+        {"model": FABLE, "fallback": None},
+        {"model": FABLE, "fallback": None},
+        {"model": FABLE, "fallback": "base-model-1"},
+    ]
+
+
+def test_a_review_2_of_the_fallback_model_counts_only_where_the_hub_named_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1882 amendment of 2026-12-23: the facts of a merged link count a Review 2 of the model the hub named for a
+    task that fell back (`read_sync` with `fallback`); without it, or for another model, it is `model`."""
+    readers(monkeypatch)  # a clean second run whose lanes name FABLE
+    preferred = "gpt-6.3-astra"
+    assert review_rule.read_sync(object(), REPO, 1, HEAD, model=preferred).review2 == "model"
+    assert review_rule.read_sync(object(), REPO, 1, HEAD, model=preferred, fallback=FABLE).review2 == "clean"
+    assert review_rule.read_sync(object(), REPO, 1, HEAD, model=preferred, fallback="other-1").review2 == "model"
+    assert review_rule.models_named(second(), preferred, FABLE)
+    assert not review_rule.models_named(second(), preferred)
 
 
 def test_a_policy_that_does_not_load_names_no_model_and_refuses_the_merge(

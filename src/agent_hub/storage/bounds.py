@@ -291,6 +291,28 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per sampled device, VM, session and work VM: the key and six figures of its newest sample",
         ),
         "task_counter": ("latest", "one row per org: the next task number"),
+        "task_count": (
+            "latest",
+            "one row per workgroup and key that ever held a task; a count that falls to zero stays "
+            "(20261223094944_task_counts_kept)",
+        ),
+        "task_count_closed": (
+            "latest",
+            "one row per workgroup, quarter hour with a close and key; the request reads only today's "
+            "(20261223094944_task_counts_kept)",
+        ),
+        "task_count_key": (
+            "latest",
+            "one row per task: the key it was last counted under (20261223094944_task_counts_kept)",
+        ),
+        "task_count_wg": (
+            "latest",
+            "one row per workgroup: the state of its kept counts (20261223094944_task_counts_kept)",
+        ),
+        "task_count_job": (
+            "latest",
+            "one row: the job tasks.counts (20261223094944_task_counts_kept)",
+        ),
         "session_open_count": (
             "latest",
             "one row per workgroup and VM (or none) with open sessions: their folded number, written only by the job"

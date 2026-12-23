@@ -2680,6 +2680,10 @@
   "src/agent_runner/ci/placed.py": {
    "RESULT_MAX": "size",
    "URL_MAX": "size"
+  },
+  "src/agent_hub/tasks/kept.py": {
+   "READ_PENDING_MAX": "answer",
+   "WORKGROUPS_MAX": "answer"
   }
  },
  "slices": {
@@ -2858,6 +2862,9 @@
   },
   "src/agent_runner/ci/placed.py": {
    "hashlib.sha256(key.encode('utf-8') + b'\\x00' + nonce.encode('utf-8')).hexdigest()[:32]": "integer"
+  },
+  "src/agent_hub/tasks/kept.py": {
+   "type(error).__name__[:64]": "size"
   }
  },
  "sql": {
@@ -3175,6 +3182,7 @@
    "/oneOf/1/properties/remote_children/items/properties/refused/maxItems": "answer",
    "/oneOf/1/properties/remote_children/maxItems": "answer",
    "/oneOf/1/properties/requests/maxItems": "answer",
+   "/oneOf/1/properties/review2_fallbacks/maxProperties": "answer",
    "/oneOf/1/properties/review2_models/maxProperties": "answer",
    "/oneOf/1/properties/rotation_pending/maxItems": "answer",
    "/oneOf/1/properties/run_vm_lifetime/anyOf/0/properties/finalize_seconds/maximum": "time",
@@ -5388,6 +5396,10 @@
   },
   "contracts/api/device-ci-placements-room-post.request.json": {
    "/properties/cpus/maximum": "integer"
+  },
+  "contracts/api/orgs-tasks-counts-status.response.json": {
+   "/properties/job/properties/marked/maximum": "answer",
+   "/properties/workgroups/maxItems": "answer"
   }
  }
 }

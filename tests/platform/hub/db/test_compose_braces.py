@@ -73,6 +73,8 @@ OTHER_BRACES = {
     "20261222223012_core_pull_changed_files": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
     # the quantifiers of the mirror's checks (ADR-2032 S3a)
     "20261222201947_github_mirror": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
+    # the closed form of the class of a failed step of the kept task counts and the counters' route in a comment (#2196)
+    "20261223094944_task_counts_kept": "'^[A-Za-z][A-Za-z0-9_]{0,63}$'",
     # the closed form of a work VM's ID and the same check widened again for the guest's link (ML-06, first part)
     "20261223113814_guest_link": "'/v1/device/launcher/orders/{id}/result'",
 }
