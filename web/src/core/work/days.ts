@@ -35,10 +35,10 @@ export const addDays = (day: string, count: number): string => dayText(dayNumber
 /** The days from `from` to `to`, `to` included (0 for the same day, negative when `to` is earlier). */
 export const daysBetween = (from: string, to: string): number => dayNumber(to) - dayNumber(from);
 
-/** The weekday of a day: 0 Monday … 6 Sunday. */
-export const weekday = (day: string): number => (dayNumber(day) + 3) % 7;
+/** The weekday of a day: 0 Monday … 6 Sunday (1970-01-01 was a Thursday; a day before it counts the same way). */
+export const weekday = (day: string): number => (((dayNumber(day) + 3) % 7) + 7) % 7;
 
-/** A day in words for `locale` ("21 Dec 2026"), formatted as the UTC day it is. */
+/** A day in words for `locale` ("Dec 21, 2026", "21. Dez. 2026"), formatted as the UTC day it is. */
 export function formatDay(day: string, locale: Locale, style: 'long' | 'short' = 'long'): string {
   const options: Intl.DateTimeFormatOptions =
     style === 'long'

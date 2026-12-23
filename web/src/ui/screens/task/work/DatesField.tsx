@@ -9,7 +9,7 @@
 //   before it sends anything; the write waits with the pending mark, the refusal is said in words with "Dismiss", and
 //   the focus goes back to "Change dates" (`useFieldWrite`). "Cancel" and Escape close the form without a write.
 import { type KeyboardEvent, useId, useRef, useState } from 'react';
-import { DAY_RE, dayNumber, formatDay, isDay } from '../../../../core/work/days';
+import { dayNumber, formatDay, isDay } from '../../../../core/work/days';
 import { ownDates } from '../../../../core/work/timeline';
 import { LiveRegion } from '../../../a11y/LiveRegion';
 import { useI18n } from '../../../i18n';
@@ -30,7 +30,7 @@ export const DAY_MAX = '2999-12-31';
 /** What a date field holds as the hub takes it: a day, null for an empty field, undefined for a value of no day. */
 export function fieldDay(value: string): string | null | undefined {
   if (value === '') return null;
-  return DAY_RE.test(value) && isDay(value) ? value : undefined;
+  return isDay(value) ? value : undefined;
 }
 
 /** Why the form does not send: a field that holds no day, or a start after the due date; null when it may send. */
@@ -66,11 +66,9 @@ export function DatesSection({ row, writer }: DetailSectionProps) {
       ...(start !== own.start && { start_date: start }),
       ...(due !== own.due && { due_date: due }),
     };
-    setEditing(null);
-    if (Object.keys(fields).length === 0) {
-      requestAnimationFrame(() => button.current?.focus());
-      return;
-    }
+    // the form goes: "Change dates" takes the focus at once, and keeps it while the write waits
+    close();
+    if (Object.keys(fields).length === 0) return;
     const words = t('timeline.dates.words', {
       start: start === null ? t('timeline.dates.none') : formatDay(start, locale),
       due: due === null ? t('timeline.dates.none') : formatDay(due, locale),

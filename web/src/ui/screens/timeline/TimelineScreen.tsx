@@ -158,7 +158,7 @@ export function ticksOf(
   return found;
 }
 
-/** A span in words: "1 Dec 2026 – 9 Dec 2026", one day once. */
+/** A span in words: "Dec 1, 2026 to Dec 9, 2026", one day once. */
 export function spanWords(t: Translate, span: Span, locale: Locale): string {
   return span.start === span.due
     ? formatDay(span.start, locale)
