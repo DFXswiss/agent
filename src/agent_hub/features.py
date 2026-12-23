@@ -366,6 +366,23 @@ HUB_PULL_FACTS = "hub_pull_facts"
 request B, `agent_hub.pulls.device_pull`): the query `operation` of `GET /v1/device/core-pulls/{owner}/{name}/{number}`,
 which answers the facts of that operation's write. Off, the query is no parameter of the route and every device reads
 GitHub as before. No route of its own and nothing recorded behind it."""
+PULL_RECORDS = "pull_records"
+"""Records of a pull request in the Agent database (docs/platform/pull-request-records.md, "Records in addition"): the
+extended `review.verdict` stores a review record beside the comment and the page shows the reviews. The tables
+`hub.pull_record` and `hub.pull_finding` and the storage of `agent_hub.records.store` exist; nothing calls it yet, no
+route and no operation is behind the switch, and off nothing reads or writes them."""
+TASK_TODOS = "task_todos"
+"""The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): the table
+`hub.task_todo_item`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`; nothing
+calls it yet, no route and no operation is behind the switch, and off nothing reads or writes them."""
+FINDING_CLASSES = "finding_classes"
+"""The three classes of a finding and the harms of a merge blocker (docs/platform/pull-request-records.md, "Three
+classes of finding"): the prompts, `REVIEW.md`, the hub's writing of to-dos from a record and the changed merge
+condition. Nothing is behind the switch yet; off, the merge condition and the reviews are as before."""
+RECORDS_DECIDE = "records_decide"
+"""The record decides (docs/platform/pull-request-records.md, "Order of the work"): the hub takes reviews from records
+only and the light checks start on the record. Nothing is behind the switch yet; off, the hub reads reviews from
+comments as before."""
 CENTRAL_IMAGES = "central_images"
 """The images of the VMs are built once by the hub's order and fetched by their digest (ADR-2020 D-2020-8, package ML-05
 of docs/platform/runner-host-inventory.md, contracts/changes/ML-05.md, `agent_hub.images`): an operator orders the
@@ -437,6 +454,10 @@ FEATURES = (
     GITHUB_MIRROR,
     PR_OUTCOMES_COMPARE,
     HUB_PULL_FACTS,
+    PULL_RECORDS,
+    TASK_TODOS,
+    FINDING_CLASSES,
+    RECORDS_DECIDE,
     CENTRAL_IMAGES,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""

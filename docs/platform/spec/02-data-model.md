@@ -253,6 +253,7 @@ Size limits from `04-crypto.md` E8.
 - Table: same migration: the session's `requested_model` is the executor model the hub chose for an orchestrator session's
 - Table: child, a preference likewise)
   - Columns: title only in `task.meta` events, the main agent's name only in `task.agent_name` events
+  - Columns: `open_todos` integer NOT NULL default 0, CHECK `task_open_todos` 0 to 200 (migration `20261223134000_pull_records`, [pull request records](../pull-request-records.md)): the open rows of `task_todo_item` of the task, changed only by `agent_hub.records.store` in the transaction of the to-do, so no read counts
 - Table: `org_task_handling`
   - Columns: `org_id` PK (no FK), `orchestrator_model`, `executor_model`, `session_model` (model IDs, 1-128 characters), `default_handling` CHECK in (`todo`,`session`,`orchestrator`), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `org_task_handling_history` (hub migration `20261212092241_task_handling`, ADR-1012 §4)
   - Notes: the organization's role models and preselected handling; no row = DFX's defaults; written only by `agent_hub.handling.settings`; exported with the org
@@ -1434,11 +1435,12 @@ audit row.
   - Columns: `id` smallint PK (= 1), `seq` bigint (the newest stored delivery handed on), `relayed_at` NULL
   - Notes: the one position of the relay `webhooks.relay` in `github_delivery_raw` (ADR-1937 section 4.5), seeded at 0 by its migration and only moved forward; not exported
 - Table: `gh_hook_health` **(new, ADR-2032 S1a)**
-  - Columns: `hook` text PK (`<kind>:<key>`: `app:<App ID>`; `owner:<login>/<hook ID>` reserved for an owner's webhook of open decision O-3), `kind` (`app`, `owner`, the key's prefix), `created_at`, `updated_at`, `lease_until` NULL, `lease_holder` uuid NULL (the pass holding the lease), `compared_through` NULL, `compared_at` NULL;
+  - Columns: `hook` text PK (`<kind>:<key>`: `app:<App ID>`; `owner:<login>/<hook ID>` reserved for an owner's webhook of decision O-3), `kind` (`app`, `owner`, the key's prefix), `created_at`, `updated_at`, `lease_until` NULL, `lease_holder` uuid NULL (the pass holding the lease), `compared_through` NULL, `compared_at` NULL;
     `swept_through` NULL (the newest delivery of the last complete sweep), `walk_cursor` NULL (GitHub's cursor, at most 256 characters), `walk_top_at` NULL, `walk_started_at` NULL, `walk_missing` integer, `walk_floor` NULL, `walk_sweep` boolean, `walk_accepted_at` NULL, `first_floor` NULL (the floor of the hook's first walk, below which nothing is compared);
     `stored_seq` bigint NULL (how far the stored deliveries were read to close gaps), `listed_at` NULL, `error` NULL, `error_at` NULL, `budget_unknown` boolean, `import_reason` NULL (`missing`, `window`), `import_at` NULL, `import_since` NULL, `import_until` NULL, `import_before` NULL, `open_failed`, `open_signature`, `open_unstored`
   - Notes: one row per webhook whose list of deliveries the job `deliveryledger.compare` compares (hub migration `20261222182000_github_delivery_ledger`, `agent_hub.deliveryledger`): the lease of the pass comparing it, how far its list was compared (`compared_through`, GitHub's time; `compared_at`, the hub's),
     the walk in progress with the newest delivery it saw GitHub list as accepted, the last answered or failed list request, an import a walk asked for with the gaps it still has to close, and the open gaps by reason; replaced by each pass (class `cursor`); not exported (no org's data)
+    Amended on 2026-12-23: decision O-3 is yes for the permissions of the App; the hooks `owner:<login>/<hook ID>` need the exception from E-62 and KM-36 for the access to the organization webhook, which stays open until KONZEPT E-62 names it, and are not built before then.
 - Table: `gh_delivery_gap` **(new, ADR-2032 S1a)**
   - Columns: `id` bigint identity PK, (`hook`, `delivery_id`) unique, `event` NULL, `action` NULL, `http_status` (GitHub's recorded answer of the route, 0 to 999; 0: no answer), `reason` (`failed`, `signature`, `unstored`, `request`, `owner`, `size`), `delivered_at`, `listed_at`;
     `closed_at` NULL, `closed_by` NULL (`stored`, `settled`, `expired`, `import`); partial indexes of the open gaps by hook and reason and by hook and `listed_at` (`failed`, `unstored`): every read of the job and the route goes by `hook`
@@ -1588,7 +1590,11 @@ audit row.
     `changed_at` NULL (migration `20261215213012_core_pull_facts`, ADR-1316 P5: the reader's time of the newest change of the row, of a check run or status of its head or of one of its A38 review comments; rows before it took their `read_at`),
     `review2_model` NULL (migration `20261221172108_core_review_model`: the policy's Review 2 model the runs were counted under; another one now makes a reconciliation read the pull request again),
     `responsible_task` uuid NULL (migration `20261222190503_core_pull_responsible_task`, ADR-1137 section 6 amendment of 2026-12-22: the responsible task of the rule, kept by the database),
-    `changed_files` NULL and `changed_files_head` NULL (both or neither, migration `20261222223012_core_pull_changed_files`, ADR-1417 addendum of 2026-12-22: GitHub's `changedFiles` of the reader's read of the pull request and the head SHA of that answer; the coordinator reads a head without change only while the count is 0 for exactly the row's `head_sha`)
+    `changed_files` NULL and `changed_files_head` NULL (both or neither, migration `20261222223012_core_pull_changed_files`, ADR-1417 addendum of 2026-12-22: GitHub's `changedFiles` of the reader's read of the pull request and the head SHA of that answer; the coordinator reads a head without change only while the count is 0 for exactly the row's `head_sha`),
+    `open_blockers`, `todos_left` and `contained_open_todos` integer default 0, each CHECK >= 0 (migration `20261223134000_pull_records`, [pull request records](../pull-request-records.md)):
+    the merge blockers of the review records of runs 1 and 2 at the current head, the to-dos the pull request's records opened, and for a release pull request the open to-dos of the tasks it contains;
+    each changed in the transaction that changes what it counts (`agent_hub.records.store`; the last by a job of the part that builds it), 0 for every existing row;
+    `open_blockers` is written only for a record at the current head, and resetting it when the head moves belongs to the part that first reads it
   - Keys: UNIQUE (`repo_id`, `number`), index `core_pull_open_counts` (`repo_id`, `class`) INCLUDE (`counted`, `merge_ready`, `release`) WHERE `state` = `open`, index (`head_sha`), index (`repo_id`, `number`) WHERE `state` = `open` AND NOT `claimed` (`core_pull_unclaimed`),
     index (`responsible_task`, `repo_id`) WHERE `state` = `open` (`core_pull_open_responsible`, the filter by responsible person, ADR-1516 section 6)
     Hub migration `20261217171330_core_pull_open_counts` built `core_pull_open_counts` in place of `core_pull_open_class` of the same key, so the summary's counts read the index alone.
@@ -1625,7 +1631,8 @@ audit row.
     The webhook route writes it from a `check_run`, `check_suite` or `status` payload without a call to GitHub (the newer `updated_at` wins; a run or suite it holds is matched by `github_id`, a new one has `workflow` '' because the payload names no workflow); the CI rollup of `core_pull` and `core_branch` counts the check runs and commit statuses of the head (`agent_hub.pulls.derive`).
     A check suite is named by its app, so the webhook route keeps the suites of one app on one head (one per GitHub Actions workflow) in one row with `workflow` '', the newest suite winning; suites do not count in the rollup, and the reader writes the workflow names on its reads (a gap of ADR-1137, kept on purpose).
 - Table: `core_review` **(new, ADR-1137)**
-  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `comment_id`, `run` (1, 2), `head_sha` NULL, `result` (`no_defect`, `defects`, `invalid`), `defects` NULL (none exactly for `invalid`, above 0 exactly for `defects`), `model` NULL (run 2 only), `author`, `at`, `read_at`, `model_read`, `blocks_merge` boolean NULL
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `comment_id` NULL, `run` (1, 2), `head_sha` NULL, `result` (`no_defect`, `defects`, `invalid`), `defects` NULL (none exactly for `invalid`, above 0 exactly for `defects`), `model` NULL (run 2 only), `author`, `at`, `read_at`, `model_read`, `blocks_merge` boolean NULL, `record_id` NULL → `pull_record`
+    `record_id` (migration `20261223134000_pull_records`, [pull request records](../pull-request-records.md)): the review record a row comes from instead of a comment; CHECK `core_review_source` exactly one of `comment_id` and `record_id`, unique index (`record_id`) WHERE `record_id` IS NOT NULL; every row before it has its comment.
     `model` is the model number every pass lane names alike, and `model_read` says that the reader read it; both come with migration `20261221172108_core_review_model`, and a reconciliation reads an open pull request with an unread Review 2 row of its head once more.
     `blocks_merge` (hub migration `20261221221500_core_pull_order_review2`, CHECK `core_review_blocks_merge`: set only on a valid Review 2 record, `run` 2 and `result` not `invalid`): whether the record blocks the merge as the guard reads its signal (`guard_copy._second_run_merge_signal`).
     The reader writes it in the row's own upsert (`pulls.store._write_reviews`, `blocks_merge_of`), so a re-read as Review 1 or invalid clears it.
@@ -1667,6 +1674,27 @@ audit row.
     A row whose task no longer exists is skipped.
     The read routes of the pull requests (ADR-1137 §7, `agent_hub.pulls.read`) answer this task: they join the same rule (`agent_hub.pulls.tasks.responsible_join`) into their one statement.
     Index (`task_id`, `at` DESC) for the pull requests of a task (TASK-GLANCE, migration `20261214173809_core_pull_stages`); `core_pull` has an index (`org_id`, `left(title, 11)`) for the title rule and (`repo_id`, `merged_at`) WHERE `state` = `merged`.
+- Table: `pull_record` [AO] **(new, [pull request records](../pull-request-records.md))**
+  - Columns: `id` PK, `org_id`, `wg_id`, `repo_id` → `core_repo`, `number`, `kind` (`review`, `local_ci`, `visual_review`, `release`, `closing`, `notice`), `head_sha`, `session_id` NULL, `task_id` NULL, `at`,
+    `run` smallint NULL (1, 2), `passes` smallint NULL (1 to 5), `models` text[] NULL (1 to 8 model numbers, one per lane in lane order), `blockers`, `todos`, `hints` smallint NULL (the findings per class, together at most 50)
+  - Keys: unique (`repo_id`, `number`, `head_sha`, `run`) WHERE `kind` = `review` (`pull_record_review`); index (`repo_id`, `number`, `head_sha`, `kind`, `at`, `id`) (`pull_record_head`); index (`repo_id`, `number`, `at`, `id`) (`pull_record_by_pull`);
+    CHECK the six facts of a review set exactly on a `review` record (`pull_record_review_facts`), `session_id` null exactly for `closing` and `notice` (`pull_record_giver`), a session's record names its task (`pull_record_task`)
+  - Notes: since migration `20261223134000_pull_records`: the clear half of one record of the platform about a core pull request at one head; its sealed half (summary, findings with file and line, prompt, evidence) is an event of the workgroup whose reference is the row's ID, as a milestone's checklist item, and a record the hub gives (`closing`, `notice`) has none.
+    Written only by `agent_hub.records.store.insert_record`, with its findings and to-dos in one transaction; nothing calls it while the switches `pull_records`, `task_todos`, `finding_classes` and `records_decide` are off.
+    Append-only (`hub.refuse_change()`, E-66): a newer record of a kind at a head stands beside the older one; the uniqueness of the review record of a run and head replaces the claim of the one review comment of a head (ADR-1145).
+    Exported with its organization.
+- Table: `pull_finding` [AO] **(new, [pull request records](../pull-request-records.md))**
+  - Columns: (`record_id` → `pull_record`, `position` smallint 1 to 50) PK, `org_id`, `class` (`merge_blocker`, `task_todo`, `hint`), `harm` NULL (`build`, `regression`, `security`, `data`, `money`, `rule`, `false_rule`), `todo_id` NULL → `task_todo_item`
+  - Keys: CHECK `harm` set exactly for a `merge_blocker` (`pull_finding_harm`), `todo_id` only on a `task_todo` (`pull_finding_todo`)
+  - Notes: since the same migration: one finding of a review record, its text sealed; `todo_id` the to-do it opened, or the done to-do it opened again, of the task responsible for the pull request.
+    Append-only; exported with its organization.
+- Table: `task_todo_item` **(new, [pull request records](../pull-request-records.md))**
+  - Columns: `id` PK, `org_id`, `wg_id`, `task_id` → `task`, `position` (>= 1), `origin` (`order`, `review`, `person`, `session`), `record_id` NULL → `pull_record`, `record_position` smallint NULL, `repo_id` NULL → `core_repo`, `number` NULL (the four set exactly for `review`),
+    `session_id` NULL (set for `session`), `created_by` NULL (set for `person`), `created_at`, `state` (`open`, `done`, `dropped`), `state_at`, `done_repo_id` NULL → `core_repo`, `done_number` NULL, `done_head_sha` NULL (the three set exactly for `done`), `done_session_id` NULL, `done_by` NULL (one of them at least for `done`, none otherwise), `dropped_by` NULL (set exactly for `dropped`)
+  - Keys: unique (`task_id`, `position`) (`task_todo_item_position`); index (`record_id`, `record_position`) WHERE `record_id` IS NOT NULL (`task_todo_item_record`); index (`repo_id`, `number`, `id`) WHERE `repo_id` IS NOT NULL (`task_todo_item_pull`, the to-dos a pull request left, newest first)
+  - Notes: since the same migration: one to-do of a task, its text a sealed event of the workgroup whose reference is the row's ID; written only by `agent_hub.records.store` (a review's to-dos in the transaction of its record), each change of its state with `task.open_todos` in one transaction, the task's row first.
+    Never deleted; every change of a watched column is kept in `row_history` (trigger `task_todo_item_history`, E-66).
+    Exported with its organization.
 - Table: `core_pull_ignore` **(new, ADR-1035 amendment 1 as ADR-1137 re-keys it)**
   - Columns: `id` PK, `org_id`, `user_id`, `core_pull_id` → `core_pull`, `created_at`, `removed_at` NULL, `removed_by` NULL (both or neither)
   - Keys: UNIQUE (`user_id`, `core_pull_id`) WHERE `removed_at` IS NULL

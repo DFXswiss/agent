@@ -18,9 +18,9 @@ from agent_guest.mcp_tools import _forward
 TOOL = _forward.workvm_tool(
     "workvm_exec",
     "Run a shell command as root in your own Ubuntu work VM: full internet through the platform, install anything "
-    "(apt, pip, npm, ...), edit, build, lint, format and start services and containers. Tests do not run here: "
-    "run them with request_operation type test.run, a fresh test VM with a copy of your workspace (a public "
-    "repository's tests run on GitHub Actions); the platform may refuse a command that runs a test program such as "
+    "(apt, pip, npm, ...), edit, build and start services and containers. Tests, lint and formatting checks do not "
+    "run here: run them with request_operation type test.run, a fresh test VM with a copy of your workspace, for "
+    "public and private repositories alike; the platform may refuse a command that runs a test program such as "
     "pytest, npm test, go test or make test with params_invalid. The command's program name, its exit code, the "
     "size of its output and, for a long output, where it stays (the work VM, while it lives) are kept and visible "
     "to the user; the output itself reaches only you. Obtains a "

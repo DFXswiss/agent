@@ -650,6 +650,44 @@ def test_a_read_after_a_write_never_joins_one_from_before_it() -> None:
     run(body)
 
 
+def test_a_repository_read_after_a_write_of_content_never_joins_one_from_before_it() -> None:
+    """Second review of #2272 (L2): session X's read of an empty repository is on its way, X creates the first branch (a
+    write of content, which leaves the repository's fresh answer alone), and session Y's read of the same repository
+    with the same key starts: Y asks GitHub itself and sees the new default branch, never X's answer from before."""
+
+    async def body() -> None:
+        release = asyncio.Event()
+        sent: list[str] = []
+
+        async def handle(request: httpx.Request) -> httpx.Response:
+            sent.append(f"{request.method} {request.url.path}")
+            number = len(sent)
+            if request.method != "GET":
+                return httpx.Response(201, json={"ref": "refs/heads/feature"})
+            if number == 1:
+                await release.wait()
+                answer = {"full_name": REPO, "default_branch": None, "size": 0, "permissions": {"push": True}}
+            else:
+                answer = {"full_name": REPO, "default_branch": "feature", "size": 1, "permissions": {"push": True}}
+            return httpx.Response(200, json=answer, headers={"etag": f'"{number}"'})
+
+        settings = writing_settings(handle)
+        x, y = settings.client(TOKEN, "a"), settings.client(TOKEN, "a")
+        before = asyncio.create_task(x.request("GET", f"/repos/{REPO}"))
+        await asyncio.sleep(0.01)
+        await x.request("POST", f"/repos/{REPO}/git/refs", body={"ref": "refs/heads/feature", "sha": SHA})
+        after = asyncio.create_task(y.request("GET", f"/repos/{REPO}"))
+        await asyncio.sleep(0.01)
+        release.set()
+        assert (await before).data["default_branch"] is None
+        assert (await after).data["default_branch"] == "feature"
+        assert sent == [f"GET /repos/{REPO}", f"POST /repos/{REPO}/git/refs", f"GET /repos/{REPO}"]
+        await x.aclose()
+        await y.aclose()
+
+    run(body)
+
+
 def writing_settings(handle: Callable[[httpx.Request], Coroutine[Any, Any, httpx.Response]]) -> GitHubSettings:
     return GitHubSettings(
         api_url="https://api.example",
