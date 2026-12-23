@@ -62,6 +62,7 @@ from agent_hub.db.pool import open_pool
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
+from agent_hub.ghmirror import reads
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
@@ -187,6 +188,18 @@ def echo_of_own_writes() -> Iterator[None]:
     yield
     github_echo.ECHO.switch(False)
     github_echo.ECHO.clock = clock
+
+
+@pytest.fixture(autouse=True)
+def comparison_of_own_reads() -> Iterator[None]:
+    """The comparison of the hub's own reads with the mirror (`agent_hub.ghmirror.reads.WITNESS`, ADR-2032 S8) is one
+    object of the process, which a pass of the job `ghmirror.reads` switches on with the test feature file: every test
+    starts and ends with it off, so no answer or figure of one test reaches another."""
+    reads.WITNESS.switch(False)
+    clock = reads.WITNESS.clock
+    yield
+    reads.WITNESS.switch(False)
+    reads.WITNESS.clock = clock
 
 
 @pytest.fixture(autouse=True)

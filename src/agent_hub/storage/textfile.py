@@ -58,6 +58,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_unclean_starts` | gauge | `window` (`24h`: starts whose process before ended without its orderly stop) |
 | `agent_hub_memory_events_total` | counter | `event` (`max`, `oom`, `oom_kill` of the container's `memory.events`) |
 | `agent_hub_github_mirror_*` | gauge, counter | the mirror of ADR-2032 S3 (`agent_hub.ghmirror.figures`) |
+| `agent_hub_github_mirror_reads_*` | counter, gauge | the hub's reads compared with it (`agent_hub.ghmirror.reads`) |
 
 `agent_hub_github_requests_total`, `agent_hub_github_request_count_failures_total` and
 `agent_hub_github_delivery_bytes_total` are kept in the hub process (`agent_hub.github_calls`,
@@ -468,6 +469,7 @@ def write(
     the next one (`agent_hub.http.timing.Timings.written`)."""
     from agent_hub import github_calls, github_echo  # noqa: PLC0415 - the counters of ADR-2032 S0 and S1b, as below
     from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1, as above
+    from agent_hub.ghmirror import reads  # noqa: PLC0415 - the comparison of the hub's reads of ADR-2032 S8, as above
     from agent_hub.webhooks import sizes  # noqa: PLC0415 - as above
 
     now = datetime.fromtimestamp(wall, UTC)
@@ -495,6 +497,7 @@ def write(
                 *github_calls.CALLS.lines(),
                 *sizes.SIZES.lines(),
                 *github_echo.ECHO.lines(),
+                *reads.WITNESS.lines(),
                 *ledger.lines(connection, now, hooks, expected),
             ],
             starts=restarts.prom_lines(restarts.STATE, now),

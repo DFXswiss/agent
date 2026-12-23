@@ -199,9 +199,15 @@ class AppRead:
         return await self._kept(("one", path, _query(params)), lambda: self._ask(path, params))
 
     async def _ask(self, path: str, params: Params | None = None, *, keep: bool = True) -> Any:
-        """One request to the App client, counted in `asked`."""
+        """One request to the App client, counted in `asked`; its answer is also handed to the comparison of the hub's
+        reads with the mirror (`agent_hub.ghmirror.reads`, ADR-2032 S8), which keeps a pull request's or a
+        repository's facts in memory while its switch is on and never raises."""
+        from agent_hub.ghmirror import reads  # noqa: PLC0415 - here, so the module's imports stay as they are
+
         self.asked += 1
-        return await self.app.rest(path, params, keep=keep)
+        answer = await self.app.rest(path, params, keep=keep)
+        reads.WITNESS.seen(reads.FACTS, path, params, answer.data)
+        return answer
 
     async def _kept(self, key: tuple[str, str, tuple[tuple[str, str], ...]], ask: Callable[[], Any]) -> Any:
         """The answer kept under `key` while younger than `MEMO_S`, else `ask`'s, kept with the time it was asked (a

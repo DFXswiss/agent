@@ -89,6 +89,7 @@ ALL = frozenset(
         "github_write_echo",
         "github_mirror",
         "pr_outcomes_compare",
+        "github_mirror_facts_compare",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -195,6 +196,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "github_write_echo",
         "github_mirror",
         "pr_outcomes_compare",
+        "github_mirror_facts_compare",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PR_OUTCOMES_COMPARE == "pr_outcomes_compare"
@@ -301,6 +303,15 @@ def test_the_github_mirror_feature_names_no_sealed_event_kind() -> None:
     assert features.GITHUB_MIRROR not in features.KIND_FEATURES.values()
 
 
+def test_the_comparison_of_the_hubs_reads_with_the_mirror_names_no_sealed_event_kind() -> None:
+    """ADR-2032 package S8, first slice: the comparison of the hub's own reads with the mirror is a feature of its
+    own, apart from the mirror's; it names no sealed event kind and no route."""
+    assert features.GITHUB_MIRROR_FACTS_COMPARE == "github_mirror_facts_compare"
+    assert features.GITHUB_MIRROR_FACTS_COMPARE in features.FEATURES
+    assert features.GITHUB_MIRROR_FACTS_COMPARE != features.GITHUB_MIRROR
+    assert features.GITHUB_MIRROR_FACTS_COMPARE not in features.KIND_FEATURES.values()
+
+
 def test_the_head_read_installation_is_a_feature_without_an_event_kind() -> None:
     """ADR-1778 section 9: the head read installation is a known feature and names no sealed event kind."""
     assert features.HEAD_READ_INSTALLATION == "head_read_installation"
@@ -374,7 +385,8 @@ def test_switches_of_an_environment() -> None:
             " coordinator_check_triage, coordinator_default, coordinator_light_on_push, coordinator_review1_scope,"
             " coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
-            " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_mirror, github_write_echo,"
+            " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_mirror,"
+            " github_mirror_facts_compare, github_write_echo,"
             " head_read_installation, hub_pr_live,"
             " hub_pr_merge_handoff,"
             " hub_pr_orchestration, mac_booking,"
@@ -572,6 +584,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "github_write_echo",
                 "github_mirror",
                 "pr_outcomes_compare",
+                "github_mirror_facts_compare",
             }
         ),
     )

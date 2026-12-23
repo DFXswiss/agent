@@ -378,6 +378,10 @@
         "pr_outcomes_compare": {
           "type": "boolean",
           "description": "ADR-1316 P8, first slice: the hub's job derives the outcome of every covered link - a link a session made for which the watch serves its reader's state, also a closed task's link an open task adopted - and keeps it beside the booked outcome with the kind of their difference and the day's count of each new kind; it books, closes and answers nothing; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "github_mirror_facts_compare": {
+          "type": "boolean",
+          "description": "ADR-2032 package S8, first slice: while github_mirror is on as well, the hub compares each answer of a pull request or a repository that its facts build and its merge executor read at GitHub with the mirror after a settling time and counts it by cause in its monitoring; every decision still takes GitHub's answer; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

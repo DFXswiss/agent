@@ -224,8 +224,15 @@ class AppWriter:
             raise WriterError(SCOPE_REFUSED if self._known() else SCOPE_UNKNOWN)
 
     def merged_at(self, request: Pinned) -> str | None:
+        """The merge commit when GitHub says the pull request is merged at the pinned head, else None (module
+        docstring, "The read"); the answer is also handed to the comparison of the hub's reads with the mirror
+        (`agent_hub.ghmirror.reads`, ADR-2032 S8), which never raises and changes nothing of this answer."""
+        from agent_hub.ghmirror import reads  # noqa: PLC0415 - as in `__init__`, so the imports stay as they are
+
         self._scoped(request)
-        body = _json(self._read("GET", f"/repos/{request.repo}/pulls/{request.number}", request))
+        path = f"/repos/{request.repo}/pulls/{request.number}"
+        body = _json(self._read("GET", path, request))
+        reads.WITNESS.seen(reads.MERGE, path, None, body)
         head = body.get("head")
         head_sha = head.get("sha") if isinstance(head, dict) else None
         sha = body.get("merge_commit_sha")

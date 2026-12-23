@@ -354,6 +354,13 @@ them with the pull reader's tables and counts each difference by cause, and the 
 `GET /v1/platform/github-mirror` (its field `mirror`). Nothing reads the mirror's facts yet, and no route is behind it.
 Off, both jobs read and write nothing, and neither the textfile nor the route names the mirror; the rows written while
 it was on stay, and the projector goes on from its position when it is on again."""
+GITHUB_MIRROR_FACTS_COMPARE = "github_mirror_facts_compare"
+"""The hub's own reads of GitHub compared with the mirror before any of them moves to it (ADR-2032 package S8, first
+slice, `agent_hub.ghmirror.reads`): on, while `github_mirror` is on as well, the facts build of auto-merge and the
+merge executor's look hand each answer of a pull request or a repository to the job `ghmirror.reads`, which compares it
+with the mirror's row after a settling time and counts it by its cause, and the textfile shows the counts. Every
+decision still takes GitHub's answer; nothing is written. Off, no answer is kept and no figure is written. No route and
+no table is behind it."""
 PR_OUTCOMES_COMPARE = "pr_outcomes_compare"
 """The outcomes of a task's pull requests from the hub's own state, compared first (ADR-1316 P8, first slice,
 `agent_hub.tasks.hub_outcomes`): on, the job `contexts.pr_outcomes_compare` derives the outcome of every covered link -
@@ -418,6 +425,7 @@ FEATURES = (
     GITHUB_WRITE_ECHO,
     GITHUB_MIRROR,
     PR_OUTCOMES_COMPARE,
+    GITHUB_MIRROR_FACTS_COMPARE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
