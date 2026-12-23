@@ -90,7 +90,8 @@ SOURCE_GONE = "source_gone"
 """The reason of a placement ended before its start because its source no longer holds its ticket."""
 INELIGIBLE = "ineligible"
 """The reason of a ticket no device of the workgroup may take as a placed work VM now (`admit`); judged again every
-retry (migration `20261222222426_work_placement` admits it in `hub.work_start.reason`)."""
+retry (migration `20261219103000_run_placement` admitted it in `hub.work_start.reason` for the placed runs; a placed
+work VM uses the same reason)."""
 PARTICIPANT_SQL = "d.state = 'active' AND (d.kind = 'platform' OR (d.kind = 'org' AND d.owner_org = %s))"
 """The devices that may take part in the placed work VMs of an organization's task: active certified platform devices
 (their keys are in every runner's verified platform log) and active own devices of that organization (their keys are in
@@ -538,15 +539,8 @@ LIVE_WORK_PLACEMENT = (
 )
 """Leaves out a ticket of `hub.work_start` (alias `w`) whose work VM is placed (ML-18): from `accepted` on it holds no
 grant (`ACCEPTED`) while its VM boots on the target, so it is no waiting start of its caller (`starts.waiting`) and
-holds no turn of it (`AHEAD_SQL`, `starts.AHEAD`) - as `starts.NOT_PLACED_RUN` for a placed run. One probe of
-`work_placement_live` per ticket it is asked for."""
-AHEAD_SQL = (
-    "SELECT 1 FROM hub.work_start w WHERE w.closed_at IS NULL AND w.target IS NULL AND w.seq < %s AND w.caller = %s"
-    " AND w.expires_at > %s AND w.retry_at BETWEEN %s AND %s AND w.reason IS DISTINCT FROM %s"
-    f" AND {LIVE_WORK_PLACEMENT} LIMIT 1"
-)
-"""An older ticket of the same caller that is due and not placed (as `agent_hub.capacity.starts.dispatch`: the device's
-own starts keep their order)."""
+holds no turn of it (`starts.AHEAD`, which `dispatch` reads as well) - as `starts.NOT_PLACED_RUN` for a placed run.
+One probe of `work_placement_live` per ticket it is asked for."""
 
 
 def sizes(cpus: int) -> tuple[int, int]:
@@ -679,7 +673,7 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
         return {"state": "waiting"}
     if not judge:
         raise starts._Judge
-    ahead = db.execute(AHEAD_SQL, (seq, device, now, now - starts.RETRY, now, starts.DISK)).fetchone()
+    ahead = db.execute(starts.AHEAD, (seq, device, now, now - starts.RETRY, now, starts.DISK)).fetchone()
     (result, reason), placed = admit(
         db,
         task,

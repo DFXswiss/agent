@@ -516,9 +516,11 @@ def test_a_running_vm_on_a_silent_target_ends_lost_at_the_poll_of_its_closed_tic
 
 def test_a_placed_ticket_neither_waits_nor_holds_a_turn(scene: Moves) -> None:
     """Review 2, 5: once `B` accepted the placement the ticket holds no grant, yet it waits for nothing and holds no
-    turn of `A`: `starts.waiting` (the device monitoring) leaves it out, and neither `starts.AHEAD` nor
-    `store.AHEAD_SQL` counts it ahead of a newer ticket of `A` - also when its retry time is due."""
-    _task, session, placement = placed_on_room(scene)
+    turn of `A`: `starts.waiting` (the device monitoring) leaves it out, and `starts.AHEAD` - which the placed path
+    (`store.dispatch`) reads as well - does not count it ahead of a newer ticket of `A`, also when its retry time is
+    due. Nor does an accepted placed run of `A` (a run ticket without a grant and without a reason, `NOT_PLACED_RUN`)
+    hold the turn of a newer work start."""
+    task, session, placement = placed_on_room(scene)
     assert store_report(scene, placement, "accepted") == {"state": "accepted"}
     [(seq,)] = scene.desk.rows("SELECT seq FROM hub.work_start WHERE session_id = %s", session)
     now = scene.now()
@@ -527,10 +529,28 @@ def test_a_placed_ticket_neither_waits_nor_holds_a_turn(scene: Moves) -> None:
     with scene.desk.hub.pool.connection() as connection:
         assert starts.waiting(connection, [scene.short.id], now) == {}
         assert connection.execute(starts.AHEAD, params).fetchone() is None
-        assert connection.execute(work.AHEAD_SQL, params).fetchone() is None
         # the same ticket without its placement would wait and hold the turn: the clause is what leaves it out
-        bare = work.AHEAD_SQL.replace(f" AND {work.LIVE_WORK_PLACEMENT}", "")
+        bare = starts.AHEAD.replace(f" AND {work.LIVE_WORK_PLACEMENT}", "")
         assert connection.execute(bare, params).fetchone() == (1,)
+    # an accepted placed run of `A`: its ticket gave its grant back and has no reason, its retry time is due
+    sub = child(scene, task, session)
+    scene.desk.execute(
+        "INSERT INTO hub.work_start (session_id, caller, ticket, kind, cpus, memory_mib, disk_mib, created_at,"
+        " expires_at, retry_at, operation_id) VALUES (%s, %s, %s, 'run', 1, 2048, 15360, %s, %s, %s,"
+        " gen_random_uuid())",
+        sub,
+        scene.short.id,
+        f"{5:016x}",
+        now,
+        now + starts.LEASE,
+        now,
+    )
+    [(run_seq,)] = scene.desk.rows("SELECT seq FROM hub.work_start WHERE session_id = %s AND kind = 'run'", sub)
+    later = (run_seq + 1, scene.short.id, now, now - starts.RETRY, now, starts.DISK)
+    with scene.desk.hub.pool.connection() as connection:
+        assert connection.execute(starts.AHEAD, later).fetchone() is None
+        without = starts.AHEAD.replace(f" AND {starts.NOT_PLACED_RUN}", "")
+        assert connection.execute(without, later).fetchone() == (1,)
 
 
 def test_switching_off_ends_a_placed_size_the_callers_class_does_not_offer(scene: Moves) -> None:

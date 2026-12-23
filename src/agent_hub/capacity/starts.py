@@ -853,22 +853,23 @@ def _foreign(
 def _unoffered_placed(
     db: room.Connection, device: UUID, req: Request, now: datetime, key: tuple[Any, ...]
 ) -> dict[str, Any] | None:
-    """A ticket of the kind `work` whose size the caller's class does not offer, on the path of today's answers: when
-    the hub placed it while `work_vm_anywhere` was on (a grant on another device or a live placement, `_foreign`) it
-    is settled, not refused - its unstarted placement is withdrawn (`work.withdraw`: its target deletes the VM), its
-    grant goes back and the ticket ends with the final answer `impossible` (reason `disk`), since no device of its
-    session may hold that size without the switch. None for every other ticket: its size is `request_invalid` as
-    before. The caller holds the task's and the session's rows; this takes the ticket's (`TICKET_SQL`)."""
+    """A ticket of the kind `work` whose size the caller's class does not offer, on the judged path of today's answers
+    (`dispatch`): when it has a live placement the hub made while `work_vm_anywhere` was on, it is settled, not refused
+    - its unstarted placement is withdrawn (`work.withdraw`: its target deletes the VM), its grant goes back and the
+    ticket ends with the final answer `impossible` (reason `disk`), since no device of its session may hold that size
+    without the switch. None for every other ticket: its size is `request_invalid` as before. The live placement alone
+    decides: every end of a placement clears the ticket's target in the same transaction (`work.close`, `withdraw`,
+    `settle`, `report`, `cancel`, `ACCEPTED`), so a grant on another device without a live placement does not occur.
+    The caller holds the task's and the session's rows; this takes the ticket's (`TICKET_SQL`)."""
     if req.kind != "work":
         return None
     row = db.execute(TICKET_SQL, key).fetchone()
     if row is None:
         return None
-    seq, _cpus, _memory, _kind, target, closed, *_rest, live_placement = row
-    if closed is not None or not (live_placement or (target is not None and target != device)):
+    seq, *_rest, closed, _expires, _retry, _created, _yielding, live_placement = row
+    if closed is not None or not live_placement:
         return None
-    if live_placement:
-        work.withdraw(db, seq, now)
+    work.withdraw(db, seq, now)
     db.execute("UPDATE hub.work_start SET target=NULL,granted_at=NULL WHERE seq=%s", (seq,))
     answer = impossible(source_max(db, device), work.sizes(req.cpus)[1], req.cpus)
     return _end(db, seq, DISK, answer, now)
@@ -921,7 +922,7 @@ def _unjudged(  # noqa: PLR0911 - a new, closed, placed, due and held ticket ans
         return None
 
 
-def _unjudged_locked(  # noqa: PLR0911 - closed, ended, placed, granted, due, held and waiting tickets answer apart
+def _unjudged_locked(
     db: room.Connection,
     device: UUID,
     req: Request,
@@ -938,9 +939,6 @@ def _unjudged_locked(  # noqa: PLR0911 - closed, ended, placed, granted, due, he
     if (req.kind == "work" and state not in LIVE) or task_state == "closed":
         return _close(db, key, now)
     if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
-        ended = _unoffered_placed(db, device, req, now, key)
-        if ended is not None:
-            return ended
         raise HubError("request_invalid")
     need = memory_mib(req.cpus, vm_class)
     disk_need = disk.need_mib(req.cpus, vm_class)

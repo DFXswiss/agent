@@ -10,7 +10,8 @@ Spec: `docs/platform/runner-host-inventory.md` (ML-18, "Brief of ML-18"), `docs/
   `POST /v1/device/work-placements/cancel` (the source: `released`, `stopped`, `session_ended`, `task_closed`, `restart`; the answer `{state}`).
   An unknown placement is `404 not_found`.
 - `GET /v1/device/state` lists `work_placements` to every device whose runner announced `work.placed`, also empty, whether the switch is on or off.
-- The placements are kept in the new table `hub.work_placement`; a grant of `hub.work_start` may name another device than its caller for every kind but `ci`, and its reason may be `ineligible` (migration `20261222222426_work_placement`).
+- The placements are kept in the new table `hub.work_placement`, and a grant of `hub.work_start` may name another device than its caller for every kind but `ci` (migration `20261222222426_work_placement`).
+  A waiting work start may name the reason `ineligible`, which migration `20261219103000_run_placement` admitted for the placed runs.
 - `GET /v1/platform/fleet` may count waiting work starts with the reason `ineligible`.
 - No runner announces `work.placed` yet and no runner behaviour changes: the calls of a placed VM need a stream between the devices, which follows with the runner's wiring after #1776.
   The switch stays off until then.
