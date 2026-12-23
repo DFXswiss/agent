@@ -198,7 +198,7 @@ def test_the_default_models_come_from_the_catalog_and_need_no_statement() -> Non
         config = SimpleNamespace(model_catalog=parse_model_catalog(catalog))
         return SimpleNamespace(state=SimpleNamespace(config=config, connection=None))
 
-    assert model_decisions.provide(request(document)) == {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5"}
+    assert model_decisions.provide(request(document)) == {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-5"}
     assert model_decisions.provide(request(without)) is decisions.OMIT
 
 
