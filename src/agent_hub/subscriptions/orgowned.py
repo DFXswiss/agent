@@ -222,11 +222,13 @@ def _item_owners(connection: Connection, org: UUID, user: UUID, direction: str, 
 
 
 _PENDING_FURTHER = (
-    "SELECT count(*) FROM hub.subscription_transfer_item i JOIN hub.credential c ON c.id = i.credential_id"
-    " AND c.kind = %s WHERE i.to_owner = %s AND i.state = 'pending'"
+    "SELECT count(*) FROM hub.subscription_transfer_item WHERE to_owner = %s AND state = 'pending' AND further"
 )
-"""The pending items of further subscriptions towards an owner (`start_transfer`'s bound): a pending item of a record of
-`PROGRAM_KINDS` is no further subscription and takes no place of the bound."""
+"""The pending items of further subscriptions towards an owner (`start_transfer`'s bound), by the partial index
+`subscription_transfer_item_further_pending` (the migration `20261223172212_subscription_transfer_item_further`), no
+join: an item is marked `further` when it is inserted, and a deleted record ends its pending items (the trigger
+`credential_ends_transfer_items`), so every row read counts, and a start keeps their number within `MAX_ITEMS`. A
+pending item of a record of `PROGRAM_KINDS` is no further subscription and is not read."""
 
 
 def _lock_owners(connection: Connection, user: UUID, org: UUID) -> None:
@@ -267,7 +269,10 @@ RELEASED = "released"
 
 
 def _reserve_program(connection: Connection, *, org: UUID, user: UUID, logins: Sequence[UUID], now: datetime) -> None:
-    """At most one outstanding item per program login (`PROGRAM_KINDS`): the caller holds both owners' locks
+    """At most one outstanding item per record (`logins`: every record of the start - a program login of
+    `PROGRAM_KINDS` and, since the second review of #2311, a further subscription as well, so a record's deletion ends
+    at most one item, the unique index `subscription_transfer_item_one_pending` of the migration
+    `20261223194021_subscription_transfer_item_one_pending`): the caller holds both owners' locks
     (`_lock_owners`; the person's lock, which every start, item and renewal of the login takes, so concurrent starts of
     the same login run one after the other). A pending item of another job
     that can still finish is `409 conflict` with the reason `duplicate` and the job's `transfer_id`, which the person
@@ -362,15 +367,17 @@ def start_transfer(
     if (answer := _repeat(connection, org, transfer_id, asked)) is not None:
         return answer
     owners = _item_owners(connection, org, user, direction, wanted)
-    logins = [item.record_id for item in owners if item.kind in PROGRAM_KINDS]
-    _reserve_program(connection, org=org, user=user, logins=logins, now=now)
+    # at most one outstanding item per record, a program login's and a further subscription's alike (the unique index
+    # `subscription_transfer_item_one_pending`): a deletion of a record then ends at most one item and one job (the
+    # trigger `credential_ends_transfer_items`), whatever jobs and targets named it
+    _reserve_program(connection, org=org, user=user, logins=[item.record_id for item in owners], now=now)
     # the new owner holds at most `MAX_SUBSCRIPTIONS` further subscriptions: its own and those of its pending items
     # (ADR-1892); a primary record of `PROGRAM_KINDS` is no further subscription and counts in no such bound, neither
     # as an item of this job nor as a pending item of another one
     target = owners[0].target
     further = sum(1 for item in owners if item.kind == KIND)
     if further:
-        pending = connection.execute(_PENDING_FURTHER, (KIND, target)).fetchone()
+        pending = connection.execute(_PENDING_FURTHER, (target,)).fetchone()
         if _held(connection, target) + int(cast(tuple[int], pending)[0]) + further > MAX_ITEMS:
             raise HubError("size_exceeded")
     inserted = connection.execute(

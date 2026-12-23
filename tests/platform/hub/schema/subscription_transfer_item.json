@@ -6,17 +6,37 @@
     ["to_owner", "uuid"],
     ["state", "text"],
     ["reason", "text"],
-    ["updated_at", "timestamp with time zone"]
+    ["updated_at", "timestamp with time zone"],
+    ["further", "boolean"]
   ],
   "primary_key": ["transfer_id", "credential_id"],
   "indexes": [
     "(credential_id)",
-    "(to_owner) WHERE (state = 'pending'::text)"
+    "(to_owner) WHERE (state = 'pending'::text)",
+    "(to_owner) WHERE ((state = 'pending'::text) AND further)",
+    "(credential_id) WHERE (state = 'pending'::text)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["subscription_transfer_item_further", "A", ["row", "before", "insert"], "subscription_transfer_item_further"]
+  ],
   "notes": {
+    "columns": [
+      "ADR-1882 amendment, migration 20261223172212_subscription_transfer_item_further: the mark of an item of a",
+      "further subscription"
+    ],
     "primary_key": [
       "one item per transfer job and record (ADR-1892, migration 20261221110000_subscription_transfer)"
+    ],
+    "indexes": [
+      "ADR-1882 amendment, migration 20261223172212_subscription_transfer_item_further: the pending items of further",
+      "subscriptions towards an owner, the bound of a start; and, migration",
+      "20261223194021_subscription_transfer_item_one_pending, unique: at most one pending item per record (the second",
+      "review of #2311), which bounds the work of a deletion"
+    ],
+    "triggers": [
+      "the mark of a further subscription on insert, for every writer (ADR-1882 amendment, migration",
+      "20261223172212_subscription_transfer_item_further; 1 = row, 2 = before, 4 = insert)"
     ],
     "writer": [
       "never deleted (E-66, ADR-1892)"

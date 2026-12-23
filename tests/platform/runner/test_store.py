@@ -158,6 +158,8 @@ TABLES = {
         "failure_reason",
         "failure_detail",
         "retry_decided",
+        # 20261223180457_session_held_holder (ADR-1882 amendment): the holder of the last delivery the guest may hold
+        "held_holder",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent; 20261212065927_monitor_turn_end adds ended_at
@@ -402,6 +404,9 @@ TABLES = {
     # 20261223111312_session_question_rule (ADR-2194): what the newest accepted start of a main session handed its
     # guest of the hub's question rule, and what a start being prepared hands (`pending`)
     "session_question_rule": ["session_id", "reasons", "pending", "updated_at"],
+    # 20261223165530_session_turn (#2310): the number of prompts a main session's guest accepted, the turn identity of
+    # `session.stopped_early` and of the early-stop continuation's hand-over
+    "session_turn": ["session_id", "turn", "updated_at"],
     # 0054 (HOT-53): what became of the pull requests of this device's tasks and the hub's answer for their task
     "pr_outcome": [
         "operation_id",
