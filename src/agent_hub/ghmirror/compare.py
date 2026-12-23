@@ -5,27 +5,31 @@ from a position of its own per table (`hub.gh_position`, the rows `compare_pull`
 starts the walk again), and compares each row with the mirror. The reader's rows are what today's reconciliation and
 the reads after deliveries wrote: until the anchor of plan section 5.4 exists (package S7), they are the answer of
 GitHub the mirror is compared with. The result of each row is kept in `hub.gh_compare` (its cause, the fields that
-differ and since when); a row whose cause changes to a difference is counted once in `hub.gh_count` per UTC day,
-outcome `pull` or `review`, by its cause. Nothing reads the mirror's answer: it is measured, not used.
+differ and since when); each change of a row's cause to a difference is counted in `hub.gh_count` on the UTC day of
+the change, outcome `pull` or `review`, by its cause - a row that stays at its cause is not counted again, one that
+turns equal and differs again later is counted again. Nothing reads the mirror's answer: it is measured, not used.
 
 A pull request (`hub.core_pull` against `hub.gh_pull`, by repository name and number):
 
 - `equal`: the state (open, closed or merged), draft, head commit, head and base branch, labels and author agree;
 - `repository_unknown`: the mirror holds no repository of that name, `not_projected`: none of the pull request -
   no delivery of it has arrived since the hook (the import of S3c brings them);
-- a difference of those fields: `mirror_behind` when the mirror's fact is older than the reader's time of change (a
-  delivery missing or late), `core_behind` when it is newer (the reader has not read the change yet), `projection`
-  at the same time (a defect of either projection).
+- a difference of those fields: `tie` when the mirror's row has an open reason `tie` (`agent_hub.ghmirror.store`: two
+  facts of one time, the larger digest kept), else `mirror_behind` when the mirror's fact is older than the reader's
+  time of change (a delivery missing or late), `core_behind` when it is newer (the reader has not read the change yet),
+  `projection` at the same time (a defect of either projection).
 
 An A38 review record (`hub.core_review` against `hub.gh_a38_review`, by comment ID): `equal` when the run, head, result,
 defects, model, the merge signal and the author agree; `not_projected` without a record, `ended` when the mirror saw the
-comment deleted or no longer holding a record, `projection` for any other difference.
+comment deleted or no longer holding a record, `tie` for a difference while its comment has an open reason `tie`, and
+`projection` for any other difference.
 
-Each page is a transaction of at most six statements, every one by a primary key or a unique index: the position
-(`POSITION`), the page with the mirror's rows (`PULLS`, `REVIEWS`), the stored results of its rows (`STORED`), the
-changed results (`WRITE`), one count per cause with new differences (`COUNT` of the projector; at most six causes) and
-the new position (`MOVE`). The job runs every `PASS_SECONDS` while the switch `github_mirror` is on, at most `PAGES`
-pages per table.
+Each page is one transaction of seven kinds of statement, at most seven statements, every one by a primary key, a
+unique index or the partial index of the open reasons: the try lock (`LOCK`; a second comparison takes no page and
+counts nothing), the position (`POSITION`), the page with the mirror's rows (`PULLS`, `REVIEWS`), the stored results
+of its rows (`STORED`), the changed results (`WRITE`), the new differences by cause in one statement (`COUNT`) and the
+new position (`MOVE`). The job runs every `PASS_SECONDS` while the switch `github_mirror` is on, at most `PAGES` pages
+per table.
 """
 
 from __future__ import annotations
@@ -38,7 +42,6 @@ from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.features import GITHUB_MIRROR
-from agent_hub.ghmirror import projector
 
 PASS_SECONDS = 30.0
 PAGE = 200
@@ -48,20 +51,26 @@ minutes (plan section 9: 50 repositories and 50 000 pull requests)."""
 GHOST = "ghost"
 """GitHub's name of a deleted account, kept by the reader for an author it cannot name (`agent_hub.pulls.graphql`)."""
 
+LOCK = "SELECT pg_try_advisory_xact_lock(hashtext('hub.gh_compare'))"
+"""One comparison at a time: a try, so a second hub process never waits in a statement (the projector's `LOCK`)."""
 PULLS = (
     "SELECT c.id, c.state, c.draft, c.head_sha, c.head, c.base, c.labels, c.author, c.updated_at, g.found, g.state,"
-    " g.merged, g.draft, g.head_sha, g.head_ref, g.base_ref, g.labels, g.author_login, g.as_of, m.id IS NOT NULL"
+    " g.merged, g.draft, g.head_sha, g.head_ref, g.base_ref, g.labels, g.author_login, g.as_of, m.id IS NOT NULL,"
+    " g.tie"
     " FROM hub.core_pull c JOIN hub.core_repo r ON r.id = c.repo_id"
     " LEFT JOIN LATERAL (SELECT m.id FROM hub.gh_repo m WHERE m.full_name = r.full_name"
     "   ORDER BY m.as_of DESC LIMIT 1) m ON true"
     " LEFT JOIN LATERAL (SELECT true AS found, p.state, p.merged, p.draft, p.head_sha, p.head_ref, p.base_ref,"
-    "   p.labels, p.author_login, p.as_of FROM hub.gh_pull p WHERE p.repository_id = m.id AND p.number = c.number) g"
-    "   ON true"
+    "   p.labels, p.author_login, p.as_of, EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.kind = 'pull'"
+    "   AND s.object_id = p.id AND s.closed_at IS NULL AND s.cause = 'tie') AS tie"
+    "   FROM hub.gh_pull p WHERE p.repository_id = m.id AND p.number = c.number) g ON true"
     " WHERE c.id > %s ORDER BY c.id LIMIT %s"
 )
 REVIEWS = (
     "SELECT v.id, v.run, v.head_sha, v.result, v.defects, v.model, v.blocks_merge, v.author, a.id, a.run, a.head_sha,"
-    " a.outcome, a.defects, a.model, a.blocks_merge, a.author_login, a.ended"
+    " a.outcome, a.defects, a.model, a.blocks_merge, a.author_login, a.ended, EXISTS (SELECT 1 FROM"
+    " hub.gh_sync_reason s WHERE s.kind = 'comment' AND s.object_id = a.id AND s.closed_at IS NULL"
+    " AND s.cause = 'tie')"
     " FROM hub.core_review v LEFT JOIN hub.gh_a38_review a ON a.id = v.comment_id"
     " WHERE v.id > %s ORDER BY v.id LIMIT %s"
 )
@@ -72,9 +81,14 @@ WRITE = (
     " FROM unnest(%s::uuid[], %s::text[], %s::text[]) AS t(id, cause, fields)"
     " ON CONFLICT (id) DO UPDATE SET cause = EXCLUDED.cause, fields = EXCLUDED.fields, since = EXCLUDED.since"
 )
+COUNT = (
+    "INSERT INTO hub.gh_count (day, outcome, name, count)"
+    " SELECT %s, %s, t.name, t.count FROM unnest(%s::text[], %s::bigint[]) AS t(name, count)"
+    " ON CONFLICT (day, outcome, name) DO UPDATE SET count = hub.gh_count.count + EXCLUDED.count"
+)
 POSITION = "SELECT after_id FROM hub.gh_position WHERE name = %s"
 MOVE = "UPDATE hub.gh_position SET after_id = %s, moved_at = %s WHERE name = %s"
-STATEMENTS = (PULLS, REVIEWS, STORED, WRITE, POSITION, MOVE)
+STATEMENTS = (LOCK, PULLS, REVIEWS, STORED, WRITE, COUNT, POSITION, MOVE)
 FIRST = UUID(int=0)
 """The position before the first row: every UUID of a primary key is above it."""
 
@@ -109,6 +123,8 @@ def pull_cause(row: Sequence[Any]) -> tuple[str, tuple[str, ...]]:
     differ = tuple(name for name in ours if ours[name] != theirs[name])
     if not differ:
         return "equal", ()
+    if row[20]:
+        return "tie", differ
     mirror_at, core_at = row[18], row[8]
     if mirror_at < core_at:
         return "mirror_behind", differ
@@ -126,7 +142,9 @@ def review_cause(row: Sequence[Any]) -> tuple[str, tuple[str, ...]]:
     differ = tuple(name for index, name in enumerate(names) if row[1 + index] != ours[index])
     if row[16]:
         return "ended", differ
-    return ("projection", differ) if differ else ("equal", ())
+    if not differ:
+        return "equal", ()
+    return ("tie" if row[17] else "projection"), differ
 
 
 def _page(
@@ -151,12 +169,16 @@ def _page(
             WRITE,
             (subject, now, [item[0] for item in changed], [item[1] for item in changed], [item[2] for item in changed]),
         )
-    for cause, number in sorted(new.items()):
-        projector.count(connection, subject, cause, now, number)
+    if new:
+        found = sorted(new.items())
+        connection.execute(COUNT, (now.date(), subject, [item[0] for item in found], [item[1] for item in found]))
 
 
 def compare_page(connection: Any, subject: str, now: datetime, page: int = PAGE) -> int:
-    """Compare the next page of `subject` (`pull` or `review`) in the caller's transaction; the rows compared."""
+    """Compare the next page of `subject` (`pull` or `review`) in the caller's transaction; the rows compared, 0 when
+    another comparison holds the lock (`LOCK`)."""
+    if not connection.execute(LOCK).fetchone()[0]:
+        return 0
     name = f"compare_{subject}"
     found = connection.execute(POSITION, (name,)).fetchone()[0]  # the row is seeded by the migration
     after = FIRST if found is None else UUID(str(found))

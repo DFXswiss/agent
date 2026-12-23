@@ -209,6 +209,48 @@ def test_each_pull_request_and_review_gets_its_cause_and_each_difference_counts_
     assert counts(writer)[("pull", "projection")] == 2
 
 
+def test_a_known_tie_is_its_own_cause(writer: Connection, owner: Connection) -> None:
+    repo = double()
+    tied = [
+        Sent("pull_request", gh.pull_request(repo, pull(12, labels=["a"]), "labeled", 2000)),
+        Sent("pull_request", gh.pull_request(repo, pull(12, labels=["b"]), "labeled", 2000)),
+        Sent("issue_comment", gh.issue_comment(repo, 12, "edited", 3600, comment=41, body=SECOND, user="reviewer")),
+        Sent("issue_comment", gh.issue_comment(repo, 12, "edited", 3600, comment=41, body=FIRST, user="reviewer")),
+    ]
+    deliver(writer, tied, NOW)
+    kept = one(writer, "SELECT labels FROM hub.gh_pull")[0]
+    review = one(writer, "SELECT run FROM hub.gh_a38_review")[0]
+    hooked = core_repo(owner, "invented-org/mirror")
+    differs = core_pull(owner, hooked, 12, 2000, labels=["c"])
+    other = core_review(owner, hooked, 41, run=3 - review)
+    assert (walk(writer, "pull"), walk(writer, "review")) == (1, 1)
+    found = causes(writer)
+    assert found[differs] == ("tie", ["labels"])
+    assert found[other][0] == "tie"
+    owner.execute("UPDATE hub.core_pull SET labels = %s WHERE id = %s", (kept, differs))
+    walk(writer, "pull")
+    assert causes(writer)[differs] == ("equal", [])
+    assert {key: value for key, value in counts(writer).items() if key[0] in ("pull", "review")} == {
+        ("pull", "tie"): 1,
+        ("review", "tie"): 1,
+    }
+
+
+def test_a_second_comparison_never_waits_and_counts_nothing(
+    migrated_db: Any, writer: Connection, owner: Connection
+) -> None:
+    hooked = core_repo(owner, "invented-org/mirror")
+    core_pull(owner, hooked, 13, 2000)
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other, other.transaction():
+        assert other.execute(compare.LOCK).fetchone() == (True,)
+        assert walk(writer, "pull") == 0
+    assert causes(writer) == {}
+    assert counts(writer) == {}
+    assert one(writer, "SELECT after_id, moved_at FROM hub.gh_position WHERE name = 'compare_pull'") == (None, None)
+    assert walk(writer, "pull") == 1
+    assert counts(writer) == {("pull", "repository_unknown"): 1}
+
+
 def test_the_walk_goes_in_pages_and_starts_again(writer: Connection, owner: Connection) -> None:
     hooked = core_repo(owner, "invented-org/mirror")
     for number in range(1, 6):

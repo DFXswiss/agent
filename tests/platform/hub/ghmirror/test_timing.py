@@ -335,13 +335,18 @@ def _compare(writer: psycopg.Connection[Any]) -> None:
         _each_call("compare.MOVE", lambda: writer.execute(compare.MOVE, (None, NOW, "compare_pull")))
         written = ("pull", NOW, ids, ["mirror_behind"] * len(ids), ["draft"] * len(ids))
         _each_call("compare.WRITE", lambda: writer.execute(compare.WRITE, written))
+        _each_call("compare.LOCK", lambda: writer.execute(compare.LOCK).fetchone())
+        found = (NOW.date(), "pull", ["mirror_behind", "not_projected", "tie"], [3, 2, 1])
+        _each_call("compare.COUNT", lambda: writer.execute(compare.COUNT, found))
         _each_call("compare.compare_page pull", lambda: compare.compare_page(writer, "pull", NOW))
         _each_call("compare.compare_page review", lambda: compare.compare_page(writer, "review", NOW))
     assert set(compare.STATEMENTS) == {
+        compare.LOCK,
         compare.PULLS,
         compare.REVIEWS,
         compare.STORED,
         compare.WRITE,
+        compare.COUNT,
         compare.POSITION,
         compare.MOVE,
     }

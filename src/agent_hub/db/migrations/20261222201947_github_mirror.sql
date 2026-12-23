@@ -204,7 +204,7 @@ CREATE TABLE hub.gh_compare (
   id        uuid        PRIMARY KEY,
   subject   text        NOT NULL CHECK (subject IN ('pull', 'review')),
   cause     text        NOT NULL CHECK (cause IN ('equal', 'repository_unknown', 'not_projected', 'mirror_behind',
-                                                  'core_behind', 'projection', 'ended')),
+                                                  'core_behind', 'projection', 'ended', 'tie')),
   fields    text[]      NOT NULL,
   since     timestamptz NOT NULL
 );
