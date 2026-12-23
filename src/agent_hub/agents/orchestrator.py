@@ -46,9 +46,9 @@ agents, none is replaced). The flow at the hub:
    (`take_over`, at its first `working`/`idle`): the agent is rebound to it, and the restore of step 6 puts the state
    into its VM - without a new browser approval, as a VM switch does. Never another task or owner, never a revoked
    or replaced pairing, never one the owner paired anew (`drop_parked` at the registration of new keys), never on
-   another device (`dropped`, revoked), never after its task was closed (`drop_parked_of_tasks`); a parked one nobody
-   takes over within `TAKEOVER_BOUND_SECONDS` is revoked
-   (`expire_restores`). Each step is audited `agent.takeover` (`parked`, `taken`, `dropped`).
+   another device (`dropped`, revoked), never after its task was closed (`drop_parked_of_tasks_sent`); a parked one
+   nobody takes over within `TAKEOVER_BOUND_SECONDS` is revoked (`expire_restores`). Each step is audited
+   `agent.takeover` (`parked`, `taken`, `dropped`).
 
 `allowed` (ADR-082 section 9.6): a main session (`not_main`) of a task in the owner's private organization - private,
 created by the owner and with no other active user member (`not_private`), of a task that is no analysis
@@ -766,22 +766,16 @@ _PARKED_OF_TASKS = (
 )
 
 
-def drop_parked_of_tasks(connection: Connection, task_ids: list[UUID], now: datetime) -> list[tuple[UUID, UUID]]:
-    """The tasks are closed (`agent_hub.sessions.taskstate.close_tasks`, in its transaction): the parked orchestrators
-    of their ended main sessions are revoked (`session_ended`, audited `agent.takeover` `dropped`), so a reopen of a
-    closed hosted orchestrator (ADR-763) never takes one over (step 7); the `(user, agent)` pairs revoked now."""
-    return drop_parked_of_tasks_sent(connection, task_ids, now)()
-
-
 def drop_parked_of_tasks_sent(
     connection: Connection, task_ids: list[UUID], now: datetime
 ) -> Callable[[], list[tuple[UUID, UUID]]]:
-    """`drop_parked_of_tasks` with its read sent now and the revocation made by the returned function, which answers
-    the `(user, agent)` pairs revoked. In a pipeline the read then costs no wait of its own when the caller runs the
-    function after a read it waits for anyway (ADR-1191: the closes of a completing page, `completion._close_all`);
-    the read locks the agent rows when the server runs it, in the order it was sent."""
-    if not task_ids:
-        return lambda: []
+    """The tasks (at least one) are closed (`agent_hub.sessions.taskstate.close_tasks`, in its transaction): the parked
+    orchestrators of their ended main sessions are revoked (`session_ended`, audited `agent.takeover` `dropped`), so a
+    reopen of a closed hosted orchestrator (ADR-763) never takes one over (step 7). The read is sent now and the
+    revocation made by the returned function, which answers the `(user, agent)` pairs revoked: in a pipeline the read
+    then costs no wait of its own when the caller runs the function after a read it waits for anyway (ADR-1191: the
+    closes of a completing page, `completion._close_all`); the read locks the agent rows when the server runs it, in
+    the order it was sent."""
     sent = connection.execute(_PARKED_OF_TASKS, (task_ids,))
 
     def revoke() -> list[tuple[UUID, UUID]]:
