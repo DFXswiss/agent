@@ -1,6 +1,7 @@
 # ADR-539: Runner VMs never run out of disk, and a VM short of disk takes no session
 
 Status: Accepted (2026-12-03)
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the checkpoint limit (`CONTEXT_WORKSPACE_MIB`) is the hub's `context.workspace_mib` and the idle time of a session VM (`VM_IDLE_SECONDS`) the hub's `idle.vm_s`, sent in the device state's `decisions`.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40)
 - Deviates from DESIGN.md: no

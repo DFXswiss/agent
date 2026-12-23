@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Literal, TypedDict
 from urllib.parse import urlsplit
 
-from agent_runner import vm_size
+from agent_runner import decisions, vm_size
 from agent_runner.encoding import b64u_decode
 from agent_runner.errors import RunnerError
 from agent_runner.install.layout import Layout
@@ -109,27 +109,45 @@ Fixed in the code, no device setting (`quota.program_quota`)."""
 OPERATOR_GITHUB_ONE_USER = "OPERATOR_GITHUB_USERS:one_user_only"
 """The error name of an `OPERATOR_GITHUB_USERS` with more than one user (`doctor` and the daemon refuse it)."""
 DeviceKind = Literal["org", "platform"]
-POOL_SIZE = 1
-"""The warm pool of every device, platform and own devices alike: exactly one ready VM, fixed in the code and no
-setting (ADR-009 addendum of 2026-11-26)."""
 RETIRED_NAMES = ("POOL_SIZE", "VM_DISK_GIB")
 """Former settings that are no longer read: a set one is accepted (no `config_invalid`, so an old `runner.env` or plist
 still starts), listed in `Config.ignored` and reported once at the daemon's start. `VM_DISK_GIB`: the disk of every VM
-is 15 GiB per core (`agent_runner.vm_size`, ADR-1085 D3), the golden's the disk of one package."""
-TRANSLATED_NAMES = ("VM_CPUS", "VM_MEMORY_MIB", "WORKVM_MAX_SIZE")
-"""Former size settings that are read once more and translated into the sizes in cores (`agent_runner.vm_size`):
-`VM_CPUS` with `VM_MEMORY_MIB` into `VM_POOL_CPUS` when they are a size of a class table (cores and RAM of one row;
-else `POOL_CPUS_FALLBACK` with a warning, never a refused start: `Config.size_replaced`), `WORKVM_MAX_SIZE` into
-`WORKVM_MAX_CPUS` by the former names (`standard` 4, `large` 8, `xlarge` 12). Each one translated is listed in
-`Config.translated` and reported once at the daemon's start (`runner.config_translated`); `environment` writes only the
-new names. Old and new name together are `config_invalid`."""
-POOL_CPUS_FALLBACK = 4
-"""`VM_POOL_CPUS` of a device whose former `VM_CPUS` / `VM_MEMORY_MIB` are no size of any class table (for example the
-12 cores with 8 GiB of a Mac Studio before the packages): the runner starts with a pool of 4 cores and warns at every
-start (`runner.config_size_replaced`), so no device refuses to start at the update (ADR-1085 D6)."""
-VM_SIZE_INVALID = "vm_size_invalid"
-"""The suffix of the `config_invalid` name of a size setting that is no size (`WORKVM_MAX_SIZE:vm_size_invalid`); the
-sentence of `agent_runner.vm_size.SENTENCE` explains it (a `RunnerError` carries no free text)."""
+is 15 GiB per core (`agent_runner.vm_size`, ADR-1085 D3), the golden's the disk of one package. `POOL_SIZE`: the warm
+pools are the hub's decision (`pool`, ADR-820)."""
+OPERATOR_ROOT_VALUES: Mapping[str, bool] = {"on": True, "off": False}
+"""The explicit values of the former `GUEST_OPERATOR_ROOT` (`Config.moved_operator_root`)."""
+MOVED_TO_HUB = (
+    "VM_POOL_CPUS",
+    "VM_CPUS",
+    "VM_MEMORY_MIB",
+    "SESSION_IDLE_SECONDS",
+    "VM_IDLE_SECONDS",
+    "WORKVM_IDLE_SECONDS",
+    "WORKVM_KEEP_STOPPED_SECONDS",
+    "BROWSER_IDLE_SECONDS",
+    "MAC_IDLE_SECONDS",
+    "MAC_LOST_SECONDS",
+    "WORKVM_QUEUE_SECONDS",
+    "MAC_QUEUE_SECONDS",
+    "WORKVM_POOL_SIZE",
+    "TEST_POOL_EMPTY",
+    "WORKVM_MAX_CPUS",
+    "WORKVM_MAX_SIZE",
+    "CONTEXT_INTERVAL_SECONDS",
+    "CONTEXT_WORKSPACE_MIB",
+    "CONTEXT_TRANSCRIPT_MIB",
+    "CONTEXT_WAIT_SECONDS",
+    "LOG_MAX_MIB",
+    "BROWSER_LIVE_MAX_KBPS",
+    "BROWSER_SEARCH_URL",
+    "GUEST_OPERATOR_ROOT",
+)
+"""Former settings whose value the hub decides now (ADR-820, rule E-76, work package WP-00): the device state's
+`decisions` (`agent_runner.decisions`), served by the properties of `Config` of the same meaning. The runner never
+reads them and holds no default for them: a set one changes nothing, is listed in `Config.moved` and named once at the
+daemon's start (`runner.config_moved name=<NAME>`), like `REMOVED_CAPACITY_SETTINGS` - never `config_invalid`, because
+the installation itself wrote some of them into every device's service environment (`GUEST_OPERATOR_ROOT` with
+`service install --profile`), so a refusal would stop every daemon at the update. `environment` writes none of them."""
 
 # Every name of section 1.3 plus VM_PREFIX (ADR-027 section 7). A variable with the prefix that is not listed is
 # refused, so a typo never silently falls back to a default.
@@ -137,12 +155,9 @@ NAMES = (
     "HOME",
     "HUB_URL",
     "PLATFORM_ROOT_KEY",
-    "VM_POOL_CPUS",
     "MEMORY_RESERVE_MIB",
     "VM_LOAD_MAX_PERCENT",
     "VM_DISK_FREE_MIN_MIB",
-    "SESSION_IDLE_SECONDS",
-    "VM_IDLE_SECONDS",
     "TEXTFILE_DIR",
     "MODEL_CATALOG",
     "OPENROUTER_KEY_FILE",
@@ -162,11 +177,9 @@ NAMES = (
     "LOGIN_SANDBOX",
     # The image of the login containers of `LOGIN_SANDBOX=container` (ADR-538 section 2)
     "LOGIN_CONTAINER_IMAGE",
-    "GUEST_OPERATOR_ROOT",
     "APPROVAL_GATE",
     "GOLDEN_TEMPLATE",
     "TEST_MODE",
-    "TEST_POOL_EMPTY",
     "VM_PREFIX",
     "OPERATOR_SUBSCRIPTION_DIR",
     "OPERATOR_SUBSCRIPTION_ORGS",
@@ -175,20 +188,10 @@ NAMES = (
     "OPERATOR_GITHUB_ORG",
     # Work VMs (docs/platform/spec/13-work-vm.md, ADR-059)
     "WORKVM_SLOTS_SELF",
-    "WORKVM_MAX_CPUS",
-    "WORKVM_IDLE_SECONDS",
-    "WORKVM_KEEP_STOPPED_SECONDS",
     "CPU_LOAD_MAX_PERCENT",
-    "WORKVM_POOL_SIZE",
-    "WORKVM_QUEUE_SECONDS",
     "WORKVM_SSH_PORT_BASE",
     "WORKVM_TEMPLATE",
-    "LOG_MAX_MIB",
-    "CONTEXT_INTERVAL_SECONDS",
     "CONTEXT_CACHE_MIB",
-    "CONTEXT_WORKSPACE_MIB",
-    "CONTEXT_TRANSCRIPT_MIB",
-    "CONTEXT_WAIT_SECONDS",
     # The central model relay of a central executor (ADR-538 section 3a)
     "RELAY_URL",
     "RELAY_LISTEN",
@@ -207,16 +210,9 @@ NAMES = (
     "DFX_KEY_MAX_PER_ORG",
     "DFX_KEY_MAX_KEYS",
     "DFX_KEY_MAX_USD_PER_DAY",
-    # The platform browser (KOR-44, ADR-085; docs/platform/spec/13-work-vm.md section 13)
-    "BROWSER_IDLE_SECONDS",
-    "BROWSER_LIVE_MAX_KBPS",
-    "BROWSER_SEARCH_URL",
     # The store connections of the daemon (HOT-40)
     "STORE_CONNECTIONS",
     # Dedicated Macs (ADR-325; docs/platform/spec/17-dedicated-mac.md)
-    "MAC_IDLE_SECONDS",
-    "MAC_QUEUE_SECONDS",
-    "MAC_LOST_SECONDS",
     "MAC_MDM_COMMAND",
     "MAC_OPERATORS",
 )
@@ -247,47 +243,19 @@ a context export."""
 
 # name: (default, minimum, maximum)
 _INTEGERS: dict[str, tuple[int, int, int]] = {
-    # the cores of the session-VM warm pool and of the golden image (RAM and disk of that size in the table of the
-    # device's class, `vm_size`); the size of a new workgroup VM is the hub's `vm_cpus` of its placement, a running VM
-    # keeps its size; 1 to the largest size of any class (16, class M5); a value no class table holds (3) or the
-    # device's class lacks (16 on M6) becomes `POOL_CPUS_FALLBACK` with a warning (`_pool_cpus`, `with_class`, D6)
-    "VM_POOL_CPUS": (4, 1, 16),
     # a running workgroup VM takes one more session while its load per vCPU is at most this (`vm.room`)
     "VM_LOAD_MAX_PERCENT": (85, 10, 100),
     # ... and while its guest's root file system has at least this free (`vm.room`, ADR-539)
     "VM_DISK_FREE_MIN_MIB": (VM_DISK_FREE_MIN_MIB_DEFAULT, 256, 1_048_576),
-    "SESSION_IDLE_SECONDS": (1800, 60, 604_800),
-    "VM_IDLE_SECONDS": (1800, 60, 604_800),
-    # ADR-059 addendum 4: an idle work VM is stopped (slot and RAM free, disk kept), a stopped one deleted later.
-    "WORKVM_IDLE_SECONDS": (600, 60, 604_800),
-    "WORKVM_KEEP_STOPPED_SECONDS": (86_400, 600, 2_592_000),
-    # the cores of the largest work VM of the device (`agent_runner.vm_size`; 16 only on class M5)
-    "WORKVM_MAX_CPUS": (8, 1, 16),
-    "WORKVM_POOL_SIZE": (1, 0, 16),
-    "WORKVM_QUEUE_SECONDS": (900, 0, 86_400),
     # the pinned SSH ports of the slot accounts: the base and the 250 above it (`firewall.MAX_SLOTS`)
     "WORKVM_SSH_PORT_BASE": (47200, 1024, 65_285),
-    # KOR-43: the bound of the host mirror of one test run's output (its last part); nothing of it is uploaded since
-    # the ADR-080 addendum of 2026-12-12.
-    "LOG_MAX_MIB": (256, 1, 1_000_000),
-    # KOR-33 context checkpoints (ADR-072 sections 4 and 6): generous defaults, never a precondition.
-    "CONTEXT_INTERVAL_SECONDS": (600, 30, 86_400),
+    # KOR-33: the size cap of the local encrypted checkpoint cache, a bound of the device's own disk
     "CONTEXT_CACHE_MIB": (20_480, 0, 999_999_999),
-    "CONTEXT_WORKSPACE_MIB": (4096, 0, 999_999_999),
-    "CONTEXT_TRANSCRIPT_MIB": (4096, 1, 999_999_999),
-    "CONTEXT_WAIT_SECONDS": (180, 0, 3600),
     # live DFX keys one issuer creates per organization (ADR-081 section 7): a compromised hub cannot ask for more
     "DFX_KEY_MAX_PER_ORG": (50, 1, 100_000),
     # ... and in total, and the USD of room it grants all keys together per UTC day (ADR-081 section 7)
     "DFX_KEY_MAX_KEYS": (1000, 1, 1_000_000),
     "DFX_KEY_MAX_USD_PER_DAY": (500, 1, 1_000_000),
-    # KOR-44 platform browser (ADR-085 sections 2 and 6): idle teardown and the cap of the live picture (kbit/s).
-    "BROWSER_IDLE_SECONDS": (600, 60, 3600),
-    "BROWSER_LIVE_MAX_KBPS": (3000, 100, 100_000),
-    # Dedicated Macs (ADR-325 sections 2 and 5): idle release, the wait for a free box, an unreachable box.
-    "MAC_IDLE_SECONDS": (3600, 60, 604_800),
-    "MAC_QUEUE_SECONDS": (3600, 0, 86_400),
-    "MAC_LOST_SECONDS": (300, 30, 86_400),
 }
 # name: (minimum, maximum) of a setting that is empty by default; empty = the rule of every device (05-runner.md 1.3)
 _OPTIONAL_INTEGERS: dict[str, tuple[int, int]] = {
@@ -332,13 +300,8 @@ class Config:
     home: Path
     hub_url: str | None
     platform_root_key: str | None
-    vm_pool_cpus: int
-    """`VM_POOL_CPUS`: the cores of the session-VM warm pool and of the golden image (1-16, a size of the device's
-    class; `agent_runner.vm_size`)."""
     memory_reserve_mib: int | None
     """The host reserve when set; None: the host's base need on every device (`vm.capacity.host_reserve_mib`)."""
-    session_idle_seconds: int
-    vm_idle_seconds: int
     textfile_dir: Path | None
     model_catalog: Path | None
     openrouter_key_file: Path | None
@@ -385,16 +348,8 @@ class Config:
     """The operator's GitHub token file (platform devices only; KOR-27, ADR-053)."""
     operator_github_users: frozenset[str] = frozenset()
     """Users whose `github.connect` uses the operator's token; only together with the file."""
-    context_interval_seconds: int = 600
-    """Checkpoint interval of a working main session (KOR-33, ADR-072 section 4)."""
     context_cache_mib: int = 20_480
-    """Size cap of the local encrypted checkpoint cache `<home>/contexts/`."""
-    context_workspace_mib: int = 4096
-    """A workspace above this size is left out of a checkpoint (the transcript is still saved)."""
-    context_transcript_mib: int = 4096
-    """A transcript above this size cannot be checkpointed (audited, never silent)."""
-    context_wait_seconds: int = 180
-    """How long a restore waits for the final checkpoint of the session it continues and retries the hub."""
+    """Size cap of the local encrypted checkpoint cache `<home>/contexts/` (a bound of the device's own disk)."""
     vm_load_max_percent: int = 85
     """A running workgroup VM takes one more session while its load per vCPU is at most this (`vm.room`)."""
     vm_disk_free_min_mib: int = VM_DISK_FREE_MIN_MIB_DEFAULT
@@ -449,37 +404,15 @@ class Config:
         return self.home / "tmp"
 
     workvm_slots_self: bool = False
-    workvm_max_cpus: int = 8
-    """`WORKVM_MAX_CPUS`: the cores of the largest work VM of the device (1-16; 16 only on class M5)."""
-    workvm_max_size_name: str | None = None
-    """The former `WORKVM_MAX_SIZE` when it was set (`standard`, `large`, `xlarge`): `with_class` translates it by the
-    device's class once that is read."""
-    workvm_idle_seconds: int = 600
-    workvm_keep_stopped_seconds: int = 86_400
-    workvm_pool_size: int = 1
-    workvm_queue_seconds: int = 900
-    log_max_mib: int = 256
     workvm_ssh_port_base: int = 47200
     workvm_template: Path | None = None
 
-    browser_idle_seconds: int = 600
-    """Idle teardown of a platform browser session without its own `idle_seconds` (KOR-44, ADR-085 section 2)."""
-    browser_live_max_kbps: int = 3000
-    """Cap of the live picture's bandwidth in kbit/s (ADR-085 section 6)."""
-    browser_search_url: str = ""
-    """URL template with `{q}` that `browser_navigate {query}` opens; empty = automated search is off (F9)."""
     subscription_login_argv: tuple[str, ...] = DEFAULT_SUBSCRIPTION_LOGIN_ARGV
     """The full login of a further subscription (ADR-092 section 1)."""
     claude_token_url: str = DEFAULT_CLAUDE_TOKEN_URL
     """The token endpoint the measuring device renews further subscriptions at (ADR-092 section 2)."""
     claude_oauth_client_id: str = DEFAULT_CLAUDE_OAUTH_CLIENT_ID
     """The client ID of that renewal (the pinned Claude Code's)."""
-    mac_idle_seconds: int = 3600
-    """A dedicated Mac without a call and without a running job this long is released (ADR-325 section 5)."""
-    mac_queue_seconds: int = 3600
-    """How long a `mac.request` waits for a free box (ADR-325 section 2)."""
-    mac_lost_seconds: int = 300
-    """A dedicated Mac whose box does not answer this long is released `failed` (ADR-325 section 5)."""
     mac_mdm_command: Path | None = None
     """The operator's MDM connector, the platform's MDM adapter `mac.mdm.CommandMdm` (ADR-325 section 6a)."""
     mac_operators: frozenset[str] = frozenset()
@@ -494,41 +427,139 @@ class Config:
     `LOGIN_SANDBOX=container` and refused without it."""
     ignored: tuple[str, ...] = ()
     """Retired settings (`RETIRED_NAMES`) that were set anyway; their values are not read."""
-    translated: tuple[str, ...] = ()
-    """Former size settings (`TRANSLATED_NAMES`) that were set and translated into the sizes in cores."""
-    size_replaced: tuple[str, ...] = ()
-    """Former `VM_CPUS` / `VM_MEMORY_MIB` that were set but are no size of any class table: not translated, the pool
-    has `POOL_CPUS_FALLBACK` cores, and the daemon warns at every start (`runner.config_size_replaced`)."""
-    test_pool_empty: bool = False
-    """`TEST_POOL_EMPTY=1`, only together with `TEST_MODE=1`: the pool is held empty so the E2E suite can measure the
-    clone path (E2E-07, PERF-02). Never a production setting: without test mode it is `config_invalid`."""
-    guest_operator_root: bool = False
-    """`GUEST_OPERATOR_ROOT`: the Lima default user - the runner account - gets root in the guest VMs of this device
-    (ADR-465 section 6 and its addendum; 05-runner.md section 3.1). `on` by default on platform devices, `off` on
-    organisation devices and before enrollment; the guest falls back to the restricted rule for anything but `on`."""
-    guest_operator_root_set: bool = False
-    """True when `GUEST_OPERATOR_ROOT` was set explicitly (otherwise the default follows the device kind)."""
+    moved: tuple[str, ...] = ()
+    """Former settings the hub decides now (`MOVED_TO_HUB`) that were set anyway; their values are not read."""
+    moved_operator_root: bool | None = None
+    """The former explicit `GUEST_OPERATOR_ROOT`: True for `on`, False for `off`, None when it was not set (or held
+    another value). It decides nothing on the device, it is only reported once (`runner.alert guest_operator_root_on`
+    or `guest_operator_root_off`), so the hub carries an explicit earlier choice over to its own decision once where it
+    differs from the device kind's default (ADR-820, `agent_hub.device.decisions.carry_operator_root`)."""
     vm_class: str = vm_size.DEFAULT_CLASS
     """The class of this device as the hub last named it (`vm.device_class`, the file `VM_CLASS_FILE` in the home, read
     at the start; `M6` before the hub named one): the RAM and disk per core of every VM the runner creates
     (`agent_runner.vm_size`). No setting: the hub keeps it (owner decision of 2026-12-14, rule E-76)."""
 
+    # The former settings of MOVED_TO_HUB: the hub's decisions of the last verified device state (ADR-820, WP-00;
+    # `agent_runner.decisions`). Each raises `DecisionMissing` (`decision_missing <field>`) while the hub named none;
+    # the runner holds no default of its own.
+
     @property
-    def pool_size(self) -> int:
-        """The warm pool of this runner: the fixed `POOL_SIZE` (0 only while a test holds it empty)."""
-        return 0 if self.test_pool_empty else POOL_SIZE
+    def vm_pool_cpus(self) -> int:
+        """The cores of the session-VM warm pool and of the golden image (`vm_size.cpus`)."""
+        return int(decisions.require("vm_size.cpus"))
 
     @property
     def vm_pool_memory_mib(self) -> int:
-        """The RAM of a session-VM pool VM: its cores with the RAM per core of the device's class
-        (`agent_runner.vm_size`)."""
-        return vm_size.memory_mib(self.vm_pool_cpus, self.vm_class)
+        """The RAM of that size in the device's class, as the hub names it (`vm_size.memory_mib`)."""
+        return int(decisions.require("vm_size.memory_mib"))
 
     @property
     def vm_disk_gib(self) -> int:
-        """The disk of a session-VM pool VM: its cores with the disk per core of the device's class
-        (`agent_runner.vm_size`, ADR-1085 D3)."""
-        return vm_size.disk_gib(self.vm_pool_cpus, self.vm_class)
+        """The disk of that size in the device's class, as the hub names it (`vm_size.disk_gib`, ADR-1085 D3)."""
+        return int(decisions.require("vm_size.disk_gib"))
+
+    @property
+    def pool_size(self) -> int:
+        """The ready session VMs of the warm pool (`pool.session`; the hub's `warm_pool` decides whether there are any,
+        ADR-1824)."""
+        return int(decisions.require("pool.session"))
+
+    @property
+    def workvm_pool_size(self) -> int:
+        """The ready work VMs of the warm pool (`pool.workvm`)."""
+        return int(decisions.require("pool.workvm"))
+
+    @property
+    def session_idle_seconds(self) -> int:
+        """An idle main session is suspended after this (`idle.session_s`)."""
+        return int(decisions.require("idle.session_s"))
+
+    @property
+    def vm_idle_seconds(self) -> int:
+        """An idle workgroup VM is stopped after this (`idle.vm_s`)."""
+        return int(decisions.require("idle.vm_s"))
+
+    @property
+    def workvm_idle_seconds(self) -> int:
+        """An idle work VM is stopped after this (`idle.workvm_s`, ADR-059 addendum 4)."""
+        return int(decisions.require("idle.workvm_s"))
+
+    @property
+    def workvm_keep_stopped_seconds(self) -> int:
+        """A stopped work VM is deleted after this (`idle.workvm_keep_stopped_s`)."""
+        return int(decisions.require("idle.workvm_keep_stopped_s"))
+
+    @property
+    def browser_idle_seconds(self) -> int:
+        """Idle teardown of a platform browser session without its own `idle_seconds` (`idle.browser_s`, ADR-085)."""
+        return int(decisions.require("idle.browser_s"))
+
+    @property
+    def mac_idle_seconds(self) -> int:
+        """A dedicated Mac without a call and without a running job this long is released (`idle.mac_s`, ADR-325)."""
+        return int(decisions.require("idle.mac_s"))
+
+    @property
+    def mac_lost_seconds(self) -> int:
+        """A dedicated Mac whose box does not answer this long is released `failed` (`idle.mac_lost_s`)."""
+        return int(decisions.require("idle.mac_lost_s"))
+
+    @property
+    def workvm_queue_seconds(self) -> int:
+        """How long a `workvm.request` waits for room (`queue.workvm_s`)."""
+        return int(decisions.require("queue.workvm_s"))
+
+    @property
+    def mac_queue_seconds(self) -> int:
+        """How long a `mac.request` waits for a free box (`queue.mac_s`, ADR-325 section 2)."""
+        return int(decisions.require("queue.mac_s"))
+
+    @property
+    def workvm_max_cpus(self) -> int:
+        """The cores of the largest work VM of the device (`workvm.max_size`)."""
+        return int(decisions.require("workvm.max_size"))
+
+    @property
+    def context_interval_seconds(self) -> int:
+        """Checkpoint interval of a working main session (`context.interval_s`, KOR-33, ADR-072 section 4)."""
+        return int(decisions.require("context.interval_s"))
+
+    @property
+    def context_workspace_mib(self) -> int:
+        """The bound of an older guest's workspace export (`context.workspace_mib`, ADR-072 addendum 2026-12-12)."""
+        return int(decisions.require("context.workspace_mib"))
+
+    @property
+    def context_transcript_mib(self) -> int:
+        """A transcript above this size cannot be checkpointed (`context.transcript_mib`)."""
+        return int(decisions.require("context.transcript_mib"))
+
+    @property
+    def context_wait_seconds(self) -> int:
+        """How long a restore waits for the final checkpoint of the session it continues (`context.wait_s`)."""
+        return int(decisions.require("context.wait_s"))
+
+    @property
+    def log_max_mib(self) -> int:
+        """The bound of the host mirror of one test run's output (`log_max_mib`, KOR-43)."""
+        return int(decisions.require("log_max_mib"))
+
+    @property
+    def browser_live_max_kbps(self) -> int:
+        """Cap of the live picture's bandwidth in kbit/s (`browser.live_max_kbps`, ADR-085 section 6)."""
+        return int(decisions.require("browser.live_max_kbps"))
+
+    @property
+    def browser_search_url(self) -> str:
+        """URL template with `{q}` that `browser_navigate {query}` opens; empty = automated search is off
+        (`browser.search_url`, F9)."""
+        return str(decisions.require("browser.search_url"))
+
+    @property
+    def guest_operator_root(self) -> bool:
+        """The runner account gets root in the guest VMs of this device (`guest_operator_root`; ADR-465 section 6 and
+        its addendum, 05-runner.md section 3.1); the guest falls back to the restricted rule for anything but `on`."""
+        return bool(decisions.require("guest_operator_root"))
 
     @property
     def contexts_dir(self) -> Path:
@@ -567,18 +598,19 @@ def load_config(
     """Validate `AGENT_RUNNER_*` from `env`.
 
     `device_kind` is the kind recorded in the device identity (None before enrollment); it selects the
-    `LOGIN_AUTOMATION` and `GUEST_OPERATOR_ROOT` defaults (`on` only for `platform`) and refuses `OPENROUTER_KEY_FILE`
-    and `OPENROUTER_MANAGEMENT_KEY_FILE` on org devices. `require` names the variables that must be set (default: the
-    hub settings needed by the daemon). `machine` is `platform.machine()` of the host (tests name it).
+    `LOGIN_AUTOMATION` default (`on` only for `platform`) and refuses `OPENROUTER_KEY_FILE` and
+    `OPENROUTER_MANAGEMENT_KEY_FILE` on org devices. `require` names the variables that must be set (default: the hub
+    settings needed by the daemon). `machine` is `platform.machine()` of the host (tests name it). The settings of
+    `MOVED_TO_HUB` are not read: the hub decides them (`agent_runner.decisions`).
     """
     check_platform(platform, env, machine)
     for key in sorted(env):
-        known = (*NAMES, *RETIRED_NAMES, *REMOVED_CAPACITY_SETTINGS, *TRANSLATED_NAMES)
+        known = (*NAMES, *RETIRED_NAMES, *REMOVED_CAPACITY_SETTINGS, *MOVED_TO_HUB)
         if key.startswith(PREFIX) and key[len(PREFIX) :] not in known:
             raise RunnerError("config_invalid", key[len(PREFIX) :])
     retired = tuple(sorted(name for name in REMOVED_CAPACITY_SETTINGS if PREFIX + name in env))
     ignored = tuple(name for name in RETIRED_NAMES if PREFIX + name in env)
-    set_names = tuple(name for name in TRANSLATED_NAMES if PREFIX + name in env)
+    moved = tuple(name for name in MOVED_TO_HUB if PREFIX + name in env)
 
     def raw(name: str) -> str:
         return env.get(PREFIX + name, "")
@@ -589,9 +621,6 @@ def load_config(
         raise RunnerError("config_invalid", "LOGIN_SANDBOX")
     container_image = _container_image(raw, sandbox)
     test_mode = _flag(raw("TEST_MODE"), "TEST_MODE")
-    test_pool_empty = _flag(raw("TEST_POOL_EMPTY"), "TEST_POOL_EMPTY")
-    if test_pool_empty and not test_mode:
-        raise RunnerError("config_invalid", "TEST_POOL_EMPTY")
     hub_url = _optional(raw("HUB_URL"), "HUB_URL", require, lambda v: _url(v, "HUB_URL", test_mode))
     root_key = _optional(raw("PLATFORM_ROOT_KEY"), "PLATFORM_ROOT_KEY", require, _root_key)
     integers = {name: _integer(raw(name), name, *limits) for name, limits in _INTEGERS.items()}
@@ -616,27 +645,20 @@ def load_config(
     automation_raw = raw("LOGIN_AUTOMATION") or ("on" if device_kind == "platform" else "off")
     if automation_raw not in ("on", "off"):
         raise RunnerError("config_invalid", "LOGIN_AUTOMATION")
-    operator_root_raw = raw("GUEST_OPERATOR_ROOT") or ("on" if device_kind == "platform" else "off")
-    if operator_root_raw not in ("on", "off"):
-        raise RunnerError("config_invalid", "GUEST_OPERATOR_ROOT")
     gate_raw = raw("APPROVAL_GATE") or "off"
     if gate_raw not in ("on", "off") or (gate_raw == "on" and device_kind == "org"):
         raise RunnerError("config_invalid", "APPROVAL_GATE")
-    pool_cpus, size_replaced = _pool_cpus(raw, integers["VM_POOL_CPUS"])
     return Config(
         approval_gate=gate_raw == "on",
         home=_home(raw("HOME") or DEFAULT_HOME, expand_user),
         hub_url=hub_url,
         platform_root_key=root_key,
-        vm_pool_cpus=pool_cpus,
         memory_reserve_mib=chosen["MEMORY_RESERVE_MIB"],
         vm_load_max_percent=integers["VM_LOAD_MAX_PERCENT"],
         vm_disk_free_min_mib=integers["VM_DISK_FREE_MIN_MIB"],
         cpu_load_max_percent=chosen["CPU_LOAD_MAX_PERCENT"],
         store_connections=chosen["STORE_CONNECTIONS"],
         retired=retired,
-        session_idle_seconds=integers["SESSION_IDLE_SECONDS"],
-        vm_idle_seconds=integers["VM_IDLE_SECONDS"],
         textfile_dir=_optional(raw("TEXTFILE_DIR"), "TEXTFILE_DIR", require, lambda v: _absolute(v, "TEXTFILE_DIR")),
         model_catalog=_optional(raw("MODEL_CATALOG"), "MODEL_CATALOG", require, lambda v: _file(v, "MODEL_CATALOG")),
         openrouter_key_file=openrouter,
@@ -681,27 +703,14 @@ def load_config(
         dfx_key_max_keys=integers["DFX_KEY_MAX_KEYS"],
         dfx_key_max_usd_per_day=integers["DFX_KEY_MAX_USD_PER_DAY"],
         **_workvm(raw, require, integers, test_mode),
-        context_interval_seconds=integers["CONTEXT_INTERVAL_SECONDS"],
         context_cache_mib=integers["CONTEXT_CACHE_MIB"],
-        context_workspace_mib=integers["CONTEXT_WORKSPACE_MIB"],
-        context_transcript_mib=integers["CONTEXT_TRANSCRIPT_MIB"],
-        context_wait_seconds=integers["CONTEXT_WAIT_SECONDS"],
-        browser_idle_seconds=integers["BROWSER_IDLE_SECONDS"],
-        browser_live_max_kbps=integers["BROWSER_LIVE_MAX_KBPS"],
-        browser_search_url=_search_url(raw("BROWSER_SEARCH_URL")),
-        mac_idle_seconds=integers["MAC_IDLE_SECONDS"],
-        mac_queue_seconds=integers["MAC_QUEUE_SECONDS"],
-        mac_lost_seconds=integers["MAC_LOST_SECONDS"],
         mac_mdm_command=_optional(
             raw("MAC_MDM_COMMAND"), "MAC_MDM_COMMAND", require, lambda v: _file(v, "MAC_MDM_COMMAND")
         ),
         mac_operators=_user_ids(raw("MAC_OPERATORS"), "MAC_OPERATORS"),
         ignored=ignored,
-        translated=tuple(name for name in set_names if name not in size_replaced),
-        size_replaced=size_replaced,
-        test_pool_empty=test_pool_empty,
-        guest_operator_root=operator_root_raw == "on",
-        guest_operator_root_set=raw("GUEST_OPERATOR_ROOT") != "",
+        moved=moved,
+        moved_operator_root=OPERATOR_ROOT_VALUES.get(raw("GUEST_OPERATOR_ROOT")),
         **_relay(raw, device_kind, test_mode),
         archive_url=_archive_url(raw("ARCHIVE_URL"), device_kind),
         **_archive_channel(raw, device_kind),
@@ -804,102 +813,31 @@ def _relay(raw: Callable[[str], str], device_kind: str | None, test_mode: bool) 
     return {"relay_url": _url(url, "RELAY_URL", test_mode).rstrip("/"), "relay_listen": (host, int(port))}
 
 
-def _pool_cpus(raw: Callable[[str], str], cpus: int) -> tuple[int, tuple[str, ...]]:
-    """`VM_POOL_CPUS`, or the former `VM_CPUS` / `VM_MEMORY_MIB` translated (`TRANSLATED_NAMES`), with the former
-    settings that were replaced: taken when the cores (default 4) and the RAM (default 8192) are one row of a class
-    table (the class of the device may not be known yet at the update), else `POOL_CPUS_FALLBACK` and the former
-    settings that were set - a warning, never a refused start (ADR-1085 D6). A former setting next to `VM_POOL_CPUS`
-    is `config_invalid` `VM_CPUS`; a value that is no number stays `config_invalid` as before the packages. A
-    `VM_POOL_CPUS` within its bound that is no size of any class (3, for example) takes the same path: the fallback and
-    the warning (`size_replaced` names `VM_POOL_CPUS`); whether the device's class offers it `with_class` decides."""
-    old_cpus, old_memory = raw("VM_CPUS"), raw("VM_MEMORY_MIB")
-    if not old_cpus and not old_memory:
-        if cpus not in vm_size.ALL_SIZES:
-            return POOL_CPUS_FALLBACK, ("VM_POOL_CPUS",)
-        return cpus, ()
-    if raw("VM_POOL_CPUS"):
-        raise RunnerError("config_invalid", "VM_CPUS" if old_cpus else "VM_MEMORY_MIB")
-    cores = _integer(old_cpus, "VM_CPUS", 4, 0, 999_999_999)  # a number: the package rule judges it below
-    memory = _integer(old_memory, "VM_MEMORY_MIB", 8192, 0, 999_999_999)
-    try:
-        vm_size.memory_of(vm_size.cpus(cores), memory, vm_class=None)
-    except vm_size.VmSizeInvalid:
-        set_names = tuple(name for name, value in (("VM_CPUS", old_cpus), ("VM_MEMORY_MIB", old_memory)) if value)
-        return POOL_CPUS_FALLBACK, set_names
-    return cores, ()
-
-
-def _max_cpus(raw: Callable[[str], str], cpus: int) -> int:
-    """`WORKVM_MAX_CPUS`, or the former `WORKVM_MAX_SIZE` translated by its name in the class sold (`standard` 4,
-    `large` 8, `xlarge` 12) - the class of the device is not known yet; `with_class` translates it again by the
-    device's class (M5: `xlarge` 16). Another name is `config_invalid` `WORKVM_MAX_SIZE:vm_size_invalid`, both
-    together `config_invalid` `WORKVM_MAX_SIZE`."""
-    old = raw("WORKVM_MAX_SIZE")
-    if not old:
-        return cpus
-    if raw("WORKVM_MAX_CPUS"):
-        raise RunnerError("config_invalid", "WORKVM_MAX_SIZE")
-    try:
-        return vm_size.from_old_name(old)
-    except vm_size.VmSizeInvalid:
-        raise RunnerError("config_invalid", f"WORKVM_MAX_SIZE:{VM_SIZE_INVALID}") from None
-
-
 def with_class(config: Config, vm_class: str) -> Config:
-    """`config` on a device of `vm_class` (the class the hub last named, `vm.device_class.read`): the class, and a
-    former `WORKVM_MAX_SIZE` translated by that class's `legacy_names` (ADR-1085 D4, D7: `xlarge` is 12 cores on M6,
-    16 on M5), so the cap of an M5 device keeps the 16 cores it had. A `VM_POOL_CPUS` that the class's table does not
-    hold (12 on M5, 16 on M6) takes the path of ADR-1085 D6: the pool gets `POOL_CPUS_FALLBACK` cores and the daemon
-    warns at every start (`size_replaced` names the setting that was set: `VM_POOL_CPUS`, or the former `VM_CPUS` /
-    `VM_MEMORY_MIB` it was translated from) - never a refused start."""
-    found = replace(config, vm_class=vm_class)
-    if found.vm_pool_cpus not in vm_size.offered(vm_class):
-        former = tuple(name for name in found.translated if name in ("VM_CPUS", "VM_MEMORY_MIB"))
-        names = former or ("VM_POOL_CPUS",)
-        found = replace(
-            found,
-            vm_pool_cpus=POOL_CPUS_FALLBACK,
-            translated=tuple(name for name in found.translated if name not in names),
-            size_replaced=(*found.size_replaced, *(name for name in names if name not in found.size_replaced)),
-        )
-    if config.workvm_max_size_name is None:
-        return found
-    cpus = vm_size.from_old_name(config.workvm_max_size_name, vm_class)  # a name `_max_cpus` took: of every class
-    return replace(found, workvm_max_cpus=cpus)
+    """`config` on a device of `vm_class` (the class the hub last named, `vm.device_class.read`): the RAM and disk per
+    core of every VM the runner creates. The size of the session-VM pool is the hub's (`vm_size` of the decisions,
+    ADR-820), never translated from a setting of the device's own."""
+    return replace(config, vm_class=vm_class)
 
 
 class _WorkVmSettings(TypedDict):
     workvm_slots_self: bool
-    workvm_max_cpus: int
-    workvm_max_size_name: str | None
-    workvm_idle_seconds: int
-    workvm_keep_stopped_seconds: int
-    workvm_pool_size: int
-    workvm_queue_seconds: int
     workvm_ssh_port_base: int
     workvm_template: Path | None
-    log_max_mib: int
 
 
 def _workvm(
     raw: Callable[[str], str], require: frozenset[str], integers: Mapping[str, int], test_mode: bool
 ) -> _WorkVmSettings:
-    """The work VM settings (spec 11 sections 6 and 7). `WORKVM_SLOTS_SELF` (every slot is the runner's own account,
-    no host filter) exists only in `TEST_MODE`;
-    egress goes through the device's own Cloudflare client (section 6.3), so there is no egress setting."""
+    """The work VM settings of the device itself (spec 11 sections 6 and 7; its sizes, times and pool are the hub's
+    decisions, ADR-820). `WORKVM_SLOTS_SELF` (every slot is the runner's own account, no host filter) exists only in
+    `TEST_MODE`; egress goes through the device's own Cloudflare client (section 6.3), so there is no egress setting."""
     slots_self = _flag(raw("WORKVM_SLOTS_SELF"), "WORKVM_SLOTS_SELF")
     if slots_self and not test_mode:
         raise RunnerError("config_invalid", "WORKVM_SLOTS_SELF")
     template = _optional(raw("WORKVM_TEMPLATE"), "WORKVM_TEMPLATE", require, lambda v: _file(v, "WORKVM_TEMPLATE"))
     return {
         "workvm_slots_self": slots_self,
-        "workvm_max_cpus": _max_cpus(raw, integers["WORKVM_MAX_CPUS"]),
-        "workvm_max_size_name": raw("WORKVM_MAX_SIZE") or None,
-        "workvm_idle_seconds": integers["WORKVM_IDLE_SECONDS"],
-        "workvm_keep_stopped_seconds": integers["WORKVM_KEEP_STOPPED_SECONDS"],
-        "workvm_pool_size": integers["WORKVM_POOL_SIZE"],
-        "workvm_queue_seconds": integers["WORKVM_QUEUE_SECONDS"],
-        "log_max_mib": integers["LOG_MAX_MIB"],
         "workvm_ssh_port_base": integers["WORKVM_SSH_PORT_BASE"],
         "workvm_template": template,
     }
@@ -935,7 +873,6 @@ def environment(config: Config) -> dict[str, str]:
         "OPERATOR_GITHUB_USERS": ",".join(sorted(config.operator_github_users)) or None,
         "OPERATOR_GITHUB_ORG": config.operator_github_org,
         "WORKVM_TEMPLATE": config.workvm_template,
-        "BROWSER_SEARCH_URL": config.browser_search_url or None,
         "MAC_MDM_COMMAND": config.mac_mdm_command,
         "MAC_OPERATORS": ",".join(sorted(config.mac_operators)) or None,
         "LOGIN_SANDBOX": None if config.login_sandbox == "vm" else config.login_sandbox,
@@ -972,14 +909,11 @@ def environment(config: Config) -> dict[str, str]:
         out[PREFIX + "CLAUDE_OAUTH_CLIENT_ID"] = config.claude_oauth_client_id
     if config.login_automation_set:
         out[PREFIX + "LOGIN_AUTOMATION"] = "on" if config.login_automation else "off"
-    if config.guest_operator_root_set:
-        out[PREFIX + "GUEST_OPERATOR_ROOT"] = "on" if config.guest_operator_root else "off"
     if config.approval_gate:
         out[PREFIX + "APPROVAL_GATE"] = "on"
     switches = {
         "TEST_MODE": config.test_mode,
         "WORKVM_SLOTS_SELF": config.workvm_slots_self,
-        "TEST_POOL_EMPTY": config.test_pool_empty,
     }
     out.update({PREFIX + name: "1" for name, on in switches.items() if on})
     return out
@@ -1036,30 +970,6 @@ def _url(value: str, name: str, test_mode: bool) -> str:
     if parts.scheme == "http" and test_mode and _is_loopback(host):
         return value.rstrip("/")
     raise RunnerError("config_invalid", name)
-
-
-def _search_url(value: str) -> str:
-    """`BROWSER_SEARCH_URL`: empty (off) or an http(s) URL template with a host and the placeholder `{q}`."""
-    if value == "":
-        return value
-    try:
-        parts = urlsplit(value.replace("{q}", "q"))
-        host = parts.hostname
-        port = parts.port
-    except ValueError:
-        raise RunnerError("config_invalid", "BROWSER_SEARCH_URL") from None
-    if (
-        "{q}" not in value
-        or parts.scheme not in ("http", "https")
-        or not host
-        or port == 0
-        or parts.username is not None
-        or parts.password is not None
-        or len(value) > 2048
-        or any(ch.isspace() or not ch.isprintable() for ch in value)
-    ):
-        raise RunnerError("config_invalid", "BROWSER_SEARCH_URL")
-    return value
 
 
 def _root_key(value: str) -> str:

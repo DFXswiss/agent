@@ -18,6 +18,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import metrics, store
+from agent_hub.automerge.rules.policy import GATE_WORK_MINIMUM
 from agent_hub.crypto.ids import uuid7
 from agent_hub.operations import readying
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
@@ -2164,6 +2165,53 @@ def test_an_older_runner_keeps_its_ready_order_where_the_hub_cannot_write(
     assert first["tell"] == {"event": "readied", "reason": "draft", "code": None, "head_key": HEAD}
     [again] = full(checkpoints, merge_item(draft))
     assert (again["ready"], again["tell"]) == (None, None)  # once per head, as before
+
+
+@pytest.mark.parametrize("version", [GATE_WORK_MINIMUM - 1, None])
+def test_a_runner_below_gate_work_gets_no_ready_order(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, version: int | None
+) -> None:
+    """ADR-1932, amendment of 2026-12-22 point 3: where the hub cannot write for the organization, a watching runner
+    below `policy.GATE_WORK_MINIMUM` (version 6, whose own Ready rule takes the base's `review2_model`) or of an unknown
+    version gets no `ready` order (`automerge.store.orders_ready`). The head stays marked and `not_ready` with
+    `ready_writer_unavailable` is audited once per head - a person marks it ready; the runner, which would word that
+    tell as its own failed call, is told nothing -, and once the hub can write, the head without a hub Ready is wanted
+    again (`readying.ORPHANED`) and the hub writes it itself."""
+    by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s, runner_version = %s", [], version)
+    outcome = [readying.NO_WRITER]
+    monkeypatch.setattr(readying, "ordered", lambda *_args, **_kwargs: outcome[0])
+    found: list[str | None] = [None]
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_kwargs: found[0])
+    draft = facts(
+        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    [first] = full(checkpoints, merge_item(draft))
+    assert (first["ready"], first["tell"]) == (None, None)
+    [again] = full(checkpoints, merge_item(draft))
+    assert (again["ready"], again["tell"]) == (None, None)
+    audited = [row for row in events_with_codes(checkpoints) if row[0] in ("readied", "not_ready")]
+    assert audited == [("not_ready", "ready_writer_unavailable", None)]  # once per head, no `readied`
+    outcome[0], found[0] = readying.RECORDED, readying.ORPHANED
+    [written] = full(checkpoints, merge_item(draft))
+    assert written["ready"] is None  # the hub's own Ready, never the device's
+    assert ("readied", "draft", None) in events_with_codes(checkpoints)
+
+
+@pytest.mark.parametrize("version", [GATE_WORK_MINIMUM, 11])
+def test_a_runner_from_gate_work_keeps_its_ready_order(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, version: int
+) -> None:
+    """A runner of version 7 to 16 without `ready.hub` takes the hub's Review 2 model in its own Ready rule, so where
+    the hub cannot write it keeps the order it got before WP-29b (`orders_ready`)."""
+    by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s, runner_version = %s", [], version)
+    monkeypatch.setattr(readying, "ordered", lambda *_args, **_kwargs: readying.NO_WRITER)
+    draft = facts(
+        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    [first] = full(checkpoints, merge_item(draft))
+    assert first["ready"] == {"head_key": HEAD}
 
 
 @pytest.mark.parametrize(

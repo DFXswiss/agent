@@ -73,6 +73,11 @@ row is stored, never appended at once, while a row of the same action and the sa
 waits here, so the steps of one order reach the chain in the order of their commits (the partial index
 `audit_read_wait_open_target`).
 
+The write log's first rows of the two routes of placed work VMs (ML-18, second part; `WORK_PLACEMENT_ROUTES`:
+`POST /v1/device/work-placements/report` and `POST /v1/device/work-placements/cancel`, the check widened in migration
+`20261222222426_work_placement`) wait the same way; the routes write no audit row of their own (their record is
+`hub.work_placement` with its history).
+
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when.
 """
@@ -129,7 +134,9 @@ CI_PLACEMENT_ROUTES = tuple(
 )
 """The five routes of a placed CI check (ML-20, `agent_hub.ciplace.routes`, migration
 `20261222210500_audit_wait_ci_placement`): no row of their own, only their write log rows wait here."""
-ROUTES = (ROUTE, HEAD_READ_ROUTE, *LAUNCHER_ROUTES, *CI_PLACEMENT_ROUTES)
+WORK_PLACEMENT_ROUTES = (("POST", "/v1/device/work-placements/report"), ("POST", "/v1/device/work-placements/cancel"))
+"""The routes of placed work VMs whose write log rows wait here (ML-18, second part; `agent_hub.workplace.routes`)."""
+ROUTES = (ROUTE, HEAD_READ_ROUTE, *LAUNCHER_ROUTES, *CI_PLACEMENT_ROUTES, *WORK_PLACEMENT_ROUTES)
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
 and `TARGETED`; the routes of a placed CI check write none)."""
 _ACTIONS = sorted(

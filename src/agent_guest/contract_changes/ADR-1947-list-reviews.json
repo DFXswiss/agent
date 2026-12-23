@@ -1,0 +1,7 @@
+{
+  "summary": "The description of the result of github.list_reviews names every verdict of the session's task from another device of its workgroup, merged in #1947 without a change file.",
+  "parts": [],
+  "covers": [
+    "90e36c8ee85ae30af91a972412bbd2cba9448a0c"
+  ]
+}

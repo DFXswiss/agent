@@ -1,0 +1,792 @@
+"""A work VM on another device than its session's: the calls of the session reach it as sealed records (ML-18 of
+docs/platform/runner-host-inventory.md, ADR-1774 V1 and V4, ADR-2020 D-2020-13 and D-2020-14).
+
+The hub places a work start of kind `work` on any eligible device with room (`agent_hub.workplace.store`). The VM then
+runs on the target, while the session, its workspace and the records of its VM stay on the session's device (the
+source). Every call the manager makes through `shell(...)` (`Deps.shell_for`) - `jobs.start_argv` of `workvm_exec`,
+`wait`, `kill` and `list`, the `HELPER apply` of `push`, the `HELPER pack` of `workvm_sync` and `pack_into`, `packfile`
+of `fetch_file`, the helper's `version`, `memory` and `crypt`, and the browser helper's `call` and `selftest` - goes
+through `RemoteShell` instead of `limactl shell` and returns the same `jobs.ShellResult`; the manager does not see the
+difference (one device or two makes none, rule E-92).
+
+**Transport.** The module is independent of the transport: one paired stream of the placement, an abstract `Link`
+that sends and receives whole records, carries the calls of both directions, multiplexed by a call ID. The stream
+between two devices that implements it (the stream of #1776 on the device sockets) and the runner's wiring follow
+after #1776; until then nothing here is called by the manager, and no runner behaviour changes.
+
+**Records.** A record is sealed for the placement (`RecordSeal`) and, inside, one kind byte, a JSON header line and a
+body:
+
+- `o` call.open (source to target): `{call, kind, argv, timeout, limit, input}`; `input` tells whether input follows.
+- `i` call.data (source to target): `{call, more}` and up to `CHUNK` bytes of the call's input; the last one
+  (`more` false) closes the input with `count`, the number of its call.data records.
+- `u` call.out (target to source): `{call, more}` and up to `CHUNK` bytes of the call's output.
+- `c` call.close (target to source): `{call, returncode, truncated, count}` after the last `call.out`; `count` is the
+  number of its call.out records.
+- `x` call refused (target to source): `{call, error}`, `call_refused` for a call outside the closed list,
+  `call_expired` for a call ID whose kept result was given up, or `call_failed` with `detail`, the name of the error's
+  type, for a call whose run raised in the target's shell (the source raises `CallFailed` at once; a repetition under
+  the same ID gets the same answer, the failure is kept like a result).
+
+**Numbered records.** Each record of a call carries its number in its direction on one stream: the source's `o` is 0
+and its call.data records 1, 2, ...; the target's call.out records are 0, 1, ... and its `c` or `x` the next. The call
+ID and the number travel before the sealed part and are bound into its associated data, so a record can only be read
+under the call and the number it was sealed with. A receiver accepts each record of a call only at the next number it
+expects and only while the call is open in that direction: a gap (a record dropped), a repeat (a record replayed), a
+reordering, a record after the call's last one, or a count that does not match the records received counts the stream
+as broken - the target ends it, the source fails every open call on it and repeats them on a new stream under their
+IDs (below). The hub that hands the records on sees ciphertext, lengths, call IDs and numbers, never a kind, a command,
+an input or an output.
+
+**Zero trust on the target (ADR-820 section 3).** `RemoteServer` runs a `call.open` only when its argv has one of the
+shapes of `KINDS` (the helper's commands through `sudo -n` and nothing else) and its timeout and limit stay within
+`TIMEOUT_MAX` and `LIMIT_MAX`; anything else is refused `call_refused` before the VM is touched. The argv goes to the
+target's own `jobs.Shell` of the VM (`limactl shell` there), never to a host shell.
+
+**Each call once.** The target runs a call ID once for the life of the placement: it keeps the result of the last
+`KEPT_CALLS` calls (returncode, truncation and output in a scratch file) and answers a repeated `call.open` of a known
+ID from it, so a lost answer or a broken stream never runs a command twice; the IDs of every call it ever ran stay
+known, and a repeated ID whose result was given up is refused `call_expired`, never run again. The source, on a broken
+stream, opens the stream again and repeats the call under the same ID (`RemoteShell`, at most `ATTEMPTS` times).
+
+**Sealed end to end (rule E-67).** Each record is AES-256-GCM sealed with the placement's call key (`RecordSeal`, a
+fresh random nonce per record, the placement, the direction, the call ID and the number in the associated data). The
+call key is the key pair per relay of D-2020-13: the source makes it (`new_key`) and hands it to the target sealed to
+the target's device key, with the wiring that follows #1776. Nothing is kept at the hub, and the session's workspace
+never leaves its device except as the input of `HELPER apply`.
+
+Nothing new runs on macOS (D-2020-14): the records are meant to travel as frames on the device socket the runner
+already holds.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import functools
+import json
+import re
+import secrets
+import struct
+import tempfile
+import time
+from collections import OrderedDict
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, BinaryIO, Protocol
+
+from agent_runner.crypto import aead
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.workvm import browser_helper, jobs
+from agent_runner.workvm.jobs import ShellResult
+
+PHASE = "calls"
+"""The phase of the placement's stream that carries the calls (beside `workspace` and `result` of a placed run)."""
+CHUNK = 64 * 1024
+"""The most bytes of input or output in one record: a sealed record stays far below the stream's record bound."""
+OPEN, DATA, OUT, CLOSE, REFUSED = b"o", b"i", b"u", b"c", b"x"
+KEPT_CALLS = 1024
+"""The results the target keeps for repeated call IDs (the newest; module docstring, "Each call once")."""
+ATTEMPTS = 3
+"""How often the source repeats one call over a new stream after the stream broke."""
+TIMEOUT_MAX = 3600.0
+"""The longest timeout a call may name (a `wait` names its wait plus a margin, a sync `SYNC_TIMEOUT`)."""
+LIMIT_MAX = 8 * 1024 * 1024 * 1024
+"""The most output bytes a call may ask for (a `pack` of `workvm_sync` names `SYNC_LIMIT`)."""
+MARGIN = 30.0
+"""What the source waits beyond a call's own timeout for its `call.close` before it counts the stream as broken."""
+CALL_ID = re.compile(r"[0-9a-f]{32}")
+JOB_ID = jobs.JOB_ID_RE
+_DIGITS = re.compile(r"(0|[1-9][0-9]{0,15})")
+_OFFSET = re.compile(r"(-1|0|[1-9][0-9]{0,15})")
+_WAIT = re.compile(r"[0-9]{1,6}(\.[0-9]{1,6})?")
+_PREFIX = ("sudo", "-n")
+
+
+class CallRefused(Exception):
+    """The argv of a call has none of the shapes of `KINDS` (`call_refused`)."""
+
+
+class CallFailed(RuntimeError):
+    """The target's shell of the VM raised while it ran the call (`call_failed`): the source raises it at once, as the
+    VM's own shell would raise on one device; its text is the name of the error's type, never its content."""
+
+
+FAILED = "call_failed"
+"""The error of a `call refused` record whose call raised on the target (`CallFailed`)."""
+
+
+def _root(value: str) -> bool:
+    """A directory of the workspace relative to `/workspace` (`.` or `a/b`): no absolute path, no `..`, no control."""
+    if not value or value.startswith("/") or len(value) > 4096 or any(ord(char) < 32 for char in value):
+        return False
+    return all(part not in ("", "..") for part in value.split("/")) or value == "."
+
+
+def _absolute(value: str) -> bool:
+    return value.startswith("/") and len(value) <= 4096 and not any(ord(char) < 32 for char in value)
+
+
+def _name(value: str) -> bool:
+    return 0 < len(value) <= 255 and "/" not in value and value not in (".", "..") and value.isprintable()
+
+
+def _job_shape(args: Sequence[str]) -> str | None:
+    """The kind of a call of the job helper (`jobs.HELPER`) by its arguments after the helper; None: another shape."""
+    command, rest = args[0], list(args[1:])
+    checks: dict[str, Callable[[list[str]], bool]] = {
+        "start": lambda a: (
+            len(a) == 3 and bool(JOB_ID.fullmatch(a[0])) and _absolute(a[1]) and _DIGITS.fullmatch(a[2]) is not None
+        ),
+        "wait": lambda a: (
+            len(a) == 4
+            and bool(JOB_ID.fullmatch(a[0]))
+            and _OFFSET.fullmatch(a[1]) is not None
+            and _DIGITS.fullmatch(a[2]) is not None
+            and _WAIT.fullmatch(a[3]) is not None
+        ),
+        "kill": lambda a: len(a) == 2 and bool(JOB_ID.fullmatch(a[0])) and a[1] in jobs.SIGNALS,
+        "list": lambda a: not a,
+        "version": lambda a: not a,
+        "memory": lambda a: len(a) == 1 and bool(JOB_ID.fullmatch(a[0])),
+        "crypt": lambda a: len(a) == 1 and _DIGITS.fullmatch(a[0]) is not None,
+        "apply": lambda a: len(a) == 1 and _root(a[0]),
+        "pack": lambda a: len(a) == 1 and _root(a[0]),
+        "packfile": lambda a: len(a) == 2 and _absolute(a[0]) and _name(a[1]),
+    }
+    check = checks.get(command)
+    return command if check is not None and check(rest) else None
+
+
+KINDS = (
+    "start",
+    "wait",
+    "kill",
+    "list",
+    "version",
+    "memory",
+    "crypt",
+    "apply",
+    "pack",
+    "packfile",
+    "browser.call",
+    "browser.selftest",
+)
+"""The closed list of call kinds (module docstring, "Zero trust"): the commands of the job helper and of the browser
+helper the manager runs in a work VM through `shell(...)`. Not in it: the long-lived processes of `spawn` (the relay of
+a job's SSH agent, `jobs.agent_argv`) and the browser's screencast (`browser_helper.stream_argv`), which a placed VM
+does not offer yet (ML-18, what is left)."""
+
+
+def classify(argv: Sequence[str]) -> str:
+    """The kind of `argv` (`KINDS`), `CallRefused` for any other shape."""
+    items = list(argv)
+    if len(items) < 4 or tuple(items[:2]) != _PREFIX or not all(isinstance(item, str) for item in items):
+        raise CallRefused("shape")
+    helper, args = items[2], items[3:]
+    if helper == jobs.HELPER:
+        found = _job_shape(args)
+        if found is not None:
+            return found
+    if helper == browser_helper.HELPER and args in (["call"], ["selftest"]):
+        return f"browser.{args[0]}"
+    raise CallRefused("shape")
+
+
+_ROUTE = struct.Struct("!16sI")
+"""What travels before the sealed part of a record: the call ID (16 bytes) and the record's number in its call and
+direction (module docstring, "Numbered records"); both are bound into the associated data."""
+
+
+@dataclass(frozen=True)
+class RecordSeal:
+    """AES-256-GCM of the records of one placement's calls (module docstring, "Sealed end to end"): a random nonce per
+    record, and in the associated data the placement, the direction (`source` sends `o`/`i`, `target` sends
+    `u`/`c`/`x`), the call ID and the record's number, so a record can neither be read nor turned around, moved to
+    another call or another place in its call by the hub that hands it on."""
+
+    key: bytes
+    placement: str
+
+    def seal(self, sender: str, call: str, number: int, plain: bytes) -> bytes:
+        route = _ROUTE.pack(bytes.fromhex(call), number)
+        return route + aead.seal_blob(self.key, plain, self._aad(sender, route))
+
+    def open(self, sender: str, blob: bytes) -> tuple[str, int, bytes]:
+        """`(call, number, plain)` of a record `sender` sealed; `CryptoError` for anything else (another key, direction,
+        placement, call or number)."""
+        if len(blob) <= _ROUTE.size:
+            raise CryptoError("decrypt_failed")
+        route = blob[: _ROUTE.size]
+        raw, number = _ROUTE.unpack(route)
+        return raw.hex(), int(number), aead.open_blob(self.key, blob[_ROUTE.size :], self._aad(sender, route))
+
+    def _aad(self, sender: str, route: bytes) -> bytes:
+        return f"agent-platform/work-calls/v2|{self.placement}|{sender}|".encode() + route
+
+
+def new_key() -> bytes:
+    """A fresh call key of a placement (the source makes it; module docstring)."""
+    return secrets.token_bytes(aead.KEY_BYTES)
+
+
+def record(kind: bytes, header: dict[str, Any], body: bytes = b"") -> bytes:
+    return kind + json.dumps(header, separators=(",", ":"), sort_keys=True).encode() + b"\n" + body
+
+
+def parse_record(data: bytes) -> tuple[bytes, dict[str, Any], bytes]:
+    """`(kind, header, body)` of an opened record; `ValueError` for another form."""
+    newline = data.find(b"\n", 1, 1 + 8192)
+    if len(data) < 2 or newline < 0:
+        raise ValueError("record")
+    header = json.loads(data[1:newline])
+    if not isinstance(header, dict) or not isinstance(header.get("call"), str) or not CALL_ID.fullmatch(header["call"]):
+        raise ValueError("record")
+    return data[:1], header, data[newline + 1 :]
+
+
+def sealed(
+    seal: RecordSeal, sender: str, number: int, kind: bytes, header: dict[str, Any], *, body: bytes = b""
+) -> bytes:
+    """The record `kind` with `header` and `body`, sealed by `sender` as the record `number` of its call."""
+    return seal.seal(sender, str(header["call"]), number, record(kind, header, body))
+
+
+def opened(seal: RecordSeal, sender: str, blob: bytes) -> tuple[bytes, dict[str, Any], bytes, int]:
+    """`(kind, header, body, number)` of a record `sender` sealed; `CryptoError` when it does not open, `ValueError` for
+    another form or a header whose call is not the one the record was sealed under."""
+    call, number, plain = seal.open(sender, blob)
+    kind, header, body = parse_record(plain)
+    if header["call"] != call:
+        raise ValueError("record")
+    return kind, header, body, number
+
+
+def _count(header: dict[str, Any]) -> int | None:
+    found = header.get("count")
+    return found if type(found) is int else None
+
+
+class Link(Protocol):
+    """One paired end of the placement's stream, the abstract interface a transport implements (module docstring,
+    "Transport"): whole records each way, in order; an error of `send` or `recv` means the stream broke."""
+
+    async def send(self, message: bytes | str) -> None: ...
+
+    async def recv(self) -> bytes | str: ...
+
+
+Opener = Callable[[], contextlib.AbstractAsyncContextManager[Link]]
+"""Opens the source's end of the placement's stream, paired with the target's `RemoteServer.serve` (any error when it
+cannot)."""
+
+
+class LinkBroken(Exception):
+    """The stream of the calls ended; the source opens it again and repeats its open calls under their IDs."""
+
+
+# -- the session's device ----------------------------------------------------------------------------------------------
+
+
+class _Sink(Protocol):
+    def write(self, data: bytes, /) -> int: ...
+
+    def flush(self) -> None: ...
+
+    def close(self) -> None: ...
+
+
+@dataclass
+class _Pending:
+    out: Path | BinaryIO | None
+    limit: int
+    kept: bytearray = field(default_factory=bytearray)
+    size: int = 0
+    truncated: bool = False
+    done: asyncio.Future[ShellResult] | None = None
+    sink: _Sink | None = None
+    link: Link | None = None
+    """The stream this attempt of the call was sent on: a broken stream fails just its calls (`RemoteShell._fail`)."""
+    next: int = 0
+    """The number of the answer record this attempt expects next (module docstring, "Numbered records")."""
+    outs: int = 0
+    """How many call.out records this attempt received (its `call.close` names their count)."""
+
+
+class RemoteShell:
+    """The `jobs.Shell` of a placed work VM on the session's device (module docstring): every call is sealed, sent over
+    the placement's stream and answered by the target's `RemoteServer`. A call outside `KINDS` is refused here already
+    with `EXIT_REFUSED` (the target would refuse it as well). Calls run side by side over one stream (a `wait` of 30 s
+    holds no `kill`); a broken stream - a send or a receive that fails, a record out of its number or count - fails
+    every open call on it at once, and each is repeated under its ID on a new stream, which the target runs once."""
+
+    def __init__(self, opener: Opener, seal: RecordSeal, *, refused: int = 125) -> None:
+        self.opener = opener
+        self.seal = seal
+        self.refused = refused
+        self._link: Link | None = None
+        self._manager: contextlib.AbstractAsyncContextManager[Link] | None = None
+        self._reader: asyncio.Task[None] | None = None
+        self._pending: dict[str, _Pending] = {}
+        self._finished: set[str] = set()
+        """The calls whose last answer record came on the current stream: a record of one of them is a repeat."""
+        self._closing: asyncio.Future[None] | None = None
+        self._lock = asyncio.Lock()
+        self._send = asyncio.Lock()
+
+    async def __call__(
+        self,
+        argv: Sequence[str],
+        *,
+        stdin: bytes | Path | None,
+        timeout: float,
+        limit: int,
+        out: Path | BinaryIO | None = None,
+    ) -> ShellResult:
+        try:
+            kind = classify(argv)
+        except CallRefused:
+            return ShellResult(self.refused, b"", False)
+        call = secrets.token_hex(16)
+        header = {
+            "call": call,
+            "kind": kind,
+            "argv": list(argv),
+            "timeout": float(min(timeout, TIMEOUT_MAX)),
+            "limit": int(min(limit, LIMIT_MAX)),
+            "input": stdin is not None,
+        }
+        start = out.tell() if out is not None and not isinstance(out, Path) and out.seekable() else None
+        attempt = 0
+        while True:  # each attempt returns its answer or fails; the last failure is raised (`ATTEMPTS`)
+            attempt += 1
+            if attempt > 1 and start is not None and out is not None and not isinstance(out, Path):
+                out.seek(start)  # the repetition answers the whole output again: what the broken one wrote goes
+                out.truncate()
+            pending = self._pending[call] = _Pending(out, limit)
+            pending.done = asyncio.get_running_loop().create_future()
+            link: Link | None = None
+            try:
+                link = pending.link = await self._connected()
+                await self._put(link, call, 0, record(OPEN, header))
+                await self._input(link, call, stdin)
+                return await asyncio.wait_for(asyncio.shield(pending.done), timeout + MARGIN)
+            except (LinkBroken, TimeoutError):
+                if link is not None:
+                    # only the stream this attempt was sent on; an opener that failed opened none, so the current
+                    # stream (another call's, reopened meanwhile) is left as it is
+                    await self._drop(link)
+                if attempt >= ATTEMPTS:
+                    raise
+            finally:
+                found = self._pending.pop(call, None)
+                if found is not None and found.sink is not None:
+                    found.sink.close()
+                if found is not None and found.done is not None and found.done.done() and not found.done.cancelled():
+                    found.done.exception()  # retrieved: a failure that ended this attempt is no unhandled error
+
+    async def _connected(self) -> Link:
+        async with self._lock:
+            if self._link is not None:
+                return self._link
+            manager = self.opener()
+            try:
+                link = await manager.__aenter__()
+            except Exception as error:
+                raise LinkBroken(type(error).__name__) from None
+            self._manager, self._link = manager, link
+            self._finished = set()
+            self._reader = asyncio.ensure_future(self._read(link))
+            return link
+
+    async def _drop(self, broken: Link | None = None) -> None:
+        """End the stream `broken` (the current one when None) and fail every call still open on it with `LinkBroken`
+        at once, so a call that waits on it - a long `wait` while another call's send broke - is repeated on the next
+        stream now, not after its own timeout. A stream dropped already (another call reopened a newer one meanwhile)
+        is left as it is."""
+        async with self._lock:
+            if broken is not None and self._link is not broken:
+                return
+            link, manager, reader = self._link, self._manager, self._reader
+            self._link = self._manager = self._reader = None
+        if reader is not None:
+            reader.cancel()
+            with contextlib.suppress(BaseException):
+                await reader
+        self._fail(link)
+        if manager is not None and link is not None:
+            with contextlib.suppress(Exception):
+                await manager.__aexit__(None, None, None)
+
+    def _fail(self, link: Link | None) -> None:
+        """Every call sent on `link` whose answer is still open ends with `LinkBroken` (its caller repeats it)."""
+        for pending in list(self._pending.values()):
+            if pending.link is link and pending.done is not None and not pending.done.done():
+                pending.done.set_exception(LinkBroken("stream"))
+
+    async def close(self) -> None:
+        """End the stream (the VM's release or the end of its session)."""
+        await self._drop()
+
+    async def _put(self, link: Link, call: str, number: int, plain: bytes) -> None:
+        sealed = self.seal.seal("source", call, number, plain)
+        async with self._send:
+            try:
+                await link.send(sealed)
+            except Exception as error:
+                raise LinkBroken(type(error).__name__) from None
+
+    async def _input(self, link: Link, call: str, stdin: bytes | Path | None) -> None:
+        """The call's input as call.data records 1, 2, ...; the last one closes it with their count."""
+        if stdin is None:
+            return
+        number = 0
+        async for piece, more in _chunks(stdin):
+            number += 1
+            header: dict[str, Any] = {"call": call, "more": more}
+            if not more:
+                header["count"] = number
+            await self._put(link, call, number, record(DATA, header, piece))
+
+    async def _read(self, link: Link) -> None:
+        """Hand each answer record to its call at the number it expects (module docstring, "Numbered records"); a
+        broken stream - also a record out of its number, a repeat or a wrong count - fails every open call on it (they
+        are repeated)."""
+        try:
+            while True:
+                message = await link.recv()
+                if not isinstance(message, bytes):
+                    raise LinkBroken("record_invalid")
+                kind, header, body, number = opened(self.seal, "target", message)
+                call = str(header["call"])
+                if call in self._finished:
+                    raise LinkBroken("record_repeated")  # a record after the call's last one
+                pending = self._pending.get(call)
+                if pending is None or pending.link is not link or pending.done is None or pending.done.done():
+                    continue  # the answer of a call that was given up, or of an attempt on another stream
+                if number != pending.next:
+                    raise LinkBroken("record_order")  # a record dropped, repeated or out of order
+                pending.next += 1
+                self._answer(pending, kind, header, body, number)
+                if pending.done.done():
+                    self._finished.add(call)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            self._fail(link)
+            # no new call is sent on this stream: it is dropped as soon as this reader has ended
+            self._closing = asyncio.ensure_future(self._drop(link))
+
+    def _answer(self, pending: _Pending, kind: bytes, header: dict[str, Any], body: bytes, number: int) -> None:
+        assert pending.done is not None
+        if kind == OUT:
+            pending.outs += 1
+            self._take(pending, body)
+        elif kind == CLOSE:
+            code, truncated = header.get("returncode"), header.get("truncated")
+            if type(code) is not int or not isinstance(truncated, bool) or _count(header) != pending.outs:
+                raise LinkBroken("record_invalid")  # the count of its call.out records closes the answer
+            stdout = bytes(pending.kept) if pending.out is None else b""
+            if pending.sink is None and isinstance(pending.out, Path):
+                pending.sink = pending.out.open("wb")  # an empty output is an empty file, as `limactl shell` writes it
+            if pending.sink is not None:
+                pending.sink.flush()
+            pending.done.set_result(ShellResult(code, stdout, truncated or pending.truncated))
+        elif kind == REFUSED and number == 0 and header.get("error") == FAILED:
+            # the target's shell raised: the same error here at once, not after the call's timeout (module docstring)
+            pending.done.set_exception(CallFailed(str(header.get("detail") or "")))
+        elif kind == REFUSED and number == 0:
+            pending.done.set_result(ShellResult(self.refused, b"", False))
+        else:
+            raise LinkBroken("record_invalid")
+
+    def _take(self, pending: _Pending, body: bytes) -> None:
+        room = pending.limit - pending.size
+        piece = body[: max(room, 0)]
+        pending.size += len(body)
+        if len(body) > len(piece):
+            pending.truncated = True
+        if pending.out is None:
+            pending.kept += piece
+            return
+        if pending.sink is None:
+            pending.sink = pending.out.open("wb") if isinstance(pending.out, Path) else _Borrowed(pending.out)
+        pending.sink.write(piece)
+
+
+class _Borrowed:
+    """A caller's open file written to and flushed, never closed here."""
+
+    def __init__(self, raw: BinaryIO) -> None:
+        self.raw = raw
+
+    def write(self, data: bytes) -> int:
+        return self.raw.write(data)
+
+    def flush(self) -> None:
+        self.raw.flush()
+
+    def close(self) -> None:
+        self.raw.flush()
+
+
+async def _chunks(stdin: bytes | Path) -> AsyncIterator[tuple[bytes, bool]]:
+    """The input in pieces of `CHUNK` with `more` while it goes on (an empty input is one empty last piece)."""
+    if isinstance(stdin, bytes):
+        pieces = [stdin[start : start + CHUNK] for start in range(0, len(stdin), CHUNK)] or [b""]
+        for index, piece in enumerate(pieces):
+            yield piece, index < len(pieces) - 1
+        return
+    handle = await asyncio.to_thread(stdin.open, "rb")
+    try:
+        piece = await asyncio.to_thread(handle.read, CHUNK)
+        while True:
+            following = await asyncio.to_thread(handle.read, CHUNK) if piece else b""
+            yield piece, bool(following)
+            if not following:
+                return
+            piece = following
+    finally:
+        handle.close()
+
+
+# -- the target device -------------------------------------------------------------------------------------------------
+
+
+Put = Callable[[str, int, bytes], Awaitable[None]]
+"""Sends one answer record of a call with its number on the target's stream (`RemoteServer.serve`)."""
+
+
+def _forget(inputs: dict[str, Any], call: str, _done: object) -> None:
+    """The input queue of a call goes with the call's answer task (a repeated `call.data` then finds none)."""
+    inputs.pop(call, None)
+
+
+@dataclass
+class _Kept:
+    returncode: int
+    truncated: bool
+    output: Path
+    failed: str | None = None
+    """The name of the error's type when the call raised in the target's shell (answered `call_failed`)."""
+
+
+class RemoteServer:
+    """The target's side of one placed work VM (module docstring): it runs the calls of the placement's stream in the
+    VM through `shell` (the target's own `jobs.Shell` of the VM, `limactl shell` there) once each and answers them.
+    `served` is the time of the last call it served, which the target's idle pass reads like the last call of its own
+    VMs.
+
+    A call runs only once its whole input arrived, as a task of the server, not of the stream: a stream that breaks
+    while the input comes ran nothing (the repetition sends the input again), and one that breaks while the call runs
+    leaves it running - the repetition under the same ID waits for it and gets its kept answer."""
+
+    def __init__(
+        self,
+        shell: jobs.Shell,
+        seal: RecordSeal,
+        *,
+        scratch: Path,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.shell = shell
+        self.seal = seal
+        self.scratch = scratch
+        self.clock = clock
+        self.served: float | None = None
+        self.ran: set[str] = set()
+        """Every call ID this placement ever ran (module docstring: a known ID is never run again)."""
+        self.kept: OrderedDict[str, _Kept] = OrderedDict()
+        self.running: dict[str, asyncio.Task[_Kept]] = {}
+        self.executions = 0
+        """How many calls reached the VM (a measure of "each call once" for the device's own checks and tests)."""
+
+    async def serve(self, link: Link) -> None:
+        """Serve one stream of the placement until it ends: its calls run side by side, each answer is sent whole. A
+        record that does not open or read, or that is out of its call's numbers (module docstring, "Numbered
+        records": a gap, a repeat, a reordering, a record after the input closed, a wrong count) ends the stream; the
+        source opens a new one and repeats its open calls."""
+        inputs: dict[str, asyncio.Queue[tuple[bytes, bool]]] = {}
+        expected: dict[str, int | None] = {}
+        """Per call seen on this stream the number of its next call.data record, None once its input is closed."""
+        tasks: set[asyncio.Task[None]] = set()
+        send = asyncio.Lock()
+
+        async def put(call: str, number: int, plain: bytes) -> None:
+            async with send:
+                await link.send(self.seal.seal("target", call, number, plain))
+
+        try:
+            while True:
+                message = await link.recv()
+                if not isinstance(message, bytes):
+                    return
+                try:
+                    kind, header, body, number = opened(self.seal, "source", message)
+                except (CryptoError, ValueError):
+                    return
+                call = str(header["call"])
+                if kind == DATA:
+                    if expected.get(call) is None or number != expected[call]:
+                        return  # an unknown call, a closed input, a record dropped, repeated or out of order
+                    more = header.get("more") is True
+                    if not more and _count(header) != number:
+                        return  # the count of its call.data records closes the input
+                    expected[call] = number + 1 if more else None
+                    queue = inputs.get(call)
+                    if queue is not None:
+                        queue.put_nowait((body, more))
+                    continue
+                if kind != OPEN or call in expected or number != 0:
+                    return  # a call opens once per stream, with the first number
+                expected[call] = 1 if header.get("input") is True else None
+                queue = inputs[call] = asyncio.Queue()
+                task = asyncio.ensure_future(self._answered(header, queue, put))
+                tasks.add(task)
+                task.add_done_callback(tasks.discard)
+                task.add_done_callback(functools.partial(_forget, inputs, call))
+        finally:
+            for task in list(tasks):
+                task.cancel()
+
+    async def _answered(
+        self,
+        header: dict[str, Any],
+        queue: asyncio.Queue[tuple[bytes, bool]],
+        put: Put,
+    ) -> None:
+        """`_call` as a task of one stream: a stream that ends while it answers ends only this answer (the call itself
+        runs on as a task of the server, and the source's repetition under the same ID gets its kept answer)."""
+        with contextlib.suppress(Exception):
+            await self._call(header, queue, put)
+
+    async def _call(
+        self,
+        header: dict[str, Any],
+        queue: asyncio.Queue[tuple[bytes, bool]],
+        put: Put,
+    ) -> None:
+        call = str(header["call"])
+        try:
+            argv, timeout, limit, has_input = self._checked(header)
+        except CallRefused:
+            await put(call, 0, record(REFUSED, {"call": call, "error": "call_refused"}))
+            return
+        self.served = self.clock()
+        found = self.kept.get(call)
+        task = self.running.get(call)
+        if found is None and task is None:
+            if call in self.ran:
+                await put(call, 0, record(REFUSED, {"call": call, "error": "call_expired"}))
+                return
+            # the whole input first, per stream: a stream that breaks now ran nothing (class docstring)
+            stdin = await self._collect(queue) if has_input else None
+            found, task = self.kept.get(call), self.running.get(call)  # another stream may have run it meanwhile
+            if found is None and task is None:
+                if call in self.ran:
+                    await put(call, 0, record(REFUSED, {"call": call, "error": "call_expired"}))
+                    return
+                self.ran.add(call)
+                task = self.running[call] = asyncio.ensure_future(self._run(call, argv, timeout, limit, stdin))
+            elif stdin is not None:
+                stdin.unlink(missing_ok=True)
+        if found is None:
+            assert task is not None
+            found = await asyncio.shield(task)
+        await self._answer(call, found, put)
+
+    async def _collect(self, queue: asyncio.Queue[tuple[bytes, bool]]) -> Path:
+        """The call's whole input in a scratch file of its own. A stream that ends while the input comes cancels this:
+        the partial input and its scratch directory go with it, so a repetition that never comes leaves nothing."""
+        self.scratch.mkdir(parents=True, exist_ok=True)
+        directory = Path(await asyncio.to_thread(tempfile.mkdtemp, dir=self.scratch))
+        path = directory / "in"
+        try:
+            with path.open("wb") as handle:
+                while True:
+                    piece, more = await queue.get()
+                    handle.write(piece)
+                    if not more:
+                        return path
+        except BaseException:
+            path.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                directory.rmdir()
+            raise
+
+    def _checked(self, header: dict[str, Any]) -> tuple[list[str], float, int, bool]:
+        argv, timeout, limit, has_input = (
+            header.get("argv"),
+            header.get("timeout"),
+            header.get("limit"),
+            header.get("input"),
+        )
+        if not isinstance(argv, list) or not all(isinstance(item, str) for item in argv):
+            raise CallRefused("argv")
+        if classify(argv) != header.get("kind"):
+            raise CallRefused("kind")
+        if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0 < timeout <= TIMEOUT_MAX:
+            raise CallRefused("timeout")
+        if type(limit) is not int or not 0 <= limit <= LIMIT_MAX or not isinstance(has_input, bool):
+            raise CallRefused("limit")
+        return argv, float(timeout), limit, has_input
+
+    async def _run(self, call: str, argv: list[str], timeout: float, limit: int, stdin: Path | None) -> _Kept:
+        """Run the call in the VM once and keep its answer (`KEPT_CALLS`)."""
+        self.scratch.mkdir(parents=True, exist_ok=True)
+        directory = (
+            stdin.parent if stdin is not None else Path(await asyncio.to_thread(tempfile.mkdtemp, dir=self.scratch))
+        )
+        output = directory / "out"
+        try:
+            self.executions += 1
+            try:
+                result = await self.shell(argv, stdin=stdin, timeout=timeout, limit=limit, out=output)
+            except Exception as error:
+                # kept like a result: this answer and every repetition under the ID say `call_failed` at once
+                output.unlink(missing_ok=True)
+                kept = _Kept(-1, False, output, type(error).__name__)
+            else:
+                if not output.exists():
+                    output.write_bytes(result.stdout)
+                kept = _Kept(result.returncode, result.truncated, output)
+            self.kept[call] = kept
+            while len(self.kept) > KEPT_CALLS:
+                _old, dropped = self.kept.popitem(last=False)
+                dropped.output.unlink(missing_ok=True)
+                with contextlib.suppress(OSError):
+                    dropped.output.parent.rmdir()
+            return kept
+        finally:
+            if stdin is not None:
+                stdin.unlink(missing_ok=True)
+            self.running.pop(call, None)
+
+    async def _answer(self, call: str, kept: _Kept, put: Put) -> None:
+        """The kept answer as call.out records 0, 1, ... and the `call.close` with their count as the next number; a
+        call that raised is the one record `call_failed` (number 0)."""
+        if kept.failed is not None:
+            await put(call, 0, record(REFUSED, {"call": call, "error": FAILED, "detail": kept.failed}))
+            return
+        number = 0
+        handle = await asyncio.to_thread(kept.output.open, "rb")
+        try:
+            piece = await asyncio.to_thread(handle.read, CHUNK)
+            while piece:
+                following = await asyncio.to_thread(handle.read, CHUNK)
+                await put(call, number, record(OUT, {"call": call, "more": bool(following)}, piece))
+                number += 1
+                piece = following
+        finally:
+            handle.close()
+        closing = {"call": call, "returncode": kept.returncode, "truncated": kept.truncated, "count": number}
+        await put(call, number, record(CLOSE, closing))
+
+    def forget(self) -> None:
+        """The placement ended: every kept output goes (the VM is deleted with it)."""
+        for kept in self.kept.values():
+            kept.output.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                kept.output.parent.rmdir()
+        self.kept.clear()
