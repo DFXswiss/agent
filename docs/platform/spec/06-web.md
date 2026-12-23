@@ -5688,12 +5688,19 @@ a condition `web/src/core/work/rule-text.ts`.
   The organization's page shows how many rules are switched on and off and the first ten that are not archived, the
   switched-on ones first, each newest first as the hub sends them; a topic's view shows the rules of the topic and those
   of the whole organization, which act on its tasks too.
-  The figures and whether the live rules reached their bound are the hub's answer for the list's scope (`figures`,
-  `full`, #2323); where the hub names none, no figure and no bound is shown, and the page counts nothing itself.
+  The two figures are those of the live state; the archived rules are reached through the full list.
+  The figures are the hub's answer for the list's scope, and whether the organization reached a bound and which one
+  the hub's answer for the whole organization, also on a topic's view (`figures`, `full`, `full_reason`, #2323); where
+  the hub names none, no figure and no bound is shown, and the page counts nothing itself.
+  An admin of a full organization is offered no "New rule" and is told in one sentence why: at the bound of the rules
+  that are not archived, to archive one to add another; at the bound of all stored rules, the archived ones included,
+  that no new rule can be added; from a hub of before the reason, that no new rule can be added now; an empty list then
+  names no "New rule".
   A row is the rule's sealed name (`rule.profile`), "Rule without a name" or "Name not readable here", as the link to the
   rule's page, with what it applies to and its state.
-  "Show all {n}" leads to the full list, which also lists the archived rules, page by page ("Load more"), with a search
-  over the names; a list of ten or fewer links "All rules, the archived ones too".
+  "Show all rules, the archived ones too" leads to the full list, which also lists the archived rules, page by page
+  ("Load more"), with a search over the names; a list of ten or fewer links "All rules, the archived ones too"; neither
+  names a number, since the hub names no total of the list.
 - **What the rule's page shows.**
   The rule's name and description; what it applies to (the whole organization or a topic by its name), its state, its
   trigger, its condition and its actions, each in whole sentences (`words.ts`): a person by the name the directory gives,
@@ -5723,6 +5730,9 @@ a condition `web/src/core/work/rule-text.ts`.
   refused in words, never replaced); "Switch off" and "Switch on" read the rule right before the write and send it whole
   with only the switch changed, and say in words when it was archived meanwhile or already is as asked; "Archive" asks
   first and archives (`POST …/archive`); an archived rule is read only.
+  An archive the hub confirmed - its answer to the archive, or the switch's read that found the rule archived - holds
+  also when the read after it fails: the page shows the rule archived and offers no action, and the focus goes to the
+  notice of the archive, since the menu it came from is gone.
   A switch is a save of the whole rule: the admin who switches becomes its last saver, so the rule then acts with that
   admin's rights, and the facts say so after the read that follows.
   The page sends no version yet, so a save another admin or the agent tool makes between the switch's read and its

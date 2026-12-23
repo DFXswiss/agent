@@ -3340,14 +3340,21 @@ of work management").
      #2285 is merged first; without it the runs request of the rule page takes about 200 ms for a workgroup whose runs
      are old.
   7. **The figures of a list are the hub's** (invariant 7).
-     The list of rules shows how many rules of its scope are switched on, off and archived, and says the bound of live
-     rules, only as the hub answers them (`figures` and `full` of `GET /v1/orgs/{org}/rules`); where the hub names no
-     figure, none is shown.
+     The landing page of rules shows the two figures of the live state - how many rules of its scope are switched on
+     and off -, and the archived rules are reached through the full list; it says which bound of the organization
+     refuses a new rule, only as the hub answers them (`figures`, `full` and `full_reason` of
+     `GET /v1/orgs/{org}/rules`): archiving frees a place only at the bound of the rules that are not archived (`live`),
+     at the bound of all stored rules (`stored`) no new rule can be added, and a hub of before the reason is said
+     without one.
+     Where the hub names no figure, none is shown; the way to the full list names no number, since the hub names no
+     total of the list and the page counts none of its own.
      The hub's answer is a pull request of its own (#2323, hub-call inventory `M-PR2323`), merged first; until then the
      page shows no figure and no bound.
   8. **A rule's actions are the shared action group** (C13): the switch beside its menu, the name and description in
      the menu, the archive in its destructive group, with its confirmation; every action, the name too, waits for a
      write and its re-read, and an open dialog closes when the rule is held or no longer editable.
+     An archive the hub confirmed - its answer, or the switch's read that found the rule archived - holds also when the
+     re-read fails: the rule is shown archived and offers no action.
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, the entry and the view are not offered, every address is the not-found page and
   nothing is read; a reader without the organization's scope is told that the configuration is open to members only and
@@ -3970,18 +3977,18 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `RULE_KIND`, `RULE_NAME_MAX`, `RULE_DESCRIPTION_MAX`, `RULES_LIVE_MAX`, `PAGE_MAX`, `RUNS_SHOWN`, `TRIGGERS`, `OUTCOMES`, `RULE_STATES`, `CATEGORIES`, `SET_FIELDS`, `NOTIFY_WORDS` (`web/src/core/work/automation.ts:21`, `:24`, `:25`, `:29`, `:30`, `:33`, `:35`, `:46`, `:59`, `:63`, `:65`, `:78`)
 - Reused: `ActionGroup` (`web/src/ui/calm/ActionGroup.tsx:113`), with an opt-in added for it: `flipStart`, `opensStart` (`web/src/ui/calm/ActionGroup.tsx:41`, `:100`)
   - For: a rule's actions, the switch beside its menu and the archive in its destructive group (C13), the menu inside a phone's viewport
-- Added: `Trigger`, `Condition`, `Action`, `RuleSpec`, `Rule`, `Run`, `Template`, `Paged`, `RuleFigures`, `RulesPage`, `parseRule`, `parseRun`, `parseRules`, `parseRuns`, `parseTemplates` (`web/src/core/work/automation.ts:80`, `:87`, `:93`, `:103`, `:112`, `:128`, `:140`, `:146`, `:152`, `:160`, `:233`, `:262`, `:290`, `:306`, `:309`)
-- Added: `RulesQuery`, `readRulesPage`, `readRule`, `readTemplates`, `readRuns`, `putRule`, `archiveRule`, `specOf`, `SwitchRefusal`, `namesFormerMember`, `switchRule` (`web/src/core/work/automation.ts:338`, `:345`, `:359`, `:366`, `:372`, `:388`, `:400`, `:407`, `:413`, `:421`, `:434`)
+- Added: `Trigger`, `Condition`, `Action`, `RuleSpec`, `Rule`, `Run`, `Template`, `Paged`, `RuleFigures`, `FullReason`, `FULL_REASONS`, `RulesPage`, `parseRule`, `parseRun`, `parseRules`, `parseRuns`, `parseTemplates` (`web/src/core/work/automation.ts:80`, `:87`, `:93`, `:103`, `:112`, `:128`, `:140`, `:146`, `:152`, `:160`, `:161`, `:166`, `:240`, `:269`, `:298`, `:317`, `:320`)
+- Added: `RulesQuery`, `readRulesPage`, `readRule`, `readTemplates`, `readRuns`, `putRule`, `archiveRule`, `specOf`, `SwitchRefusal`, `namesFormerMember`, `switchRule` (`web/src/core/work/automation.ts:349`, `:356`, `:370`, `:377`, `:383`, `:399`, `:411`, `:418`, `:424`, `:432`, `:445`)
   - For: the rules, the catalog's ready rules and the runs read and checked against their contracts, a rule stored under the client's ID, archived, and switched on the rule read right before the write, a switch refused for a person who left said in words
-- Added: `RuleProfile`, `ruleProfile`, `ruleProfiles`, `checkedRuleName`, `checkedDescription`, `readRuleNames`, `writeRuleProfile`, `shownOrder` (`web/src/core/work/automation.ts:453`, `:466`, `:477`, `:485`, `:491`, `:497`, `:503`, `:515`)
+- Added: `RuleProfile`, `ruleProfile`, `ruleProfiles`, `checkedRuleName`, `checkedDescription`, `readRuleNames`, `writeRuleProfile`, `shownOrder` (`web/src/core/work/automation.ts:464`, `:477`, `:488`, `:496`, `:502`, `:508`, `:514`, `:526`)
   - For: the name and description of a rule as the reader sees them, counted in code points as the contract counts them
 - Added: `ValueName`, `conditionText` (`web/src/core/work/rule-text.ts:29`, `:75`)
   - For: a rule's condition shown as text of the query language, an ID by its name or in words
-- Added: `RulesRead`, `useRulesRead`, `useRuleProfiles`, `useLaterPages`, `useMoreRules`, `useReadableWorkgroups`, `RunsRead`, `useRuns`, `useActionNames` (`web/src/ui/screens/automation/hooks.ts:35`, `:44`, `:56`, `:77`, `:102`, `:109`, `:115`, `:124`, `:162`)
+- Added: `RulesRead`, `useRulesRead`, `useRuleProfiles`, `useLaterPages`, `useMoreRules`, `useReadableWorkgroups`, `RunsRead`, `useRuns`, `useActionNames` (`web/src/ui/screens/automation/hooks.ts:37`, `:47`, `:59`, `:80`, `:105`, `:112`, `:118`, `:127`, `:165`)
   - For: every read guarded per request, the later pages of a full list belonging to the first page they follow
-- Added: `fieldWord`, `ruleLabel`, `stateWord`, `outcomeWord`, `RuleWords`, `useRuleWords` (`web/src/ui/screens/automation/words.ts:53`, `:58`, `:64`, `:67`, `:88`, `:101`)
+- Added: `fieldWord`, `ruleLabel`, `stateWord`, `outcomeWord`, `RuleWords`, `useRuleWords` (`web/src/ui/screens/automation/words.ts:53`, `:58`, `:64`, `:67`, `:87`, `:100`)
 - Added: `automationPath`, `automationAllPath`, `rulePath`, `runsPath`, `RuleItem`, `ruleItems`, `ruleKey`, `RuleRow`, `templateWords`, `NewRuleDialog`, `ProfileDialog` (`web/src/ui/screens/automation/parts.tsx:30`, `:31`, `:32`, `:33`, `:37`, `:46`, `:59`, `:62`, `:154`, `:171`, `:338`)
-- Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:37`, `:309`, `:325`, `:340`, `:356`), `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:470`, `:568`)
+- Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:44`, `:329`, `:345`, `:360`, `:376`), `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:482`, `:580`)
 - Added: `nav` (`web/src/ui/screens/automation/nav.ts:9`), `routes` (`web/src/ui/screens/automation/routes.tsx:17`), `topicViews` (`web/src/ui/screens/automation/topic-views.ts:7`), the texts of the area automation, from `title` on (`web/src/core/i18n/lazy/automation.en.json:2`, `web/src/core/i18n/lazy/automation.de.json:2`)
 - Added: `page.automation` (`web/src/core/i18n/catalog/shell.en.json:59`) and `view.automation` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`)
 - Added: the list IDs `work.rules`, `work.rule-runs` (`web/src/core/lists/ids.ts:67`, `:68`)

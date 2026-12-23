@@ -155,11 +155,18 @@ export interface RuleFigures {
   readonly archived: number;
 }
 
-/** A page of rules with what the hub says of the whole scope: its figures and whether the organization holds as many
- *  rules as it may (`full`); both null from a hub that names none (a hub of before them, during a rollout). */
+/** The bound of the organization that refuses a new rule (`full_reason`): its rules that are not archived (`live`;
+ *  archiving one frees a place) or all it stores, the archived ones included (`stored`; archiving frees none). */
+export type FullReason = 'live' | 'stored';
+export const FULL_REASONS: readonly FullReason[] = ['live', 'stored'];
+
+/** A page of rules with what the hub says of the whole scope: its figures, whether the organization holds as many
+ *  rules as it may (`full`) and which bound it reached (`fullReason`); each null from a hub that names none (a hub of
+ *  before them, during a rollout), the reason also for one this page does not know. */
 export interface RulesPage extends Paged<Rule> {
   readonly figures: RuleFigures | null;
   readonly full: boolean | null;
+  readonly fullReason: FullReason | null;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -286,20 +293,24 @@ function parsePage<T>(body: unknown, key: string, item: (value: unknown) => T | 
 
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
-/** The answer of `GET …/rules` with its figures and `full`, each null where the hub names none; out of form: null. */
+/** The answer of `GET …/rules` with its figures, `full` and `full_reason`, each null where the hub names none; out of
+ *  form: null. */
 export function parseRules(body: unknown): RulesPage | null {
   const page = parsePage(body, 'rules', parseRule);
   if (page === null || !isRecord(body)) return null;
-  const { figures, full } = body;
+  const { figures, full, full_reason: reason } = body;
   if (full !== undefined && typeof full !== 'boolean') return null;
-  if (figures === undefined) return { ...page, figures: null, full: full ?? null };
+  if (reason !== undefined && reason !== null && typeof reason !== 'string') return null;
+  // a reason this page does not know (a later hub's) is full without a reason: the page says no reason it cannot read
+  const told = { full: full ?? null, fullReason: isOneOf(FULL_REASONS, reason) ? reason : null };
+  if (figures === undefined) return { ...page, figures: null, ...told };
   if (!isRecord(figures) || !isCount(figures.enabled) || !isCount(figures.disabled) || !isCount(figures.archived)) {
     return null;
   }
   return {
     ...page,
     figures: { enabled: figures.enabled, disabled: figures.disabled, archived: figures.archived },
-    full: full ?? null,
+    ...told,
   };
 }
 /** The answer of `GET …/rules/{rule}/runs`; out of form: null. */

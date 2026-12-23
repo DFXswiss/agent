@@ -135,10 +135,21 @@ test('a ready rule saved, run by the hub on a completed sub-task, renamed, switc
   const row = page.getByTestId('automation.org.list.item');
   await expect(row).toHaveCount(1);
   await expect(row.getByTestId('automation.rule.facts')).toHaveText('The whole organization · Switched on');
-  // the figures are the hub's (`figures` of `GET …/rules`, #2323); the suite's hub of this branch names none yet, so the
-  // page shows none instead of counting its rows - once #2323 is merged into this branch this reads
-  // `toContainText('1')` again
-  await expect(page.getByTestId('automation.org.overview.figure.enabled')).toHaveCount(0);
+  // the figures are the hub's (`figures` of `GET …/rules`, #2323): the page shows exactly those the hub's answer names,
+  // and none where it names none (a hub of before them) - never a count of its rows
+  const told = (await seed.user.request('GET', `/v1/orgs/${seed.org}/rules`)) as {
+    figures?: { enabled: number; disabled: number };
+  };
+  const enabled = page.getByTestId('automation.org.overview.figure.enabled');
+  const disabled = page.getByTestId('automation.org.overview.figure.disabled');
+  if (told.figures === undefined) {
+    await expect(enabled).toHaveCount(0);
+    await expect(disabled).toHaveCount(0);
+  } else {
+    expect(told.figures).toMatchObject({ enabled: 1, disabled: 0 });
+    await expect(enabled).toContainText(String(told.figures.enabled));
+    await expect(disabled).toContainText(String(told.figures.disabled));
+  }
   await checks(page);
   expect(await calmCheck(page, info, 'route:/o/:org/settings/automation')).toEqual([]);
   await picture(page, info, '01-automation');

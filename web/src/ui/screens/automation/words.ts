@@ -66,10 +66,10 @@ export const stateWord = (t: T, state: RuleState): string => t(`automation.state
 /** The words of a run's outcome. */
 export const outcomeWord = (t: T, outcome: Outcome): string => t(`automation.outcome.${outcome}`);
 
-/** A duration in whole seconds as its hours, minutes and seconds that are not zero ("2 h 30 min", "1 min 30 s"), each
- *  number as the reader's language writes it; no time at all is "0 min". */
-function durationWords(t: T, locale: string, seconds: number): string {
-  const whole = Math.round(Math.abs(seconds));
+/** A duration as the hub sends it - whole seconds from zero (`estimate_seconds`, `remaining_seconds`) - as its hours,
+ *  minutes and seconds that are not zero ("2 h 30 min", "1 min 30 s"), each number as the reader's language writes it;
+ *  no time at all is "0 min". */
+function durationWords(t: T, locale: string, whole: number): string {
   const number = new Intl.NumberFormat(locale);
   const parts = (
     [
@@ -80,8 +80,7 @@ function durationWords(t: T, locale: string, seconds: number): string {
   )
     .filter(([, count]) => count > 0)
     .map(([unit, count]) => t(`automation.duration.${unit}`, { count: number.format(count) }));
-  if (parts.length === 0) return t('automation.duration.none');
-  return `${seconds < 0 ? '-' : ''}${parts.join(' ')}`;
+  return parts.length === 0 ? t('automation.duration.none') : parts.join(' ');
 }
 
 /** The names a rule's words put in, and the sentences built with them. */

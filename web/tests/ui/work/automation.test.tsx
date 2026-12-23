@@ -345,8 +345,18 @@ describe('the organization page of the rules', () => {
     const cases = [
       ['en', 'live', /has 200 rules that are not archived.*Archive one to add another/, null],
       ['de', 'live', /hat 200 Regeln, die nicht archiviert sind.*Archiviere eine/, null],
-      ['en', 'stored', /as many rules as the platform can store, the archived ones included.*No new rule/, /Archive|200/],
-      ['de', 'stored', /so viele Regeln, wie die Plattform speichern kann.*archivierten.*keine neue Regel/, /Archiviere|200/],
+      [
+        'en',
+        'stored',
+        /as many rules as the platform can store, the archived ones included.*No new rule/,
+        /Archive|200/,
+      ],
+      [
+        'de',
+        'stored',
+        /so viele Regeln, wie die Plattform speichern kann.*archivierten.*keine neue Regel/,
+        /Archiviere|200/,
+      ],
       ['en', undefined, /as many rules as the platform allows, so no new rule can be added now/, /Archive|200/],
       ['de', undefined, /so viele Regeln, wie die Plattform erlaubt.*keine neue Regel/, /Archiviere|200/],
     ] as const;
@@ -1256,10 +1266,11 @@ describe('the page of a rule', () => {
     expect(screen.getByTestId('automation.rule.rename')).toBeDisabled();
     fireEvent.click(screen.getByTestId('automation.rule.rename'));
     expect(screen.queryByTestId('automation.profile')).toBeNull();
-    // the archive answered, its re-read has not: still held
+    // the archive answered, its re-read has not: the hub's answer is the state shown, with no action
     await act(async () => archived());
     await waitFor(() => expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('is archived'));
-    tool('automation.rule.rename');
+    expect(screen.getByTestId('automation.rule.state')).toHaveAttribute('data-state', 'archived');
+    expect(screen.queryByTestId('automation.rule.tools')).toBeNull();
     expect(screen.queryByTestId('automation.profile')).toBeNull();
     await act(async () => reread());
     await ready('automation.rule.page');

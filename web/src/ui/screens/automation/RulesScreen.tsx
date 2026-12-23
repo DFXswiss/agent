@@ -3,8 +3,8 @@
 // a topic's view "Automation" `/o/:org/topics/:topic/automation` with its full list
 // `/o/:org/topics/:topic/automation/all`. A landing page shows how many rules run and are switched off and the first ten
 // that are not archived, the enabled ones first (calm pages C3 and C4, ADR-796) - the figures and whether the
-// organization holds as many rules as it may are the hub's (`figures`, `full`), never a count of the rows here
-// (ADR-906 invariant 7); the full list adds the archived ones,
+// organization holds as many rules as it may, and by which bound, are the hub's (`figures`, `full`, `full_reason`),
+// never a count of the rows here (ADR-906 invariant 7); the full list adds the archived ones,
 // page by page. A topic shows its own rules and those of the whole organization, which act on its tasks as well. Each
 // row leads to the rule's page (`RuleScreen.tsx`), the one place of a rule. An admin of the organization saves one of the
 // ready rules of the catalog ("New rule"); a member reads. Nothing is deleted.
@@ -15,7 +15,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { requestErrorCode } from '../../../core/requests/client';
-import { readTemplates, type Rule, RULES_LIVE_MAX, shownOrder, type Template } from '../../../core/work/automation';
+import {
+  type FullReason,
+  readTemplates,
+  type Rule,
+  RULES_LIVE_MAX,
+  shownOrder,
+  type Template,
+} from '../../../core/work/automation';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
@@ -103,9 +110,11 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
       />
     );
   const live = page.read.value?.live ?? [];
-  // the hub's state of the organization's bounds (`full`), never a count of the rows this page holds: a topic's list is
-  // shorter than the organization's, and a hub that names none leaves the save to say it
+  // the hub's state of the organization's bounds (`full`, `full_reason`), never a count of the rows or the figures this
+  // page holds: a topic's list and figures are its own, the bounds the organization's, and a hub that names none
+  // leaves the save to say it
   const full_ = page.read.value?.full === true;
+  const fullReason = page.read.value?.fullReason ?? null;
   const newButton =
     page.admin && readable && page.read.value !== null && !full_ ? (
       <button
@@ -118,8 +127,16 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
         {t(opening ? 'automation.new.opening' : 'automation.new.open')}
       </button>
     ) : undefined;
-  return { page, readable, items, more, notice, dialog, newButton, live, full: full_ };
+  return { page, readable, items, more, notice, dialog, newButton, live, full: full_, fullReason };
 }
+
+/** The sentence of a full organization, one true one per bound the hub names (`full_reason`): archiving a rule frees a
+ *  place only among the rules that are not archived; a hub of before the reason is said without one. */
+const FULL_WORDS: Record<FullReason | 'unknown', string> = {
+  live: 'automation.rules.full-live',
+  stored: 'automation.rules.full-stored',
+  unknown: 'automation.rules.full-unknown',
+};
 
 /** The body of a landing page: the figures, the first ten rules and the way to the full list. */
 function Landing({
@@ -136,7 +153,7 @@ function Landing({
   readonly testId: string;
 }) {
   const { t, locale } = useI18n();
-  const { page, items, notice, dialog, newButton, full } = useRuleList(org, topic, false);
+  const { page, items, notice, dialog, newButton, full, fullReason } = useRuleList(org, topic, false);
   const value = page.read.value;
   // the figures are the hub's of the list's scope (ADR-906 invariant 7), shown as given; a hub that names none shows none
   const figures = value?.figures ?? null;
@@ -188,17 +205,20 @@ function Landing({
                       },
                     ]
               }
-              total={items.length}
-              allTo={allTo}
-              // the archived rules are on the full list; while "Show all" leads there, one link to it is enough
-              {...(items.length <= OVERVIEW_LIMIT && {
-                remainder: { label: t('automation.rules.archived-link'), to: allTo },
-              })}
+              // one link to the full list, which holds the archived rules too; it names no number - the hub names no
+              // total of the list, and the page counts none of its own (neither its rows nor the hub's figures added)
+              remainder={{
+                label: t(
+                  items.length > OVERVIEW_LIMIT ? 'automation.rules.show-all' : 'automation.rules.archived-link',
+                ),
+                to: allTo,
+              }}
               testId={`${testId}.overview`}
             >
               {items.length === 0 ? (
                 <p className="text-sm text-theme-text-body" data-testid={`${testId}.empty`}>
-                  {t(page.admin ? 'automation.rules.empty-admin' : 'automation.rules.empty')}
+                  {/* "New rule" is named only while it is offered */}
+                  {t(newButton !== undefined ? 'automation.rules.empty-admin' : 'automation.rules.empty')}
                 </p>
               ) : (
                 <OverviewList<RuleItem>
@@ -212,7 +232,7 @@ function Landing({
             </Overview>
             {page.admin && full && (
               <p className="text-sm text-theme-text-body" data-testid={`${testId}.full`}>
-                {t('automation.rules.full', { count: RULES_LIVE_MAX })}
+                {t(FULL_WORDS[fullReason ?? 'unknown'], { count: RULES_LIVE_MAX })}
               </p>
             )}
           </section>

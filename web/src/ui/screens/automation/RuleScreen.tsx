@@ -8,8 +8,10 @@
 //
 // Every read of the page is the hub's at this visit (`GET /v1/orgs/{org}/rules/{rule}`, the runs) and the names to the
 // start. A write is followed by a read of the page, and the actions - the name too - wait for that read (`held`); an
-// open dialog closes when the rule is held or no longer editable. A switch reads the rule right before its write and
-// sends it whole with only the switch changed (`switchRule`).
+// open dialog closes when the rule is held or no longer editable. An archive the hub confirmed - its answer, or the
+// switch's read that found the rule archived - holds also when that read fails: the rule is shown archived and offers
+// no action. A switch reads the rule right before its write and sends it whole with only the switch changed
+// (`switchRule`).
 import { useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { requestErrorCode } from '../../../core/requests/client';
@@ -303,7 +305,15 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
   const page: ConfigPage<Rule> = useConfigPage(org, RULE_KIND, (session) => readRule(session.tasks, org, rule));
   const readable = page.scope === 'readable';
   useActionNames(org, readable);
-  const value = page.read.value;
+  // an archive the hub confirmed - its answer to the archive, or the switch's read that found the rule archived - holds
+  // while the read after it has not shown it: an archive is never undone, so a failed re-read never makes the last read
+  // rule editable again (`seen`: the switch's read found it archived; the page keeps that state, not that read's rule)
+  const [archived, setArchived] = useState<Rule | 'seen' | null>(null);
+  const read = page.read.value;
+  const value = useMemo<Rule | null>(() => {
+    if (read === null || read.state === 'archived' || archived === null) return read;
+    return archived === 'seen' ? { ...read, state: 'archived' } : archived;
+  }, [read, archived]);
   const shown = useMemo(() => (value === null ? [] : [value]), [value]);
   const profile = useRuleProfiles(org, shown).get(rule);
   const label = ruleLabel(t, profile);
@@ -322,8 +332,10 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
     setActing(true);
     try {
       const done = await switchRule(app.tasks, org, rule, enabled);
-      if (done === 'archived') say('failed', t('automation.switch.archived'), true);
-      else if (done === 'former-member') say('failed', t('automation.switch.former-member'), true);
+      if (done === 'archived') {
+        setArchived((before) => before ?? 'seen');
+        say('failed', t('automation.switch.archived'), true);
+      } else if (done === 'former-member') say('failed', t('automation.switch.former-member'), true);
       else if (done === 'already')
         say('done', t(enabled ? 'automation.switch.already-on' : 'automation.switch.already-off'), true);
       else say('done', t(enabled ? 'automation.switch.on-done' : 'automation.switch.off-done', { name: label }), true);
@@ -337,7 +349,7 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
     setDialog(null);
     setActing(true);
     try {
-      await archiveRule(app.tasks, org, rule);
+      setArchived(await archiveRule(app.tasks, org, rule));
       say('done', t('automation.archive.done', { name: label }), true);
     } catch (error) {
       say('failed', t('automation.archive.failed', { reason: reason(requestErrorCode(error)) }), true);
