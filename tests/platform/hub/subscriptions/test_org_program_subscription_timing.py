@@ -287,6 +287,54 @@ def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[st
     return found
 
 
+def _pinned_session(studio: Studio, record_id: str) -> str:
+    """A main session of a task of the scene's workgroup pinned to the second program's subscription, placed on the
+    scene's device (it holds the organization's key and announces the program): its order is the organization's record
+    (`shared` with its ID), so its decision names the record and `GET /v1/sessions/{id}` asks `shared.usable_by`."""
+    from agent_hub.device.features import MODEL_ACCESS_ORDER  # noqa: PLC0415
+    from tests.platform.hub.models.test_pinned import CODEX_LOGIN  # noqa: PLC0415
+    from tests.platform.hub.tasks.support import Desk as TaskDesk  # noqa: PLC0415
+
+    scene = studio.scene
+    studio.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s",
+        [MODEL_ACCESS_ORDER, "agent.codex-app-server"],
+        scene.device.id,
+    )
+    tasks = TaskDesk(scene)
+    tasks.online(scene.device)  # a presence with the capacity the placement reads
+    pinned = scene.admin.browser.put(f"/v1/workgroups/{scene.wg}/agent-default", json=CODEX_LOGIN)
+    assert pinned.status_code == 200, pinned.text
+    _task, session = tasks.started(scene.admin)
+    assert studio.rows("SELECT source, key FROM hub.session_access WHERE session_id = %s", session) == [
+        ("shared", record_id)
+    ]
+    return session
+
+
+def _member_routes(studio: Studio, member: Actor, session: str) -> dict[str, float]:
+    """The routes of a member of the organization that ask `shared.usable_by`, which names the organization's record
+    since the amendment of 2026-12-23 (one more statement, `shared.ORG_PROGRAM`, and one more row): every single
+    request measured (`slowest`)."""
+    from datetime import timedelta  # noqa: PLC0415
+
+    from agent_hub.crypto.encoding import format_time  # noqa: PLC0415
+
+    week = {"period": "week"}
+    day = {"since": format_time(studio.hub.clock() - timedelta(hours=24))}
+    return {
+        "GET /v1/me/subscriptions/usage?period=week (member)": slowest(
+            lambda: status(member.browser.get("/v1/me/subscriptions/usage", params=week), 200)
+        ),
+        "GET /v1/me/subscriptions/usage/hours?since=-24h (member)": slowest(
+            lambda: status(member.browser.get("/v1/me/subscriptions/usage/hours", params=day), 200)
+        ),
+        "GET /v1/sessions/{id} (member, the session on the organization's record)": slowest(
+            lambda: status(member.browser.get(f"/v1/sessions/{session}"), 200)
+        ),
+    }
+
+
 def _at_hub(at_hub: timing.Timings) -> dict[str, float]:
     """The slowest single request of every route the test called, as the hub measured it (`agent_hub.http.timing`,
     ADR-1191: the measure of the rule), and the longest single statement of those requests."""
@@ -331,6 +379,9 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
     assert len(listed["devices"]) == HOLDERS + 3
     shared = member.browser.get("/v1/me/subscriptions").json()["shared"]
     assert record_id in {item["id"] for item in shared}
+    session = _pinned_session(studio, record_id)
+    shown = member.browser.get(f"/v1/sessions/{session}").json()["subscriptions"]["decision"]["chosen"]
+    assert shown["subscription_id"] == record_id  # `usable_by` names the record to the member
     # the hub's own figures of every request and statement from here on (`agent_hub.http.timing`, ADR-1191)
     at_hub = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", at_hub)
@@ -348,6 +399,7 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
         "GET /v1/me/subscriptions/summary (member)": slowest(
             lambda: status(member.browser.get("/v1/me/subscriptions/summary"), 200)
         ),
+        **_member_routes(studio, member, session),
         "GET /v1/me/devices?purpose=program_login&org= (admitted admin, every key holder)": slowest(
             lambda: status(admitted.browser.get("/v1/me/devices", params=query), 200)
         ),

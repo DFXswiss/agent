@@ -201,6 +201,7 @@ It must work in production as it is now, without the relay.
    ADR-775 section 3 holds unchanged: a task that read production logs gets no session of the family and no reviewer (`review_child.LOGS_READ`), whichever record exists; for such tasks the isolated review of DFXswiss/agent#2221 remains.
    No model, program or credential falls back to another (decision 9).
    The runner version rises by one raise file of the kind `rule` (`runner_raises/PR-2227.json` of both packages): an older runner refuses the order `shared` of the family on its direct path (`order_invalid`, the hub then orders the owner's own record or a wait), reads the organization's record only as a central executor and refuses the organization's `program.login` on any other device.
+   Since every holder of the organization's key is noticed of a change of the record (decision 2), such an older holder that is no central executor keeps the notice it never clears by a read, lists the organization in `credentials_changed` and refreshes at every reconcile until it is updated; this ends with the roll-out.
 
 ### What it means for KONZEPT E-95
 

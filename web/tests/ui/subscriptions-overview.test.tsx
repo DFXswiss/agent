@@ -690,7 +690,7 @@ describe("My subscriptions: the second agent program's own subscription", () => 
   });
 
   // ADR-1882 as amended on 2026-12-23: once the login is the organization's (moved there, or logged in for it), the hub
-  // names it as a subscription of the organization (`summary.org_program_rows`, source `shared`, provider `openai`),
+  // names it as a subscription of the organization (`shared.usable_by`, `summary.shared_rows`: source `shared`, provider `openai`),
   // so the page shows it as it shows the organization's first-program subscriptions - never as the person's own
   /** The first program's own subscription and the organization's login of the second program, which the hub lists
    *  under `shared` of `GET /v1/me/subscriptions` and names with source `shared` in the summary. */

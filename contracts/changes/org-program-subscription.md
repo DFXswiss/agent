@@ -40,4 +40,7 @@ Roll-out: update the hub and the runners together, then the agent tool.
 
 - An older runner (below the raise `runner_raises/PR-2227.json`) refuses the order `shared` of the family on its direct path (`order_invalid`); the hub then orders the owner's own record of the family, else a wait.
 - An older runner refuses an admin's `program.login` for the organization unless it is a central executor, and re-reads the organization's record only as one; the hub's `MINIMUM` stays as it is.
+- The hub now notices every holder of the organization's key of a change of the record (`credentials.notices.note_change`, `records.put_record`, the rotation).
+  A holder below the raise that is no central executor never reads the record (its `identities.refresh` reads it only as a central executor).
+  So it keeps the notice, lists the organization in `credentials_changed` and refreshes it at every reconcile until it is updated; this ends with the roll-out of the runners and changes nothing it serves.
 - An older agent tool has no `subscriptions transfer --program`; nothing else of it changes.
