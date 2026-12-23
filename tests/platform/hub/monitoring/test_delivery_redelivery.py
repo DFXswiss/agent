@@ -455,6 +455,17 @@ def test_the_hold_grows_with_each_hold_in_a_row_up_to_its_longest() -> None:
     assert redelivery.hold_until(exact, 0, now) == now + timedelta(seconds=redelivery.HOLD_SECONDS)
 
 
+def test_a_token_mint_that_failed_before_the_redelivery_takes_the_ask_back(scene: Scene) -> None:
+    """An owner's webhook whose token could not be minted (`token_unavailable`, `DfxAppProvider._owner_token_before`)
+    sent no redelivery: `not_sent`, the gap's asks unchanged, no record in `gh_redelivery`, never `no_answer`."""
+    lost = scene.push(drop=True)
+    scene.source.redelivery_failure = "token_unavailable"
+    scene.run()
+    assert asks(scene) == []
+    assert ledger.STATS.asked == {(HOOK, "not_sent"): 1}
+    assert gap_state(scene, lost.delivery.delivery_id)[0] == 0
+
+
 def test_a_redelivery_the_source_did_not_send_records_nothing_and_takes_the_ask_back(scene: Scene) -> None:
     lost = {attempt.id: attempt for attempt in lost_ones(scene, 2)}
     scene.source.redelivery_failure = "throttled"

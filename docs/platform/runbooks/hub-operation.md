@@ -314,12 +314,14 @@ The job yields to the App's other uses: below 1 000 remaining points of the App'
   `unauthorized`: the App's key or the installation's token; `forbidden`: the App or the installation may not ask (for an owner's webhook the permission "Webhooks" of the organization); `rate_limited`: the identity's limit; `server_error`: GitHub's own failure.
 - `agent-hub-github-redelivery-failing`: a redelivery got no answer of GitHub within the last hour (`no_answer`, `unrecorded`, `not_sent`, `error`); the hub's log `deliveryledger.compare hook=...` names the cause.
   `no_answer` counts as an ask of the gap (GitHub may have taken it); `unrecorded`: a pass ended between the ask and its record, the next pass recorded it; `not_sent`: the source's own hold or an unverified provider, the gap's ask taken back; `error`: the step failed in the hub, the comparison went on.
+  For an owner's webhook `not_sent` also counts a token that could not be minted before the redelivery (`token_unavailable` in the log, with the mint's own code).
 - The route's `redelivery.address` `foreign_address`: GitHub names another URL for the App's webhook than this hub's public webhook address; nothing is asked for it until it points here again (read once an hour).
 - The reason `unstored`: GitHub lists an answer `2XX` for a delivery the hub does not hold (the route answers `2XX` only after the delivery is stored); it counts as missing like a failed delivery, also toward an import.
   Check that the App's webhook URL at GitHub is this hub's route and no other receiver's, then redeliver the deliveries the route names; each gap closes when its delivery arrives.
 - The reasons `not_compared` and `list_failed`: the list was not read within 90 seconds; `error.code` of the route names why.
   `hook_missing`: the App has no webhook at GitHub; `rate_limited`: the App's own limit; `throttled`: the job yields to the App's other uses; `unauthorized`: its key; `cursor_refused`: GitHub refused the walk's cursor twice in one pass.
   `timeout`: GitHub did not answer in time; `unreachable`: GitHub could not be reached; `invalid_answer`: the answer was not GitHub's list, or too large; `unverified`: "DFX Agent"'s provider is not verified.
+  `token_unavailable` (an owner's webhook, also in the route's `owner_hooks.error`): the token of "Webhooks" could not be minted (a timeout, no connection or no usable answer of the mint), so the list was not requested.
   `not_compared` on a hook the route does not show means an App the hub is configured for is not compared at all: its provider is refused or unverified, or its installation's setting is incomplete.
 - The reason `import`: a walk asked for an import within the last 10 minutes; it clears by itself.
 - The reason `budget_unknown`: GitHub's answers named no remaining budget of the App; the job reads one page a pass until they do, so a hook listing more than about 4 000 attempts an hour falls behind and shows `not_compared` as well.

@@ -27,7 +27,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.hookdeliveries import HookLedger
 from agent_doubles.github.server import GitHubDouble
 from agent_hub import github_access, github_calls, github_echo
-from agent_hub.deliveryledger import askstore, listing, sources
+from agent_hub.deliveryledger import askstore, listing, redelivery, sources
 from agent_hub.dfx_app import provider as provider_module
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import OWNER_HOOK_PERMISSIONS, DfxAppError, DfxAppProvider, OwnerHookList
@@ -363,12 +363,53 @@ def test_without_the_permission_no_owner_token_is_minted() -> None:
     ],
 )
 def test_a_mint_github_does_not_answer_as_asked_is_refused(answer: tuple[int, Any], code: str) -> None:
+    """The mint's own code; through a request of the owner's webhooks a mint failure of `MINT_FAILURES` is
+    `token_unavailable` with the mint's code as its message, every other code stays."""
     github = hooks_double(**{f"GET {HOOKS_PATH}": (200, [], {})})  # a good token would read the list
     github.mint = lambda body, token: answer
     made = verified(github)
+    with pytest.raises(DfxAppError) as minted:
+        made._owner_token()
+    assert minted.value.code == code
     with pytest.raises(DfxAppError) as refused:
         made.owner_hooks()
-    assert refused.value.code == code
+    if code in provider_module.MINT_FAILURES:
+        assert (refused.value.code, refused.value.message) == (provider_module.OWNER_TOKEN_UNAVAILABLE, code)
+    else:
+        assert refused.value.code == code
+
+
+@pytest.mark.parametrize(("error", "mint"), [(httpx.ReadTimeout, "timeout"), (httpx.ConnectError, "unreachable")])
+def test_a_mint_that_fails_before_an_owner_hook_s_request_sends_nothing_and_is_no_answer_of_it(
+    error: type[httpx.TransportError], mint: str
+) -> None:
+    """A mint of the owner's token that times out or reaches nobody fails before the redelivery's POST and before the
+    list requests: each raises `token_unavailable` (the mint's code as its message), which the ledger counts as a
+    request not sent (`redelivery.SENT_CODES` does not hold it), and no request of the call itself leaves."""
+    github = hooks_double(
+        **{
+            f"GET {HOOKS_PATH}": (200, [], {}),
+            f"GET {HOOKS_PATH}/7/deliveries": (200, [], {}),
+            f"POST {HOOKS_PATH}/7/deliveries/12/attempts": (202, {}, {}),
+        }
+    )
+
+    def failing(request: httpx.Request) -> httpx.Response | None:
+        if request.url.path.endswith("/access_tokens") and b"organization_hooks" in request.content:
+            raise error("the mint failed", request=request)
+        return None
+
+    made = verified(github, wrapped(github, failing))
+    hook = sources.OwnerHook(made, "dfxswiss", 7, HOOK_URL)
+    for call in (lambda: hook.redeliver(12), lambda: hook.page(None)):
+        with pytest.raises(listing.Failed) as failed:
+            call()
+        assert failed.value.code == provider_module.OWNER_TOKEN_UNAVAILABLE
+    with pytest.raises(DfxAppError) as listed:
+        made.owner_hooks()
+    assert (listed.value.code, listed.value.message) == (provider_module.OWNER_TOKEN_UNAVAILABLE, mint)
+    assert provider_module.OWNER_TOKEN_UNAVAILABLE not in redelivery.SENT_CODES
+    assert github.requests() == []  # neither the redelivery nor a list request left
 
 
 def test_a_refused_provider_mints_no_owner_token() -> None:

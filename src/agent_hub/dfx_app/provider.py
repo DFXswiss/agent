@@ -278,6 +278,11 @@ OWNER_HOOK_ROLE = "ledger"
 """The principal of the owner's webhooks' token in `TokenKey`; no operation of `dfx_app.json` has this role."""
 OWNER_HOOK_PAGES = 4
 """Pages of 100 webhooks `owner_hooks` reads of an organization at most (400); a further page is `cut`."""
+OWNER_TOKEN_UNAVAILABLE = "token_unavailable"
+"""The code of a failed mint of the owner's webhooks' token that sent no request of the call itself
+(`_owner_token_before`): without it a timeout of the mint would read as one of the list request or the redelivery."""
+MINT_FAILURES = ("timeout", "unreachable", "invalid_answer")
+"""The failures of a mint that `_owner_token_before` names `OWNER_TOKEN_UNAVAILABLE`; every other code stays."""
 
 
 @dataclass(frozen=True)
@@ -1003,14 +1008,27 @@ class DfxAppProvider:
             self._tokens[key] = _Token(token, until - RENEW_MARGIN_SECONDS)
             return account.login, token
 
+    def _owner_token_before(self) -> tuple[str, str]:
+        """`_owner_token` before a request of the owner's webhooks: a mint that failed without GitHub's answer or with
+        one that is no token (`MINT_FAILURES`) raises `OWNER_TOKEN_UNAVAILABLE` with the mint's code as its message, so
+        the caller never takes it for a failure of its own request (a redelivery that may have left, a list request
+        without an answer); every other refusal keeps its code."""
+        try:
+            return self._owner_token()
+        except DfxAppError as failed:
+            if failed.code in MINT_FAILURES:
+                raise DfxAppError(OWNER_TOKEN_UNAVAILABLE, failed.status, message=failed.code) from None
+            raise
+
     def owner_hooks(self) -> OwnerHookList:
         """The login of the installation's account and its webhooks as GitHub lists them (`GET /orgs/{org}/hooks`,
         pages of 100 by `Link`, at most `OWNER_HOOK_PAGES`, `cut` when GitHub names a further page): `(hook ID, URL)`
         of each active one with a URL. A request of the ledger (`_send` with `ledger`: its answers make the ledger's
         reading of the installation's limit, a rate limit answer holds the ledger only); read by the job
         `deliveryledger.compare` at most once an hour while the switch `github_owner_hook_ledger` is on. A failed
-        request raises its `DfxAppError`."""
-        login, token = self._owner_token()
+        request raises its `DfxAppError`, a failed mint of the token `OWNER_TOKEN_UNAVAILABLE`
+        (`_owner_token_before`)."""
+        login, token = self._owner_token_before()
         hooks: list[tuple[int, str]] = []
         for page in range(1, OWNER_HOOK_PAGES + 1):
             status, headers, body = self._send(
@@ -1032,8 +1050,9 @@ class DfxAppProvider:
     def owner_hook_page(self, hook_id: int, cursor: str | None) -> tuple[int, bytes, str | None]:
         """One page of the list of deliveries of the owner's webhook `hook_id` (`GET
         /orgs/{org}/hooks/{id}/deliveries`), as `hook_page` with the token of `_owner_token`; its answers make the
-        ledger's reading of the installation's limit (`hook_budget` with `owner`)."""
-        login, token = self._owner_token()
+        ledger's reading of the installation's limit (`hook_budget` with `owner`); a failed mint of the token raises
+        `OWNER_TOKEN_UNAVAILABLE` (`_owner_token_before`)."""
+        login, token = self._owner_token_before()
         params: dict[str, str | int] = {"per_page": ledger_listing.PER_PAGE}
         if cursor is not None:
             params["cursor"] = cursor
@@ -1044,8 +1063,10 @@ class DfxAppProvider:
 
     def owner_hook_redeliver(self, hook_id: int, attempt_id: int) -> ledger_listing.Answered:
         """GitHub's answer to the redelivery of the owner's webhook's attempt `attempt_id` (`POST
-        /orgs/{org}/hooks/{id}/deliveries/{attempt}/attempts`), as `hook_redeliver` with the token of `_owner_token`."""
-        login, token = self._owner_token()
+        /orgs/{org}/hooks/{id}/deliveries/{attempt}/attempts`), as `hook_redeliver` with the token of `_owner_token`,
+        obtained before the request: a failed mint raises `OWNER_TOKEN_UNAVAILABLE` (`_owner_token_before`), which the
+        ledger counts as a request not sent (`redelivery.SENT_CODES` does not hold it), so the gap keeps its asks."""
+        login, token = self._owner_token_before()
         return self._ledger_answer(
             "POST", f"/orgs/{login}/hooks/{hook_id}/deliveries/{attempt_id}/attempts", f"token {token}", app=False
         )
