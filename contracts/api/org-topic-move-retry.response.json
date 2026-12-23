@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-topic-move-retry.response.json",
+  "title": "POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry response",
+  "description": "The move after the retry, in the form of GET /v1/orgs/{org}/topics/{topic}/workflow/move (ADR-906 section 1): running again for the job. An unknown topic and a topic that never had a move are 404 not_found; a move that did not end failed is 409 conflict with detail.reason move_not_failed.",
+  "type": "object",
+  "properties": {
+    "topic_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "move": {
+      "$ref": "org-topic-move.response.json#/$defs/move"
+    }
+  },
+  "required": [
+    "topic_id",
+    "move"
+  ],
+  "additionalProperties": false
+}

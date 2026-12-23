@@ -191,7 +191,6 @@
    "VERSION_MAX": "integer"
   },
   "src/agent_hub/workflows/store.py": {
-   "MOVE_MAX": "answer",
    "POSITION_MAX": "integer",
    "TOPICS_MAX": "page"
   },
@@ -2242,6 +2241,10 @@
   },
   "src/agent_hub/workitems/follow.py": {
    "ATTEMPTS_MAX": "retry"
+  },
+  "src/agent_hub/workflows/moves.py": {
+   "ATTEMPTS_MAX": "retry",
+   "PROBES_MAX": "answer"
   },
   "src/agent_runner/github/budgets.py": {
    "MAX_APPS": "answer",

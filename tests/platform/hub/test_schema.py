@@ -459,7 +459,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # an own issue type is archived, a type a topic offers is hidden, a key is ended and a topic's counter only
     # grows - never deleted (E-66; ADR-906 section 2, migration 20261212172315_issue_types); the follow of a
     # parent's sub-tasks is overwritten by the next move and its end, every version kept by hub.keep_row()
-    # (E-66; inventory V39, migration 20261222125420_task_follow);
+    # (E-66; inventory V39, migration 20261222125420_task_follow); the move of a topic's tasks likewise by the
+    # next change, the job's steps and a retry (E-66; inventory V-PR2182, migration 20261223082311_topic_move);
     # workflows, statuses, transitions and resolutions are archived and a topic's workflow is replaced, never
     # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);
     # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a

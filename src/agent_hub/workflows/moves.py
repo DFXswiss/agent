@@ -1,0 +1,460 @@
+"""The tasks a change of configuration moves, after the request (ADR-906 section 1; ADR-1191, rule E-87; inventory
+V-PR2182; the owner's standing rule: every request stays within 100 ms, longer work leaves the request path and its
+state is answered through the Agent API).
+
+Two changes give tasks a status that went: the archive of a status (`PUT /v1/orgs/{org}/workflows/{workflow}`), and
+another workflow for a topic (`PUT /v1/orgs/{org}/topics/{topic}/workflow`). Each request stores where the tasks go -
+`move_to` of the archived status, the topic's `mapping` (`agent_hub.workflows.store`) - and records, in its own
+transaction, the move of every topic concerned (`record`, one row of `hub.topic_move` per topic, migration
+`20261223082311_topic_move`; the index `task_topic_status` of migration `20261223082312_task_topic_status`): the
+topic's tasks that hold one of the move's `statuses` are to be moved. It moves no task: until 2026-12-23 the request
+moved up to 2,000 tasks itself, about 1.3 s for a topic of 100,000 tasks (V-PR2182). A crash between the request and
+the job loses nothing.
+
+**The job** `workflows.moves` (`run`) moves the tasks in steps. Each task goes to its final status
+(`agent_hub.workflows.store.final_status`): the status a move of every change in one go would have given it, read from
+the stored configuration at the step, so a step never moves a task by a configuration a request is changing.
+
+**A step** (`step`), in one transaction, in the order of every configuration write: the organization's lock of the
+configuration (`store.CONFIG_LOCK`), the move's row, then at most `BATCH` tasks of the topic that hold the first of the
+move's statuses (`FOR NO KEY UPDATE`, in the order of their IDs, through the index `task_topic_status`), their update,
+one append of their audit rows `task.fields` (`status_id`, `from_status_id`, `cause` `status_archived` or
+`workflow_change`, under the person who made the change: who archived the status, or who gave the topic its workflow -
+as before), and their frames. A status of which the topic holds no task leaves the move's list; at most `PROBES_MAX`
+such statuses per step. A move whose list is empty ends `done`. A step is idempotent - a task that holds its final
+status is no task of the list - and a step rolled back by a crash is done again by the next pass.
+
+**Readers while a move runs.** A task of a topic whose move runs may still hold a status that went: an archived one,
+which the workflow's read answers with `archived_at`, or one of the topic's earlier workflow. Its category never changes
+(the row is valid at every moment), a status change and the moves a task may take start from its final status
+(`agent_hub.workflows.status`), and a board shows it in the column of its final status (`hub.board_status_key`). The
+only way a task holds a status its topic's workflow does not have as a live one is a move of its topic that runs or
+failed and names that status (`record` writes it in the transaction of the change, the trigger `task_workflow_status`
+keeps every other write valid): the topic's read (`GET /v1/orgs/{org}/topics/{topic}/work`, `move_state`) and the move's
+own read (`GET /v1/orgs/{org}/topics/{topic}/workflow/move`, `read`) say so.
+
+**Two changes.** A change while the topic's move runs is taken: it adds its statuses to the move (one row per topic, a
+new `generation`), and the job moves every task to its final status by the configuration as it is at each step, which is
+where a move of both changes in one go takes it. The two changes that have no clean rule while tasks wait stay refused
+with `409 conflict`, `moving` (`agent_hub.workflows.store`): taking back the archive of a status whose tasks wait, and
+giving a topic back a workflow some of its tasks still wait to leave.
+
+**Rules** (WM-14). A move is a consequence of the hub: its audit rows name a `cause`, which no trigger reads
+(`agent_hub.automation.engine`), so no rule runs on it. A rule or a person that changes the status of a waiting task
+meanwhile moves it from its final status; the task then holds a live status and the job leaves it where it is - the
+status the rule or the person chose is kept, and the rule's own audit row names the rule and the run.
+
+**Failures.** A step that fails is rolled back whole. A deadlock, a serialization failure, a lock or statement
+timeout, a lost connection - and any other error, logged without its text - count as a failed step: the move is taken
+again after a pause (`backoff`), at most `ATTEMPTS_MAX` times in a row, then it ends `failed` with
+`attempts_exhausted`. A step that moves tasks or ends the move sets the failed steps in a row back to 0; a failure
+counts only against the move it was a step of (`generation`), never against the one a new change started meanwhile. A
+failed move leaves its tasks where they are; a new change of the topic takes it up again, and so does a retry
+(`retry`, `POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry`), under a new `generation` and the admin who
+retries.
+
+**Bounds** (ADR-1191 section 3: a job holds no lock a call waits for beyond the bound). A step moves at most `BATCH`
+tasks, so it holds the organization's lock of the configuration and the task rows for the time of `BATCH` rows; the job
+pauses `PAUSE_SECONDS` after each step; a pass makes at most `PASS_STEPS` steps. The job runs whatever the feature
+`work_management` says: it finishes a write the hub already answered (ADR-1191 section 6; ADR-906 section 12, invariant
+10).
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.chain import AuditRow, append_audit, append_audits
+from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
+from agent_hub.errors import HubError
+from agent_hub.orgs import rights
+from agent_hub.sessions import rows
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import Actor, TaskRow, audit_row
+from agent_hub.tasks.fields import topic_known
+
+LOG = logging.getLogger("agent_hub.workflows")
+Connection = psycopg.Connection[Any]
+
+BATCH = 200
+"""The tasks one step moves at most: the time the step holds the organization's lock of the configuration and the
+task rows. Measured on a work VM of one core through the served hub (inventory M-PR2190): a step of 200 tasks takes
+well under 100 ms, every statement of it as well."""
+PROBES_MAX = 50
+"""The statuses of a move a step finds empty at most, before it stores the shorter list and ends."""
+PASS_STEPS = 50
+"""The steps of one pass: at most 10,000 tasks."""
+PAUSE_SECONDS = 0.01
+"""The pause after each step: the job runs in the hub's process, and its work in one stretch takes a share of a core
+that a request waits for (as the follow job, inventory V39)."""
+INTERVAL_SECONDS = 1.0
+"""The time between two passes: the tasks of a change start to move within a second."""
+ATTEMPTS_MAX = 5
+"""The failed steps of a move in a row after which it ends `failed`; the CHECK of `hub.topic_move.attempts` holds the
+same value."""
+BACKOFF_SECONDS = (1, 2, 4, 8)
+"""The pause after the first, second, ... failed step of a move."""
+RUNNING, DONE, FAILED = "running", "done", "failed"
+ATTEMPTS_EXHAUSTED = "attempts_exhausted"
+STATUS_ARCHIVED, WORKFLOW_CHANGE = "status_archived", "workflow_change"
+"""`cause` of the audit row of a task the job moved: its status was archived, or its topic was given another
+workflow."""
+_TASK_COLUMNS = ("id", "org_id", "wg_id", "owner_id", "state", "state_reason")
+_TRANSIENT = (
+    psycopg.errors.DeadlockDetected,
+    psycopg.errors.SerializationFailure,
+    psycopg.errors.LockNotAvailable,
+    psycopg.errors.QueryCanceled,
+    psycopg.OperationalError,
+)
+_UPSERT = (
+    " ON CONFLICT (topic_id) DO UPDATE SET"
+    " statuses = ARRAY(SELECT DISTINCT s FROM unnest(hub.topic_move.statuses || EXCLUDED.statuses) s ORDER BY s),"
+    " requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, state = 'running', attempts = 0,"
+    " next_at = EXCLUDED.next_at, finished_at = NULL, reason = NULL,"
+    " moved = CASE WHEN hub.topic_move.state = 'running' THEN hub.topic_move.moved ELSE 0 END,"
+    " generation = hub.topic_move.generation + 1"
+)
+"""A change of a topic whose row exists: the statuses still to clear - of a running or a failed move - and the
+change's own, one running move under a new `generation`, requested by the person of the change. A done move holds no
+status."""
+
+
+# --- the request ---
+
+
+def record(
+    connection: Connection, org: UUID, topic: UUID, statuses: Sequence[UUID], *, user: UUID, now: datetime
+) -> None:
+    """The move of `topic` a change of its workflow leaves to the job (module docstring): its tasks that hold one of
+    `statuses` (the statuses of the old configuration the topic's tasks hold). The caller holds the organization's lock
+    of the configuration. No row for a change that leaves no task to move and finds no move of the topic unfinished."""
+    if not statuses:
+        found = connection.execute(
+            "SELECT 1 FROM hub.topic_move WHERE topic_id = %s AND state <> 'done'", (topic,)
+        ).fetchone()
+        if found is None:
+            return
+    connection.execute(
+        "INSERT INTO hub.topic_move (topic_id, org_id, statuses, requested_by, requested_at, state, attempts, next_at,"
+        " moved, generation) VALUES (%s, %s, %s::uuid[], %s, %s, 'running', 0, %s, 0, 1)" + _UPSERT,
+        (topic, org, sorted(set(statuses)), user, now, now),
+    )
+
+
+def record_archive(
+    connection: Connection, org: UUID, workflow: UUID, statuses: Sequence[UUID], *, user: UUID, now: datetime
+) -> None:
+    """The moves an archive of `statuses` of `workflow` leaves to the job: one per topic that uses the workflow and has
+    a task that holds one of them (one probe of the index `task_topic_status` per topic and status), in one statement.
+    The tasks of a topic that left the workflow before go where its `mapping` says; its running move names their
+    statuses already. The caller holds the organization's lock of the configuration."""
+    if not statuses:
+        return
+    going = sorted(set(statuses))
+    connection.execute(
+        "INSERT INTO hub.topic_move (topic_id, org_id, statuses, requested_by, requested_at, state, attempts, next_at,"
+        " moved, generation) SELECT w.topic_id, w.org_id, %s::uuid[], %s, %s, 'running', 0, %s, 0, 1"
+        " FROM hub.topic_workflow w WHERE w.workflow_id = %s AND EXISTS (SELECT 1 FROM hub.task t"
+        " WHERE t.topic_id = w.topic_id AND t.status_id = ANY(%s::uuid[]))" + _UPSERT,
+        (going, user, now, now, workflow, going),
+    )
+
+
+def holding(connection: Connection, topic: UUID, statuses: Sequence[UUID]) -> list[UUID]:
+    """The statuses of `statuses` a task of `topic` holds: one probe of the index `task_topic_status` each, whatever the
+    number of tasks."""
+    if not statuses:
+        return []
+    found = connection.execute(
+        "SELECT c FROM unnest(%s::uuid[]) c WHERE EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = %s"
+        " AND t.status_id = c) ORDER BY c",
+        (sorted(set(statuses)), topic),
+    ).fetchall()
+    return [row[0] for row in found]
+
+
+def state(connection: Connection, topic: UUID) -> str | None:
+    """The state of the topic's move (`running`, `done`, `failed`), None when the topic never had one."""
+    found = connection.execute("SELECT state FROM hub.topic_move WHERE topic_id = %s", (topic,)).fetchone()
+    return None if found is None else cast(str, found[0])
+
+
+# --- the job ---
+
+
+@dataclass(frozen=True)
+class Move:
+    """A move the job takes, as `due` read it before any lock: the topic and its organization, which never change, and
+    `generation`, the exact identity of that move (a new change replaces the row with the next generation, `record`).
+    The statuses and the failed steps in a row are read under the row's lock (`step`, `failed`), never from here."""
+
+    topic_id: UUID
+    org_id: UUID
+    generation: int
+
+
+def due(connection: Connection, now: datetime) -> Move | None:
+    """The running move whose turn it is (the oldest `next_at`), None when none is."""
+    found = connection.execute(
+        "SELECT topic_id, org_id, generation FROM hub.topic_move"
+        " WHERE state = 'running' AND next_at <= %s ORDER BY next_at, topic_id LIMIT 1",
+        (now,),
+    ).fetchone()
+    return None if found is None else Move(*found)
+
+
+def _lock_org(connection: Connection, org: UUID) -> None:
+    from agent_hub.workflows.store import CONFIG_LOCK  # noqa: PLC0415 - the store imports this module
+
+    connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (CONFIG_LOCK, str(org)))
+
+
+def _final(connection: Connection, topic: UUID, status: UUID) -> tuple[UUID | None, str, UUID]:
+    """Where the tasks of `topic` that hold `status` go (`store.final_status`), the `cause` of their audit rows and the
+    person of the change: who archived the status of the topic's workflow, else who gave the topic its workflow."""
+    from agent_hub.workflows.store import final_status  # noqa: PLC0415 - the store imports this module
+
+    target = final_status(connection, topic, status)
+    found = connection.execute(
+        "SELECT w.workflow_id = s.workflow_id, COALESCE(CASE WHEN w.workflow_id = s.workflow_id THEN s.archived_by END,"
+        " w.updated_by) FROM hub.workflow_status s JOIN hub.topic_workflow w ON w.topic_id = %s WHERE s.id = %s",
+        (topic, status),
+    ).fetchone()
+    archived, person = cast(tuple[bool | None, UUID], found)
+    return target, STATUS_ARCHIVED if archived else WORKFLOW_CHANGE, person
+
+
+def _move(connection: Connection, topic: UUID, status: UUID, now: datetime, effects: Effects) -> int:
+    """At most `BATCH` tasks of `topic` that hold `status`, moved to their final status with their audit rows and
+    frames (module docstring): the number moved."""
+    target, cause, person = _final(connection, topic, status)
+    if target == status:
+        # the status is a live one of the topic's workflow again: no task of it is to move
+        return 0
+    moved = connection.execute(
+        "WITH held AS (SELECT id FROM hub.task WHERE topic_id = %s AND status_id = %s ORDER BY id LIMIT %s"
+        " FOR NO KEY UPDATE) UPDATE hub.task t SET status_id = %s, status_at = %s FROM held WHERE t.id = held.id"
+        f" RETURNING {', '.join(f't.{name}' for name in _TASK_COLUMNS)}, t.status_id, t.created_at",
+        (topic, status, BATCH, target, now),
+    ).fetchall()
+    if not moved:
+        return 0
+    moved.sort(key=lambda row: (row[7], row[0]))
+    actor = Actor("user", person)
+    append_audits(
+        connection,
+        [
+            audit_row(
+                actor,
+                "task.fields",
+                TaskRow(*row[:6]),
+                now,
+                detail={
+                    "status_id": None if row[6] is None else str(row[6]),
+                    "from_status_id": str(status),
+                    "cause": cause,
+                },
+            )
+            for row in moved
+        ],
+    )
+    framed = rows.tasks_json(connection, [row[0] for row in moved])
+    for row in moved:
+        effects.org_frame(row[1], "task", framed.get(row[0]) or {})
+    return len(moved)
+
+
+def step(connection: Connection, move: Move, now: datetime, effects: Effects) -> int | None:
+    """One step of `move` (module docstring): the number of tasks it moved, 0 when it only found statuses without a
+    task, None when the move ended (or another pass ended it meanwhile, or it is not due any more). Everything it acts
+    on is read under its locks: the move's statuses as they are now, the configuration, the tasks; a change that
+    committed after `due` read the move is the one the step carries out. A step that moves tasks or ends the move sets
+    the failed steps in a row back to 0."""
+    _lock_org(connection, move.org_id)
+    held = connection.execute(
+        "SELECT statuses FROM hub.topic_move WHERE topic_id = %s AND state = 'running' AND next_at <= %s FOR UPDATE",
+        (move.topic_id, now),
+    ).fetchone()
+    if held is None:
+        return None
+    statuses: list[UUID] = list(held[0])
+    probes = 0
+    while statuses and probes < PROBES_MAX:
+        count = _move(connection, move.topic_id, statuses[0], now, effects)
+        if count:
+            connection.execute(
+                "UPDATE hub.topic_move SET statuses = %s::uuid[], moved = moved + %s, attempts = 0 WHERE topic_id = %s",
+                (statuses, count, move.topic_id),
+            )
+            return count
+        statuses.pop(0)
+        probes += 1
+    if statuses:
+        connection.execute(
+            "UPDATE hub.topic_move SET statuses = %s::uuid[] WHERE topic_id = %s", (statuses, move.topic_id)
+        )
+        return 0
+    connection.execute(
+        "UPDATE hub.topic_move SET statuses = '{}', state = 'done', attempts = 0, finished_at = %s WHERE topic_id = %s",
+        (now, move.topic_id),
+    )
+    return None
+
+
+def backoff(attempts: int) -> timedelta:
+    """The pause before the next step of a move that failed `attempts` times in a row."""
+    return timedelta(seconds=BACKOFF_SECONDS[min(attempts, len(BACKOFF_SECONDS)) - 1])
+
+
+def failed(connection: Connection, move: Move, now: datetime) -> None:
+    """A step of `move` failed: the move is taken again after its pause, or ends `failed` (`attempts_exhausted`). Only
+    the move `due` read counts the failure (`generation`): a change that replaced it meanwhile started a new move, which
+    this failure does not touch. The failed steps in a row are read under the row's lock."""
+    found = connection.execute(
+        "SELECT attempts FROM hub.topic_move WHERE topic_id = %s AND state = 'running' AND generation = %s FOR UPDATE",
+        (move.topic_id, move.generation),
+    ).fetchone()
+    if found is None:
+        return
+    attempts = int(found[0]) + 1
+    if attempts < ATTEMPTS_MAX:
+        connection.execute(
+            "UPDATE hub.topic_move SET attempts = attempts + 1, next_at = %s WHERE topic_id = %s",
+            (now + backoff(attempts), move.topic_id),
+        )
+        return
+    connection.execute(
+        "UPDATE hub.topic_move SET state = 'failed', attempts = %s, finished_at = %s, reason = %s WHERE topic_id = %s",
+        (ATTEMPTS_MAX, now, ATTEMPTS_EXHAUSTED, move.topic_id),
+    )
+
+
+def run(context: Any) -> int:
+    """One pass of the job `workflows.moves` (module docstring): the number of tasks it moved (logged when there were
+    some)."""
+    total = 0
+    for _ in range(PASS_STEPS):
+        with context.pool.connection() as connection:
+            move = due(connection, context.clock())
+        if move is None:
+            break
+        effects = Effects()
+        try:
+            with transaction(context.pool) as connection:
+                count = step(connection, move, context.clock(), effects)
+        except Exception as error:
+            if not isinstance(error, _TRANSIENT):
+                # no failure a step expects: logged without its text, and counted like a transient one
+                LOG.error("workflows.moves: a step failed with %s", type(error).__name__)
+            with transaction(context.pool) as connection:
+                failed(connection, move, context.clock())
+            continue
+        effects.flush()
+        total += count or 0
+        time.sleep(PAUSE_SECONDS)
+    if total:
+        LOG.info("workflows.moves moved=%d", total)
+    return total
+
+
+# --- the read ---
+
+
+def answer(connection: Connection, topic: UUID) -> dict[str, Any] | None:
+    """The move of `topic` as `GET /v1/orgs/{org}/topics/{topic}/workflow/move` answers it, None when the topic never
+    had one: the state, when it was requested and ended, how often a step failed in a row, why it failed, the tasks it
+    moved (`moved`, of this generation) and the topic's tasks still to move (`pending`, counted through the index
+    `task_topic_status`). A topic's tasks are counted whatever workgroup holds them: a number, never a task (an
+    organization's configuration is its members' to read, invariant 2)."""
+    found = connection.execute(
+        "SELECT m.state, m.requested_at, m.finished_at, m.attempts, m.reason, m.moved,"
+        " (SELECT count(*) FROM hub.task t WHERE t.topic_id = m.topic_id AND t.status_id = ANY(m.statuses))"
+        " FROM hub.topic_move m WHERE m.topic_id = %s",
+        (topic,),
+    ).fetchone()
+    if found is None:
+        return None
+    current, requested, finished, attempts, reason, moved, pending = found
+    return {
+        "state": current,
+        "requested_at": format_time(requested),
+        "finished_at": None if finished is None else format_time(finished),
+        "attempts": attempts,
+        "reason": reason,
+        "moved": moved,
+        "pending": pending,
+    }
+
+
+def read(connection: Connection, user: UUID, org: UUID, topic: UUID) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/topics/{topic}/workflow/move` for a member of the organization (`404 not_found` for an
+    unknown topic)."""
+    rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+    if not topic_known(connection, org, topic):
+        raise HubError("not_found")
+    return {"topic_id": str(topic), "move": answer(connection, topic)}
+
+
+# --- the retry ---
+
+
+MOVE_NOT_FAILED = "move_not_failed"
+"""`detail.reason` of `409 conflict` for a retry of a move that did not end `failed`: a running one is being worked by
+the job, a done one needs nothing."""
+RETRY_ACTION = "topic.move_retry"
+"""The audit action of a retry: which admin took which topic's failed move up again (its detail: the reason it had
+failed with and the new generation)."""
+
+
+def retry(connection: Connection, user: UUID, org: UUID, topic: UUID, *, now: datetime) -> dict[str, Any]:
+    """`POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry`: the failed move of `topic` taken up again, answered as
+    `GET …/workflow/move` answers it.
+
+    The right is the one of the change (`org:admin`), judged before any lock; an unknown topic, and a topic that never
+    had a move, is `404 not_found`; a move that did not end `failed` is `409 conflict` with `MOVE_NOT_FAILED`. Under the
+    organization's lock of the configuration - which every change and every step of the job takes first -, the failed
+    row becomes a new running move of the same statuses, due now, the failed steps in a row 0, a new `generation`,
+    requested by the admin who retries; then its audit row (`RETRY_ACTION`). No task is written here: the request does
+    not grow with the topic. Two retries at once take the move up once; a change that holds the lock first leaves a
+    running move, and the retry is refused."""
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+    if not topic_known(connection, org, topic):
+        raise HubError("not_found")
+    _lock_org(connection, org)
+    done = connection.execute(
+        "UPDATE hub.topic_move m SET state = 'running', attempts = 0, reason = NULL, finished_at = NULL, next_at = %s,"
+        " requested_at = %s, requested_by = %s, moved = 0, generation = m.generation + 1"
+        " FROM (SELECT topic_id, reason FROM hub.topic_move WHERE topic_id = %s AND state = 'failed' FOR UPDATE) o"
+        " WHERE m.topic_id = o.topic_id RETURNING o.reason, m.generation",
+        (now, now, user, topic),
+    ).fetchone()
+    if done is None:
+        found = connection.execute("SELECT 1 FROM hub.topic_move WHERE topic_id = %s", (topic,)).fetchone()
+        if found is None:
+            raise HubError("not_found")
+        raise HubError("conflict", detail={"reason": MOVE_NOT_FAILED})
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="user",
+            actor_id=user,
+            action=RETRY_ACTION,
+            result="ok",
+            org_id=org,
+            target_kind="topic",
+            target_id=str(topic),
+            detail={"reason": done[0], "generation": done[1]},
+        ),
+    )
+    return {"topic_id": str(topic), "move": answer(connection, topic)}

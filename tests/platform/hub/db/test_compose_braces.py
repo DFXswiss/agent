@@ -69,6 +69,8 @@ OTHER_BRACES = {
     "20261222210500_audit_wait_ci_placement": "'/v1/device/launcher/orders/{id}/result'",
     # the quantifiers of the head a pull request's count of changed files was read for (#2149)
     "20261222223012_core_pull_changed_files": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
+    # the empty list of statuses of a topic's move (V-PR2182, #2190)
+    "20261223082311_topic_move": "NOT NULL DEFAULT '{}'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

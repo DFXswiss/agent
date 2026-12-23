@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-topic-move-retry.request.json",
+  "title": "POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry request",
+  "description": "Body of POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry (03-api.md section 4.6.5, ADR-906 section 1): empty. The failed move of the topic's tasks is taken up again for the job workflows.moves; the right is that of the change (org:admin).",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

@@ -1,0 +1,392 @@
+"""U-HUB-workflows (ADR-906 section 1; inventory V-PR2182): the move of a topic's tasks after a change of its workflow
+or an archive, its state on the Agent API, its failures and its retry (`agent_hub.workflows.moves`).
+
+- **The read.** `GET /v1/orgs/{org}/topics/{topic}/workflow/move`: null before any move, `running` with the tasks still
+  to move, `done`; for every member of the organization; an unknown topic `404`; with the switch off the route is
+  unknown.
+- **Failures and the retry.** Five failed steps in a row end the move `failed` (`attempts_exhausted`), the tasks where
+  they are; `POST …/workflow/move/retry` takes it up under a new generation and the admin, the job finishes it; a
+  running or done move is `409 conflict`, `move_not_failed`; no move and an unknown topic `404`; a member who is no
+  admin `403`. A failure of an earlier generation never touches the move a change or a retry started.
+- **Concurrency.** A change while the move runs adds its statuses to it; two changes at once are taken one after the
+  other under the organization's lock of the configuration; a change that waits for a running step is carried out by
+  the next step; a step rolled back by a crash is done again by the next pass.
+- **Readers.** A task holds a status that is no live status of its topic's workflow only while a move of its topic
+  that names that status runs or failed (`_unannounced`).
+- **Rules** (WM-14). The job's audit rows name a `cause` and are no event of a rule; a status a person or a rule gives
+  a waiting task meanwhile is kept.
+"""
+
+from __future__ import annotations
+
+import threading
+from types import SimpleNamespace
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+import pytest
+from psycopg.rows import dict_row
+
+from agent_hub.automation import engine
+from agent_hub.db.pool import transaction
+from agent_hub.sessions.effects import Effects
+from agent_hub.workflows import moves, store
+from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.lock_waits import until_waiting
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.workflows.support import (
+    UNANNOUNCED,
+    Flow,
+    assign,
+    audited,
+    capture,
+    fields,
+    move,
+    refusal,
+    status,
+    stored,
+    topic,
+)
+
+Json = dict[str, Any]
+
+
+def _context(desk: Desk) -> Any:
+    return SimpleNamespace(pool=desk.hub.pool, clock=desk.hub.clock)
+
+
+def _flow(desk: Desk, count: int = 2) -> tuple[Flow, list[str]]:
+    own = [new_id() for _ in range(count)]
+    flow = Flow(desk, statuses=[status(found, "inProgress") for found in own])
+    flow.transitions = [move(new_id(), None, found) for found in own]
+    return flow.saved(), own
+
+
+def _tasks(desk: Desk, subject: str, status_id: str, count: int) -> list[str]:
+    found = [capture(desk) for _ in range(count)]
+    for task in found:
+        assert fields(desk, task, {"topic_id": subject, "status_id": status_id}).status_code == 200
+    return found
+
+
+def _held(desk: Desk, tasks: list[str]) -> list[str | None]:
+    return [stored(desk, task)[1] for task in tasks]
+
+
+def _read(desk: Desk, subject: str, actor: Any = None) -> Json:
+    response = (actor or desk.scene.reader).browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/workflow/move")
+    assert response.status_code == 200, response.text
+    return cast(Json, response.json())
+
+
+def _retry(desk: Desk, subject: str, actor: Any = None) -> Any:
+    return (actor or desk.scene.admin).browser.post(
+        f"/v1/orgs/{desk.org}/topics/{subject}/workflow/move/retry", json={}
+    )
+
+
+def _row(desk: Desk, subject: str) -> tuple[Any, ...]:
+    (found,) = desk.rows(
+        "SELECT state, attempts, reason, generation, requested_by::text FROM hub.topic_move WHERE topic_id = %s",
+        subject,
+    )
+    return tuple(found)
+
+
+def _unannounced(desk: Desk) -> list[Any]:
+    return desk.rows(UNANNOUNCED, desk.org)
+
+
+def _drain(desk: Desk) -> None:
+    for _ in range(100):
+        if not desk.rows("SELECT 1 FROM hub.topic_move WHERE state = 'running'"):
+            return
+        moves.run(_context(desk))
+    raise AssertionError("the moves did not end")
+
+
+def _changed(desk: Desk, count: int = 3) -> tuple[str, list[str], Flow, list[str]]:
+    """A topic of `count` tasks in the first status of workflow A, given workflow B with a mapping to B's first
+    status: its move runs."""
+    old, (a1, _a2) = _flow(desk)
+    new, own = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, old.id).status_code == 200
+    tasks = _tasks(desk, subject, a1, count)
+    assert assign(desk, subject, new.id, {a1: own[0]}).status_code == 200
+    return subject, tasks, new, own
+
+
+def _exhausted(desk: Desk, monkeypatch: pytest.MonkeyPatch, subject: str) -> None:
+    """Five failed steps in a row: the move of `subject` ends `failed`, `attempts_exhausted` (as the job ends it)."""
+    calls: list[int] = []
+
+    def append(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        raise psycopg.errors.DeadlockDetected("deadlock detected")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(moves, "append_audits", append)
+        for pause in (1, 2, 4, 8, 0):
+            assert moves.run(_context(desk)) == 0
+            desk.hub.clock.advance(pause)
+    assert len(calls) == 5
+    assert _row(desk, subject)[:3] == ("failed", 5, "attempts_exhausted")
+
+
+# ------------------------------------------------------------------------------------------------------- the read
+
+
+def test_the_read_follows_the_move_from_none_to_running_to_done(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(moves, "BATCH", 2)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
+    old, (a1, a2) = _flow(desk)
+    new, (b1, _b2) = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, old.id).status_code == 200
+    assert _read(desk, subject) == {"topic_id": subject, "move": None}
+    tasks = _tasks(desk, subject, a1, 3) + _tasks(desk, subject, a2, 2)
+    requested = desk.hub.clock()
+    assert assign(desk, subject, new.id, {a1: b1}).status_code == 200
+    read = _read(desk, subject)
+    assert read["move"] == {
+        "state": "running",
+        "requested_at": read["move"]["requested_at"],
+        "finished_at": None,
+        "attempts": 0,
+        "reason": None,
+        "moved": 0,
+        "pending": 5,
+    }
+    assert read["move"]["requested_at"].startswith(requested.strftime("%Y-%m-%dT%H:%M:%S"))
+    assert _unannounced(desk) == []
+    assert moves.run(_context(desk)) == 2
+    assert (_read(desk, subject)["move"]["moved"], _read(desk, subject)["move"]["pending"]) == (2, 3)
+    _drain(desk)
+    done = _read(desk, subject, desk.scene.admin)["move"]
+    assert (done["state"], done["moved"], done["pending"], done["finished_at"] is not None) == ("done", 5, 0, True)
+    assert sorted(_held(desk, tasks), key=str) == sorted([b1, b1, b1, None, None], key=str)
+    assert _unannounced(desk) == []
+
+
+def test_the_read_answers_404_for_an_unknown_topic(desk: Desk) -> None:
+    response = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/topics/{new_id()}/workflow/move")
+    assert refusal(response)[:2] == (404, "not_found")
+
+
+@switched_off
+def test_switched_off_the_routes_are_unknown(desk: Desk) -> None:
+    subject = new_id()
+    response = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/workflow/move")
+    assert response.status_code == 404
+    assert _retry(desk, subject).status_code == 404
+
+
+# ------------------------------------------------------------------------------------------ failures and the retry
+
+
+def test_a_retry_after_the_attempts_ran_out_lets_the_job_finish(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    subject, tasks, _new, own = _changed(desk)
+    _exhausted(desk, monkeypatch, subject)
+    failed = _read(desk, subject)["move"]
+    assert (failed["state"], failed["reason"], failed["attempts"], failed["pending"]) == (
+        "failed",
+        "attempts_exhausted",
+        5,
+        3,
+    )
+    # the tasks stay where they are, and the topic's read says the move failed
+    assert (
+        desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/work").json()["topic"]["move_state"]
+        == "failed"
+    )
+    assert _unannounced(desk) == []
+    answer = _retry(desk, subject)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["move"]["state"] == "running"
+    assert _row(desk, subject) == ("running", 0, None, 2, desk.scene.admin.id)
+    (retried,) = audited(desk, moves.RETRY_ACTION)
+    assert retried[:2] == ("user", desk.scene.admin.id)
+    assert retried[3] == {"reason": "attempts_exhausted", "generation": 2}
+    _drain(desk)
+    assert _held(desk, tasks) == [own[0]] * 3
+    assert _row(desk, subject)[0] == "done"
+    # the failed move stays in the row history (E-66)
+    states = desk.rows(
+        "SELECT old_values ->> 'state' FROM hub.row_history WHERE table_name = 'topic_move'"
+        " AND row_key ->> 'topic_id' = %s",
+        subject,
+    )
+    assert ("failed",) in states
+
+
+def test_a_retry_is_refused_unless_the_move_failed(desk: Desk) -> None:
+    subject = _changed(desk)[0]
+    assert refusal(_retry(desk, subject)) == (409, "conflict", {"reason": "move_not_failed"})
+    _drain(desk)
+    assert refusal(_retry(desk, subject)) == (409, "conflict", {"reason": "move_not_failed"})
+    # no move at all, an unknown topic
+    assert refusal(_retry(desk, topic(desk)))[:2] == (404, "not_found")
+    assert refusal(_retry(desk, new_id()))[:2] == (404, "not_found")
+    # a member who is no admin
+    assert refusal(_retry(desk, subject, desk.scene.reader))[:2] == (403, "forbidden")
+    assert audited(desk, moves.RETRY_ACTION) == []
+
+
+def test_a_failure_of_an_earlier_generation_leaves_the_new_move_alone(desk: Desk) -> None:
+    changed = _changed(desk)
+    subject, own = changed[0], changed[3]
+    with desk.hub.pool.connection() as connection:
+        earlier = moves.due(connection, desk.hub.clock())
+    assert earlier is not None
+    assert earlier.generation == 1
+    # a second change starts the next generation before the earlier step's failure is counted
+    third, (c1, _c2) = _flow(desk)
+    assert assign(desk, subject, third.id, {own[0]: c1}).status_code == 200
+    with transaction(desk.hub.pool) as connection:
+        moves.failed(connection, earlier, desk.hub.clock())
+    assert _row(desk, subject)[:4] == ("running", 0, None, 2)
+
+
+# ----------------------------------------------------------------------------------------------------- concurrency
+
+
+def test_a_change_while_the_move_runs_adds_its_statuses(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(moves, "BATCH", 1)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
+    old, (a1, a2) = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, old.id).status_code == 200
+    tasks = _tasks(desk, subject, a1, 2) + _tasks(desk, subject, a2, 2)
+    new, (b1, b2) = _flow(desk)
+    assert assign(desk, subject, new.id, {a1: b1, a2: b2}).status_code == 200
+    assert moves.run(_context(desk)) == 1
+    # an archive of B2 meanwhile: the tasks still waiting in A2 now end in B's default status
+    new.statuses[4] = status(b2, "inProgress", archived=True)
+    new.transitions[1]["archived"] = True
+    assert new.put().status_code == 200
+    third, (c1, _c2) = _flow(desk)
+    assert assign(desk, subject, third.id, {b1: c1}).status_code == 200
+    # one running move of the topic, which names the statuses of every change, under a later generation
+    (statuses,) = desk.rows("SELECT statuses FROM hub.topic_move WHERE topic_id = %s", subject)[0]
+    assert {str(found) for found in statuses} >= {a1, a2}
+    assert _row(desk, subject)[0] == "running"
+    assert _row(desk, subject)[3] >= 2
+    assert _unannounced(desk) == []
+    _drain(desk)
+    assert sorted(_held(desk, tasks), key=str) == sorted([c1, c1, None, None], key=str)
+    assert _unannounced(desk) == []
+
+
+def test_two_changes_at_once_are_taken_one_after_the_other(desk: Desk) -> None:
+    old, (a1, _a2) = _flow(desk)
+    first, (b1, _b2) = _flow(desk)
+    second, (c1, _c2) = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, old.id).status_code == 200
+    tasks = _tasks(desk, subject, a1, 3)
+    answers: list[int] = []
+    workers = [
+        threading.Thread(
+            target=lambda flow=flow, target=target: answers.append(
+                assign(desk, subject, flow.id, {a1: target}).status_code
+            )
+        )
+        for flow, target in ((first, b1), (second, c1))
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=30.0)
+    # the one that came second maps the first's statuses forward (or names A's statuses, which it no longer finds)
+    assert 200 in answers
+    assert set(answers) <= {200, 400}
+    assert _unannounced(desk) == []
+    _drain(desk)
+    with desk.hub.pool.connection() as connection:
+        final = store.topic_workflow(connection, UUID(subject))
+    live = {first.id: b1, second.id: c1}
+    assert set(_held(desk, tasks)) <= {live[str(final)], None}
+    assert _unannounced(desk) == []
+
+
+def test_a_change_that_waits_for_a_running_step_is_carried_out_by_the_next(desk: Desk) -> None:
+    subject, tasks, _new, own = _changed(desk, count=2)
+    third, (c1, _c2) = _flow(desk)
+    with desk.hub.pool.connection() as connection:
+        found = moves.due(connection, desk.hub.clock())
+    assert found is not None
+    answers: list[int] = []
+    with transaction(desk.hub.pool) as connection:
+        # a step that holds the organization's lock of the configuration and the task rows
+        assert moves.step(connection, found, desk.hub.clock(), Effects()) == 2
+        worker = threading.Thread(
+            target=lambda: answers.append(assign(desk, subject, third.id, {own[0]: c1}).status_code)
+        )
+        worker.start()
+        until_waiting(desk.hub.pool, what="the change")
+        assert worker.is_alive()
+    worker.join(timeout=30.0)
+    assert answers == [200]
+    # the step moved its two tasks to B's status; the change made them wait again, now for C
+    assert _held(desk, tasks) == [own[0]] * 2
+    assert _row(desk, subject)[:4] == ("running", 0, None, 2)
+    assert _unannounced(desk) == []
+    _drain(desk)
+    assert _held(desk, tasks) == [c1, c1]
+
+
+def test_a_step_rolled_back_by_a_crash_is_done_again(desk: Desk) -> None:
+    subject, tasks, _new, own = _changed(desk, count=2)
+    with desk.hub.pool.connection() as connection:
+        found = moves.due(connection, desk.hub.clock())
+    assert found is not None
+
+    class Crash(Exception):
+        pass
+
+    def crashed() -> None:
+        with transaction(desk.hub.pool) as connection:
+            assert moves.step(connection, found, desk.hub.clock(), Effects()) == 2
+            raise Crash
+
+    with pytest.raises(Crash):
+        crashed()
+    # nothing of the rolled-back step stays: the tasks wait, the move runs
+    assert own[0] not in _held(desk, tasks)
+    assert _row(desk, subject)[0] == "running"
+    _drain(desk)
+    assert _held(desk, tasks) == [own[0]] * 2
+    # every task has one audit row of its move, never two
+    rows = [row for row in audited(desk, "task.fields") if row[2] in tasks and row[3].get("cause")]
+    assert sorted(row[2] for row in rows) == sorted(tasks)
+
+
+# ------------------------------------------------------------------------------------------------------- the rules
+
+
+def test_the_jobs_rows_are_no_event_of_a_rule_and_a_status_given_meanwhile_is_kept(desk: Desk) -> None:
+    old, (a1, _a2) = _flow(desk)
+    new, (b1, b2) = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, old.id).status_code == 200
+    kept, moved = _tasks(desk, subject, a1, 2)
+    assert assign(desk, subject, new.id, {a1: b1}).status_code == 200
+    # a person gives a waiting task a status of the new workflow before the job comes: it is kept
+    assert fields(desk, kept, {"status_id": b2}).status_code == 200
+    before = len(audited(desk, "task.fields"))
+    _drain(desk)
+    assert _held(desk, [kept, moved]) == [b2, b1]
+    rows = audited(desk, "task.fields")[before:]
+    assert [row[2] for row in rows] == [moved]
+    with desk.hub.pool.connection() as connection, connection.cursor(row_factory=dict_row) as cursor:
+        audit = cursor.execute(
+            "SELECT seq, action, detail, task_id, org_id, result, actor_kind, actor_id, agent_id FROM hub.audit"
+            " WHERE task_id = %s AND action = 'task.fields' ORDER BY seq DESC LIMIT 1",
+            (moved,),
+        ).fetchone()
+        assert audit is not None
+        assert audit["detail"]["cause"] == "workflow_change"
+        assert engine.events_of(connection, audit) == []
