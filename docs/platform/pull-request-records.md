@@ -292,7 +292,8 @@ Clear columns only; every text is a sealed event.
 - `hub.task_todo` has an index on the record of origin and an index on repository and number of the pull request of origin, which reads the to-dos a pull request left.
 - `hub.core_pull` gets the count of open merge blockers, the count of to-dos left, and for a release pull request the count of open to-dos of the tasks it contains.
 - `hub.core_review`, `hub.core_pull`, `hub.core_pull_task` and `hub.core_pull_decision` exist for the core repositories only.
-  From the last step of the work on, `hub.pull_record` also holds rows of pull requests outside them, with repository and number in clear, and `hub.pull_record_pull` holds one row per such pull request: its head as the registration names it, the task whose session gave the record, and the counts of open merge blockers and to-dos left.
+  From the last step of the work on, `hub.pull_record` also holds rows of pull requests outside them, with repository and number in clear, and `hub.pull_record_pull` holds one row per such pull request.
+  That row holds its head and its task as the device names them in clear when a session of that task creates the pull request or pushes to it (the registrations of `github.create_pull_request` and `github.push`), never as a review names them, and the counts of open merge blockers and to-dos left.
 
 - The tables are append-only in the sense of the rule that the hub does not delete: a state changes, a row stays, and each table is registered for history, bounds and backup like every other.
 - A record has at most 50 findings and a task at most 200 open to-dos.
@@ -352,8 +353,11 @@ Each step is complete in itself and behind its own switch.
 - The comments end, repository by repository, and the link line is written.
 - The other kinds of record follow the review, one kind at a time.
 - All other repositories, after the core repositories: the hub keeps repository and number in clear for every pull request it records a review of.
-  It keeps them together with its head as the registration names it, the task whose session gave the record, and the counts of open merge blockers and to-dos left, in a row of its own per pull request (`hub.pull_record_pull`), because `hub.core_pull`, `hub.core_pull_task` and the route `GET …/pulls/{owner}/{name}/{number}` serve the core repositories only.
-  It records them like those of the core repositories, and their comments end.
+  It keeps them in a row of its own per pull request (`hub.pull_record_pull`), because `hub.core_pull`, `hub.core_pull_task` and the route `GET …/pulls/{owner}/{name}/{number}` serve the core repositories only.
+  That row holds its head and its task as the device names them in clear when a session of that task creates the pull request or pushes to it (the registrations of `github.create_pull_request` and `github.push`), never as a review names them, and the counts of open merge blockers and to-dos left.
+  It records them like those of the core repositories.
+  Their light checks start on the Review 1 record and their Ready follows the record (section "The rules that change").
+  A repository whose workflows read review comments ends its comments only once the hub decides Ready, CI and merge for it (section "Repositories that run a guard workflow"); its switch is per repository like that of a core repository.
 
 Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, per repository the end of the comments, per kind of record other than `review` its start, and `pull_records_all_repositories`.
 
