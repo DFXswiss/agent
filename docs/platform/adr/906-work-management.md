@@ -428,13 +428,18 @@ the contract changes `contracts/changes/WM-02.md`).
      task of the move.
   6. **Measured** through the served hub at 5,000 and 100,000 tasks of a topic, every tenth with a session and its rows
      and the audit padded (hub-call inventory [M-PR2190](../hub-call-inventory/M-PR2190.md)): the change, the archive,
-     the move's read and its retry, configuration requests of another topic and another workflow beside the running
-     job, and every step of the job (5 tasks); M-PR2190 names the figures and the cells over 100 ms at 100,000 tasks.
-     Every request stayed within 100 ms there, the configuration requests beside the job too (at most 42.4 ms); 9 of
-     47,705 steps did not, through commits and audit appends that waited for the disk or read pages outside the 128 MB
-     of shared buffers.
-     2 of them held their topic's configuration rows, the task rows and the audit lock over 100 ms: one whose `COMMIT`
-     waited 5,190.8 ms for the WAL flush while a checkpoint wrote, and one for 102.2 ms.
+     the move's read and its retry (also of a member who reads one of 400 workgroups), configuration requests of the
+     moving topic, of another topic and of another workflow beside the running job, a plain audited request and steps
+     beside checkpoints, and every step of the job (5 tasks) with the time it held the audit lock against one audited
+     write of one row; M-PR2190 names the figures and the cells over 100 ms.
+     Every request of the moves stayed within 100 ms there, the configuration requests beside the job too (at most
+     54.0 ms); 18 of 47,655 steps did not, through commits and audit appends that waited for the disk or read pages
+     outside the 128 MB of shared buffers, and 2 audit appends of steps took 147.2 and 126.3 ms.
+     5 of them held their topic's configuration rows over 100 ms (up to 151.2 ms), 3 the audit lock (up to 150.1 ms); a
+     step holds the audit lock 0.8 to 0.9 ms in the median, a plain audited write of one row 0.5 to 0.6 ms.
+     In the run before, one step's `COMMIT` waited 5,190.8 ms for the WAL flush while a checkpoint wrote, holding the
+     audit lock that long, as any audited write's commit would; beside checkpoints a plain audited request of a workflow
+     no move concerns took 113.9 ms.
      The read ahead fetches the leaves of the hash index (`audit_hash_key`) the append will touch, yet the appends
      still read cold pages under the audit lock.
      Steps of 1 task do not avoid it: in the same scene they had 16 steps and 15 holds over 100 ms against 12 and 2

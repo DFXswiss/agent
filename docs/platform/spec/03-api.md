@@ -2211,6 +2211,9 @@ A status change of a waiting task and the transitions read start from that final
 Two
 changes wait for the job and are `409 conflict` with `detail.reason` `moving` meanwhile: taking back the archive of a
 status whose tasks still wait, and giving a topic back a workflow some of its tasks still wait to leave.
+A change whose configuration rows another transaction holds for more than 50 ms - a step of the job that moves the
+topic's tasks, or a task that enters a status of the workflow and has not committed - is `409 conflict`, `moving` as
+well, and may be sent again.
 A status that
 stays archived may be sent back with its stored `move_to` (the body is the whole workflow); another `move_to` is
 `400`.

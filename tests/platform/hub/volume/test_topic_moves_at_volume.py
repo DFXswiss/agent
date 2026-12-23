@@ -53,8 +53,9 @@ time, measured by the hub's own figures (`agent_hub.http.timing`); every request
   and `CHECKPOINT_STEPS` steps while checkpoints run one after the other, each with pages to write (`_checkpoints`);
 - `config-beside-topic` and `config-beside-workflow`: `BESIDE` configuration requests each of the same organization
   that concern no moving topic - another topic `C` given the other of two spare workflows, and a spare workflow
-  stored again - while the job moves `A`'s tasks beside them without its pause: a step holds no lock they take
-  (ADR-1191 section 3), so none waits for one;
+  stored again - while the job moves `A`'s tasks beside them without its pause: a step holds no lock of the
+  organization and no row they take (ADR-1191 section 3); like every audited write they wait for the global audit lock
+  while any other audited write, a step's included, holds it from its append to its commit;
 - `small-beside`: a move of `SMALL` tasks of a second organization, recorded while every task of `A` waits for its
   move, and the job's passes with its pause until it is done: the passes and the seconds (the job is fair, `moves.run`).
 
@@ -734,8 +735,8 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
     print(f"the job moved {sum(beside)} tasks beside the changes", flush=True)
 
     # configuration requests of the organization that concern no moving topic, while the job moves A's tasks beside
-    # them: another topic given the other spare workflow, and a spare workflow stored again; a step holds no lock they
-    # take (ADR-1191 section 3)
+    # them: another topic given the other spare workflow, and a spare workflow stored again; a step holds no lock of
+    # the organization and no row they take (ADR-1191 section 3), only the audit lock every audited write takes
     def other_workflow(client: httpx.Client, _index: int) -> httpx.Response:
         stored = spare[2]
         response = client.put(f"/v1/orgs/{org}/workflows/{stored.id}", json=stored.body())
