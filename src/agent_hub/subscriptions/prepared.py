@@ -22,9 +22,10 @@ one computes the series again over its whole window, as a first fill, and a requ
 (`agent_hub.subscriptions.courses`). Every scope names the version of the rule the parts are computed by
 (`courses.RULE`), so a change of the rule computes every series again the same way.
 
-**Bounded reads.** Every statement of a piece probes at most `STEP_ROWS` rows of the samples' tables, one per record
-and step (two per token file, device and step), a page of the discovery `DISCOVERY_PAGE` rows and a page of the
-samples stored since `DIRTY_PAGE`: whether autovacuum has
+**Bounded reads.** A statement of a record's piece reads at most `STEP_ROWS` records times steps, one probe of one row
+each; a statement of a token file's piece at most `STEP_ROWS` triples of file, device and step, two probes of one row
+each (at most 2 x `STEP_ROWS` rows); a page of the discovery `DISCOVERY_PAGE` rows and a page of the samples stored
+since `DIRTY_PAGE`: whether autovacuum has
 marked the pages all-visible decides nothing (a table never vacuumed, the tail after the last vacuum, a table loaded
 by a restore, which has the job compute every series again; V11).
 
@@ -68,9 +69,10 @@ FILL_BATCH = 4
 FILE_BATCH = 4
 """The most token files one statement reads (of every device of an organization that lists them)."""
 STEP_ROWS = 600
-"""The most probes one statement of a piece makes (`batch_size`, `file_sizes`): one row of `hub.subscription_sample`
-per record and step (`history.PIECE_SAMPLES`), and at most two rows of `hub.operator_sample` per token file, device and
-step (`history.LABEL_SAMPLES`), whatever autovacuum has marked all-visible."""
+"""The most units one statement of a piece reads, whatever autovacuum has marked all-visible: records times steps
+(`batch_size`), one probe of one row of `hub.subscription_sample` each (`history.PIECE_SAMPLES`), or triples of token
+file, device and step (`file_sizes`), two probes of one row of `hub.operator_sample` each (`history.LABEL_SAMPLES`:
+at most 2 x `STEP_ROWS` rows)."""
 RECORD_SECONDS = FILL_BATCH * PIECE_SECONDS
 """What one statement reads at most, in records times seconds of their span (`batch_size`): 4 records of a week, the
 same for an advance after a backlog of days as for a first fill. A token file counts once per device that lists it
@@ -86,8 +88,9 @@ def file_sizes(seconds: float, devices: int, step: int) -> tuple[int, int]:
     devices = max(devices, 1)
     span = min(max(seconds, 1.0), float(PIECE_SECONDS))
     size = max(1, min(FILE_BATCH, int(RECORD_SECONDS // (span * devices))))
-    # and at most `STEP_ROWS` probes per statement: per file, step and device one pair (`history.LABEL_SAMPLES` probes
-    # the newest read sample and the newest sample of the step, a row of the table each)
+    # and at most `STEP_ROWS` triples of file, device and step per statement, two probes each (`history.LABEL_SAMPLES`
+    # probes the newest read sample and the newest sample of the step, a row of the table each): at most 2 x
+    # `STEP_ROWS` rows
     longest = max(step, min(PIECE_SECONDS, RECORD_SECONDS // (devices * size), STEP_ROWS * step // devices))
     steps = -(-int(min(span, longest)) // step)
     return max(1, min(size, STEP_ROWS // (devices * steps))), longest
