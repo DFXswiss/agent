@@ -29,9 +29,9 @@
    resumes suspended sessions tries it again. The model is the entry's (the task's model as a required model when the
    entry marks it, ADR-641 section 2 - so a resume runs a changed task model with `--model`), for a session the hub
    does not list its recorded model; a child that asked for a model at its start keeps it as a required model
-   (`Desired.model_required`); the transcript it keeps never moves to an access outside Anthropic once its task has
-   read production logs (ADR-775 section 3): the hub orders none, and the runner's check refuses an order of DFX
-   access for such a task (`model.ordered`, `logs_read`);
+   (`Desired.model_required`); the transcript it keeps never moves to an access outside the permitted provider
+   families once its task has read production logs (ADR-775 section 3 as amended on 2026-12-23): the hub orders none,
+   and the runner's check refuses an order of DFX access for such a task (`model.ordered`, `logs_read`);
 4. `POST /v1/sessions` with the same session ID and `resume_claude_session_id` (the guest keeps user, directories and
    transcript and starts `claude --resume <id>`) - on another VM with what the amenders set instead (`restore`) -,
    then `PUT .../credential`, which starts the agent. On its own VM the amenders marked `on_resume` still amend the
@@ -45,7 +45,8 @@ reason=store_busy`, not counted as an attempt) and is tried again (HOT-42).
 The prompt itself is delivered afterwards by `deliver.Deliverer` through `POST .../prompts`; the guest waits for the
 resumed TUI before it types (GST-06). A guest that cannot be reached (or is not healthy for the workgroup) leaves the
 session `resuming` and the resume is tried again, at most `MAX_ATTEMPTS` times - so is a claim of an access outside
-Anthropic the hub did not answer (`claim_unanswered`, ADR-775 section 3; used up, the session fails
+the permitted provider families the hub did not answer (`claim_unanswered`, ADR-775 section 3; used up, the session
+fails
 `model_access_unavailable`); any other failure fails the session
 with the start's reason (`events.fail`) and stops its guest session. A session that was stopped while its resume
 began (`resuming` could not be set) is left alone (`ended`).
@@ -118,7 +119,8 @@ prompt), kept as its `resume_reason`: like `TERMINAL_WAKE`, the journal makes it
 ENDED = "ended"
 MAX_ATTEMPTS = 10
 """Resume attempts of one session that end `guest_unreachable` (unreachable, unhealthy or reassigned guest) or
-`claim_unanswered` (the hub did not answer the claim of an access outside Anthropic, ADR-775 section 3) before the
+`claim_unanswered` (the hub did not answer the claim of an access outside the permitted provider
+families, ADR-775 section 3) before the
 session fails - with `guest_unreachable`, or `model_access_unavailable` for the claim."""
 RETRIED = frozenset({"guest_unreachable", access.CLAIM_UNANSWERED})
 """Failures of a resume that a later attempt may not meet (`MAX_ATTEMPTS`)."""

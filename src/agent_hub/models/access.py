@@ -90,14 +90,18 @@ free access:
   names it as the excluded candidate `own` (`Reader.logged`);
 - the hosted orchestrator (ADR-320) walks only the subscriptions of an organization of its owner (`pool_org`,
   `pooled`): never an own access and never DFX access;
-- **production logs stay with Anthropic** (ADR-775 section 3, moved here from the runner's walk with the rest of
-  the order): once the session's task has read production logs (`LOGS_READ`, `Facts.logs`), a step outside
-  Anthropic (DFX access, `platform`) is left out for every decision, whatever the settings allow, and offered as no
-  choice; what is left decides as for a used-up access, and with nothing left the session gets no access with
-  `model_quota_exhausted`. The same holds for the one own step of a session pinned to the second agent program's
-  family (`_program_order`): outside Anthropic, left out once its task has read production logs. The runner still
-  claims a start on DFX access at the hub before it makes it
-  (`agent_runner.model.ordered`, `agent_hub.loki.claims`) and refuses the order when the task read the logs meanwhile.
+- **production logs stay with the permitted provider families** (ADR-775 section 3 as amended on 2026-12-23, moved
+  here from the runner's walk with the rest of the order): once the session's task has read production logs
+  (`LOGS_READ`, `Facts.logs`), a step whose family and kind are not in the one closed list
+  (`combinations.logs_permitted`, `combinations.LOG_PROVIDERS`: the first program's family `claude` and the second
+  program's family `openai`, each on its own kinds) - DFX access (`platform`, family `openrouter`) - is left out for
+  every decision, whatever the settings allow, and offered as no choice; what is left decides as for a used-up access,
+  and with nothing left the session gets no access with `model_quota_exhausted`. A session pinned to the second
+  program's family walks its steps after a read exactly as before it (`_program_order`: the first and the second agent
+  program's provider families are treated alike); a pinned family outside the
+  list is left out, fail closed (`_logs_bar`). The runner still claims a start on DFX access at the hub before it
+  makes it (`agent_runner.model.ordered`, `agent_hub.loki.claims`) and refuses the order when the task read the logs
+  meanwhile.
 
 **One model and provider family per session** (ADR-791; ADR-818 section 11). A session is bound to one provider
 family - `claude` (the owner's subscription and API key, the organization's subscriptions) or `openrouter` (DFX
@@ -271,9 +275,6 @@ GATEWAY = {"subscription": "anthropic", "api_key": "anthropic", "platform": "ope
 upstream into a running gateway in place - the model stays -, and can only suspend and resume a session for an access
 of another upstream. A child session is never suspended for its access, so a running one is never ordered onto
 another upstream (`Reader.gateway`)."""
-ANTHROPIC = "anthropic"
-"""The upstream of the accesses that run Anthropic's models: the only ones a task that has read production logs may
-use (ADR-775 section 3, `walk` with `logs`)."""
 CREDENTIAL = {"subscription": "claude_subscription", "api_key": "anthropic_api_key"}
 """The credential kind of the owner's own record of each own step."""
 
@@ -447,7 +448,8 @@ class Outcome:
     choice: bool = False
     offers: list[str] = field(default_factory=list)
     logs: bool = False
-    """A step outside Anthropic was left out because the session's task has read production logs (`walk`, `logs`)."""
+    """A step outside the permitted provider families was left out because the session's task has read production
+    logs (`walk`, `logs`; `combinations.logs_permitted`)."""
 
 
 Look = Callable[[str], Step]
@@ -477,9 +479,10 @@ def walk(
     step's catalog allows the session's model; `look(step)`: its access; `duplicate`: the owner's own subscription
     is already a subscription of one of the owner's organizations; `family`: the provider family the session is
     bound to - only its steps are walked (`plan`), so a session whose family has nothing free waits for a release
-    there and never crosses to the other family; `logs`: the session's task has read production logs - a step outside
-    Anthropic (`ANTHROPIC`) is left out whatever the settings allow, and offered as no choice (ADR-775 section 3,
-    `Outcome.logs`). An own subscription its provider refused or that needs a login (`refused`) is no access and
+    there and never crosses to the other family; `logs`: the session's task has read production logs - a step whose
+    family and kind are outside the permitted provider families (`combinations.logs_permitted`) is left out whatever
+    the settings allow, and offered as no choice (ADR-775 section 3 as amended on 2026-12-23, `Outcome.logs`). An own
+    subscription its provider refused or that needs a login (`refused`) is no access and
     names no release, for every session (module docstring), and - like a missing record - puts the owner into no
     class `own`: it never bars a free subscription of the organization. The paid DFX access (`platform`) stays barred
     for such an owner without the setting `fallback_own_to_dfx` or the task's consent (`barred` with `refused`): the
@@ -487,7 +490,7 @@ def walk(
     out = Outcome()
     own = pool_used_up = refused = False
     for step in plan(preference, family):
-        if logs and GATEWAY[KIND_OF[step]] != ANTHROPIC:
+        if logs and not combinations.logs_permitted(FAMILIES[KIND_OF[step]], KIND_OF[step]):
             # marked only for a step that would serve the session: one no access serves gets no access, never "used up"
             out.logs = out.logs or serves(step)
             continue
@@ -619,7 +622,8 @@ def order_of(out: Outcome, *, depth: int, credit_exhausted: bool, binds: bool = 
         step, found = out.found
         return Order(KIND_OF[step], OWN if step in OWN_STEPS else found.source, found.key)
     if not out.releases:
-        # only an access outside Anthropic would serve, which the task's production logs bar: no access is used up
+        # only an access outside the permitted provider families would serve, which the task's production logs bar:
+        # no access is used up
         # for good, so the session ends as on a used-up access (ADR-775 section 3)
         return Order(reason=QUOTA if out.logs else UNAVAILABLE)
     until = min(when for when, _step, _found in out.releases)
@@ -1136,8 +1140,9 @@ class Facts:
     """Until when the session's current order waits (`hub.session_access.wait`), None without an order and for one
     that does not wait: a time of the next try keeps to it (`recheck`)."""
     logs: bool = False
-    """The session's task has read production logs (`LOGS_READ`): its accesses stay with Anthropic (ADR-775 section
-    3, `walk` with `logs`)."""
+    """The session's task has read production logs (`LOGS_READ`): its accesses stay with the permitted provider
+    families (ADR-775 section 3 as amended on 2026-12-23, `combinations.LOG_PROVIDERS`; `walk` with `logs`,
+    `_logs_bar`)."""
     pinned: combinations.Combination | None = None
     """The combination the session's task is pinned to while it holds (ADR-1027, `pinning.effective`): its access
     kind is the preference and its family the binding (`facts_of`). None for a task without a pin and for one pinned
@@ -1795,8 +1800,9 @@ class Reader:
         `unusable`; free: `released`; the record gone, or the organization's record replaced by another one: `removed`.
         A step the decision did not read is free for the session only once `_program_order` read the other step (the
         organization's record serves it before the own one); a session that fails whatever is free never gets here
-        (`former`). While the task has read production logs its step is left out, fail closed (`unusable`)."""
-        if self.facts.logs:
+        (`former`). While the task has read production logs and the pinned family is outside the permitted provider
+        families (`_logs_bar`) its step is left out, fail closed (`unusable`)."""
+        if _logs_bar(self.facts):
             return moves.Former(OPERATOR if source == SHARED else kind, moves.UNUSABLE)
         label, step = kind, self.program.get(OWN_PROGRAM)
         if source == SHARED:
@@ -2333,11 +2339,18 @@ def _fixed(facts: Facts) -> Order | None:
     program, for the relayed family (`google`) `credential` while its owner holds no usable record of the pinned kind
     (`Facts.relay_record`), `relay` while no relay serves it (`Facts.relay_served`), else the relay order
     (`_pinned_order`): the relay is the only access such a session ever gets, never a record a runner could open. None
-    for every other session: the own step of the second program (`_program_order`) or the walk decides."""
+    for every other session: the own step of the second program (`_program_order`) or the walk decides.
+
+    Once the task has read production logs a relayed family - outside the permitted provider families
+    (`combinations.LOG_PROVIDERS`) - gets no access at all, whatever its record and relay (`_logs_bar`, ADR-775 section
+    3 as amended on 2026-12-23): no access with `model_quota_exhausted`, as every step the logs bar (`order_of` with
+    `Outcome.logs`, `_program_order`); the hub fails closed itself and leaves it to no runner's check."""
     if facts.unavailable is not None:
         return Order(reason=combinations.UNAVAILABLE, detail=facts.unavailable)
     if facts.pinned is None or not facts.pinned.relayed:
         return None
+    if _logs_bar(facts):
+        return Order(reason=QUOTA)
     if not facts.relay_record:
         return Order(reason=combinations.UNAVAILABLE, detail=combinations.CREDENTIAL)
     if not facts.relay_served:
@@ -2358,16 +2371,19 @@ def _program_order(connection: Connection, facts: Facts, reader: Reader) -> Orde
     `combination_unavailable` with the detail `credential` (`_pinned_order`). No relay, executor or other kind or
     family is a condition or a fallback. None for every other session.
 
-    **Production logs stay with Anthropic** (ADR-775 section 3, the rule `walk` applies to the first program's steps):
-    the family is outside Anthropic, so once the session's task has read production logs (`Facts.logs`) its step is
-    left out whatever its record says - fail closed, before any record is read - and, nothing else being left, the
-    session gets no access with `model_quota_exhausted` (`order_of` with `Outcome.logs`), as a first-program session
-    whose only serving step is outside Anthropic."""
+    **Production logs stay with the permitted provider families** (ADR-775 section 3 as amended on 2026-12-23, the rule
+    `walk` applies to the first program's steps): the second program's family `openai` is one of them
+    (`combinations.LOG_PROVIDERS`), so a task that has read production logs walks these steps exactly as before the
+    read: the first and the second agent program's provider families are treated alike. A pinned family
+    outside the list (`_logs_bar`) is left out once the
+    task has read them, whatever its record says - fail closed, before any record is read - and, nothing else being
+    left, the session gets no access with `model_quota_exhausted` (`order_of` with `Outcome.logs`), as a first-program
+    session whose only serving step is DFX access."""
     pinned = facts.pinned
     if pinned is None or not pinned.further or pinned.relayed:
         return None
     out = Outcome()
-    if facts.logs:
+    if _logs_bar(facts):
         out.logs = True  # the pinned step would serve the session: marked, never taken (`walk`)
         return _pinned_order(facts, order_of(out, depth=facts.depth, credit_exhausted=False))
     # the organization's subscription of the family first (ADR-1882 as amended on 2026-12-21, `org_program_step`):
@@ -2386,6 +2402,15 @@ def _program_order(connection: Connection, facts: Facts, reader: Reader) -> Orde
         if found.state not in (MISSING, REFUSED):
             _take(out, pinned.kind, found)
     return _pinned_order(facts, order_of(out, depth=facts.depth, credit_exhausted=False))
+
+
+def _logs_bar(facts: Facts) -> bool:
+    """The session's task has read production logs (`Facts.logs`) and its pinned combination lies outside the permitted
+    provider families (`combinations.logs_permitted`; no pin: the walk's own rule, `walk` with `logs`): its pinned
+    step is left out, fail closed (ADR-775 section 3 as amended on 2026-12-23). False for the second program's
+    family `openai`: its sessions are treated exactly like the first program's."""
+    pinned = facts.pinned
+    return facts.logs and (pinned is None or not combinations.logs_permitted(pinned.family, pinned.kind))
 
 
 def _walked(
@@ -2560,7 +2585,8 @@ def _holds(current: Sequence[Any], order: Order, reader: Reader) -> bool:
     held then): its own step is its only access left, the stored record ends the block (`limits.renewed` with the
     family), and the second program's credentials work exactly like the first program's (ADR-818 section 6). A refusal
     of the runner (`UNUSABLE`) or a used-up record is no such case, and neither is a task that has read production
-    logs: its pinned step is left out, fail closed (ADR-775 section 3, `_program_order`).
+    logs while its pinned family is outside the permitted provider families: its pinned step is left out, fail closed
+    (ADR-775 section 3 as amended on 2026-12-23, `_logs_bar`).
 
     The organization's subscription of such a family (ADR-1882 as amended on 2026-12-21, `org_program_step`) is held
     by the same rule: a session on it (`subscription`, `shared` with the record's ID) keeps its order while its provider
@@ -2575,7 +2601,7 @@ def _holds(current: Sequence[Any], order: Order, reader: Reader) -> bool:
         return False
     pinned = reader.facts.pinned
     if pinned is not None and pinned.further:
-        if pinned.relayed or pinned.kind != "subscription" or reader.facts.logs:
+        if pinned.relayed or pinned.kind != "subscription" or _logs_bar(reader.facts):
             return False
         return program_step(reader.connection, reader.facts).state == REFUSED
     return reader.look("subscription").state == REFUSED
@@ -2583,11 +2609,12 @@ def _holds(current: Sequence[Any], order: Order, reader: Reader) -> bool:
 
 def _holds_organization(current: Sequence[Any], reader: Reader) -> bool:
     """`_holds` of a current order on the organization's subscription of a further family: only for a session pinned to
-    that family's subscription (not relayed) whose task has not read production logs, while the provider refuses the
-    very record of the order and the owner's own record is not free (ADR-081 section 4 point 7, ADR-818 section 6)."""
+    that family's subscription (not relayed) that production logs do not bar (`_logs_bar`), while the provider refuses
+    the very record of the order and the owner's own record is not free (ADR-081 section 4 point 7, ADR-818 section
+    6)."""
     facts = reader.facts
     pinned = facts.pinned
-    if pinned is None or not pinned.further or pinned.relayed or pinned.kind != "subscription" or facts.logs:
+    if pinned is None or not pinned.further or pinned.relayed or pinned.kind != "subscription" or _logs_bar(facts):
         return False
     held = org_program_step(reader.connection, facts)
     if held is None or held.state != REFUSED or held.key != current[2]:

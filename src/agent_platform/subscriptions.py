@@ -151,7 +151,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import devicereq, subsummary, vnc, weblinks
+from agent_platform import devicereq, subaddresses, subsummary, vnc, weblinks
 from agent_platform.account import Account, Names, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import valid_mailbox
@@ -499,16 +499,18 @@ def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes], resig
     return entry
 
 
-def _shared_entry(item: dict[str, Any], owner: str | None) -> dict[str, Any]:
-    """A subscription of another owner as `list` shows it (module docstring): of an organization share its owner's ID
-    and member name `owner` (ADR-754), never an address or a name of the subscription."""
+def _shared_entry(item: dict[str, Any], book: subaddresses.Book | None) -> dict[str, Any]:
+    """A subscription of another owner as `list` shows it (module docstring): its `title`, the address sealed for the
+    members, else why there is none with the repair (`subaddresses.named`; owner order of 2026-12-23), and its owner's
+    ID - never its owner's member name and never its own name."""
     reading = _reading(item)
     reading.pop("device_id", None)
+    owner = item.get("owner_id")
     return {
         "id": item["id"],
         "label": subsummary.shared_label(item["id"]),
-        "owner_id": item.get("owner_id"),
-        "owner": owner,
+        **({} if book is None else subaddresses.named(book, item["id"], owner if isinstance(owner, str) else None)),
+        "owner_id": owner,
         "use": item["via"],
         **reading,
         "state": item.get("state"),
@@ -546,18 +548,16 @@ def _shared_groups(account: Account, shared: list[dict[str, Any]], named: bool) 
     with its verified name `org` (null without one), then the operator's pool (`org_id` and `org` null); each
     subscription once, most room first, an organization share with its owner's member name of that organization
     (`Account.names`; null while the organization names the owner nowhere or its names cannot be read, `_org_names`).
-    Without `named` no names are read (`org` and `owner` null): for the callers that use the entries only."""
+    Without `named` no names and no addresses are read (`org` null, no `title`): for the callers that use the entries
+    only."""
     names: dict[str, Names | None] = {}
     grouped: dict[str | None, list[dict[str, Any]]] = {}
+    book = subaddresses.read_book(account) if named and shared else None
     for item in shared:
         org = shared_org(item["via"])
         if org is not None and org not in names:
             names[org] = _org_names(account, org) if named else None
-        found = None if org is None else names[org]
-        owner = item.get("owner_id")
-        # `_shared_meta` refuses an owner without an organization
-        name = None if owner is None or found is None else found.members.get(owner)
-        grouped.setdefault(org, []).append(_shared_entry(item, name))
+        grouped.setdefault(org, []).append(_shared_entry(item, book))
     groups = [
         {
             "org_id": org,
@@ -580,6 +580,9 @@ def overview(account: Account, named: bool = True) -> dict[str, Any]:
     keys = account.cred_keys() if found else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
     entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner)) is not None]
+    for entry in entries:
+        # the one name of a subscription (owner order of 2026-12-23): its address, else why there is none
+        entry.update(subaddresses.own_title(entry))
     return {
         "subscriptions": sorted(entries, key=_most_room),
         "shared": _shared_groups(account, shared, named),
@@ -619,8 +622,9 @@ def _next(request_id: str, found: dict[str, Any]) -> str | None:
     if found["step"] == "verify":
         return (
             f"a check for humans: a person looks at the picture of `agent-platform subscriptions check --request "
-            f"{request_id} --out frame.jpg` and clicks with `--click X,Y` (fractions of its width and height), or "
-            "gives up with `--relay`; never let a model answer it"
+            f"{request_id} --out frame.jpg` and clicks with `--click X,Y` (fractions of its width and height; one "
+            "click on the box is enough), or gives up with `--relay`; never let a model answer it. The web cannot "
+            'show this login\'s picture (it is sealed to this tool): there, "Log in now" starts a new login instead'
         )
     if found["step"] == "needs_human":
         return f"a person takes the screen over with `agent-platform vnc --login {request_id}`"
@@ -1254,8 +1258,14 @@ def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
     found = overview(account)
     # the line of every category of the page and the line "Action needed", from the hub (`subscriptions summary` has
-    # every figure)
-    return {**found, "summary": subsummary.summary_lines(account, found["subscriptions"])}
+    # every figure), every subscription named as the list names it
+    titles = {
+        str(item["id"]): str(item["title"])
+        for group in found["shared"]
+        for item in group["subscriptions"]
+        if isinstance(item.get("title"), str)
+    }
+    return {**found, "summary": subsummary.summary_lines(account, found["subscriptions"], titles)}
 
 
 # --- who used how much (ADR-103) ---
@@ -1278,16 +1288,43 @@ class OwnNames:
     def __init__(self, account: Account) -> None:
         self.account = account
         self.found: dict[str, dict[str, Any]] | None = None
+        self.owners: dict[str, str | None] = {}
+        self.book: subaddresses.Book | None = None
 
     def get(self, record_id: str) -> dict[str, Any]:
         if self.found is None:
-            self.found = {item["id"]: item for item in overview(self.account, named=False)["subscriptions"]}
+            listed = overview(self.account, named=False)
+            self.found = {item["id"]: item for item in listed["subscriptions"]}
+            # the owners of the subscriptions of other owners the user's sessions may use, as the hub names them
+            self.owners = {
+                str(item["id"]): item.get("owner_id") for group in listed["shared"] for item in group["subscriptions"]
+            }
         return self.found.get(record_id, {})
 
+    def title(self, record_id: str) -> dict[str, Any]:
+        """The one name of the subscription `record_id` (owner order of 2026-12-23): an own one's address as `list`
+        opens it, one of another owner the user's sessions may use by the address sealed for the members, one the list
+        does not hold by that fact with its ID - never an owner's name."""
+        own = self.get(record_id)
+        if own:
+            return subaddresses.own_title({"id": record_id, **own})
+        if record_id not in self.owners:
+            return subaddresses.missing("gone", record_id)
+        owner = self.owners[record_id]
+        return subaddresses.named(self.addresses(), record_id, owner if isinstance(owner, str) else None)
+
+    def addresses(self) -> subaddresses.Book:
+        """The addresses sealed for the user's organizations, read once, only when another owner's record is named."""
+        if self.book is None:
+            self.book = subaddresses.read_book(self.account)
+        return self.book
+
     def named(self, entry: dict[str, Any]) -> dict[str, Any]:
-        """`entry` (a record's `subscription_id`, `owner_id` and `primary`) with `own` and the `name` the user may read:
-        an own record's name as `list` shows it (one that does not verify with its `status` and `code`), another
-        person's record none (`foreign_label`)."""
+        """`entry` (a record's `subscription_id`, `owner_id` and `primary`) with `own`, the `name` the user may read and
+        its `title` (owner order of 2026-12-23: its address, else why there is none with its ID and repair,
+        `agent_platform.subaddresses`): an own record's name as `list` shows it (one that does not verify with its
+        `status` and `code`), another owner's record by the address sealed for the members (`foreign_label`), never by
+        its owner's name."""
         own = entry["owner_id"] == self.account.user_id
         found = self.get(entry["subscription_id"]) if own else {}
         shown = {**entry, "own": own, "name": found.get("name")}
@@ -1296,11 +1333,20 @@ class OwnNames:
         elif own:
             # the address of its account (null: the record names none) and what the page shows for it (`email_text`)
             shown.update(email=found.get("email"), email_text=email_text(found))
-        return shown if own else foreign_label(shown)
+        if own:
+            if found:
+                return {**shown, **subaddresses.own_title({"id": entry["subscription_id"], **found})}
+            return {**shown, **subaddresses.missing("gone", str(entry["subscription_id"]))}
+        owner = entry.get("owner_id")
+        title = subaddresses.named(
+            self.addresses(), entry["subscription_id"], owner if isinstance(owner, str) else None
+        )
+        return {**foreign_label(shown), **title}
 
 
-NAME_EMAIL_TEXT = "{name} ({email})"
-"""A name with the address of its account, as the page writes it in running text (`subscriptions.name.email`)."""
+TITLE_DETAIL = "{title} ({detail})"
+"""The one name of a subscription with its second line, as the page writes it in running text
+(`subscriptions.title.detail`)."""
 
 
 def email_text(found: dict[str, Any]) -> str | None:
@@ -1312,12 +1358,6 @@ def email_text(found: dict[str, Any]) -> str | None:
         return None
     email = found.get("email")
     return email if isinstance(email, str) else None
-
-
-def with_email(name: str, email: str | None) -> str:
-    """`name` with the address of its account in brackets (`fullName` of `texts.ts`); the name alone without an address
-    to show or when the name is the address."""
-    return name if email is None or email == name else NAME_EMAIL_TEXT.format(name=name, email=email)
 
 
 SERVED_TEXTS = ("subscription_id", "owner_id", "first_at", "last_at")
@@ -1491,6 +1531,10 @@ def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
     record, free = item.get("subscription_id"), item.get("free_percent")
     own = {} if record is None else names.get(record)
     label = item.get("label") if record is None else subsummary.shared_label(record)
+    # the one name of a subscription (owner order of 2026-12-23): its address, else why there is none
+    title: str | None = None
+    if record is not None:
+        title = str(names.title(str(record))["title"])
     return {
         **{key: value for key, value in item.items() if key != "free_percent"},
         "own": bool(own),
@@ -1499,6 +1543,7 @@ def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
         "email": own.get("email") if email_text(own) is not None else None,
         "email_text": email_text(own),
         "label": None if own else label,
+        "title": title,
         "net_free": None if free is None else subsummary.percent(free),
         "net_free_percent": free,
     }
@@ -1519,8 +1564,14 @@ def access_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
     the page names it (`decision.unnamed`)."""
     if chosen is None:
         return _kind_text(found)
-    # an own record by its name, else its address, with the address in brackets, as the page (`fullName`)
-    name = with_email(chosen["name"] or chosen["email"] or chosen["label"] or _said("unnamed"), chosen["email_text"])
+    # its address with its own name in brackets, as the page (`fullName`, owner order of 2026-12-23); a token file by
+    # its label, one the hub sent without an ID as the page names it
+    title = chosen.get("title") or chosen["label"] or _said("unnamed")
+    name = (
+        title
+        if not chosen["name"] or chosen["name"] == title
+        else TITLE_DETAIL.format(title=title, detail=chosen["name"])
+    )
     if found["wait"] is not None:
         why = chosen["reason"] if chosen["reason"] in WAITS_ON else "other"
         return _said(f"chosen.waits.{why}", name=name)
@@ -1697,8 +1748,12 @@ def usage_overview(
         if named.get("status") == "unverifiable":
             # a record that does not verify says so here too, with its code and repair (ADR-082 section 9.14)
             row.update({key: named[key] for key in ("status", "code", "next") if key in named})
-        # a subscription of `shared` is named by its label of `list`, never by its owner (ADR-703)
-        found.append(row if entry["own"] else foreign_label(row))
+        # every subscription by its address (owner order of 2026-12-23): an own one as `list`, one of another owner
+        # by the address sealed for the members, never by its owner (`OwnNames.named`)
+        title = {key: value for key, value in names.named(entry).items() if key in ("title", "address_missing")}
+        if not entry["own"]:
+            title.pop("email", None)
+        found.append({**(row if entry["own"] else foreign_label(row)), **title})
     # per person across subscriptions, the most consumed first (the owner's decision of 2026-12-11), as the hub sends it
     overall = [
         {**person, "name": people_names.get(person["user_id"]), "you": person["user_id"] == account.user_id}

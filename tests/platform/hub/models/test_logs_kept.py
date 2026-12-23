@@ -1,15 +1,22 @@
-"""U-HUB-models (ADR-775 section 3, KONZEPT E-73, ADR-818): production logs stay with Anthropic in the hub's decision.
+"""U-HUB-models (ADR-775 section 3 as amended on 2026-12-23, KONZEPT E-73, ADR-818): production logs stay with the
+permitted provider families in the hub's decision.
 
 Once a task has read production logs - a log query of the task answered or has not finished (`hub.log_query`, the rule
-of `logs_read` in the device state) - the hub's decision of a session's model access leaves every access outside
-Anthropic (DFX access) out, whatever the owner's settings allow, offers it as no choice, and with nothing else left
-the session gets no access with `model_quota_exhausted`. The order between the kinds moved from the runner's walk
-(ADR-818 section 2), and with it this rule."""
+of `logs_read` in the device state) - the hub's decision of a session's model access leaves every access outside the
+one closed list (`combinations.LOG_PROVIDERS`: the first program's family `claude` and the second program's family
+`openai` on their own kinds) - DFX access - out, whatever the owner's settings allow, offers it as no choice, and with
+nothing else left the session gets no access with `model_quota_exhausted`. The order between the kinds moved from the
+runner's walk (ADR-818 section 2), and with it this rule. A session pinned to the second program's family keeps its
+steps after a read (`test_pinned`, `test_program_limits`, `test_review_child`)."""
 
 from __future__ import annotations
 
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
+import pytest
+
+from agent_hub.agents import combinations
 from agent_hub.models import access
 from agent_hub.models.access import FILE, FREE, OPERATOR, USED_UP, Order, Settings, Step
 from tests.platform.hub.models.support import Keys
@@ -38,7 +45,47 @@ DFX_ONLY = {
 }
 
 
-def test_the_walk_leaves_every_access_outside_anthropic_out_after_a_read() -> None:
+def test_the_one_closed_list_of_permitted_provider_families() -> None:
+    """The first and the second program's families are treated alike, each on its own kinds;
+    DFX access over OpenRouter, the relayed family and every unknown family stay outside (fail closed)."""
+    assert frozenset({"claude", "openai"}) == combinations.LOG_PROVIDERS
+    for kind in ("subscription", "api_key"):
+        assert combinations.logs_permitted("claude", kind)
+        assert combinations.logs_permitted("openai", kind)
+        for family in ("openrouter", "google", "unknown", None):
+            assert not combinations.logs_permitted(family, kind), family
+    for family in ("claude", "openai", "openrouter"):
+        assert not combinations.logs_permitted(family, "platform")
+    assert not combinations.logs_permitted("openai", "unknown")
+    # every family a combination names is judged; only the two of the list are inside
+    inside = {item.family for item in combinations.ALLOWED if combinations.logs_permitted(item.family, item.kind)}
+    assert inside == {"claude", "openai"}
+
+
+@pytest.mark.parametrize(
+    ("combination", "barred"),
+    [
+        (None, True),
+        (combinations.Combination("codex-app-server", "openai", "subscription"), False),
+        (combinations.Combination("codex-app-server", "openai", "api_key"), False),
+        (combinations.Combination("claude-code", "claude", "subscription"), False),
+        (combinations.Combination("antigravity-cli", "google", "api_key"), True),
+        (combinations.Combination("claude-code", "openrouter", "platform"), True),
+        (combinations.Combination("unknown-program", "unknown", "subscription"), True),
+    ],
+)
+def test_a_pinned_step_is_left_out_only_outside_the_list(
+    combination: combinations.Combination | None, barred: bool
+) -> None:
+    """`_logs_bar`: after a read only a pin outside the permitted provider families is left out (fail closed); a
+    session without a pin keeps the walk's own rule (`walk` with `logs`). Before a read nothing is barred."""
+    read = cast(access.Facts, SimpleNamespace(logs=True, pinned=combination))
+    unread = cast(access.Facts, SimpleNamespace(logs=False, pinned=combination))
+    assert access._logs_bar(read) is barred
+    assert access._logs_bar(unread) is False
+
+
+def test_the_walk_leaves_every_access_outside_the_permitted_families_out_after_a_read() -> None:
     assert _walk(DFX_ONLY, logs=False).found == ("platform", DFX_ONLY["platform"])
     kept = _walk(DFX_ONLY, logs=True)
     assert (kept.found, kept.logs) == (None, True)
@@ -54,13 +101,13 @@ def test_the_walk_leaves_every_access_outside_anthropic_out_after_a_read() -> No
     assert (unserved.found, unserved.logs) == (None, False)
     assert access.order_of(unserved, depth=0, credit_exhausted=False) == Order(reason=access.UNAVAILABLE)
     # the owner's own access is untouched, and DFX access barred by the crossing rule is offered as no choice - the
-    # organization's subscriptions run Anthropic's models and stay a choice
+    # organization's subscriptions are of a permitted family and stay a choice
     pool = Step(FREE, FILE, "operator:a", offered=True)
     own = {**DFX_ONLY, "subscription": Step(USED_UP, until=LATER), OPERATOR: pool}
     barred = _walk(own, logs=True)
     assert (barred.choice, barred.offers, barred.logs) == (True, [OPERATOR], True)
     assert _walk(own, logs=False).offers == [OPERATOR, "platform"]
-    # an Anthropic access is never left out: nothing is marked
+    # an access of a permitted family is never left out: nothing is marked
     free = _walk({**DFX_ONLY, "api_key": Step(FREE)}, logs=True)
     assert (free.found, free.logs) == (("api_key", Step(FREE)), False)
 
