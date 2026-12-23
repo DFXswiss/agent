@@ -383,6 +383,46 @@ def test_a_step_whose_skipped_tasks_are_all_still_held_gives_the_move_back_witho
     assert _row(desk, subject)[:2] == ("done", 0)
 
 
+def test_the_tasks_a_step_passed_over_are_taken_a_batch_at_a_time(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tasks a step passed over (`skipped`, up to `SKIPPED_MAX`) are taken at most `BATCH` at a time once no task is
+    left above the cursor, as every other step's tasks - one update and one audit append of up to 100 tasks would hold
+    the locks of a step for the time of 100 -, and the read ahead reads the pages of exactly that batch. A task of the
+    batch still held and the tasks not tried yet stay remembered: none is lost, none moved twice."""
+    monkeypatch.setattr(moves, "BATCH", 5)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
+    subject, tasks, _new, own = _changed(desk, count=10)
+    ordered = sorted(UUID(task) for task in tasks)
+    counts: list[int] = []
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task WHERE id = ANY(%s::uuid[]) FOR UPDATE", (ordered,))
+        counts += [moves.run(_context(desk)), moves.run(_context(desk))]
+    assert counts == [0, 0]
+    assert desk.rows("SELECT skipped FROM hub.topic_move WHERE topic_id = %s", subject) == [(ordered,)]
+    with desk.hub.pool.connection() as connection:
+        due = moves.due(connection, desk.hub.clock())
+        assert due is not None
+        assert moves.warm(connection, due, desk.hub.clock()) == ordered[:5]
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        # the first of the batch is held again: it stays remembered with the five not tried yet
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (ordered[0],))
+        counts.append(moves.run(_context(desk)))
+    assert counts[-1] == 4
+    assert desk.rows("SELECT skipped FROM hub.topic_move WHERE topic_id = %s", subject) == [
+        ([ordered[0], *ordered[5:]],)
+    ]
+    for _ in range(10):
+        if _row(desk, subject)[0] != "running":
+            break
+        counts.append(moves.run(_context(desk)))
+        desk.hub.clock.advance(moves.BUSY_SECONDS)
+    assert _row(desk, subject)[0] == "done"
+    assert max(counts) <= moves.BATCH
+    assert sum(counts) == 10
+    assert _held(desk, tasks) == [own[0]] * 10
+    rows = [row for row in audited(desk, "task.fields") if row[2] in tasks and row[3].get("cause")]
+    assert sorted(row[2] for row in rows) == sorted(tasks)
+
+
 def test_a_step_reads_the_pages_of_its_next_tasks_before_it_takes_a_lock(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
