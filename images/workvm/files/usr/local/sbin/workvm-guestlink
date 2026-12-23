@@ -215,16 +215,22 @@ def _taken(answer: bytes) -> bytes | None:
     kept = found["kept"]
     if kept is None:
         return None
-    if (
-        not isinstance(link, dict)
-        or not isinstance(link.get("hub"), str)
-        or not HUB_RE.fullmatch(link["hub"])
-        or not isinstance(link.get("link"), str)
-        or not LINK_RE.fullmatch(link["link"])
-        or not _hubs_period(link.get("report_s"))
-    ):
+    if not _link_valid(link):
         raise RuntimeError("sign_in_answer")
     return kept.encode("utf-8")
+
+
+def _link_valid(link: object) -> bool:
+    """Whether a link has the form the program keeps: the hub's origin, a UUIDv7 link and the contract's `report_s`
+    (`_hubs_period`), each whole; for a link fresh from a sign-in (`_taken`) and one read back from `LINK` alike."""
+    return (
+        isinstance(link, dict)
+        and isinstance(link.get("hub"), str)
+        and HUB_RE.fullmatch(link["hub"]) is not None
+        and isinstance(link.get("link"), str)
+        and LINK_RE.fullmatch(link["link"]) is not None
+        and _hubs_period(link.get("report_s"))
+    )
 
 
 def public_key(seconds: float = CALL_SECONDS) -> bytes:
@@ -407,10 +413,29 @@ def report(link: dict, period: int) -> int:
     return period
 
 
+def _kept_link() -> dict | None:
+    """The link `LINK` holds, checked as a fresh one (`_link_valid`). A file that cannot be read or holds another form
+    - an older image kept any positive period - is said (`link_unreadable cause=decision_missing`) and removed, so the
+    guest adopts no period of its own: the hub reads the link `silent` and the device asks the VM itself, and once the
+    hub names no enrolled link of the VM any more (its age bound) the device hands it a new code; None then."""
+    try:
+        with open(LINK, encoding="utf-8") as handle:
+            link = json.load(handle)
+    except (OSError, ValueError):
+        link = None
+    if _link_valid(link):
+        return link
+    note("link_unreadable cause=decision_missing")
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(LINK)
+    return None
+
+
 def cmd_report() -> None:
-    with open(LINK, encoding="utf-8") as handle:
-        link = json.load(handle)
-    period = int(link["report_s"])  # the hub's period of the sign-in, checked against the contract when it was kept
+    link = _kept_link()
+    if link is None:  # no reports: the unit ends without failure, the hub reads the link silent, the device asks itself
+        return
+    period = REPORT_S  # the contract's period, which the kept link names (`_link_valid`)
     while True:
         try:
             period = report(link, period)

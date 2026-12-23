@@ -1182,9 +1182,10 @@ machine-id at first boot (cloud-init new instance-id).
   What the link phase did not reach is asked for in the next pass, once per pass.
   A refusal that names a `Retry-After` (the `429` at the device's bound of 128 links) holds every new link of the device until that wait has passed; the VMs are asked as above meanwhile.
   A pass whose read of the hub's state failed or did not answer within the link phase asks for no link, and every VM is asked as above in that pass.
-  A read whose answer holds an entry outside its contract (a field missing or added, a VM ID, link or state of another form) or more than 128 entries counts as failed, so no VM is left out of it silently.
+  A read whose answer holds an entry outside its contract (a field missing or added, a VM ID, link or state of another form), more than 128 entries or two entries of one VM counts as failed, so no VM is left out of it silently and the device never chooses between two decisions of the hub.
   An answer of a new link outside its contract is a failed ask for it, so no VM is handed a code or an address of another form.
-  A code counts as handed over only when the VM's ask with it answered; a code no waiting ask took, or whose ask failed, is asked for again in the next pass unless the hub names an enrolled link of the VM.
+  A code counts as handed over only when the VM's ask with it answered; a code no waiting ask took, or whose ask failed, raised or was cancelled, is asked for again in the next pass unless the hub names an enrolled link of the VM.
+  A hub without the route of a new link (`404`) is not asked again for that VM.
   A health pass that is cancelled cancels its link phase with it, so no link is asked for after its asks are gone.
   An ask that could not even run is logged and its VM's last own answer no longer spares an ask, also when the switch is turned on later; while the switch is on it also counts as a failed ask, with the switch off nothing else changes.
   A VM that holds a link and has no answer of an own ask since the runner started, or whose last own ask failed, is asked at once, as no state of the hub spares its ask.
@@ -1201,6 +1202,9 @@ machine-id at first boot (cloud-init new instance-id).
   The unit reports every 30 s, the hub's figure, signed with the VM's key: whether the job helper answers, how many of its jobs run and the uptime (`POST /v1/guest/health`); no content of the VM; a unit that fails starts again after 30 s.
   The contracts allow exactly 30 as `report_s`: a sign-in whose answer names another period, or a link that is no UUIDv7, keeps no link and is logged as failed.
   A report whose answer names no `report_s` of the contract (none, another value or an added field) keeps the last period the hub named and logs `report_s_unreadable cause=decision_missing`; the guest decides no period.
+  The unit checks the kept link like a fresh one before its first report: a kept link whose hub, link or `report_s` is outside the contract (an older image took any positive period) or that cannot be read sends no report and sleeps no period.
+  It logs `link_unreadable cause=decision_missing`, removes the kept link and ends without failure, so the unit does not start again; the hub then reads the link `silent` and the device asks the VM itself.
+  The VM signs in again with a new code once the hub names no enrolled link of it any more, at the latest after the link's age bound of 7 days.
   A report the hub answers `429` while another request holds the VM's link lock is one failed report, and the next follows after the period.
   The answer of that read names `own_ask_max_s`, the hub's bound in seconds (`store.OWN_ASK_MAX_S`, 600; 1 to 3600 in the contract) on how long after the VM last answered an ask of the device itself the device may take `live` as its answer (rule E-76: the hub names it, the device applies it).
   A VM the hub reads `live` in a state read in time answered through the hub, and the pass starts no process for it until `own_ask_max_s` of that same answer after the VM last answered an ask of the device itself.

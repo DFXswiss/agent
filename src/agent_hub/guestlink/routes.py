@@ -60,9 +60,9 @@ async def _work[T](context: HubContext, work: Callable[[Any], T], *, device: UUI
 @router.post("/v1/device/guest-links", auth="device", right="device", feature=GUEST_HUB_LINK)
 async def post_link(context: Context, principal: ActiveDevice, body: LinkRequest) -> dict[str, Any]:
     """A new link of a work VM the device started, with its single-use code (`store.issue`)."""
-    device, now, hub = device_id(principal), context.clock(), context.config.public.origin
+    device, clock, hub = device_id(principal), context.clock, context.config.public.origin
     return await _work(
-        context, lambda connection: store.issue(connection, device, body, now=now, hub=hub), device=device
+        context, lambda connection: store.issue(connection, device, body, clock=clock, hub=hub), device=device
     )
 
 
@@ -82,19 +82,20 @@ async def get_links(context: Context, principal: ActiveDevice) -> dict[str, Any]
 @router.post("/v1/device/guest-links/end", auth="device", right="device", feature=GUEST_HUB_LINK)
 async def post_end(context: Context, principal: ActiveDevice, body: EndRequest) -> dict[str, Any]:
     """The device deleted a work VM: its live links end with it (`store.end`)."""
-    device, now = device_id(principal), context.clock()
-    return await _work(context, lambda connection: store.end(connection, device, body.vm_id, now=now), device=device)
+    device, clock = device_id(principal), context.clock
+    return await _work(
+        context, lambda connection: store.end(connection, device, body.vm_id, clock=clock), device=device
+    )
 
 
 @router.post("/v1/guest/enroll", auth="anon", right="anon", anon_limit="guest", feature=GUEST_HUB_LINK)
 async def post_enroll(context: Context, body: EnrollRequest) -> dict[str, Any]:
-    """The guest's one sign-in with its code and its own new key (`store.enroll`)."""
-    now = context.clock()
-    return await _work(context, lambda connection: store.enroll(connection, body, now=now))
+    """The guest's one sign-in with its code and its own new key (`store.enroll`, which reads the hub's clock under the
+    VM's link lock)."""
+    return await _work(context, lambda connection: store.enroll(connection, body, clock=context.clock))
 
 
 @router.post("/v1/guest/health", auth="anon", right="anon", anon_limit="guest", feature=GUEST_HUB_LINK)
 async def post_health(context: Context, body: HealthRequest) -> dict[str, Any]:
     """The guest's signed health report (`store.health`)."""
-    now = context.clock()
-    return await _work(context, lambda connection: store.health(connection, body, now=now))
+    return await _work(context, lambda connection: store.health(connection, body, clock=context.clock))

@@ -16,7 +16,9 @@ The guest of a work VM speaks to the hub itself instead of being asked by its de
    `404 not_found`, so the answer tells nobody which of the three it was. The answer names the link and how often the
    guest reports (`REPORT_S`, the hub's figure, E-76). Two sign-ins of one VM with different codes, and a sign-in and
    the VM's end, change the VM's rows one after the other under the VM's link lock (`_VM_LOCK`), never waited for: the
-   one that finds it held is `429` with `Retry-After: 1`, and the guest asks again after it.
+   one that finds it held is `429` with `Retry-After: 1`, and the guest asks again after it. Each writer reads the
+   hub's clock only once it holds that lock, so a sign-in that waited never takes a code with a time from before an
+   end or a supersession that came after the code had ended.
 3. **Health.** The guest reports every `REPORT_S` seconds (`health`, `POST /v1/guest/health`): whether its job helper
    answers, how many of its jobs run and its uptime, signed with its key over `health_text` and numbered by `seq`.
    The hub takes a report only with a valid signature (`signature_invalid`), a time within the signature gate's
@@ -58,6 +60,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.auth.gate import TIME_WINDOW_SECONDS
+from agent_hub.clock import Clock
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
@@ -180,12 +183,13 @@ def _verified(public_key: bytes, signature: str, text: bytes) -> bool:
     return True
 
 
-def issue(connection: Connection, device: UUID, body: LinkRequest, *, now: datetime, hub: str) -> dict[str, Any]:
+def issue(connection: Connection, device: UUID, body: LinkRequest, *, clock: Clock, hub: str) -> dict[str, Any]:
     """A new link of the device's work VM with its single-use code (module docstring, point 1); the count and the
-    insert under the device's issuance lock, never waited for (`_LOCK`)."""
+    insert under the device's issuance lock, never waited for (`_LOCK`), at the hub's time read under it."""
     locked = connection.execute(_LOCK, (device,)).fetchone()
     if locked is None or not locked[0]:
         raise HubError("rate_limited", headers={"Retry-After": "1"})
+    now = clock()  # under the lock: no time read before it decides anything after it
     found = connection.execute(_RECENT_COUNT, (device, now - RECENT, LINKS_MAX)).fetchone()
     if found is not None and int(found[0]) >= LINKS_MAX:
         raise HubError("rate_limited", headers={"Retry-After": str(int(RECENT.total_seconds()))})
@@ -206,8 +210,11 @@ def issue(connection: Connection, device: UUID, body: LinkRequest, *, now: datet
     return {"link": link, "code": b64u_encode(code), "expires_at": format_time(expires), "hub": hub}
 
 
-def enroll(connection: Connection, body: EnrollRequest, *, now: datetime) -> dict[str, Any]:
-    """The guest's one sign-in with its code and its own key (module docstring, point 2)."""
+def enroll(connection: Connection, body: EnrollRequest, *, clock: Clock) -> dict[str, Any]:
+    """The guest's one sign-in with its code and its own key (module docstring, point 2). The code's end is checked at
+    the hub's time read after the VM's link lock is taken (Review 2 of #2336 at 5bf70206): an end or a supersession
+    that committed before skipped the code only when that time had passed its end, and the time read here is later,
+    so the code is refused as well - never a link after the VM's end, never one that supersedes a newer link."""
     public_key = b64u_decode(body.public_key, 32)
     if not _verified(public_key, body.proof, enroll_text(body.code, body.public_key)):
         raise HubError("signature_invalid")
@@ -216,6 +223,7 @@ def enroll(connection: Connection, body: EnrollRequest, *, now: datetime) -> dic
     if found is None:
         raise HubError("not_found")
     _lock_vm(connection, found[0], found[1])
+    now = clock()  # under the lock, the time `_LIVE_OF_VM` of the end and the supersession read under it too
     row = connection.execute(_ENROLL, {"key": public_key, "now": now, "hash": code_hash}).fetchone()
     if row is None:
         raise HubError("not_found")
@@ -231,20 +239,24 @@ def _lock_vm(connection: Connection, device: UUID, vm_id: str) -> None:
         raise HubError("rate_limited", headers={"Retry-After": "1"})
 
 
-def end(connection: Connection, device: UUID, vm_id: str, *, now: datetime) -> dict[str, Any]:
+def end(connection: Connection, device: UUID, vm_id: str, *, clock: Clock) -> dict[str, Any]:
     """The device deleted the work VM `vm_id`: every live link of it ends (`deleted`), so a key copied out of the VM
     reports no more (D-2020-9: the key ends with the VM); the rows stay. Answers how many ended (0 for a VM without a
-    live link, also on a repeat). It changes the VM's rows under the VM's link lock (`_lock_vm`)."""
+    live link, also on a repeat). It changes the VM's rows under the VM's link lock (`_lock_vm`), at the hub's time
+    read under it."""
     _lock_vm(connection, device, vm_id)
+    now = clock()  # under the lock, as `enroll` reads it
     rows = connection.execute(_END, {"now": now, "device": device, "vm": vm_id}).fetchall()
     return {"ended": len(rows)}
 
 
-def health(connection: Connection, body: HealthRequest, *, now: datetime) -> dict[str, Any]:
+def health(connection: Connection, body: HealthRequest, *, clock: Clock) -> dict[str, Any]:
     """The guest's signed health report (module docstring, point 3). The write runs under the VM's link lock
     (`_lock_vm`, never waited for), which every writer of the VM's rows holds (Review 2 of #2235 at 94bde651): a report
     whose VM's lock is held is `429` with `Retry-After: 1`, and a report that writes nothing reads its link again under
-    the lock, so a link that ended or was superseded after the first read is `key_revoked`, never `nonce_replayed`."""
+    the lock, so a link that ended or was superseded after the first read is `key_revoked`, never `nonce_replayed`. The
+    write and the link's age bound take the hub's time read under the lock (Review 2 of #2336 at 5bf70206)."""
+    now = clock()  # the checks before the lock: the link's first read and the report's time
     link, oldest = UUID(body.link), now - LINK_AGE_MAX
     row = connection.execute(_KEY, (oldest, link)).fetchone()
     if row is None or row[0] is None:
@@ -262,6 +274,8 @@ def health(connection: Connection, body: HealthRequest, *, now: datetime) -> dic
     if abs(sent_at - now) > timedelta(seconds=TIME_WINDOW_SECONDS):
         raise HubError("time_skew")
     _lock_vm(connection, row[2], row[3])
+    now = clock()  # under the lock: the write and the age bound never take a time read before it
+    oldest = now - LINK_AGE_MAX
     taken = connection.execute(
         _HEALTH,
         {

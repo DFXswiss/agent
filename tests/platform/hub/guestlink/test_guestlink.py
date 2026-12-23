@@ -285,7 +285,7 @@ def test_two_issuances_at_the_bound_make_one_link(bench: Bench, monkeypatch: pyt
             connection,
             uuid.UUID(bench.device.id),
             LinkRequest(vm_kind="work", vm_id="wvm-00000023"),
-            now=bench.hub.clock(),
+            clock=bench.hub.clock,
             hub="https://agent.example.org",
         )
         busy = bench.client.post(LINKS, json={"vm_kind": "work", "vm_id": "wvm-00000024"})
@@ -302,7 +302,7 @@ def test_two_codes_of_one_vm_signed_in_at_once_leave_one_identity_and_nobody_wai
     superseded (`404`), and exactly one identity of the VM reports."""
     first, second = bench.linked(), bench.linked()
     with bench.hub.pool.connection() as connection, connection.transaction():
-        answer = store.enroll(connection, EnrollRequest.model_validate(first.enroll_body()), now=bench.hub.clock())
+        answer = store.enroll(connection, EnrollRequest.model_validate(first.enroll_body()), clock=bench.hub.clock)
         first.link = answer["link"]
         busy = bench.guest_client.post(ENROLL, json=second.enroll_body())
         assert (busy.status_code, busy.json()["error"], busy.headers["Retry-After"]) == (429, "rate_limited", "1")
@@ -368,9 +368,9 @@ def test_a_report_while_another_request_holds_the_vms_lock_never_waits_and_then_
     newer = bench.linked()
     with bench.hub.pool.connection() as connection, connection.transaction():
         if held_by == "end":
-            store.end(connection, uuid.UUID(bench.device.id), VM, now=bench.hub.clock())
+            store.end(connection, uuid.UUID(bench.device.id), VM, clock=bench.hub.clock)
         else:
-            store.enroll(connection, EnrollRequest.model_validate(newer.enroll_body()), now=bench.hub.clock())
+            store.enroll(connection, EnrollRequest.model_validate(newer.enroll_body()), clock=bench.hub.clock)
         busy = bench.guest_client.post(HEALTH, json=guest.health_body(bench.hub))
         assert (busy.status_code, busy.json()["error"], busy.headers["Retry-After"]) == (429, "rate_limited", "1")
     refused = bench.guest_client.post(HEALTH, json=guest.health_body(bench.hub))
@@ -395,9 +395,9 @@ def test_a_link_that_ends_between_the_read_and_the_lock_is_revoked_not_replayed(
             raced.append(vm_id)
             with bench.hub.pool.connection() as other, other.transaction():
                 if ended_by == "end":
-                    store.end(other, device, vm_id, now=bench.hub.clock())
+                    store.end(other, device, vm_id, clock=bench.hub.clock)
                 else:
-                    store.enroll(other, EnrollRequest.model_validate(newer.enroll_body()), now=bench.hub.clock())
+                    store.enroll(other, EnrollRequest.model_validate(newer.enroll_body()), clock=bench.hub.clock)
         plain(connection, device, vm_id)
 
     monkeypatch.setattr(store, "_lock_vm", racing)
@@ -405,6 +405,45 @@ def test_a_link_that_ends_between_the_read_and_the_lock_is_revoked_not_replayed(
     assert raced == [VM]
     assert (refused.status_code, refused.json()["error"]) == (401, "key_revoked")
     assert bench.rows("SELECT seq FROM hub.guest_link WHERE id = %s::uuid", guest.link) == [(0,)]
+
+
+@pytest.mark.parametrize("ended_by", ["end", "supersession"])
+def test_a_sign_in_that_takes_the_lock_after_its_code_ended_is_refused(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, ended_by: str
+) -> None:
+    """Defect 1 of Review 2 of #2336 at 5bf70206: a sign-in arrives one second before its code ends; before it takes
+    the VM's lock the code ends, and the VM's end (or the sign-in of a newer code of the VM) takes the lock first,
+    skips the ended code and commits. The delayed sign-in reads the hub's time under the lock: `404`, never a link
+    after the VM's end, never one that supersedes the newer link."""
+    late = bench.linked()
+    bench.hub.clock.advance(store.ENROLL_TTL.total_seconds() / 2)
+    newer = bench.linked()
+    bench.hub.clock.advance(store.ENROLL_TTL.total_seconds() / 2 - 1)  # `late` signs in one second before its end
+    plain = store._lock_vm
+    answers: list[dict[str, Any]] = []
+
+    def racing(connection: Any, device: uuid.UUID, vm_id: str) -> None:
+        if not answers:  # once: the end or the newer sign-in below takes the lock through this too
+            answers.append({})
+            bench.hub.clock.advance(2)  # `late`'s code ends while its sign-in has not taken the lock yet
+            with bench.hub.pool.connection() as other, other.transaction():
+                if ended_by == "end":
+                    answers[0] = store.end(other, device, vm_id, clock=bench.hub.clock)
+                else:
+                    body = EnrollRequest.model_validate(newer.enroll_body())
+                    answers[0] = store.enroll(other, body, clock=bench.hub.clock)
+        plain(connection, device, vm_id)
+
+    monkeypatch.setattr(store, "_lock_vm", racing)
+    refused = bench.guest_client.post(ENROLL, json=late.enroll_body())
+    assert (refused.status_code, refused.json()["error"]) == (404, "not_found")
+    enrolled = "SELECT id::text FROM hub.guest_link WHERE enrolled_at IS NOT NULL AND ended_at IS NULL"
+    if ended_by == "end":
+        assert answers == [{"ended": 1}]  # the newer code alone: `late`'s had ended
+        assert bench.rows(enrolled) == []  # no link after the VM's end
+    else:
+        assert bench.rows(enrolled) == [(answers[0]["link"],)]  # the newer link stays the VM's identity
+    assert bench.rows("SELECT count(*) FROM hub.guest_link WHERE end_reason = 'superseded'") == [(0,)]
 
 
 # --- one link per VM before the limit (Review 2, fix 3) -----------------------------------------------------------

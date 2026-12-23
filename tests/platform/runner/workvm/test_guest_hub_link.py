@@ -270,6 +270,18 @@ def test_an_entry_that_is_no_object_and_too_many_entries_fail_the_whole_read() -
     assert len(states) == service.GUEST_LINKS_MAX
 
 
+@pytest.mark.parametrize("first", ["live", "silent"])
+def test_two_entries_of_one_vm_fail_the_whole_read_in_either_order(first: str) -> None:
+    """Review 2 of #2336 at 5bf70206, defect 3: the hub names one link per work VM; two entries of one VM that
+    contradict each other (`live` and `silent`, in either order) are no answer of the contract, so the read fails
+    (`guest_links_invalid`) instead of the device keeping the last one."""
+    second = "silent" if first == "live" else "live"
+    links = [{**ENTRY, "link": LINK_A, "state": first}, {**ENTRY, "link": LINK_B, "state": second}]
+    assert service.guest_links_of({"links": links}) is None
+    with pytest.raises(HubTransportError, match="guest_links_invalid"):
+        _run(_link(Hub(**{GET: {"links": links, "own_ask_max_s": 600}})).guest_states())
+
+
 @pytest.mark.parametrize(
     ("desired", "unreadable"),
     [

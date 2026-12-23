@@ -149,7 +149,7 @@ class Run:
                     connection,
                     uuid.UUID(bench.other.id),
                     LinkRequest(vm_kind="work", vm_id=name),
-                    now=self.hub.clock(),
+                    clock=self.hub.clock,
                     hub="https://agent.example.org",
                 )
             fresh.append(Guest(code=answer["code"], vm=name))

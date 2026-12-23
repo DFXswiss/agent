@@ -312,11 +312,15 @@ def guest_grant_valid(answer: object) -> bool:
 
 def guest_links_of(answer: Mapping[str, Any]) -> list[dict[str, Any]] | None:
     """The `links` of an answer of `GET /v1/device/guest-links` when the list and every entry have the contract's form
-    (a list of at most `GUEST_LINKS_MAX` entries, each `guest_entry_valid`); None for any other form."""
+    (a list of at most `GUEST_LINKS_MAX` entries, each `guest_entry_valid`, and one entry per work VM, as the hub names
+    one link per VM: 03-api.md section 6.1); None for any other form, so two entries of one VM - the hub's decisions
+    contradicting each other - are never resolved here by keeping one (Review 2 of #2336 at 5bf70206)."""
     links = answer.get("links")
     if not isinstance(links, list) or len(links) > GUEST_LINKS_MAX:
         return None
-    return links if all(guest_entry_valid(item) for item in links) else None
+    if not all(guest_entry_valid(item) for item in links):
+        return None
+    return links if len({item["vm_id"] for item in links}) == len(links) else None
 
 
 class HubLink:
@@ -400,7 +404,8 @@ class HubLink:
         """The hub's state of the device's guest links per work VM ID (ML-06, `GET /v1/device/guest-links`): the state,
         whether the VM's guest signed in, and the answer's `own_ask_max_s` (`own_ask_of`); empty while the hub has no
         such route (`404`). The hub decides the state and the bound; this only reads them. An answer whose `links` is
-        no list or holds an entry outside its form (`guest_entry_valid`) raises, so the caller logs the read as failed
+        no list, holds an entry outside its form (`guest_entry_valid`) or names one VM twice raises (`guest_links_of`),
+        so the caller logs the read as failed
         (`guest_states_unread`) and asks for no link in that pass, never leaving a VM out silently."""
         try:
             answer = await self._env().hub.request("GET", GUEST_LINKS)

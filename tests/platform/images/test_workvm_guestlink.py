@@ -409,6 +409,33 @@ def test_the_report_loop_survives_failures_and_ends_when_the_hub_ended_the_link(
     assert errors.strip().endswith("workvm-guestlink: link_ended")
 
 
+@needs_openssl
+@pytest.mark.parametrize(
+    "kept",
+    [{"report_s": 45}, {"report_s": 0}, {"hub": HUB + "/path"}, {"link": LINK + "\n"}, None],
+    ids=["older-period", "zero-period", "hub-with-path", "link-with-a-trailing-newline", "no-json"],
+)
+def test_a_restart_with_a_kept_link_outside_its_form_reports_nothing_and_says_so(
+    guest: Guest, capsys: pytest.CaptureFixture[str], kept: dict[str, object] | None
+) -> None:
+    """Review 2 of #2336 at 5bf70206, defect 4: an older image kept any positive period in `link.json`; after a restart
+    the loop checks the kept link as a fresh one. One outside that form (here an older period, and siblings: another
+    hub, link or no JSON) sends no report, sleeps no period of its own, says so and is removed, so the VM signs in again
+    with the next code its device hands it."""
+    guest.ask(GRANT)
+    path = guest.state / "link.json"
+    link = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text("not json" if kept is None else json.dumps({**link, **kept}), encoding="utf-8")
+    capsys.readouterr()
+    slept: list[int] = []
+    guest.monkeypatch.setattr(guest.program.time, "sleep", slept.append)
+    guest.program.cmd_report()
+    assert guest.transport.bodies("/v1/guest/health") == []
+    assert slept == []
+    assert not path.exists()
+    assert "workvm-guestlink: link_unreadable cause=decision_missing" in capsys.readouterr().err
+
+
 class Unreadable(io.BytesIO):
     """The body of a refusal that cannot be read (the connection broke)."""
 

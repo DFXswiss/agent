@@ -679,7 +679,8 @@ def test_a_probe_that_cannot_run_counts_as_a_failed_ask_and_a_later_live_spares_
         return vm.id, forgotten, silent, vm.id in vms.silent
 
     vm_id, forgotten, silent, still_silent = world.run(body)
-    assert forgotten and silent
+    assert forgotten
+    assert silent
     assert not still_silent
     assert _asks(world, vm_id) == ["list", "list"]
     assert sum(line.startswith(f"runner.workvm step_failed step=health_pass workvm_id={vm_id}") for line in world.logs)
@@ -846,6 +847,77 @@ def test_a_code_no_probe_took_is_not_handed_over(world: World) -> None:
     vm_id, held = world.run(body)
     assert asked == [vm_id]
     assert not held
+
+
+def test_a_pass_cancelled_after_the_hub_gave_the_code_hands_nothing_over(world: World) -> None:
+    """Review 2 of #2336 at 5bf70206, defect 2: the pass is cancelled after the hub gave the VM's code and the phase
+    set the probe's word, before the probe ran its ask. The code counts as handed over only after that ask answered,
+    so the VM is not linked, and the next pass asks the hub for its link again and hands that code."""
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> tuple[str, bool]:
+        _linking(vms, {}, asked)
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        passes: list[asyncio.Task[None]] = []
+
+        async def giving(given: WorkVm) -> bytes | None:
+            asked.append(given.id)
+            # cancelled after the phase set the probe's word with this code, before the probe resumes to ask the VM
+            asyncio.get_running_loop().call_soon(passes[0].cancel)
+            return GRANT
+
+        vms.deps.guest_link = giving
+        passes.append(asyncio.create_task(vms.health_pass()))
+        with pytest.raises(asyncio.CancelledError):
+            await passes[0]
+        held = vm.id in vms.linked
+        _linking(vms, {}, asked)  # the next pass, with a hub that answers
+        await vms.health_pass()
+        return vm.id, held
+
+    vm_id, held = world.run(body)
+    assert not held
+    assert asked == [vm_id, vm_id]
+    assert world.guest_codes == [(vm_id, GRANT)]  # the code of the second pass alone reached the VM
+
+
+def test_a_pass_cancelled_during_the_ask_that_carries_the_code_hands_nothing_over(world: World) -> None:
+    """Review 2 of #2336 at 5bf70206, defect 2: the pass is cancelled while the VM's ask with the hub's code runs. The
+    cancellation is no failed ask, but the code was not handed over either: the VM is not linked, and the next pass
+    asks the hub for its link again and hands that code."""
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> tuple[str, bool]:
+        _linking(vms, {}, asked)
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        entered = asyncio.Event()
+        plain = vms.deps.shell_for
+
+        def hanging(_vm: WorkVm) -> Any:
+            async def shell(*_args: Any, **_kwargs: Any) -> ShellResult:
+                entered.set()
+                await asyncio.sleep(3600)  # the ask with the code has not answered yet
+                return ShellResult(0, b"[]\n", False)
+
+            return shell
+
+        vms.deps.shell_for = hanging
+        running = asyncio.create_task(vms.health_pass())
+        await entered.wait()
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+        held = vm.id in vms.linked
+        vms.deps.shell_for = plain
+        await vms.health_pass()
+        return vm.id, held
+
+    vm_id, held = world.run(body)
+    assert not held
+    assert asked == [vm_id, vm_id]
+    assert world.guest_codes == [(vm_id, GRANT)]
 
 
 def test_a_cancelled_pass_without_the_links_ends_with_its_probes(world: World) -> None:
