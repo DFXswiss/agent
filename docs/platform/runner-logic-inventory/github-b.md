@@ -16,7 +16,7 @@
 - `src/agent_runner/github/pull_update.py` | none - carries out parameters
 - `src/agent_runner/github/pulls.py` | GB-17, GB-23, GB-24, GB-25
 - `src/agent_runner/github/push.py` | GB-17, GB-26, GB-27
-- `src/agent_runner/github/quota.py` | DW-02, GB-28, GB-29, GB-30
+- `src/agent_runner/github/quota.py` | DW-02, GB-28, GB-29, GB-30, GB-50
 - `src/agent_runner/github/reach.py` | GB-31
 - `src/agent_runner/github/rebase.py` | GB-32, GB-33
 - `src/agent_runner/github/reconcile.py` | GB-34, GB-35
@@ -422,6 +422,20 @@
 - why: goes with the scheduler of GB-28.
 - adr538: P4
 - risk: medium
+
+### GB-50  How long a hold below the daemon's own budget floors lasts
+- where: `src/agent_runner/github/quota.py` `OWN_FLOOR_RECHECK_S` (126), `Budget.recheck` (528), `Budget.hold` (546); line numbers of `develop` a6bc5da
+- names: `agent_runner.github.quota:OWN_FLOOR_RECHECK_S` (listed in `tests/platform/runner_decisions/WP-30.json`, `ceiling` 18)
+- kind: threshold, schedule, fallback
+- decides: How long a request held below the daemon's own floors of GB-28 waits before the scheduler judges it again: at most 60 s instead of until the reset, because the daemon's own floors hold only while no view of the hub does (its start before the first answer, a hub out of reach, a budget the hub has no view of yet) and the next report may bring a view with lower floors (`Budget.recheck`).
+- inputs: the hub's view of the account's budget (`Budget.shared`: its `until`, `reset` and `following`), the device's clock.
+- hub knows today: its own validity of a view, `agent_hub.github_budgets.view.VALID_FOR_S`, which the device's constant copies; it decides the floors anew every `NEXT_S` (ADR-1051 section 2).
+- two devices differ: Only when the constants of the hub and the device differ between releases: a device judges a held request again earlier or later than the hub's next view would allow.
+- verdict: moves
+- why: a policy threshold and a schedule of a fallback, not a physical necessity (ADR-820 section 3, `REVIEW.md` "A device decides nothing (E-76)"): it goes with the scheduler of GB-28, and once the central executor holds the one budget of an account no device holds a request below a floor of its own.
+  Added after #2108, which brought the name; the inventory had missed it.
+- adr538: P4
+- risk: low
 
 ### GB-31  The one next step of an access refusal
 - where: `src/agent_runner/github/reach.py` `next_step`, `_missing`, `_token_step`, `_approval_url`, `check_write`, `_installed`, `fine_grained_url`, `classic_url` (104-216)

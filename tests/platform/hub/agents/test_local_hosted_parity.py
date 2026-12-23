@@ -156,6 +156,11 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "capacity/marks.py": (1, "a session's capacity mark, no admission of an action of the user"),
     "monitorops/notices.py": (1, "the delivery of a monitor notice to the hosted orchestrator's chat, no admission"),
     "sessions/starts.py": (2, "names the session a task's creating agent runs in; attribution, no admission"),
+    "orgs/access.py": (
+        1,
+        "the read-only members view names how each agent was paired (`agent_kind`: hosted, remote or local, #1811);"
+        " attribution, no admission",
+    ),
     "http/pipeline.py": (1, "the gate of `GAPS`"),
     "orgs/routes.py": (
         1,
