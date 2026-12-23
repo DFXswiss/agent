@@ -32,12 +32,13 @@ import { orgEntry } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { SendError } from '../tasks/send';
+import { TASK_TODO } from '../work/kinds';
 import type { PullRecord } from './model';
 
 /** The kind of the sealed parameters of an operation (`review.verdict` among them). */
 export const OPERATION_PARAMS = 'operation.params';
-/** The kind of the text of a to-do. */
-export const TASK_TODO = 'task.todo';
+/** The kind of the text of a person's to-do, a kind of the feature `task_todos` (named only in `work/kinds.ts`). */
+export { TASK_TODO };
 /** The type of the operation whose parameters hold the text of a review record. */
 const REVIEW_VERDICT = 'review.verdict';
 /** The type of the operation whose parameters hold the text of a session's to-do. */
