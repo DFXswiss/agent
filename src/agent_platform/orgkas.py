@@ -23,9 +23,9 @@ them is `invalid_argument` `kas_org_ambiguous`.
 - `credentials reveal-kas [--org]`: the password, for the person's own identity only - never an agent with its own
   identity (`invalid_argument` `owner_only`, checked here first) and never a session (`agent_platform.relay`
   refuses the command; the hub refuses an agent as well, `human_only`). The tool opens the record, asks the hub to
-  record the reveal (`POST /v1/orgs/{org}/kas/reveal` with the version it opened; the hub's audit row
-  `credential.reveal` holds no value) and prints the password only after that answered, only in this command's answer
-  on standard output; an error never carries it.
+  record the reveal (`POST /v1/orgs/{org}/kas/reveal` with the ID and version of the record it opened; the hub's
+  audit row `credential.reveal` holds no value) and prints the password only after that answered, only in this
+  command's answer on standard output; an error never carries it.
 - `credentials move-kas [--org]`: the caller's own `kas` record from before moves to the organization without the
   password being typed again: the tool opens it with the caller's `CK` and seals the same body under the
   organization's key (same ID, the next version), `POST /v1/orgs/{org}/kas/move`. The hub swaps the owner in one

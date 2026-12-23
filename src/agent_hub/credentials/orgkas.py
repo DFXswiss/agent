@@ -18,8 +18,8 @@ unknown or malformed organization get `404 not_found`, the rule of ADR-1892 (`ri
 - `delete(...)`: an active admin removes it (`404 not_found` without one).
 - `reveal(...)`: an active admin's client reports that it shows the password to the person (the client opens the
   record itself; the hub never sees the value). The hub writes the audit row `credential.reveal` without the value; the
-  client shows the password only after this answered. The version the client opened must be the stored one (`409
-  version_conflict` with `detail.expected`). The route admits only the person's own identity (`human_only`).
+  client shows the password only after this answered. The ID and version of the opened record must be the stored
+  ones (`409 version_conflict`, nothing audited). The route admits only the person's own identity (`human_only`).
 - `move(...)`: the owner of a user's `kas` record from before moves it to an organization it is an active admin of, in
   one statement: the same row, the same ID, its owner, version and sealed content changed together, so the user's
   record disappears exactly when the organization's is stored. The record comes sealed again by the caller's client
