@@ -754,7 +754,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Switch: `github_mirror`.
 - Amended on 2026-12-22: S3 is built in three pull requests, each behind `github_mirror`.
   S3a (#2110): the projector, its position (`gh_position`), `gh_sync_reason`, the tables of repositories, pull requests, pull events, labels, comments and A38 review records from deliveries, the comparison with `hub.core_pull` and `hub.core_review` counted by cause (`gh_compare`, `gh_count`), and the figures in the textfile.
-  Amended on 2026-12-23 (#2110): S3a projects every hooked owner's deliveries, as O-2 recommends, so switching `github_mirror` on in production waits for the owner's decision O-2.
+  Amended on 2026-12-23 (#2110): S3a projects every hooked owner's deliveries, as O-2 recommended and the owner decided yes on 2026-12-23; the mirror is compared only, and nothing is served from it before S3b binds each row to the owner whose hook may speak for it (the limit of section 4.1, a precondition of the build).
   S3b: reviews, review comments, review threads and issues, and the owner mapping of section 4.5 with the route of an organization's administrator that creates it.
   S3c: the import of section 4.6 with the timeline of every open pull request and `gh_table_scope`, paced in the background lane and counted by S0's counter.
 - Amended on 2026-12-22 (S3a, #2110): the anchor's query does not exist before S7, so S3a compares with the rows the pull reader of today writes from its reconciliation and its reads after deliveries; their `written_by` says which.
@@ -913,8 +913,9 @@ What the packages add before anything is removed:
   Reason: the stored bodies hold more than the facts, in the clear, since the decision of 2026-12-21, and ADR-1137 section 8 already reads so for the core repositories.
   What it widens: a member then reads facts of a repository that GitHub itself would not show that person; it changes E-83 from the core repositories to every hooked repository.
   The other choice: the mirror serves only the core and overview repositories, and every session read of another repository stays a request to GitHub.
-  Amended on 2026-12-23 (S3a, #2110): part of this decision is the limit of section 4.1 - a delivery is authenticated by its hook's secret alone, so an owner who holds a hook's secret can send facts naming objects of another owner and the mirror takes them.
-  Nothing is served from the mirror before S3b binds each row to the owner whose hook may speak for it, or a read verifies it, and `github_mirror` is switched on in production only after the owner has decided.
+  Amended on 2026-12-23 (S3a, #2110): the owner decided O-2 yes on 2026-12-23.
+  The limit of section 4.1 stays a precondition of the build, not a decision: a delivery is authenticated by its hook's secret alone, so an owner who holds a hook's secret can send facts naming objects of another owner and the mirror takes them.
+  Nothing is served from the mirror before S3b binds each row to the owner whose hook may speak for it, or a read verifies it; until then the mirror is only compared, behind the switch `github_mirror`, with the seven clean days of section 8 before a reader moves.
 - **O-3, organization permissions for the App, and who sends a redelivery.**
   Recommended: yes: the permissions of section 7, among them "Webhooks" at write, so the hub lists and redelivers the deliveries of an organization webhook; the hub's own executor sends the redelivery.
   What it changes: ADR-1759 says no operation asks for an organization permission, administration, members or hooks, and ADR-1937 section 4.7 calls the organization-webhook credential a new exception to E-62 and KM-36; both are the owner's to decide here.

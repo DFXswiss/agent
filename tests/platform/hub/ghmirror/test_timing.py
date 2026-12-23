@@ -44,7 +44,8 @@ CALLS = 20
 REPOS = 50
 KNOWN_REPOS = 2_000
 """The repositories the mirror holds: the 50 with pull requests and every other one of the hooked owners whose
-deliveries the hub stores (open decision O-2 as recommended: the mirror projects every repository it receives)."""
+deliveries the hub stores (O-2, decided yes by the owner on 2026-12-23: the mirror projects every repository it
+receives)."""
 PULLS = 50_000
 EVENTS = 6
 COMMENTS = 6

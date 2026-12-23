@@ -38,7 +38,8 @@ ends in the same rows - a transfer, a rename, a deletion through an `app` hook a
 `received_at` would block its row against every true fact, so it writes no row and its object gets the reason
 `future` instead; its event and labels are kept like every other delivery's.
 
-**The limit** (plan section 4.1, amendment of 2026-12-23; open decision O-2): a delivery is authenticated by its hook's
+**The limit** (plan section 4.1, amendment of 2026-12-23; a precondition of the build - O-2 itself the owner decided yes
+on 2026-12-23): a delivery is authenticated by its hook's
 secret alone, so an owner who holds a hook's secret can send facts that name objects of another owner, and the mirror
 takes them like any other. Nothing may be served from the mirror before S3b binds each row to the owner whose hook may
 speak for it, or a read verifies it; until then the mirror is only compared, and the comparison shows such rows as
