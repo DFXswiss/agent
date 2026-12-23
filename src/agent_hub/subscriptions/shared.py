@@ -107,7 +107,7 @@ OWNER_IN_ORG = (
 ID) the use names, or is that organization itself (a subscription the organization owns, ADR-1892). The mirror is
 written by the owner's client, so an organization the owner does not belong to - never did or left - never counts
 (ADR-788 section 1)."""
-FURTHER = "{c}kind = 'claude_subscription' AND NOT {c}is_primary"
+FURTHER_RECORD = "{c}kind = 'claude_subscription' AND NOT {c}is_primary"
 """The records the rule releases (`RELEASED`): a further subscription of the first program, which a use
 (`hub.subscription_use`) releases. `{c}`: the prefix of the credential's columns (`c.` or none). One of the two
 conditions of `SHAREABLE`."""
@@ -117,7 +117,7 @@ RELEASED = (
     + OWNER_IN_ORG.format(owner="c.owner_id", org="o.value")
     + ") FROM hub.subscription_use u"
     " JOIN hub.credential c ON c.id = u.credential_id AND "
-    + FURTHER.format(c="c.")
+    + FURTHER_RECORD.format(c="c.")
     + " WHERE u.orgs ?| %(orgs)s::text[] OR (u.pool AND %(pooled)s)"
     " ORDER BY c.updated_at DESC, c.id DESC"
 )
@@ -206,7 +206,7 @@ ORG_PROGRAM = (
 )
 """The organizations' subscription logins of a further program (`usable_by`): one probe of the unique index
 `credential_owner_primary` per organization and kind, at most one record each."""
-SHAREABLE = "(" + FURTHER.format(c="{c}") + " AND {used}) OR (" + ORG_HELD.format(c="{c}") + ")"
+SHAREABLE = "(" + FURTHER_RECORD.format(c="{c}") + " AND {used}) OR (" + ORG_HELD.format(c="{c}") + ")"
 """Whether `usable_by` can name a record as a subscription of another owner (a row with the source `shared` of the
 summary, whose course reads every sample of the record, `agent_hub.subscriptions.courses.shared_series`): a further
 subscription with a use (`{used}`: the SQL of whether it has one; `RELEASED` reads only records with a use), or an

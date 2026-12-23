@@ -468,7 +468,7 @@ def test_the_series_of_every_sample_are_prepared_for_exactly_the_records_the_sum
     from agent_hub.subscriptions import history, shared, store, summary  # noqa: PLC0415
     from agent_hub.subscriptions import prepared as job  # noqa: PLC0415
 
-    assert shared.FURTHER.format(c="c.") in shared.RELEASED
+    assert shared.FURTHER_RECORD.format(c="c.") in shared.RELEASED
     assert shared.ORG_HELD.format(c="") in shared.ORG_PROGRAM
     assert shared.SHAREABLE.format(c="c.", used="u.used IS NOT NULL") in job.OWNERS
     studio = Studio(desk)
