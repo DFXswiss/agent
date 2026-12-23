@@ -41,7 +41,10 @@ calls of a work VM the hub placed on another device (`agent_hub.workplace`) - th
 `call.out` and `call.close` of `agent_runner.workvm.remote`, sealed for the placement end to end, so the hub sees
 neither a kind nor a command, only fragments. Its `placement` is a row of `hub.work_placement`, and its ends are checked
 by `agent_hub.workplace.stream.admitted` instead of `admitted` below; everything else - the pairing, the credit, the
-bounds, the audit rows - is the same.
+bounds, the audit rows - is the same. The phase exists only while the switch `work_vm_anywhere` is on (`calls` of
+`parse` and `Channels.frame`): off, a frame that names it breaks the form exactly as before the phase existed
+(`FrameInvalid`, the socket closes), without a statement, so switching the switch off ends the calls of every running
+placed VM at their next frame.
 """
 
 from __future__ import annotations
@@ -104,8 +107,10 @@ class FrameInvalid(ValueError):
     """A `run.*` frame that breaks the form: the socket is closed like for any invalid frame."""
 
 
-def parse(frame: Mapping[str, Any]) -> tuple[str, UUID, str, str]:
-    """`(type, placement, phase, role)` of a device's `run.*` frame, its other fields checked (`FrameInvalid`)."""
+def parse(frame: Mapping[str, Any], *, calls: bool = False) -> tuple[str, UUID, str, str]:
+    """`(type, placement, phase, role)` of a device's `run.*` frame, its other fields checked (`FrameInvalid`). The
+    phase `calls` is a phase only with `calls` (the switch `work_vm_anywhere` on); otherwise it breaks the form like any
+    unknown phase."""
     if not isinstance(frame, Mapping):
         raise FrameInvalid("frame")
     kind = frame.get("type")
@@ -120,6 +125,8 @@ def parse(frame: Mapping[str, Any]) -> tuple[str, UUID, str, str]:
         raise FrameInvalid("keys")
     placement, phase, role = frame["placement"], frame["phase"], frame["role"]
     if not isinstance(placement, str) or not _UUID.fullmatch(placement) or phase not in PHASES or role not in ROLES:
+        raise FrameInvalid("fields")
+    if phase == CALLS and not calls:
         raise FrameInvalid("fields")
     if kind == "run.data" and (
         not isinstance(frame["data"], str) or not _DATA.fullmatch(frame["data"]) or not isinstance(frame["more"], bool)
@@ -166,9 +173,12 @@ class Channels:
         self.clock = clock
         self.transfers: dict[tuple[UUID, str], Transfer] = {}
 
-    async def frame(self, sink: Sink, frame: Mapping[str, Any], *, admit: Admit, audit: Audit) -> None:
-        """Handle one `run.*` frame of `sink`'s device (`FrameInvalid` for a frame that breaks the form)."""
-        kind, placement, phase, role = parse(frame)
+    async def frame(
+        self, sink: Sink, frame: Mapping[str, Any], *, admit: Admit, audit: Audit, calls: bool = False
+    ) -> None:
+        """Handle one `run.*` frame of `sink`'s device (`FrameInvalid` for a frame that breaks the form; the phase
+        `calls` only with `calls`, the switch `work_vm_anywhere` on)."""
+        kind, placement, phase, role = parse(frame, calls=calls)
         if kind == "run.open":
             await self._open(sink, placement, phase, role, admit=admit, audit=audit)
             return

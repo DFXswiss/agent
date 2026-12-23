@@ -6,19 +6,22 @@ The real hub on a uvicorn server with device sockets of `websockets` clients (`G
 `B`, which accepts and boots it. Then `A` opens the source's end of the phase `calls`, the hub hints `B` (`work.call`
 with the placement's ID only), `B` joins, and the frames pass between the two sockets; the audit names the work
 placement. An end of a device the placement does not name in that role, of a placement that does not run (before its
-start, after its cancel, past its lease) and of the phase of a run is `not_found`; the switch `work_vm_anywhere` gates
-only new placements, so a running placement keeps its calls after it went off. Every HTTP call made while the ends wait
-answers within 100 ms.
+start, after its cancel, past its lease) and of the phase of a run is `not_found`. The phase exists only while the
+switch `work_vm_anywhere` is on: off, a frame of it closes the socket as an invalid frame, as before the phase existed,
+without a statement or a hint - also for a running placement, whose calls the switch thus ends. Every HTTP call made
+while the ends wait answers within 100 ms.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from typing import Any
 from uuid import UUID
 
 import pytest
+from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import ClientConnection
 
 from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
@@ -161,15 +164,46 @@ def test_a_placement_that_ended_or_whose_lease_ran_out_takes_no_end(
     assert _next(source, "run.")["reason"] == "not_found"
 
 
+def _closed_code(socket: ClientConnection, timeout: float = 10) -> int | None:
+    """The close code the hub ended `socket` with (frames before the end are skipped)."""
+    deadline = time.monotonic() + timeout
+    with pytest.raises(ConnectionClosed) as ended:  # noqa: PT012 - the frames before the end are read in the loop
+        while True:
+            socket.recv(timeout=max(deadline - time.monotonic(), 0.01))
+    return None if ended.value.rcvd is None else ended.value.rcvd.code
+
+
+def _types_within(socket: ClientConnection, seconds: float) -> list[str]:
+    """The types of every frame the socket gets within `seconds`."""
+    found: list[str] = []
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            found.append(str(json.loads(socket.recv(timeout=max(deadline - time.monotonic(), 0.01))).get("type")))
+        except TimeoutError:
+            break
+    return found
+
+
 @pytest.mark.parametrize("switches", [True], indirect=True)
-def test_a_running_placement_keeps_its_calls_with_the_switch_off(hub: HubHarness, live: LiveHub, scene: Moves) -> None:
-    """The switch gates only new placements: a placement made while it was on (recorded here directly, as the switch
-    off makes none) is served like any other, and its source's end is admitted and hints the target."""
+@pytest.mark.parametrize("kind", ["run.open", "run.data"])
+def test_with_the_switch_off_the_phase_calls_is_an_invalid_frame_as_before(
+    hub: HubHarness, live: LiveHub, scene: Moves, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """`work_vm_anywhere` off: a frame of the phase `calls` is treated exactly as before the phase existed - it breaks
+    the form and the hub closes the socket (1008) - without a statement of either check and without a hint, also for a
+    running placement made while the switch was on (recorded here directly, as the switch off makes none). So switching
+    the switch off ends the calls of every running placed VM; its placement is still served by the existing cancel
+    path."""
+    checked: list[str] = []
+    monkeypatch.setattr(workstream, "admitted", lambda *_args, **_kwargs: checked.append("work"))
+    monkeypatch.setattr(stream, "admitted", lambda *_args, **_kwargs: checked.append("run"))
     _, session = scene.task(state="working")
     seq = scene.desk.rows(
         "INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, disk_mib, created_at,"
-        " expires_at, retry_at, closed_at) VALUES (%s, 1, %s, 'work', 1, 4096, 20480, %s, %s, %s, %s) RETURNING seq",
+        " expires_at, retry_at, closed_at) VALUES (%s, %s, %s, 'work', 1, 4096, 20480, %s, %s, %s, %s) RETURNING seq",
         session,
+        f"{1:016x}",
         scene.short.id,
         scene.now(),
         scene.now(),
@@ -194,10 +228,50 @@ def test_a_running_placement_keeps_its_calls_with_the_switch_off(hub: HubHarness
     )
     source = _socket(live, _key(scene, scene.short))
     target = _socket(live, _key(scene, scene.room))
-    _send(source, "run.open", placement, "source", phase=PHASE)
-    assert _next(target, workstream.HINT)["placement_id"] == placement
-    _send(target, "run.open", placement, "target", phase=PHASE)
-    assert _next(source, "run.")["type"] == "run.paired"
+    extra = {"data": "c2VhbGVk", "more": False} if kind == "run.data" else {}
+    _send(source, kind, placement, "source", phase=PHASE, **extra)
+    assert _closed_code(source) == 1008
+    assert workstream.HINT not in _types_within(target, 1.0)
+    assert checked == []
+    assert (UUID(placement), PHASE) not in stream.CHANNELS.transfers
+    cancelled = scene.fleet.client(scene.short).post(CANCEL, json={"placement_id": placement, "reason": "released"})
+    assert cancelled.json()["state"] == "cancelled"
+
+
+@pytest.mark.parametrize("calls", [False, True])
+def test_the_phase_calls_parses_only_with_the_switch_on(calls: bool) -> None:
+    """`stream.parse` and `Channels.frame` without `calls` refuse the phase like any unknown phase, before any check;
+    with it the frame parses and its end is checked."""
+    frame = {"type": "run.open", "placement": "0193002d-0000-7000-8000-0000000000d1", "phase": PHASE, "role": "source"}
+    checked: list[str] = []
+
+    async def admit(device: UUID, placement: UUID, phase: str, role: str) -> bool:
+        checked.append(phase)
+        return False
+
+    async def audit(*_args: Any) -> None:
+        return None
+
+    class Sink:
+        def __init__(self) -> None:
+            self.device_id = UUID(int=1)
+            self.close_code: int | None = None
+            self.frames: list[str] = []
+
+        def offer_data(self, text: str) -> bool:
+            self.frames.append(text)
+            return True
+
+    if not calls:
+        with pytest.raises(stream.FrameInvalid):
+            stream.parse(frame)
+        with pytest.raises(stream.FrameInvalid):
+            asyncio.run(stream.Channels().frame(Sink(), frame, admit=admit, audit=audit))
+        assert checked == []
+        return
+    assert stream.parse(frame, calls=True)[2] == PHASE
+    asyncio.run(stream.Channels().frame(Sink(), frame, admit=admit, audit=audit, calls=True))
+    assert checked == [PHASE]
 
 
 @pytest.mark.parametrize(("phase", "role"), [("workspace", "source"), ("result", "target"), (PHASE, "observer")])

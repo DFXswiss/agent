@@ -66,7 +66,8 @@ class Device:
         """A frame of this device's runner to the hub."""
         assert len(text.encode()) <= MAX_FRAME_BYTES
         self.hub.frames.append(json.loads(text))
-        await self.hub.channels.frame(self, json.loads(text), admit=self.hub.admit, audit=self.hub.audit)
+        frame = json.loads(text)
+        await self.hub.channels.frame(self, frame, admit=self.hub.admit, audit=self.hub.audit, calls=True)
 
     def offer_data(self, text: str) -> bool:
         """A frame of the hub to this device's socket, read by its runner in order."""

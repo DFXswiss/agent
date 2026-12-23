@@ -15,9 +15,11 @@ as is a run's attempt (another table) - the answer never tells which.
 (`work.call {placement_id}`, content-free) so its end joins within the pairing time (`PAIR_SECONDS`). A target holds no
 end while nobody calls, so a device's socket keeps its places (`ENDS_PER_SOCKET`) for the transfers that run.
 
-The switch `work_vm_anywhere` gates only new placements (`agent_hub.workplace.store`), not this check: a placement made
-while it was on keeps its calls after it went off until it ends, as its report and cancel routes do, so the switch never
-strands a running VM.
+**The switch.** The phase `calls` exists only while the switch `work_vm_anywhere` is on (`agent_hub.runplace.stream`,
+`calls`): off, a frame that names it breaks the form as before the phase existed - the socket closes, no statement runs
+and no hint is sent. Switching the switch off therefore ends the calls of every running placed VM: the source's calls
+fail, and its placement is ended by the existing paths (`POST /v1/device/work-placements/cancel` of the VM's release or
+stop or of the session's end, `source_gone`, or the lease), while the report and cancel routes keep serving it.
 
 ADR-1191: one statement over the primary key of `hub.work_placement`, in a worker thread of the socket that opened the
 end; no statement per fragment.

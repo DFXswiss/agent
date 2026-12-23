@@ -48,7 +48,7 @@ from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.events import watched as watched_kinds
 from agent_hub.events.notify import Appended
-from agent_hub.features import PLACED_TEST_RUNS
+from agent_hub.features import PLACED_TEST_RUNS, WORK_VM_ANYWHERE
 from agent_hub.http import timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
@@ -560,9 +560,11 @@ class StreamService:
 
     async def _admit_call_end(self, device: UUID, placement: UUID, role: str) -> bool:
         """Whether an end may join a placed work VM's calls stream (`agent_hub.workplace.stream.admitted`), one
-        statement in a worker thread. The switch `work_vm_anywhere` gates only new placements, not this check (a
-        running VM placed while it was on keeps its calls). A source's end hints the target (`work.call`), whose runner
-        then joins its end within the pairing time; the hint carries the placement's ID only."""
+        statement in a worker thread; never while the switch `work_vm_anywhere` is off (no statement; `on_frame`
+        refuses the phase before already). A source's end hints the target (`work.call`), whose runner then joins its
+        end within the pairing time; the hint carries the placement's ID only."""
+        if not self.context.config.features.enabled(WORK_VM_ANYWHERE):
+            return False
         try:
             target = await asyncio.to_thread(
                 self._transaction,
@@ -615,7 +617,13 @@ class StreamService:
 
         async def on_frame(frame: Any) -> None:
             runplace_store.served(self.context.clock())
-            await runstream.CHANNELS.frame(socket, frame, admit=self._admit_run_end, audit=self._audit_run_stream)
+            await runstream.CHANNELS.frame(
+                socket,
+                frame,
+                admit=self._admit_run_end,
+                audit=self._audit_run_stream,
+                calls=self.context.config.features.enabled(WORK_VM_ANYWHERE),
+            )
 
         sender = asyncio.create_task(socket.send_loop())
         receiver = asyncio.create_task(socket.receive_loop(window, on_heartbeat, on_frame))
