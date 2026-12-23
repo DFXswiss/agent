@@ -93,7 +93,7 @@ FILES_UNREADABLE = (
 NO_PULL = "The pull request does not exist."
 DRAFT_POINTER = "/params/draft"
 PULL = "pull"
-_SEEN: ContextVar[dict[str, Any] | None] = ContextVar("text_gate_seen", default=None)
+_SEEN: ContextVar[dict[str, dict[str, Any] | None] | None] = ContextVar("text_gate_seen", default=None)
 """GitHub's answer of the pull request within one pre-check (`checked`, ADR-2032 pull request B): the text rule, the
 Ready target and the facts of the label `ci` each read the same pull request, so it is read once and handed on."""
 READY_UNREADABLE = (

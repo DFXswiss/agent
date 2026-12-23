@@ -5359,6 +5359,7 @@
    "/properties/value/anyOf/1/maximum": "integer"
   },
   "contracts/api/device-core-pull.response.json": {
+   "/$defs/facts/properties/number/maximum": "integer",
    "/$defs/pull/properties/number/maximum": "integer"
   },
   "contracts/api/device-ci-placements-poll-post.request.json": {
