@@ -5,10 +5,11 @@ A change of a topic's workflow (`topic workflow`) and the archive of a status (`
 is stored; the hub's job moves the tasks to their new statuses after the request. `topic move` (`GET
 /v1/orgs/{org}/topics/{topic}/workflow/move`) shows that move: `running`, `done` or `failed` with its reason, when the
 last change or retry was made and when the move ended, how many steps failed in a row, the tasks the job moved and
-those still to move (counted up to `PENDING_MAX`, `pending_more` beyond; the three null for an account that does not
-read every workgroup of the organization); `outcome` says what that means now.
+those still to move (counted up to `PENDING_MAX`, `pending_more` beyond); `outcome` says what that means now.
 `--wait SECONDS` (0 to `WAIT_MAX`) asks again every `POLL_SECONDS` while the move runs, until it ended or the seconds
-passed (`timed_out`: it still runs then). A topic that never had a move answers `move` null.
+passed (`timed_out`: it still runs then). A topic that never had a move answers `move` null, and so does every topic
+for an account that does not read every workgroup of the organization (invariant 2 of ADR-906: a move exists only when
+a change left a task to move).
 
 `topic move-retry` (`POST …/workflow/move/retry`) takes a move that ended `failed` up again for the job, under the
 person of the account (an admin of the organization); it answers as `topic move` does, with `retried` true, and takes
@@ -41,9 +42,6 @@ STATES = ("running", "done", "failed")
 REASONS = (None, "attempts_exhausted")
 """Why a move ended `failed` (`org-topic-move.response.json`), None for any other state."""
 FIELDS = ("state", "requested_at", "finished_at", "attempts", "reason", "moved", "pending", "pending_more")
-FIGURES = ("moved", "pending", "pending_more")
-"""The counts of the move, all null for an account that does not read every workgroup of the organization (invariant 2
-of ADR-906: no count tells of a task a person cannot read)."""
 PENDING_MAX = 100
 """The tasks still to move the hub counts at most; `pending_more` says that more are left."""
 WAIT_MAX = 600
@@ -62,7 +60,6 @@ def _checked(found: object) -> dict[str, Any] | None:
         return None
     if not isinstance(found, dict) or set(found) != set(FIELDS):
         raise unverified("response_invalid")
-    figures = tuple(found[name] for name in FIGURES)
     if (
         found["state"] not in STATES
         or found["reason"] not in REASONS
@@ -70,10 +67,7 @@ def _checked(found: object) -> dict[str, Any] | None:
         or not _count(found["attempts"])
         or not isinstance(found["requested_at"], str)
         or not (found["finished_at"] is None or isinstance(found["finished_at"], str))
-    ):
-        raise unverified("response_invalid")
-    if figures != (None, None, None) and (
-        not _count(found["moved"])
+        or not _count(found["moved"])
         or not _count(found["pending"])
         or found["pending"] > PENDING_MAX
         or not isinstance(found["pending_more"], bool)
@@ -110,12 +104,9 @@ def _retried(account: Account, org: str, topic: str) -> dict[str, Any]:
 def outcome(found: dict[str, Any] | None) -> str | None:
     """What the move means for the topic's tasks now: None (the topic never had one), `running`, `failed` while a
     failed move left tasks to move, `pending` while tasks are left whatever else the state says, else `done` - also a
-    failed move whose tasks were all moved by now (a person moved them, or a later change). Without the figures (an
-    account that does not read every workgroup) the state alone."""
+    failed move whose tasks were all moved by now (a person moved them, or a later change)."""
     if found is None:
         return None
-    if found["pending"] is None:
-        return str(found["state"])
     if found["state"] == "running" or (found["state"] == "failed" and found["pending"]):
         return str(found["state"])
     return "pending" if found["pending"] else "done"
