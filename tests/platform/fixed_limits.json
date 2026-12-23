@@ -2029,6 +2029,19 @@
   "src/agent_hub/webhooks/relay.py": {
    "PASS_LIMIT": "page"
   },
+  "src/agent_hub/ghmirror/facts.py": {
+   "MAX_NAME": "size"
+  },
+  "src/agent_hub/ghmirror/figures.py": {
+   "MAX_DELIVERIES": "page"
+  },
+  "src/agent_hub/ghmirror/totals.py": {
+   "NAMES_MAX": "answer",
+   "ROWS_MAX": "answer"
+  },
+  "src/agent_hub/ghmirror/projector.py": {
+   "PASS_LIMIT": "page"
+  },
   "src/agent_hub/webhooks/routes.py": {
    "MAX_BODY": "size"
   },
@@ -3908,6 +3921,9 @@
   "contracts/audit/consumption.price_added.json": {
    "/properties/price_id/maximum": "integer"
   },
+  "contracts/audit/ghmirror.rebuild.json": {
+   "/properties/position/maximum": "integer"
+  },
   "contracts/audit/github.enablement.json": {
    "/properties/added/maximum": "answer",
    "/properties/removed/maximum": "answer",
@@ -4681,10 +4697,20 @@
    "/properties/hooks/maxItems": "page"
   },
   "contracts/api/platform-github-mirror.response.json": {
+   "/$defs/differences/items/properties/count/maximum": "integer",
+   "/$defs/differences/maxItems": "answer",
    "/properties/gaps/items/properties/http_status/maximum": "integer",
    "/properties/gaps/maxItems": "page",
    "/properties/hooks/items/properties/reasons/maxItems": "answer",
-   "/properties/hooks/maxItems": "answer"
+   "/properties/hooks/maxItems": "answer",
+   "/properties/mirror/properties/behind/maximum": "integer",
+   "/properties/mirror/properties/deliveries/items/properties/count/maximum": "integer",
+   "/properties/mirror/properties/deliveries/maxItems": "page",
+   "/properties/mirror/properties/position/maximum": "integer",
+   "/properties/mirror/properties/reasons/items/properties/count/maximum": "integer",
+   "/properties/mirror/properties/reasons/maxItems": "answer",
+   "/properties/mirror/properties/ties/items/properties/count/maximum": "integer",
+   "/properties/mirror/properties/ties/maxItems": "answer"
   },
   "contracts/audit/github_hook.create.json": {
    "/properties/app_id/maximum": "integer",
