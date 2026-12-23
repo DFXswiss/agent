@@ -401,13 +401,14 @@ def reads_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
 
 
 def writes_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
-    """What the parameters add to write: `DRAFT` for a draft change of `github.update_pull_request`, `GATE` for labels
-    of it that name `ci` (the dispatch of the gate, `pull_update.start_gate`)."""
+    """What the parameters add to write: `DRAFT` for `draft` true of `github.update_pull_request` (the device turns a
+    pull request into a draft; `draft` false is the hub's Ready since WP-29b, ADR-1939, and the device writes nothing
+    for it), `GATE` for labels of it that name `ci` (the dispatch of the gate, `pull_update.start_gate`)."""
     from agent_runner.github.label_names import has_ci  # noqa: PLC0415 - app is imported early
 
     if op_type != "github.update_pull_request":
         return frozenset()
-    found = DRAFT if "draft" in params else frozenset()
+    found = DRAFT if params.get("draft") is True else frozenset()
     return found | GATE if has_ci(params.get("labels")) else found
 
 
