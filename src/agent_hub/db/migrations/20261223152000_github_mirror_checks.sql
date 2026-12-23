@@ -1,4 +1,4 @@
--- 20261223120050_github_mirror_checks: the mirror of a head's check runs, commit statuses and workflow runs (ADR-2032 S4)
+-- 20261223152000_github_mirror_checks: the mirror of a head's check runs, commit statuses and workflow runs (ADR-2032 S4)
 -- requires: 20261222201947_github_mirror
 --
 -- Work package S4 of ADR-2032 (`agent_hub.ghmirror`, docs/platform/github-request-inventory.md sections 4.1 and 8
