@@ -563,13 +563,15 @@ def test_a_merged_text_goes_inline_into_the_tree_without_a_blob_of_its_own() -> 
 
 def test_the_trees_of_the_tip_and_the_line_are_read_by_their_commits_alone() -> None:
     """ADR-2032: the tip's tree and the trees of the replayed commits come from one listing of each commit
-    (`merge_base.commit_tree`, `GET /git/trees/{commit}?recursive=1`); no `GET /git/commits/{sha}` comes before them."""
+    (`merge_base.commit_tree`, `GET /git/trees/{commit}?recursive=1`); no `GET /git/commits/{sha}` comes before them.
+    Each commit the rebase reads - the tip, the merge base and both replayed commits - is listed exactly once, in
+    this order: the tip's files and the first commit as the second one's parent come from the client's kept answer."""
     git, c = top_line()
     run(git)
     tip = git.refs[(UPSTREAM, "develop")]
     assert not [seen for seen in git.seen if seen.startswith(f"GET /repos/{FORK}/git/commits/")]
-    assert f"GET /repos/{FORK}/git/trees/{tip}" in git.seen
-    assert f"GET /repos/{FORK}/git/trees/{c['c2']}" in git.seen
+    listed = [seen for seen in git.seen if "/git/trees/" in seen]
+    assert listed == [f"GET /repos/{FORK}/git/trees/{sha}" for sha in (tip, c["base"], c["c1"], c["c2"])]
 
 
 def test_a_text_github_refuses_inline_goes_as_a_blob() -> None:
