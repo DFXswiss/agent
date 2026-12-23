@@ -483,7 +483,7 @@ def test_an_ended_link_is_removed_and_one_a_newer_sign_in_wrote_stays(guest: Gue
     assert path.read_text(encoding="utf-8") == newer
 
 
-def _gone(path: Path) -> None:
+def _removed(path: Path) -> None:
     path.unlink()
 
 
@@ -500,7 +500,7 @@ def _directory(path: Path) -> None:
 @pytest.mark.parametrize(
     ("meanwhile", "line", "stays"),
     [
-        (_gone, "workvm-guestlink: link_gone", False),
+        (_removed, "workvm-guestlink: link_gone", False),
         (_unreadable, "workvm-guestlink: link_kept error=JSONDecodeError", True),
         (_directory, "workvm-guestlink: link_kept error=IsADirectoryError", True),
     ],
