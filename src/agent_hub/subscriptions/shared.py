@@ -352,7 +352,7 @@ FURTHER = (
     " AND NOT f.is_primary LIMIT 1)"
 )
 """Over a use `u` (`CANDIDATES`): its record when it is a further `claude_subscription`, with its owner - one probe of
-the primary key of `hub.credential` per use, so a branch that stops at its `LIMIT` reads no further record (a join the
+the primary key of `hub.credential` per use read, so no record is read beyond the uses a branch reads (a join the
 planner could build as a hash over every record would read them all)."""
 SERVED = "ARRAY(SELECT q.org::text UNION SELECT a.org_id::text" + PAIRS + " AND o.id = q.org)"
 """Over a private organization `q.org`: it and every organization of its pairs by the rule alone (`PAIRS`, no device
@@ -376,14 +376,16 @@ served organizations its owner is an active member of (or is), every record whos
 pool (counted whether or not the pool is granted, so at least as many as any decision sees), and the served
 organizations' own records of the second program (`access.ORG_RECORDS`, at most one each), each record once.
 
-What one count reads: each of the three branches stops at `over` records (its own `LIMIT`), so the heap rows it
-reads, the rows the `UNION` removes duplicates from (at most three times `over`) and the result stay bounded whatever
-the volume; the count is capped at `over` (`LEAST`). It is exact up to `over`: the records of one branch are distinct,
-so a branch cut at `over` already reaches the cap, and with no branch cut the union is the whole set, a record found by
-two branches counted once. The named releases are found by the index `subscription_use_orgs` - its bitmap collects the
-matching index entries of the served organizations before the heap is read, entries and not rows -, the pool's records
-by a scan of `hub.subscription_use` that stops at `over` of them (with fewer it reads the table, one row per further
-record), the records of the second program by `credential_owner_primary`."""
+What one count reads: each of the three branches returns at most `over` records (its own `LIMIT`), so the rows the
+`UNION` removes duplicates from stay at most three times `over` and the count is capped at `over` (`LEAST`). It is
+exact up to `over`: the records of one branch are distinct, so a branch cut at `over` already reaches the cap, and with
+no branch cut the union is the whole set, a record found by two branches counted once. A branch's `LIMIT` counts the
+records that pass its conditions, not the rows it reads, so three reads stay unbounded whatever the plan: the named
+releases read every use that names a served organization until `over` of them pass the membership condition - a use
+whose owner is no active member of the organization it names (a stale release) is read, its record probed by its key
+(`FURTHER`) and its membership checked, and counts nothing; where the index `subscription_use_orgs` is used, its bitmap
+collects every matching entry first; and the pool's records read every use until `over` of them are in the pool (with
+fewer, the whole table). The records of the second program are at most one per served organization."""
 _NOTED: dict[str, bool] = {}
 """The verdict of `withheld` this process logged last per private organization (`_note`): only a change is logged,
 never one per request. It decides nothing: every reading counts again (module docstring)."""
