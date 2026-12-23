@@ -1734,6 +1734,16 @@ audit row.
     Written only by `agent_hub.records.store.insert_record`, with its findings and to-dos in one transaction; nothing calls it while the switches `pull_records`, `task_todos`, `finding_classes` and `records_decide` are off.
     Append-only (`hub.refuse_change()`, E-66): a newer record of a kind at a head stands beside the older one; the uniqueness of the review record of a run and head replaces the claim of the one review comment of a head (ADR-1145).
     Exported with its organization.
+    `pull_id` NULL → `pull_record_pull` (migration `20261223213000_pull_record_pull`): a record of a pull request outside the core repositories names its row instead of a repository; CHECK `pull_record_place` exactly one of `repo_id` and `pull_id`.
+    Unique (`pull_id`, `head_sha`, `run`) WHERE `kind` = `review` (`pull_record_outside_review`); index (`pull_id`, `head_sha`, `kind`, `at`, `id`) (`pull_record_outside_head`) and (`pull_id`, `at`, `id`) (`pull_record_outside_by_pull`), both WHERE `pull_id` IS NOT NULL.
+- Table: `pull_record_pull` **(new, [pull request records](../pull-request-records.md), last step)**
+  - Columns: `id` PK, `org_id`, `wg_id`, `repo` (`owner/name` in lower case), `number`, `head_sha`, `task_id` → `task`, `head_at`, `open_blockers` and `todos_left` integer NOT NULL default 0 (each CHECK >= 0), `created_at`, `updated_at`
+  - Keys: unique (`org_id`, `repo`, `number`) (`pull_record_pull_key`)
+  - Notes: since migration `20261223213000_pull_record_pull`: one pull request outside the core repositories of one organization, behind the switch `pull_records_all_repositories`.
+    Written only from the involvement rows of `github.create_pull_request` and `github.push` a device registers (`agent_hub.records.outside.note`), never from a review: head and task as the device names them, an older registration that arrives later changes nothing (`head_at`).
+    The counts are changed by `agent_hub.records.store.insert_record` in the transaction of a review record, and by a new head; no read counts.
+    Never deleted; every change is kept in `row_history` (trigger `pull_record_pull_history`, E-66), a change of `updated_at` alone keeps no version.
+    Exported with its organization.
 - Table: `pull_finding` [AO] **(new, [pull request records](../pull-request-records.md))**
   - Columns: (`record_id` → `pull_record`, `position` smallint 1 to 50) PK, `org_id`, `class` (`merge_blocker`, `task_todo`, `hint`), `harm` NULL (`build`, `regression`, `security`, `data`, `money`, `rule`, `false_rule`), `todo_id` NULL → `task_todo_item`
   - Keys: CHECK `harm` set exactly for a `merge_blocker` (`pull_finding_harm`), `todo_id` only on a `task_todo` (`pull_finding_todo`)
@@ -1746,6 +1756,7 @@ audit row.
   - Notes: since the same migration: one to-do of a task, its text a sealed event of the workgroup whose reference is the row's ID; written only by `agent_hub.records.store` (a review's to-dos in the transaction of its record), each change of its state with `task.open_todos` in one transaction, the task's row first.
     Never deleted; every change of a watched column is kept in `row_history` (trigger `task_todo_item_history`, E-66).
     Exported with its organization.
+    `pull_id` NULL → `pull_record_pull` (migration `20261223213000_pull_record_pull`): a review's to-do of a pull request outside the core repositories names its row instead of `repo_id`; CHECK `task_todo_item_review` names exactly one of the two for a review's to-do, none otherwise; index (`pull_id`, `id`) WHERE `pull_id` IS NOT NULL (`task_todo_item_outside`).
 - Table: `core_pull_ignore` **(new, ADR-1035 amendment 1 as ADR-1137 re-keys it)**
   - Columns: `id` PK, `org_id`, `user_id`, `core_pull_id` → `core_pull`, `created_at`, `removed_at` NULL, `removed_by` NULL (both or neither)
   - Keys: UNIQUE (`user_id`, `core_pull_id`) WHERE `removed_at` IS NULL

@@ -107,7 +107,8 @@ def _names_pull_request(name: str) -> bool:
     if name.startswith(("pull_record", "pull_finding")) or name == "task_todo_item_pull":
         # the records of a core pull request, their findings and the index of the to-dos a pull request left, in the
         # clear facts of the owner's order of 2026-12-23 (docs/platform/pull-request-records.md, migration
-        # 20261223134000_pull_records); each names a pull request of a listed core repository, their texts are sealed
+        # 20261223134000_pull_records); each names a pull request of a listed core repository, their texts are sealed;
+        # `pull_record_pull` and its indexes the pull requests outside them (migration 20261223213000_pull_record_pull)
         return False
     if name.startswith("pr_fix") or name == "pull_id":
         # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of
