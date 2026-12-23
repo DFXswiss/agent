@@ -350,7 +350,9 @@ It keeps the App's webhook on an `owner` hook; its only deadline is the one betw
   Check: the list shows both `owner` hooks of the main organization active, the older one with its `retired_at`.
   The new hook without a delivery raises no alarm `agent-hub-github-hook-silent` while the older one still receives the App's deliveries, because the alarm takes the newest delivery of all active `owner` hooks of the owner.
   Way back: none that stops the deadline; step 3a follows within the day.
-  A pause past the deadline is the one failure of the whole order: every delivery of the App's webhook is then refused with the reason `signature` until step 3a is done, the alarm `agent-hub-github-hook-silent` fires at once (the new hook was created more than 30 minutes before), and the reader's reconciliation of §2.1 keeps the listed repositories current meanwhile.
+  A pause past the deadline is the one failure of the whole order: every delivery of the App's webhook is then refused with the reason `signature` until step 3a is done, and the reader's reconciliation of §2.1 keeps the listed repositories current meanwhile.
+  Its check, in every allowed order: the refusals by reason show `signature` growing on the day of the deadline; such a refused delivery is counted only, never stored.
+  The alarm `agent-hub-github-hook-silent` fires too, at the older hook's `retired_at`, while an executor reports open pull requests of the main organization, because step 4 comes only after step 3a and the new hook has no delivery before it.
 - **Step 3a:** The App's webhook (the App's owner, at GitHub, the App's settings → Webhook, within the day of step 3 and before the older hook's `retired_at`): the secret of step 3.
   The people of steps 3 and 3a may differ; this is the only deadline of the order.
   Check, within minutes: the older `owner` hook's `last_delivery_at` stops moving, the new `owner` hook's moves (its target query shows `integration`, and `organization` too once step 4 is done), and no new `signature` refusal appears.
@@ -358,8 +360,8 @@ It keeps the App's webhook on an `owner` hook; its only deadline is the one betw
   Way back: a new `owner` hook of the main organization (step 3 again), whose secret goes into the App's webhook and, once step 4 is done, into the organization webhook within its day.
   A pause of a week: harmless; the state is today's with a new secret.
 - **Step 4:** The main organization's organization webhook (the organization's owner, at GitHub, the organization's Settings → Webhooks → Add webhook): URL `<hub origin>/v1/github/webhooks`, content type JSON, the secret of step 3, "Send me everything", active.
-  It may come before or after step 3a and has no deadline of its own.
-  Check: GitHub's `ping` of the new webhook is answered `200`, the list shows the new `owner` hook with a `last_delivery_at`, and the target query of that hook shows `organization`.
+  It comes only after step 3a's check holds, so the organization webhook's deliveries never hide a missed step 3a from the alarm; it has no deadline of its own.
+  Check: GitHub's `ping` of the new webhook is answered `200`, and the target query of the new `owner` hook shows `organization`; its `last_delivery_at` moves since step 3a already, so it proves nothing here.
   Way back: delete the organization webhook at GitHub.
   A pause of a week: harmless.
   From here on every event of the main organization that both webhooks send reaches the hub twice, each copy signed by an `owner` hook of the main organization.
@@ -393,7 +395,8 @@ It keeps the App's webhook on an `owner` hook; its only deadline is the one betw
 
 - **Step 5:** The App's webhook moves to the `app` hook (the App's owner, at GitHub, the App's settings → Webhook): the secret of step 2, or of a new `app` hook made then.
   Precondition: the production hub runs a release in which the relay hands an `app` hook's deliveries to the pull reader (S5 lifts `agent_hub.webhooks.relay.APP_HOOK_HANDOFF`), its `GET /v1/config` reports the switch `github_hook_kinds` on (step 0), step 4's check holds, and step 1's check holds.
-  Check, within minutes: the first real delivery gives the `app` hook a `last_delivery_at`, its target query shows `integration`, the main organization's new `owner` hook keeps `organization` only, no new `signature` refusal appears, and `handoff_skipped` with the reason `app_hook` does not grow.
+  Check, within minutes: the first real delivery gives the `app` hook a `last_delivery_at`, no new `signature` refusal appears, and `handoff_skipped` with the reason `app_hook` does not grow.
+  The target query, read with `received_at > '<the time of the move plus five minutes, UTC>'` in place of the hour, shows `integration` for the `app` hook and `organization` only for the main organization's new `owner` hook; with the hour it still shows that hook's `integration` rows from before the move.
   The refusals with the reason `installation` then count two kinds, both expected: the deliveries of an installation no public organization of the platform chose, and the deliveries that name no installation at all - `github_app_authorization` and `security_advisory`, which reach every App, and a `ping` of another App (the list at the head of this section, `routes._check`).
   A `ping` is no general check here: GitHub lists a delivery for three days only, and a `ping` the hub stored already is refused with the reason `replay` (`409`); only a `ping` of the App's webhook listed within three days and not yet stored could be sent again from its "Recent Deliveries".
   Way back: a new `owner` hook of the main organization (step 3), whose secret goes into the App's webhook and into the organization webhook within its day.
