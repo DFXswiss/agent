@@ -53,6 +53,8 @@ The owner's order of 2026-12-23, in the owner's words:
    The same review covers the texts outside the file that tell a session to ask: the refusals of `task.mode`, the refusal `workspace_dirty` of `github.merge_base`, the instruction "fix merge conflicts", the job texts of the working mode `coordinator`, the description of `browser_navigate` and the harness line of a rights profile.
    The instruction "fix merge conflicts" changes in all four copies and keeps its version 2: only the meaning of step 8 narrows, and the protocol between hub, tool and web is unchanged.
    The texts that tell a session what a person must do at GitHub or on the platform (an approval at GitHub, a draft hold, a missing workflow or writer, the steps of the agent tool's person) stay, each under one of the four reasons.
+   An approval that protects against an irreversible or destructive act stays with the person as `reserved_approval`, as merging into `main`, a forced push, a release to production and spending money do.
+   So deleting uncommitted work with `discard: true` of `github.merge_base` needs the person's agreement first ([ADR-084](084-fix-conflicts-by-merge-commit.md), KOR-48), while choosing the resolution of a conflict stays the session's own decision (Review 2 at 60f3a92).
 5. **One switch.**
    The question gate and the continuation of an early stop sit behind the feature switch `work_through`; its state per environment is set in `src/agent_hub/features.json` (as `CONTRIBUTING.md` asks, this document does not repeat it).
    Behind it are the device-state fields `question_rule` and `early_stop_rule_version`, the route `GET /v1/device/early-stop-rule`, the job `earlystop.decide` and the notice kind `early_stop`.
@@ -69,6 +71,7 @@ The contract change is `contracts/changes/QUESTION-RULE.md`; the hub names the r
 2. **The operations.**
    `human.question`, `human.approval` and `person.request` take the optional parameter `reason` (`ops/objects.json#/$defs/question_reason`); the same list holds for all three.
    The runner records in its own store what the newest start of each main session handed its guest - the reasons, or none (`runner.session_question_rule`, migration `20261223111312_session_question_rule`); the record survives a restart of the daemon.
+   A start being prepared is kept as `pending` and becomes the record only once the guest accepted it (its `session.state sandbox_ready`, the runner's observer `rules.questions`), so a start the guest refused or never took, and a retried hand-over, never change what the guest holds.
    The runner's pre-check of the rules area (`agent_runner.rules.questions`, registered in `rules/op_prechecks.py`) refuses such an operation of a main session whose start handed the rule and whose `reason` is none of the reasons that start carried - missing or outside the list - with the operation error code `question_needs_reason` and the sentence
    `agent_guest.questions.REFUSED`, which tells the session to evaluate, decide by the principle, record and go on.
    The refusal is registered `rejected` like every local refusal.
@@ -86,7 +89,8 @@ The contract change is `contracts/changes/QUESTION-RULE.md`; the hub names the r
    - A session of an older guest (without `WORK-THROUGH`) is never checked: it gets no rule, and its operations pass as before; such a guest reads a `question_needs_reason` of another session as `params_invalid` with the same message.
    - A rule the runner cannot read is no silent default: the start hands no rule, records none, and the runner logs it with the session (`runner.rules question_rule_unusable reason=form`, as for the early-stop rule's `early_stop_unusable`); that session is unchecked, not half-checked.
    - The check sees only the name of the reason, never whether it is true: a session can name `missing_access` for a design question.
-     The reviews and the person who reads the question see the reason with it; the gate makes every question say why only a person can answer it, it does not prove it.
+     The person sees the reason with the question: the situation view shows the reason of a `human.question` and a `human.approval` under its text, as a translated label (`web/src/ui/screens/home/Actions.tsx`; a question of a session before this change names none and is shown as before), and the task captured by a `person.request` ends its description with the reason (`agent_runner.operations.register.described`).
+     The gate makes every question say why only a person can answer it; it does not prove it.
 
 ## Early stop
 
@@ -94,15 +98,17 @@ The contract change is `contracts/changes/EARLY-STOP.md`; the pattern is the mov
 the rule's version and the kind, the hub decides from its own state and continues the session through its notices.
 
 1. **Detection (the guest, `agent_guest.early_stop`; the rule `agent_hub.earlystop.rule`, version 1).**
-   - When a prompt is accepted whose sender line is not the platform's (an instruction of a person, or text typed into the pane), the control process sets the session's scope: `only` when the instruction asks only for an answer, a plan or a stop (pattern `only`: it ends with a question mark, opens
-     with a stop, asks to answer, explain, plan, review or read only, or not to change, implement or commit, also in German), else `work`.
+   - When a prompt is accepted whose sender line is not the platform's (an instruction of a person, or text typed into the pane), the control process sets the session's scope: `only` when the instruction restricts the whole task to an answer, a plan or a stop (pattern `only`: it ends with a question mark, opens
+     with a stop, also a polite one, asks to answer, explain, plan, review or read only, asks for a plan and nothing after it, or forbids all change or all work, also in German), else `work`; a restriction of a part ("do not change the public API") leaves it `work`.
      A prompt of the platform leaves the scope as it is.
+   - Both ways a main session runs read the same: the first program's hooks and the piped programs' worker, which accepts its prompts and ends its turns itself (`agent_guest.turn_rules`; before Review 2 at 60f3a92 the second program reported no early stop and no moved target branch).
    - At the end of a turn of a main session (`Stop`, never `StopFailure`) whose scope is `work` and whose final text the moved-target rule did not match, the guest reads the last 32,768 characters of the final text, casefolded, without the lines `Open for a person: ...` (`HANDED_LINE`) and `Other work worth doing: <what>` (`OTHER_LINE`), split into sentences.
      Of the last `closing_sentences` (4) sentences, from the last backwards, with a negation bound to open work or a next step taken out ("nothing is open", "I will not"): a question to the reader (`question`, only in the last `question_sentences` (2): a question mark at the end, "shall I", "do you want", "please confirm", "soll ich"), a
-     next step the session announces itself (`announced`: "I'll continue", "next step:", "once the run ends, I will", "in the next turn", "als Nächstes"), or work named as open (`open`: "still open", "remaining steps", "not yet done", "TODO", "noch offen").
-   - The `idle` record then names `early_stop {rule, cause}`, never the text; the runner carries it as the outbox audit `session.stopped_early {rule, cause, at}`, and the hub stores the case in `hub.early_stop_event` (migration `20261223084500_early_stop_event`, append-only).
+     next step the session announces itself (`announced`: an action it says it will take, "I will implement the migration", "I'll continue", "next step:", "once the run ends, I will", "in the next turn", "als Nächstes"), or work named as still to do (`open`: "still open", "remaining steps", "not yet done", "TODO", "noch offen"; a state such as "the pull request is open" is none).
+   - The `idle` record then names `early_stop {rule, cause}`, never the text; the runner carries it as the outbox audit `session.stopped_early {rule, cause, at}`, `at` the device time of that turn end's `idle` transition, and the hub stores the case in `hub.early_stop_event` (migration `20261223084500_early_stop_event`, append-only).
+   - The hub binds the case to exactly that transition, among the session's newest 64 (`TURN_SCAN_LIMIT`), takes only a version of the rule it wrote (`rule.VERSIONS`) and stores one case per turn end (`early_stop_event_turn`), so a late, repeated or replayed report never attaches to a later turn.
 2. **Decision (the hub, job `earlystop.decide` at the moved-target check's interval, `agent_hub.movedtarget.jobs.DECIDE_INTERVAL_SECONDS` (30 s), while the switch is on, `agent_hub.earlystop.store`).**
-   Each case once, in one transaction, in this order, each a `final` with its reason:
+   Each case once, in one transaction under the session's lock (`SESSION_LOCK`: two decisions of one session's cases count its continuations one after the other), in this order, each a `final` with its reason:
    - the place: the task is open (`task_closed`), the session is its newest main session and still runs on the device that reported the case (`superseded`, also every subagent - the outbox refuses a subagent's report - and a session moved to another device), it rests at the reported turn end (`newer_turn`: a person's prompt or a wake came first);
    - the kinds of task that rest by their own rules: a hosted orchestrator (`orchestrator`), a process analysis (`analysis`), the mode `monitor` (`monitor`), a mode whose turn rule answers no turn end (`unanswered`: the coordinator mode while its machine drives an open pull request of the task,
      whose next job continues the session; after a hand-back with no open pull request driven, `agent_hub.coordinator.store.normal_turns`, the task gets the turn rules of a task without the mode, as for the moved-target answer, and its early stops are decided like any other);
@@ -113,10 +119,13 @@ the rule's version and the kind, the hub decides from its own state and continue
    Else `ordered`: the session's device gets the hint `notice_now` and lists the notice of the kind `early_stop` (`agent_hub.notices.early_stop`), only while it is the device that reported the case.
    That gate needs no runner version: only a runner that carries this change reports an early stop, so the reporting device knows the kind; a number for the raise file `ADR-2194.json` would move with every raise file develop merges first and never converge (Review 1 at 3ef9efb).
    It is listed within the moved-target window `agent_hub.notices.moved_target.LIST_WINDOW` (six hours), while the session is idle, the task's newest main session and began no turn since.
-   The device hands it only while the session rests at its turn end and no instruction of a person waits (`TURN_BOUND`), as an instruction of the platform (not a person) with the hub's sentence (`agent_hub.earlystop.texts`), and reports its delivery.
+   The listing reads again what the decision read for `paused` and `stopped`: a session an urgency hold holds, a person stopped, or whose last turn a person interrupted since the decision is listed nothing.
+   The device hands it only to a session that is `idle`, never resumed from `suspended` for it, and only while, under the session's delivery lock, the session is still idle at the same turn and no instruction of a person waits (`IDLE_ONLY`): a waiting instruction is not handed first and followed by it.
+   It goes as an instruction of the platform (not a person) with the hub's sentence (`agent_hub.earlystop.texts`), and the device reports its delivery.
 3. **The bound.**
-   At most `MAX_CONTINUATIONS` = `agent_hub.supervision.rules.MAX_WAKES` (2) continuations per instruction of a person, counted from the session's last `working` transition without a reason (a person's prompt), as the supervision wakes a task at most `MAX_WAKES` times under one input of a person.
-   A session without such a prompt is never continued (`no_person`); at the bound the case is `final` `limit` with the count; after a continuation in which the session started no operation that was not refused, the next early stop is `final` `no_progress`.
+   At most `MAX_CONTINUATIONS` = `agent_hub.supervision.rules.MAX_WAKES` (2) continuations per instruction of a person, counted from the session's last instruction of a person - a `working` transition without a reason (a delivered prompt) or with `typed_prompt` (text a person typed into the pane) - as the supervision wakes a task at most `MAX_WAKES` times under one input of a person.
+   The same instruction bounds the legitimate waits; the queue's count of delivered prompts does not change for it.
+   A session without such an instruction is never continued (`no_person`); at the bound the case is `final` `limit` with the count; after a continuation in which the session started no operation that was not refused, the next early stop is `final` `no_progress`.
    The session then stays idle and a person sees it; only a new instruction of a person starts the count anew.
    So one instruction of a person costs at most two extra turns, and a session that only talks costs at most one.
 4. **Counting.**
@@ -127,10 +136,11 @@ the rule's version and the kind, the hub decides from its own state and continue
    An older runner under a new hub hands no rule, reports no case and is listed nothing; a new runner under an older hub finds no version and hands no rule; an older guest gets no rule.
 6. **ADR-1191.**
    The job's reads of a session's operations ask for the newest match in the order of `operation_session` (`ORDER BY created_at DESC, id DESC LIMIT 1`), as migration `20261222232441_attention_inputs_open` taught: without it the planner scanned `hub.operation` for a session with a long history.
-   The route and the notice reads are timed with `tests/platform/hub/earlystop/test_earlystop_timing.py` and, in generic plans at a long-running volume, `test_earlystop_plan_timing.py` (hub-call inventory [M-PR2194](../hub-call-inventory/M-PR2194.md)).
+   The routes, the outbox write, the notice outcome and the decision are timed with `tests/platform/hub/earlystop/test_earlystop_timing.py` and, in generic plans at a long-running volume, `test_earlystop_plan_timing.py`; both are timing tests of the heavy suites, so they are not measured on the head that carries the final statements (hub-call inventory [F-PR2194](../hub-call-inventory/F-PR2194.md)).
 7. **Honest limits of the recognition.**
-   - It reads phrases, not meaning: it misses an early stop worded otherwise ("that would be the next thing", a question without a question mark in a language it does not know, open work named only in an earlier paragraph), and a session that is continued twice and stops again is left idle.
-   - It can wrongly continue a session that ended correctly: a final summary whose last sentences quote "TODO" or "still open" about something that needs a person but was not written in either line form, an instruction of a person that asked only for an answer in words the pattern `only` does not know, or a wait the hub does not see (a person asked in plain text outside the platform).
+   - It reads phrases in English and German, not meaning: it misses an early stop worded otherwise ("that would be the next thing", a question without a question mark in a language it does not know, open work named only in an earlier paragraph, a next step without "I will", "we will", "let me" or "next"), and a session that is continued twice and stops again is left idle.
+   - It can wrongly continue a session that ended correctly: a final summary whose last sentences quote "TODO" or "still open" about something that needs a person but was not written in either line form, a closing promise of an action that is no work of the task ("I will report back"), or a wait the hub does not see (a person asked in plain text outside the platform).
+   - It reads the scope of an instruction from phrases too: an answer-only instruction in words the pattern `only` does not know is taken as work; a restriction of a part that the pattern takes for the whole ("do not continue the old approach") is taken as answer-only, and that session is not continued; an instruction phrased as a question ("can you fix it?") counts as answer-only.
    - It never sees a scope after a restart of the guest's control process until the next instruction of a person, and then reports nothing.
    - The bound makes a wrong continuation harmless: it is one instruction of the platform that tells the session to say so in one sentence and end its turn when it waits or was asked only for an answer, at most two per instruction of a person and none after a turn that did nothing, and every case is audited with its outcome.
 
@@ -146,7 +156,7 @@ the rule's version and the kind, the hub decides from its own state and continue
 ## Consequences
 
 - Sessions record more decisions in pull request texts and answers, and the reviews read them like every other part of the change.
-- A question to a person always names why only a person can answer it; the person sees the reason with the question.
+- A question to a person always names why only a person can answer it; the person sees the reason with the question and the approval in the situation view, and with a `person.request` at the end of the captured task's description.
 - The coordinator's own question (job `ask`) names the reason `order_conflict`: the working mode the person chose cannot finish the pull request, so going on differently changes the way of working the person decided.
 - A retry of a red check that DFXswiss/agent leaves to a person is asked with the reason `reserved_approval`.
 - The new rules reach a session with the guest that carries the new `RULES.md` (its `harness_version`, 05-runner.md section 8); the texts of the hub, the runner and the web reach it with their own release.

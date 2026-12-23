@@ -19,10 +19,13 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
   A prompt of the platform (a continuation, a wake, a notice) leaves the scope as it is; after a restart of the control process a session has no scope until the next instruction of a person.
 - At the end of a turn of a main session (`Stop`, never `StopFailure`) whose scope is `work` and whose final text the moved-target rule did not match, the guest reads the closing sentences of the final text (as many as the rule's `closing_sentences`, a question only in its `question_sentences`; the guest holds only physical bounds), without the lines that hand a point to a person
   (`Open for a person: <what> | <why only a person can do it> | <link or command>`) or name other work worth doing that the task does not ask for (`Other work worth doing: <what>`), and journals `session.state idle` with `early_stop {rule, cause}` (`question`, `announced`, `open`); never the text.
+- The piped programs' worker sets the scope of each prompt it accepts and reads the final text of each successful turn the same way (`agent_guest.turn_rules`); an interrupted or failed turn is no such turn end.
 
 ## Outbox: audit `session.stopped_early`
-- `{rule, cause, at}`: the rule's version and kind the guest named and the time of its idle record, for a main session's normal turn end; the runner only carries it.
-- The hub stores the case in `hub.early_stop_event` (append-only) with the pushing device (`device_id` of the `found` row), on which the session runs; an older hub refuses the item (`outbox.rejected`), and nothing else changes.
+- `{rule, cause, at}`: the rule's version and kind the guest named, and the device time of the `idle` transition of that turn end, which the runner enqueues before the report in the same transaction; for a main session's normal turn end; the runner only carries it.
+- The hub stores the case in `hub.early_stop_event` (append-only) with the pushing device (`device_id` of the `found` row), on which the session runs, bound to exactly the `idle` transition of that time among the session's newest `TURN_SCAN_LIMIT` (64) transitions; a report whose turn end it does not find stores nothing.
+- One case per turn end of a session (the unique index `early_stop_event_turn`): a report sent again, also under a new outbox sequence, stores nothing.
+- A version of the rule the hub never wrote (`agent_hub.earlystop.rule.VERSIONS`) or an unknown kind is refused `request_invalid`; an older hub refuses the item (`outbox.rejected`), and nothing else changes.
 
 ## Hub decision: job `earlystop.decide` (only while the switch is on)
 - From the hub's own state only, in this order, each a `final` with its reason:
@@ -31,14 +34,16 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
   hand-back with no open pull request driven, `agent_hub.coordinator.store.normal_turns`, the task gets the turn rules of a task without the mode and its early stops are decided like any other);
   not suspended, held by urgency or ended with a reason (`paused`), not stopped or interrupted by a person (`stopped`);
   no legitimate reason (`legitimate`: the moved-target check's - a question, approval or person request since the person's prompt, a booked completion or verdict since the turn began, a running test, a subagent at work - an operation of the session that has not ended, and a task the task captured with `person.request` that is not closed, also one of an earlier instruction);
-  a prompt of a person to count from (`no_person`); fewer than two continuations since that prompt (`limit`, with the count); after a continuation, an operation the session started since (`no_progress`, with the count).
+  an instruction of a person to count from - a delivered prompt, or text a person typed into the pane (`typed_prompt`) - (`no_person`); fewer than two continuations since that instruction (`limit`, with the count); after a continuation, an operation the session started since (`no_progress`, with the count).
+- The decisions of one session's cases run one after the other under the session's transaction lock (`agent_hub.earlystop.store.SESSION_LOCK`), so the bound holds also for two decisions at the same time.
 - Else `ordered` with the count; the device gets the hint `notice_now`.
 - Audit `session.early_stop {case_id, step, reason, answers}` for every decision (`ordered` names the cause as its reason) and for the delivery.
 
 ## Notices: kind `early_stop`
 - `GET /v1/device/notices` lists the hub's continuation only while the switch is on and only to the device that reported the case while the session still runs there; `POST /v1/device/notices/{id}` with `kind` `early_stop` records its delivery once.
+- The listing reads again what the decision read for `paused` and `stopped`: a session held by urgency, stopped by a person or whose last turn a person interrupted since the decision is listed nothing.
 - `line` is the hub's own sentence after the platform's prefix (`agent_hub.earlystop.texts.LINE`): an instruction of the platform, not of a person.
-- The device hands it only while the session rests at its turn end and no instruction of a person waits (`TURN_BOUND`), and reports a lost delivery again (`REPORT_UNLISTED`), as for the kind `moved_target`.
+- The device hands it only to a session that is `idle`, never resumed from `suspended` for it, and only while, under the session's delivery lock, the session is still idle at the same turn and no instruction of a person waits (`IDLE_ONLY`); a waiting instruction is not handed first and followed by it, and it reports a lost delivery again (`REPORT_UNLISTED`), as for the kind `moved_target`.
 
 ## Runner version
 - One raise file, `runner_raises/ADR-2194.json` in `agent_runner` and the same bytes in `agent_hub`, kind `rule` (ADR-1299, amendment of 2026-12-22); `MINIMUM` stays as it is (ADR-1932).

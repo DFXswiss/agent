@@ -5075,6 +5075,8 @@ covers that.
   - Items: EC-01, EC-02
 - Module: `src/agent_guest/transcript.py`
   - Items: AG-04, GU-26
+- Module: `src/agent_guest/turn_rules.py`
+  - Items: none - applies the hub's moved-target and early-stop rules at an accepted prompt and at a successful turn end, the same for the first program's hooks and the piped programs' worker (#2194, ADR-820 D-820-5)
 - Module: `src/agent_guest/vmsize.py`
   - Items: none - checks the cores a tool call names against the package catalogue (rule E-84)
 - Module: `src/agent_guest/waiting.py`
@@ -6268,9 +6270,11 @@ covers that.
 - Module: `src/agent_runner/rules/op_prechecks.py`
   - Items: none - registers the pre-check of the hub's question rule (ADR-2194)
 - Module: `src/agent_runner/rules/questions.py`
-  - Items: none - carries the hub's question rule of the device state to the guests, records what each start handed (`runner.session_question_rule`) and refuses a question of a session whose start handed the rule when its reason is none of that rule's; the list is the hub's, the device holds none (ADR-2194, ADR-820 D-820-5)
+  - Items: none - carries the hub's question rule of the device state to the guests, records what each start handed once the guest accepted it (`runner.session_question_rule`) and refuses a question of a session whose start handed the rule when its reason is none of that rule's; the list is the hub's, the device holds none (ADR-2194, ADR-820 D-820-5)
 - Module: `src/agent_runner/rules/session_request.py`
   - Items: MI-30, MI-34
+- Module: `src/agent_runner/rules/session_state.py`
+  - Items: none - registers the observer that makes the question rule of a start effective once the guest accepted the start (ADR-2194)
 - Module: `src/agent_runner/runplace/__init__.py`
   - Items: none - the package of placed test runs (ADR-1776)
     Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
