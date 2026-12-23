@@ -61,22 +61,26 @@ PULLS = (
     " g.merged, g.draft, g.head_sha, g.head_ref, g.base_ref, g.labels, g.author_login, g.as_of, m.id IS NOT NULL,"
     " g.tie"
     " FROM hub.core_pull c JOIN hub.core_repo r ON r.id = c.repo_id"
-    " LEFT JOIN LATERAL (SELECT m.id FROM hub.gh_repo m WHERE m.full_name = r.full_name"
-    "   ORDER BY m.as_of DESC LIMIT 1) m ON true"
+    " LEFT JOIN LATERAL (SELECT m.id, m.owner FROM hub.gh_repo m WHERE m.full_name = r.full_name"
+    "   AND m.owner = split_part(r.full_name, '/', 1) ORDER BY m.as_of DESC LIMIT 1) m ON true"
     " LEFT JOIN LATERAL (SELECT true AS found, p.state, p.merged, p.draft, p.head_sha, p.head_ref, p.base_ref,"
     "   p.labels, p.author_login, p.as_of, EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.kind = 'pull'"
-    "   AND s.object_id = p.id AND s.closed_at IS NULL AND s.cause = 'tie') AS tie"
-    "   FROM hub.gh_pull p WHERE p.repository_id = m.id AND p.number = c.number) g ON true"
+    "   AND s.object_id = p.id AND s.owner = p.owner AND s.closed_at IS NULL AND s.cause = 'tie') AS tie"
+    "   FROM hub.gh_pull p WHERE p.repository_id = m.id AND p.number = c.number AND p.owner = m.owner) g ON true"
     " WHERE c.id > %s ORDER BY c.id LIMIT %s"
 )
+"""A pull request of the reader against the mirror's rows of the owner its repository's name names (ADR-2032 S3b):
+the only rows the hook of that owner may speak for (`agent_hub.ghmirror.store`, "The binding")."""
 REVIEWS = (
     "SELECT v.id, v.run, v.head_sha, v.result, v.defects, v.model, v.blocks_merge, v.author, a.id, a.run, a.head_sha,"
     " a.outcome, a.defects, a.model, a.blocks_merge, a.author_login, a.ended, EXISTS (SELECT 1 FROM"
-    " hub.gh_sync_reason s WHERE s.kind = 'comment' AND s.object_id = a.id AND s.closed_at IS NULL"
-    " AND s.cause = 'tie')"
-    " FROM hub.core_review v LEFT JOIN hub.gh_a38_review a ON a.id = v.comment_id"
+    " hub.gh_sync_reason s WHERE s.kind = 'comment' AND s.object_id = a.id AND s.owner = a.owner"
+    " AND s.closed_at IS NULL AND s.cause = 'tie')"
+    " FROM hub.core_review v JOIN hub.core_repo r ON r.id = v.repo_id LEFT JOIN hub.gh_a38_review a"
+    " ON a.id = v.comment_id AND a.owner = split_part(r.full_name, '/', 1)"
     " WHERE v.id > %s ORDER BY v.id LIMIT %s"
 )
+"""An A38 review record of the reader against the mirror's record of the owner its repository's name names."""
 STORED = "SELECT id, cause, fields FROM hub.gh_compare WHERE id = ANY(%s)"
 WRITE = (
     "INSERT INTO hub.gh_compare (id, subject, cause, fields, since)"
