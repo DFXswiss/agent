@@ -55,8 +55,17 @@ from tests.platform.hub.orgs.support import new_id
 
 Change = Callable[[list[Json]], None]
 Files = dict[str, bytes]
-CHANGED_ON_EXPORT = {"agent", "ceremony", "device_presence", "device_vm_queue", "launcher_order", "row_history"}
-"""The tables whose exported rows differ from the stored ones on purpose (`agent_hub.backup.tables`)."""
+CHANGED_ON_EXPORT = {
+    "agent",
+    "ceremony",
+    "device_presence",
+    "device_vm_queue",
+    "launcher_order",
+    "row_history",
+    "topic_type_list",
+}
+"""The tables whose exported rows differ from the stored ones on purpose (`agent_hub.backup.tables`; the versions of
+the lists of topic types only by `xact`, exported as 0)."""
 
 
 class _Kept(io.BytesIO):
@@ -324,6 +333,10 @@ def test_a_split_backup_of_two_orgs_restores_every_table(
     for rule in RULES:
         if rule.table not in CHANGED_ON_EXPORT:
             assert table_rows(target, rule.table) == table_rows(migrated_db, rule.table), rule.table
+    lists = "SELECT topic_id, org_id, version, xact FROM hub.topic_type_list ORDER BY 1"
+    with target.admin() as connection, migrated_db.admin() as source:
+        restored_lists, source_lists = connection.execute(lists).fetchall(), source.execute(lists).fetchall()
+    assert restored_lists == [(*row[:3], 0) for row in source_lists] != []
     assert table_rows(target, "audit") == table_rows(migrated_db, "audit") != []
     assert audit_verifies(target)
 

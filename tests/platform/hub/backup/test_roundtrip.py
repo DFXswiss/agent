@@ -25,6 +25,8 @@ from agent_hub.backup.tables import EXCLUDED, EXCLUDED_SEEDED, RULES
 from agent_hub.boards import rank
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.pool import open_pool
+from agent_hub.errors import HubError
+from agent_hub.workitems import store as workitems_store
 from tests.platform.hub.backup.support import LAUNCHER_ORDER, Estate, lines, rows_of, table_rows
 from tests.platform.hub.conftest import HubDatabase, HubHarness, hub_environ, start_hub
 from tests.platform.hub.orgs.support import new_id
@@ -56,32 +58,13 @@ def open_numbers(database: HubDatabase) -> list[tuple[Any, ...]]:
         return connection.execute(OPEN_NUMBERS).fetchall()
 
 
-RESTARTED_LISTS = (
-    "SELECT t.topic_id::text, t.org_id::text, l.version FROM (SELECT DISTINCT topic_id, org_id FROM hub.topic_type) t"
-    " LEFT JOIN hub.topic_type_list l ON l.topic_id = t.topic_id ORDER BY 1"
-)
-"""The version of every topic's list of types (migration `20261223132236_topic_type_list_version`): its trigger counts
-each list the restore inserts once, in the restore's transaction - every restored list has version 1 (a caller holding
-a higher version of before the restore is refused and reads the list again, `tables.EXCLUDED`)."""
-
-
 def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: str) -> None:
     """A restored hub holds of a table no export carries the source's open numbers for a recounted table (non-empty:
-    the estate has open sessions, one of them on a VM), version 1 of every restored list of a topic's types (non-empty:
-    the estate stores one), else the seeded rows."""
+    the estate has open sessions, one of them on a VM), else the seeded rows."""
     if table in RECOUNTED_EXCLUDED:
         expected = open_numbers(source)
         assert any(row[1] != "" for row in expected), table
         assert open_numbers(target) == expected, table
-    elif table == "topic_type_list":
-        with source.admin() as connection:
-            lists = [(topic, org) for topic, org, _version in connection.execute(RESTARTED_LISTS).fetchall()]
-        with target.admin() as connection:
-            found = connection.execute(RESTARTED_LISTS).fetchall()
-            extra = connection.execute("SELECT count(*) FROM hub.topic_type_list").fetchone()
-        assert lists != [], table
-        assert found == [(topic, org, 1) for topic, org in lists], table
-        assert extra == (len(lists),), table
     else:
         assert table_rows(target, table) == SEEDED_EXCLUDED_ROWS.get(table, []), table
 
@@ -124,7 +107,15 @@ def test_restore_of_every_org_reproduces_every_table(
     files = [estate.export(), estate.export(estate.other_org)]
     count = restored(target, files)
     assert count == len({(item["table"], str(item["row"])) for data in files for item in lines(data)[1:-1]})
-    changed_on_export = {"agent", "ceremony", "device_presence", "device_vm_queue", "launcher_order", "row_history"}
+    changed_on_export = {
+        "agent",
+        "ceremony",
+        "device_presence",
+        "device_vm_queue",
+        "launcher_order",
+        "row_history",
+        "topic_type_list",
+    }
     for rule in RULES:
         if rule.table not in changed_on_export:
             assert table_rows(target, rule.table) == table_rows(migrated_db, rule.table), rule.table
@@ -340,6 +331,7 @@ def _create_and_move_last(scene: Any, target_hub: HubHarness, *, ahead: bool) ->
 
 
 LIST_VERSIONS = "SELECT topic_id::text, version FROM hub.topic_type_list ORDER BY 1"
+LIST_ROWS = "SELECT topic_id, org_id, version, xact FROM hub.topic_type_list ORDER BY 1"
 
 
 @pytest.fixture
@@ -364,23 +356,27 @@ def test_a_restored_list_keeps_its_version_and_refuses_a_stale_write(
     versioned: Estate, exported: list[bytes], target_hub: HubHarness
 ) -> None:
     """The version of a topic's list of types is restored as it was exported (`hub.topic_type_list`, its `xact`
-    exported as 0, which no transaction has): a caller holding an earlier version is still refused, the version of the
-    restored list is never handed out again for another list, and the list's next write counts on from it."""
+    exported as 0, which no transaction has): the check of `PUT …/topics/{topic}/types` still refuses a caller holding
+    an earlier version (the estate's topics are rows only, no topic the route knows, so the check is called itself),
+    the version of the restored list is never handed out again for another list, and the list's next write counts on
+    from it."""
     source = versioned.rows(LIST_VERSIONS)
     assert len({version for _topic, version in source}) >= 2, source
     with target_hub.pool.connection() as connection:
         assert connection.execute(LIST_VERSIONS).fetchall() == source
-    [(listed, version)] = [(topic, version) for topic, version in source if version > 1]
-    [(own_type,)] = versioned.rows("SELECT type_id::text FROM hub.topic_type WHERE topic_id = %s", listed)
-    writer = target_hub.client(versioned.scene.writer.browser.key)
-    path = f"/v1/orgs/{versioned.org}/topics/{listed}/types"
-    entries = [{"issue_type": "custom", "type_id": own_type}, {"issue_type": "bug"}]
-    stale = writer.put(path, json={"types": entries, "expected_version": version - 1})
-    assert (stale.status_code, stale.json()["error"]["code"]) == (409, "version_conflict"), stale.text
-    assert stale.json()["error"]["detail"] == {"expected": version}
-    saved = writer.put(path, json={"types": entries, "expected_version": version})
-    assert saved.status_code == 200, saved.text
-    assert saved.json()["topic"]["version"] == version + 1
+        restored_rows = connection.execute(LIST_ROWS).fetchall()
+    assert restored_rows == [(*row[:3], 0) for row in versioned.rows(LIST_ROWS)]
+    for listed, version in source:
+        with target_hub.pool.connection() as connection, connection.transaction():
+            with pytest.raises(HubError) as refused:
+                workitems_store._checked_version(connection, UUID(listed), version - 1)
+            assert (refused.value.code, refused.value.detail) == ("version_conflict", {"expected": version})
+            assert workitems_store._checked_version(connection, UUID(listed), version) == version
+            connection.execute("UPDATE hub.topic_type SET hidden_at = now() WHERE topic_id = %s", (listed,))
+        with target_hub.pool.connection() as connection:
+            assert connection.execute(
+                "SELECT version FROM hub.topic_type_list WHERE topic_id = %s", (listed,)
+            ).fetchone() == (version + 1,)
 
 
 def test_the_export_holds_the_checkpoint_and_the_whole_audit_chain(estate: Estate) -> None:
