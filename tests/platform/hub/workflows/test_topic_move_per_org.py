@@ -1,8 +1,8 @@
-"""U-HUB-workflows (ADR-906 section 1, "A topic's identity"; inventory V-PR2190-b): a topic ref is unique only within its
-organization, and the move of a topic's tasks belongs to the organization whose change recorded it. Two organizations
-that name the same topic ref keep their own configuration through every read and write of it, through the job that
-moves the tasks and through the job's reconciliation: neither organization's change, read, move or retry reads,
-changes or moves anything of the other's topic, and the hub refuses neither organization the ref."""
+"""U-HUB-workflows (ADR-906 section 1, "A topic's identity"; inventory V-PR2190-b): a topic ref is unique only within
+its organization, and the move of a topic's tasks belongs to the organization whose change recorded it. Two
+organizations that name the same topic ref keep their own configuration through every read and write of it, through
+the job that moves the tasks and through the job's reconciliation: neither organization's change, read, move or retry
+reads, changes or moves anything of the other's topic, and the hub refuses neither organization the ref."""
 
 from __future__ import annotations
 

@@ -172,15 +172,18 @@ def parse_board(text: str) -> BoardRef:
 # --- the statuses of a topic ---
 
 
-def topic_workflow(connection: Connection, topic: UUID) -> UUID | None:
-    """The own workflow of the topic, None for the built-in default workflow."""
-    found = connection.execute("SELECT workflow_id FROM hub.topic_workflow WHERE topic_id = %s", (topic,)).fetchone()
+def topic_workflow(connection: Connection, org: UUID, topic: UUID) -> UUID | None:
+    """The own workflow of the topic of the organization, None for the built-in default workflow (a topic ref is
+    unique only within its organization, ADR-906 section 1)."""
+    found = connection.execute(
+        "SELECT workflow_id FROM hub.topic_workflow WHERE org_id = %s AND topic_id = %s", (org, topic)
+    ).fetchone()
     return None if found is None else cast(UUID | None, found[0])
 
 
-def live_keys(connection: Connection, topic: UUID) -> list[tuple[str, str]]:
+def live_keys(connection: Connection, org: UUID, topic: UUID) -> list[tuple[str, str]]:
     """`(key, category)` of every live status of the topic's workflow in its order (module docstring)."""
-    workflow = topic_workflow(connection, topic)
+    workflow = topic_workflow(connection, org, topic)
     if workflow is None:
         return [(category, category) for category in STATUSES]
     found = connection.execute(
@@ -261,9 +264,9 @@ def board_json(connection: Connection, row: Sequence[Any]) -> dict[str, Any]:
     """A stored board with every stored column in its order (archived ones with `archived_at` and no statuses), the
     statuses of a column in the order of the topic's workflow (`live_keys`), and the live statuses of the workflow that
     stand in no live column (`unmapped`)."""
-    board, topic = row[0], row[2]
+    board, org, topic = row[0], row[1], row[2]
     mapped = _mapped(connection, board)
-    live = live_keys(connection, topic)
+    live = live_keys(connection, org, topic)
     place = {key: index for index, (key, _category) in enumerate(live)}
     columns = [
         {
@@ -281,11 +284,11 @@ def board_json(connection: Connection, row: Sequence[Any]) -> dict[str, Any]:
     return {**_head_json(row), "columns": columns, "unmapped": unmapped}
 
 
-def default_json(connection: Connection, topic: UUID) -> dict[str, Any]:
-    """The computed default board of a topic (module docstring)."""
+def default_json(connection: Connection, org: UUID, topic: UUID) -> dict[str, Any]:
+    """The computed default board of a topic of the organization (module docstring)."""
     columns = [
         {"column_id": key, "statuses": [key], "wip_max": None, "archived_at": None}
-        for key, _category in live_keys(connection, topic)
+        for key, _category in live_keys(connection, org, topic)
     ]
     return {
         "board_id": f"{DEFAULT}{topic}",
@@ -313,12 +316,14 @@ def _row(connection: Connection, board: UUID, lock: str = "") -> tuple[Any, ...]
     return found
 
 
-def _live_count(connection: Connection, topic: UUID) -> tuple[int, int]:
-    """`(live, stored)` boards of a topic."""
+def _live_count(connection: Connection, org: UUID, topic: UUID) -> tuple[int, int]:
+    """`(live, stored)` boards of a topic of the organization."""
     return cast(
         tuple[int, int],
         connection.execute(
-            "SELECT count(*) FILTER (WHERE archived_at IS NULL), count(*) FROM hub.board WHERE topic_id = %s", (topic,)
+            "SELECT count(*) FILTER (WHERE archived_at IS NULL), count(*) FROM hub.board"
+            " WHERE org_id = %s AND topic_id = %s",
+            (org, topic),
         ).fetchone(),
     )
 
@@ -332,9 +337,9 @@ def resolve(connection: Connection, org: UUID, ref: BoardRef) -> dict[str, Any]:
             raise HubError("not_found")
         return board_json(connection, row)
     topic = cast(UUID, ref.topic)
-    if not topic_known(connection, org, topic) or _live_count(connection, topic)[0]:
+    if not topic_known(connection, org, topic) or _live_count(connection, org, topic)[0]:
         raise HubError("not_found")
-    return default_json(connection, topic)
+    return default_json(connection, org, topic)
 
 
 def list_boards(connection: Connection, user: UUID, org: UUID, topic: UUID, *, archived: bool) -> dict[str, Any]:
@@ -346,13 +351,13 @@ def list_boards(connection: Connection, user: UUID, org: UUID, topic: UUID, *, a
         raise HubError("not_found")
     shown = "" if archived else " AND archived_at IS NULL"
     found = connection.execute(
-        f"SELECT {_HEAD} FROM hub.board WHERE topic_id = %s AND org_id = %s{shown} ORDER BY position, id LIMIT %s",
-        (topic, org, STORED_BOARDS),
+        f"SELECT {_HEAD} FROM hub.board WHERE org_id = %s AND topic_id = %s{shown} ORDER BY position, id LIMIT %s",
+        (org, topic, STORED_BOARDS),
     ).fetchall()
-    live, stored = _live_count(connection, topic)
+    live, stored = _live_count(connection, org, topic)
     boards = [board_json(connection, row) for row in found]
     if not live:
-        boards.insert(0, default_json(connection, topic))
+        boards.insert(0, default_json(connection, org, topic))
     return {"boards": boards, "live": live, "archived": stored - live}
 
 
@@ -447,7 +452,7 @@ def put_board(
     version = 0 if held is None else held[6]
     unit = estimate_unit or (DEFAULT_UNIT if held is None else held[12])
     stored = {row[0]: row for row in _columns(connection, board, " FOR UPDATE")}
-    keys = _check_columns(connection, topic_workflow(connection, topic_id), columns, stored)
+    keys = _check_columns(connection, topic_workflow(connection, org, topic_id), columns, stored)
     new = [spec.id for spec in columns if spec.id not in stored]
     if (
         new
@@ -457,7 +462,7 @@ def put_board(
     if len(keys) > LIVE_COLUMNS:
         raise _quota("board", LIVE_COLUMNS, len(keys))
     if held is None:
-        live, count = _live_count(connection, topic_id)
+        live, count = _live_count(connection, org, topic_id)
         if live >= LIVE_BOARDS:
             raise _quota("topic", LIVE_BOARDS, live)
         if count >= STORED_BOARDS:
@@ -473,7 +478,8 @@ def put_board(
         position = cast(
             tuple[int],
             connection.execute(
-                "SELECT COALESCE(max(position) + 1, 0) FROM hub.board WHERE topic_id = %s", (topic_id,)
+                "SELECT COALESCE(max(position) + 1, 0) FROM hub.board WHERE org_id = %s AND topic_id = %s",
+                (org, topic_id),
             ).fetchone(),
         )[0]
         connection.execute(
@@ -615,7 +621,7 @@ def archive_board(
 
         settle_board(connection, user, org, board, cause=BOARD_ARCHIVED, now=now, effects=effects or Effects())
     else:
-        live = _live_count(connection, held[2])[0]
+        live = _live_count(connection, org, held[2])[0]
         if live >= LIVE_BOARDS:
             raise _quota("topic", LIVE_BOARDS, live)
     connection.execute(
@@ -721,8 +727,8 @@ def workflow_changed(
     found = connection.execute(
         "SELECT DISTINCT s.status_id FROM hub.board_column_status s JOIN hub.board b ON b.id = s.board_id"
         " JOIN hub.workflow_status w ON w.id = s.status_id"
-        " WHERE b.topic_id = %s AND s.ended_at IS NULL AND w.workflow_id IS DISTINCT FROM %s",
-        (topic, workflow),
+        " WHERE b.org_id = %s AND b.topic_id = %s AND s.ended_at IS NULL AND w.workflow_id IS DISTINCT FROM %s",
+        (org, topic, workflow),
     ).fetchall()
     keys = {row[0]: status_key(connection, row[0], mapping.get(row[0])) for row in found}
     remap(connection, org, keys, cause=WORKFLOW_CHANGE, user=user, now=now, topic=topic)

@@ -6,7 +6,7 @@ Two changes give tasks a status that went: the archive of a status (`PUT /v1/org
 another workflow for a topic (`PUT /v1/orgs/{org}/topics/{topic}/workflow`). Each request stores where the tasks go -
 `move_to` of the archived status, the topic's `mapping` (`agent_hub.workflows.store`) - and records, in its own
 transaction, the move of every topic concerned (`record`, one row of `hub.topic_move` per topic, migration
-`20261223082311_topic_move`; the index `task_topic_status` of migration `20261223082312_task_topic_status`): the
+`20261223205700_topic_move`; the index `task_topic_status` of migration `20261223205701_task_topic_status`): the
 topic's tasks that hold one of the move's `statuses` are to be moved. It moves no task: until 2026-12-23 the request
 moved up to 2,000 tasks itself, about 1.3 s for a topic of 100,000 tasks (the violation V-PR2182, which V-PR2190-b
 replaced). A crash between the request and the job loses nothing.
@@ -183,7 +183,7 @@ _TRANSIENT = (
     psycopg.OperationalError,
 )
 _UPSERT = (
-    " ON CONFLICT (topic_id) DO UPDATE SET"
+    " ON CONFLICT (org_id, topic_id) DO UPDATE SET"
     " statuses = ARRAY(SELECT DISTINCT s FROM unnest(hub.topic_move.statuses || EXCLUDED.statuses) s ORDER BY s),"
     " requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, state = 'running', attempts = 0,"
     " next_at = EXCLUDED.next_at, finished_at = NULL, reason = NULL,"
@@ -202,7 +202,7 @@ def recorded_here(connection: Connection) -> None:
     """Say for the transaction that this code records its moves itself (`record`, `record_archive`): the triggers
     `topic_workflow_move` and `workflow_status_move` then record nothing for its writes. They record the moves of the
     previous hub code, which writes the same rows while both run during a rollout (migration
-    `20261223082311_topic_move`)."""
+    `20261223205700_topic_move`)."""
     connection.execute("SELECT pg_catalog.set_config('agent_hub.moves_recorded', 'on', true)")
 
 
@@ -238,9 +238,9 @@ def record_archive(
     connection.execute(
         "INSERT INTO hub.topic_move (topic_id, org_id, statuses, requested_by, requested_at, state, attempts, next_at,"
         " moved, generation) SELECT w.topic_id, w.org_id, %s::uuid[], %s, %s, 'running', 0, %s, 0, 1"
-        " FROM hub.topic_workflow w WHERE w.workflow_id = %s AND EXISTS (SELECT 1 FROM hub.task t"
+        " FROM hub.topic_workflow w WHERE w.workflow_id = %s AND w.org_id = %s AND EXISTS (SELECT 1 FROM hub.task t"
         " WHERE t.topic_id = w.topic_id AND t.status_id = ANY(%s::uuid[]) AND t.org_id = w.org_id)" + _UPSERT,
-        (going, user, now, now, workflow, going),
+        (going, user, now, now, workflow, org, going),
     )
 
 
@@ -309,8 +309,8 @@ def forget_live(
     live = {"live": list(statuses), "org": org}
     if workflow is not None:
         connection.execute(
-            _LIVE_AGAIN + " FROM hub.topic_workflow w WHERE w.topic_id = m.topic_id AND w.workflow_id = %(workflow)s"
-            f" AND m.org_id = %(org)s AND {_NAMING}",
+            _LIVE_AGAIN + " FROM hub.topic_workflow w WHERE w.org_id = m.org_id AND w.topic_id = m.topic_id"
+            f" AND w.workflow_id = %(workflow)s AND m.org_id = %(org)s AND {_NAMING}",
             {**live, "workflow": workflow},
         )
     if topics:
@@ -366,16 +366,18 @@ def _lock_org(connection: Connection, org: UUID) -> None:
     connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (CONFIG_LOCK, str(org)))
 
 
-def _final(connection: Connection, topic: UUID, status: UUID) -> tuple[UUID | None, str, UUID]:
-    """Where the tasks of `topic` that hold `status` go (`store.final_status`), the `cause` of their audit rows and the
-    person of the change: who archived the status of the topic's workflow, else who gave the topic its workflow."""
+def _final(connection: Connection, org: UUID, topic: UUID, status: UUID) -> tuple[UUID | None, str, UUID]:
+    """Where the tasks of `topic` of `org` that hold `status` go (`store.final_status`), the `cause` of their audit
+    rows and the person of the change: who archived the status of the topic's workflow, else who gave the topic its
+    workflow. The topic's row of `org` alone: a topic ref is unique only within its organization."""
     from agent_hub.workflows.store import final_status  # noqa: PLC0415 - the store imports this module
 
-    target = final_status(connection, topic, status)
+    target = final_status(connection, org, topic, status)
     found = connection.execute(
         "SELECT w.workflow_id = s.workflow_id, COALESCE(CASE WHEN w.workflow_id = s.workflow_id THEN s.archived_by END,"
-        " w.updated_by) FROM hub.workflow_status s JOIN hub.topic_workflow w ON w.topic_id = %s WHERE s.id = %s",
-        (topic, status),
+        " w.updated_by) FROM hub.workflow_status s JOIN hub.topic_workflow w ON w.org_id = %s AND w.topic_id = %s"
+        " WHERE s.id = %s",
+        (org, topic, status),
     ).fetchone()
     archived, person = cast(tuple[bool | None, UUID], found)
     return target, STATUS_ARCHIVED if archived else WORKFLOW_CHANGE, person
@@ -444,7 +446,7 @@ def _move(
     most `BATCH` of them, again without waiting; the others stay remembered, and those still held behind them, so the
     next step tries the others first."""
     topic, org = place
-    target, cause, person = _final(connection, topic, status)
+    target, cause, person = _final(connection, org, topic, status)
     if target == status:
         # the status is a live one of the topic's workflow again: no task of it is to move
         return Taken(0, None, [], advanced=False)
@@ -558,7 +560,7 @@ def warm(connection: Connection, move: Move, now: datetime | None = None) -> lis
     for query in WARM_SQL:
         connection.execute(query, {"tasks": tasks, "org": move.org_id}).fetchall()
     if now is not None:
-        target, cause, person = _final(connection, move.topic_id, first)
+        target, cause, person = _final(connection, move.org_id, move.topic_id, first)
         if target != first:
             columns = ", ".join(_TASK_COLUMNS)
             moving = connection.execute(
@@ -570,8 +572,9 @@ def warm(connection: Connection, move: Move, now: datetime | None = None) -> lis
     return tasks
 
 
-def _hold_configuration(connection: Connection, topic: UUID) -> None:
-    """Hold, without waiting, the configuration a step of `topic` reads (`final_status`, `_final`): the topic's row of
+def _hold_configuration(connection: Connection, org: UUID, topic: UUID) -> None:
+    """Hold, without waiting, the configuration a step of `topic` of `org` reads (`final_status`, `_final`): the topic's
+    row of
     `hub.topic_workflow` (its workflow and its `mapping`) and the row of the workflow it uses (the statuses of it, their
     archive and `move_to`), both `FOR SHARE` until the step's commit - as a status change of a task holds the workflow's
     row (`agent_hub.workflows.status`). Every write that changes where a task of the topic goes holds one of these rows
@@ -588,7 +591,7 @@ def _hold_configuration(connection: Connection, topic: UUID) -> None:
     configuration request of the organization included, with the organization's lock held - waits for it until the
     step commits, as beside any audited write (module docstring)."""
     found = connection.execute(
-        "SELECT workflow_id FROM hub.topic_workflow WHERE topic_id = %s FOR SHARE NOWAIT", (topic,)
+        "SELECT workflow_id FROM hub.topic_workflow WHERE org_id = %s AND topic_id = %s FOR SHARE NOWAIT", (org, topic)
     ).fetchone()
     if found is not None and found[0] is not None:
         connection.execute("SELECT 1 FROM hub.workflow WHERE id = %s FOR SHARE NOWAIT", (found[0],))
@@ -617,7 +620,7 @@ def step(
 
     The step's last statement is the append of its audit rows, after the move's row is written: the global audit lock
     is held from there to the commit alone."""
-    _hold_configuration(connection, move.topic_id)
+    _hold_configuration(connection, move.org_id, move.topic_id)
     # from here the step waits for no lock longer than ROW_LOCK_WAIT_MS (the move's row, the audit's) and for no task's
     # row at all: it holds its topic's configuration rows, which a change of that topic or its workflow waits for
     connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",))
@@ -650,7 +653,8 @@ def step(
             later = not (moving.count or moving.advanced)
             connection.execute(
                 "UPDATE hub.topic_move SET statuses = %s::uuid[], cursor_status = %s, cursor = %s,"
-                " skipped = %s::uuid[], moved = moved + %s, attempts = 0, next_at = %s WHERE topic_id = %s",
+                " skipped = %s::uuid[], moved = moved + %s, attempts = 0, next_at = %s WHERE org_id = %s"
+                " AND topic_id = %s",
                 (
                     statuses,
                     statuses[0],
@@ -658,6 +662,7 @@ def step(
                     moving.skipped,
                     moving.count,
                     now + timedelta(seconds=BUSY_SECONDS) if later else now,
+                    move.org_id,
                     move.topic_id,
                 ),
             )
@@ -669,14 +674,14 @@ def step(
     if statuses:
         connection.execute(
             "UPDATE hub.topic_move SET statuses = %s::uuid[], cursor_status = NULL, cursor = NULL, skipped = '{}'"
-            " WHERE topic_id = %s",
-            (statuses, move.topic_id),
+            " WHERE org_id = %s AND topic_id = %s",
+            (statuses, move.org_id, move.topic_id),
         )
         return 0
     connection.execute(
         "UPDATE hub.topic_move SET statuses = '{}', cursor_status = NULL, cursor = NULL, skipped = '{}',"
-        " state = 'done', attempts = 0, finished_at = %s WHERE topic_id = %s",
-        (now, move.topic_id),
+        " state = 'done', attempts = 0, finished_at = %s WHERE org_id = %s AND topic_id = %s",
+        (now, move.org_id, move.topic_id),
     )
     return None
 
@@ -701,13 +706,14 @@ def failed(connection: Connection, move: Move, now: datetime) -> None:
     attempts = int(found[0]) + 1
     if attempts < ATTEMPTS_MAX:
         connection.execute(
-            "UPDATE hub.topic_move SET attempts = attempts + 1, next_at = %s WHERE topic_id = %s",
-            (now + backoff(attempts), move.topic_id),
+            "UPDATE hub.topic_move SET attempts = attempts + 1, next_at = %s WHERE org_id = %s AND topic_id = %s",
+            (now + backoff(attempts), move.org_id, move.topic_id),
         )
         return
     connection.execute(
-        "UPDATE hub.topic_move SET state = 'failed', attempts = %s, finished_at = %s, reason = %s WHERE topic_id = %s",
-        (ATTEMPTS_MAX, now, ATTEMPTS_EXHAUSTED, move.topic_id),
+        "UPDATE hub.topic_move SET state = 'failed', attempts = %s, finished_at = %s, reason = %s WHERE org_id = %s"
+        " AND topic_id = %s",
+        (ATTEMPTS_MAX, now, ATTEMPTS_EXHAUSTED, move.org_id, move.topic_id),
     )
 
 
@@ -772,7 +778,7 @@ def _one_step(context: Any, move: Move) -> int:
     return count or 0
 
 
-HANDOVER_VERSION = 20261223082312
+HANDOVER_VERSION = 20261223205701
 """The migration whose recorded version says that no writer of the previous trigger is left (`handover`)."""
 HANDOVER_DAYS = 7
 """How long after that migration the job looks for tasks the previous trigger's writers left behind (`handover`)."""
@@ -806,8 +812,8 @@ _HANDOVER: dict[int, tuple[Any, UUID | None]] = {}
 
 def handover(context: Any) -> int:
     """The handover from the previous trigger (ADR-906 section 12, invariant 6; migration
-    `20261223082312_task_topic_status`): a transaction that wrote a task under the trigger before
-    `20261223082311_topic_move`, which took no lock of the workflow's row, and committed after that migration recorded
+    `20261223205701_task_topic_status`): a transaction that wrote a task under the trigger before
+    `20261223205700_topic_move`, which took no lock of the workflow's row, and committed after that migration recorded
     the moves, may have left its task in a status that went and that no move names. Once `HANDOVER_VERSION` is
     recorded no such transaction is left (its concurrent index build waited for each), so the job then looks at every
     topic once more - `HANDOVER_TOPICS` per pass, in the order of their IDs, each in a transaction of its own that waits
@@ -987,8 +993,8 @@ def retry(connection: Connection, user: UUID, org: UUID, topic: UUID, *, now: da
         "UPDATE hub.topic_move m SET state = 'running', attempts = 0, reason = NULL, finished_at = NULL, next_at = %s,"
         " requested_at = %s, requested_by = %s, moved = 0, generation = m.generation + 1"
         " FROM (SELECT topic_id, reason FROM hub.topic_move WHERE topic_id = %s AND org_id = %s AND state = 'failed'"
-        " FOR UPDATE) o WHERE m.topic_id = o.topic_id RETURNING o.reason, m.generation",
-        (now, now, user, topic, org),
+        " FOR UPDATE) o WHERE m.org_id = %s AND m.topic_id = o.topic_id RETURNING o.reason, m.generation",
+        (now, now, user, topic, org, org),
     ).fetchone()
     if done is None:
         found = connection.execute(

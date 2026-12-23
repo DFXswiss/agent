@@ -325,7 +325,7 @@ def test_every_sequence_ends_where_a_move_in_one_go_ends(desk: Desk, one: None, 
         with desk.hub.pool.connection() as connection:
             for task, wanted in model.task.items():
                 subject_id, held = desk.rows("SELECT topic_id, status_id FROM hub.task WHERE id = %s", task)[0]
-                found = store.final_status(connection, subject_id, held)
+                found = store.final_status(connection, UUID(desk.org), subject_id, held)
                 assert (None if found is None else str(found)) == wanted, (seed, _step, action, task)
             # the board's status of every task (the map of `agent_hub.boards.view`) is the function's
             for subject in subjects:

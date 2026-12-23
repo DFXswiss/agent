@@ -269,7 +269,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_tree_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a task's sprint kept valid
             ("task_workflow_status",),
             # the moves of a change of the previous hub code during a rolling deploy (inventory V-PR2190-b, migration
-            # 20261223082311_topic_move)
+            # 20261223205700_topic_move)
             ("topic_move_live_again",),
             ("topic_move_record",),
             ("vault_send_subject",),
@@ -485,7 +485,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # grows - never deleted (E-66; ADR-906 section 2, migration 20261212172315_issue_types); the follow of a
     # parent's sub-tasks is overwritten by the next move and its end, every version kept by hub.keep_row()
     # (E-66; inventory V39, migration 20261222125420_task_follow); the move of a topic's tasks likewise by the
-    # next change, the job's steps and a retry (E-66; inventory V-PR2190-b, migration 20261223082311_topic_move);
+    # next change, the job's steps and a retry (E-66; inventory V-PR2190-b, migration 20261223205700_topic_move);
     # workflows, statuses, transitions and resolutions are archived and a topic's workflow is replaced, never
     # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);
     # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a

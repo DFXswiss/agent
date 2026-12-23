@@ -19,7 +19,7 @@
     "triggers": [
       "the moves of a status archived by the previous hub code during a rolling deploy recorded in topic_move after",
       "the update of archived_at, and a status whose archive it takes back taken out of the moves with its cursor",
-      "(inventory V-PR2190-b, migration 20261223082311_topic_move)"
+      "(inventory V-PR2190-b, migration 20261223205700_topic_move)"
     ]
   }
 }

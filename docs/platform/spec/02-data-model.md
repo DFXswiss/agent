@@ -1170,7 +1170,7 @@ overwritten value is kept by `task_follow_history` (§2.10).
     The trigger `task_follow_requester_kind` (BEFORE INSERT OR UPDATE) makes a row that names a person a person's (`user`, no rule, no run), so the previous hub code, which knows none of the new columns, can insert a follow and overwrite a rule's follow during a rollout (ADR-906 section 12, invariant 6).
 
 The move of a topic's tasks after a change of its workflow or an archive of a status (inventory V-PR2190-b; ADR-906 §1;
-migration `20261223082311_topic_move`) is recorded in `topic_move`, one row per topic.
+migration `20261223205700_topic_move`) is recorded in `topic_move`, one row per topic.
 IDs, codes, numbers and times only; nothing is deleted: the writer role has `SELECT`, `INSERT` and `UPDATE`, and every
 overwritten value is kept by `topic_move_history` (§2.10).
 
@@ -1188,7 +1188,7 @@ overwritten value is kept by `topic_move_history` (§2.10).
     A transaction that sets `agent_hub.moves_recorded` (the new code, which records its moves itself) or `agent_hub.restoring` records nothing there.
 
 `task` gains the index `task_topic_status` (`topic_id`, `status_id`, `id`) WHERE `status_id` IS NOT NULL, built
-concurrently (migration `20261223082312_task_topic_status`): the next tasks of a step of the move and the probe
+concurrently (migration `20261223205701_task_topic_status`): the next tasks of a step of the move and the probe
 whether a topic's tasks hold a status.
 
 `task` gains two columns: `start_date` date NULL CHECK `task_start_date` and `due_date` date NULL CHECK

@@ -1,5 +1,5 @@
--- 20261223082311_topic_move: a change of a topic's workflow or an archive records the move of its tasks, a job carries it out (V-PR2190-b)
--- requires: 20261211180655_workflows
+-- 20261223205700_topic_move: a change of a topic's workflow or an archive records the move of its tasks, a job carries it out (V-PR2190-b)
+-- requires: 20261223193552_topic_per_org
 --
 -- A status that goes hands its tasks over (ADR-906 section 1): the archive of a status, and another workflow for a
 -- topic, move every task that holds a status that went to its final status (`agent_hub.workflows.store.final_status`).
@@ -41,7 +41,7 @@
 --   is moved twice. When the previous code is gone, the new job finishes every move without a manual step.
 
 CREATE TABLE hub.topic_move (
-  topic_id     uuid        PRIMARY KEY REFERENCES hub.topic_workflow (topic_id),
+  topic_id     uuid        NOT NULL,
   org_id       uuid        NOT NULL,
   statuses     uuid[]      NOT NULL DEFAULT '{}' CHECK (cardinality(statuses) <= 20000),
   requested_by uuid        NOT NULL,
@@ -60,7 +60,10 @@ CREATE TABLE hub.topic_move (
   CONSTRAINT topic_move_skipped CHECK (cursor IS NOT NULL OR cardinality(skipped) = 0),
   CONSTRAINT topic_move_end CHECK ((state = 'running') = (finished_at IS NULL)),
   CONSTRAINT topic_move_reason CHECK ((state = 'failed') = (reason IS NOT NULL)),
-  CONSTRAINT topic_move_done CHECK (state <> 'done' OR cardinality(statuses) = 0)
+  CONSTRAINT topic_move_done CHECK (state <> 'done' OR cardinality(statuses) = 0),
+  -- a topic ref is unique only within its organization (ADR-906 section 1, migration 20261223193552_topic_per_org)
+  PRIMARY KEY (org_id, topic_id),
+  FOREIGN KEY (org_id, topic_id) REFERENCES hub.topic_workflow (org_id, topic_id)
 );
 
 CREATE INDEX topic_move_due ON hub.topic_move (next_at, topic_id) WHERE state = 'running';
@@ -83,10 +86,11 @@ BEGIN
     SELECT NEW.topic_id, NEW.org_id, g.statuses, NEW.updated_by, NEW.updated_at, 'running', 0, NEW.updated_at
       FROM (SELECT ARRAY(
               SELECT s.id FROM hub.workflow_status s WHERE s.workflow_id = OLD.workflow_id
-                 AND EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = NEW.topic_id AND t.status_id = s.id)
+                 AND EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = NEW.topic_id AND t.status_id = s.id
+                               AND t.org_id = NEW.org_id)
                ORDER BY s.id) AS statuses) g
      WHERE cardinality(g.statuses) > 0
-    ON CONFLICT (topic_id) DO UPDATE SET
+    ON CONFLICT (org_id, topic_id) DO UPDATE SET
       statuses = ARRAY(SELECT DISTINCT s FROM unnest(hub.topic_move.statuses || EXCLUDED.statuses) s ORDER BY s),
       requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, state = 'running', attempts = 0,
       next_at = EXCLUDED.next_at, finished_at = NULL, reason = NULL,
@@ -97,9 +101,10 @@ BEGIN
     SELECT w.topic_id, w.org_id, ARRAY[NEW.id], coalesce(NEW.archived_by, w.updated_by), NEW.archived_at, 'running', 0,
            NEW.archived_at
       FROM hub.topic_workflow w
-     WHERE w.workflow_id = NEW.workflow_id
-       AND EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = w.topic_id AND t.status_id = NEW.id)
-    ON CONFLICT (topic_id) DO UPDATE SET
+     WHERE w.workflow_id = NEW.workflow_id AND w.org_id = NEW.org_id
+       AND EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = w.topic_id AND t.status_id = NEW.id
+                     AND t.org_id = w.org_id)
+    ON CONFLICT (org_id, topic_id) DO UPDATE SET
       statuses = ARRAY(SELECT DISTINCT s FROM unnest(hub.topic_move.statuses || EXCLUDED.statuses) s ORDER BY s),
       requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, state = 'running', attempts = 0,
       next_at = EXCLUDED.next_at, finished_at = NULL, reason = NULL,
@@ -139,7 +144,7 @@ BEGIN
            cursor_status = CASE WHEN m.cursor_status = ANY(live) THEN NULL ELSE m.cursor_status END,
            cursor = CASE WHEN m.cursor_status = ANY(live) THEN NULL ELSE m.cursor END,
            skipped = CASE WHEN m.cursor_status = ANY(live) THEN '{}' ELSE m.skipped END
-     WHERE m.topic_id = NEW.topic_id AND (m.statuses && live OR m.cursor_status = ANY(live));
+     WHERE m.org_id = NEW.org_id AND m.topic_id = NEW.topic_id AND (m.statuses && live OR m.cursor_status = ANY(live));
   ELSE
     live := ARRAY[NEW.id];
     UPDATE hub.topic_move m
@@ -149,8 +154,8 @@ BEGIN
            cursor = CASE WHEN m.cursor_status = ANY(live) THEN NULL ELSE m.cursor END,
            skipped = CASE WHEN m.cursor_status = ANY(live) THEN '{}' ELSE m.skipped END
       FROM hub.topic_workflow w
-     WHERE w.topic_id = m.topic_id AND w.workflow_id = NEW.workflow_id
-       AND (m.statuses && live OR m.cursor_status = ANY(live));
+     WHERE w.org_id = m.org_id AND w.topic_id = m.topic_id AND w.workflow_id = NEW.workflow_id
+       AND w.org_id = NEW.org_id AND (m.statuses && live OR m.cursor_status = ANY(live));
   END IF;
   RETURN NULL;
 END
@@ -172,7 +177,7 @@ CREATE TRIGGER workflow_status_live_again AFTER UPDATE OF archived_at ON hub.wor
 -- job never found it. So the change waits for the task's commit and sees it, or the task's write waits for the
 -- change's commit and finds its status no live one any more (NULL: the default status of its category). A write that
 -- keeps a task's topic and status takes no lock: the probes see the task as it was. Not during a restore
--- (`agent_hub.restoring`), which runs alone. Otherwise the function is the one of 20261211180655_workflows.
+-- (`agent_hub.restoring`), which runs alone. Otherwise the function is the one of 20261223193552_topic_per_org.
 CREATE OR REPLACE FUNCTION hub.task_workflow_status() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   kept text;
@@ -191,10 +196,11 @@ BEGIN
       OR NEW.topic_id IS DISTINCT FROM OLD.topic_id;
     entering := NEW.status_id IS DISTINCT FROM OLD.status_id OR NEW.topic_id IS DISTINCT FROM OLD.topic_id;
   END IF;
+  -- the workflow of the task's topic in the task's own organization (a topic ref is unique only within it)
   IF moved AND NEW.status_id IS NOT NULL THEN
     IF NOT EXISTS (
       SELECT 1 FROM hub.workflow_status s JOIN hub.topic_workflow w ON w.workflow_id = s.workflow_id
-      WHERE s.id = NEW.status_id AND w.topic_id = NEW.topic_id AND s.category = kept
+      WHERE s.id = NEW.status_id AND w.org_id = NEW.org_id AND w.topic_id = NEW.topic_id AND s.category = kept
         AND NOT s.category_default AND s.archived_at IS NULL
     ) THEN
       NEW.status_id := NULL;
@@ -204,7 +210,7 @@ BEGIN
       -- read again after the lock: a change that held the row has committed meanwhile
       IF NOT EXISTS (
         SELECT 1 FROM hub.workflow_status s JOIN hub.topic_workflow w ON w.workflow_id = s.workflow_id
-        WHERE s.id = NEW.status_id AND w.topic_id = NEW.topic_id AND s.category = kept
+        WHERE s.id = NEW.status_id AND w.org_id = NEW.org_id AND w.topic_id = NEW.topic_id AND s.category = kept
           AND NOT s.category_default AND s.archived_at IS NULL
       ) THEN
         NEW.status_id := NULL;

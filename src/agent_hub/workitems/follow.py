@@ -126,13 +126,16 @@ def defer(connection: Connection, task: UUID) -> None:
     connection.execute("SELECT set_config(%s, %s, true)", (SETTING, str(task)))
 
 
-def room(connection: Connection, topic: UUID | None, count: int) -> None:
+def room(connection: Connection, org: UUID, topic: UUID | None, count: int) -> None:
     """A move that leaves `count` sub-tasks to the job is refused like the move of the triggers before it (`409
-    conflict`, `keys_exhausted`) when `topic` has keys and fewer than `count` numbers left after the request's own
-    task got its number. The caller holds `KEY_LOCK` (`store.LOCK_ORDER`, step 2), so nothing numbers meanwhile."""
+    conflict`, `keys_exhausted`) when `topic` of the organization `org` has keys and fewer than `count` numbers left
+    after the request's own task got its number. The caller holds `KEY_LOCK` (`store.LOCK_ORDER`, step 2), so nothing
+    numbers meanwhile."""
     if topic is None or count == 0:
         return
-    found = connection.execute("SELECT last FROM hub.topic_key_counter WHERE topic_id = %s", (topic,)).fetchone()
+    found = connection.execute(
+        "SELECT last FROM hub.topic_key_counter WHERE org_id = %s AND topic_id = %s", (org, topic)
+    ).fetchone()
     if found is not None and int(found[0]) + count > store.KEY_NUMBER_MAX:
         raise HubError("conflict", detail={"reason": KEYS_EXHAUSTED})
 
@@ -387,26 +390,26 @@ def _settled(connection: Connection, batch: list[UUID]) -> dict[UUID, UUID | Non
     found: list[tuple[Any, ...]] = []
     for _ in range(SETTLE_ROUNDS):
         found = connection.execute(
-            "SELECT t.id, t.topic_id, t.status_id, w.workflow_id FROM hub.task t"
-            " LEFT JOIN hub.topic_workflow w ON w.topic_id = t.topic_id"
+            "SELECT t.id, t.org_id, t.topic_id, t.status_id, w.workflow_id FROM hub.task t"
+            " LEFT JOIN hub.topic_workflow w ON w.org_id = t.org_id AND w.topic_id = t.topic_id"
             " WHERE t.id = ANY(%s::uuid[]) AND t.status_id IS NOT NULL",
             (batch,),
         ).fetchall()
-        needed = sorted({cast(UUID, row[3]) for row in found if row[3] is not None} - held)
+        needed = sorted({cast(UUID, row[4]) for row in found if row[4] is not None} - held)
         if not needed:
             break
         connection.execute(
             "SELECT 1 FROM hub.workflow WHERE id = ANY(%s::uuid[]) ORDER BY id FOR SHARE", (needed,)
         ).fetchall()
         held.update(needed)
-    finals: dict[tuple[UUID, UUID], UUID | None] = {}
+    finals: dict[tuple[UUID, UUID, UUID], UUID | None] = {}
     settled: dict[UUID, UUID | None] = {}
-    for task, topic, status, _workflow in found:
+    for task, org, topic, status, _workflow in found:
         if topic is None:
             continue
-        key = (cast(UUID, topic), cast(UUID, status))
+        key = (cast(UUID, org), cast(UUID, topic), cast(UUID, status))
         if key not in finals:
-            finals[key] = final_status(connection, key[0], key[1])
+            finals[key] = final_status(connection, *key)
         if finals[key] != status:
             settled[cast(UUID, task)] = finals[key]
     return settled

@@ -322,11 +322,11 @@ the contract changes `contracts/changes/WM-02.md`).
   owner.
   1. **The request records, the job moves.**
      Both requests store where the tasks go as before (`move_to`, the topic's `mapping`) and record, in their own
-     transaction, one running move per topic concerned (`hub.topic_move`, migration `20261223082311_topic_move`): the
+     transaction, one running move per topic concerned (`hub.topic_move`, migration `20261223205700_topic_move`): the
      statuses whose tasks of the topic are still to move.
      An archive records it for every topic that uses the workflow and has a task in a status it archives; a change of a
      topic's workflow for the statuses of the old configuration its tasks hold (one probe of the index
-     `task_topic_status` per status, migration `20261223082312_task_topic_status`, built concurrently).
+     `task_topic_status` per status, migration `20261223205701_task_topic_status`, built concurrently).
      A change probes only the live statuses of the old workflow and the statuses of the topic's move that runs or
      failed, the only ones a task of the topic can hold (point 2), the move's status above its cursor; taking an archive
      back probes only the topics whose move names the status.
@@ -365,12 +365,12 @@ the contract changes `contracts/changes/WM-02.md`).
      writing transaction) and the owner's pending decision on commits and the disk flush (ADR-063 section 3).
      The global scan of the job before (every task of every topic) is gone: the job reads only the recorded moves.
      The handover from the previous trigger (invariant 6): a transaction that wrote a task under the trigger before
-     migration `20261223082311_topic_move`, which took no lock of the workflow's row, and committed after its backfill
-     could leave its task in a status no move names; the concurrent index build of `20261223082312_task_topic_status`
+     migration `20261223205700_topic_move`, which took no lock of the workflow's row, and committed after its backfill
+     could leave its task in a status no move names; the concurrent index build of `20261223205701_task_topic_status`
      waits for every such writer, and once that version is recorded the job looks at every topic again, 20 per pass,
      and records what it finds (`moves.handover`, for 7 days after the migration, once per process of the hub).
      A change the previous hub code makes during a rolling deploy writes no move; the database records it itself (the
-     triggers `topic_workflow_move` and `workflow_status_move` of migration `20261223082311_topic_move`, which skip a
+     triggers `topic_workflow_move` and `workflow_status_move` of migration `20261223205700_topic_move`, which skip a
      transaction of the new code, `agent_hub.moves_recorded`), so the job finishes it without a manual step.
      A status the previous code makes live again - a topic given its earlier workflow back, an archive taken back -
      leaves the topic's move with a cursor on it and its skipped tasks (the triggers `topic_workflow_live_again` and
@@ -485,6 +485,20 @@ the contract changes `contracts/changes/WM-02.md`).
 - **Commands of the agent tool:** `workflow list|show|save|archive|unarchive`, `resolution
   list|save|archive|unarchive`, `topic workflow`, `topic work`, `task transitions`, `task move`
   (`agent_platform.workflows`).
+
+**A topic's identity** (amendment by the repair of pull request 2332).
+A topic ref is unique only within its organization.
+The browser creates a topic's ref, and a member of another organization may write a `topic.profile` with the same ref in their own organization, for example after seeing it in a shared link, a screenshot or a former membership.
+So everything the hub holds about a topic is keyed by its organization and its ref, and every read and write names both.
+That holds for the workflow a topic uses and its mapping (`hub.topic_workflow`, keyed by `(org_id, topic_id)`) and for the types it offers (`hub.topic_type`, once per organization, topic and type).
+It holds for its keys: `hub.topic_key_counter` by `(org_id, topic_id)`, `hub.task_key` by `(org_id, topic_id, number)`, and the trigger `task_key_assign` numbers a task from its own organization's counter only.
+It holds for its boards (`hub.board`, read by organization and topic) and for a board's status key (`hub.board_status_key` reads the row of the status's organization).
+It holds for the status a task may hold: the trigger `task_workflow_status` and `agent_hub.workflows.status.place` read the workflow of the task's topic in the task's own organization.
+The hub never refuses a ref because another organization uses it: such a refusal would tell one organization that another uses that ref (invariant 2).
+Migration `20261223193552_topic_per_org` keys the tables so and repairs what was written across organizations before, without deleting a row.
+A topic whose row names a workflow of another organization goes back to the built-in default workflow with an empty mapping.
+A task or a board's map that names a status of another organization lets go of it, and a key numbered from another organization's counter ends; every overwritten value is kept in `hub.row_history`.
+A later table or statement that holds something per topic keys it by organization and topic as well.
 
 ### 2. Issue types, hierarchy and keys
 

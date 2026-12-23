@@ -74,7 +74,7 @@ OTHER_BRACES = {
     # the quantifiers of the mirror's checks (ADR-2032 S3a)
     "20261222201947_github_mirror": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
     # the empty list of statuses of a topic's move (V-PR2190-b, #2190)
-    "20261223082311_topic_move": "NOT NULL DEFAULT '{}'",
+    "20261223205700_topic_move": "NOT NULL DEFAULT '{}'",
     # the closed form of the class of a failed step of the kept task counts and the counters' route in a comment (#2196)
     "20261223094944_task_counts_kept": "'^[A-Za-z][A-Za-z0-9_]{0,63}$'",
     # the quantifiers of the commits of the mirror's check runs, statuses, workflow runs and reasons (ADR-2032 S4)

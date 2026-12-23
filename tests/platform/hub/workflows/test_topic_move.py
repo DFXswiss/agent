@@ -1242,7 +1242,7 @@ def test_two_changes_at_once_are_taken_one_after_the_other(desk: Desk) -> None:
     assert _unannounced(desk) == []
     _drain(desk)
     with desk.hub.pool.connection() as connection:
-        final = store.topic_workflow(connection, UUID(subject))
+        final = store.topic_workflow(connection, UUID(desk.org), UUID(subject))
     live = {first.id: b1, second.id: c1}
     assert set(_held(desk, tasks)) <= {live[str(final)], None}
     assert _unannounced(desk) == []
@@ -1427,7 +1427,7 @@ def test_an_archive_waits_for_a_task_that_comes_in_with_the_status(desk: Desk) -
 
 def _old_code(desk: Desk, query: str, *params: object) -> None:
     """A write as the previous hub code makes it during a rolling deploy: the same row, but no `hub.topic_move` and
-    no `agent_hub.moves_recorded` (migration 20261223082311_topic_move)."""
+    no `agent_hub.moves_recorded` (migration 20261223205700_topic_move)."""
     desk.execute(query, *params)
 
 

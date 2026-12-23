@@ -1,11 +1,11 @@
-"""MIG-01 for migrations 20261223082311_topic_move and 20261223082312_task_topic_status (ADR-906 section 12, invariant
+"""MIG-01 for migrations 20261223205700_topic_move and 20261223205701_task_topic_status (ADR-906 section 12, invariant
 6; inventory V-PR2190-b): the handover from the previous trigger `hub.task_workflow_status`, which took no lock of the
-workflow's row, to the one of 20261223082311, which holds it `FOR SHARE` for a task that enters a status.
+workflow's row, to the one of 20261223205700, which holds it `FOR SHARE` for a task that enters a status.
 
-A transaction that wrote a task under the previous trigger and had not committed when 20261223082311 recorded the
+A transaction that wrote a task under the previous trigger and had not committed when 20261223205700 recorded the
 moves (its backfill) is not seen by that backfill: a status archived meanwhile, which a task of it holds, would be named
 by no move, and once the previous code's job, which read every task, is gone nothing would find the task.
-20261223082312 builds its index concurrently, which waits for every transaction that wrote `hub.task` before the
+20261223205701 builds its index concurrently, which waits for every transaction that wrote `hub.task` before the
 build began; once it is recorded, the job `workflows.moves` records the moves again (`moves.handover`): the task's
 status is named."""
 
@@ -38,7 +38,7 @@ GOING, TAKING_OVER = uuid7(), uuid7()
 
 
 def _previous(hub_db: HubDatabase, tmp_path: Path) -> None:
-    """The schema of the hub before 20261223082311_topic_move: the previous trigger."""
+    """The schema of the hub before 20261223205700_topic_move: the previous trigger."""
     previous = tmp_path / "previous"
     previous.mkdir()
     own = next(path.name for path in MIGRATIONS.glob("*.sql") if path.name.endswith(f"_{NAME}.sql"))

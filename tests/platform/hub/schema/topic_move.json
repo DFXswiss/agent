@@ -23,10 +23,10 @@
   "notes": {
     "columns": [
       "the move of a topic's tasks that a change of its workflow or an archive left to the job workflows.moves, one",
-      "row per topic (inventory V-PR2190-b, migration 20261223082311_topic_move)"
+      "row per topic (inventory V-PR2190-b, migration 20261223205700_topic_move)"
     ],
     "indexes": [
-      "inventory V-PR2190-b, migration 20261223082311_topic_move: the running moves in the order the job takes them"
+      "inventory V-PR2190-b, migration 20261223205700_topic_move: the running moves in the order the job takes them"
     ]
   }
 }
