@@ -7,26 +7,28 @@ import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
 import { joinWithCode } from '../helpers/members.ts';
-import { onboard } from '../helpers/onboard.ts';
+import { navigateInApp, onboard } from '../helpers/onboard.ts';
 import { closeMoreFilters, freshUser, openMoreFilters, sendPrompt } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { openPage } from '../helpers/nav.ts';
 
 /**
- * Opens "Tasks" the way a user does: the bottom bar on a phone, else the main navigation. It is the calm landing page
- * of the tasks (ADR-796): the summary and the first ten tasks.
+ * Opens "Tasks" the way a user does: the bottom bar on a phone, else the main navigation. Since the DFX Work design
+ * (#1608) it is the one task page with the full list and every filter (`OverviewScreen`), no landing page with a
+ * summary and the first ten tasks before it.
  */
 async function openTasks(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.tasks');
   if (await bottom.isVisible()) await bottom.click();
   else await openPage(page, 'tasks');
   await expect(page).toHaveURL(/\/o\/[0-9a-f-]{36}\/tasks$/);
-  await expect(page.getByTestId('tasks.landing')).toBeVisible();
+  await expect(page.getByTestId('tasks.overview')).toBeVisible();
 }
 
-/** From the landing page to the full list with every filter, the table and the board: the figure "All tasks". */
+/** The address of the full list of before (`/o/:org/tasks/all`), which shows the same page. */
 async function openAll(page: Page): Promise<void> {
-  await page.getByTestId('tasks.summary.link.total').click();
+  const org = /\/o\/([0-9a-f-]{36})/.exec(page.url())![1]!;
+  await navigateInApp(page, `/o/${org}/tasks/all`);
   await expect(page).toHaveURL(/\/o\/[0-9a-f-]{36}\/tasks\/all$/);
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
 }
@@ -88,21 +90,18 @@ test('the overview explains how to create a task, then lists it; Tasks sits dire
   const rows = page.getByTestId('tasks.row');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText([INVOICES]);
   await expect(rows.getByTestId('tasks.row.wg')).toHaveText(['Privat Ada Lovelace']);
-  await expect(page.getByTestId('tasks.summary.link.total')).toHaveText('1');
-  // the full list shows the same row and leads back to the landing page
+  // the address of the full list of before shows the same page and row
   await openAll(page);
-  await expect(page.getByTestId('tasks.overview.title')).toHaveText('All tasks');
+  await expect(page.getByTestId('tasks.overview').getByRole('heading', { level: 1 })).toHaveText('Tasks');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText([INVOICES]);
   await expect(rows.getByTestId('tasks.row.wg')).toHaveText(['Privat Ada Lovelace']);
-  await page.getByTestId('tasks.overview.back').click();
-  await expect(page.getByTestId('tasks.landing')).toBeVisible();
   // the overview is a link of its own: a reload unlocks again and shows it after the log is verified
   await visit(page, `/o/${user.org}/tasks`);
   await expect(rows.getByTestId('tasks.row.title')).toHaveText([INVOICES]);
-  // the row's link, as a person taps it: a row below the fold renders its content (`content-visibility: auto`) only
-  // once scrolled into view, and a click on the bare row before that follows no link (the controls of ADR-455 put the
-  // first row below the fold of a phone)
-  await rows.first().getByRole('link').first().click();
+  // the row's title as a person taps it: on the Tasks page it shows the task in the preview (beside the table from
+  // 1100 px, else its dialog), whose "Open task" leads to the task (the card table of the DFX Work design, #1608)
+  await rows.first().getByTestId('tasks.row.select').click();
+  await page.getByTestId('tasks.preview.open').click();
   await expect(page.getByTestId('task.title')).toHaveText(INVOICES);
 });
 
@@ -157,10 +156,11 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(titles);
   await openAll(page);
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(titles);
-  // Bob is in two organizations (his own and Ada's): the dashboard names the organization of each row (ADR-108); a
+  // Bob is in two organizations (his own and Ada's): the row names the workgroup alone, the prototype's column, and the
+  // organization of a list of several stands in the preview (the card table of the DFX Work design, #1608; ADR-108); a
   // default workgroup is named like its organization (#334)
   const adaDefault = 'Privat Ada Lovelace · Privat Ada Lovelace';
-  await expect(rows.getByTestId('tasks.row.wg')).toHaveText([adaDefault, 'Privat Ada Lovelace · Research', adaDefault]);
+  await expect(rows.getByTestId('tasks.row.wg')).toHaveText(['Privat Ada Lovelace', 'Research', 'Privat Ada Lovelace']);
   await expect(rows.getByTestId('tasks.row.owner')).toHaveText([bobName, 'Ada Lovelace', 'Ada Lovelace']);
   // Ada's readable workgroups (the route's organization first), then Bob's own; never "Secret" (the filters by
   // organization and workgroup stand behind "More filters")
@@ -359,13 +359,7 @@ test('the overview loads the next page across workgroups when the end of the lis
   );
   await visit(page, `/o/${user.org}/tasks`);
   const rows = page.getByTestId('tasks.row');
-  // the landing page shows the ten tasks with the newest activity and the way to all of them, with the hub's number
-  await expect(rows).toHaveCount(10);
-  await expect(rows.first().getByTestId('tasks.row.title')).toHaveText('#56 Research 55');
-  await expect(page.getByTestId('tasks.more')).toHaveCount(0);
-  await expect(page.getByTestId('tasks.summary.show-all')).toHaveAttribute('data-total', '56');
-  await page.getByTestId('tasks.summary.show-all').click();
-  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/tasks/all$`));
+  // "Tasks" is the full list since the DFX Work design (#1608), no landing page of the first ten tasks before it:
   // the first page of Research (50 rows) binds: the older task of Default waits until Research's next page is loaded
   await expect(rows).toHaveCount(50);
   await expect(rows.first().getByTestId('tasks.row.title')).toHaveText('#56 Research 55');

@@ -1026,6 +1026,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
             "rotated": [{"type": "integer", "minimum": 0, "maximum": 20}],
+            "kind": [{"type": "string", "enum": ["owner", "app"]}],
+            "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
         },
         "required": ["owner", "rotated"],
     },
@@ -4506,6 +4508,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": [],
+    },
+    "task.follow_retry": {
+        "properties": {
+            "reason": [{"type": "string", "enum": ["keys_exhausted", "attempts_exhausted"]}],
+            "state": [{"type": "string", "enum": ["running", "done"]}],
+            "from_kind": [{"type": "string", "enum": ["user", "hub"]}],
+            "rule_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "run_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["reason", "state", "from_kind"],
     },
     "task.github_identity": {
         "properties": {

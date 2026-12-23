@@ -1351,8 +1351,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task watch --task`, `task unwatch --task`, `task watchers --task --limit --before --add`
   - State: done
 - Action: task-subtasks-follow
-  - Screen: screens/task (the calm line under the heading of a task's children while its sub-tasks follow a move to another topic: how many are still to go, or how many stayed behind and why; inventory V39)
-  - Command: `task subtasks-follow --task --wait`
+  - Screen: screens/task (the calm line under the heading of a task's children while its sub-tasks follow a move to another topic: how many are still to go, or how many stayed behind and why; inventory V39; on a failed follow "Try again" for a person who may move the task)
+  - Command: `task subtasks-follow --task --wait`, `task subtasks-follow-retry --task --wait`
   - State: done
 - Action: task-mentions
   - Screen: screens/task (the tab "Chat": "Mention a person" in the prompt; the page names them to the hub after it stored the prompt and says who was mentioned and skipped; `@<name>` in a prompt and in Markdown; behind the switch of work management; ADR-906 §9, WM-16a, WM-17; open gap: the web names a prompt's mentions only, not a whiteboard entry's, which `--event` can)
@@ -1698,6 +1698,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `POST /v1/tasks/{task}/watchers`
   - Actions: task-watchers
 - Route: `GET /v1/tasks/{task}/follow`
+  - Actions: task-subtasks-follow
+- Route: `POST /v1/tasks/{task}/follow/retry`
   - Actions: task-subtasks-follow
 - Route: `POST /v1/tasks/{task}/mentions`
   - Actions: task-mentions

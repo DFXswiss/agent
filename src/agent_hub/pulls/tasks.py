@@ -246,8 +246,13 @@ RESPONSIBLE_BY_ROWS: LiteralString = (
 """The responsible task by a row (the rules `created`, `working`, `created_closed` and `title` of `responsible_join`,
 in that order) as an aggregate over the rows `x` of `hub.core_pull_task` of one pull request joined with their tasks
 `xt`, grouped by the pull request: the same newest rows as `_NEWEST`, for many pull requests in one grouped pass
-instead of one lateral read each (the filter by responsible person of ADR-1516 section 6). It is not null exactly for a
-`claimed` pull request; the title match of one without such a row is `responsible_join`'s alone."""
+instead of one lateral read each. No statement of the hub's code reads it since #2094: the database keeps the stored
+`hub.core_pull.responsible_task` with this rule word for word in the functions of migration
+`20261222190503_core_pull_responsible_task` - `hub.core_pull_responsible_now` (one pull request) and the grouped pass
+of a task closed or opened again in `hub.core_pull_claimed` - and `test_pull_overview.py`
+(`test_the_stored_rule_is_the_rule_of_the_code`) compares them with this text; the filter by responsible person of
+ADR-1516 section 6 (`agent_hub.pulls.overview`) reads the stored column. It is not null exactly for a `claimed` pull
+request; the title match of one without such a row is `responsible_join`'s alone."""
 
 
 def responsible_join(*, repo: str, number: str, title: str) -> LiteralString:

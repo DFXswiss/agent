@@ -543,6 +543,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'task.create',
   'task.due',
   'task.fields',
+  'task.follow_retry',
   'task.github_identity',
   'task.handling',
   'task.link',

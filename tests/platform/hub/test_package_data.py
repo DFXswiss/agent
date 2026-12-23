@@ -18,6 +18,7 @@ PACKAGE = SRC / "agent_hub"
 NOT_SHIPPED = frozenset(
     {
         "db/migrations/released.txt",  # read from the repository by the migration check, never by the running hub
+        "runner_raises/README.md",  # how to add a raise (#2096); the hub reads only the `runner_raises/*.json` files
         "static/.keep",  # keeps the empty directory in the repository
     }
 )
