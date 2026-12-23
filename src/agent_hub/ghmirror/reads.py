@@ -333,11 +333,14 @@ class Witness:
         return taken
 
     def put_back(self, items: Sequence[Seen]) -> None:
-        """Give answers `due` took back in front, in their order (a rebuild of the mirror, a failed pass); while the
-        switches are off they are dropped with the rest."""
+        """Give answers `due` took back in front, in their order (a rebuild of the mirror, a failed pass); beyond
+        `MAX_WAITING` the newest are dropped and counted; while the switches are off they are dropped with the rest."""
         with self._lock:
             if self.on:
                 self._waiting.extendleft(reversed(items))
+                while len(self._waiting) > self._max_waiting:
+                    self._waiting.pop()
+                    self.dropped += 1
 
     def counted(self, found: Iterable[Found]) -> None:
         """Count compared answers by consumer, read and cause."""

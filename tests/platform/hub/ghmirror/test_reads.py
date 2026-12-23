@@ -14,6 +14,7 @@ import asyncio
 import copy
 import logging
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -27,6 +28,7 @@ from agent_hub.automerge import hubfacts
 from agent_hub.features import GITHUB_MIRROR, GITHUB_MIRROR_FACTS_COMPARE, Switches
 from agent_hub.ghmirror import facts, reads
 from agent_hub.pulls.github_app import RestAnswer
+from agent_hub.storage import textfile
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock
 from tests.platform.hub.ghmirror.support import MARKER, Connection, Sent, deliver, double, pull
 from tests.platform.hub.merging import test_github_writer as merge_tests
@@ -259,6 +261,21 @@ def test_at_most_the_bound_waits_and_one_more_is_dropped() -> None:
     assert "agent_hub_github_mirror_reads_dropped_total 1" in found.lines()
 
 
+def test_answers_put_back_keep_the_bound_and_drop_the_newest() -> None:
+    times = iter([NOW, NOW, NOW + timedelta(seconds=1), NOW + timedelta(seconds=1)])
+    found = reads.Witness(clock=lambda: next(times), max_waiting=2)
+    found.switch(True)
+    for number in (1, 2):
+        found.seen(reads.FACTS, path_of(number), None, answer_of(opened(double(), number)))
+    taken = found.due(SETTLED)
+    assert [item.fact.id for item in taken] == [1201, 1202]
+    for number in (3, 4):
+        found.seen(reads.FACTS, path_of(number), None, answer_of(opened(double(), number)))
+    found.put_back(taken)
+    assert (found.waiting(), found.dropped) == (2, 2)
+    assert [item.fact.id for item in found.due(SETTLED + timedelta(seconds=1))] == [1201, 1202]
+
+
 def test_an_answer_waits_its_settling_time_and_goes_back_in_its_order() -> None:
     times = iter([NOW, NOW + timedelta(seconds=1), NOW + timedelta(seconds=2)])
     found = reads.Witness(clock=lambda: next(times))
@@ -297,6 +314,23 @@ def test_the_figures_name_every_series_from_zero_and_nothing_while_off() -> None
     assert found.lines() == []
 
 
+def test_the_textfile_writes_the_figures_of_the_process_only_while_on(
+    hub_pool: ConnectionPool[Any], tmp_path: Path
+) -> None:
+    reads.WITNESS.clock = lambda: NOW  # the process's witness, reset by `comparison_of_own_reads` after the test
+    reads.WITNESS.switch(True)
+    reads.WITNESS.seen(reads.FACTS, path_of(), None, answer_of(opened(double())))
+    [seen] = reads.WITNESS.due(SETTLED)
+    reads.WITNESS.counted([reads.Found(seen, reads.EQUAL)])
+    with hub_pool.connection() as connection:
+        text = textfile.write(connection, tmp_path, NOW.timestamp()).read_text(encoding="utf-8")
+    assert f'{reads.READS_NAME}{{consumer="facts",read="pull",cause="equal"}} 1' in text
+    reads.WITNESS.switch(False)
+    with hub_pool.connection() as connection:
+        text = textfile.write(connection, tmp_path, NOW.timestamp()).read_text(encoding="utf-8")
+    assert "agent_hub_github_mirror_reads" not in text
+
+
 # ------------------------------------------------------------------------------------------------- the job
 
 
@@ -328,17 +362,40 @@ def test_a_pass_compares_the_settled_answers_counts_them_and_logs_each_differenc
     assert reads.run(context(hub_pool)) == 0  # nothing waits any more
 
 
-def test_a_pass_waits_while_the_mirror_is_rebuilt_and_after_a_failure(
+@pytest.mark.parametrize(
+    "state",
+    [
+        "rebuild_requested_at = now()",
+        "clearing = true, clear_table = 'gh_pull', cleared_through = 0, replay_until = 3",
+        "replay_until = 3",
+    ],
+    ids=["requested", "clearing", "replaying"],
+)
+def test_a_pass_waits_while_the_mirror_is_rebuilt(
+    hub_pool: ConnectionPool[Any], writer: Connection, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    payload = opened(double())
+    deliver(writer, [Sent("pull_request", payload)], NOW)
+    found = witness(monkeypatch)
+    found.seen(reads.FACTS, path_of(), None, answer_of(payload))
+    writer.execute(f"UPDATE hub.gh_position SET {state} WHERE name = 'projector'")
+    assert reads.run(context(hub_pool)) == 0
+    assert (found.waiting(), found.counts()) == (1, {})
+    writer.execute(
+        "UPDATE hub.gh_position SET rebuild_requested_at = NULL, clearing = false, clear_table = NULL,"
+        " cleared_through = NULL, replay_until = NULL WHERE name = 'projector'"
+    )
+    assert reads.run(context(hub_pool)) == 1
+    assert found.counts() == {("facts", "pull", "equal"): 1}
+
+
+def test_a_pass_waits_after_a_failure(
     hub_pool: ConnectionPool[Any], writer: Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     payload = opened(double())
     deliver(writer, [Sent("pull_request", payload)], NOW)
     found = witness(monkeypatch)
     found.seen(reads.FACTS, path_of(), None, answer_of(payload))
-    writer.execute("UPDATE hub.gh_position SET rebuild_requested_at = %s WHERE name = 'projector'", (NOW,))
-    assert reads.run(context(hub_pool)) == 0
-    assert (found.waiting(), found.counts()) == (1, {})
-    writer.execute("UPDATE hub.gh_position SET rebuild_requested_at = NULL WHERE name = 'projector'")
 
     def failing(connection: Any, items: Any) -> None:
         raise RuntimeError("database")
