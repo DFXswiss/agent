@@ -6,9 +6,14 @@ another status, a plain status write and the follow job's rows (`cause`) keep th
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
+import psycopg
+import pytest
+
 from agent_hub.tasks import fields as task_fields
+from agent_hub.workitems import follow
 from tests.platform.hub.automation.support import fields, new_id, ok, rule, run, runs, spec
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workflows.support import Flow, assign, audited, capture, move, status, topic
@@ -110,6 +115,47 @@ def test_the_follow_job_s_rows_of_a_kept_status_fire_nothing(desk: Desk) -> None
     ok(fields(desk, child, {"status_id": review}))
     _rules(desk)
     ok(fields(desk, story, {"topic_id": second}))
+    assert followed(desk) == 1
+    assert _last_row(desk, child) == {
+        "topic_id": second,
+        "cause": "parent_moved",
+        "status_id": review,
+        "status_kept": True,
+    }
+    run(desk)
+    assert runs(desk, child) == []
+
+
+def _deadlock(*args: Any, **kwargs: Any) -> Any:
+    raise psycopg.errors.DeadlockDetected("deadlock detected")
+
+
+def test_a_retried_follow_of_a_kept_status_marks_it_as_a_first_run_does(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The follow of a move that keeps the sub-task's own status fails (five transient failures in a row,
+    `attempts_exhausted`) and is taken up again by `POST /v1/tasks/{task}/follow/retry`: the job's later step writes the
+    sub-task's row as a first run writes it, with the kept `status_id` and `status_kept`, and no status rule fires."""
+    review, first, second, _third = _workflows(desk)
+    story = task_of(desk, "story")
+    child = task_of(desk, "subtask", story)
+    ok(fields(desk, story, {"topic_id": first}))
+    assert followed(desk) == 1
+    ok(fields(desk, child, {"status_id": review}))
+    _rules(desk)
+    ok(fields(desk, story, {"topic_id": second}))
+    with monkeypatch.context() as patched:
+        patched.setattr(follow, "append_audits", _deadlock)
+        for pause in (1, 2, 4, 8, 0):
+            assert followed(desk) == 0
+            desk.hub.clock.advance(pause)
+    assert desk.rows("SELECT state, reason FROM hub.task_follow WHERE task_id = %s", story) == [
+        ("failed", "attempts_exhausted")
+    ]
+    assert desk.rows("SELECT topic_id::text FROM hub.task WHERE id = %s", child) == [(first,)]
+    response = desk.scene.writer.browser.post(f"/v1/tasks/{story}/follow/retry", json={})
+    assert response.status_code == 200, response.text
+    assert response.json()["follow"]["state"] == "running"
     assert followed(desk) == 1
     assert _last_row(desk, child) == {
         "topic_id": second,
