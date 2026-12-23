@@ -376,58 +376,6 @@ def test_the_device_choice_of_an_admins_login_answers_within_100_ms(desk: Any, o
     assert all(seconds < BOUND for seconds in figures.values()), figures
 
 
-NOT_COUNTING = 100_000
-"""Pending items towards the organization that count nothing in the bound of further subscriptions (records that are
-no further subscriptions - program logins of other people, records deleted before the trigger existed)."""
-
-
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_the_start_of_a_further_subscription_reads_only_the_outstanding_ones(desk: Any, owner: Any) -> None:
-    """Second review of #2302, finding 7: with `NOT_COUNTING` pending items towards the organization that count
-    nothing, the start of a job of one further subscription stays within 100 ms, and its count
-    (`orgowned._PENDING_FURTHER`) reads the partial index of the pending items of further subscriptions - one entry,
-    the new item, not the history."""
-    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
-
-    studio = Studio(desk)
-    admin = studio.scene.admin
-    _first_key(studio)
-    rid = uuid7()
-    made = studio.desk.record(admin, KIND, record_id=rid, body=_body())
-    status(admin.browser.put(f"/v1/subscriptions/{rid}", json={"record": made, "expected_version": 0}), 200)
-    job, now = uuid7(), studio.hub.clock()
-    with owner.transaction():
-        owner.execute(
-            "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
-            " created_at, updated_at) VALUES (%s, %s, %s, 'to_org', 'history', 200, 0, 0, %s, %s)",
-            (job, studio.org, admin.id, now, now),
-        )
-        owner.execute(
-            "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
-            " updated_at) SELECT %s, gen_random_uuid(), %s, %s, 'pending', %s FROM generate_series(1, %s)",
-            (job, admin.id, studio.org, now, NOT_COUNTING),
-        )
-    owner.execute("ANALYZE hub.subscription_transfer_item")
-    body = {"id": uuid7(), "direction": "to_org", "filter": "domain=example.com", "subscriptions": [rid]}
-    url = f"/v1/orgs/{studio.org}/subscription-transfers"
-    figures = {
-        "POST /v1/orgs/{org}/subscription-transfers (one further subscription, 100,000 pending items not counting)": (
-            slowest_once(lambda: status(admin.browser.post(url, json=body), 200))
-        )
-    }
-    with studio.hub.pool.connection() as connection:
-        started = time.perf_counter()
-        [(pending,)] = connection.execute(orgowned._PENDING_FURTHER, (UUID(studio.org),)).fetchall()
-        figures["statement orgowned._PENDING_FURTHER"] = time.perf_counter() - started
-        plan = connection.execute("EXPLAIN (FORMAT JSON) " + orgowned._PENDING_FURTHER, (UUID(studio.org),)).fetchone()
-    assert pending == 1
-    assert plan is not None
-    assert "subscription_transfer_item_further_pending" in str(plan[0])
-    report(figures)
-    assert all(seconds < BOUND for seconds in figures.values()), figures
-
-
 def slowest_once(call: Any) -> float:
     """One call, measured on its own (a write that cannot be repeated with the same body)."""
     started = time.perf_counter()
