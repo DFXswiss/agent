@@ -7,7 +7,7 @@
 // The slice also exports `frames` (the live-channel frames it applies, `core/net/frames.ts`).
 import { parseTime } from '../../encoding/time';
 import { isRecord } from '../../registry';
-import { comesAfter, hubDecides, matchesFilter, orderOf } from '../../tasks/filters';
+import { comesAfter, hubDecides, matchesFilter, orderOf, queryOrderOf } from '../../tasks/filters';
 import type { Slice, Store } from '../store';
 
 /** `task_row` of the contracts (02-data-model.md section 2.4). */
@@ -315,6 +315,9 @@ export function inListOrder(
   ids: Iterable<string>,
   filter: string | null,
 ): string[] {
+  // a list the hub ordered by a query's order (the table's order by values the hub holds, WM-25): the pages in the order
+  // the hub answered them, so the list's last row is the hub's last one
+  if (queryOrderOf(filter).length > 0) return [...new Set(ids)];
   const order = orderOf(filter);
   if (order === 'activity') return newestFirst(tasks, ids);
   return [...new Set(ids)].sort((a, b) => (comesAfter(order, tasks[a]!, tasks[b]!) ? 1 : -1));
