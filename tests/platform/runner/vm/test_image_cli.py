@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import importlib.util
 import json
+import re
 import shutil
 import tempfile
 from collections.abc import Callable, Iterator
@@ -20,17 +22,21 @@ import psycopg
 import pytest
 
 from agent_cli import pg
+from agent_runner import decisions
 from agent_runner.cli import run_cli
 from agent_runner.errors import RunnerError
 from agent_runner.store.cluster import ClusterTools
 from agent_runner.store.migrate import MigrationResult
 from agent_runner.vm import cli as image_cli
 from agent_runner.vm import golden
+from tests.platform.runner import decided
 
 from .conftest import CLAUDE, GUEST, STATE_ENV, FakeLimactl, install_binary
 from .test_golden import UnixServer, healthy
 
 PREFIX = "wp-cli-"
+REPO_ROOT = Path(__file__).resolve().parents[4]
+VM_SIZE_LEAVES = ("vm_size.cpus", "vm_size.memory_mib", "vm_size.disk_gib")
 
 
 def with_two_changes(load: Callable[..., golden.Source]) -> Callable[..., golden.Source]:
@@ -156,6 +162,35 @@ class TestBuild:
         document = json.loads(out)
         assert document["ok"] is True
         assert document["facts"][0]["lima_name"] == built["lima_name"]
+
+    def test_build_without_the_hubs_decisions_is_refused_before_anything_starts(
+        self, run: Any, stops: list[Path]
+    ) -> None:
+        """The golden has the hub's `decisions.vm_size` (ADR-820): without the hub's first device state the build is
+        refused at once - no store, no VM, nothing in the home's scratch - and names the missing decision."""
+        decided.install(base=None)  # no first device state: the autouse fixture's decisions are dropped for this test
+        code, out, err = run("image", "build")
+        assert (code, out) == (1, "")
+        assert err == "runner.error code=decision_missing name=decisions\n"
+        assert stops == []
+        assert run.env.lima().instances == {}
+
+    def test_build_takes_the_decisions_kept_in_the_home(
+        self, run: Any, fake_limactl: FakeLimactl, control_server: Path
+    ) -> None:
+        """The harnesses keep the hub's `vm_size` in the build home before the build
+        (`e2e/platform/orchestrator/golden.py`, `scripts/run-atk.sh`), as a daemon does after its first device state:
+        the build reads it from there."""
+        decided.install(base=None)
+        home = Path(run.env.values["AGENT_RUNNER_HOME"])
+        home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        decisions.write(home, {name: decided.PLATFORM[name] for name in VM_SIZE_LEAVES})
+        fake_limactl.fixed_dir = control_server
+        run.env.fake.save(run.env.state)
+        code, out, err = run("image", "build", "--claude-version", CLAUDE)
+        assert (code, err) == (0, "")
+        (built,) = facts(out, "runner.image")
+        assert built["state"] == "ready"
 
     def test_test_model_port_needs_test_mode(self, run: Any) -> None:
         code, _, err = run("image", "build", "--test-model-port", "20330")
@@ -316,6 +351,21 @@ class TestAdopt:
         code, _, err = run("image", "adopt", f"{PREFIX}golden-own", extra_env=TEST_MODE)
         assert (code, err) == (1, "runner.error code=lima_foreign_instance name=list\n")
         assert self.rows(store_dsn) == []
+
+
+def test_the_harnesses_keep_the_hubs_seeded_size() -> None:
+    """The build homes of the harnesses have no hub; the `vm_size` they keep is the hub's seeded platform default of
+    class M6 (`decided.PLATFORM`, migration `20261221211500_device_decision`)."""
+    seeded = {name: decided.PLATFORM[name] for name in VM_SIZE_LEAVES}
+    spec = importlib.util.spec_from_file_location("e2e_golden", REPO_ROOT / "e2e/platform/orchestrator/golden.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert seeded == module.VM_SIZE
+    script = (REPO_ROOT / "scripts/run-atk.sh").read_text(encoding="utf-8")
+    (kept,) = re.findall(r"'(\{\"vm_size[^']*)'", script)
+    assert json.loads(kept) == seeded
 
 
 def test_cache_tag_follows_the_shared_rule(tmp_path: Path) -> None:

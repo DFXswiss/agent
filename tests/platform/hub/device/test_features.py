@@ -41,6 +41,7 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
         runner_ws.OPERATOR_GITHUB,
         runner_ws.CI_CHECKS,
         runner_ws.CENTRAL_BUILD,
+        runner_ws.PLACED_CHECK,
         runner_ws.PROGRAM_LOGIN,
         *runner_ws.RELAY_FEATURES,
         *runner_ws.CENTRAL_FEATURES,
@@ -51,8 +52,9 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     # capacity.move (ADR-1284), review.once (ADR-1145), subagent.retry (the owner's order of 2026-12-15),
     # code.runner_outdated (agent_hub.compat.KNOWS_CODE), central.revocation (ADR-538 P4) and ci.central_build (the
     # device's end of the archive channel, D-538-6); central.builds and central.builds.socket of a central executor
-    # (ADR-538 section 4c points 9 and 11); run.placed (ADR-1776); ready.hub (ADR-1939)
-    assert len(announced) == 49
+    # (ADR-538 section 4c points 9 and 11); run.placed (ADR-1776); ready.hub (ADR-1939); ci.placed_check, the checks
+    # the hub places on the device (ML-20)
+    assert len(announced) == 50
     assert len(set(announced)) == len(announced) < features.MAX_FEATURES
     assert features.parse_features(",".join(announced)) == tuple(sorted(announced))
     assert features.CI_CHECKS in announced
@@ -92,6 +94,19 @@ def test_a_hub_of_the_previous_bound_keeps_the_largest_announcement_whole(monkey
     assert features.parse_features(",".join(FULL[:PREVIOUS_MAX])) == tuple(sorted(FULL[:PREVIOUS_MAX]))
 
 
+BEFORE_PLACED_CHECK_MAX = 52
+"""`MAX_FEATURES` of the hub release before `ci.placed_check` (ML-20)."""
+
+
+def test_a_hub_of_the_bound_before_ml20_keeps_the_largest_announcement_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mixed versions of ML-20: a hub still on the bound of 52 keeps all 50 tokens of a runner that also announces
+    `ci.placed_check`, so neither order of release nor a downgrade of the hub loses a feature."""
+    largest = (*FULL, runner_ws.PLACED_CHECK)
+    assert len(set(largest)) == len(largest) == 50
+    monkeypatch.setattr(features, "MAX_FEATURES", BEFORE_PLACED_CHECK_MAX)
+    assert features.parse_features(",".join(largest)) == tuple(sorted(largest))
+
+
 def test_malformed_tokens_never_take_the_room_of_valid_ones() -> None:
     """Malformed, oversized, empty and repeated tokens around the largest announcement are dropped before the bound is
     applied, so every valid token stays."""
@@ -100,11 +115,11 @@ def test_malformed_tokens_never_take_the_room_of_valid_ones() -> None:
 
 
 def test_the_bound_takes_the_longest_valid_header_whole_and_cuts_only_beyond_it() -> None:
-    """At the bound: 52 tokens of 32 characters (1,715 bytes of header value) are kept whole; a 53rd valid token is cut,
+    """At the bound: 56 tokens of 32 characters (1,847 bytes of header value) are kept whole; a 57th valid token is cut,
     always the same one (the tokens are sorted first), never a token of a shorter list."""
     longest = [f"{i:02d}" + "x" * 30 for i in range(features.MAX_FEATURES)]
     header = ",".join(longest)
-    assert (len(header), features.MAX_FEATURES) == (1715, 52)
+    assert (len(header), features.MAX_FEATURES) == (1847, 56)
     assert features.parse_features(header) == tuple(longest)
     extra = "zz" + "x" * 30
     assert features.parse_features(",".join([extra, *longest])) == tuple(longest)
@@ -123,6 +138,27 @@ def test_a_downgraded_runner_replaces_its_announcement_and_loses_the_placed_runs
         stored = connection.execute("SELECT features FROM hub.device WHERE id = %s", (device,)).fetchone()
     assert stored is not None
     assert stored[0] == sorted(older)
+
+
+def test_the_features_and_the_runner_version_are_read_together(hub: HubHarness) -> None:
+    """`features_and_version` (ADR-1932, amendment of 2026-12-22 point 3): the announced features and the reported
+    runner version of a device in one statement; a runner that named no version reads `None` (unknown, refused gate
+    work), and a device the hub does not know reads no feature and `None`."""
+    device = hub.keys.device().principal.principal_id
+    with hub.pool.connection() as connection:
+        features.record_features(connection, device, ["log.admit", features.READY_HUB])
+        connection.execute("UPDATE hub.device SET runner_version = 7 WHERE id = %s", (device,))
+        assert features.features_and_version(connection, device) == (
+            frozenset({"log.admit", features.READY_HUB}),
+            7,
+        )
+        connection.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", (device,))
+        assert features.features_and_version(connection, device) == (
+            frozenset({"log.admit", features.READY_HUB}),
+            None,
+        )
+        unknown = "01a2a080-0000-7000-8000-000000000000"
+        assert features.features_and_version(connection, unknown) == (frozenset(), None)
 
 
 def test_the_full_announcement_of_a_runner_is_kept_whole() -> None:

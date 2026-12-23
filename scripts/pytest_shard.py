@@ -55,6 +55,11 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+REALHUB = "tool/realhub/"
+"""The test files of `tests/platform/tool/realhub` (as pytest names them): they serve a hub, the agent tool and device
+doubles in one test process and run in the parts of the job `realhub` of `platform-runner.yml`, never in a shard (the
+shards `--ignore` the directory). `listed_files` leaves them out, so the shards deal out only what they run, as the
+plan counts them (`scripts/affected_tests.py`)."""
 VARIABLE = "PYTEST_SHARD"
 REPORT_VARIABLE = "PYTEST_SHARD_REPORT"
 SECONDS_FILE = Path(__file__).resolve().parents[1] / "tests" / "platform" / "shard_seconds"
@@ -150,8 +155,9 @@ LISTED = "_pytest_shard_listed"
 
 def listed_files(config: Any) -> list[str] | None:
     """The test files below the arguments of the run, as pytest names them (relative to the rootdir): every file whose
-    name matches `python_files` below a directory argument, and a file argument that does. None when the table is not
-    the one of this suite (`SECONDS_FILE` outside the rootdir): then nothing is known before collection."""
+    name matches `python_files` below a directory argument, and a file argument that does, except the files of
+    `REALHUB`, which no shard runs. None when the table is not the one of this suite (`SECONDS_FILE` outside the
+    rootdir): then nothing is known before collection."""
     root = Path(config.rootpath).resolve()
     if SECONDS_FILE.parent != root:
         return None
@@ -164,8 +170,9 @@ def listed_files(config: Any) -> list[str] | None:
             continue
         candidates = sorted(path.rglob("*.py")) if path.is_dir() else [path] if path.is_file() else []
         for candidate in candidates:
-            if any(fnmatch.fnmatch(candidate.name, pattern) for pattern in patterns):
-                found.add(candidate.relative_to(root).as_posix())
+            name = candidate.relative_to(root).as_posix()
+            if any(fnmatch.fnmatch(candidate.name, pattern) for pattern in patterns) and not name.startswith(REALHUB):
+                found.add(name)
     return sorted(found)
 
 

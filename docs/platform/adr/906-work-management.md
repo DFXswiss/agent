@@ -1980,6 +1980,136 @@ Settled by the package WM-14 in its own pull request (the pages by WM-15): route
 route, audit and read actions, contracts, database tables and indexes, bounds, pages and their routes, commands and
 options, tests.
 
+#### Built by WM-14
+
+Work package WM-14 built the rules - the hub with its contracts, its migration and the agent tool's side.
+The contracts are `contracts/changes/WM-14.md`; the routes are 03-api.md §4.6.15, the tables 02-data-model.md §2.4.12.
+What it settled beyond the decision above:
+
+- **The rule** (`hub.automation_rule`, `agent_hub.automation.catalog` and `.store`) is trigger, condition and 1 to 10
+  actions in codes and IDs, of one topic or of the whole organization.
+  Triggers: `task_created`, `status_changed`, `field_changed` (one field of the registry of task fields, not the
+  rank), `children_done`, `pull_opened` (a session of the task opened a pull request, `session.pr_linked`),
+  `pull_merged` (`pr.outcome` `merged`), `due_reached`.
+  Actions: `status` (a category or an own status), `assign` (a person, the actor or nobody), `field` (urgency, topic,
+  resolution, sprint, points, the dates and the estimates), `watch`, `notify`, `offer`.
+  The catalog refuses every function of a reader (`QueryFunction.reader`), every field of kind `task`, every function
+  with an argument or a result of kind `task`, and a clause over `parent`, `epic`, `number` or `key` other than for a
+  missing value (invariant 4).
+  The three rules the order names are the templates of `GET /v1/orgs/{org}/rule-catalog`.
+- **Who** (D-906-2 and D-906-7 by their recommendations): an admin of the organization saves and archives a rule
+  (`PUT /v1/orgs/{org}/rules/{rule}`, `POST …/archive`) and becomes its `saved_by`; every member reads the rules.
+  At every run the hub asks the saver's rights as they are then: an admin of the organization, read access to the
+  task's workgroup as a member (else `no_access`, the condition not judged), write access for an action (an archived
+  workgroup is read only).
+  A support release gives a rule nothing (invariant 16).
+  At most 200 rules of an organization are not archived and 2000 stored.
+- **The job `automation.rules`** (`agent_hub.automation.engine`, every 5 seconds) reads the events from the audit
+  chain, after its cursor `hub.automation_cursor`: every audit row takes the next `seq` under the audit lock, held to
+  its commit, so the order of `seq` is the order of the commits and a reader up to the newest `seq` misses no row.
+  The record of a due day is read through its audit row `task.due` for that reason: `hub.task_due_day.at` is the due-day
+  job's clock taken before its insert, so a cursor over `at` could pass a row a slower pass committed later.
+  A trigger therefore adds nothing to the write it rides on.
+  A step reads at most 20 events among the next 5000 audit rows, of organizations with an enabled rule; without one
+  it moves the cursor to the newest row.
+- **Off and on again** (invariant 10): while the feature is off the job runs no rule and moves no cursor; its one write
+  is the mark `paused` of its own cursor row, once.
+  The first pass after the feature is on again moves the cursor to the newest audit row: the events of the time off are
+  not run, so no rule acts late on a change made while rules were switched off.
+- **Once:** every run is its own transaction: its record, the changes of its actions and their audit rows commit
+  together, and the record is unique per rule, task and event (`automation_run_once`), so a pass after a crash acts
+  on no run twice.
+  An event is its audit row (`seq`), so no two changes are one event; a close by the fields route writes
+  `task.close` and `task.fields` in one request, and its `task.close` is no event.
+  Every run's transaction takes the cursor's row first (before the locks of `LOCK_ORDER`, which no request takes), so
+  two hub processes run rules one at a time and the loop protection reads every earlier run.
+- **One run never holds up the others:** a transient error of the database (a deadlock, a serialization failure, a
+  lock or a statement that timed out), a busy workflow or a running follow of the task's parent (`409 conflict`,
+  `follow_running`: the job `workitems.follow` ends every follow `done` or `failed` within bounded steps; once it
+  ended, the write is judged as any other) rolls the run back and tries it again, at most three times; after the last try the pass ends at the event and the cursor stays before
+  it, so a passing fault never consumes an event - the fifth pass that ends at the same event records the run `failed`
+  and moves on.
+  Any other refusal of the database or the hub in an action, and a stored condition the catalog no longer takes,
+  records the run `failed` at once; any other error - of an action, the loop protection, the rights, the condition,
+  the task's read or the record - is deterministic and recorded `failed` in a fresh transaction.
+  So no event stops the job.
+- **A rule's move of a parent:** a `field` action that moves a parent to another topic leaves its sub-tasks to the
+  job `workitems.follow` (section 2, inventory V39) like a person's move; the follow names the hub as its requester,
+  with the rule and the run (migration `20261222223457_task_follow_requester`), never the person who saved the rule:
+  a rule is no person, and that person did not act then.
+  The job writes the sub-tasks' rows as hub rows with `rule_id`, `run_id` and `cause` `parent_moved`; a row with
+  `cause` is no event, so no rule fires on them and nothing loops.
+- **Short under the locks:** a run reads everything its actions need before its first write; the global audit lock
+  and the task's row lock it then takes are held for a fixed number of statements - the fields, the watches, the offer
+  and one set-based write that tells every recipient of every `notify` action once - whatever the number of actions
+  and recipients (at the catalog's maxima: 10 actions, 200 watchers, figures in M-PR1837 of the hub-call inventory).
+  The catalog refuses an action named twice.
+- **A saved rule starts at its save:** a rule runs on events after the audit row of its last save (`since_seq`), so a
+  rule saved, changed or enabled never acts on a change made before it.
+- **Children done** is one event per transition "the last open child was completed" - the order's words "all
+  sub-tasks completed" read as a completion, so only a completion fires and a move never does:
+  - (a) the last open child of a parent is completed: fires, once, under the parent the child had at its completion;
+    children completed one after another before a pass are one event (the last completion's);
+  - (b) a completed child moved into a parent whose other children are all completed: does not fire - no child was
+    completed;
+  - (c) the last open child moved away from a parent, or made another parent's child, so that all children left are
+    completed: does not fire, for the same reason;
+  - (d) a child reopened and completed again: fires again, a new transition;
+  - (e) the archive of a child's status, or another consequence of the hub on a child (a row naming its `cause`: a
+    workflow change, a sprint completed or archived, a board archived): never fires and never hides a completion - the
+    status that takes over has the same category, so no child is completed or reopened by it;
+  - a child added open, or moved in open, after the last completion and before the job reads it: nothing fires, a child
+    is open; a completed child moved away after its completion: nothing fires for either parent.
+  One request of `PUT /v1/tasks/{task}/fields` writes one `task.fields` row, classified by what it names:
+  - `status` `completed` (or an own status of that category, which the row names with its category) with `parent_id`:
+    a move, case (b) or (c) - it fires for neither the parent the child left nor the one it joined;
+  - `status` `completed` with any other field - `urgency`, `assignee_id`, `topic_id` of a task that is no sub-task
+    (its sub-tasks follow with rows of their own that name `cause`, case (e)), `issue_type` and `type_id` within the
+    level, `resolution_id`, `sprint_id`, `points`, the dates, the estimates, `rank`: a completion, case (a) or (d);
+  - a request the hub refuses (another topic for a sub-task, a colour on a task that is no epic, an archived or unknown
+    status) writes no row and fires nothing.
+  The job judges the state at a completion where no child came, went or was completed since it: a change of the
+  parent's children between the completion and the job's read leaves that completion without an event (the job reads
+  every few seconds; it does not reconstruct the children of an earlier moment).
+  A child that left the parent after the completion is found among the organization's next 5000 audit rows: every
+  `task.fields` row that gives a task another parent names the parent it left (`from_parent_id`), so the job reads
+  nothing per moved task; a move without it (a row of an earlier hub) or more rows than 5000 cannot tell, and the
+  completion has no event.
+  Such a completion leaves the log line `automation.children_undecided` (WARNING, its audit row and the reason
+  `window` or `unnamed_move`), counted per reason; never a run record, which would tell the parent's readers that the
+  organization wrote many rows, also of workgroups they cannot read (invariant 2).
+  A parent and its children are in one workgroup (the trigger `hub.task_tree` refuses another), so a run on a parent
+  never stands in a chain of runs on tasks of another workgroup.
+- **The actor of a trigger** is the audit row's actor of kind `user` without an agent; a rule's change is the hub's,
+  and its audit rows `task.fields`, `task.close`, `task.watch` and `task.offer` name `rule_id` and `run_id`.
+  Its notifications leave nobody out.
+- **Loop protection:** a run caused by a rule's change is in the chain of that run one step deeper; deeper than 5 is
+  `depth`, a rule that ran on the task in the chain already is `loop`, and a rule that set out to act (`done`,
+  `unchanged`, `skipped`, `failed`) 100 times within an hour in the task's workgroup is `throttled`, each recorded
+  without acting.
+  The throttle counts per workgroup, so an outcome a reader sees on a task never depends on runs on tasks of a
+  workgroup the reader cannot read (invariant 2), and runs that did not match count for nothing.
+  It reads a partial index of the runs that acted (`automation_run_recent`), at most 100 of its entries.
+- **The record of every run** (`hub.automation_run`): `done`, `unchanged`, `not_matched`, `skipped` (a status the
+  topic's workflow does not have, a value the task does not take), `no_access`, `failed`, `depth`, `loop`,
+  `throttled`.
+  `GET /v1/orgs/{org}/rules/{rule}/runs?workgroup=` lists the runs on the tasks of one workgroup the caller reads as a
+  member, one range of one index, whatever else the organization holds; `GET /v1/tasks/{task}/rule-runs` those on a
+  task.
+  The cursor of a page is a run's ID, a position the hub never looks up, so a page and its cursor tell nothing of a
+  run on a task the caller cannot read (invariant 2).
+- **The offer** (`hub.automation_offer`): at most one open offer per task, told to the assignee who may write the task,
+  else to its owner (`task.agent_offer`); `GET /v1/tasks/{task}/offers` and `POST …/offers/{offer}/answer`
+  (`taken` or `dismissed`, once, by the person it was made to; an offer made to nobody by whoever may write the task).
+  An open offer whose person may no longer write the task `lapsed` when a rule makes the next offer on the task (the
+  time in `answered_at`, nobody answered it): it never blocks the task's offers for good, and it is never deleted.
+  The hub starts nothing: after `taken` the person starts the agent with a prompt.
+- **Notification kinds** `task.agent_offer` (preference `offer`) and `automation.notice` (preference `rule`), ref
+  `<rule>:<offer>` and `<rule>:<run>`.
+- **The sealed kind** `rule.profile` `{name, description?}` of the organization, written by an admin.
+- **The agent tool** (`agent_platform.automation`): `automation catalog|list|show|save|archive|runs`, `task rule-runs`,
+  `task offers`, `task offer-answer`; `task history` names the rule and the run of a change a rule made.
+
 ### 9. Watchers, notifications, mentions, time logging and estimates
 
 **Decision.**
@@ -2271,8 +2401,9 @@ Work package WM-09 built the notification kind of a due day and the one due-day 
   row the run inserted tells the assignee and writes the audit row `task.due {day, notified}`.
 - **Once.**
   The row is the record of "once": two runs at once and a run after a crash tell every task once per due day.
-  It is also the event of the rules of section 8: the trigger "a due day reached" of WM-14 reads the rows in the order
-  of `at`, then `task_id`, and builds no second job.
+  It is also the event of the rules of section 8: the trigger "a due day reached" of WM-14 builds no second job and
+  reads the row through its audit row `task.due`, written in the same transaction, in the order of the audit chain
+  (section 8, "Built by WM-14": the order of `at` is not the order of the commits).
 - **Bounded.**
   A step records at most 200 tasks and a run at most 10 steps; what is left is done by the next run.
 - **The day** is the UTC day (invariant 15): only the current one counts, so a due day that passed while the job did

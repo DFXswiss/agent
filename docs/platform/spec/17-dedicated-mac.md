@@ -28,7 +28,7 @@ It builds on
 
 - Class `run` (ADR-094) for both; the work VM tools with `target: "mac"` stand for `mac.request` in a profile.
 - Waiting (no cap per task, owner or organization, A5): without a free box the request waits FIFO per device, at most
-  `MAC_QUEUE_SECONDS` (default 3600), and writes `mac.state` `waiting` with its place (`position`, 1 = next) and the
+  `decisions.queue.mac_s` (default 3600), and writes `mac.state` `waiting` with its place (`position`, 1 = next) and the
   reason (`all_assigned`, `erasing`, `no_stock`) whenever one of them changes; the MCP call answers `pending` after
   20 s and the `operation.finished` ping follows.
   At the end of the wait: `timeout` (retryable) and `mac.state`
@@ -149,10 +149,10 @@ While the hub switch `mac_booking` is on and the runner announced `mac.booking`,
   Wi-Fi is switched off by the MDM's restriction.
 
 ## 5. Release
-- Reasons: `released` (`mac.release`), `idle` (no call and no running job for `MAC_IDLE_SECONDS`, default 3600),
+- Reasons: `released` (`mac.release`), `idle` (no call and no running job for `decisions.idle.mac_s`, default 3600),
   `expired` (`until` passed), `session_ended` (scope `session`; scope `task`: no session of the task active on this
   device), `task_closed` (the desired state names the task closed), `credit_exhausted` (platform device; a box cannot
-  be paused like a VM), `failed` (the box did not answer for `MAC_LOST_SECONDS`, default 300, or the account could not
+  be paused like a VM), `failed` (the box did not answer for `decisions.idle.mac_lost_s`, default 300, or the account could not
   be created).
 - On release: open runs recorded (`lost` while running; no log is captured or awaited, ADR-080 addendum of 2026-12-12),
   the allocation `released`, `mac.state` `released` with `runtime_ms`, then the box's erase starts at once.

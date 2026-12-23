@@ -438,7 +438,7 @@ def boot_jobs_masked(ctx: Context) -> dict[str, Any]:
 
 def lima_sudo_rule(ctx: Context) -> dict[str, Any]:
     """ADR-465 addendum: the image's own sudo rule of the Lima default user as this clone booted. The suite starts its
-    clones as an organisation device does (`GUEST_OPERATOR_ROOT` off), so it is the restricted rule - the guest
+    clones as an organisation device does (`guest_operator_root` false), so it is the restricted rule - the guest
     service restarts and Lima's two reads -, never `ALL`. (The suite's evidence grant is a file of its own.)"""
     try:
         with open(f"{ctx.root}{IMAGE_SUDOERS}", encoding="utf-8") as handle:

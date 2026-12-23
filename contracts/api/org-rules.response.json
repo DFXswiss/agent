@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-rules.response.json",
+  "title": "GET /v1/orgs/{org}/rules response",
+  "description": "The rules of the organization, newest ID first.",
+  "type": "object",
+  "properties": {
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/automation_rule"
+      },
+      "maxItems": 200
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
+    }
+  },
+  "required": [
+    "rules",
+    "next_before"
+  ],
+  "additionalProperties": false
+}

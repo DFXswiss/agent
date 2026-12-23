@@ -36,7 +36,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import Query, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
 
 from agent_hub import signals, vm_size
 from agent_hub.agents import orchestrator
@@ -45,6 +45,7 @@ from agent_hub.agents.notify import account_change
 from agent_hub.auth.fields import B64u64, Uuid7
 from agent_hub.capacity import starts
 from agent_hub.db.pool import transaction
+from agent_hub.device import decisions
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.features import DEVICE_RETIREMENT
@@ -119,6 +120,24 @@ class VmClassRequest(Closed):
         if not vm_size.is_class(value):
             raise ValueError("vm_class is no class of the catalogue")
         return value
+
+
+class DecisionValueRequest(Closed):
+    """A value of a decision of the devices (`agent_hub.device.decisions.set_value`, ADR-820): the field (a leaf of
+    `decisions.LEAVES`), its value (null withdraws a kind default or a device override) and the scope - the platform,
+    one device kind or one device."""
+
+    field: StrictStr = Field(pattern=r"^[a-z][a-z0-9_]{0,31}(\.[a-z][a-z0-9_]{0,31})?$")
+    value: StrictBool | StrictInt | StrictStr | None
+    scope: Literal["platform", "kind", "device"]
+    kind: Literal["platform", "org"] | None = None
+    device_id: Uuid7 | None = None
+
+
+class OperatorRootRequest(Closed):
+    """Whether the runner account gets root in the guest VMs of the device; null: the kind default (off) applies."""
+
+    guest_operator_root: StrictBool | None
 
 
 class RetireRequest(Closed):
@@ -390,6 +409,49 @@ async def put_device_vm_class(
     if answer["changed"]:
         # after commit: the waiting sessions of the device's workgroups are placed by the new class
         signals.emit("device.pause", device_id=device_id)
+    return answer
+
+
+@router.put("/v1/platform/decisions", auth="browser", right="platform:operator")
+async def put_platform_decision(
+    body: DecisionValueRequest, context: Context, principal: CurrentPrincipal
+) -> dict[str, Any]:
+    """A platform operator sets a decision of the devices for the platform, a kind or a device (ADR-820)."""
+    now = context.clock()
+    user = user_of(principal)
+    device_id = None if body.device_id is None else UUID(body.device_id)
+    answer = await in_transaction(
+        context,
+        lambda c: decisions.set_value(
+            c,
+            user,
+            field=body.field,
+            value=body.value,
+            scope=body.scope,
+            kind=body.kind,
+            device_id=device_id,
+            now=now,
+        ),
+    )
+    if answer["changed"] and device_id is not None:
+        publish(Audience(kind="device", id=device_id), "reconcile", {})  # the device takes it at once
+    return answer
+
+
+@router.put("/v1/orgs/{org}/devices/{device}/operator-root", auth="browser", right="org:admin")
+async def put_device_operator_root(
+    org: str, device: str, body: OperatorRootRequest, context: Context, principal: CurrentPrincipal
+) -> dict[str, Any]:
+    """An organisation's admin sets operator root in the guest VMs of one device of the organisation (ADR-820)."""
+    now = context.clock()
+    user = user_of(principal)
+    org_id, device_id = path_id(org), path_id(device)
+    answer = await in_transaction(
+        context,
+        lambda c: decisions.set_operator_root(c, user, org_id, device_id, body.guest_operator_root, now=now),
+    )
+    if answer["changed"]:
+        publish(Audience(kind="device", id=device_id), "reconcile", {})
     return answer
 
 

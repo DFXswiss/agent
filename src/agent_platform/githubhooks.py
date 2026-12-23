@@ -4,9 +4,13 @@
   account; `POST /v1/platform/github-hooks`). The hub makes the secret itself and answers it once; the tool prints
   what to enter at GitHub - `url`, `content_type`, `secret`, `events` - and `rotated` (older hooks of the owner that
   stay valid one more day). The secret is printed only here and is stored only in the hub's database; nothing of it is
-  kept on this computer.
+  kept on this computer. With `--app <app id>` (since 2026-12-22, ADR-1937 section 4.3, ADR-2032 S2) the hook is the
+  webhook of that GitHub App (`kind` `app`): `--owner` names the account the App belongs to, the secret goes into the
+  App's settings, and the hub accepts its deliveries for an installation of the App that a public organization of the
+  platform has bound (an unverified choice until ADR-2032 S5; until then such deliveries are stored and fed, never
+  handed to the pull reader) - only while the hub's switch `github_hook_kinds` is on (else `request_invalid`).
 - `list`: the newest 100 hooks with their deliveries and the last one (`GET /v1/platform/github-hooks`; platform
-  admins; `truncated` when older ones were left out), never a secret.
+  admins; `truncated` when older ones were left out), with their kind and an `app` hook's App, never a secret.
 - `retire --id <hook_id>`: ends a hook at once (`POST /v1/platform/github-hooks/{id}/retire`); its row and its
   deliveries stay.
 
@@ -24,17 +28,28 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
 
 OWNER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")
+APP_ID_RE = re.compile(r"^[1-9][0-9]{0,15}$")
+"""A GitHub App's numeric ID as `--app` takes it: at most 16 digits, the length of 2^53-1; `MAX_APP_ID` bounds it."""
+MAX_APP_ID = 2**53 - 1
+"""The hub's bound of an App's ID (a safe integer, `POST /v1/platform/github-hooks`)."""
 CREATED = ("id", "owner", "url", "content_type", "events", "secret", "rotated")
+KINDS = ("kind", "app_id")
+"""Printed when the hub names them: a hub before the kinds (ADR-2032 S2) answers neither, and its hook is an owner's."""
 
 
-def create(account: Account, owner: str) -> dict[str, Any]:
-    """A new hook of `owner` and what to enter at GitHub (module docstring)."""
+def create(account: Account, owner: str, app_id: str | None = None) -> dict[str, Any]:
+    """A new hook of `owner` and what to enter at GitHub (module docstring); with `app_id` the webhook of that App."""
     if OWNER_RE.fullmatch(owner) is None:
         raise PlatformError("invalid_argument", field="owner")
-    answer = account.call("POST", "/v1/platform/github-hooks", {"owner": owner})
+    body: dict[str, Any] = {"owner": owner}
+    if app_id is not None:
+        if APP_ID_RE.fullmatch(app_id) is None or int(app_id) > MAX_APP_ID:
+            raise PlatformError("invalid_argument", field="app")
+        body.update(kind="app", app_id=int(app_id))
+    answer = account.call("POST", "/v1/platform/github-hooks", body)
     if any(name not in answer for name in CREATED):
         raise unverified("response_invalid")
-    return {name: answer[name] for name in CREATED}
+    return {name: answer[name] for name in (*CREATED, *KINDS) if name in answer}
 
 
 def hooks(account: Account) -> dict[str, Any]:
@@ -50,7 +65,7 @@ def retire(account: Account, hook_id: str) -> dict[str, Any]:
 
 
 def _create(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return create(account, args.owner)
+    return create(account, args.owner, args.app)
 
 
 def _list(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -75,6 +90,9 @@ def register(tree: Tree) -> None:
         then="agent-platform github webhook list",
     )
     sub.add_argument("--owner", required=True, help="the GitHub organization or user account")
+    sub.add_argument(
+        "--app", help="the numeric ID of a GitHub App: the hook is that App's webhook, --owner the App's account"
+    )
     tree.command(
         webhook,
         "list",

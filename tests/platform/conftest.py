@@ -17,6 +17,7 @@ from agent_hub import features, github_access
 from agent_runner import hub_binding
 from tests.platform import feature_switches, timing_guard
 from tests.platform.hub import statement_budget
+from tests.platform.runner import decided
 
 # A thread a test starts has ended with the test's teardown (HOT-15, E-19): the hooks of the class check.
 from tests.platform.threadcheck import pytest_fixture_setup, pytest_runtest_setup, pytest_runtest_teardown
@@ -202,6 +203,16 @@ def github_access_fresh() -> Iterator[None]:
     yield
     hub_binding.unbind()
     github_access.reset()
+
+
+@pytest.fixture(autouse=True)
+def hub_decisions() -> Iterator[None]:
+    """Every test's device runs with the hub's seeded decisions of a platform device (ADR-820, WP-00;
+    `tests/platform/runner/decided.py`), as after its first device state; a test that needs others installs them, and
+    none leaks to the next test."""
+    decided.install()
+    yield
+    decided.install()
 
 
 @pytest.fixture(scope="session")
