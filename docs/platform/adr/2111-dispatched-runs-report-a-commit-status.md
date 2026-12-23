@@ -66,11 +66,11 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (th
 - The hub and auto-merge already count statuses: a `pending` status keeps a head pending, a `failure` or `error` fails it, the same as the check run of that run.
 - A run that never starts after the gate's dispatch leaves the gate's `pending`, which keeps the head pending (fail closed) and links the gate's run.
 - A heavy suite cancelled before any job ran, or after its jobs ended but before its aggregator ran, can stay `pending` on that head until a new run of the suite posts again.
-  Changed by the amendment of 2026-12-23 (below) for a run of the release suites; a suite's own dispatched run keeps it.
+  Changed by the amendment of 2026-12-23 (below): a suite with an aggregator ends that `pending` itself, in its own run and in the run the release suites call.
 - The release pull requests `develop` -> `staging` and `staging` -> `main` keep showing the light checks of their head's push run.
 - Until now the heavy suites of the release suites showed on the release pull request only through the status `release gate`; now each suite also shows its own status.
 - Until now only the release gate held `statuses: write`; now the gate `ci-after-review-1.yml` and every job that posts a status of this decision hold it too, each job with exactly `contents: read` and `statuses: write`, and `tests/platform/test_release_gate.py` allows no other.
-  Changed by the amendment of 2026-12-23 (below): the jobs `report <suite>` of the release suites also post statuses, with `actions: write`, `contents: read` and `statuses: write` (`dispatch_status.REPORT_PERMISSIONS`).
+  Changed by the amendment of 2026-12-23 (below) only in that a suite with an aggregator gains one job of that kind, `cancelled`.
 - A job that runs the head's code now runs with a token that may write any status of the repository, `release gate` included.
 - That adds no actor: every account that can push a branch can already add a workflow with `statuses: write` that runs before any review, the residual the owner accepted with the choice "c" of ADR-1065 section 8.
 - The residual also covers the light checks a task in the working mode `coordinator` dispatches on push before Review 1 ([ADR-1478](1478-coordinator-light-checks-on-push.md)): there the token runs next to an agent's code that no review has seen yet, which the owner decides knowingly with this ADR.
@@ -81,30 +81,28 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (th
 - Two runs of one workflow or suite on the same head share one context, and the last writer wins, so an older run that ends later can overwrite the state of a newer run.
   No gate takes these statuses as its verdict: the release gate judges the runs, and the hub counts the check runs as well.
 
-## Amendment (2026-12-23): a cancelled release suites run ends its suites' statuses
+## Amendment (2026-12-23): a cancelled suite ends its own status
 
 The release review of DFXswiss/agent#2112 (head 43e2a805, low defect 5) found the case of the consequence above in a run of the release suites.
 
-- The moment: a person, or a newer run on `staging` in the group `release suites-refs/heads/staging`, cancels the run after every job before a suite's aggregator ended and before the aggregator started.
+- The moment: a person, or a newer run in the suite's group (`<suite>-<ref>`, or `release suites-refs/heads/staging` for the run that calls it), cancels the run after every job before a suite's aggregator ended and before the aggregator started.
   The `start` steps of the first jobs had posted `pending`.
   No job of the suite still runs, so no `cancel` step posts `error`, and the aggregator (`pytest`, `combine`, `merge`, `if: ${{ !cancelled() }}`) is skipped, so no `final` step posts.
-  The context `<suite> (workflow_dispatch)` then stays `pending` on the release head, linking the cancelled run, until a new run of the suite posts again.
-  A job of one context per job (`platform-web`, `platform-guest-linux`) posts its result in a step that runs `always()` once the job began, so the gap is the aggregator's; the step below still covers every context a suite posts.
+  The context `<suite> (workflow_dispatch)` then stays `pending` on the head, linking the cancelled run, until a new run of the suite posts again.
+  The same holds for a suite's own run (`gh workflow run test.yml --ref staging`), which the release gate counts as well (ADR-1065 section 11).
+  A job of one context per job (`platform-web`, `platform-guest-linux`) posts its result in a step that runs `always()` once the job began, so the gap is the aggregator's.
 - The release gate itself already judged such a run `failure` ("failed: <conclusion>; start a new run by hand"), and its required status `release gate` held the merge.
   Only the suite's own status on the pull request kept showing `pending`, as if the suite still ran.
 
 Decision:
 
-1. Each job `report <suite>` of `platform-release-suites.yml` gets a second step, after its dispatch of the gate, that runs when the suite did not succeed (`needs.<suite>.result != 'success'`).
-   The job already runs after the suite ended, also in a cancelled run (`always()`), so no job is added and a green run spends no more.
-2. The step reads the newest status of every context on the head and posts `error` for each context of that suite (a called suite's included) whose newest status is `pending` and links this run.
-   The description is `cancelled`, or `unknown result` for any other result of the suite, the same fixed words decision 2 above gives a `cancelled` and any other result, and the link is the run, so a person sees which run to start again.
+1. Each heavy suite with an aggregator (`test.yml`, `platform-runner.yml`, `platform-web-e2e.yml`) gets one last job, `cancelled`, that needs the aggregator.
+   It lives in the suite itself, so it covers the suite's own run and the run the release suites call alike.
+2. Its one step is the pinned `cancel` step of decision 4 above: on a cancelled run it posts `error` (`cancelled`) with the run's link, so a person sees which run to start again.
    `error` is a final state that never counts as passed; `cancelled` stays no test failure, which is why the state is not `failure`.
-3. A final status and a status of another run are left as they are: a newer run of the suite on the same head keeps its own `pending`.
-4. Every value reaches the script through `env`.
-   A read or a post is tried three times; a read or a post that fails fails the step (the head may keep a `pending`), as a result that is not posted does in decision 2.
-5. The report job holds `statuses: write` besides `actions: write` and `contents: read`; it checks out nothing and runs no code of the commit.
-   `tests/platform/dispatch_status.py` pins the step (`cleanup_step`), `tests/platform/test_ci_start_rule.py` the jobs of the release suites with it, and `tests/platform/test_dispatch_status.py` runs the script with a fake `gh`.
-
-A suite's own dispatched run (`gh workflow run test.yml --ref staging`) has no report job and keeps the residual of the consequence above.
-The release suites are the start ADR-1065 section 11 names, so the release head normally holds no such run.
+3. The job runs in every dispatched run (`always() && github.event_name == 'workflow_dispatch'`), and its step only when the run was cancelled.
+   A skipped job would count against the suite: the release gate passes a suite only when every job of its run succeeded, and a skipped job did not.
+   It costs one short job per dispatched run of these suites, which only a person starts (CONTRIBUTING.md, "Default CI budget").
+4. A newer run of the same group starts only after the cancelled run ended, its job `cancelled` included, so it never overwrites the newer run's `pending`.
+5. The job holds exactly `contents: read` and `statuses: write`, checks out nothing and runs no code of the commit.
+   `tests/platform/dispatch_status.py` pins it (`cancelled_job`, `HEAVY_STEPS`), and `tests/platform/test_dispatch_status.py` checks it in each suite.

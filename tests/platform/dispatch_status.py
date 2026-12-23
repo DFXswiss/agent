@@ -75,6 +75,7 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
         "shard": ("test (workflow_dispatch)", ("start", "cancel")),
         "timing": ("test (workflow_dispatch)", ("start", "cancel")),
         "pytest": ("test (workflow_dispatch)", ("final",)),
+        "cancelled": ("test (workflow_dispatch)", ("cancel",)),
     },
     "platform-runner.yml": {
         "plan": ("platform-runner (workflow_dispatch)", ("start", "cancel")),
@@ -82,6 +83,7 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
         "realhub": ("platform-runner (workflow_dispatch)", ("cancel",)),
         "timing": ("platform-runner (workflow_dispatch)", ("cancel",)),
         "combine": ("platform-runner (workflow_dispatch)", ("final",)),
+        "cancelled": ("platform-runner (workflow_dispatch)", ("cancel",)),
     },
     "platform-guest-linux.yml": {
         "guest-linux": ("platform-guest-linux / guest-linux (workflow_dispatch)", ("start", "final")),
@@ -95,13 +97,15 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
         "vitest": ("platform-web-e2e (workflow_dispatch)", ("start", "cancel")),
         "shard": ("platform-web-e2e (workflow_dispatch)", ("start", "cancel")),
         "merge": ("platform-web-e2e (workflow_dispatch)", ("final",)),
+        "cancelled": ("platform-web-e2e (workflow_dispatch)", ("cancel",)),
     },
 }
 """Each heavy suite's jobs with their context and status steps: a suite with an aggregator (`pytest`, `combine`,
 `merge`, which runs unless the run was cancelled and fails when a job before it did not pass) has one context, posted
 `pending` by its first jobs and set by the aggregator; each job before the aggregator posts `error` when the run is
-cancelled. `platform-web` has no aggregator, so each of its jobs has a context of its own. A `start` step is a job's
-first step and a `cancel` or `final` step its last."""
+cancelled, and the job `cancelled` after the aggregator posts it when the run was cancelled before the aggregator
+started (`CANCELLED_JOB`). `platform-web` has no aggregator, so each of its jobs has a context of its own. A `start`
+step is a job's first step and a `cancel` or `final` step its last."""
 
 CALLERS = {
     ("platform-runner.yml", "guest-linux"): "./.github/workflows/platform-guest-linux.yml",
@@ -109,89 +113,29 @@ CALLERS = {
 """Jobs of a heavy suite that call a suite: they grant `PERMISSIONS`, since a called workflow gets no more."""
 
 
-CLEANUP_RUN = "\n".join(
-    [
-        "# ADR-2111, amendment of 2026-12-23: a suite that ended without passing leaves no pending status of this run",
-        'url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"',
-        'case "$RESULT" in',
-        "  cancelled) description=cancelled ;;",
-        '  *) description="unknown result" ;;',
-        "esac",
-        'found=""',
-        "for try in 1 2 3; do",
-        '  if found="$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT/status?per_page=100" \\',
-        "    --jq '.statuses[] | [.context, .state, .target_url] | @tsv')\"; then",
-        "    break",
-        "  fi",
-        '  if [ "$try" -eq 3 ]; then',
-        '    echo "::error::the commit statuses of the head were not read; a pending status of this run may stay"',
-        "    exit 1",
-        "  fi",
-        "  sleep 2",
-        "done",
-        "failed=0",
-        "while IFS= read -r context; do",
-        '  if [ -z "$context" ]; then continue; fi',
-        '  line="$(printf \'%s\\tpending\\t%s\' "$context" "$url")"',
-        '  if ! printf \'%s\\n\' "$found" | grep -Fxq -- "$line"; then continue; fi',
-        "  posted=no",
-        "  for try in 1 2 3; do",
-        '    if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state=error -f context="$context" \\',
-        '      -f description="$description" -f target_url="$url" > /dev/null < /dev/null; then',
-        "      posted=yes",
-        "      break",
-        "    fi",
-        '    if [ "$try" -lt 3 ]; then sleep 2; fi',
-        "  done",
-        '  if [ "$posted" = no ]; then',
-        '    echo "::error::the commit status ${context} (error) was not posted; the head keeps a pending status"',
-        "    failed=1",
-        "  fi",
-        'done <<< "$CONTEXTS"',
-        'exit "$failed"',
-        "",
-    ]
-)
-"""The script of the second step of each `report <suite>` job of the release suites (ADR-2111, amendment of
-2026-12-23). A run cancelled after every job before a suite's aggregator ended but before the aggregator started skips
-the aggregator (`if: !cancelled()`), and no job of the suite runs any more to post its `cancel` step: the `pending`
-its first jobs posted would stay on the head until a new run. The report job runs after the suite ended, also in a
-cancelled run (`always()`), and turns every status of the suite that still stands `pending` with this run's link into
-`error` (`cancelled`, or `unknown result`), a final state that never counts as passed. A status of another run
-or a final one stays as it is. Every value comes through env; a failed read or post fails the step."""
+AGGREGATORS = {"test.yml": "pytest", "platform-runner.yml": "combine", "platform-web-e2e.yml": "merge"}
+"""The aggregator of each heavy suite that has one: it runs only when the run was not cancelled (`!cancelled()`)."""
 
-REPORT_PERMISSIONS = {"actions": "write", "contents": "read", "statuses": "write"}
-"""The permissions of a `report <suite>` job: `actions: write` for its dispatch of the release gate on main,
-`statuses: write` for its second step. It checks out nothing and runs no code of the commit."""
-
-CLEANUP_NAME = "Turn a pending status of the suite into its final state"
+CANCELLED_JOB = "cancelled"
+"""The last job of a suite with an aggregator (ADR-2111, amendment of 2026-12-23). A run cancelled after every job
+before the aggregator ended but before the aggregator started skips the aggregator, and no job of the suite runs any
+more to post its `cancel` step, so the `pending` its first jobs posted would stay on the head until a new run. This job
+needs the aggregator and runs in every dispatched run (`always()`), also a cancelled one, so it never stands skipped
+next to a passed suite; its one step is the pinned `cancel` step, which posts `error` (`cancelled`) only when the run
+was cancelled. It covers a suite's own run and the run the release suites call alike."""
 
 
-def suite_contexts(name: str) -> list[str]:
-    """Every context a run of the heavy suite `name` posts, in file order, the suites it calls included."""
-    contexts: list[str] = []
-    for context, _kinds in HEAVY_STEPS[name].values():
-        if context not in contexts:
-            contexts.append(context)
-    for (caller, _job), target in CALLERS.items():
-        if caller == name:
-            contexts += [c for c in suite_contexts(target.rsplit("/", 1)[-1]) if c not in contexts]
-    return contexts
-
-
-def cleanup_step(name: str) -> dict[str, Any]:
-    """The second step of the job `report <suite>` of the release suites for the heavy suite file `name`."""
-    suite = name.removesuffix(".yml")
+def cancelled_job(name: str) -> dict[str, Any]:
+    """The job `CANCELLED_JOB` of the heavy suite file `name`, as the YAML loads it."""
+    context = HEAVY_STEPS[name][CANCELLED_JOB][0]
     return {
-        "name": CLEANUP_NAME,
-        "if": f"needs.{suite}.result != 'success'",
-        "env": {
-            "GH_TOKEN": "${{ github.token }}",
-            "CONTEXTS": "".join(f"{context}\n" for context in suite_contexts(name)),
-            "RESULT": f"${{{{ needs.{suite}.result }}}}",
-            "COMMIT": "${{ github.sha }}",
-        },
-        "run": CLEANUP_RUN,
+        "name": "cancelled run",
+        "needs": [AGGREGATORS[name]],
+        "if": f"${{{{ always() && {DISPATCH} }}}}",
+        "runs-on": "ubuntu-latest",
+        "permissions": dict(PERMISSIONS),
+        "timeout-minutes": 2,
+        "steps": [status_step("cancel", context)],
     }
 
 

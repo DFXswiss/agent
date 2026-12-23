@@ -95,8 +95,8 @@ starts by hand on staging; each suite shows on the release pull request staging 
 `<suite> (workflow_dispatch)`, since GitHub lists no check run of a dispatched run there (ADR-2111).
 Its one trigger is a dispatch (no push since the default CI budget, section 11); its jobs are exactly one call per
 heavy suite, skipped on any other branch and granting `statuses: write` besides `contents: read`, and one
-`report <suite>` job per suite that dispatches the release gate on main once the suite ended and turns a pending status
-of a suite that did not pass into `error` (`RELEASE_SUITES_JOBS`). The file is pinned whole (`CONTROL_FILE_PINS`)."""
+`report <suite>` job per suite that only dispatches the release gate on main once the suite ended
+(`RELEASE_SUITES_JOBS`). The file is pinned whole (`CONTROL_FILE_PINS`)."""
 RELEASE_SUITES_CONDITION = "github.ref == 'refs/heads/staging'"
 """The exact condition of each call of a heavy suite in the release suites: staging only (a dispatch on another branch
 skips them)."""
@@ -113,11 +113,10 @@ RELEASE_REPORT_STEP: dict[str, Any] = {
         "fi\n"
     ),
 }
-"""The first step of a `report <suite>` job: it dispatches the release gate on main (a dispatch with the workflow token
+"""The one step of a `report <suite>` job: it dispatches the release gate on main (a dispatch with the workflow token
 starts a run, no other event of the run would), but only when main's gate file names the release suites: an older gate
 of main would dispatch each suite's own workflow, which cancels the called suite in its group and runs it again (Review
-2 of #1498, finding 1). A failed read or dispatch is a notice or a warning, never a red check; only the job's
-second step (`dispatch_status.cleanup_step`, ADR-2111 amendment of 2026-12-23) can fail the job. The release pull
+2 of #1498, finding 1). A failed read or dispatch is a notice or a warning, never a red check. The release pull
 request's `pull_request` run uses the gate file of its merge ref, not main's
 (`.github/workflows/platform-release-gate.yml`, its header)."""
 
@@ -140,10 +139,8 @@ def release_suites_jobs() -> dict[str, dict[str, Any]]:
             "if": "${{ always() && " + RELEASE_SUITES_CONDITION + " }}",
             "runs-on": "ubuntu-latest",
             "timeout-minutes": 2,
-            # its second step turns a pending status of a suite that ended without passing into `error` (ADR-2111,
-            # amendment of 2026-12-23), so it may write statuses
-            "permissions": dict(dispatch_status.REPORT_PERMISSIONS),
-            "steps": [RELEASE_REPORT_STEP, dispatch_status.cleanup_step(target)],
+            "permissions": {"actions": "write", "contents": "read"},
+            "steps": [RELEASE_REPORT_STEP],
         }
     return jobs
 
@@ -180,7 +177,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "350b660811041598a42e736ae4170cbb49f10a5c61944d7aeade58e232f68672",
     f"{WF}{RELEASE_GATE_FILE}": "9ad8a52ac4b8b7e77fca630a18b02a48a6b89c46a89226d579ded04468bd3df8",
-    f"{WF}{RELEASE_SUITES_FILE}": "ddb96154ab705944df8ff16c1bf20b4c6295a922b69a69af2b0553aeaf44e57d",
+    f"{WF}{RELEASE_SUITES_FILE}": "22d6ae25d18161a278962cd686168ac9d9fc01848e05f0c0fcef2df5a8340b65",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -1375,9 +1372,8 @@ def _required_name_breaches(name: str, data: dict[Any, Any]) -> list[str]:
 
 def _release_suites_breaches(name: str, data: dict[Any, Any]) -> list[str]:
     """The release suites (`RELEASE_SUITES_FILE`): only `contents: read` for the run, and exactly the jobs of
-    `release_suites_jobs` - a call of each heavy suite on staging only and a report job that dispatches the release gate
-    on main and turns a pending status of its suite that did not succeed into its final state
-    (`dispatch_status.cleanup_step`). No other job, step, `with`, `secrets`, runner or permission."""
+    `release_suites_jobs` - a call of each heavy suite on staging only and a report job that only dispatches the release
+    gate on main. No other job, step, `with`, `secrets`, runner or permission."""
     found: list[str] = []
     if data.get("permissions") != {"contents": "read"}:
         found.append(f"{name}: permissions {data.get('permissions')!r} are not contents: read")
