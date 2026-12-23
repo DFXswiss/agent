@@ -1,0 +1,7 @@
+{
+  "summary": "The metrics of the disk use of devices and VMs in the monitoring series of get_metrics, merged in #1865 without a change file.",
+  "parts": [],
+  "covers": [
+    "cdbd78634873c1f6370d0f61df4100a98f065fbe"
+  ]
+}

@@ -1,5 +1,5 @@
 {
-  "ceiling": 17,
+  "ceiling": 18,
   "names": {
     "agent_runner.github.client": {
       "DEFAULT_RETRY_AFTER_S": "GA-12",
@@ -21,6 +21,7 @@
       "FRESH_CHECKS_S": "GB-29",
       "FRESH_LIVE_S": "GB-29",
       "FRESH_REPO_S": "GB-29",
+      "OWN_FLOOR_RECHECK_S": "GB-50",
       "RESERVE_SHARE": "GB-28",
       "WINDOW_S": "GB-28"
     }
