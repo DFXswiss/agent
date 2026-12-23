@@ -28,7 +28,8 @@
   "figures": {
     "enabled": 10,
     "disabled": 5,
-    "archived": 1985
+    "archived": 1985,
+    "live": 15
   },
   "full": true,
   "full_reason": "stored"

@@ -29,7 +29,8 @@
     "enabled": 1,
     "disabled": 0,
     "archived": 0,
-    "live": 1
+    "live": 1,
+    "total": 1
   },
   "full": false,
   "full_reason": null

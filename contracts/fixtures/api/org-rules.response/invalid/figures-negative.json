@@ -28,7 +28,8 @@
   "figures": {
     "enabled": 1,
     "disabled": -1,
-    "archived": 0
+    "archived": 0,
+    "live": 1
   },
   "full": false,
   "full_reason": null

@@ -1,6 +1,7 @@
 """U-HUB-automation-figures (ADR-906 section 8 and invariant 7): the answer of `GET /v1/orgs/{org}/rules` names the
 figures of its scope - the organization's rules, or a topic's with those of the whole organization - switched on,
-switched off and archived, on every page alike, and whether the organization holds as many rules as it may (`full`,
+switched off and archived, and the number of its rules that are not archived (`live`, the total of the list of the
+live rules), on every page alike, and whether the organization holds as many rules as it may (`full`,
 the bounds a new rule is refused at); the figures and the rows come from one statement, so a write committed while the
 list is read is in both or in neither."""
 
@@ -17,7 +18,7 @@ from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workitems.support import topic
 
 DONE = {"kind": "status", "status": "completed"}
-ZERO = {"enabled": 0, "disabled": 0, "archived": 0}
+ZERO = {"enabled": 0, "disabled": 0, "archived": 0, "live": 0}
 
 
 def _list(desk: Desk, **params: str) -> dict[str, Any]:
@@ -43,9 +44,10 @@ def test_the_list_names_the_figures_of_its_scope_on_every_page(desk: Desk) -> No
     _archive(desk, own[0])
     elsewhere = rule(desk, spec("task_created", DONE, topic=other))
     _off(desk, elsewhere, topic=other)
-    # the organization: every rule; a topic: its own and the organization's, never another topic's
-    organization = {"enabled": 2, "disabled": 2, "archived": 2}
-    of_estate = {"enabled": 2, "disabled": 1, "archived": 2}
+    # the organization: every rule; a topic: its own and the organization's, never another topic's; `live` counts the
+    # rules of the scope that are not archived, in the same statement, never the organization's on a topic
+    organization = {"enabled": 2, "disabled": 2, "archived": 2, "live": 4}
+    of_estate = {"enabled": 2, "disabled": 1, "archived": 2, "live": 3}
     assert _list(desk)["figures"] == organization
     assert _list(desk, topic=estate)["figures"] == of_estate
     # the same figures on the archived list and on a later page as on the first
@@ -75,14 +77,14 @@ def test_full_is_the_organization_s_bound_also_on_a_topic(desk: Desk, monkeypatc
     _archive(desk, str(_list(desk)["rules"][0]["rule_id"]))
     assert _list(desk)["full"] is False
     rule(desk, spec("task_created", DONE))
-    assert (_list(desk)["figures"], _list(desk)["full"]) == ({"enabled": 2, "disabled": 0, "archived": 1}, True)
+    assert (_list(desk)["figures"], _list(desk)["full"]) == ({"enabled": 2, "disabled": 0, "archived": 1, "live": 2}, True)
     # one more archived: one live rule of two, but all three stored - the bound of all rules alone decides now
     _archive(desk, str(_list(desk)["rules"][0]["rule_id"]))
-    assert _list(desk)["figures"] == {"enabled": 1, "disabled": 0, "archived": 2}
+    assert _list(desk)["figures"] == {"enabled": 1, "disabled": 0, "archived": 2, "live": 1}
     assert (_list(desk)["full"], _list(desk, topic=estate)["full"]) == (True, True)
     refused = save(desk, spec("task_created", DONE, topic=estate))
     assert (refused.status_code, refused.json()["error"]) == (413, "quota_exceeded"), refused.text
-    assert _list(desk)["figures"] == {"enabled": 1, "disabled": 0, "archived": 2}
+    assert _list(desk)["figures"] == {"enabled": 1, "disabled": 0, "archived": 2, "live": 1}
 
 
 def _bound(desk: Desk, **params: str) -> tuple[bool, str | None]:
@@ -160,5 +162,5 @@ def test_the_figures_count_the_rows_the_answer_names(desk: Desk) -> None:
         )
     assert reading.done
     states = [item["state"] for item in answer["rules"]]
-    assert (states, answer["figures"]) == (["enabled"], {"enabled": 1, "disabled": 0, "archived": 0})
-    assert _list(desk)["figures"] == {"enabled": 0, "disabled": 1, "archived": 0}
+    assert (states, answer["figures"]) == (["enabled"], {"enabled": 1, "disabled": 0, "archived": 0, "live": 1})
+    assert _list(desk)["figures"] == {"enabled": 0, "disabled": 1, "archived": 0, "live": 1}

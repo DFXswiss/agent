@@ -207,7 +207,7 @@ def test_the_list_prints_the_hub_s_figures_and_full_as_given(monkeypatch: pytest
     """`automation list` names the figures and `full` of the hub's first page, never a count of its own rows; a hub of
     before them names none (null)."""
     _events(monkeypatch, [])
-    figures = {"enabled": 7, "disabled": 2, "archived": 30}
+    figures = {"enabled": 7, "disabled": 2, "archived": 30, "live": 9}
     pages = iter(
         [
             {
@@ -244,6 +244,24 @@ def test_the_list_prints_the_hub_s_figures_and_full_as_given(monkeypatch: pytest
     older = Hub({"GET /v1/orgs/": {"rules": [{"rule_id": RULE}], "next_before": None}})
     found = automation.rule_list(older, ORG)  # type: ignore[arg-type]
     assert (found["figures"], found["full"], found["full_reason"]) == (None, None, None)
+
+
+def test_the_list_prints_the_hub_s_number_of_live_rules_and_null_from_a_hub_of_before_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`automation list` names the hub's number of the scope's live rules (`figures.live`) as given, and null from a hub
+    of before that number or with one out of form - never the sum of the switched-on and switched-off rules."""
+    _events(monkeypatch, [])
+    told = {"enabled": 7, "disabled": 2, "archived": 30}
+
+    def listed(figures: dict[str, Any]) -> Any:
+        page = {"rules": [], "next_before": None, "figures": figures, "full": False, "full_reason": None}
+        return automation.rule_list(Hub({"GET /v1/orgs/": page}), ORG)["figures"]  # type: ignore[arg-type]
+
+    assert listed({**told, "live": 345}) == {**told, "live": 345}
+    assert listed(told) == {**told, "live": None}
+    for odd in (-1, 1.5, "9", True, None):
+        assert listed({**told, "live": odd}) == {**told, "live": None}
 
 
 def test_lists_stop_after_their_most_pages(monkeypatch: pytest.MonkeyPatch) -> None:
