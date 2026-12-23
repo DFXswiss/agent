@@ -1197,12 +1197,12 @@ class WorkVms:
         """The time before which the device asks the hub for no new guest link: the hub refused one with a delay
         (`hub_delay` of the refusal, `_guest_link`); None: it named none."""
         self.guest_links_seen = "off"
-        """The state of the hub's `guest_links` (`on`, `off` or `unreadable`) the last health pass saw, so each change is
-        logged once as `runner.workvm guest_links state=<state>` (`unreadable` with `cause=decision_missing`), as
+        """The state of the hub's `guest_links` (`on`, `off` or `unreadable`) the last health pass saw, so each change
+        is logged once as `runner.workvm guest_links state=<state>` (`unreadable` with `cause=decision_missing`), as
         `warm_seen` for `warm_pool`; it starts at `off`, the state of every device whose hub names no links."""
         self.own_ask_seen: str | None = None
-        """How the hub's last read of the links named `own_ask_max_s` (`named`, `missing` or `unreadable`), so each change
-        is logged once as `runner.workvm own_ask_max_s state=<state>` (`missing` and `unreadable` with
+        """How the hub's last read of the links named `own_ask_max_s` (`named`, `missing` or `unreadable`), so each
+        change is logged once as `runner.workvm own_ask_max_s state=<state>` (`missing` and `unreadable` with
         `cause=decision_missing`); None before the first read that named a link."""
         self.allocated: dict[str, float] = {}
         """Per VM of a test or CI scope (`lifetime.SCOPES`): when it was allocated, on the host's monotonic clock
