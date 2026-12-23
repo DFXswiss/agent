@@ -112,6 +112,7 @@ The executor therefore holds the checked head (decision of the coordinator, 2026
    Such a run is no longer refused or cancelled, and the device reads it no second time (no retry schedule of the device, [E-76](../KONZEPT.md#e-76); no further GitHub read, [E-93](../KONZEPT.md#e-93)).
    The operation succeeds with the run and names in `note` that its head was not confirmed; the hub judges the run's head from the runs and checks of the head it synchronizes, like every check of the head.
    A run that names another head is cancelled and refused as before.
+   For a run kept unconfirmed only step 1 holds the head, as after a `204`: a push in the moment between steps 1 and 2 is not caught by the device.
 
 GitHub answers the run's ID and URL since 2026-02-19; an answer without them (`204`) leaves `run_id` `null` with a `note` and the workflow's page as `html_url`.
 Then only step 1 holds the head: a push in the short window between the read of the tip and the dispatch is not caught, which only an older GitHub Enterprise Server that answers `204` leaves open.

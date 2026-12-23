@@ -410,6 +410,7 @@ The evidence run of task #2609 on DFXswiss/agent#2149 (2026-12-22) showed four g
   The merge state is known while the stored answer is current for the head; GitHub's recorded base of the answer (`mergeable_base_sha`, its `baseRefOid`) does not follow the base branch's tip and is not compared with it.
   A read in which GitHub answers `UNKNOWN` no longer makes an answer that a base push cleared current again (`pulls.store._merge_state`): its head and recorded base are unchanged although the base moved.
   The wait is bounded by `MERGE_WAIT`, the delivery bound of 15 minutes (ADR-1490): after it the session gets the job `conflict` with the reason `merge_unknown`, merges the base with `github.merge_base`, and a merge that brings no new head asks the person after `FIX_WAIT` (`no_push`).
+  A known merge state ends the wait at once, also while the session's turn runs, the head awaits a judgement or a Review 2 is unread (`_merge_known`); a later `unknown` waits anew for its own `MERGE_WAIT`.
   The audit's `reason` takes `merge_unknown` (`contracts/changes/ADR-1417.md`).
 - **The session posted the review comments the job asked the subagent to post** (both reviews of #2149).
   The job `review_1` told its subagent to post the A38 comment, and the profile `review` the session gave it is refused `github.comment`.

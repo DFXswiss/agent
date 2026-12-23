@@ -1510,6 +1510,43 @@ def test_no_review_is_ordered_while_the_merge_state_is_unknown() -> None:
     assert set(machine.WAITS) <= set(schema["enum"]) == set(contract["properties"]["reason"]["enum"])
 
 
+def _unknown_again(waiting: State, known: Facts, unknown: Facts) -> None:
+    """The wait `merge_unknown` began at `NOW`; the state is known at +5 minutes (`known`, a pass that orders no
+    review), unknown again at +21 minutes (`unknown`): the known state ended the first wait, so the second one starts
+    at +21 and gives no base merge before its own `MERGE_WAIT` (Review 2 of #2159)."""
+    assert (waiting.wait_reason, waiting.merge_since) == (machine.MERGE_UNKNOWN, NOW)
+    seen = step(known, waiting, timedelta(minutes=5))
+    assert seen.merge_since is None
+    assert seen.wait_reason != machine.MERGE_UNKNOWN
+    again = step(unknown, seen, timedelta(minutes=21))
+    assert again.order == seen.order  # no base merge with a false "15 minutes"
+    assert (again.wait_reason, again.merge_since) == (machine.MERGE_UNKNOWN, NOW + timedelta(minutes=21))
+    later = step(unknown, again, timedelta(minutes=21) + machine.MERGE_WAIT + timedelta(seconds=1))
+    assert later.order is not None
+    assert (later.order.kind, later.order.reason) == ("conflict", machine.MERGE_UNKNOWN)
+
+
+def test_a_merge_state_known_while_the_turn_runs_ends_the_wait() -> None:
+    """Review 2 of #2159: the start and the reason of the wait `merge_unknown` are cleared as soon as the merge state is
+    known, not only by a new job - here while the session's turn runs, which decides nothing else (`_merge_known`)."""
+    unknown = facts(mergeable="unknown")
+    _unknown_again(step(unknown, State()), facts(turn_ended=False), unknown)
+
+
+def test_a_merge_state_known_while_the_head_awaits_its_scope_ends_the_wait() -> None:
+    """Review 2 of #2159: a known merge state while the newly observed head awaits the hub's scope of Review 1
+    (`_awaits_carry`, within `CARRY_WAIT`) gives no review job, and ends the wait all the same."""
+    unknown = facts(mergeable="unknown")
+    _unknown_again(step(unknown, State()), facts(scopable=True, scope_on=True), unknown)
+
+
+def test_a_merge_state_known_while_review_2_is_unread_ends_the_wait() -> None:
+    """Review 2 of #2159: a known merge state while the head's Review 2 waits for its model to be read
+    (`Facts.review2_unread`) gives no review job, and ends the wait all the same."""
+    review2 = facts(mergeable="unknown", review1=clean(1))
+    _unknown_again(step(review2, State()), facts(review1=clean(1), review2_unread=True), review2)
+
+
 def test_the_first_review_1_job_of_a_new_head_names_the_light_checks() -> None:
     """ADR-1478 as amended on 2026-12-23 (evidence run of #2149, head 123f23a): the head's first `review_1` job is its
     only one that names the light checks, so it must name them whenever the facts name them."""

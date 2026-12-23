@@ -22,7 +22,8 @@ The order of the steps is today's process of the harness rules, moved unchanged 
    the head or to the base made the stored answer not current, and the reader has no fresh one yet): the machine waits
    with the reason `merge_unknown` instead, and a conflict, once known, is point 4 (evidence run of #2149, 2026-12-22:
    a review was ordered on a head that conflicted with the moved base). The wait is bounded by `MERGE_WAIT`; then the
-   session merges the base (the job `conflict` with the reason `merge_unknown`, `_merge_unknown`).
+   session merges the base (the job `conflict` with the reason `merge_unknown`, `_merge_unknown`). A known state ends
+   the wait at once, also while the turn runs (`_merge_known`); a later `unknown` waits anew.
 5. Review 1, then Review 2 of the head (the newest comment of each run that names the head): none yet - the job
    `review_1` / `review_2`, which the session starts as a subagent and whose findings it fixes in the same job (a run
    posts its comment only without a defect, as today); no result within `REVIEW_WAIT`, or an invalid record, starts
@@ -145,8 +146,8 @@ CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING = "checks_pending", "checks_held", "l
 AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN = "auto_fix", "conflict_list", "rerun_pending", "turn_open"
 NO_CHANGE_YET = "no_change_yet"
 MERGE_UNKNOWN = "merge_unknown"
-CLEAN = "clean"
-"""GitHub's merge state of the head without a conflict, for the current head and base (`Facts.mergeable`)."""
+CLEAN, UNKNOWN = "clean", "unknown"
+"""GitHub's merge state of the head without a conflict, and a merge state that is not current (`Facts.mergeable`)."""
 WAITS = (
     CHECKS_PENDING,
     CHECKS_HELD,
@@ -776,6 +777,8 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
         state = State(step=OBSERVE, repo=facts.repo, number=facts.number, head=facts.head, rounds=rounds, since=now)
     if facts.stale > state.stale:
         state = replace(state, stale=facts.stale)  # kept for the measurement of ADR-1467, whatever the step
+    if facts.mergeable != UNKNOWN:
+        state = _merge_known(state)  # point 4a: also while the turn runs or the head awaits a judgement
     if state.waiting:
         state = _unconfirmed(facts, state, now)
     if not facts.turn_ended and state.wait_reason is not None:
@@ -978,6 +981,17 @@ def _merge_unknown(state: State, now: datetime, make_id: MakeId) -> State:
     if now - since <= MERGE_WAIT:
         return replace(_waiting(state, (MERGE_UNKNOWN, None, ())), merge_since=since)
     return _round(state, CONFLICT, now, make_id, reason=MERGE_UNKNOWN)
+
+
+def _merge_known(state: State) -> State:
+    """GitHub's merge state of the head is known (`clean` or `conflict`): the wait `merge_unknown` ended, so its start
+    and its reason are cleared at once, whatever the machine decides now - also while the session's turn runs, while
+    the head awaits a carry-over judgement or a scope, or while a Review 2 is unread (Review 2 of #2159). A later
+    `unknown` starts a new wait of its own `MERGE_WAIT`."""
+    if state.merge_since is None and state.wait_reason != MERGE_UNKNOWN:
+        return state
+    cleared = replace(state, merge_since=None)
+    return _waiting(cleared, NO_WHY) if state.wait_reason == MERGE_UNKNOWN else cleared
 
 
 def _labelled(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
