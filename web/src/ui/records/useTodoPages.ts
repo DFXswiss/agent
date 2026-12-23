@@ -58,9 +58,7 @@ interface Loaded {
 
 /** The phase of the first page's read; the list itself is kept in `Loaded`. */
 type Phase =
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'failed'; readonly code: string }
-  | { readonly kind: 'ready' };
+  { readonly kind: 'loading' } | { readonly kind: 'failed'; readonly code: string } | { readonly kind: 'ready' };
 
 /** `rows` with the rows of `page` that are not among them at the end. */
 function joined(rows: readonly TodoRow[], page: readonly TodoRow[]): TodoRow[] {
