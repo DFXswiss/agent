@@ -270,7 +270,9 @@ describe('the stored decision', () => {
 
   it('shows ten blockers and folds the others, which open on request', async () => {
     const t = await taskWorld();
-    const codes = Array.from({ length: 12 }, (_, index) => (index % 2 === 0 ? 'checks_not_green' : 'approvals_missing'));
+    const codes = Array.from({ length: 12 }, (_, index) =>
+      index % 2 === 0 ? 'checks_not_green' : 'approvals_missing',
+    );
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision: decision('blocked', codes) }));
     features(t, { pull_records: true });
     show(t);

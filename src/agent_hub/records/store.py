@@ -79,7 +79,7 @@ Pull requests outside the core repositories (switch `pull_records_all_repositori
   to-dos, `review_recorded_outside` probes the review record of a run. `decide_review` writes nothing for such a
   record, and no comparison with a review comment runs for it.
 
-Records in addition (switch `pull_records`; the review comment decides, whatever `records_decide` says)
+Records in addition (switch `pull_records`; while `records_decide` is off the review comment decides)
 - `review_recorded`: the review record of a run at a head, one probe of `pull_record_review`.
 - `compare_with_comment`, `compare_with_record`: a review record and the review comment of the same head and run are
   compared where the second of them arrives - the record in the registration that stores it, the comment in the
