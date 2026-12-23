@@ -852,19 +852,115 @@ def test_the_previous_hub_code_still_moves_the_sub_tasks_in_its_update(desk: Des
 
 BAD_REQUESTERS = {
     "a person without an ID": ("user", None, None, None),
-    "the hub with a person": ("hub", "person", None, None),
     "a rule without a run": ("hub", None, "rule", None),
     "a run without a rule": ("hub", None, None, "run"),
-    "a person with a rule": ("user", "person", "rule", "run"),
     "an unknown kind": ("device", None, None, None),
 }
+"""Rows without a person, which the trigger `task_follow_requester_kind` leaves as written."""
+NORMALISED_REQUESTERS = {
+    "the hub with a person": ("hub", "person", None, None),
+    "a person with a rule": ("user", "person", "rule", "run"),
+}
+"""Rows that name a person, which the trigger makes a person's (`user`, no rule, no run) before the CHECKs."""
+PREVIOUS_RECORD = (
+    "INSERT INTO hub.task_follow (task_id, org_id, wg_id, topic_id, requested_by, requested_at, state, attempts,"
+    " next_at, finished_at, reason, frames, generation)"
+    " VALUES (%s, %s, %s, %s, %s, %s, 'running', 0, %s, NULL, NULL, %s, 1)"
+    " ON CONFLICT (task_id) DO UPDATE SET topic_id = EXCLUDED.topic_id, requested_by = EXCLUDED.requested_by,"
+    " requested_at = EXCLUDED.requested_at, state = 'running', attempts = 0, next_at = EXCLUDED.next_at,"
+    " finished_at = NULL, reason = NULL, generation = hub.task_follow.generation + 1,"
+    " frames = EXCLUDED.frames OR (hub.task_follow.state = 'running' AND hub.task_follow.frames)"
+)
+"""The upsert of `follow.record` of the previous hub release (develop before WM-14), which knows none of the columns
+of migration `20261222223457_task_follow_requester`."""
+
+
+def _requester(desk: Desk, task: str) -> tuple[Any, ...]:
+    found = desk.rows(
+        "SELECT requested_kind, requested_by::text, rule_id::text, run_id::text, generation, state"
+        " FROM hub.task_follow WHERE task_id = %s",
+        task,
+    )
+    return tuple(found[0])
+
+
+def _moved(desk: Desk, story: str, actor: Actor, rule_run: tuple[UUID, UUID] | None = None) -> str:
+    """A move of `story` to a new topic as the fields route makes it (the setting, the update, the follow), by this
+    release's `follow.record` for `actor`, while a rule acts when `rule_run` is given; the new topic."""
+    target = topic(desk)
+    token = RULE_RUN.set(rule_run)
+    try:
+        with transaction(desk.hub.pool) as connection:
+            follow.defer(connection, UUID(story))
+            connection.execute("UPDATE hub.task SET topic_id = %s WHERE id = %s", (target, story))
+            task = cast(TaskRow, lock_task(connection, story))
+            follow.record(connection, task, UUID(target), actor, desk.hub.clock(), frames=False)
+    finally:
+        RULE_RUN.reset(token)
+    return target
+
+
+def test_the_previous_hub_code_moves_a_parent_a_rule_moved_before(desk: Desk) -> None:
+    """ADR-906 section 12, invariant 6: during a rollout the previous hub code's move of a parent whose follow a rule's
+    action wrote (`hub`, rule and run) overwrites `requested_by` alone; the trigger `task_follow_requester_kind` makes
+    the row a person's, so the move is not refused, and the next generation is the person's follow."""
+    story, _subs = _story(desk, topic(desk), 2)
+    rule, run = UUID(new_id()), UUID(new_id())
+    _moved(desk, story, HUB, (rule, run))
+    assert _requester(desk, story) == ("hub", None, str(rule), str(run), 1, "running")
+    target, person = topic(desk), desk.scene.writer.id
+    with transaction(desk.hub.pool) as connection:
+        connection.execute("SELECT set_config(%s, %s, true)", (follow.SETTING, story))
+        connection.execute("UPDATE hub.task SET topic_id = %s WHERE id = %s", (target, story))
+        task = cast(TaskRow, lock_task(connection, story))
+        now = desk.hub.clock()
+        connection.execute(PREVIOUS_RECORD, (task.id, task.org_id, task.wg_id, target, person, now, now, False))
+        connection.execute("SELECT set_config(%s, '', true)", (follow.SETTING,))
+    assert _requester(desk, story) == ("user", person, None, None, 2, "running")
+
+
+def test_the_four_writes_of_this_release_keep_their_requester(desk: Desk) -> None:
+    """This release names all four columns: a first follow by a person or by a rule, and a person's follow over a
+    rule's and a rule's over a person's, each as written (the trigger changes none of them)."""
+    person = desk.scene.writer.id
+    rule, run = UUID(new_id()), UUID(new_id())
+    first, _subs = _story(desk, topic(desk), 1)
+    _moved(desk, first, Actor("user", UUID(person)))
+    assert _requester(desk, first)[:5] == ("user", person, None, None, 1)
+    _moved(desk, first, HUB, (rule, run))
+    assert _requester(desk, first)[:5] == ("hub", None, str(rule), str(run), 2)
+    second, _subs = _story(desk, topic(desk), 1)
+    _moved(desk, second, HUB, (rule, run))
+    assert _requester(desk, second)[:5] == ("hub", None, str(rule), str(run), 1)
+    _moved(desk, second, Actor("user", UUID(person)))
+    assert _requester(desk, second)[:5] == ("user", person, None, None, 2)
+
+
+@pytest.mark.parametrize("name", sorted(NORMALISED_REQUESTERS))
+def test_a_row_that_names_a_person_is_a_person_s(desk: Desk, name: str) -> None:
+    """The trigger `task_follow_requester_kind`: a write that names a person makes the follow the person's."""
+    story, _subs = _story(desk, topic(desk), 1)
+    moved = fields(desk, story, {"topic_id": topic(desk)})
+    assert moved.status_code == 200, moved.text
+    ids = {"person": desk.scene.writer.id, "rule": new_id(), "run": new_id(), None: None}
+    kind, person, rule, run = NORMALISED_REQUESTERS[name]
+    desk.execute(
+        "UPDATE hub.task_follow SET requested_kind = %s, requested_by = %s, rule_id = %s, run_id = %s"
+        " WHERE task_id = %s",
+        kind,
+        ids[person],
+        ids[rule],
+        ids[run],
+        story,
+    )
+    assert _requester(desk, story)[:4] == ("user", desk.scene.writer.id, None, None)
 
 
 @pytest.mark.parametrize("name", sorted(BAD_REQUESTERS))
 def test_the_requester_of_a_follow_is_checked(desk: Desk, name: str) -> None:
     """Migration `20261222223457_task_follow_requester`: a person names the person, the hub names nobody and may name
-    a rule with its run (CHECK `task_follow_requester`, `task_follow_rule` and the kinds); every other row is
-    refused."""
+    a rule with its run (CHECK `task_follow_requester`, `task_follow_rule` and the kinds); every other row without a
+    person is refused."""
     story, _subs = _story(desk, topic(desk), 1)
     moved = fields(desk, story, {"topic_id": topic(desk)})
     assert moved.status_code == 200, moved.text

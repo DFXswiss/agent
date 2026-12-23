@@ -591,6 +591,10 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("task", "task_key_assign", "O", 1 | 4 | 16, "task_key_assign"))
     expected.append(("task", "task_subtask_topic", "O", 1 | 16, "task_subtask_topic"))
     expected.append(("task", "task_tree", "O", 1 | 2 | 4 | 16, "task_tree"))
+    # and the requester of a follow made whole before every insert and update: a row that names a person is a person's,
+    # also when the previous hub code overwrites a rule's follow during a rollout (WM-14, migration
+    # 20261222223457_task_follow_requester)
+    expected.append(("task_follow", "task_follow_requester_kind", "O", 1 | 2 | 4 | 16, "task_follow_requester_kind"))
     # and the rank of a new task from the sequence before every insert, also for an insert of the previous hub code, and
     # the sequence moved above a rank of a new task's form written explicitly, before an insert or an update of the rank
     # (ADR-906 section 3, migration 20261214072649_boards; 16 = update)

@@ -14,9 +14,17 @@
 --   the kind `hub` (CHECK `task_follow_rule`); the job writes them into the sub-tasks' rows as the engine writes them
 --   into its own.
 --
--- Additive only: no row is rewritten, no lock beyond the ALTERs' brief one on a table of a few rows per moved parent. A
--- row written by the previous hub code during a rollout names a person and takes the default kind `user`, which is
--- true of it; that code never reads the new columns. IDs and codes only.
+-- The previous hub code writes into this schema during a rollout (ADR-906 section 12, invariant 6) and knows none of
+-- the new columns: its insert names a person and takes the default kind `user`, and its overwrite of a parent's earlier
+-- follow (`ON CONFLICT ... DO UPDATE`) sets `requested_by` alone - over a rule's follow (`hub`, rule and run set) that
+-- would leave the kind `hub` beside a person and the CHECK would refuse the whole move. So the trigger
+-- `task_follow_requester_kind` makes the requester whole from what the writer gave, before every insert and update: a
+-- row that names a person is a person's (`user`, no rule, no run) - a person's act always wins over a rule's earlier
+-- marker. A row without a person is left as written, so the CHECKs still refuse a kind `user` without a person and a
+-- rule without its run. The new code names all four columns and passes unchanged.
+--
+-- Additive only: no row is rewritten, no lock beyond the ALTERs' brief one on a table of a few rows per moved parent.
+-- IDs and codes only.
 
 ALTER TABLE hub.task_follow
   ALTER COLUMN requested_by DROP NOT NULL,
@@ -26,3 +34,18 @@ ALTER TABLE hub.task_follow
   ADD CONSTRAINT task_follow_requester CHECK ((requested_kind = 'user') = (requested_by IS NOT NULL)),
   ADD CONSTRAINT task_follow_rule CHECK ((rule_id IS NULL) = (run_id IS NULL)
     AND (rule_id IS NULL OR requested_kind = 'hub'));
+
+CREATE FUNCTION hub.task_follow_requester_kind() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.requested_by IS NOT NULL THEN
+    -- a person moved the parent: the follow is the person's, whatever an earlier rule's follow left in the row
+    NEW.requested_kind := 'user';
+    NEW.rule_id := NULL;
+    NEW.run_id := NULL;
+  END IF;
+  RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION hub.task_follow_requester_kind() FROM PUBLIC;
+CREATE TRIGGER task_follow_requester_kind BEFORE INSERT OR UPDATE ON hub.task_follow
+  FOR EACH ROW EXECUTE FUNCTION hub.task_follow_requester_kind();
