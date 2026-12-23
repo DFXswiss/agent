@@ -14,9 +14,14 @@ only while the switch `github_mirror` is on (`measured`; no statement of the mir
 | `agent_hub_github_mirror_reasons_open` | gauge | `kind`, `cause` (open reasons of the objects; note 1) |
 | `agent_hub_github_mirror_differences` | gauge | `subject`, `cause` (current differences of the comparison) |
 | `agent_hub_github_mirror_differences_total` | counter | `subject`, `cause` (each change of a row to a difference) |
+| `agent_hub_github_mirror_rebuild` | gauge | `state` (`REBUILD_STATES`; 1 for the state of a rebuild, 0 else; note 2) |
 
 Note 1: a reason of kind `delivery` (no object readable) is recorded closed (`agent_hub.ghmirror.store.record_reason`):
 it is counted with its delivery's outcome in `agent_hub_github_mirror_deliveries_total` and is no open reason.
+
+Note 2: during a rebuild (`agent_hub.ghmirror.rebuild`) the position goes back to 0 when the clearing ends, so
+`agent_hub_github_mirror_behind` jumps to every stored delivery and falls again as the replay walks; the comparison
+pauses, so `agent_hub_github_mirror_differences` keeps its values from before the rebuild until the replay ended.
 
 The differences per day by cause are the rows of `hub.gh_count` with the outcome `pull` or `review`, and the
 projector's lag is `agent_hub_github_mirror_lag_seconds`: the two measurements the plan names for S3. The operator page
@@ -33,9 +38,14 @@ from agent_hub.features import GITHUB_MIRROR
 
 POSITION = (
     "SELECT p.seq, (SELECT max(r.seq) FROM hub.github_delivery_raw r),"
-    " (SELECT r.received_at FROM hub.github_delivery_raw r WHERE r.seq > p.seq ORDER BY r.seq LIMIT 1)"
+    " (SELECT r.received_at FROM hub.github_delivery_raw r WHERE r.seq > p.seq ORDER BY r.seq LIMIT 1),"
+    " p.rebuild_requested_at IS NOT NULL, p.clearing, p.replay_until IS NOT NULL"
     " FROM hub.gh_position p WHERE p.name = 'projector'"
 )
+REBUILD_STATES = ("none", "requested", "clearing", "replaying")
+"""The states of a rebuild of the mirror by its projector (`agent_hub.ghmirror.rebuild`), the fixed label set of
+`agent_hub_github_mirror_rebuild`: none runs, an operator requested one, the projector empties the tables, the projector
+replays the stored deliveries up to the position it had."""
 COUNTS = "SELECT outcome, name, sum(count) FROM hub.gh_count GROUP BY outcome, name ORDER BY outcome, name"
 REASONS = (
     "SELECT kind, cause, count(*) FROM hub.gh_sync_reason WHERE closed_at IS NULL GROUP BY kind, cause"
@@ -62,6 +72,8 @@ class Figures:
     reasons: tuple[tuple[str, str, int], ...]
     differences: tuple[tuple[str, str, int], ...]
     found: tuple[tuple[str, str, int], ...]
+    rebuild: str = "none"
+    """The state of a rebuild, one of `REBUILD_STATES`."""
 
     def as_dict(self) -> dict[str, Any]:
         """The figures as the operator page shows them."""
@@ -74,12 +86,23 @@ class Figures:
             "reasons": [{"kind": k, "cause": c, "count": n} for k, c, n in self.reasons],
             "differences": [{"subject": s, "cause": c, "count": n} for s, c, n in self.differences],
             "differences_found": [{"subject": s, "cause": c, "count": n} for s, c, n in self.found],
+            "rebuild": self.rebuild,
         }
+
+
+def rebuild_state(requested: bool, clearing: bool, replaying: bool) -> str:
+    """The state of a rebuild (`REBUILD_STATES`): the clearing first - it starts with a replay's end set -, then a
+    request not taken yet (also one that starts a running rebuild again), then the replay."""
+    if clearing:
+        return "clearing"
+    if requested:
+        return "requested"
+    return "replaying" if replaying else "none"
 
 
 def measure(connection: Any, now: datetime) -> Figures:
     """The figures of the mirror at `now`."""
-    position, newest, oldest = connection.execute(POSITION).fetchone()
+    position, newest, oldest, requested, clearing, replaying = connection.execute(POSITION).fetchone()
     counted = [(str(o), str(n), int(c)) for o, n, c in connection.execute(COUNTS).fetchall()]
     reasons = [(str(k), str(c), int(n)) for k, c, n in connection.execute(REASONS).fetchall()]
     differences = [(str(s), str(c), int(n)) for s, c, n in connection.execute(DIFFERENCES).fetchall()]
@@ -92,6 +115,7 @@ def measure(connection: Any, now: datetime) -> Figures:
         tuple(reasons),
         tuple(differences),
         tuple(item for item in counted if item[0] in SUBJECTS),
+        rebuild_state(bool(requested), bool(clearing), bool(replaying)),
     )
 
 
@@ -146,5 +170,11 @@ def lines(found: Figures | None) -> list[str]:
         *(
             f'agent_hub_github_mirror_differences_total{{subject="{subject}",cause="{cause}"}} {count}'
             for subject, cause, count in found.found
+        ),
+        "# HELP agent_hub_github_mirror_rebuild The state of a rebuild of the mirror by its projector (1: the state).",
+        "# TYPE agent_hub_github_mirror_rebuild gauge",
+        *(
+            f'agent_hub_github_mirror_rebuild{{state="{state}"}} {int(state == found.rebuild)}'
+            for state in REBUILD_STATES
         ),
     ]

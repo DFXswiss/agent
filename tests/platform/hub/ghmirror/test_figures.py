@@ -8,6 +8,8 @@ import dataclasses
 from datetime import timedelta
 from pathlib import Path
 
+import pytest
+
 from agent_doubles.github import webhooks as gh
 from agent_hub.config import HubConfig
 from agent_hub.features import GITHUB_MIRROR, Switches
@@ -75,6 +77,26 @@ def test_the_figures_never_go_below_zero_and_count_only_open_reasons(writer: Con
         " NULL, NULL)"
     )
     assert figures.measure(writer, NOW).reasons == (("pull", "tie", 1),)
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        ("rebuild_requested_at = NULL, clearing = false, clear_table = NULL, cleared_through = NULL", "none"),
+        ("rebuild_requested_at = now()", "requested"),
+        ("clearing = true, clear_table = 'gh_pull', cleared_through = 0, replay_until = 3", "clearing"),
+        ("replay_until = 3", "replaying"),
+        ("rebuild_requested_at = now(), replay_until = 3", "requested"),
+    ],
+)
+def test_the_figures_name_the_state_of_a_rebuild(writer: Connection, state: str, expected: str) -> None:
+    writer.execute(f"UPDATE hub.gh_position SET {state} WHERE name = 'projector'")
+    found = figures.measure(writer, NOW)
+    assert (found.rebuild, found.as_dict()["rebuild"]) == (expected, expected)
+    gauge = [line for line in figures.lines(found) if line.startswith("agent_hub_github_mirror_rebuild{")]
+    assert gauge == [
+        f'agent_hub_github_mirror_rebuild{{state="{name}"}} {int(name == expected)}' for name in figures.REBUILD_STATES
+    ]
 
 
 def test_the_textfile_names_the_mirror_only_while_its_switch_is_on(
