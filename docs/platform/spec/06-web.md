@@ -4500,7 +4500,7 @@ German addresses the person as "du" and says "Session".
 **The organization's KAS login ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) and [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md) as amended on 2026-12-23).**
 Below the credentials list, "KAS login of your organizations" lists the organizations the user is an active admin of (`OrgKas.tsx`, core `core/credentials/orgkas.ts`).
 It is the shared overview of a calm landing page (`Overview` with `OverviewList`, calm rules C2 to C4): a compact row per organization for the first `OVERVIEW_LIMIT` (ten), each with its name and "Open" ("Close" while open).
-"Open" shows its card "KAS login of the organization – {organization}" below the row; a card reads its record only while it is open, and the card of a user's only organization is open from the start.
+"Open" shows its card "KAS login of the organization – {organization}" below the row; a card reads its record only while it is open, and a user's only organization is its card alone, shown directly without "Open" or "Close" (a control that could not close the only card would do nothing).
 With more organizations "Show all {n}" leads to the full list `/subscriptions/access/kas` (`OrgKasAllPage`, the shared `FullListPage` with the windowed list `settings.kas`, the way back "Model access").
 It has the same rows in a window with "Load more" on request and "Search organizations" over the names: every organization is reachable by paging and by its name, since the names of every organization are read, not only of the rows shown.
 It shows only while the hub has `org_kas` and `org_subscriptions` on (`kasAdminOrgs`); nobody else sees anything of it.
@@ -4528,7 +4528,11 @@ The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS log
   It is hidden again after 30 s, when the page is hidden, when the user leaves the page, and before "Replace KAS login" or "Delete"; an answer that arrives after that shows nothing.
   A refused or failed reveal says "The password could not be shown: {reason}" and reads the card again.
 - "Delete" asks with "Cancel" and "Delete" (`credentials.orgkas.delete.body`: it is deleted for every admin, and the agent tool can no longer take mailboxes over with it), titled "Delete the organization's KAS login?"
-  It sends `DELETE /v1/orgs/{org}/kas` (`404` counts as done); a failure is "Deleting failed: {reason}".
+  It deletes the record the card showed when the dialog opened, by its ID and version (`DELETE /v1/orgs/{org}/kas?record_id=…&version=…`; also a record that does not open here, by the ID and version its header names).
+  Another record or version stored meanwhile is refused before anything is sent (and by the hub), says `credentials.orgkas.conflict` and reads the card again.
+  A record that holds a live reservation of a takeover of the agent tool is not deleted: `credentials.orgkas.delete.running` with the time of `until` as the kit's time label.
+  Its text says that the agent tool is taking subscription mailboxes over with this login right now, so it was not deleted, and asks to delete it once that run has ended, at the latest at that time.
+  `404` counts as done; any other failure is "Deleting failed: {reason}".
 - The failure texts name their cases:
   - `credentials.orgkas.conflict` for a version or epoch written meanwhile (`version_conflict`, and `epoch_stale` when a newer epoch reached the admin meanwhile): "another admin changed the KAS login meanwhile.";
   - `credentials.orgkas.key-missing` for a key that exists but that this admin does not hold, also when it still holds an older epoch: no epoch at all, a record under an epoch above every held one (load, show), or the hub's `epoch_stale` for a store or move while a fresh read of the wraps holds no newer epoch (`orgkas.ts`).

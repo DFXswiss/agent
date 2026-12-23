@@ -2636,7 +2636,9 @@ The KAS login belongs to the organization (ADR-418 as amended on 2026-12-23), on
 key; `--org <org_id>` names the organization, see below), and every active admin reads it alike -
 `credentials show-kas` shows the login, `credentials reveal-kas` prints the password to sign in to the provider's web
 panel (only with this tool signed in as your user, never as an agent of its own or in a session; each reveal is in the
-organization's audit, never the value), `credentials delete-kas` removes it.
+organization's audit, never the value), `credentials delete-kas` removes the login it read (`version_conflict` when
+another admin stored one meanwhile: look with `show-kas`, then delete again; `kas_takeover_running` while a
+`--from-kas` run holds it).
 None of it runs in a session: the hub never gives an agent paired to a session the organization's KAS login (`403
 forbidden`, `human_only`), and the tool refuses `show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `--from-kas` and,
 with `org_kas` on, `set-kas` there (`not_in_session`).
@@ -2664,8 +2666,11 @@ the second read of one subscription - nothing was sent for it, the others went o
 A `--from-kas` run reserves the organization's KAS login while it changes passwords, so two admins never replace one
 mailbox's password one after the other: `kas_takeover_running` (with `until`) - another run holds it, nothing changed,
 run the command again once it ended (`credentials show-kas --org <org_id>` names it as `takeover`; one that stopped
-without ending frees the login at `until`); `failed` `takeover_lost` - the run lost its reservation, nothing was sent
-for that subscription.
+without ending frees the login at `until`); `failed` `takeover_lost` - the run checks before every subscription that
+the reservation is still its own, and the login was deleted, stored anew or taken over by another run meanwhile: nothing
+was sent for that subscription or any after it; run the command again.
+The reservation lasts thirty minutes and is extended before a subscription once less than twenty-five are left; the
+computers compare its time with their own clocks, so keep them synchronised.
 A refusal of a command of one organization names it (`org_id`) and `--org <org_id>` in its `next`: run the follow-up
 exactly so, never without `--org`, which would take another organization of your user.
 On a hub without `org_kas` the KAS login is your user's own as before (`credentials set-kas`, `credentials list`
