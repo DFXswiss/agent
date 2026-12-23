@@ -1829,6 +1829,7 @@ audit row.
   - Notes: `scope` of a record's `r:` series: the record's owner at its preparation, whose samples alone it holds (`subscription_sample.owner_id`, as the request read the caller's own samples before); of an `a:` series `*`; of a token file's series: the fingerprint of the organizations and devices that list the file for the operator at its preparation;
     a series whose `scope` differs from the pass's is computed again over its whole window, and a request reads no series of another scope (a transfer of the record, a device that drops or adds the file, an organization granted or no longer granted: no sample marks it)
   - Notes: the indexes (`stored_at`, `credential_id`, `bucket`) of `subscription_sample` and (`stored_at`, `device_id`, `label`, `bucket`) of `operator_sample` are built concurrently, outside a transaction (hub migration 20261223001407_subscription_course_indexes)
+  - Notes: autovacuum vacuums `subscription_sample` after 10,000 and `operator_sample` after 1,000 inserted rows (hub migration 20261223042341_sample_insert_vacuum), so the index-only scans of the job read few pages of the tables for visibility
   - Notes: each record's and token file's part in the course of "net free" per step of the web, kept by the job `subscriptions.prepare_courses` from `subscription_sample` and `operator_sample` (ADR-1191 §4, hub migration 20261222130258_subscription_course);
     `GET /v1/me/subscriptions/summary` computes the lines from the parts of its rows; replaced by the next pass without a copy (derived, `agent_hub.storage.history.EXEMPT` class 3c) and in no export
 - Table: `subscription_course_pass`
@@ -1836,7 +1837,7 @@ audit row.
   - Notes: the position of the job `subscriptions.prepare_courses`; with `stored_at` of `subscription_sample` and `operator_sample` (the existing rows `-infinity`) a pass reads only the samples stored since;
     `filled_at` is the time of a course none of whose rows has a series; while it is null every value of a course is null
 - Table: `operator_sample`
-  - Columns: (`device_id`, `label`, `bucket`) PK, `at` (`bucket <= at`), `entry` jsonb, `stored_at` (hub migration 20261222130258_subscription_course); indexes (`bucket`), (`stored_at`, `device_id`, `label`, `bucket`) (20261223001407_subscription_course_indexes)
+  - Columns: (`device_id`, `label`, `bucket`) PK, `at` (`bucket <= at`), `entry` jsonb, `stored_at` (migration 20261222130258_subscription_course); indexes (`bucket`), (`stored_at`, `device_id`, `label`, `bucket`), (`device_id`, `label`, `bucket`) of the read samples (20261223001407_subscription_course_indexes)
   - Notes: the same per token file of a platform device: its snapshot entry with its windows at its read, from which the course of `GET /v1/me/subscriptions/summary` computes its entry of `GET /v1/orgs/{org}/quotas` then and after each later reset (an entry stored before as that computed entry is read back by `fable_floor`) (SUB-HISTORY, hub migration 0062_subscription_history);
     read for 90 days, older ones kept in `row_history` (§2.10), the newest sample of each file a device lists now whatever its age
 - Table: `dfx_issuer`

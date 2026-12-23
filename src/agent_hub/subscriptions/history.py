@@ -236,11 +236,34 @@ OPERATOR_BEFORE = (
 )
 """Per token file of the devices' current snapshots its newest sample before the span (through the primary key, one
 lookup per device and file), the newest read of the devices per label."""
-LABEL_SAMPLES = OPERATOR_SAMPLES.replace(
-    f" AND{IN_SPAN.format(table='p')}", f" AND{IN_SPAN.format(table='p')} AND p.label = ANY(%(labels)s)"
+LABEL_KEYS = (
+    "SELECT p.device_id, p.label, {step} AS step, max(p.bucket) AS bucket FROM f JOIN hub.operator_sample p"
+    " ON p.device_id = f.device_id AND p.label = f.label WHERE {read}p.bucket >= %(since)s AND p.bucket < %(until)s"
+    " GROUP BY p.device_id, p.label, {step}"
 )
+LABEL_SAMPLES = (
+    f"WITH f AS MATERIALIZED (SELECT c.device_id, c.label FROM ({CURRENT_FILES}) c WHERE c.label = ANY(%(labels)s)),"
+    " r AS ("
+    + LABEL_KEYS.format(step=PIECE_STEP, read="(p.entry->>'fetched_at') IS NOT NULL AND ")
+    + "), a AS ("
+    + LABEL_KEYS.format(step=PIECE_STEP, read="")
+    + "), k AS (SELECT * FROM r UNION ALL SELECT * FROM a"
+    " WHERE NOT EXISTS (SELECT 1 FROM r WHERE r.label = a.label AND r.step = a.step)),"
+    " t AS (SELECT k.*, max(k.bucket) OVER (PARTITION BY k.label, k.step) AS top FROM k)"
+    " SELECT n.label, n.at, n.entry FROM (SELECT DISTINCT ON (t.label, t.step) o.label, o.at, o.entry"
+    " FROM t JOIN hub.operator_sample o ON o.device_id = t.device_id AND o.label = t.label AND o.bucket = t.bucket"
+    " WHERE t.bucket = t.top ORDER BY t.label, t.step, o.at DESC) n ORDER BY n.label, n.at"
+)
+"""`OPERATOR_SAMPLES` of the token files `labels` only (`operator_label_rows`): per file and step the newest sample a
+device read, of any device that lists the file now, else, when none was read in the step, the newest sample. Chosen on
+the keys alone, as `PIECE_SAMPLES` (a piece on the grid of the buckets, a sample in the bucket of its time): per device
+its newest read bucket of the step along the partial index `operator_sample_read` (`device_id`, `label`, `bucket` of
+the samples read) and its newest bucket along the primary key, both index-only; the newest bucket of the devices wins
+(a newer bucket holds a later time), and only the rows of that bucket are read from the table, the later `at` of them
+deciding between devices, as `OPERATOR_SAMPLES` orders them (`UNREAD`, then `at` descending). `OPERATOR_SAMPLES`
+filters on `at` and orders by `entry`, so it read every sample of the span from the table."""
 LABEL_BEFORE = OPERATOR_BEFORE.replace(" ORDER BY f.label,", " WHERE f.label = ANY(%(labels)s) ORDER BY f.label,")
-"""`OPERATOR_SAMPLES` and `OPERATOR_BEFORE` of the token files `labels` only (`operator_label_rows`)."""
+"""`OPERATOR_BEFORE` of the token files `labels` only (`operator_label_rows`)."""
 FILE_DEVICES = (
     f"SELECT c.label, array_agg(DISTINCT c.device_id::text ORDER BY c.device_id::text) FROM ({CURRENT_FILES}) c"
     " GROUP BY c.label"
@@ -422,6 +445,8 @@ def file_devices(connection: Connection, org: UUID) -> dict[str, tuple[str, ...]
 def operator_label_rows(connection: Connection, org: UUID, labels: list[str], query: Query) -> list[tuple[Any, ...]]:
     """The rows of `operator_rows` of the token files `labels` only: the read of one piece of the job that prepares the
     course (`agent_hub.subscriptions.prepared`), a few files of an organization at a time, never of a request."""
+    # the samples are placed by their buckets (`LABEL_SAMPLES`): a piece on the grid of the buckets
+    assert all(moment.timestamp() % SAMPLE_SECONDS == 0 for moment in (query.since, query.until)), query
     params = _params(query, org=org, labels=labels)
     return [row for statement in (LABEL_BEFORE, LABEL_SAMPLES) for row in connection.execute(statement, params)]
 

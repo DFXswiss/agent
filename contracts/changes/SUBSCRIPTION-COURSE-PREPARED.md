@@ -35,3 +35,5 @@ The hub's job `subscriptions.prepare_courses` now keeps each record's and token 
   A record has a row per step for its owner (`r:`, the owner's samples) and, while it is shared (`hub.subscription_use`), one for callers of other owners (`a:`, every sample).
   Each row keeps its scope (`scope`): the record's owner, `*` for every sample, or a token file's fingerprint of the organizations and devices that list the file.
 - Hub migration `20261223001407_subscription_course_indexes` builds the indexes of `stored_at` and the index (`credential_id`, `owner_id`, `bucket`) of `hub.subscription_sample` (`subscription_sample_owner_bucket`, the owner's newest sample of a record before a piece of the job) concurrently, outside a transaction, so writers of samples are not blocked while they are built.
+  It also builds the index (`device_id`, `label`, `bucket`) of the token-file samples a device read (`operator_sample_read`).
+- Hub migration `20261223042341_sample_insert_vacuum` lets autovacuum vacuum `hub.subscription_sample` after 10,000 and `hub.operator_sample` after 1,000 inserted rows instead of a fifth of the table (storage parameters only, no rewrite).

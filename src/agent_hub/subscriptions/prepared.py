@@ -72,12 +72,17 @@ on a one-core VM."""
 
 def file_sizes(seconds: float, devices: int, step: int) -> tuple[int, int]:
     """How many token files one statement reads over a span of `seconds` when each is listed by up to `devices`
-    devices, and the longest piece in seconds: within `RECORD_SECONDS` (files times devices times seconds), at least
-    one file and one step, at most `FILE_BATCH` files and `PIECE_SECONDS`."""
+    devices, and the longest piece in seconds: within `RECORD_SECONDS` (files times devices times seconds) and
+    `STEP_ROWS` (files times devices times steps), at least one file and one step, at most `FILE_BATCH` files and
+    `PIECE_SECONDS`."""
     devices = max(devices, 1)
     span = min(max(seconds, 1.0), float(PIECE_SECONDS))
     size = max(1, min(FILE_BATCH, int(RECORD_SECONDS // (span * devices))))
-    return size, max(step, min(PIECE_SECONDS, RECORD_SECONDS // (devices * size)))
+    # and at most `STEP_ROWS` keys per statement that may be read from the table: per file, step and device one
+    # (`history.LABEL_SAMPLES` reads the rows of the newest bucket of a step, one per device that measured then)
+    longest = max(step, min(PIECE_SECONDS, RECORD_SECONDS // (devices * size), STEP_ROWS * step // devices))
+    steps = -(-int(min(span, longest)) // step)
+    return max(1, min(size, STEP_ROWS // (devices * steps))), longest
 
 
 WRITE_BATCH = 20

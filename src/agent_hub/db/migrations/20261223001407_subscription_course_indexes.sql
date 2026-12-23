@@ -14,6 +14,11 @@
 -- `agent_hub.subscriptions.orgowned`, which moves the record, not its samples): 195.6 ms for 50 such records at 2.88
 -- million samples with every page cached, 9.2 s without.
 --
+-- `operator_sample_read` (`device_id`, `label`, `bucket` of the samples a device read, `fetched_at` set): a token
+-- file's newest read sample of a step is one key of it (`history.LABEL_SAMPLES`, an index-only scan); without it the
+-- read filtered on the entry of every sample of a piece, reading each from the table (94 to 184 ms cold on a table
+-- stored in the order of time).
+--
 -- `CREATE INDEX CONCURRENTLY` does not block the writers of the table while it reads it, and cannot run in a
 -- transaction block: `agent-hub migrate` runs this file after the transaction of the other pending files, one
 -- statement at a time (`agent_hub.db.migrate`), as `20261217172331_quota_push_indexes`. A build that was interrupted
@@ -26,3 +31,6 @@ DROP INDEX CONCURRENTLY IF EXISTS hub.operator_sample_stored;
 CREATE INDEX CONCURRENTLY operator_sample_stored ON hub.operator_sample (stored_at, device_id, label, bucket);
 DROP INDEX CONCURRENTLY IF EXISTS hub.subscription_sample_owner_bucket;
 CREATE INDEX CONCURRENTLY subscription_sample_owner_bucket ON hub.subscription_sample (credential_id, owner_id, bucket);
+DROP INDEX CONCURRENTLY IF EXISTS hub.operator_sample_read;
+CREATE INDEX CONCURRENTLY operator_sample_read ON hub.operator_sample (device_id, label, bucket)
+  WHERE (entry->>'fetched_at') IS NOT NULL;

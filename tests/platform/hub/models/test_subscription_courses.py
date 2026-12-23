@@ -809,12 +809,16 @@ def test_a_statement_reads_token_files_within_the_same_budget() -> None:
     """A token file counts once per device that lists it: more devices, fewer files and shorter pieces per statement
     (`file_sizes`, at most `RECORD_SECONDS` files times devices times seconds)."""
     day = 86_400
-    assert prepared.file_sizes(600, 4, 300) == (4, 151_200)
+    assert prepared.file_sizes(600, 4, 300) == (4, 45_000)  # a piece of step 300: at most 150 steps of 4 devices
+    assert prepared.file_sizes(day + 600, 4, 300) == (1, 45_000)
     assert prepared.file_sizes(91 * day, 4, 21_600) == (1, 604_800)
     assert prepared.file_sizes(91 * day, 20, 21_600) == (1, 120_960)
-    for seconds, devices, step in ((600, 4, 300), (3 * day, 8, 21_600), (91 * day, 20, 21_600)):
+    cases = ((600, 4, 300), (day + 600, 4, 300), (8 * day, 4, 1800), (3 * day, 8, 21_600), (91 * day, 20, 21_600))
+    for seconds, devices, step in cases:
         size, longest = prepared.file_sizes(seconds, devices, step)
         assert size * devices * min(seconds, longest) <= prepared.RECORD_SECONDS
+        # the keys that may be read from the table: per file, step and device one
+        assert size * devices * -(-int(min(seconds, longest)) // step) <= prepared.STEP_ROWS
 
 
 def test_a_statement_reads_at_most_four_records_of_a_week() -> None:
