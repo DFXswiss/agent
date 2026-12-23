@@ -852,7 +852,7 @@ def pull_of(connection: Any, org: UUID, full_name: str, number: int) -> PullOf |
 def pull_extension(connection: Any, org: UUID, full_name: str, number: int) -> dict[str, Any]:
     """The fields `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` adds while `pull_records` is on: `counts` and
     `head_records`, the review record of each run and the newest record of every other kind at the pull request's
-    head (`pull_of`, `head_records`: two rows by key and one statement of at most seven rows). The stored decision
+    head (`pull_of`, `head_records`: three rows by key and one statement of at most seven rows). The stored decision
     (`hub.core_pull_decision`) is not served: serving it is the change of its own that ADR-1869 names. `not_found`
     for an unknown pull request, as the route's own read answers it."""
     pull = pull_of(connection, org, full_name, number)

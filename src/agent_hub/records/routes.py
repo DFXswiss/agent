@@ -11,11 +11,11 @@ check the membership of the organization first (`rights.ORG_MEMBER`), and a reco
 organization is `404 not_found` like an unknown one.
 
 - `records`: the records of a pull request of a listed core repository, newest first, `PAGE` a page
-  (`{records, next}`); `before` is the `next` of the page before, `<time>,<id>` of the last record of that page. Two
+  (`{records, next}`); `before` is the `next` of the page before, `<time>,<id>` of the last record of that page. Three
   rows by key (`records.store.pull_of`, the same pull requests `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`
-  answers) and one range of `pull_record_by_pull`.
-- `findings`: the record (`{record, findings}`) and its findings by position, at most `MAX_FINDINGS`: one row by key
-  and one range of the key of `hub.pull_finding`.
+  answers, and the repository's organization) and one range of `pull_record_by_pull`.
+- `findings`: the record (`{record, findings}`) and its findings by position, at most `MAX_FINDINGS`: two rows by key
+  (the record, its organization) and one range of the key of `hub.pull_finding`.
 
 The extension of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (`counts`, `head_records`) is
 `agent_hub.records.store.pull_extension`, which `agent_hub.pulls.routes.get_pull` calls in its transaction while the
