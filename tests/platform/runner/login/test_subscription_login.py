@@ -142,6 +142,50 @@ def test_a_technical_failure_of_the_full_login_stays_login_cli_failed(
     run_request(store_dsn, tmp_path, "claude.login", body, check, config={"subscription_login_argv": full_argv(login)})
 
 
+COLLIDING = """
+import io, json, sys, urllib.error
+from email.message import Message
+from agent_doubles.login_cli import cli
+
+body = json.dumps({"error": "server_error", "error_description": sys.argv[1]}).encode()
+
+
+def urlopen(request, **_kwargs):
+    raise urllib.error.HTTPError(request.full_url, 500, "refused", Message(), io.BytesIO(body))
+
+
+argv = ["auth", "login", "--claudeai", "--auth-url", "https://127.0.0.1:9", "--seed", "s", "--prompt-delay", "0"]
+sys.exit(cli.main(argv, urlopen=urlopen))
+"""
+"""The login double's own full login whose token endpoint answers the code exchange with a server error and the
+description in the first argument (`urlopen` injected, as the double's tests do in process)."""
+
+
+@pytest.mark.parametrize(
+    "description",
+    ["OAuth error: That code wasn't accepted", "That code wasn't accepted. It may be incomplete"],
+    ids=["oauth-error", "refusal-text"],
+)
+def test_a_description_that_holds_a_relay_label_stays_login_cli_failed(
+    store_dsn: str, tmp_path: Path, description: str
+) -> None:
+    """A server error whose description would match `setup_token.ERROR_LABEL`, or with the prefix the full login's
+    `full_login.REFUSED_LABEL`: the double shows its own reason, so the relay answers `login_cli_failed`, not
+    `code_invalid`, and stores nothing (CLI-355 follow-up)."""
+
+    async def check(run: Run) -> None:
+        hub = SubscriptionHub(run.env.hub).install()
+        await run.wait_bodies(1)
+        follow = await run.follow({"code": f"some-code#{codes.oauth_state('s')}"})
+        await run.settle()
+        assert run.bodies(follow) == [{"step": "failed", "code": "login_cli_failed"}]
+        assert hub.puts == []
+
+    body = {"mode": "manual", "subscription_id": RECORD}
+    argv = script_argv(COLLIDING, description)
+    run_request(store_dsn, tmp_path, "claude.login", body, check, config={"subscription_login_argv": argv})
+
+
 def test_a_new_login_signs_in_with_the_address_the_record_holds_and_needs_the_profile_scope(
     store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
 ) -> None:

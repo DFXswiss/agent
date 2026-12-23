@@ -5,6 +5,7 @@ and the rotation of refresh tokens."""
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import os
@@ -21,6 +22,7 @@ import pytest
 
 from agent_doubles.login_cli import cli, codes
 from agent_doubles.login_cli.cli import PROMPT, VISIT, authorize_url, main
+from agent_runner.login import full_login, setup_token
 from agent_runner.login.screen import Screen
 
 from .conftest import USER, Login
@@ -251,6 +253,63 @@ def test_a_grant_the_endpoint_refuses_is_a_refused_code(login: Login) -> None:
     refused = _refusing(400, {"error": cli.REFUSED_GRANT, "error_description": "Invalid 'code' in request."})
     code, lines, _ = _run(_argv(login), _state_code(), {"find-generic-password": 44}, urlopen=refused)
     assert (code, lines[-1]) == (1, cli.REFUSED)
+
+
+@pytest.mark.parametrize(
+    "description",
+    ["OAuth error: That code wasn't accepted", "That code wasn't accepted. It may be incomplete"],
+    ids=["oauth-error", "refusal-text"],
+)
+def test_a_description_of_the_endpoint_never_reaches_the_full_login_screen(login: Login, description: str) -> None:
+    """A server error whose description holds a label the relay reads as a refused code (`setup_token.ERROR_LABEL`,
+    or with the prefix `full_login.REFUSED_LABEL`): the full login shows its own reason, the status, and neither
+    label; the token setup keeps the description in its error row (the exception's message)."""
+    failing = _refusing(500, {"error": "server_error", "error_description": description})
+    code, lines, _ = _run(_argv(login), _state_code(), {"find-generic-password": 44}, urlopen=failing)
+    assert (code, lines[-1]) == (1, f"{cli.FAILED_PREFIX}Request failed with status code 500")
+    assert not setup_token.shown(lines, setup_token.ERROR_LABEL)
+    assert not setup_token.shown(lines, full_login.REFUSED_LABEL)
+    with pytest.raises(cli.ExchangeFailed) as failed:
+        cli.exchange("https://127.0.0.1:1", "s", _state_code().decode().strip(), None, failing)
+    assert (str(failed.value), failed.value.reason) == (description, "Request failed with status code 500")
+
+
+class _Unreadable(io.BytesIO):
+    """An error body whose read fails like a connection that drops."""
+
+    def read(self, *_args: Any) -> bytes:
+        raise ConnectionResetError
+
+
+class _Truncated(_Answer):
+    """An answer whose body ends before its announced length."""
+
+    def read(self) -> bytes:
+        raise http.client.IncompleteRead(b'{"access_tok', 64)
+
+
+def _truncated(_request: Any, **_kwargs: Any) -> _Truncated:
+    return _Truncated(b"")
+
+
+def _unreadable_error(request: Any, **_kwargs: Any) -> Any:
+    raise urllib.error.HTTPError(request.full_url, 500, "refused", Message(), _Unreadable())
+
+
+@pytest.mark.parametrize(
+    ("urlopen", "reason"),
+    [
+        (_truncated, "token request failed (IncompleteRead)"),
+        (_unreadable_error, "Request failed with status code 500"),
+    ],
+    ids=["truncated-answer", "unreadable-error-body"],
+)
+def test_an_answer_that_cannot_be_read_is_a_technical_failure(login: Login, urlopen: Any, reason: str) -> None:
+    """A truncated answer on the success path and an error body that cannot be read on the error path end the full
+    login with exit 1 and the double's own reason, not with an uncaught exception or the refusal text."""
+    code, lines, calls = _run(_argv(login), _state_code(), {"find-generic-password": 44}, urlopen=urlopen)
+    assert (code, lines[-2:]) == (1, ["Finishing sign-in…", f"{cli.FAILED_PREFIX}{reason}"])
+    assert not any(argv[0] == "security" for argv, _ in calls)
 
 
 def test_a_failed_lookup_stops_login_without_a_store(login: Login, tmp_path: Path) -> None:
