@@ -235,8 +235,10 @@ FETCHES = "credential_fetches"
 
 
 def _fetch_lock(context: Any, owner: str, kind: str) -> asyncio.Lock:
-    """The one lock of the fetches of an owner's record of `kind` on this device (`fetch`): a fetch reads the hub and
-    changes the cache under it, so the answer of an earlier read never lands after that of a later one."""
+    """The one lock of the fetches and writes of an owner's record of `kind` on this device: a fetch reads the hub and
+    changes the cache under it (`fetch`), a write sends the record and caches it under it (`put`, `put_renewal`), and
+    the purge of an empty slot is decided under it (`current_slot`) - so the answer of an earlier read never lands
+    after a later read or write. Not re-entrant: nothing that holds it reads a slot or fetches."""
     found = getattr(context, FETCHES, None)
     if not isinstance(found, dict):
         found = {}
@@ -499,16 +501,19 @@ async def put_renewal(
     `version_conflict` (the caller reads the current record and decides); any other refusal is
     `CredentialUnavailable("refused", code)`, transport errors propagate."""
     body_out = {"record": dict(record), "expected_version": expected_version, "renewal": True}
-    try:
-        answer = await _sync(context).client.request("PUT", _target(owner, kind), body_out)
-    except HubRefusal as refusal:
-        if refusal.code == "version_conflict":
-            return None
-        raise CredentialUnavailable("refused", refusal.code) from None
-    stored = answer.get("version")
-    if not isinstance(stored, int) or isinstance(stored, bool) or stored < 1:
-        raise CredentialUnavailable("refused", "response_invalid")
-    await _written(context, owner, kind, stored, record)
+    # the write and its caching under the record's fetch lock (`_fetch_lock`), as a fetch: a fetch that read the hub
+    # before this write never caches its answer after it
+    async with _fetch_lock(context, owner, kind):
+        try:
+            answer = await _sync(context).client.request("PUT", _target(owner, kind), body_out)
+        except HubRefusal as refusal:
+            if refusal.code == "version_conflict":
+                return None
+            raise CredentialUnavailable("refused", refusal.code) from None
+        stored = answer.get("version")
+        if not isinstance(stored, int) or isinstance(stored, bool) or stored < 1:
+            raise CredentialUnavailable("refused", "response_invalid")
+        await _written(context, owner, kind, stored, record)
     _line(context, f"stored owner={owner} kind={kind} version={stored} renewal=true")
     await _stored(context, owner, kind)
     return stored
@@ -554,7 +559,11 @@ async def current_slot(context: Any, owner: str, kind: str) -> tuple[int, str]:
     except HubRefusal as refusal:
         if refusal.status != 404:
             raise
-        await purge(context, owner, kind)
+        # the purge is decided under the record's fetch lock like a fetch's `404`, its listeners run after it
+        async with _fetch_lock(context, owner, kind):
+            purged = await _delete(context, owner, kind)
+        if purged:
+            await _purged(context, owner, kind)
         return 0, uuid7()
     record = answer.get("record")
     try:
@@ -620,18 +629,26 @@ async def put(
         )
         record = credential_format.seal_credential(key, header, plaintext, identity.keys.signing_key())
         body_out = {"record": record, "expected_version": version, "request_id": request_id}
-        try:
-            answer = await _transient(
-                context, functools.partial(sync.client.request, "PUT", target, body_out), delays, sleep, "write"
-            )
-        except HubRefusal as refusal:
-            if refusal.code == "version_conflict":
-                continue
-            raise CredentialUnavailable("refused", refusal.code) from None
-        stored = answer.get("version")
-        if not isinstance(stored, int) or isinstance(stored, bool) or stored < 1:
-            raise CredentialUnavailable("refused", "response_invalid")
-        await _written(context, owner, kind, stored, record)
+        # the write and its caching under the record's fetch lock (`_fetch_lock`), as a fetch: a fetch that read the
+        # hub before this write never caches its answer after it; the slot's read stays outside (the lock is no
+        # re-entrant one, and `slot` may fetch)
+        answer: Mapping[str, Any] | None
+        async with _fetch_lock(context, owner, kind):
+            try:
+                answer = await _transient(
+                    context, functools.partial(sync.client.request, "PUT", target, body_out), delays, sleep, "write"
+                )
+            except HubRefusal as refusal:
+                if refusal.code != "version_conflict":
+                    raise CredentialUnavailable("refused", refusal.code) from None
+                answer = None
+            if answer is not None:
+                stored = answer.get("version")
+                if not isinstance(stored, int) or isinstance(stored, bool) or stored < 1:
+                    raise CredentialUnavailable("refused", "response_invalid")
+                await _written(context, owner, kind, stored, record)
+        if answer is None:
+            continue  # `version_conflict`: the slot is read again, outside the lock
         _line(context, f"stored owner={owner} kind={kind} version={stored}")
         await _stored(context, owner, kind)
         return stored

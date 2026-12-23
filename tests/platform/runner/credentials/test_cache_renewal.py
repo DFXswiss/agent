@@ -17,6 +17,7 @@ import pytest
 
 from agent_runner.credentials import cache
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
+from agent_runner.crypto.ids import uuid7
 
 from .kit import ALICE, Env, kit_env, make_record, pid
 
@@ -293,5 +294,47 @@ def test_the_answer_of_an_earlier_fetch_never_replaces_that_of_a_later_one(
         await first
         assert await second == moved_in
         assert _ids(await env.cache_rows()) == [(2, moved_in["header"]["id"])]
+
+    run(store_dsn, body)
+
+
+def test_a_late_fetch_never_replaces_a_record_this_device_wrote_after_it(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2311, D1: a fetch reads the former login and is held before it caches it; the former login is
+    deleted at the hub and this device writes a new record (a new ID, version 1). The write and its caching wait for
+    the fetch's lock (`cache._fetch_lock`, held by `put` and `put_renewal` around the hub's write and `_written`), so
+    the fetch caches the former login first and the write then takes its place: the cache keeps the new record, never
+    the former one the late fetch read."""
+
+    async def body(env: Env) -> None:
+        await env.add_ck()
+        env.hub.records[(ALICE, KIND)] = make_record(login(token="access-former"), kind=KIND, version=1)
+        env.hub.renewers.add(ALICE)
+        real, held, release = cache.verify_record, asyncio.Event(), asyncio.Event()
+        calls: list[str] = []
+
+        async def verify(context: Any, owner: str, kind: str, record: Any) -> Any:
+            calls.append(record["header"]["id"])
+            if len(calls) == 1:
+                held.set()
+                await release.wait()
+            return await real(context, owner, kind, record)
+
+        monkeypatch.setattr(cache, "verify_record", verify)
+        fetching = asyncio.create_task(cache.fetch(env.context, ALICE, KIND))
+        await held.wait()
+        del env.hub.records[(ALICE, KIND)]  # the former login deleted at the hub
+        new_id = str(uuid7())
+        written = await cache.seal(env.context, ALICE, KIND, new_id, version=0, body=login(token="access-new"))
+        writing = asyncio.create_task(cache.put_renewal(env.context, ALICE, KIND, written, 0))
+        await asyncio.wait({writing}, timeout=0.2)
+        assert not writing.done()  # it waits for the fetch's lock before it writes
+        release.set()
+        await fetching
+        assert await writing == 1
+        assert _ids(await env.cache_rows()) == [(1, new_id)]
+        async with cache.opened(env.context, ALICE, KIND) as opened:
+            assert opened["token"] == "access-new"
 
     run(store_dsn, body)
