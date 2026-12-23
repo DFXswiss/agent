@@ -34,7 +34,9 @@
 --   archived now. The new code records its moves in the request (`agent_hub.workflows.moves.record`) and says so for
 --   its transaction (the setting `agent_hub.moves_recorded`), so the triggers record nothing for it, and nothing during
 --   a restore (`agent_hub.restoring`). Both write the row the new code writes (one running move per topic, its statuses
---   joined, the next generation), with the time and the person the changed row names. While both codes run, both jobs
+--   joined, the next generation), with the time and the person the changed row names. A status the previous code
+--   makes live again (a topic given its workflow back, an archive taken back) leaves the move with its cursor
+--   (`topic_workflow_live_again`, `workflow_status_live_again`), as in the new code's request. While both codes run, both jobs
 --   move the tasks; each takes a task's row lock and moves only a task that still holds a status that went, so no task
 --   is moved twice. When the previous code is gone, the new job finishes every move without a manual step.
 
@@ -114,6 +116,52 @@ CREATE TRIGGER topic_workflow_move AFTER UPDATE OF workflow_id ON hub.topic_work
 CREATE TRIGGER workflow_status_move AFTER UPDATE OF archived_at ON hub.workflow_status
   FOR EACH ROW WHEN (OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL)
   EXECUTE FUNCTION hub.topic_move_record();
+
+-- a status the previous hub code makes live again for a topic - the topic given a workflow (back), an archive taken
+-- back - leaves the topic's move with a cursor on it and its skipped tasks, as the new code does in its request
+-- (`agent_hub.workflows.moves.forget_live`): a live status holds no task to move, and a task the previous code gives it
+-- now - also below the cursor - is found from the status's start when the topic leaves it again. The trigger of the
+-- topic fires before `topic_workflow_move` (triggers of one event fire in the order of their names), so the statuses
+-- the change leaves are recorded after
+CREATE FUNCTION hub.topic_move_live_again() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  live uuid[];
+BEGIN
+  IF current_setting('agent_hub.moves_recorded', true) IS NOT DISTINCT FROM 'on'
+     OR current_setting('agent_hub.restoring', true) IS NOT DISTINCT FROM 'on' THEN
+    RETURN NULL;
+  END IF;
+  IF TG_TABLE_NAME = 'topic_workflow' THEN
+    live := ARRAY(SELECT s.id FROM hub.workflow_status s WHERE s.workflow_id = NEW.workflow_id AND s.archived_at IS NULL);
+    UPDATE hub.topic_move m
+       SET statuses = ARRAY(SELECT u.s FROM unnest(m.statuses) WITH ORDINALITY AS u(s, n) WHERE u.s <> ALL(live)
+                             ORDER BY u.n),
+           cursor_status = CASE WHEN m.cursor_status = ANY(live) THEN NULL ELSE m.cursor_status END,
+           cursor = CASE WHEN m.cursor_status = ANY(live) THEN NULL ELSE m.cursor END,
+           skipped = CASE WHEN m.cursor_status = ANY(live) THEN '{}' ELSE m.skipped END
+     WHERE m.topic_id = NEW.topic_id AND (m.statuses && live OR m.cursor_status = ANY(live));
+  ELSE
+    live := ARRAY[NEW.id];
+    UPDATE hub.topic_move m
+       SET statuses = ARRAY(SELECT u.s FROM unnest(m.statuses) WITH ORDINALITY AS u(s, n) WHERE u.s <> ALL(live)
+                             ORDER BY u.n),
+           cursor_status = CASE WHEN m.cursor_status = ANY(live) THEN NULL ELSE m.cursor_status END,
+           cursor = CASE WHEN m.cursor_status = ANY(live) THEN NULL ELSE m.cursor END,
+           skipped = CASE WHEN m.cursor_status = ANY(live) THEN '{}' ELSE m.skipped END
+      FROM hub.topic_workflow w
+     WHERE w.topic_id = m.topic_id AND w.workflow_id = NEW.workflow_id
+       AND (m.statuses && live OR m.cursor_status = ANY(live));
+  END IF;
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION hub.topic_move_live_again() FROM PUBLIC;
+CREATE TRIGGER topic_workflow_live_again AFTER UPDATE OF workflow_id ON hub.topic_workflow
+  FOR EACH ROW WHEN (NEW.workflow_id IS NOT NULL AND OLD.workflow_id IS DISTINCT FROM NEW.workflow_id)
+  EXECUTE FUNCTION hub.topic_move_live_again();
+CREATE TRIGGER workflow_status_live_again AFTER UPDATE OF archived_at ON hub.workflow_status
+  FOR EACH ROW WHEN (OLD.archived_at IS NOT NULL AND NEW.archived_at IS NULL)
+  EXECUTE FUNCTION hub.topic_move_live_again();
 
 INSERT INTO hub.topic_move (topic_id, org_id, statuses, requested_by, requested_at, state, attempts, next_at)
 SELECT w.topic_id, w.org_id, g.statuses, w.updated_by, now(), 'running', 0, now()

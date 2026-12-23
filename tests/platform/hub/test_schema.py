@@ -259,6 +259,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_workflow_status",),
             # the moves of a change of the previous hub code during a rolling deploy (inventory V-PR2190-b, migration
             # 20261223082311_topic_move)
+            ("topic_move_live_again",),
             ("topic_move_record",),
             ("vault_send_subject",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
