@@ -1,0 +1,140 @@
+// The task overview's table with the hub's sorts and ranges (ADR-906 section 6, invariant 7; work package WM-25a)
+// against the suite's test hub, which runs with every feature on (`scripts/hub_test_server.py`), on the desktop and both
+// phones: a sort over the number, ascending and descending, is the order of the query's hub part (the request names no
+// list order, which the hub refuses beside it), a range of the number its condition - the hub answers the rows, and the
+// counters count the range; with the switch off the table sorts and filters the loaded rows as before. Every page
+// without an axe violation in both themes and without sideways scroll.
+//
+// With `DESIGN_ACCEPTANCE=<dir>` the tests also take the pictures of the design acceptance (rule 8 of
+// work-management-work-packages.md) in the light and the dark theme into that directory, each after the spec saw the
+// state it shows.
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Page, TestInfo } from '@playwright/test';
+import { expect, test } from './fixtures/test.ts';
+import { addAuthenticator } from './helpers/authenticator.ts';
+import { axeViolations, layoutProblems } from './helpers/layout-checks.ts';
+import { navigateInApp, onboard } from './helpers/onboard.ts';
+import { PageUser } from './helpers/user.ts';
+import { captureTask } from './helpers/work.ts';
+
+test.describe.configure({ timeout: 150_000 });
+
+const SHOTS = process.env.DESIGN_ACCEPTANCE ?? '';
+
+async function picture(page: Page, info: TestInfo, name: string): Promise<void> {
+  if (SHOTS === '' || info.project.name === 'mobile-iphone') return;
+  mkdirSync(SHOTS, { recursive: true });
+  const device = info.project.name.startsWith('mobile') ? 'phone' : 'desktop';
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', scheme);
+    await page.screenshot({ path: join(SHOTS, `${name}-${scheme}-${device}.png`) });
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+}
+
+async function checks(page: Page): Promise<void> {
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    expect(await axeViolations(page)).toEqual([]);
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+  expect(await layoutProblems(page)).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()!.width,
+  );
+}
+
+/** Ada's organization with five captured tasks `Task 1` … `Task 5` (numbers 1 to 5, the newest activity last). */
+async function setUp(page: Page, baseURL: string): Promise<{ readonly org: string }> {
+  await addAuthenticator(page);
+  const ada = await onboard(page, { origin: baseURL });
+  const user = await PageUser.open(page, ada.recoveryCode);
+  const log = await user.log(ada.org);
+  for (let index = 1; index <= 5; index += 1) {
+    await captureTask(user, ada.org, log.state.defaultWg, { title: `Task ${index}` });
+  }
+  return { org: ada.org };
+}
+
+/** The titles of the table's rows in their order. */
+const titles = async (page: Page) =>
+  (
+    await page.locator('[data-testid="table.row"] [data-testid="table.cell"][data-column="title"]').allTextContents()
+  ).map((text) => /Task \d/.exec(text)?.[0] ?? text);
+
+/** The hub part of a query of every list request from here on. */
+function listQueries(page: Page): unknown[] {
+  const found: unknown[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (request.method() !== 'GET' || !/^\/v1\/workgroups\/[^/]+\/tasks$/.test(url.pathname)) return;
+    const query = url.searchParams.get('query');
+    found.push({ query: query === null ? null : JSON.parse(query), order: url.searchParams.get('order') });
+  });
+  return found;
+}
+
+async function openTable(page: Page, org: string): Promise<void> {
+  await navigateInApp(page, `/o/${org}/tasks/all`);
+  await page.getByTestId('tasks.mode.table').click();
+  await expect(page.getByTestId('table.row')).toHaveCount(5);
+}
+
+const header = (page: Page, name: string) => page.getByTestId('table.header').filter({ hasText: name }).first();
+
+test('a sort over the number and its range are the hub part of a query, and the hub answers the rows', async ({
+  page,
+  baseURL,
+}, info) => {
+  const seed = await setUp(page, baseURL!);
+  const queries = listQueries(page);
+  await openTable(page, seed.org);
+  // the latest activity first, as before
+  await expect.poll(() => titles(page)).toEqual(['Task 5', 'Task 4', 'Task 3', 'Task 2', 'Task 1']);
+  await header(page, '#').getByTestId('table.sort').click();
+  await expect.poll(() => titles(page)).toEqual(['Task 1', 'Task 2', 'Task 3', 'Task 4', 'Task 5']);
+  expect(queries.at(-1)).toEqual({ query: { order: [{ field: 'number', dir: 'asc' }] }, order: null });
+  await expect(header(page, '#')).toHaveAttribute('aria-sort', 'ascending');
+  await checks(page);
+  await picture(page, info, '01-sorted-by-the-hub');
+  await header(page, '#').getByTestId('table.sort').click();
+  await expect.poll(() => titles(page)).toEqual(['Task 5', 'Task 4', 'Task 3', 'Task 2', 'Task 1']);
+  expect(queries.at(-1)).toEqual({ query: { order: [{ field: 'number', dir: 'desc' }] }, order: null });
+  // the range of the number: the hub's condition, and the hub's rows
+  await page.getByTestId('table.filter.number.min').fill('2');
+  await page.getByTestId('table.filter.number.max').fill('4');
+  await expect.poll(() => titles(page)).toEqual(['Task 4', 'Task 3', 'Task 2']);
+  expect(queries.at(-1)).toEqual({
+    query: {
+      where: {
+        and: [
+          { field: 'number', op: '>=', value: 2 },
+          { field: 'number', op: '<=', value: 4 },
+        ],
+      },
+      order: [{ field: 'number', dir: 'desc' }],
+    },
+    order: null,
+  });
+  await checks(page);
+  await picture(page, info, '02-range-by-the-hub');
+});
+
+test('with the switch off the table sorts and filters the loaded rows as before', async ({ page, baseURL }) => {
+  await page.route('**/v1/config', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { features?: Record<string, boolean> };
+    await route.fulfill({ response, json: { ...body, features: { ...body.features, work_management: false } } });
+  });
+  const seed = await setUp(page, baseURL!);
+  const queries = listQueries(page);
+  await openTable(page, seed.org);
+  await header(page, '#').getByTestId('table.sort').click();
+  await expect.poll(() => titles(page)).toEqual(['Task 1', 'Task 2', 'Task 3', 'Task 4', 'Task 5']);
+  await page.getByTestId('table.filter.number.min').fill('4');
+  await expect.poll(() => titles(page)).toEqual(['Task 4', 'Task 5']);
+  expect(queries.every((item) => (item as { query: unknown }).query === null)).toBe(true);
+  expect(await axeViolations(page)).toEqual([]);
+});

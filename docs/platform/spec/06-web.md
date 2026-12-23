@@ -2033,6 +2033,11 @@ table (`TableView`) or the board as further modes of the same view:
   Activity, creation and urgency descending
   are hub orders; every other order sorts the loaded rows, with "Load all to sort" (the bounded search of ADR-086);
   while grouped the same button reads "Load all to count the groups", also in a hub order.
+  While the hub has work management on (WM-25a, ADR-906 invariant 7), the number, urgency, creation and last activity
+  are hub orders in both directions: the sort is the order of the query's hub part (`withTableQuery`; the list request
+  then names no `order`, which the hub refuses beside it), the workgroups' lists are merged in it
+  (`comesAfterInOrder`), and the query field's own order over the loaded rows gives way to it; every other column sorts
+  the loaded rows as above.
   Texts sort as the agent tool
   sorts them: numbers before texts, texts in the one rule of case by code point (`compareKeys`).
 - Filter per column in the header: status, urgency, person and topic are the hub filters; organisation and repository
@@ -2041,6 +2046,10 @@ table (`TableView`) or the board as further modes of the same view:
   workgroup one or more options (the shared searchable picker: at most 20 at a time, a search narrows them, ADR-086),
   the number and integer fields a numeric range, creation, last activity and date fields a range of days, yes/no
   fields yes, no or empty – in the browser over the opened values with the bounded search.
+  While the hub has work management on (WM-25a), the ranges of the number, the creation and the last activity are
+  clauses of the query's hub part instead (`hubRangeClauses`: `>=` and `<=` of integers or days), which the hub
+  evaluates for the reader's zone the request names and counts as well; a range with a problem narrows nothing there
+  either.
   A range compares only a
   value of its bounds' type (a number with integer bounds, a day with day bounds); a text filter compares in the one
   rule of the agent tool (NFKC, lower case, stripped: `searchText`).
