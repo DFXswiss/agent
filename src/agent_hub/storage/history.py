@@ -723,6 +723,24 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # the to-dos of a task (docs/platform/pull-request-records.md, 20261223134000_pull_records): done, dropped and
+        # opened again by `agent_hub.records.store`, never deleted; `pull_record` and `pull_finding` are append-only
+        "task_todo_item": (
+            Kept(
+                TASK,
+                ("id",),
+                watched=(
+                    "state",
+                    "state_at",
+                    "done_repo_id",
+                    "done_number",
+                    "done_head_sha",
+                    "done_session_id",
+                    "done_by",
+                    "dropped_by",
+                ),
+            ),
+        ),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
@@ -1005,6 +1023,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_label": ("projection", f"{_MIRROR} (ghmirror/store.py)"),
         "gh_comment": ("projection", f"{_MIRROR} (ghmirror/store.py)"),
         "gh_a38_review": ("projection", f"{_MIRROR}, derived from the comment's text (ghmirror/store.py)"),
+        "gh_check_run": ("projection", f"{_MIRROR} (ghmirror/checkstore.py)"),
+        "gh_status": ("projection", f"{_MIRROR} (ghmirror/checkstore.py)"),
+        "gh_workflow_run": ("projection", f"{_MIRROR} (ghmirror/checkstore.py)"),
         "gh_compare": (
             "3c",
             "the comparison's current result per row of core_pull and core_review, recomputed by each pass of"

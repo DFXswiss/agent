@@ -1,4 +1,5 @@
-"""The sections `vm_class`, `default_cpus`, `session_vm_order`, `test_rule`, `warm_pool`, `run_vm_lifetime`,
+"""The sections `vm_class`, `default_cpus`, `session_vm_order`, `test_rule`, `question_rule`, `warm_pool`,
+`run_vm_lifetime`,
 `sessions`, `pending_prompts`, `delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of
 `GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
@@ -17,6 +18,10 @@
 - `test_rule` (ADR-1594): the commands that run tests (`agent_hub.sessions.test_rule.rule`), which the runner sends to
   a test VM of `test.run` instead of running them in the development VM of `workvm_exec`; null while the switch
   `tests_in_run_vm` is off.
+
+- `question_rule` (ADR-2194): the closed list of what only a person can do
+  (`agent_hub.sessions.question_rule.rule`), which the runner and the guest apply to the questions of a main session;
+  null while the switch `work_through` is off. An older runner reads past the field.
 
 - `warm_pool` (ADR-1824): whether the device keeps warm reserve VMs - its warm session VM and its warm work VMs -
   before any demand: the switch `warm_vm_pool` of the hub's environment (`src/agent_hub/features.json`). False: the
@@ -96,8 +101,11 @@
   failing `agent_exited` with its subagents and its task's work VM (task 01a29fc0, four cases on 2026-12-22); the runner
   passes it to the guest in the start's limits (`agent_runner.sessions.lifetime`).
   `logs_read: true` once the hub ran a production log query for a session of the task that answered or has not
-  finished (`hub.log_query`, outcome `ok` or none yet; ADR-775 section 3): the runner never starts, resumes or moves a
-  session of that task outside Anthropic. The record is never deleted (rule E-66), so the mark outlives the task's
+  finished (`hub.log_query`, outcome `ok` or none yet; ADR-775 section 3 as amended on 2026-12-23): the runner never
+  starts, resumes or moves a session of that task outside the permitted provider families (the first program's family
+  `claude` and the second program's family `openai` on their own access kinds,
+  `agent_hub.agents.combinations.LOG_PROVIDERS`; never DFX access or another family). The record is never deleted (rule
+  E-66), so the mark outlives the task's
   close, the runner's wipe of a closed task and a move to another device.
   `agent_program` while the session's task is pinned to a combination (`hub.task_combination`, ADR-1027 owner decision
   6): every session of the task - a start, a resume, a restart, a failover successor, a subagent - names that program,
@@ -169,7 +177,7 @@ from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.placement import density
 from agent_hub.scheduler import load
-from agent_hub.sessions import controls, prompts, review2, run_lifetime, test_rule, work_cap
+from agent_hub.sessions import controls, prompts, question_rule, review2, run_lifetime, test_rule, work_cap
 from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 
 LOGS_READ_OUTCOME = "ok"
@@ -364,7 +372,7 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
     if row[13]:
         item["task_closed"] = True
     if row[22]:
-        item["logs_read"] = True  # the task's production logs stay with Anthropic (ADR-775 section 3)
+        item["logs_read"] = True  # production logs stay with the permitted provider families (ADR-775 section 3)
     # the program the task is pinned to (ADR-1027 owner decision 6), left out for a task without a pin
     item.update({} if row[23] is None else {"agent_program": row[23]})
     _program(item, row[23], row[24], row[25])
@@ -462,6 +470,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         density.FIELD: order,
         # ADR-1594: the tests the runner sends to a test VM of `test.run` (null while `tests_in_run_vm` is off)
         "test_rule": test_rule.rule(request.config.features),
+        # ADR-2194: what only a person can do, the reasons of a question (null while `work_through` is off)
+        question_rule.FIELD: question_rule.rule(request.config.features),
         # ADR-1824: whether the device keeps warm reserve VMs (the switch `warm_vm_pool`; false: VMs only on demand)
         "warm_pool": request.config.features.enabled(WARM_VM_POOL),
         # ADR-1836: the cores of an ordinary work VM (null while `work_vm_one_core` is off)
@@ -492,6 +502,7 @@ SECTION = Section(
         "default_cpus",
         density.FIELD,
         "test_rule",
+        question_rule.FIELD,
         "warm_pool",
         "work_max_cpus",
         "work_cap_scopes",

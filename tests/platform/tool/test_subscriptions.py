@@ -203,7 +203,8 @@ def test_list_names_a_subscription_the_provider_refuses_as_login_needed(
     assert entries[POOL]["next"] == f"agent-platform subscriptions login --id {POOL}"
     assert {key: entries[PRIMARY][key] for key in shown} == shown
     assert "next" not in entries[PRIMARY]
-    assert listed["summary"][-1] == "Action needed: 2 (Zeta, own sessions)"
+    # every subscription by its address (owner order of 2026-12-23; both records of this world name the same one)
+    assert listed["summary"][-1] == "Action needed: 2 (team@example.com, team@example.com)"
     # the block ended: the hub names no need, holds neither and names none; the subscription is logged in again
     state_of(hub).needs.clear()
     answer = json.loads(json.dumps(ANSWER))
@@ -252,7 +253,14 @@ def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFak
         "expires_at": None,
         "plan": None,
         "mailbox": None,
+        # the one name of a subscription, its address (owner order of 2026-12-23)
+        "title": "team@example.com",
     }
+    # one that does not verify says that its address cannot be read, with its ID
+    assert entries[stranger]["title"].startswith(
+        f"Address cannot be read: the subscription does not verify (subscription {stranger})"
+    )
+    assert entries[stranger]["address_missing"] == "unverifiable"
     assert (entries[primary["header"]["id"]]["name"], entries[primary["header"]["id"]]["use"]) == (
         "own sessions",
         "own_sessions",
@@ -354,11 +362,27 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     assert _ids(listed) == [(acme, [org_share, both, unread]), (beta, [elsewhere]), (None, [pooled])]
     assert [group["org"] for group in listed["shared"]] == ["Acme", "Beta", None]
     (first, middle, third), (other,), (second,) = (group["subscriptions"] for group in listed["shared"])
-    assert (first["owner_id"], first["owner"], middle["owner"], third["owner"]) == (bob.id, "Bob", "Bob", "Bob")
+    # never an owner's member name (owner order of 2026-12-23): the owner's ID and the title - its address sealed for
+    # the members, else that it is missing with the ID and who stores it (none is stored in this world)
+    assert (first["owner_id"], first["address_missing"], middle["address_missing"], "owner" in first) == (
+        bob.id,
+        "person",
+        "person",
+        False,
+    )
+    assert first["title"] == (
+        f"Address not stored yet (subscription {org_share}) - the person who owns the subscription opens"
+        " “My subscriptions”, which stores it for the members."
+    )
     assert middle["use"] == {"pool": True, "orgs": [beta, acme]}
-    # an organization that names the owner nowhere: its ID, no name; the operator's pool names nobody
-    assert (other["owner_id"], other["owner"]) == (stranger, None)
-    assert (second["owner_id"], second["owner"]) == (None, None)
+    # the operator's pool names nobody; the operator is a member of none of the user's organizations here, so nobody
+    # can store its address there - the step that works is an admin's invitation (Review 1 of pull request 2260, D3)
+    assert (other["owner_id"], other["address_missing"], second["owner_id"], second["address_missing"]) == (
+        stranger,
+        "person",
+        None,
+        "outside",
+    )
     assert (second["label"], second["use"]) == (f"shared-{pooled[-8:]}", {"pool": True, "orgs": []})
     assert (second["week_percent"], second["state"]["usable"]) == (70.0, True)
     assert "device_id" not in second
@@ -374,10 +398,8 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     state_of(hub).shared = [_shared_row(org_share, roomy, pool=False, org=acme), _shared_row(pooled, None, pool=True)]
     older = tool.run("subscriptions", "list")[1]
     assert _ids(older) == [(acme, [org_share]), (None, [pooled])]
-    assert (older["shared"][0]["subscriptions"][0]["owner_id"], older["shared"][0]["subscriptions"][0]["owner"]) == (
-        None,
-        None,
-    )
+    older_entry = older["shared"][0]["subscriptions"][0]
+    assert (older_entry["owner_id"], older_entry["address_missing"]) == (None, "outside")
     # only shared ones: no own record is opened
     del state_of(hub).records[own]
     assert _ids(tool.run("subscriptions", "list")[1]) == [(acme, [org_share]), (None, [pooled])]
@@ -427,9 +449,10 @@ def test_the_names_of_shared_subscriptions_are_read_only_for_list_and_never_brea
     finally:
         opened.close()
     assert [(group["org_id"], group["org"]) for group in quiet["shared"]] == [(acme, None), (beta, None)]
-    assert [(entry["owner_id"], entry["owner"]) for entry in _entries(quiet)] == [
-        (bob.id, None),
-        (bob.id, None),
+    # no addresses read either: no title, never an owner's name
+    assert [(entry["owner_id"], "title" in entry, "owner" in entry) for entry in _entries(quiet)] == [
+        (bob.id, False, False),
+        (bob.id, False, False),
     ]
     original = hub.r_events
 
@@ -441,7 +464,10 @@ def test_the_names_of_shared_subscriptions_are_read_only_for_list_and_never_brea
     hub.restore("r_events")
     assert code == 0, partly
     assert [group["org"] for group in partly["shared"]] == ["Acme", None]
-    assert [entry["owner"] for entry in _entries(partly)] == ["Bob", None]
+    # an organization whose events cannot be read names no address of it: the titles say that the address is not
+    # loaded (a person's share could stand in it; never "not stored", D8 of Review 1 of pull request 2260), the list
+    # stands
+    assert [entry["address_missing"] for entry in _entries(partly)] == ["unloaded", "unloaded"]
 
 
 def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(

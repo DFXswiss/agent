@@ -492,6 +492,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
+        # the records of a pull request and the to-dos of a task (docs/platform/pull-request-records.md)
+        "pull_record": (
+            "record",
+            "one per record of a core pull request at a head, at most one review record per run and head, append-only",
+        ),
+        "pull_finding": ("record", "at most 50 per record of a core pull request, append-only"),
+        "task_todo_item": ("entity", "one per to-do of a task, never deleted (E-66); at most 200 open per task"),
         "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
@@ -663,6 +670,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " session, the hub's one decision and at most one delivery, kept by decision (E-66, ADR-1316 P9b),"
             " append-only",
         ),
+        "early_stop_event": (
+            "record",
+            "one per step of a case of the early-stop check: a guest's report of an early stop of a main session,"
+            " the hub's one decision and at most one delivery, kept by decision (E-66, #2194), append-only",
+        ),
         "merge_freeze": ("latest", "one per organization: its merge freeze (ADR-1660)"),
         "access_pending": (
             "latest",
@@ -821,6 +833,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_label": ("latest", "one row per GitHub label, replaced by its newer fact (ADR-2032)"),
         "gh_comment": ("latest", "one row per GitHub issue comment, replaced by its newer fact (ADR-2032)"),
         "gh_a38_review": ("latest", "one row per A38 review comment, following its comment (ADR-2032)"),
+        "gh_check_run": ("latest", "one row per GitHub check run, replaced by its newer fact (ADR-2032 S4)"),
+        "gh_status": ("latest", "one row per GitHub commit status, written once (ADR-2032 S4)"),
+        "gh_workflow_run": (
+            "latest",
+            "one row per GitHub Actions run and attempt, replaced by its newer fact (ADR-2032 S4)",
+        ),
         "gh_pull_event": (
             "record",
             "one row per action of a pull request GitHub delivered, appended only (ADR-2032; the timeline of the"

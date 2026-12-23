@@ -149,6 +149,7 @@ The review does not change files.
   The release path is `develop` -> `staging` -> `main`: a merge into `develop` releases DEV and a merge into `staging` releases STG; `main` holds what may go to production, and production is released only after the approval named in the point above.
   `.github/workflows/auto-release-pr.yaml` runs after every push to `develop` or `staging` (and by hand) and opens the release pull requests `develop` -> `staging` and `staging` -> `main` whenever the head has commits the base lacks and no such pull request is open; nobody opens a release pull request by hand.
   The check `release source branch` (`.github/workflows/platform-release-source.yml`) fails a pull request into `staging` whose head is not this repository's `develop`, one into `main` whose head is not this repository's `staging`, and one the release automation did not open.
+  The release automation starts that check itself right after it opened a release pull request, so its result stands on the head before a person marks the draft ready for review, which starts no further run.
   Release pull requests are merged with a merge commit, and only a person merges them.
   The one narrow exception is [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) for the release pull request `staging` -> `main` of this repository, in force once that decision is accepted and built; until then a person merges it as above.
   Then the hub's executor merges it once a person with a release grant gave two approvals with two distinct approval keys over its signed release request, and the target deploys only the merge commit those approvals name.
@@ -270,9 +271,13 @@ The review does not change files.
   On feature PRs `platform-pr-check` also runs the static checks of the web client and the E2E harness (`make platform-static-web`: eslint, prettier and tsc, ruff and mypy of the harness), so a formatting or type error of `web/` or `e2e/platform` cannot be merged.
   A pull request from a fork gets no CI from the gate: a dispatch runs only branches of this repository, and the fork's head is never pushed to a branch of this repository and dispatched there, because that would run the fork's workflow files with this repository's secrets.
   A person takes the change into a branch of this repository by a new commit only after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed; that branch's pull request then follows the gate like every other.
-  `release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and fails a pull request that is not the bot-opened release pull request in its first step, which reads only event facts;
+  `release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and fails a pull request that is not the bot-opened release pull request in its first step, which reads the facts of the pull request fresh from GitHub and checks out nothing;
   gated or skipped, the required job would report success and let such a pull request pass into STG or production.
   Removing its runner would need a commit status posted by a schedule sweep instead, which this change does not build.
+  GitHub holds the `pull_request` run of a pull request the workflow token opened until a person approves it, so the release automation starts the check right after it opened a release pull request, by a dispatch on the head branch with the pull request's number;
+  the dispatched run fails when the pull request's head is no longer the commit it checks.
+  GitHub does not evaluate the check run of a dispatched run for a required check, so the dispatched run posts its result last as the commit status `release source branch` on the commit it checked, which the rulesets of `staging` and `main` evaluate.
+  Marking a release pull request ready for review starts no run of the check: the result of its head stands already.
   A branch created before this rule carries the old workflow files until it takes `develop`.
   The `pull_request` runs of its pull request (without a merge conflict; with one, GitHub starts no `pull_request` run at all) use the workflow files of the merge commit GitHub computed for the pull request, not those of the tip of `develop`.
   That merge commit can still hold the old workflow files for a while after this rule reached `develop`, so an event of such a pull request into `develop` can start the old workflows on a runner, without the gate, until GitHub recomputes the merge commit (a new push to the branch, or `develop` taken in).
@@ -583,7 +588,7 @@ Light means format, lint, types, build and unit tests without a service, databas
 The fast consistency tests are light: a test file that checks repository files (closed lists, contracts, ADR anchors, documentation, hygiene, pins), alone, together with the code they describe or through a double on the loopback interface, needs no PostgreSQL, browser, Docker or internet and passes in at most 20 s in one process.
 Such a test runs in the required job `check` of `platform-pr-check`, which every merge the platform makes into develop requires, so the platform does not merge a pull request that breaks one (a person's merge by hand is not held by GitHub, the correction of ADR-1921).
 `tests/platform/light-consistency.json` lists them for the platform suite and the web client, `scripts/light_consistency.py` runs them, and `tests/platform/test_light_consistency.py` keeps the list, the script and the job in step; a new test of that kind belongs on the list.
-Run the platform part outside the job, also in an agent's Work VM, the way the job runs it: in a git clone of the head (in a Work VM a `git clone` of the `github.bundle`, not the workspace's checkout without `.git`), with a Python 3.12 virtual environment whose `bin` is first in `PATH`:
+Run the platform part outside the job, for an agent with `test.run` in a test VM, the way the job runs it: in a git clone of the head (in a test VM a `git clone` of the `github.bundle`, not the workspace's checkout without `.git`), with a Python 3.12 virtual environment whose `bin` is first in `PATH`:
 `python3 -m venv .venv && . .venv/bin/activate && python3 -m pip install -e ".[platform,platform-test]" && python3 -I scripts/light_consistency.py platform`, all inside that clone.
 Before any test runs, the script ends with exit 2 and names the remedy when a test would fail for the setup alone: no `.git`, a platform package imported from outside the clone's `src` (an editable install of another checkout), or a console script of the interpreter that `PATH` does not find first.
 `tests/platform/light-consistency-inventory.md` names the consistency tests that the scans of the test files kept heavy although they pass without PostgreSQL, each with the point of the rule it misses, and the counts of those scans, which cover most but not every test file.
@@ -815,6 +820,11 @@ Title: the first eight characters of the session id, then ` - `, then the title.
 
 Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines.
 `EN:` comes first, `DE:` is optional; each label stands alone on its own line, once, also for a single sentence.
+
+Page line: while the switch `pull_page_link` (`src/agent_hub/features.json`) is on, the first line of the text may be the address of the pull request's page on the platform alone (`https://<host>/github/<owner>/<repo>/pull/<number>`).
+That line stands before the summary and counts for no limit; the summary and the sections are judged on the rest of the text ([ADR-702](docs/platform/adr/702-pull-request-text-sections.md), amendment of 2026-12-23).
+With the switch off the line is judged like any other.
+The platform writes the line itself while the switch is on; a session never writes it.
 
 Required sections: `Production impact` and `Depends on`, visible after the summary in every pull request that is not Markdown-only, each once and at most six sentences or lines.
 The check accepts exactly these headings, in either order: `Production impact`, and `Depends on` or `Depends on / conflicts with`; as a Markdown heading (`## Production impact`), in bold, or as the name followed by `:` and its text.

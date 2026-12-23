@@ -161,7 +161,31 @@ def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispat
     expected = 2 * len(ds.LIGHT_CONTEXTS) + sum(
         len(kinds) for jobs in ds.HEAVY_STEPS.values() for _c, kinds in jobs.values()
     )
-    assert found == expected
+    # and the one last step of the release source check
+    assert found == expected + 1
+
+
+def test_the_dispatched_release_source_check_posts_its_result_as_the_required_status() -> None:
+    """GitHub does not evaluate the check run of a `workflow_dispatch` run for a required check, so the release source
+    check, which the release automation dispatches, posts its result last as the status of the required check itself; a
+    `pull_request` run posts nothing and reports through its check run."""
+    name, job_name = ds.RELEASE_SOURCE
+    data = load(name)
+    job = data["jobs"][job_name]
+    assert job["name"] == ds.RELEASE_SOURCE_CONTEXT
+    assert job["steps"][-1] == ds.release_source_final()
+    assert status_steps(job) == [job["steps"][-1]]
+    assert job["steps"][-1]["if"] == ds.STEPS["final"][1]
+    assert job["steps"][-1]["env"]["RESULT"] == "${{ job.status }}"
+    assert job["permissions"] == ds.RELEASE_SOURCE_PERMISSIONS
+    assert data["permissions"] == {"contents": "read", "pull-requests": "read"}
+    # YAML 1.1 reads the key `on` as True
+    on: dict[str, Any] = data[True] if True in data else data["on"]
+    assert "workflow_dispatch" in on
+    staging = json.loads((ROOT / "docs" / "platform" / "runbooks" / "ci-rules" / "staging.json").read_text("utf-8"))
+    required = staging["rules"][0]["parameters"]["required_status_checks"]
+    assert {"context": ds.RELEASE_SOURCE_CONTEXT, "integration_id": 15368} in required
+    assert ds.RELEASE_SOURCE_CONTEXT not in ds.all_contexts()
 
 
 def test_the_status_script_takes_every_value_from_env() -> None:

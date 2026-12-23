@@ -13,7 +13,8 @@ and a `checking` one ten seconds more, before it printed anything.
 ## API (`api/workgroup-pr-links.request.json`)
 - `GET /v1/workgroups/{wg}/pr-links` takes the optional query parameter `state`, whose only value is `open`: only the
   links the hub keeps as open - no `outcome` and no kept `watch` state `merged` or `closed` -, newest first, with the
-  same rows, cursor, task filter and rights as before.
+  same rows, cursor, task filter and rights as before (since PR-LINK-SAME.md without `task` the counted link of each
+  pull request only).
   Any other value is `400 request_invalid` at `/state`.
   Without
   it the list is unchanged.
@@ -30,7 +31,8 @@ and a `checking` one ten seconds more, before it printed anything.
   itself 0.56 ms on `pr_link_open`.
 
 ## Clients
-- `agent-platform pr list` lists the open links (`state=open`); `--all` lists every link as before.
+- `agent-platform pr list` lists the open links (`state=open`; of a workgroup, since PR-LINK-SAME.md, the counted link
+  of each pull request only); `--all` lists every link as before.
   It answers from
   the hub's stored state alone: the state the platform keeps (`watch`) is printed as it is, with `state_current` (the
   hub's `watch.current`; true for a link with an outcome and after a device read), and a link without one has
@@ -39,8 +41,8 @@ and a `checking` one ten seconds more, before it printed anything.
   `--task` reads
   only that task's title events.
   `pr show` and `pr fix-conflicts` are unchanged.
-- The web client's workgroup view (`/o/:org/pulls`, `/o/:org/w/:wg/pulls`) lists the open links (`state=open`); the
-  task tab and the situation view keep the task's own list.
+- The web client's workgroup view (`/o/:org/pulls`, `/o/:org/w/:wg/pulls`) lists the open links (`state=open`; since
+  PR-LINK-SAME.md the counted link of each pull request only); the task tab and the situation view keep the task's own list.
   Every row shows the kept state at once (`watch`,
   `core/pulls/view.ts` `kept`); a device reads only a link whose kept state is not current, one without one and a kept
   conflict, in the background, and its answer replaces the kept state in the row as it arrives (a failed read leaves

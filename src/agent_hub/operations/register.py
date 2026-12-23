@@ -163,6 +163,11 @@ registration runs in one transaction:
    operation books the workgroup's Mac, takes it for the session or releases the session's hold, and the answer names
    the order (`mac_booking`), also on a repetition.
 
+5d. An accepted `github.create_pull_request` or `github.update_pull_request` whose registration names its repository
+   (`pull_page`, PR-2279) answers the address of the pull request's page without its number while the switch
+   `pull_page_link` is on and the repository is a listed, coordinated repository of the task's organization
+   (`agent_hub.operations.pullpage`), also on a repetition; the device puts that line first in the text it writes.
+
 6. The task's attention record is refreshed (`agent_hub.attention.store`, ADR-076; the last lock of the transaction).
 
 After the commit the caller sends the recorded effects: the `operation` frame for the org's browsers (and, with a
@@ -204,7 +209,7 @@ from agent_hub.device.features import (
 )
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
-from agent_hub.features import OFF, Switches
+from agent_hub.features import OFF, TASK_TODOS, Switches
 from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
 from agent_hub.macbooking import registration as mac_registration
@@ -220,6 +225,7 @@ from agent_hub.operations import (
     labels,
     limits,
     placement,
+    pullpage,
     readying,
     releases,
     remote,
@@ -242,6 +248,7 @@ from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.profiles import model as profile_model
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.device_state import device_json
+from agent_hub.records import operations as todo_ops
 from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
@@ -301,6 +308,9 @@ class RegistrationRequest(Strict):
     """For `milestone.list` and `milestone.show` (ADR-1049 section 8): the clear fields the hub answers from."""
     milestone_link: milestone_ops.MilestoneLink | None = None
     """For `milestone.link_pr` and `milestone.link_task` (ADR-1049 section 8): the milestone and the task's link row."""
+    task_todo: todo_ops.TaskTodo | None = None
+    """For `task.todo_*` and, from a runner of hub API 10, `task.complete` (pull-request-records.md, switch
+    `task_todos`): the clear fields the hub answers from (`agent_hub.records.operations`)."""
     label_ci: labels.LabelFacts | None = None
     """For a type that sets labels and passed the local checks: the facts of the label `ci` (ADR-983, H3a)."""
     review_once: reviews.ReviewFacts | None = None
@@ -319,6 +329,10 @@ class RegistrationRequest(Strict):
     ready_target: readying.ReadyFacts | None = None
     """For a `github.update_pull_request` that passed the local checks, only from a runner of WP-29b: whether it takes
     a draft out of draft and, if so, the pull request and head in plaintext (`agent_hub.operations.readying`, H3e)."""
+    pull_page: pullpage.PullPageFacts | None = None
+    """For a `github.create_pull_request` or a `github.update_pull_request` that changes the text and passed the local
+    checks, only from a runner of PR-2279: the repository in plaintext, whose page address the hub answers while its
+    switch `pull_page_link` is on (`agent_hub.operations.pullpage`)."""
     handover: Literal[True] | None = None
     """For an operation that passed the local checks and whose pre-check the central executor of its route answered,
     only to a hub with `limits.api` 6: the operation is handed over to that executor (ADR-538 section 4b point 1,
@@ -352,6 +366,8 @@ class RegistrationRequest(Strict):
             self.local_check != "passed" or self.type != readying.TYPE or not self.ready_target.complete()
         ):
             raise HubError("request_invalid", detail={"pointers": ["/ready_target"]})
+        if self.pull_page is not None and (self.local_check != "passed" or self.type not in pullpage.TYPES):
+            raise HubError("request_invalid", detail={"pointers": ["/pull_page"]})
         handed = (self.handover, self.boot_key, self.boot_sig)
         if any(part is not None for part in handed) and (None in handed or self.local_check != "passed"):
             raise HubError("request_invalid", detail={"pointers": ["/handover"]})
@@ -555,11 +571,14 @@ def _replay(
     now: datetime,
     *,
     switches: Switches = OFF,
+    origin: str | None = None,
 ) -> Outcome:
     """The original decision of a repeated registration, or `409 id_conflict` for other content; an accepted
     `milestone.link_pr` or `milestone.link_task` answers the answer kept with its decision and writes nothing, an
     accepted `milestone.list` or `milestone.show` reads again (as of now, writing nothing); `switches` are the hub's
-    features, which the reason of a refused light check of the CI gate reads as of now (`dispatch.replayed_refusal`)."""
+    features, which the reason of a refused light check of the CI gate reads as of now (`dispatch.replayed_refusal`),
+    and with `origin`, the hub's public address, the page address of an accepted pull request write
+    (`pullpage.answer`, PR-2279)."""
     operation = UUID(request.operation_id)
     row = _one(
         connection,
@@ -610,7 +629,8 @@ def _replay(
     local_error_matches = request.local_check == "passed" or tuple(decision) == ("rejected", request.error_code)
     if stored != given or not local_error_matches:
         raise HubError("id_conflict")
-    child = children.child_of(connection, operation)
+    # only an accepted operation has a child: a refusal reads none (ADR-1191, DFXswiss/intern#787)
+    child = children.child_of(connection, operation) if decision[0] == "accepted" else None
     announced_now = features_of(connection, row[11])  # one statement for every feature flag of the answer
     knows = compat.KNOWS_CODE in announced_now
     body = _answer(
@@ -661,6 +681,12 @@ def _replay(
     body.update(dispatch.refused_field(refused))
     if decision[0] == "accepted":
         body.update(readying.answer(request.type, request.ready_target))
+        # PR-2279: the page address as the facts give it now
+        body.update(
+            pullpage.answer(
+                connection, request.type, request.pull_page, org=session.org_id, switches=switches, origin=origin
+            )
+        )
     readied = readying.replayed_reason(
         connection,
         request.type,
@@ -681,6 +707,11 @@ def _replay(
         body["milestone"], notices = _milestone_work(
             connection, request, task, session=(UUID(request.session_id), session.depth), person=person, now=now
         )
+    if decision[0] == "accepted" and request.task_todo is not None:
+        # a to-do is never written twice: the repetition answers it as it stands (`agent_hub.records.operations`)
+        replayed_todo = _replayed_todo(connection, request, session.task_id, switches)
+        if replayed_todo is not None:
+            body["todo"] = replayed_todo
     # ADR-820 (WP-00): a repetition names the registered fields of the later work packages as the first answer did
     decisions.operation_fields(
         decisions.OperationDecisionRequest(
@@ -790,11 +821,9 @@ def _refusal(
         return "rejected", request.error_code
     if not rights.can(connection, task.owner_id, rights.WG_WRITE, wg_id=task.wg_id):
         return "denied", "rights_denied"
-    if (
-        not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task))
-        # ADR-1882: a review child of the second program registers only its review scope
-        or review_child.out_of_scope(connection, request.session_id, request.type)
-    ):
+    # ADR-1882 as amended on 2026-12-23: a review child of the second program is bounded by its `review` profile exactly
+    # like a first-program review subagent - no scope of its own
+    if not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task)):
         return "denied", "rights_denied"
     refused_type = _type_refusal(connection, request, parent.device_id, features)
     if refused_type is not None:
@@ -806,10 +835,14 @@ def _refusal(
 def _person_refusal(connection: Connection, request: RegistrationRequest, task: TaskRow) -> tuple[str, str] | None:
     """H4a: a `person.request` without its request or for nobody it may reach is `rejected` (ADR-351); H4b: a
     `milestone.*` type without its clear field, or with one of another type, is `rejected` `params_invalid`
-    (ADR-1049 section 8, `agent_hub.milestones.operations.refusal`)."""
+    (ADR-1049 section 8, `agent_hub.milestones.operations.refusal`); so is a `task.todo_*` type, and a `task.todo_drop`
+    is `denied` `rights_denied` - only a person drops a to-do (`agent_hub.records.operations.refusal`)."""
     refused_milestone = milestone_ops.refusal(request.type, request.milestone_query, request.milestone_link)
     if refused_milestone is not None:
         return "rejected", refused_milestone
+    refused_todo = todo_ops.refusal(request.type, request.task_todo)
+    if refused_todo is not None:
+        return refused_todo
     if request.type != PERSON_REQUEST:
         return None
     refused = requests.refusal(connection, request.person_request, task, _asker(task))
@@ -888,6 +921,48 @@ def _milestone_work(
     return milestone_ops.perform(
         connection, request.type, found, query=request.milestone_query, link=request.milestone_link, now=now
     )
+
+
+def _replayed_todo(
+    connection: Connection, request: RegistrationRequest, task_id: UUID, switches: Switches
+) -> dict[str, Any] | None:
+    """The `todo` answer of a repeated accepted registration, writing nothing (`agent_hub.records.operations`)."""
+    field = cast(todo_ops.TaskTodo, request.task_todo)
+    kind = request.type
+    if kind not in todo_ops.WORK and not (kind == todo_ops.COMPLETE and switches.enabled(TASK_TODOS)):
+        return None
+    task = cast(TaskRow, lock_task(connection, task_id))
+    return todo_ops.replayed(connection, kind, task, field, operation=UUID(request.operation_id))
+
+
+def _answer_todo(
+    connection: Connection,
+    outcome: Outcome,
+    request: RegistrationRequest,
+    task: TaskRow,
+    *,
+    parent: Parent,
+    person: UUID | None,
+    now: datetime,
+    switches: Switches,
+) -> None:
+    """An accepted `task.todo_list`, `task.todo_add` or `task.todo_done` answers its work (`todo`); an accepted
+    `task.complete` with `task_todo` answers the refusal while the task has open to-dos and the switch `task_todos` is
+    on - the type is unknown while it is off, and so is the second condition (`agent_hub.records.operations`)."""
+    field = request.task_todo
+    if field is None:
+        return
+    if request.type in todo_ops.WORK:
+        session = todo_ops.Session(
+            task=task, session_id=parent.id, actor_kind=agent_kind(parent.depth), on_behalf_of=person
+        )
+        outcome.body["todo"] = todo_ops.perform(
+            connection, request.type, session, field, operation=UUID(request.operation_id), now=now
+        )
+    elif request.type == todo_ops.COMPLETE and switches.enabled(TASK_TODOS):
+        held = todo_ops.held(connection, task)
+        if held is not None:
+            outcome.body["todo"] = held
 
 
 def _combination_refusal(connection: Connection, request: RegistrationRequest, task: TaskRow) -> tuple[str, str] | None:
@@ -1301,10 +1376,12 @@ def _answer_work(
     *,
     now: datetime,
     switches: Switches,
+    origin: str | None = None,
 ) -> None:
     """The work an accepted operation does in its registration: a `person.request` captures its task, a `milestone.*`
-    answers its work, and a `mac.request` or `mac.release` whose registration decides a booking (step 5c, ADR-1106)
-    answers its order (`mac_booking`)."""
+    answers its work, a `mac.request` or `mac.release` whose registration decides a booking (step 5c, ADR-1106)
+    answers its order (`mac_booking`), and a pull request write that named its repository answers the page address
+    (`pull_page`, PR-2279, with `origin` the hub's public address)."""
     _answer_person_request(
         connection,
         outcome,
@@ -1326,12 +1403,29 @@ def _answer_work(
         now=now,
     )
     if decided.accepted:
+        _answer_todo(
+            connection,
+            outcome,
+            request,
+            task,
+            parent=decided.parent,
+            person=decided.person,
+            now=now,
+            switches=switches,
+        )
+    if decided.accepted:
         # ADR-1259 section 3: the tag of the task's pull request the hub matched, which the device carries out
         outcome.body.update(dispatch.answer(decided.dispatched))
         outcome.body.update(_merge_answer(connection, request, task, now=now))
         # H3e (WP-29b): the hub's own writer marks the draft ready (`agent_hub.prflow.ready`); the device writes nothing
         if readying.record(connection, decided.readied, decided.operation, now):
             outcome.body.update(readying.answer(request.type, request.ready_target))
+        # PR-2279: the page address the device puts first in the text (`agent_hub.operations.pullpage`)
+        outcome.body.update(
+            pullpage.answer(
+                connection, request.type, request.pull_page, org=task.org_id, switches=switches, origin=origin
+            )
+        )
     if decided.accepted and decided.booking is not None:
         ordered = mac_registration.order(
             connection, request.type, decided.booking, operation=decided.operation, facts=request.mac_booking, now=now
@@ -1426,13 +1520,15 @@ def register(
     subagent_limits: SubagentLimits = DEFAULT_SUBAGENT_LIMITS,
     online_seconds: int = DEFAULT_DEVICE_ONLINE_SECONDS,
     switches: Switches = OFF,
+    origin: str | None = None,
 ) -> Outcome:
     """Register and decide one operation in the caller's transaction (module docstring); `online_seconds` is the
     presence window of a central executor (routing, step 4); a moving task refuses a registration and a child may
     start on another device (ADR-631, `agent_hub.operations.children`). `switches` are the hub's features: the types
     of a feature that is off are unknown (H3), and with `work_management` on, the task an accepted
     `person.request` captures gets its watchers
-    (`agent_hub.tasks.requests.create`)."""
+    (`agent_hub.tasks.requests.create`). `origin` is the hub's public address, the host of the page address an accepted
+    pull request write answers (`pullpage.answer`, PR-2279; None answers none)."""
     request.check_form()
     _fresh_review()  # this registration's review-child decision and its reviewer's device, each decided once
     requested_at = moment(request.requested_at)
@@ -1471,7 +1567,7 @@ def register(
         ),
     ).fetchone()
     if inserted is None:
-        return _replay(connection, request, stored.id, session, now, switches=switches)
+        return _replay(connection, request, stored.id, session, now, switches=switches, origin=origin)
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task = cast(TaskRow, lock_task(connection, session.task_id))
     # ADR-631: the mark is read again under AUDIT_LOCK and the task lock, so no operation slips past a release request
@@ -1626,6 +1722,7 @@ def register(
         ),
         now=now,
         switches=switches,
+        origin=origin,
     )
     outcome.effects.org_frame(task.org_id, "operation", operation_row(connection, operation))
     attention.refresh(connection, task.id, now, outcome.effects)

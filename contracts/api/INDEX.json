@@ -1194,6 +1194,25 @@
       "owner": "KOR-48"
     },
     {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/pr-links/same",
+      "name": "workgroup-pr-links-same-post",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-pr-links-same-post.request.json",
+      "response": "api/workgroup-pr-links-same-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "PR-LINK-SAME"
+    },
+    {
       "method": "DELETE",
       "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}",
       "name": "workgroup-pr-link-delete",
@@ -2457,6 +2476,23 @@
       "read_resource": "device.moved_target_rule",
       "streaming": false,
       "owner": "ADR-1316"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/early-stop-rule",
+      "name": "device-early-stop-rule",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-early-stop-rule.request.json",
+      "response": "api/device-early-stop-rule.response.json",
+      "read_resource": "device.early_stop_rule",
+      "streaming": false,
+      "owner": "ADR-2194"
     },
     {
       "method": "POST",
@@ -9503,6 +9539,106 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-2020"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/todos",
+      "name": "task-todos",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-todos.request.json",
+      "response": "api/task-todos.response.json",
+      "read_resource": "task.todos",
+      "streaming": false,
+      "owner": "TASK-TODOS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos",
+      "name": "org-pull-todos",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/org-pull-todos.request.json",
+      "response": "api/org-pull-todos.response.json",
+      "read_resource": "org.pull_todos",
+      "streaming": false,
+      "owner": "TASK-TODOS"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/todos",
+      "name": "task-todo-post",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-todo-post.request.json",
+      "response": "api/task-todo-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "TASK-TODOS"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/todos/{todo}/done",
+      "name": "task-todo-done",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "todo": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-todo-done.request.json",
+      "response": "api/task-todo-done.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "TASK-TODOS"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/todos/{todo}/drop",
+      "name": "task-todo-drop",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "todo": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-todo-drop.request.json",
+      "response": "api/task-todo-drop.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "TASK-TODOS"
     }
   ]
 }

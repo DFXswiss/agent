@@ -17,9 +17,9 @@
 // attribute `data-wb-ref` (`e12`, `f1e3` in frame f1), valid until the next snapshot. Nothing here restricts what a
 // page does: the VM is a temporary browser VM and the runner treats every answer as untrusted.
 //
-// The screen (ADR-106): when Xvfb is installed, `serve` starts the virtual display `DISPLAY_NAME` (the size of the
-// viewport) and runs Chromium with a window on it, so a person can take the screen over by VNC (`workvm-vnc`) when a
-// page asks for a human; without Xvfb Chromium runs headless as before.
+// The screen (ADR-106): when Xvfb is installed, `serve` starts the virtual display `DISPLAY_NAME` (`SCREEN`, which
+// holds the whole window of the viewport) and runs Chromium with a window on it, so a person can take the screen over
+// by VNC (`workvm-vnc`) when a page asks for a human; without Xvfb Chromium runs headless as before.
 //
 // Test overrides (never set in the image; sudo resets the environment): WORKVM_BROWSER_DIR (state directory),
 // WORKVM_BROWSER_SOCKET (socket path), WORKVM_BROWSER_START=direct (start the daemon as a child process instead of
@@ -40,6 +40,12 @@ const SOCKET = process.env.WORKVM_BROWSER_SOCKET || '/run/workvm-browser.sock';
 const DIRECT_START = process.env.WORKVM_BROWSER_START === 'direct';
 const UNIT = 'workvm-browser';
 const VIEWPORT = { width: 1280, height: 800 };
+// The X screen holds the whole window: the viewport plus the browser's own bars (tabs, address line). With a screen of
+// only the viewport's size the window reached below its edge (outerHeight 931 on a screen of 800, 2026-12-22): a person
+// on VNC could not see or click the bottom of the page, and a window larger than its screen is no real one.
+// Measured on the display (2026-12-23): the window is 1288 x 931 for the viewport 1280 x 800, so the screen is wider
+// than the viewport too.
+const SCREEN = { width: 1360, height: 1024 };
 const DISPLAY_NAME = ':99';
 const XVFB = '/usr/bin/Xvfb';
 const DISPLAY_WAIT_MS = 5000;
@@ -915,7 +921,7 @@ async function startDisplay() {
   if (process.env.WORKVM_BROWSER_DISPLAY === 'none' || !fs.existsSync(XVFB)) return null;
   const socketPath = `/tmp/.X11-unix/X${DISPLAY_NAME.slice(1)}`;
   if (!fs.existsSync(socketPath)) {
-    const screenSize = `${VIEWPORT.width}x${VIEWPORT.height}x24`;
+    const screenSize = `${SCREEN.width}x${SCREEN.height}x24`;
     const child = childProcess.spawn(XVFB, [DISPLAY_NAME, '-screen', '0', screenSize, '-nolisten', 'tcp'], {
       detached: true,
       stdio: 'ignore',
