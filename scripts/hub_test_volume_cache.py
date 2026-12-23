@@ -5,8 +5,9 @@ schema or the code that writes it changes. `scripts/hub_test_server.py --volume-
 `DIR/<key>/` and reuses it:
 
 - `key`: sha256 over the hub's migrations, the scripts of the suite's hub (`scripts/hub_test_*.py`) and every source
-  file of the packages the seed's code imports (loaded with the device double) or calls over HTTP (platform log and
-  device enrollment), so a change of anything that writes the data set makes a new entry;
+  and JSON data file (`DATA_SUFFIXES`) of the packages the seed's code imports (loaded with the device double) or
+  calls over HTTP (platform log and device enrollment), so a change of anything that writes the data set makes a new
+  entry;
 - an entry holds the database rows (`data.dump`, `pg_dump --data-only` as the superuser, taken by the device double
   when the seed is complete and before any follow-up route changes it), what the device double knows beyond the
   database (`state.json`: the seed's answer, the founder's and the volume device's keys, the scope keys and the
@@ -55,6 +56,9 @@ PROTECT = 1800
 """Seconds after its last use in which an entry is never removed (a lane may be restoring it right now)."""
 CALLED = ("agent_hub/platform", "agent_hub/device")
 """Packages the seed reaches over the hub's HTTP API (platform log appends, device enrollment)."""
+DATA_SUFFIXES = (".py", ".json")
+"""The files of a hashed package directory: its source and the data files its code reads (for example
+`agent_hub/pulls/core_repos.json`, the flow of the core repositories the seed's pull requests follow)."""
 FILES = ("data.dump", "state.json", "signing.key")
 LOCK_STALE = 2400
 """Seconds after which a seeding lock counts as left behind even if its process still lives."""
@@ -96,9 +100,9 @@ def _package_dirs(root: Path, files: Iterable[str]) -> set[Path]:
     return found
 
 
-def key(root: Path = ROOT, modules: Iterable[str] | None = None, server_major: int = 0) -> str:
-    """The cache key of the data set (module docstring); `modules`: source files (default: the loaded modules);
-    `server_major`: the PostgreSQL major version (an archive is restored with the tools of the same version)."""
+def inputs(root: Path = ROOT, modules: Iterable[str] | None = None) -> list[Path]:
+    """The files the cache key hashes (module docstring), sorted; `modules`: source files (default: the loaded
+    modules)."""
     if modules is None:
         _load_director()
         modules = [str(getattr(module, "__file__", "") or "") for module in list(sys.modules.values())]
@@ -106,9 +110,15 @@ def key(root: Path = ROOT, modules: Iterable[str] | None = None, server_major: i
     paths = set((root / "src" / "agent_hub" / "db" / "migrations").iterdir())
     paths |= set((root / "scripts").glob("hub_test_*.py"))
     for part in parts:
-        paths |= set(part.rglob("*.py")) if part.is_dir() else {part}
+        paths |= {path for suffix in DATA_SUFFIXES for path in part.rglob(f"*{suffix}")} if part.is_dir() else {part}
+    return sorted(path for path in paths if path.is_file())
+
+
+def key(root: Path = ROOT, modules: Iterable[str] | None = None, server_major: int = 0) -> str:
+    """The cache key of the data set (module docstring); `modules`: source files (default: the loaded modules);
+    `server_major`: the PostgreSQL major version (an archive is restored with the tools of the same version)."""
     digest = hashlib.sha256(f"postgres {server_major}\0".encode())
-    for path in sorted(path for path in paths if path.is_file()):
+    for path in inputs(root, modules):
         digest.update(path.relative_to(root).as_posix().encode() + b"\0" + path.read_bytes() + b"\0")
     return digest.hexdigest()[:24]
 
