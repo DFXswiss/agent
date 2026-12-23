@@ -28,24 +28,32 @@ time, measured by the hub's own figures (`agent_hub.http.timing`); every request
 - `move`: `GET /v1/orgs/{org}/topics/{A}/workflow/move` while the move runs with every task still to move; `work`:
   `GET /v1/orgs/{org}/topics/{A}/work`;
 - `steps-change`: every step of the job until the move of `A` is done, each step's time (the read of its pages before
-  the locks, `moves.warm`, its transaction and the read of its frames after the commit), the time it held the
-  organization's lock (its transaction) and its statements, and the blocks the steps read from outside the shared
-  buffers per relation, what the client backends, the checkpointer and the background writer read and wrote, and the
-  checkpoints meanwhile (`_io_delta`);
+  the locks, `moves.warm`, its transaction and the read of its frames after the commit), the time it held its topic's
+  configuration rows and its tasks' rows (its transaction: `moves._hold_configuration` is its first statement, and the
+  locks go with the commit) and its statements, the time the move took in all - the steps one after the other, and as
+  the job in production takes it with its pause after each step and a pass of `moves.PASS_STEPS` steps per
+  `moves.INTERVAL_SECONDS` (`finish`) -, and the blocks the steps read from outside the shared buffers per relation,
+  what the client backends, the checkpointer and the background writer read and wrote, and the checkpoints meanwhile
+  (`_io_delta`);
 - `move-beside`: the read again after one more change, while the job runs beside it on a pool of its own without its
   pause;
 - `archive`: `PUT /v1/orgs/{org}/workflows/{workflow}` archiving one held status of `B`'s workflow per request;
   `steps-archive`: every step until the move of `B` is done;
 - `retry`: `POST …/workflow/move/retry` of a move that failed after 20 steps of one more change of `A` (written
   `failed` on the test's own connection before each request, its statuses and cursor as the steps left them);
-- `change-beside`: `BESIDE` changes of `A` while the job runs beside them without its pause: a change waits for a
-  running step, which holds the organization's lock of the configuration;
+- `change-beside`: `BESIDE` changes of `A` while the job runs beside them without its pause: a change of `A` waits
+  for a running step of `A`'s move, which holds `A`'s row of `hub.topic_workflow` and its workflow's row;
+- `config-beside-topic` and `config-beside-workflow`: `BESIDE` configuration requests each of the same organization
+  that concern no moving topic - another topic `C` given the other of two spare workflows, and a spare workflow
+  stored again - while the job moves `A`'s tasks beside them without its pause: a step holds no lock they take
+  (ADR-1191 section 3), so none waits for one;
 - `small-beside`: a move of `SMALL` tasks of a second organization, recorded while every task of `A` waits for its
   move, and the job's passes with its pause until it is done: the passes and the seconds (the job is fair, `moves.run`).
 
 Marked `volume`: it runs alone, by hand (`-m volume`, CONTRIBUTING "Heavy test suites"); `AGENT_HUB_MOVES_TASKS`,
 `AGENT_HUB_MOVES_WARM`, `AGENT_HUB_MOVES_CHANGES`, `AGENT_HUB_MOVES_BESIDE` and `AGENT_HUB_MOVES_AUDIT` change the scene
-for a shorter local run or a smaller disk.
+for a shorter local run or a smaller disk, and `AGENT_HUB_MOVES_BATCH` the tasks of a step (`moves.BATCH` unless
+named), to compare two sizes of a step in the same scene.
 """
 
 from __future__ import annotations
@@ -87,6 +95,8 @@ WARM = int(os.environ.get("AGENT_HUB_MOVES_WARM", "300"))
 CHANGES = int(os.environ.get("AGENT_HUB_MOVES_CHANGES", "11"))
 BESIDE = int(os.environ.get("AGENT_HUB_MOVES_BESIDE", "20"))
 AUDIT_ROWS = int(os.environ.get("AGENT_HUB_MOVES_AUDIT", str(scene.PRODUCTION["audit"])))
+BATCH = int(os.environ.get("AGENT_HUB_MOVES_BATCH", str(moves.BATCH)))
+"""The tasks of a step in this run (`moves.BATCH` unless the environment names another size)."""
 SIDE_SESSIONS = 1
 SESSION_SHARE = 10
 """Every tenth task of a topic carries a session with its rows (`_seed`); the others are work items without one."""
@@ -263,12 +273,23 @@ def _io_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
     return {"blocks_read_hit": dict(top), "processes": backends, "checkpoints": checkpoints}
 
 
+def finish(seconds: list[float]) -> dict[str, float]:
+    """The time a move of the steps `seconds` took: the steps one after the other (`steps_seconds`), and as the job in
+    production takes it (`job_seconds`) - after each step its pause (`moves.PAUSE_SECONDS`), and a pass of at most
+    `moves.PASS_STEPS` steps every `moves.INTERVAL_SECONDS` (the job's next pass starts that long after the last one
+    ended, a move alone in the hub)."""
+    steps = len(seconds)
+    passes = -(-steps // moves.PASS_STEPS)
+    job = sum(seconds) + steps * PAUSE + max(0, passes - 1) * moves.INTERVAL_SECONDS
+    return {"steps_seconds": round(sum(seconds), 1), "job_seconds": round(job, 1)}
+
+
 class Steps:
     """The figures of the job's steps of one move: per step its time (the read of its pages before the locks, its
     transaction and the read of its frames after the commit, as the job runs it), the time of the read before the locks
-    (`moves.warm`), the time it held the organization's lock of the configuration (its transaction: the lock is its
-    first statement and goes with the commit), its statements and the longest of them, and what the steps read from
-    the disk (`_io_delta`)."""
+    (`moves.warm`), the time it held its topic's configuration rows and its tasks' rows (its transaction: the rows are
+    its first statement and go with the commit), its statements and the longest of them, the time the move took in all
+    (`finish`), and what the steps read from the disk (`_io_delta`)."""
 
     def __init__(self, name: str) -> None:
         self.name = name
@@ -286,8 +307,10 @@ class Steps:
         ordered = sorted(self.seconds)
         return {
             "cell": self.name,
+            "batch": moves.BATCH,
             "steps": len(ordered),
             "moved": sum(self.moved),
+            **finish(self.seconds),
             "median_ms": round(statistics.median(ordered) * 1000, 1),
             "p99_ms": round(ordered[min(len(ordered) - 1, int(len(ordered) * 0.99))] * 1000, 1),
             "slowest_ms": round(max(ordered) * 1000, 1),
@@ -442,8 +465,12 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
     monkeypatch.setattr(moves, "PAUSE_SECONDS", 0.0)
+    monkeypatch.setattr(moves, "BATCH", BATCH)
     began = time.perf_counter()
-    flows = [_flow(desk) for _ in range(CHANGES + 3 + BESIDE)]
+    flows = [_flow(desk) for _ in range(CHANGES + 4 + BESIDE)]
+    spare = [_flow(desk) for _ in range(3)]
+    c = topic(desk)
+    assert assign(desk, c, spare[0].id).status_code == 200
     a = topic(desk)
     assert assign(desk, a, flows[0].id).status_code == 200
     held_a = [s for s in flows[0].statuses if not s.get("category_default")][:HELD]
@@ -547,14 +574,41 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
 
     cell("retry", "POST", "/v1/orgs/{org}/topics/{topic}/workflow/move/retry", retry, FIRST + 50)
 
-    # changes of A while the job moves its tasks beside them: each may wait for a running step, which holds the
-    # organization's lock of the configuration (the retried move runs, and every change adds its statuses)
+    # changes of A while the job moves its tasks beside them: each may wait for a running step of A, which holds A's
+    # configuration rows (the retried move runs, and every change adds its statuses)
     def change_beside(client: httpx.Client, index: int) -> httpx.Response:
         return change(client, CHANGES + 2 + index)
 
     with _job_beside(migrated_db, desk.hub.clock) as beside:
         cell("change-beside", "PUT", "/v1/orgs/{org}/topics/{topic}/workflow", change_beside, BESIDE)
     print(f"the job moved {sum(beside)} tasks beside the changes", flush=True)
+
+    # configuration requests of the organization that concern no moving topic, while the job moves A's tasks beside
+    # them: another topic given the other spare workflow, and a spare workflow stored again; a step holds no lock they
+    # take (ADR-1191 section 3)
+    def other_workflow(client: httpx.Client, _index: int) -> httpx.Response:
+        stored = spare[2]
+        response = client.put(f"/v1/orgs/{org}/workflows/{stored.id}", json=stored.body())
+        if response.status_code == 200:
+            stored.version = response.json()["workflow"]["version"]
+        return response
+
+    def other_topic(client: httpx.Client, index: int) -> httpx.Response:
+        old, new = (spare[0], spare[1]) if index % 2 == 0 else (spare[1], spare[0])
+        targets = {
+            kind: next(s["status_id"] for s in new.statuses if s["category"] == kind and not s.get("category_default"))
+            for kind in CATEGORIES
+        }
+        mapping = {s["status_id"]: targets[s["category"]] for s in old.statuses}
+        return client.put(f"/v1/orgs/{org}/topics/{c}/workflow", json={"workflow_id": new.id, "mapping": mapping})
+
+    # one more change of A, so every task of A waits again while the requests run
+    with served(desk.hub, migrated_db) as origin, httpx.Client(base_url=origin, auth=admin, timeout=300) as client:
+        assert change(client, CHANGES + 2 + BESIDE).status_code == 200
+    with _job_beside(migrated_db, desk.hub.clock) as beside:
+        cell("config-beside-topic", "PUT", "/v1/orgs/{org}/topics/{topic}/workflow", other_topic, BESIDE)
+        cell("config-beside-workflow", "PUT", "/v1/orgs/{org}/workflows/{workflow}", other_workflow, BESIDE)
+    print(f"the job moved {sum(beside)} tasks beside the other configuration requests", flush=True)
     print("moves-report-json: " + json.dumps(found))
     for document in found:
         assert document.get("requests_over", 0) == 0, document
