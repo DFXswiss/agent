@@ -9,15 +9,17 @@ merge pre-check, the obligation after a merge, the approval gate and the CI cont
 from the hub here instead of reading the comments. The hub decides; the device applies its answer (KONZEPT E-76):
 
 - `published()`: the switch as the hub's device state names it (`limits.records_decide`, taken at every fetch of the
-  state, `reconcile.state.fetch_state`, as `pull_page.publish`). False - also an older hub that names none, and a
-  runner that has not read its first device state since its start -: the device reads nothing here and every place
-  decides by the comments exactly as before, whatever the hub's reach. True: the place reads the hub.
+  state, `reconcile.state.fetch_state`, as `pull_page.publish`). False - also an older hub that names none -: the
+  device reads nothing here and every place decides by the comments exactly as before, whatever the hub's reach. True:
+  the place reads the hub. None - a runner that has not read a device state since its start -: the device does not
+  know the switch, so the place reads the hub as well and the hub's answer decides; no comment decides while the hub
+  may have the switch on, so records and comments never decide side by side, also not at the start of a device.
 - `read(context, repo, head, number)`: `GET /v1/device/core-reviews/{owner}/{name}/{head}?number=<n>` (one hub call).
   The answer `records` false (`switch`, `not_core`) is `COMMENTS`: the comments decide for that repository, as before.
   The answer `records` true is `Reviews` with the counted Review 1 and Review 2 of the head (`Run`), each None without
-  a record of that head. While the switch is published on, a device without a hub connection, a hub out of reach, any
-  refusal (a hub that publishes the switch has the route) and an answer outside the contract are `Reviews` with
-  `unread` set: the records decide and no review counts, so the place holds and names why (fail closed, visibly).
+  a record of that head. While the switch is published on or unknown, a device without a hub connection, a hub out of
+  reach, any refusal and an answer outside the contract are `Reviews` with `unread` set: no review counts, so the
+  place holds and names why (fail closed, visibly) until the hub answers or its device state names the switch off.
 """
 
 from __future__ import annotations
@@ -43,9 +45,10 @@ REFUSED = "the hub refused the read of the review records of the head ({code})"
 BROKEN = "the hub answered the read of the review records of the head outside its contract"
 NO_HUB = "the device has no connection to the hub for the review records of the head"
 
-PUBLISHED = [False]
-"""The hub's switch `records_decide` as its last device state named it (`publish`); False until a device state named it
-true - a device that does not know the state, as an older hub that never names it, decides by the comments as before."""
+PUBLISHED: list[bool | None] = [None]
+"""The hub's switch `records_decide` as its last device state named it (`publish`); None until the runner read its
+first device state since its start: then the place asks the hub (module docstring). An older hub never names it: False,
+the comments decide as before."""
 
 
 def publish(desired: Mapping[str, Any] | None) -> None:
@@ -55,8 +58,8 @@ def publish(desired: Mapping[str, Any] | None) -> None:
     PUBLISHED[0] = isinstance(found, Mapping) and found.get("records_decide") is True
 
 
-def published() -> bool:
-    """The hub's switch `records_decide` as it was last published (`publish`)."""
+def published() -> bool | None:
+    """The hub's switch `records_decide` as it was last published (`publish`); None before the first device state."""
     return PUBLISHED[0]
 
 
@@ -137,13 +140,15 @@ def _parsed(answer: object, head: str) -> Reviews | None:
 
 async def read(context: Any, repo: str, head: str, number: int | None = None) -> Reviews:
     """The hub's review facts of `head` of the pull request `number` of `repo` (without `number`: the pull request
-    whose current head it is), as the module docstring says; never raises."""
-    if not published():
+    whose current head it is), as the module docstring says; never raises. A device that is not enrolled has no hub
+    that could have the switch on for it: before its first device state the comments decide there."""
+    switch = published()
+    if switch is False:
         return COMMENTS
     sync = runtime(context)
     owner, _, name = repo.partition("/")
     if sync is None:
-        return _unread(NO_HUB)
+        return COMMENTS if switch is None else _unread(NO_HUB)
     if not owner or not name or not SHA_RE.fullmatch(head):
         return _unread(BROKEN)
     target = TARGET.format(owner=quote(owner), name=quote(name), head=head)

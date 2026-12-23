@@ -210,9 +210,10 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
   With `records` true the answer names, per run, whether a record of exactly that head exists, the time of the record, its merge blockers, the model of Review 2 and whether the hub counts it and finds it clean, as the review columns count it.
   The answer names no auto-merge class: the record keeps none yet, and no place of a device needs it.
   Without a number the answer is for the one pull request whose current head is the head; an earlier head or a head of two pull requests then names no pull request and no review, so the place holds.
-  A device learns the switch from its device state (`limits.records_decide`) and asks only while that names it on; with the switch off it makes no further call, so nothing changes.
-  Until a device has read its state once after its start it knows no switch on; that is the only time a device of a hub with the switch on still reads the comments.
-  While the switch is on, a read that fails (no connection, a refusal, an answer outside the contract) counts no review: the place holds and names why.
+  A device learns the switch from its device state (`limits.records_decide`); once that names it off the device makes no further call, so nothing changes.
+  Until a device has read its state once after its start it does not know the switch, so it asks the hub as well and the hub's answer decides: records and comments never decide side by side, also not at the start of a device.
+  A device that is not enrolled has no hub that could have the switch on for it, so the comments decide there.
+  While the switch is on or not yet known, a read that fails (no connection, a refusal, an answer outside the contract) counts no review: the place holds and names why.
 - The switch `records_decide` is one line for the hub, like every switch, and acts only on the repositories whose Ready, CI and merge the hub decides, each a listed one marked `hub.core_repo.coordinated` (an entry of `core_repos.json`), the scope of the hub's flow and of the stored decision.
   A repository the hub reads only for the overview keeps deciding by its comments, also with the switch on.
 - The same switch ends the comments; they have no switch of their own and none per repository.

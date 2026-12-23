@@ -52,7 +52,7 @@ class Hub:
 
 @pytest.fixture(autouse=True)
 def switch_off() -> Iterator[None]:
-    """Every test starts with the switch as an unknown hub leaves it: off."""
+    """Every test starts with the switch as a hub with it off publishes it."""
     review_records.PUBLISHED[0] = False
     yield
     review_records.PUBLISHED[0] = False
@@ -168,6 +168,41 @@ def test_a_device_without_a_hub_connection_holds_while_the_switch_is_on(monkeypa
     monkeypatch.setattr(review_records, "runtime", lambda _context: None)
     review_records.publish({"limits": {"records_decide": True}})
     assert read().unread == review_records.NO_HUB
+
+
+# -- the start of a device: the switch not yet known ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("answers", "records", "unread"),
+    [
+        ({HEAD: {"records": False, "reason": "switch"}}, False, None),  # the hub's switch is off
+        ({HEAD: NO_RECORD}, True, None),  # the hub's switch is on: no comment counts, also before the device state
+        ({HEAD: {**NO_RECORD, "review1": CLEAN}}, True, None),
+        (HubTransportError("unreachable"), True, review_records.UNREACHABLE),
+        (HubRefusal(404, "not_found"), True, review_records.REFUSED.format(code="not_found")),
+    ],
+)
+def test_before_the_first_device_state_the_hub_decides(
+    monkeypatch: pytest.MonkeyPatch, answers: Any, records: bool, unread: str | None
+) -> None:
+    """No window in which the comments decide while the hub's switch is on: a device that has not read its device
+    state since its start asks the hub, and a failed read holds."""
+    hub = use(monkeypatch, answers, switch=False)
+    review_records.PUBLISHED[0] = None
+    assert review_records.published() is None
+    found = read()
+    assert (found.records, found.unread) == (records, unread)
+    assert hub.calls == [f"GET /v1/device/core-reviews/{REPO}/{HEAD}?number=1"]
+
+
+def test_a_device_that_is_not_enrolled_reads_the_comments_before_its_first_device_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without a hub no switch can be on for the device."""
+    monkeypatch.setattr(review_records, "runtime", lambda _context: None)
+    review_records.PUBLISHED[0] = None
+    assert read() == review_records.COMMENTS
 
 
 # -- the facts of the label ci ----------------------------------------------------------------------------------------

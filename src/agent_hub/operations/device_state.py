@@ -9,10 +9,10 @@ extension point `<area>/device_state.py:SECTION`).
   (PR-2279) is the hub's switch of that name, which the device's rule of pull request texts takes
   (`agent_runner.github.pull_page.publish`); `finding_classes` (ADR-2294) is the hub's switch of that name, with
   which the guard's code on the device reads the review comments (`agent_runner.github.review_once.take`).
-  `records_decide` (pull request records) is the hub's switch of that name: only while it is true a place of the
-  device that waits for a review reads the review facts from the hub (`agent_runner.github.review_records.publish`,
-  `agent_hub.pulls.device_reviews`). A runner that gets no section (an older hub) does no local pre-check and shows
-  the limits as unknown.
+  `records_decide` (pull request records) is the hub's switch of that name: while it is true, and before the device
+  read its first state since its start, a place of the device that waits for a review reads the review facts from
+  the hub (`agent_runner.github.review_records.publish`, `agent_hub.pulls.device_reviews`). A runner that gets no
+  section (an older hub) does no local pre-check and shows the limits as unknown.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
   (`agent_hub.operations.remote.listing`): not ended or ended within the last hour (`RECENT`), with their state, the
   `subagent.instruct` operations their device accepted (`accepted`; never the `subagent.request` the child was placed

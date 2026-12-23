@@ -1485,7 +1485,7 @@
             },
             "records_decide": {
               "type": "boolean",
-              "description": "pull request records (contracts/changes/PULL-RECORDS-DEVICES.md): the hub's switch records_decide; a place of the device that waits for Review 1 or Review 2 reads the review facts from GET /v1/device/core-reviews/{owner}/{name}/{head} only while it is true. Absent (an older hub): off, the comments decide as before"
+              "description": "pull request records (contracts/changes/PULL-RECORDS-DEVICES.md): the hub's switch records_decide; a place of the device that waits for Review 1 or Review 2 reads the review facts from GET /v1/device/core-reviews/{owner}/{name}/{head} while it is true and, before the device read its first state since its start, as well. Absent (an older hub): off, the comments decide as before"
             }
           },
           "required": [

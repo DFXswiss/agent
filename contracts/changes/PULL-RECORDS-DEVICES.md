@@ -14,7 +14,7 @@ While the switch is off the new route answers `{records: false, reason: switch}`
   - The answer is `{records: false, reason: switch|not_core}` when the comments decide for the repository, else `{records: true, head_sha, pull, review1, review2}`.
   - `pull` is null when the hub keeps no such pull request; a run is null without a review record of that head, else `{at, defects, model, counts, clean}`.
 - Contract: `api/device-state.response.json`
-  - Added: `limits.records_decide`, whether the switch is on; a device reads the route only while it is true.
+  - Added: `limits.records_decide`, whether the switch is on; a device reads the route while it is true and before it read its first device state since its start, never once it names the switch off.
 - Contract: `audit/read.device.core_reviews.json` and the action `read.device.core_reviews` in `enums/audit-actions.json`.
 
 ## Compatibility
