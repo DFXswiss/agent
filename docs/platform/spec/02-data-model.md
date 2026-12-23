@@ -417,6 +417,7 @@ Size limits from `04-crypto.md` E8.
   - Written only by the job `tasks.counts`; derived, no export carries it; `GET /v1/orgs/{org}/tasks/counts/status` reads it.
 - Table: `task_count_job` (the same migration)
   - Columns: `id` PK CHECK = 1, `watermark` bigint (every task marked by a transaction below it is folded), `round_xmin` and `round_cursor` NULL (the round that runs), `rounds`, `step_at`, `attempts`, `failed_at`, `error` NULL (a class name, CHECK of its form).
+    And `cluster` NULL (the system identifier of the cluster the watermark belongs to, `pg_control_system()`; another one starts the kept counts again).
   - The job enters the one row at its first pass; derived, no export carries it.
 - Table: `session_transition` [AO]
   - Columns: (`session_id`,`seq`) PK, `state`, `reason`, `at` (device clock), `received_at`, `reported_by`

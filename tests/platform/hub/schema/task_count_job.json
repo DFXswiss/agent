@@ -8,7 +8,8 @@
     ["step_at", "timestamp with time zone"],
     ["attempts", "integer"],
     ["failed_at", "timestamp with time zone"],
-    ["error", "text"]
+    ["error", "text"],
+    ["cluster", "bigint"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

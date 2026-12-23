@@ -116,6 +116,9 @@ The state of the job and of each workgroup of the organization the reader reads 
 The previous hub code writes during the rollout: its writes are marked by the triggers like every other write, and it keeps answering the counters with the present read.
 The new code answers from the kept counts only for workgroups that are `ready`, so the order of migration, start and backfill never changes an answer.
 A rollback to the previous code leaves the tables unread and the marks unused; the triggers cost a comparison per write.
+Transaction numbers compare only within one database cluster, so the job keeps the cluster's system identifier beside the watermark (`pg_control_system()`, Review 2 of #2196).
+Kept counts of another cluster - another identifier, or a watermark, a round or a backfill above every transaction of this one - are never read: a request takes the present read, and the job starts every workgroup again under its next generation (`tasks.counts_foreign`).
+A data-only copy of the tables into another cluster (the volume cache) and a `pg_upgrade` bring another identifier; a point-in-time recovery and a promoted replica keep the cluster and its numbers, with kept counts of the data they recovered; the hub's export carries no kept count.
 
 **Bounds** ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 3): the job holds no lock a request waits for - it reads tasks and records without locks and writes only its own tables; a step is at most `FOLD_BATCH` or `BUILD_BATCH` tasks; the job runs every second.
 The figures are in the inventory ([V67](../hub-call-inventory/V67.md) and the entries of #2196).

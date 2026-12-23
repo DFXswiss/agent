@@ -34,7 +34,10 @@
 --   their generation, the cursor of the backfill (the order of the index `task_wg`) and the times of its checks;
 -- - `hub.task_count_job`: the one row of the job: the watermark (every task marked by a transaction below it is folded)
 --   and the round that runs; the job enters it at its first pass, with the watermark at that snapshot - before it no
---   workgroup is `ready`, and a backfill takes every task marked since it began.
+--   workgroup is `ready`, and a backfill takes every task marked since it began. `cluster` is the system identifier of
+--   the database cluster the watermark belongs to (`pg_control_system()`): transaction numbers mean something only in
+--   their cluster, so kept counts copied into another one (a data-only copy of every table, a `pg_upgrade`) are not
+--   read there, and the job starts them again (`agent_hub.tasks.kept`).
 --
 -- All five are derived (`agent_hub.storage.history` class 3c): no export carries them, and the job counts a restored
 -- hub's workgroups again. A count that falls to zero stays a row with zero; nothing is deleted. The writer reads and
@@ -152,7 +155,8 @@ CREATE TABLE hub.task_count_job (
   step_at timestamptz NULL,
   attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   failed_at timestamptz NULL,
-  error text NULL CHECK (error IS NULL OR error ~ '^[A-Za-z][A-Za-z0-9_]{0,63}$')
+  error text NULL CHECK (error IS NULL OR error ~ '^[A-Za-z][A-Za-z0-9_]{0,63}$'),
+  cluster bigint NULL
 );
 
 INSERT INTO hub.task_count_wg (wg_id, state, generation) SELECT id, 'building', 1 FROM hub.wg;

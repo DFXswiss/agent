@@ -410,6 +410,25 @@ def test_a_watermark_of_another_cluster_is_not_trusted(
     _exact(scene)
 
 
+def test_kept_counts_of_another_cluster_identifier_are_counted_again(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Kept counts whose cluster identifier is not this cluster's (copied by a data-only copy into a cluster with
+    higher transaction numbers, or kept across a `pg_upgrade`): the read takes the present read, the job starts every
+    workgroup again under its next generation and says so in the log."""
+    _settle(scene)
+    before = scene.rows("SELECT generation FROM hub.task_count_wg WHERE wg_id = %s", scene.wg)[0][0]
+    scene.execute("UPDATE hub.task_count_job SET cluster = cluster + 1")
+    _same(scene, monkeypatch, used, kept_used=False)
+    _settle(scene)
+    assert "tasks.counts_foreign" in caplog.text
+    assert scene.rows("SELECT generation, drifts FROM hub.task_count_wg WHERE wg_id = %s", scene.wg) == [
+        (before + 1, 0)
+    ]
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+
+
 def test_a_backfill_begun_in_another_cluster_starts_again(
     scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
 ) -> None:

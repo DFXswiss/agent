@@ -75,6 +75,8 @@ JOB_LOCK_SQL = "SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtexte
 BUILDING, READY = "building", "ready"
 XMIN_SQL = "SELECT pg_catalog.pg_snapshot_xmin(pg_catalog.pg_current_snapshot())::text::bigint"
 """The oldest transaction still running in the statement's snapshot: every transaction below it has ended."""
+CLUSTER_SQL = "(pg_catalog.pg_control_system()).system_identifier"
+"""The system identifier of the database cluster: transaction numbers compare only within one cluster."""
 
 KEY_SQL = (
     "t.state, t.status, t.urgency, COALESCE(a.category, ''), COALESCE(a.reason, ''),"
@@ -173,7 +175,12 @@ seeded scene of inventory M-PR2196, 33 ms of a 40 ms statement at 100,000 tasks)
 _READ_SLOTS_SQL = _READ_TEMPLATE.format(slot="c.slot", slots=", c.slot")
 """The read of the drift check: the closed tasks per quarter hour, as `full_counts` counts them."""
 
-_WATERMARK_SQL = "SELECT watermark FROM hub.task_count_job WHERE id = 1"
+_WATERMARK_SQL = (
+    f"SELECT watermark, cluster IS NOT DISTINCT FROM {CLUSTER_SQL} AND watermark <= {XMAX_SQL}"
+    " FROM hub.task_count_job WHERE id = 1"
+)
+"""The watermark and whether it is this cluster's: a watermark copied from another cluster - another
+system identifier, or a number above every transaction of this one - says nothing about the marks written here."""
 
 
 @dataclass(frozen=True)
@@ -197,6 +204,10 @@ def read_kept(connection: Connection, wgs: Sequence[UUID], since: datetime, *, s
     held = connection.execute(_WATERMARK_SQL).fetchone()
     if held is None:
         return None if wanted else Kept(Counter(), Counter())
+    if not held[1]:
+        # kept counts of another cluster: the job starts them again (`_job`); until then every task is read
+        LOG.info("tasks.counts_foreign read")
+        return None
     params = {"w": int(held[0]), "wgs": wanted, "since": since, "pending": READ_PENDING_MAX + 1}
     found = connection.execute(_READ_SLOTS_SQL if slots else _READ_SQL, params).fetchall()
     counts = Counts(Counter(), Counter())
@@ -276,17 +287,54 @@ class Job:
     failed_at: datetime | None
 
 
-def _job(connection: Connection) -> Job:
-    """The job's row under its lock, entered at the first pass with the watermark at that snapshot: no workgroup is
-    `ready` before it, and a backfill folds every task marked since it began (`build_step`)."""
+_FOREIGN_SQL = (
+    f"cluster IS DISTINCT FROM {CLUSTER_SQL} OR watermark > {XMAX_SQL} OR round_xmin > {XMAX_SQL}"
+    f" OR EXISTS (SELECT 1 FROM hub.task_count_wg g WHERE g.since_xmin > {XMAX_SQL})"
+)
+"""Whether the job's state is another cluster's: another system identifier, or a transaction number - the watermark,
+the round's `xmin`, a backfill's `since_xmin` - above every transaction of this cluster. A number this cluster wrote is
+the oldest running transaction of an earlier snapshot, so it never lies above the `xmax` of a later one. Every way data
+arrives here keeps or breaks this in one of those two ways: a data-only copy of the tables into another cluster (the
+volume cache) and a `pg_upgrade` bring another system identifier; a point-in-time recovery and a promoted replica keep
+the cluster and its transaction numbers, and their kept counts belong to the data they recovered; the hub's own
+export carries no kept count at all (`agent_hub.backup.tables.EXCLUDED`)."""
+
+
+def _job(connection: Connection, now: datetime | None = None) -> Job:
+    """The job's row under its lock, entered at the first pass with the watermark at that snapshot and this cluster's
+    identifier: no workgroup is `ready` before it, and a backfill folds every task marked since it began
+    (`build_step`). A row of another cluster (`_FOREIGN_SQL`) starts the kept counts again (`restart`)."""
     connection.execute(
-        f"INSERT INTO hub.task_count_job (id, watermark) VALUES (1, ({XMIN_SQL})) ON CONFLICT (id) DO NOTHING"
+        f"INSERT INTO hub.task_count_job (id, watermark, cluster) VALUES (1, ({XMIN_SQL}), {CLUSTER_SQL})"
+        " ON CONFLICT (id) DO NOTHING"
     )
     found = connection.execute(
-        "SELECT watermark, round_xmin, round_cursor, attempts, failed_at FROM hub.task_count_job WHERE id = 1"
-        " FOR UPDATE"
+        f"SELECT watermark, round_xmin, round_cursor, attempts, failed_at, {_FOREIGN_SQL} FROM hub.task_count_job"
+        " WHERE id = 1 FOR UPDATE"
     ).fetchone()
-    return Job(*cast(tuple[Any, ...], found))
+    row = cast(tuple[Any, ...], found)
+    if row[5]:
+        restart(connection, now)
+        return _job(connection, now)
+    return Job(*row[:5])
+
+
+def restart(connection: Connection, now: datetime | None) -> int:
+    """Start the kept counts again in the caller's transaction, which holds the job's row: the watermark at this
+    snapshot's `xmin` and this cluster's identifier, no round, and every workgroup `building` under its next generation
+    (its counts set to zero by the first step of its backfill). Logged as `tasks.counts_foreign`; the workgroups started
+    again."""
+    connection.execute(
+        f"UPDATE hub.task_count_job SET watermark = ({XMIN_SQL}), cluster = {CLUSTER_SQL}, round_xmin = NULL,"
+        " round_cursor = NULL WHERE id = 1"
+    )
+    found = connection.execute(
+        "UPDATE hub.task_count_wg SET state = %s, generation = generation + 1, cursor_at = NULL, cursor_id = NULL,"
+        " since_xmin = NULL, built = 0, started_at = %s",
+        (BUILDING, now),
+    )
+    LOG.warning("tasks.counts_foreign restarted=%d", found.rowcount)
+    return found.rowcount
 
 
 def register(connection: Connection, now: datetime) -> int:
@@ -414,7 +462,7 @@ def fold_step(connection: Connection, now: datetime) -> bool:
     """One step of the fold (module docstring) in the caller's transaction, which holds the job's lock: at most
     `FOLD_BATCH` marked tasks after the round's cursor; the round ends, and the watermark moves to its `xmin`, with the
     step that finds fewer. Whether more marked tasks wait for the next step."""
-    job = _job(connection)
+    job = _job(connection, now)
     xmin = job.round_xmin
     if xmin is None:
         xmin = int(cast(tuple[int], connection.execute(XMIN_SQL).fetchone())[0])
