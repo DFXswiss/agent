@@ -958,7 +958,7 @@ def test_an_attempt_leaves_no_proposal_of_its_session_on_any_exit() -> None:
     assert sorted(kept.proposed) == ["s2"]
 
 
-OTHER_RECORD ="01930001-0000-7000-8000-0000000000r2"
+OTHER_RECORD = "01930001-0000-7000-8000-0000000000r2"
 """Another record of the organization's login of the family: the ordered one was moved back and this one moved in."""
 
 
