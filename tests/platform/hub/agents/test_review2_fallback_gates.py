@@ -4,7 +4,8 @@ request one of whose tasks fell back, and only for it (`agent_hub.agents.review2
 Each gate's own fallback branch on its own, without a database: the task's fallback is the stand-in of
 `review2_fallback.for_pull` / `of_tasks` (their statements run against PostgreSQL in
 `tests/platform/hub/models/test_review2_fallback.py`), the decision of the preferred model the simulated release facts
-of `tests/platform/hub/models/test_review_child.py`. A policy that does not load names no fallback anywhere."""
+of `tests/platform/hub/models/test_review_child.py`. A policy that does not load names no fallback anywhere. The same
+guard hands the switch `finding_classes` (ADR-2294) to its reader the way it hands the fallback."""
 
 from __future__ import annotations
 
@@ -114,6 +115,36 @@ def test_the_guard_counts_the_base_models_review_2_only_when_asked(monkeypatch: 
     assert guard_reviews.review2_of("clear", {"body": _block(ASTRA, FABLE)}, HEAD, ASTRA, fallback=FABLE) == "missing"
     _broken(monkeypatch)
     assert guard._fallback(REPO, BASE) is None
+
+
+def test_the_guard_hands_the_switch_finding_classes_to_its_reader(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #2294 (D3): `rules.guard.guarded` with `classes` (the switch `finding_classes` on) hands it to the
+    guard's reader (`guard_reviews.guard_reviews`), which then reads a v2 Review 2 by its `merge_blockers`; without it
+    the reader is asked as before, without the name."""
+    asked: list[Any] = []
+
+    async def reviews(*_: Any, **named: Any) -> Any:
+        asked.append(named.get("classes", "unnamed"))
+        return guard_reviews.GuardReviews()
+
+    async def nothing(*_: Any) -> Any:
+        return None
+
+    async def items(*_: Any, **__: Any) -> list[Any]:
+        return []
+
+    monkeypatch.setattr(guard, "snapshot_of", lambda repo, pull: SimpleNamespace(draft=False))
+    monkeypatch.setattr(guard_reviews, "guard_reviews", reviews)
+    monkeypatch.setattr(guard, "_files", nothing)
+    monkeypatch.setattr(guard, "_timeline", nothing)
+    monkeypatch.setattr(draft_hold, "draft_hold", lambda *_, **__: "none")
+    monkeypatch.setattr(draft_hold, "ready_hold", lambda *_: {})
+    read: Any = SimpleNamespace(items=items)
+    pull = {"base": {"ref": BASE}}
+    asyncio.run(guard.guarded(read, REPO, 7, pull, HEAD, classes=True))
+    asyncio.run(guard.guarded(read, REPO, 7, pull, HEAD))
+    asyncio.run(guard.guarded(read, REPO, 7, pull, HEAD, classes=False))
+    assert asked == [True, "unnamed", "unnamed"]
 
 
 def test_the_coordinator_counts_it_for_a_task_that_fell_back(monkeypatch: pytest.MonkeyPatch) -> None:

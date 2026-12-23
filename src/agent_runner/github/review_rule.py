@@ -212,10 +212,18 @@ def _counted(
 
 
 def read_sync(
-    api: Any, repo: str, number: int, head: str, *, model: str | None = None, fallback: str | None = None
+    api: Any,
+    repo: str,
+    number: int,
+    head: str,
+    *,
+    model: str | None = None,
+    fallback: str | None = None,
+    classes: bool = False,
 ) -> Reviews:
     """The review facts of `head` (module docstring) with the guard's interface `api`; `UNREAD_FACTS` when they do not
-    read, `Transient` raised. `fallback`: `Requirement.fallback`."""
+    read, `Transient` raised. `fallback`: `Requirement.fallback`; `classes`: the hub's switch `finding_classes`
+    (`review_once.held`, ADR-2294), with which the guard's selection reads a second run by `merge_blockers`."""
     from agent_cli import a38_guard, a38_review, readme_only  # noqa: PLC0415
 
     guard: Any = api
@@ -249,6 +257,7 @@ def read_sync(
             "covered_at": covered,
             "ancestry_unavailable": unavailable,
             "stale_heads": stale,
+            **({"classes": True} if classes else {}),
         }
         first, reasons = a38_review.select_review_comment(comments, **args)
         status, second = a38_review._second_run_selection(comments, **args)
@@ -345,11 +354,14 @@ async def requirement(client: GitHubClient, repo: str, base_ref: str) -> Require
 async def facts(client: GitHubClient, repo: str, number: int, head: str, need: Requirement) -> Reviews:
     """The review facts of `head` read with `client` in a worker thread (`read_sync`); a transient failure raises its
     `GitHubError`. No trusted file is read: nothing waives Review 2 (module docstring, "No waiver")."""
-    from agent_runner.github import approval_gate  # noqa: PLC0415 - the gate imports `merge`
+    from agent_runner.github import approval_gate, review_once  # noqa: PLC0415 - the gate imports `merge`
 
     api = approval_gate.GateApi(client, asyncio.get_running_loop())
+    named = {"classes": True} if review_once.held() else {}  # the hub's switch `finding_classes` (ADR-2294)
     try:
-        return await asyncio.to_thread(read_sync, api, repo, number, head, model=need.model, fallback=need.fallback)
+        return await asyncio.to_thread(
+            read_sync, api, repo, number, head, model=need.model, fallback=need.fallback, **named
+        )
     except Transient as transient:
         raise transient.error from None
 
