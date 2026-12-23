@@ -4401,7 +4401,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „ist dieser gefundene mangel ein echter blocker um diesen pr zu blockieren oder ist es nur ein blocker um den task noch nicht als erledigt zu betrachten? […] dann ist es besser den pr schon einmal zu mergen und die offenen punkte als Mangel bzw als offenes To-Do im entsprechenden Task zu erfassen“.
   Am selben Tag entschieden, in seinen Worten: „neu geben wir nur noch admins schreibrechte, alle mitarbeiter können neu nur noch via agent arbeiten, und mergen“; „ja, fehlender test ist nur ein to-do“; „nein, offene to-dos halten den release nicht auf, releases sind admin entscheidungen und admins sind nicht gebunden an die agent regeln“; „ja, reviews sind nur noch für mitglieder sichtbar“.
 - **Bezug:** Führt [E-93](#e-93) weiter: Auch die Einträge der Reviews entstehen in der Agent-Datenbank, statt aus Kommentaren gelesen zu werden.
-  Ändert die Merge-Bedingung von [ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) und die Qualitätsregeln für Pull Requests in `docs/a38.md` (vollständige Tests, in sich geschlossener Pull Request).
+  Ändert die Merge-Bedingung von [ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), die Ready-Bedingung von [ADR-1298](adr/1298-no-ready-before-review-1-and-review-2.md) und die Qualitätsregeln für Pull Requests in `docs/a38.md` (vollständige Tests, in sich geschlossener Pull Request).
+  Ändert [E-80](#e-80) Punkt 1 (Review-Datensätze und, Art für Art, die anderen Datensätze wie der lokale CI-Bericht entstehen nicht mehr als Kommentar; die Zeile mit der Adresse steht vor der Zusammenfassung des Pull-Request-Texts).
+  Ändert [E-80](#e-80) Punkt 3 (die zwei Review-Datensätze und der lokale CI-Bericht sind Einträge der Agent-Datenbank statt Kommentare im A38-Format) und die Regel für Pull-Request-Texte ([ADR-702](adr/702-pull-request-text-sections.md), `CONTRIBUTING.md` „Pull request text“).
+  Ändert für die Einträge die Regel, dass Repository und Nummer eines Pull Requests ausserhalb der Kern-Repositories auf dem Gerät bleiben und die Registrierung ihn nur als versiegeltes Link-Tag nennt ([ADR-1145](adr/1145-one-review-comment-per-head.md)), als letzter Schritt des Konzepts.
+  Der Hub hält sie, den Head und den Task im Klartext für jeden Pull Request, den ein Task über die Plattform anlegt oder pusht, aus den Registrierungen dieser Operationen.
   Hält [E-66](#e-66) und [E-67](#e-67).
 - **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
   Dieser Eintrag trägt keine Kennung `E-NN` (Entscheid des Auftraggebers vom 2026-12-23, [Teil D](#teil-d--pflege) Punkt 1).
@@ -5092,6 +5096,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: dort genannt
 - Regel / Stelle: [Einträge eines Pull Requests](#regel-pull-request-records) – Reviews, Merge-Bedingung und To-dos
   - Gebauter Stand heute: Ein Review ist ein Kommentar auf GitHub, den der Hub liest (`agent_hub.pulls.a38_reviews`).
-    Ein Merge verlangt einen Review 2 ohne Mangel am gemergten Commit ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), und die Qualitätsregeln in `docs/a38.md` verlangen, dass jeder Fund im Pull Request behoben wird.
+    Ein Merge verlangt einen Review 2 ohne Mangel am gemergten Commit ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), ebenso der Schritt aus dem Draft einen mängelfreien Review 2 am aktuellen Head ([ADR-1298](adr/1298-no-ready-before-review-1-and-review-2.md)), und die Qualitätsregeln in `docs/a38.md` verlangen, dass jeder Fund im Pull Request behoben wird.
     Ein Task hat keine Liste von To-dos.
-  - Schließt: das Konzept in [pull-request-records.md](pull-request-records.md), Schritt für Schritt hinter seinen Schaltern
+    Die Texte der Pull Requests tragen keine Zeile mit der Adresse ihrer Seite.
+    Der lokale CI-Bericht, der visuelle Review, der Release-Datensatz, der Abschlusskommentar und die Hinweise werden weiter auf GitHub gepostet.
+    Review-Kommentare in öffentlichen Repositories sieht jeder.
+  - Schließt: das Konzept in [pull-request-records.md](pull-request-records.md), Schritt für Schritt hinter seinen Schaltern, zuerst für die Kern-Repositories, zuletzt für alle anderen; bis dahin bleibt der Review eines Pull Requests ausserhalb der Kern-Repositories ein Kommentar auf GitHub (in öffentlichen Repositories für jeden sichtbar)
