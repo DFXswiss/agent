@@ -1,7 +1,7 @@
 """The one name of a subscription in the agent tool, and the command that stores the addresses, by the rule of the web
 (owner order of 2026-12-23: every subscription shows its e-mail address, a placeholder name is not allowed; ADR-1892
-section 6c as amended; the web's twins are `web/src/core/subscriptions/addresses.ts` and
-`subscriptionNames` of `web/src/ui/subscriptions/texts.ts`).
+section 6c as amended; the web's twins are `web/src/core/subscriptions/addresses.ts` and `subscriptionNames` of
+`web/src/ui/subscriptions/texts.ts`).
 
 Every subscription is named by its e-mail address, never by its owner's member name and never by a placeholder:
 
@@ -9,9 +9,10 @@ Every subscription is named by its e-mail address, never by its owner's member n
 - the own login of the second program by the address its access token names (`token_address`), read from the opened
   own record (`orgsubs._own_program`), never from an address stored for the members;
 - a subscription of another owner - an organization's, a person's share, one of the operator's pool - by the address
-  the hub returns with its row (`address`: sealed for one of the reader's organizations, `agent_hub.subscriptions.
-  addresses`), opened with that organization's member key (`Opener`; `agent_runner.crypto.subaddress`). The hub
-  stores an address only from a writer who may open the record, bound to its organization, epoch and record.
+  the hub returns with its row (`address`: sealed for one of the reader's organizations,
+  `agent_hub.subscriptions.addresses`), opened with that organization's member key (`Opener`;
+  `agent_runner.crypto.subaddress`). The hub stores an address only from a writer who may open the record, bound to
+  its organization, epoch and record.
 
 Where no address can be shown the entry says exactly that with the subscription's ID and the step that repairs it
 (`missing`: the reason of the hub - `admins`, `owner`, `admins_login`, `owner_login`, `outside` - or of the reader -
