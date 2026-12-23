@@ -46,7 +46,8 @@ CREATE TABLE hub.gh_check_run (
   source         text        NOT NULL CHECK (source IN ('delivery', 'import', 'read')),
   CHECK ((source = 'delivery') = (seq IS NOT NULL))
 );
-CREATE INDEX gh_check_run_head ON hub.gh_check_run (repository_id, head_sha);
+-- a commit's runs newest first: the consumer's read stops after its bound (`agent_hub.ghmirror.ci.MAX_ROWS`)
+CREATE INDEX gh_check_run_head ON hub.gh_check_run (repository_id, head_sha, id);
 
 CREATE TABLE hub.gh_status (
   id             bigint      PRIMARY KEY CHECK (id > 0),
@@ -62,7 +63,7 @@ CREATE TABLE hub.gh_status (
   source         text        NOT NULL CHECK (source IN ('delivery', 'import', 'read')),
   CHECK ((source = 'delivery') = (seq IS NOT NULL))
 );
-CREATE INDEX gh_status_sha ON hub.gh_status (repository_id, sha);
+CREATE INDEX gh_status_sha ON hub.gh_status (repository_id, sha, id);
 
 CREATE TABLE hub.gh_workflow_run (
   id              bigint      PRIMARY KEY CHECK (id > 0),
@@ -84,13 +85,15 @@ CREATE TABLE hub.gh_workflow_run (
   source          text        NOT NULL CHECK (source IN ('delivery', 'import', 'read')),
   CHECK ((source = 'delivery') = (seq IS NOT NULL))
 );
-CREATE INDEX gh_workflow_run_head ON hub.gh_workflow_run (repository_id, head_sha);
+CREATE INDEX gh_workflow_run_head ON hub.gh_workflow_run (repository_id, head_sha, id);
+-- the workflow run of a check run's suite (`agent_hub.ghmirror.ci.RUNS`), newest first
+CREATE INDEX gh_workflow_run_suite ON hub.gh_workflow_run (repository_id, head_sha, check_suite_id, id);
 
--- the commit a reason of S4's kinds names where its payload names one (`agent_hub.ghmirror.store.Subject.head_sha`):
--- the reason makes that commit `unknown` for a consumer (`agent_hub.ghmirror.ci.UNHELD`); NULL for every other reason,
--- also every row of S3a
+-- the commit a reason of a delivery of S4's events names where its payload names one, also when its object ID cannot be
+-- read (`agent_hub.ghmirror.store.Subject.head_sha`): the reason makes that commit `unknown` for a consumer
+-- (`agent_hub.ghmirror.ci.UNHELD`); NULL for every other reason, also every row of S3a
 ALTER TABLE hub.gh_sync_reason ADD COLUMN head_sha text CHECK (head_sha ~ '^([0-9a-f]{40}|[0-9a-f]{64})$');
-CREATE INDEX gh_sync_reason_open_head ON hub.gh_sync_reason (repository_id, head_sha) WHERE closed_at IS NULL;
+CREATE INDEX gh_sync_reason_head ON hub.gh_sync_reason (repository_id, head_sha) WHERE head_sha IS NOT NULL;
 ALTER TABLE hub.gh_sync_reason DROP CONSTRAINT gh_sync_reason_kind_check;
 ALTER TABLE hub.gh_sync_reason ADD CONSTRAINT gh_sync_reason_kind_check CHECK (kind IN ('delivery', 'repository', 'pull',
   'label', 'comment', 'check_run', 'status', 'workflow_run'));

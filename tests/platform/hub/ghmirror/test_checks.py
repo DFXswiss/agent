@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.ghmirror import ci, cli, projector, rebuild
+from agent_hub.ghmirror import ci, cli, projector, rebuild, store
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.ghmirror.support import APP_HOOK, INSTALLATION, MARKER, Connection, Sent, one, stored
 
@@ -301,7 +301,9 @@ def test_suites_jobs_unknown_actions_and_unknown_states(writer: Connection) -> N
         )
 
 
-def test_with_the_switch_off_the_events_are_skipped_as_before(writer: Connection) -> None:
+def test_with_the_switch_off_the_events_are_skipped_as_before(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
     with writer.transaction(force_rollback=True):
         for item in life():
             stored(writer, item, NOW)
@@ -311,6 +313,18 @@ def test_with_the_switch_off_the_events_are_skipped_as_before(writer: Connection
         assert {step.outcome for step in steps} == {"skipped"}
         for table in ("gh_check_run", "gh_status", "gh_workflow_run"):
             assert one(writer, f"SELECT count(*) FROM hub.{table}") == (0,), table
+
+    def failing(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("the S3a write of this delivery fails")
+
+    # an S3a write that fails for such a delivery: the same closed reason of kind `delivery` as on develop, no commit
+    monkeypatch.setattr(store, "apply", failing)
+    with writer.transaction(force_rollback=True):
+        stored(writer, Sent("check_run", run(1, "completed", 3, conclusion="failure")), NOW)
+        taken = projector.project_one(writer, NOW)  # the switch off
+        assert taken is not None and (taken.outcome, taken.name) == ("failed", "check_run")
+        reasons = "SELECT kind, object_id, repository_id, closed_at IS NOT NULL, head_sha FROM hub.gh_sync_reason"
+        assert one(writer, reasons) == ("delivery", None, REPO_ID, True, None)
 
 
 def test_no_text_is_a_column(writer: Connection) -> None:
@@ -471,6 +485,29 @@ def test_a_failed_first_delivery_leaves_its_commit_unknown_and_no_other(writer: 
             ],
         )
         assert one(writer, "SELECT head_sha FROM hub.gh_sync_reason WHERE closed_at IS NULL") == (HEAD,)
+        found = head(writer)
+        assert (found.state, found.reasons) == ("unknown", ("unsettled",))
+        assert head(writer, OTHER_HEAD).state == "success"
+
+
+def test_a_delivery_without_a_readable_object_id_leaves_its_commit_unknown(writer: Connection) -> None:
+    """A delivery of S4 whose object ID cannot be read is recorded closed (kind `delivery`), as S3a records it, and
+    with the commit and repository its payload names it keeps that commit `unknown`; one that names no readable commit
+    blocks no head (the gap the module docstring of `agent_hub.ghmirror.ci` names)."""
+    nameless = run(1, "completed", 2, conclusion="failure")
+    nameless["check_run"] = {key: value for key, value in nameless["check_run"].items() if key != "id"}
+    headless = run(5, "completed", 2, conclusion="failure", sha=OTHER_HEAD)
+    headless["check_run"] = {key: value for key, value in headless["check_run"].items() if key != "head_sha"}
+    with writer.transaction(force_rollback=True):
+        deliver(
+            writer,
+            [
+                Sent("check_run", nameless),
+                Sent("check_run", headless),
+                Sent("check_run", run(2, "completed", 3, conclusion="success")),
+                Sent("check_run", run(3, "completed", 3, conclusion="success", sha=OTHER_HEAD)),
+            ],
+        )
         found = head(writer)
         assert (found.state, found.reasons) == ("unknown", ("unsettled",))
         assert head(writer, OTHER_HEAD).state == "success"

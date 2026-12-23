@@ -5,9 +5,10 @@ Seeded beside the volume of `test_timing._seed` (50 repositories, 50 000 pull re
 peak hour had 2 654 `check_run` and 2 134 `workflow_run` deliveries (plan section 9), so `HEADS` commits with
 `RUNS_PER_HEAD` check runs each (75 peak hours of runs), `STATUSES_PER_HEAD` statuses per head and a workflow run per
 head, and `REASONS` reasons of S4's kinds in repository 1, every tenth open, each naming one of the commits; and the
-worst case the consumer reads, one commit (`WORST`) of repository 1, the repository whose open reasons the index of the
-open reasons by repository and commit holds, with `ci.MAX_ROWS + 1` check runs, statuses and workflow runs. Measured:
-every statement of `checkstore.STATEMENTS`, the projector's `ADVANCE_CHECKS`, the consumer's `ci.STATEMENTS` and
+worst case the consumer reads, one commit (`WORST`) of repository 1, the repository whose reasons the index of the
+reasons by repository and commit holds, with ten times `ci.MAX_ROWS` check runs and statuses and thousands of workflow
+runs, of which the consumer's reads take only `ci.MAX_ROWS + 1` each, newest first by the head indexes. Measured: every
+statement of `checkstore.STATEMENTS`, the projector's `ADVANCE_CHECKS`, the consumer's `ci.STATEMENTS` and
 `ci.head_checks` on an ordinary and on the worst commit, and S4's batches of `rebuild.CLEAR`, each call, never an
 average; the plan of each reads by its index or key and no table whole but `hub.gh_total`."""
 
@@ -71,20 +72,20 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
         " conclusion, fact_digest, seq, as_of, written_at, source) SELECT 10000000 + n, 1, %s, 'check-' || n, n,"
         " 15368, 'github-actions', 'completed', 'success', sha256(n::text::bytea), 1, %s, %s, 'delivery'"
         " FROM generate_series(1, %s) n",
-        (worst, NOW, NOW, ci.MAX_ROWS + 1),
+        (worst, NOW, NOW, WORST_ROWS),
     )
     owner.execute(
         "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at,"
         " source) SELECT 10000000 + n, 1, %s, 'context-' || n, 'success', 'hub[bot]', 1, %s, %s, 'delivery'"
         " FROM generate_series(1, %s) n",
-        (worst, NOW, NOW, ci.MAX_ROWS + 1),
+        (worst, NOW, NOW, WORST_ROWS),
     )
     owner.execute(
         "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,"
         " conclusion, pull_numbers, fact_digest, seq, as_of, written_at, source) SELECT 10000000 + n, 1, %s, 1,"
         " 'ci-' || n || '.yml', n, 'completed', 'success', '{}', sha256(n::text::bytea), 1, %s, %s, 'delivery'"
         " FROM generate_series(1, %s) n",
-        (worst, NOW, NOW, ci.MAX_ROWS + 1),
+        (worst, NOW, NOW, WORST_FLOWS),
     )
     owner.execute("ANALYZE " + ", ".join(S4_TABLES))
 
@@ -93,7 +94,10 @@ MIDDLE = HEADS // 2
 MIDDLE_SHA = f"{MIDDLE:040x}"
 MIDDLE_REPO = (MIDDLE - 1) % REPOS + 1
 WORST = HEADS + 1
-"""The commit of the worst case: `ci.MAX_ROWS + 1` runs, statuses and workflow runs of repository 1."""
+"""The commit of the worst case of repository 1: `WORST_ROWS` runs and statuses and `WORST_FLOWS` workflow runs, as a
+cron workflow on a default branch's head gathers them (about 96 workflow runs a day)."""
+WORST_ROWS = 10 * ci.MAX_ROWS
+WORST_FLOWS = 5_000
 
 
 @pytest.mark.timing
@@ -160,9 +164,9 @@ def _consumer(writer: psycopg.Connection[Any], repository_id: int, sha: str, lab
     head = (repository_id, sha, ci.MAX_ROWS + 1)
     reads: dict[str, tuple[Any, tuple[str, ...]]] = {
         ci.POSITION: ((), ("gh_position_pkey", "github_delivery_raw_pkey")),
-        ci.RUNS: (head, ("gh_check_run_head", "gh_sync_reason_open", "gh_workflow_run_head")),
+        ci.RUNS: (head, ("gh_check_run_head", "gh_sync_reason_open", "gh_workflow_run_suite")),
         ci.STATUSES: (head, ("gh_status_sha", "gh_sync_reason_open")),
-        ci.UNHELD: ((repository_id, sha), ("gh_sync_reason_open_head",)),
+        ci.UNHELD: ((repository_id, sha), ("gh_sync_reason_head",)),
         ci.WORKFLOW_RUNS: (head, ("gh_workflow_run_head",)),
     }
     assert set(ci.STATEMENTS) == set(reads)

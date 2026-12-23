@@ -1,7 +1,8 @@
 """The rebuild of the mirror's fact tables by its own projector (ADR-2032 S3a, section 3.10 amendment of 2026-12-23).
 
-The tables `gh_repo`, `gh_pull`, `gh_label`, `gh_comment` and `gh_a38_review` are written only from the append-only
-`hub.github_delivery_raw`, each row naming its delivery in `seq` and written at its delivery's `received_at`. They are
+The tables `gh_repo`, `gh_pull`, `gh_label`, `gh_comment` and `gh_a38_review`, and S4's `gh_check_run`, `gh_status`
+and `gh_workflow_run` (`TABLES`), are written only from the append-only `hub.github_delivery_raw`, each row naming its
+delivery in `seq` and written at its delivery's `received_at`. They are
 not rebuilt by `agent-hub rebuild-projections`, whose one transaction holds an EXCLUSIVE lock on every mutable table
 while it runs: a replay of every stored delivery there would hold every hub write for a time that grows without bound.
 Their projector rebuilds them instead, in its normal bounded steps:
@@ -12,7 +13,8 @@ Their projector rebuilds them instead, in its normal bounded steps:
    clearing;
 3. each further step deletes one batch of `BATCH` rows of the first table that still holds rows (`CLEAR`, by the
    primary key forward from the last cleared ID, which the position row keeps in `clear_table` and `cleared_through`,
-   `CLEARED_THROUGH`), in a transaction of its own; when all five are empty (`CLEARED`) the position goes back to 0;
+   `CLEARED_THROUGH`), in a transaction of its own - S4's three tables only while the switch
+   `github_mirror_checks_model` is on (`clear_step`); when all are empty (`CLEARED`) the position goes back to 0;
 4. the projector then takes the stored deliveries from the start, one per transaction as always, and up to
    `replay_until` it writes their rows and their events (`agent_hub.ghmirror.store.apply` without `record`). What a
    replay writes besides the rows:

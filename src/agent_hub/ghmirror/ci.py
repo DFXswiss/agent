@@ -28,17 +28,21 @@ before it completed, a status's its state and none while `pending`. The state is
 - `not_held`: no check run and no status of that commit was delivered;
 - `unsettled`: a run or a counted status has an open reason (a tie, a refused time, a failed delivery), an
   open reason of a check run, a status or a workflow run names the commit (also one whose first delivery
-  failed or was refused, so that the mirror holds no row of it), or a GitHub Actions run's workflow run is not
-  held (above);
+  failed or was refused, so that the mirror holds no row of it), the record of a delivery whose object ID could
+  not be read names it, or a GitHub Actions run's workflow run is not held (above);
 - `too_many`: the commit has more than `MAX_ROWS` runs, statuses or workflow runs.
 
 Missing or outdated data never counts as green: a gate takes only `success`, and `unknown` blocks like `pending`
 (E-93). `as_of` is GitHub's newest time among the runs and the counted statuses, None without one.
 
-What is not covered: a delivery the projector could not apply whose payload names no readable commit (a body that is
-no JSON object, a check run or workflow run without `head_sha`, a status without `sha`) keeps its reason without a
-commit, recorded and counted as every failed delivery; it makes no head `unknown`, so the one object it carried is
-missing from the head it belongs to until a newer fact of it arrives or a read settles it (S6).
+A failed delivery of S4's events whose payload names a readable commit (`head_sha` of a check run or workflow run,
+`sha` of a status) and a readable repository ID keeps that commit `unknown`: its open reason does until a newer fact of
+its object closes it, and where its object ID cannot be read its closed record (kind `delivery`) does for good.
+What is not covered: a failed delivery whose body is no JSON object, or whose payload names no readable commit or no
+readable repository ID, keeps its reason or record without a commit, counted as every failed delivery; it makes no
+head `unknown`, so the one object it carried is missing from the head it belongs to until a newer fact of it arrives
+or a read settles it (S6). The first consumer that gates a merge or Ready on `head_checks` lists this gap in KONZEPT
+part D (E-93 point 9).
 """
 
 from __future__ import annotations
@@ -82,10 +86,11 @@ STATUSES = (
 )
 UNHELD = (
     "SELECT EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.repository_id = %s AND s.head_sha = %s"
-    " AND s.closed_at IS NULL AND s.kind IN ('check_run', 'status', 'workflow_run'))"
+    " AND (s.closed_at IS NULL OR s.kind = 'delivery'))"
 )
-"""Whether an open reason of S4's kinds names the commit (`gh_sync_reason.head_sha`), by the partial index
-`gh_sync_reason_open_head` of the open reasons by repository and commit."""
+"""Whether a reason that names the commit (`gh_sync_reason.head_sha`, set only for S4's events) holds: an open reason
+of a check run, a status or a workflow run, or the closed record of a delivery whose object ID could not be read, which
+nothing closes for good; by the partial index `gh_sync_reason_head` of the reasons that name a commit."""
 ACTIONS_SLUG = "github-actions"
 """The App of GitHub Actions, whose check suites always belong to a workflow run (module docstring)."""
 WORKFLOW_RUNS = (

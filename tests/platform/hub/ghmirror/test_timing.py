@@ -395,7 +395,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         _each_call(
             "store.RECORD",
             lambda: writer.execute(
-                store.RECORD, (UUID(int=next(counter)), None, 25, "unreadable", None, 2, NOW, NOW, 2)
+                store.RECORD, (UUID(int=next(counter)), None, 25, "unreadable", None, 2, NOW, NOW, 2, None)
             ),
         )
         _each_call(

@@ -211,8 +211,11 @@ closed once)."""
 FIND_OPEN = "SELECT cause FROM hub.gh_sync_reason WHERE kind = %s AND object_id = %s AND closed_at IS NULL"
 RECORD = (
     "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at, closed_at,"
-    " closed_seq) VALUES (%s, 'delivery', %s, %s, %s, %s, %s, %s, %s, %s)"
+    " closed_seq, head_sha) VALUES (%s, 'delivery', %s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
+"""The record of a delivery whose object cannot be read, closed as it is recorded; `head_sha` is the commit a
+delivery of S4's events names where its payload names one (`Subject.head_sha`), which it keeps `unknown` for good
+(`agent_hub.ghmirror.ci.UNHELD`), else NULL."""
 STATEMENTS = (
     FIND_REPO,
     WRITE_REPO,
@@ -265,7 +268,10 @@ def record_reason(
     recorded, so it is in no gauge of open reasons and nothing closes it later; it is counted with the delivery's
     outcome in `hub.gh_count`."""
     reason = UUID(uuid7(int(now.timestamp() * 1000)))
-    connection.execute(RECORD, (reason, subject.object_id, subject.repository_id, cause, detail, seq, now, now, seq))
+    connection.execute(
+        RECORD,
+        (reason, subject.object_id, subject.repository_id, cause, detail, seq, now, now, seq, subject.head_sha),
+    )
 
 
 def note_reason(

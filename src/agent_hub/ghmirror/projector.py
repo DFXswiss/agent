@@ -190,7 +190,10 @@ def _project(
         raise
     except Exception as exc:  # the delivery's own: the savepoint is rolled back alone, the position moves on
         LOG.warning("ghmirror.project seq=%d event=%s failed (%s)", seq, event, type(exc).__name__)
-        subject = store.Subject(*checks.named(event, payload), checks.head_of(event, payload) if checks_on else None)
+        if checks_on:  # S4's events name their object and commit; with the switch off the names are S3a's
+            subject = store.Subject(*checks.named(event, payload), checks.head_of(event, payload))
+        else:
+            subject = store.Subject(*facts.named(event, payload))
         _failed(connection, subject, "failed", delivery, now=now, detail=type(exc).__name__, record=record)
         return "failed", event
     for table in applied.ties:
