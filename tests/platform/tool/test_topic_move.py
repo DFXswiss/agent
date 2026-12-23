@@ -91,13 +91,6 @@ def test_the_move_as_the_hub_answers_it() -> None:
         ({"state": "failed", "reason": "attempts_exhausted", "pending": 1}, "failed"),
         # a move said done while tasks are left: never shown as done
         ({"state": "done", "pending": 2}, "pending"),
-        # an account that does not read every workgroup gets no figure: the state alone
-        ({"state": "running", "moved": None, "pending": None, "pending_more": None}, "running"),
-        ({"state": "done", "moved": None, "pending": None, "pending_more": None}, "done"),
-        (
-            {"state": "failed", "reason": "attempts_exhausted", "moved": None, "pending": None, "pending_more": None},
-            "failed",
-        ),
     ],
 )
 def test_the_outcome_says_what_is_left(fields: Json, outcome: str) -> None:
@@ -148,9 +141,14 @@ def test_a_wait_out_of_range_and_ids_that_are_no_ids_ask_nothing() -> None:
         {"topic_id": TOPIC, "move": _move(pending=-1)},
         {"topic_id": TOPIC, "move": _move(pending=101)},
         {"topic_id": TOPIC, "move": _move(pending_more=None)},
-        # the figures are null together or not at all
+        # a move always carries its figures: an account that does not read every workgroup gets no move at all
         {"topic_id": TOPIC, "move": _move(pending=None)},
         {"topic_id": TOPIC, "move": _move(moved=None, pending=None)},
+        {"topic_id": TOPIC, "move": _move(moved=None, pending=None, pending_more=None)},
+        {
+            "topic_id": TOPIC,
+            "move": _move(state="failed", reason="attempts_exhausted", moved=None, pending=None, pending_more=None),
+        },
         {"topic_id": TOPIC, "move": _move(moved=True)},
         {"topic_id": TOPIC, "move": _move(requested_at=None)},
         {"topic_id": TOPIC, "move": _move(finished_at=7)},
