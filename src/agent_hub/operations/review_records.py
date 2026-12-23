@@ -39,8 +39,10 @@ a comment read later is compared by the reader, `store.compare_with_record`), an
 (`_review_columns`, the reader's rules of `agent_hub.pulls.rules` and `derive` with the hand-off's repository facts);
 while it is off the comment decides, and a row from the record beside the comment's would count the review twice.
 
-A repetition answers the same: accepted, or the reason the facts give now (`replayed_reason`; `replayed` when they
-would pass now - the refusal stands, the session asks again).
+A repetition answers the same: accepted when its record exists (`kept`; one accepted while the switch was off stored
+none and answers without the field), or the reason the facts give now (`replayed_reason`; `replayed` when they would
+pass now - the refusal stands, the session asks again). Only a refusal of H3f itself names its reason; an earlier check
+that refuses with the same code names none (`agent_hub.operations.register._refused_fields`).
 """
 
 from __future__ import annotations
@@ -345,6 +347,14 @@ def answer(operation_type: str, facts: RecordFacts | None) -> dict[str, Any]:
     if operation_type != TYPE or facts is None:
         return {}
     return {FIELD: {"accepted": True}}
+
+
+def kept(connection: Connection, facts: RecordFacts, *, org: UUID, session: str | UUID) -> bool:
+    """A repeated accepted registration stored its record (`store.review_kept`): only then does it answer `accepted`
+    again; one accepted while `pull_records` was off stored none."""
+    return store.review_kept(
+        connection, org, facts.repo, facts.number, facts.head_sha, facts.run, session=UUID(str(session))
+    )
 
 
 def refused_field(decision: Decision | None) -> dict[str, Any]:

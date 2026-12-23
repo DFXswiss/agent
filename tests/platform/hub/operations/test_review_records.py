@@ -14,8 +14,11 @@ import pytest
 
 from agent_hub import features
 from agent_hub.features import Switches
-from agent_hub.operations import review_records
+from agent_hub.operations import register, review_records
 from agent_hub.operations.device_state import API
+from agent_hub.pulls import store as pull_store
+from agent_hub.pulls.a38_reviews import Review
+from agent_hub.pulls.graphql import Comment, Pull
 from agent_hub.records import store
 from agent_runner.operations import checks
 from agent_runner.operations import review_record as runner_record
@@ -260,6 +263,94 @@ def test_a_refusal_that_would_pass_now_is_replayed_never_accepted(ops: Ops) -> N
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", HEAD, repo)
     assert told(ops.register(body).json())[:3] == refused("replayed")[:3]
     assert records(ops) == []
+
+
+@in_addition
+def test_a_repetition_of_a_registration_that_stored_no_record_is_not_told_accepted(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A registration accepted while the hub took no records (the switch off) stored none: its repetition, once the
+    switch is on, answers without `review_record` instead of claiming a stored record."""
+    task, session = ops.session()
+    seed(ops, task)
+    body = verdict(ops, session)
+    monkeypatch.setattr(review_records, "taken", lambda switches: False)
+    assert told(ops.register(body).json()) == PLAIN
+    monkeypatch.undo()
+    assert told(ops.register(body).json()) == (*PLAIN[:3], True)
+    assert records(ops) == []
+
+
+@in_addition
+def test_a_refusal_of_an_earlier_check_names_no_reason_of_the_record(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only H3f itself names its reason: a registration an earlier check refuses with the same code answers without
+    `review_record`, although its facts would be refused too."""
+    task, session = ops.session()
+    seed(ops, task, head="b" * 40)
+    monkeypatch.setattr(register, "_person_refusal", lambda connection, request, task: ("rejected", "params_invalid"))
+    assert told(ops.register(verdict(ops, session)).json()) == ("rejected", "params_invalid", None, False)
+    assert records(ops) == []
+
+
+@in_addition
+def test_the_reader_compares_each_new_comment_once(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reader's write of the pull request (`agent_hub.pulls.store.write_pull` with `records`) compares a review
+    comment new to the hub with the record of its run and head, once: a second read of the same comment counts
+    nothing; a reader without the switch compares nothing."""
+    task, session = ops.session()
+    repo = seed(ops, task)
+    assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
+    reviews = {
+        "agrees": Review(1, HEAD, "defects", 2),
+        "differs": Review(1, HEAD, "no_defect", 0),
+    }
+    monkeypatch.setattr(pull_store.a38_reviews, "read_comment_once", lambda body: reviews.get(body))
+    now = ops.hub.clock()
+    kept = pull_store.Repo(repo, UUID(str(ops.desk.org)), REPO, None, "develop", None, "ok", 60, None, ())
+
+    def read(*bodies: str, records: bool = True) -> None:
+        comments = tuple(
+            Comment(comment_id=500 + n, author="reviewer", at=now, body=body) for n, body in enumerate(bodies)
+        )
+        pull = Pull(
+            number=7,
+            title="Invented change",
+            author="dev-one",
+            draft=True,
+            labels=(),
+            state="open",
+            base="develop",
+            head="feature",
+            head_sha=HEAD,
+            base_sha=HEAD,
+            merged_by=None,
+            created_at=now,
+            updated_at=now,
+            merged_at=None,
+            closed_at=None,
+            review_decision=None,
+            mergeable="MERGEABLE",
+            rollup=None,
+            comment_count=len(comments),
+            comments=comments,
+            comments_cursor=None,
+            checks=(),
+            checks_cursor=None,
+        )
+        context = pull_store.Context(frozenset(), (), records=records)
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            pull_store.write_pull(connection, kept, pull, context, cause="read", now=now)
+
+    read("agrees")
+    assert pull_counts(ops)[:2] == (1, 0)
+    read("agrees")  # the same comment again: compared once
+    assert pull_counts(ops)[:2] == (1, 0)
+    read("agrees", "differs")  # a new comment of the same run and head
+    assert pull_counts(ops)[:2] == (1, 1)
+    read("agrees", "differs", "agrees", records=False)  # without the switch nothing is compared
+    assert pull_counts(ops)[:2] == (1, 1)
 
 
 def test_with_records_deciding_the_record_writes_the_review_row_and_columns(ops: Ops) -> None:

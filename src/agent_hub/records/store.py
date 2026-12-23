@@ -197,6 +197,14 @@ REVIEW_RECORDED: LiteralString = (
 )
 """The review record of a run at a head, if any (`pull_record_review`, one probe): the check of a new review record
 and the comparison of a newly read review comment with it."""
+REVIEW_KEPT: LiteralString = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_repo c JOIN hub.pull_record r ON r.repo_id = c.id"
+    " AND r.number = %(number)s AND r.head_sha = %(head)s AND r.run = %(run)s AND r.kind = 'review'"
+    " WHERE c.org_id = %(org)s AND c.full_name = lower(%(repo)s) AND c.unlisted_at IS NULL"
+    " AND r.session_id = %(session)s)"
+)
+"""Whether a session's review record of a run at a head exists, the repository by its name (`core_repo_listed_name`,
+then `pull_record_review`, one row each): a repeated registration of `review.verdict` answers `accepted` only then."""
 COMMENT_REVIEW: LiteralString = (
     "SELECT result, defects, model FROM hub.core_review WHERE repo_id = %s AND number = %s AND head_sha = %s"
     " AND run = %s AND comment_id IS NOT NULL ORDER BY at DESC, id DESC LIMIT 1"
@@ -818,6 +826,16 @@ def review_recorded(connection: Any, repo: UUID, number: int, head: str, run: in
     """The review record of `run` at `head` of a pull request (`REVIEW_RECORDED`), None without one."""
     row = connection.execute(REVIEW_RECORDED, (repo, number, head, run)).fetchone()
     return None if row is None else (int(row[0]), int(row[1]), tuple(row[2]))
+
+
+def review_kept(
+    connection: Any, org: UUID, repo: str, number: int, head: str, run: int, *, session: UUID
+) -> bool:
+    """The review record `session` gave of `run` at `head` of the pull request `number` of the listed core repository
+    `repo` (`owner/name`) exists (`REVIEW_KEPT`)."""
+    params = {"org": org, "repo": repo, "number": number, "head": head, "run": run, "session": session}
+    row = connection.execute(REVIEW_KEPT, params).fetchone()
+    return bool(row is not None and row[0])
 
 
 def agrees(comment: CommentFacts, record: ReviewFacts, run: int) -> bool:

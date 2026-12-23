@@ -47,8 +47,8 @@ FROM hub.core_repo r CROSS JOIN generate_series(1, {PULLS}) n WHERE r.org_id = %
 INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes,
   models, blockers, todos, hints)
 SELECT {V7}, %(org)s, %(wg)s, p.repo_id, p.number, k.kind, {HEAD},
-  CASE WHEN k.kind IN ('closing', 'notice') THEN NULL ELSE %(wg)s END,
-  CASE WHEN k.kind IN ('closing', 'notice') THEN NULL ELSE %(wg)s END,
+  CASE WHEN k.kind IN ('closing', 'notice') THEN NULL ELSE %(wg)s::uuid END,
+  CASE WHEN k.kind IN ('closing', 'notice') THEN NULL ELSE %(wg)s::uuid END,
   %(now)s - make_interval(mins => {HEADS} * 10 - h * 10 + k.n), k.run, CASE WHEN k.run IS NULL THEN NULL ELSE 2 END,
   CASE WHEN k.run IS NULL THEN NULL ELSE ARRAY['model-a', 'model-b'] END, CASE WHEN k.run IS NULL THEN NULL ELSE 1 END,
   CASE WHEN k.run IS NULL THEN NULL ELSE 2 END, CASE WHEN k.run IS NULL THEN NULL ELSE 3 END
@@ -59,8 +59,10 @@ WHERE p.org_id = %(org)s AND NOT (p.number = 1 AND p.head_sha = lpad(to_hex({BUS
   AND (k.kind = 'review' OR h > 1);
 INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes,
   models, blockers, todos, hints)
-SELECT {V7}, %(org)s, %(wg)s, p.repo_id, 1, k.kind, {HEAD}, CASE WHEN k.run IS NULL THEN NULL ELSE %(wg)s END,
-  CASE WHEN k.run IS NULL THEN NULL ELSE %(wg)s END, %(now)s - make_interval(mins => {BUSY_HEADS} * 10 - h * 10 + k.n),
+SELECT {V7}, %(org)s, %(wg)s, p.repo_id, 1, k.kind, {HEAD},
+  CASE WHEN k.run IS NULL THEN NULL ELSE %(wg)s::uuid END,
+  CASE WHEN k.run IS NULL THEN NULL ELSE %(wg)s::uuid END,
+  %(now)s - make_interval(mins => {BUSY_HEADS} * 10 - h * 10 + k.n),
   k.run, CASE WHEN k.run IS NULL THEN NULL ELSE 3 END,
   CASE WHEN k.run IS NULL THEN NULL ELSE ARRAY['model-a', 'model-b', 'model-c'] END,
   CASE WHEN k.run IS NULL THEN NULL ELSE 10 END, CASE WHEN k.run IS NULL THEN NULL ELSE 20 END,

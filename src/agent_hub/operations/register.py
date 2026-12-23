@@ -1063,10 +1063,15 @@ def _replayed_record(
     now: datetime,
 ) -> dict[str, Any]:
     """The field of H3f of a repeated registration (`review_records`): an accepted one answers what it answered, while
-    `pull_records` is on; a refused one the reason the facts give now (`replayed_reason`); empty otherwise."""
+    `pull_records` is on and only when its record exists (`review_records.kept`: a registration accepted while the
+    switch was off stored none); a refused one the reason the facts give now (`replayed_reason`); empty otherwise."""
     stored = (str(decision[0]), decision[1])
     if stored[0] == "accepted":
-        return review_records.answer(request.type, request.review_record) if review_records.taken(switches) else {}
+        if not review_records.taken(switches) or request.review_record is None:
+            return {}
+        if not review_records.kept(connection, request.review_record, org=session.org_id, session=request.session_id):
+            return {}
+        return review_records.answer(request.type, request.review_record)
     found = review_records.replayed_reason(
         connection,
         request.type,
@@ -1191,10 +1196,11 @@ def _decide(
     dispatched: dispatch.Decision | None = None,
     readied: readying.Decision | None = None,
     recorded: review_records.Decision | None = None,
-) -> tuple[str, str | None, dedupe.Held | None]:
+) -> tuple[str, str | None, dedupe.Held | None, bool]:
     """The decision of checks H1-H6 (module docstring, step 4); `dispatched` is the decision of H4c, `readied` the
     one of H3e (Ready, `agent_hub.operations.readying`), `recorded` the one of H3f (a review record,
-    `agent_hub.operations.review_records`)."""
+    `agent_hub.operations.review_records`). The last element says whether H3f itself refused (an earlier check that
+    refuses with the same code names no reason of H3f)."""
     refused = _refusal(
         connection,
         request,
@@ -1213,23 +1219,25 @@ def _decide(
         refused = _dispatch_refusal(dispatched)
     if refused is None:
         refused = readying.refusal(readied)
-    if refused is None:
-        refused = review_records.refusal(recorded)
     if refused is not None:
-        return refused[0], refused[1], None
+        return refused[0], refused[1], None, False
+    refused = review_records.refusal(recorded)
+    if refused is not None:
+        # H3f itself refused: only then does the answer name its reason (`_refused_fields`)
+        return refused[0], refused[1], None, True
     held = None
     if request.dedupe is not None:
         slot = dedupe.Slot(wg_id=task.wg_id, epoch=request.dedupe.epoch, tag=request.dedupe.tag)
         held = dedupe.claim(connection, slot, UUID(request.operation_id), now + window(request.type), now)
     if held is not None:
-        return "duplicate", None, held
+        return "duplicate", None, held, False
     # H3b: one live review of a kind per pull request, head and result, also against a registration close before
     # (ADR-1145)
     if not reviews.claim(
         connection, request.type, request.review_once, wg_id=task.wg_id, operation=UUID(request.operation_id), now=now
     ):
-        return "rejected", reviews.CODE, None
-    return "accepted", None, None
+        return "rejected", reviews.CODE, None, False
+    return "accepted", None, None, False
 
 
 def _child_placement(
@@ -1577,7 +1585,7 @@ def register(
     announced_now, request, readied, recorded = _device_facts(
         connection, request, task, parent, now=now, switches=switches
     )
-    state, error_code, held = _decide(
+    state, error_code, held, by_record = _decide(
         connection,
         request,
         task,
@@ -1697,7 +1705,7 @@ def register(
         outcome.body,
     )
     _announce_executor(outcome, executor)
-    outcome.body.update(_refused_fields((state, error_code), dispatched, readied, recorded))
+    outcome.body.update(_refused_fields((state, error_code), dispatched, readied, recorded if by_record else None))
     _answer_work(
         connection,
         outcome,
