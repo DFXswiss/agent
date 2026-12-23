@@ -246,6 +246,13 @@ const rulePage = (t: World) => `${org(t)}/rules/${RULE}`;
 const ready = async (testId: string) =>
   waitFor(() => expect(screen.getByTestId(testId)).toHaveAttribute('data-read', 'true'));
 
+/** Chooses an action of a rule's page that stands in its menu ("More actions"), opening the menu first when it is
+ *  closed; a held entry is disabled, so the click does nothing. */
+function tool(testId: string): void {
+  if (screen.queryByTestId(testId) === null) fireEvent.click(screen.getByTestId('automation.rule.tools.more'));
+  fireEvent.click(screen.getByTestId(testId));
+}
+
 describe('the registration of the automation pages', () => {
   it('registers its routes, its entry of the category Organization and its topic view', () => {
     expect(routes.map((route) => [route.path, route.handle])).toEqual([
@@ -880,7 +887,7 @@ describe('the page of a rule', () => {
     names(t, [[RULE_KIND, RULE, { name: 'Old', description: 'Old text' }]]);
     mount(t, rulePage(t));
     await ready('automation.rule.page');
-    fireEvent.click(screen.getByTestId('automation.rule.rename'));
+    tool('automation.rule.rename');
     let dialog = await screen.findByTestId('automation.profile');
     expect((within(dialog).getByTestId('automation.dialog.description') as HTMLTextAreaElement).value).toBe('Old text');
     fireEvent.change(within(dialog).getByTestId('automation.dialog.name'), { target: { value: '' } });
@@ -904,7 +911,7 @@ describe('the page of a rule', () => {
     expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('"New" are saved');
     // a newest name this browser cannot open cannot be replaced here
     locked(t, RULE, 9500);
-    fireEvent.click(screen.getByTestId('automation.rule.rename'));
+    tool('automation.rule.rename');
     dialog = await screen.findByTestId('automation.profile');
     fireEvent.change(within(dialog).getByTestId('automation.dialog.name'), { target: { value: 'Other' } });
     fireEvent.submit(within(dialog).getByTestId('automation.profile.form'));
@@ -928,7 +935,7 @@ describe('the page of a rule', () => {
     mount(t, rulePage(t));
     await ready('automation.rule.page');
     expect(screen.queryByTestId('automation.rule.description')).toBeNull();
-    fireEvent.click(screen.getByTestId('automation.rule.rename'));
+    tool('automation.rule.rename');
     const dialog = await screen.findByTestId('automation.profile');
     expect((within(dialog).getByTestId('automation.dialog.description') as HTMLTextAreaElement).value).toBe('');
     fireEvent.submit(within(dialog).getByTestId('automation.profile.form'));
@@ -1044,6 +1051,28 @@ describe('the page of a rule', () => {
     }
   });
 
+  it('keeps the archive apart from the harmless actions, in the destructive group of the menu (C13)', async () => {
+    const t = await world();
+    hub(t);
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    const tools = screen.getByTestId('automation.rule.tools');
+    // the switch is the one action beside the menu; neither the archive nor the name stands beside it
+    expect(within(tools).getByTestId('automation.rule.switch')).toHaveAttribute('data-action', 'switch');
+    expect(within(tools).queryByTestId('automation.rule.archive')).toBeNull();
+    expect(within(tools).queryByTestId('automation.rule.rename')).toBeNull();
+    fireEvent.click(within(tools).getByTestId('automation.rule.tools.more'));
+    const menu = screen.getByTestId('automation.rule.tools.menu');
+    expect(within(menu).getByTestId('automation.rule.rename')).toHaveAttribute('data-destructive', 'false');
+    const destructive = within(menu).getByTestId('automation.rule.tools.destructive');
+    expect(within(destructive).getByTestId('automation.rule.archive')).toHaveAttribute('data-destructive', 'true');
+    expect(within(destructive).queryByTestId('automation.rule.rename')).toBeNull();
+    // the archive keeps its confirmation
+    fireEvent.click(within(destructive).getByTestId('automation.rule.archive'));
+    expect(await screen.findByTestId('automation.archive')).toHaveTextContent('cannot be switched on again');
+    expect(t.client.of(`POST /v1/orgs/${t.org}/rules/${RULE}/archive`)).toHaveLength(0);
+  });
+
   it('archives a rule after its confirmation, and says a refused archive', async () => {
     const t = await world();
     const state = hub(t);
@@ -1053,11 +1082,11 @@ describe('the page of a rule', () => {
     });
     mount(t, rulePage(t));
     await ready('automation.rule.page');
-    fireEvent.click(screen.getByTestId('automation.rule.archive'));
+    tool('automation.rule.archive');
     let dialog = await screen.findByTestId('automation.archive');
     fireEvent.click(within(dialog).getByTestId('automation.archive.cancel'));
     expect(screen.queryByTestId('automation.archive')).toBeNull();
-    fireEvent.click(screen.getByTestId('automation.rule.archive'));
+    tool('automation.rule.archive');
     dialog = await screen.findByTestId('automation.archive');
     fireEvent.click(within(dialog).getByTestId('automation.archive.confirm'));
     await waitFor(() => expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('is archived'));
@@ -1072,7 +1101,7 @@ describe('the page of a rule', () => {
     mount(u, rulePage(u));
     await ready('automation.rule.page');
     // held while the page reads: a click on a held action does nothing
-    fireEvent.click(screen.getByTestId('automation.rule.archive'));
+    tool('automation.rule.archive');
     fireEvent.click(within(await screen.findByTestId('automation.archive')).getByTestId('automation.archive.confirm'));
     await waitFor(() =>
       expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('could not be archived'),
@@ -1093,14 +1122,14 @@ describe('the page of a rule', () => {
     gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    fireEvent.click(screen.getByTestId('automation.rule.rename'));
+    tool('automation.rule.rename');
     const dialog = await screen.findByTestId('automation.profile');
     fireEvent.change(within(dialog).getByTestId('automation.dialog.name'), { target: { value: 'Named' } });
     fireEvent.submit(within(dialog).getByTestId('automation.profile.form'));
     await waitFor(() => expect(screen.queryByTestId('automation.profile')).toBeNull());
-    expect(screen.getByTestId('automation.rule.switch')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('automation.rule.switch')).toBeDisabled();
     fireEvent.click(screen.getByTestId('automation.rule.switch'));
-    fireEvent.click(screen.getByTestId('automation.rule.archive'));
+    tool('automation.rule.archive');
     expect(screen.queryByTestId('automation.archive')).toBeNull();
     await act(async () => release());
     await ready('automation.rule.page');
