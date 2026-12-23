@@ -96,12 +96,17 @@ A caller already in a REPEATABLE READ transaction reads all six statements in on
 is invisible, `seq` reads the same and the answer is of that one state, without detecting the later commit.
 Only the projector's steps write the mirror's tables of S4 (`agent_hub.ghmirror.projector`, `.checkstore`,
 `.rebuild`); on the projector's row of `gh_position` the operator's request of a rebuild (`rebuild.REQUEST`) only sets
-the marker that `POSITION` and `AGAIN` read as `rebuilding`. Every step outside a rebuild moves `seq` in the
-transaction that writes its rows. The start of a rebuild is `rebuild.START`, which sets the rebuild state and raises
-`checks_rebuilds` in its own transaction; the clearing batches that follow it write without moving `seq`, and
-`POSITION` or `AGAIN` shows them as `rebuilding`; the end of the clearing (`rebuild.CLEARED`) moves `seq` back to 0,
-within the rebuild. So, under READ COMMITTED, the same `seq`, no rebuild and the same rebuild count at both reads mean
-that no step of the projector committed between them and every read saw the rows of one state.
+the marker that `POSITION` and `AGAIN` read as `rebuilding`. The projector's steps alone also write
+`gh_sync_reason`, which `RUNS`, `STATUSES` and `UNHELD` read: every statement that writes it is in
+`agent_hub.ghmirror.store` (`OPEN`, `CLOSE`, `REPAIR`, `REPLAY_CLOSE`, `SUPERSEDE`, `RECORD`), called through
+`store.apply`, `note_reason` and `record_reason` by a delivery's step of `agent_hub.ghmirror.projector` and
+`.checkstore`, in the transaction that moves `seq`; a rebuild's start and clearing do not write it. Every step outside
+a rebuild moves `seq` in the transaction that writes its rows. The start of a rebuild is `rebuild.START`, which sets
+the rebuild state and raises `checks_rebuilds` in its own transaction; the clearing batches that follow it write
+without moving `seq`, and `POSITION` or `AGAIN` shows them as `rebuilding`; the end of the clearing
+(`rebuild.CLEARED`) moves `seq` back to 0, within the rebuild. So, under READ COMMITTED, the same `seq`, no rebuild
+and the same rebuild count at both reads mean that no step of the projector committed between them and every read saw
+the rows of one state.
 `head_checks` opens no transaction of its own: it reads on the caller's connection, with the snapshot semantics of the
 transaction the caller supplies, since a reader cannot in general change the isolation of a caller's established
 transaction."""

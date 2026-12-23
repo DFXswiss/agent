@@ -243,7 +243,7 @@ This removes the device's repeated read of this operation (R-026, R-027 of [runn
 Amended on 2026-12-23 (#2318): S4 is built without its comparison, by the owner's decision of 2026-12-23 to drop the comparison phase of S4.
 S4 (#2256) builds the tables of check runs, statuses and workflow runs and the read function `head_checks`, which answers `unknown` while the data is missing or not current (E-93).
 What the row "in comparison" names for S4 is not built: no comparison with `hub.core_check` and the anchor's rollup, no differences per day and no clean days of section 3.7 ([github-request-inventory.md](../github-request-inventory.md), section 8, S4).
-Section 3.7 stays as it is: what gates the use of S4's answers in place of its comparison is not decided here and is left to the plan's amendment (task #2596) or to the owner.
+Section 3.7 stays as it is: what gates the use of S4's answers, now that its comparison is not built for S4, is not decided here and is left to the plan's amendment (task #2596) or to the owner.
 
 ## 10. Open decisions of the owner
 
