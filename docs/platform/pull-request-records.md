@@ -461,7 +461,8 @@ The limit and its measurement are those of [every hub API call answers within 10
 - Every write is one transaction with a fixed number of statements: the findings of a record and the to-dos they open are each one statement with several rows, bounded by the limits above.
 - No call makes a GitHub request: the link line and the dispatch of checks are jobs queued in the transaction, and the decision is recomputed by the next cycle of its job.
 - No call opens a sealed text: the hub cannot, and the browser does it after the answer.
-- Each new call and each changed one gets its row in the [hub call inventory](hub-call-inventory.md) with its statements and its measured time at the volume workgroup, before its switch is turned on.
+- Each new call and each changed one gets its row in the [hub call inventory](hub-call-inventory.md) with its statements, and the repository's normal timing tests show that it answers within 100 ms, once before the activation.
+  No measurement at production's volume is needed (decided by the owner on 2026-12-23).
 
 ## The page
 
@@ -548,7 +549,6 @@ Every switch stays off until the one activation turns them on together; no step 
   Then the hub's job for pull requests opened or edited on GitHub (pull request #2319, `agent_hub.pulls.page_link`), which follows in this step after #2279 was merged.
   It reads the current text right before it writes and writes exactly that text with the line first (`put_first`) once; a request without a decision is tried again with a fresh read, a bounded number of times.
   Its one gap is accepted: an edit of a person between the read and the write is overwritten, and GitHub keeps the earlier text in the edit history of the description.
-  Its figures at production's volume are open ([F-PR2319](hub-call-inventory/F-PR2319.md)), and the switch `pull_page_link` stays off until they are recorded.
 - The other kinds of record follow the review, one kind at a time, each behind its own switch and all of them built before the activation.
 - All other repositories, after the activation: the hub keeps repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request` and `github.push`.
   It keeps them in a row of its own per pull request (`hub.pull_record_pull`), because `hub.core_pull`, `hub.core_pull_task` and the route `GET …/pulls/{owner}/{name}/{number}` serve the core repositories only.
@@ -583,7 +583,7 @@ What must hold before the activation pull request merges; its text names each po
    They are also every other kind of record with its readers, the start of checks as an action, the link line with the hub's job, and the code that ends the comments with `records_decide`.
 2. Every device that runs sessions runs a runner version that reads the records from the hub, as the hub's list of devices shows.
    The minimum runner version does not rise for it ([ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)), so the activation waits until no device runs an older one.
-3. Every new or changed call of the project has its row in the [hub call inventory](hub-call-inventory.md) with its statements and its measured time within 100 ms on every single request at production's volume, the open figures of [F-PR2319](hub-call-inventory/F-PR2319.md) included.
+3. Every new or changed call of the project has its row in the [hub call inventory](hub-call-inventory.md) with its statements, and the repository's normal timing tests show, once before the activation, that it answers within 100 ms on every single request; no measurement at production's volume is needed.
 4. Every other coordinated repository has its reviewed pull request ready that changes its documents and pinned tests (section "Other coordinated repositories"); a repository without such places needs none.
 5. The tests of section "What must be shown when it is built" are green on the head of `develop`, with all switches on and with all switches off.
 
@@ -961,7 +961,7 @@ Nothing is compared in operation, so the proof comes before the activation, by t
 - The same path with all switches off behaves as today, with the comments.
 - A pull request open at the activation with only review comments counts no review until its reviews are records at its current head, and its page shows the one sentence of the section "What follows a record instead of a comment".
 - No answer of the Agent API carries `counts.agreement`, and nothing compares a comment with a record.
-- For every new call, its measured time and statements per the limit of 100 ms.
+- For every new call, its statements and its timing test within the limit of 100 ms.
 - A review whose only findings are to-dos lets the pull request merge and leaves the task open with exactly those to-dos.
 - A review with one merge blocker holds the merge, and the stored decision names it.
 - A merge blocker without a harm is refused.
