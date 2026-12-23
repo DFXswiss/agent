@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import json
 import math
 import os
 import shutil
@@ -198,6 +199,8 @@ def browsers_of(context: Any, workvms: WorkVms) -> Browsers:
     return browsers
 
 
+GUEST_LINKS = "/v1/device/guest-links"
+"""The hub's route of the guests' own links (ML-06, first part): `POST` asks for one, `GET` reads their state."""
 IMPOSSIBLE = "impossible"
 """The hub's final answer to a work start that no device of its session can ever hold (WORK-DISK.md)."""
 IMPOSSIBLE_TEXT = "No device this session may use can ever hold the disk of this VM size. Ask for fewer cores."
@@ -255,6 +258,37 @@ class HubLink:
                 message=str(result.get("message") or IMPOSSIBLE_TEXT)[:400],
             )
         return state
+
+    async def guest_link(self, vm: WorkVm) -> bytes | None:
+        """The hub's link of the work VM's guest (ML-06, `POST /v1/device/guest-links`) as the stdin of
+        `jobs.link_argv`: the single-use code and the hub's address, kept nowhere else. None while the hub has no such
+        route (`404`: the switch `guest_hub_link` is off, or an older hub); any other refusal or failure raises, and the
+        caller logs it (`WorkVms._guest_link`)."""
+        try:
+            found = await self.post(GUEST_LINKS, {"vm_kind": "work", "vm_id": vm.id})
+        except HubRefusal as exc:
+            if exc.status == 404:
+                return None
+            raise
+        return json.dumps({"hub": found["hub"], "code": found["code"]}, separators=(",", ":")).encode("ascii")
+
+    async def guest_states(self) -> Mapping[str, str]:
+        """The hub's state of the device's guest links per work VM ID (ML-06, `GET /v1/device/guest-links`); empty
+        while the hub has no such route (`404`). The hub decides the state; this only reads it."""
+        try:
+            answer = await self._env().hub.request("GET", GUEST_LINKS)
+        except HubRefusal as exc:
+            if exc.status == 404:
+                return {}
+            raise
+        links = answer.get("links")
+        if not isinstance(links, list):
+            raise HubTransportError("guest_links_invalid")
+        return {
+            str(item["vm_id"]): str(item["state"])
+            for item in links
+            if isinstance(item, dict) and isinstance(item.get("vm_id"), str) and isinstance(item.get("state"), str)
+        }
 
     async def key(self, wg_id: str) -> tuple[int, bytes] | None:
         from agent_runner.contexts.checkpoint import current_key  # noqa: PLC0415
@@ -1152,6 +1186,8 @@ def workvms_for(context: Any) -> WorkVms | None:
     )
     deps = Deps(
         start_request=HubLink(context).start_request,
+        guest_link=HubLink(context).guest_link,
+        guest_states=HubLink(context).guest_states,
         db=db,
         settings=settings,
         now=lambda: datetime.fromtimestamp(wall(), UTC),

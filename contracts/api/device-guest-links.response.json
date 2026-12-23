@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-guest-links.response.json",
+  "title": "GET /v1/device/guest-links response",
+  "description": "ML-06, first part: the calling device's links made or heard in the last 10 minutes, newest first, one per work VM (its newest link), at most 128; state live: the guest was heard within 75 seconds and its job helper answered, which the device takes as the VM's answer; pending: no report yet, shortly after the link or its enrollment; silent: anything else, where the device asks the VM itself as before; report_s: how often a guest reports",
+  "type": "object",
+  "properties": {
+    "links": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "properties": {
+          "vm_id": {
+            "$ref": "../common.json#/$defs/workvm_id"
+          },
+          "link": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "state": {
+            "enum": ["live", "pending", "silent"]
+          }
+        },
+        "required": ["vm_id", "link", "state"],
+        "additionalProperties": false
+      }
+    },
+    "report_s": {
+      "const": 30
+    }
+  },
+  "required": ["links", "report_s"],
+  "additionalProperties": false
+}

@@ -169,3 +169,103 @@ def test_the_volume_is_a_device_metric(world: World) -> None:
 class _Snapshot:
     def __init__(self, slots: manager.SlotState) -> None:
         self.workvm_slots = slots
+
+
+# --- the guest's own link to the hub (ML-06, first part) ---------------------------------------------------------
+
+
+GRANT = b'{"hub":"https://agent.example.org","code":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}'
+
+
+def _asks(world: World, vm_id: str) -> list[str]:
+    return [command for found, command in world.shell_calls if found == vm_id and command in ("list", "guestlink.link")]
+
+
+def test_the_first_ask_hands_the_hubs_code_to_the_vm_once(world: World) -> None:
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> str:
+        async def guest_link(vm: WorkVm) -> bytes | None:
+            asked.append(vm.id)
+            return GRANT
+
+        vms.deps.guest_link = guest_link
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        for _ in range(3):
+            await vms.health_pass()
+        return vm.id
+
+    vm_id = world.run(body)
+    assert asked == [vm_id]
+    assert _asks(world, vm_id) == ["guestlink.link", "list", "list"]
+    assert world.guest_codes == [(vm_id, GRANT)]
+    assert f"runner.workvm guest_link workvm_id={vm_id}" in world.logs
+
+
+def test_a_vm_the_hub_reads_live_is_not_asked_and_otherwise_it_is(world: World) -> None:
+    states: dict[str, str] = {}
+
+    async def body(vms: WorkVms) -> tuple[str, list[int]]:
+        async def guest_states() -> dict[str, str]:
+            return states
+
+        vms.deps.guest_states = guest_states
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        world.helper_fail["list"] = ShellResult(124, b"", False)  # the VM would not answer the device itself
+        states[vm.id] = "live"
+        found = []
+        for _ in range(5):  # live for 0, 30, ..., 120 seconds: answered through the hub
+            await vms.health_pass()
+            found.append(vms.unresponsive())
+            world.now += timedelta(seconds=30)
+        before = len(_asks(world, vm.id))
+        states[vm.id] = "silent"
+        for _ in range(5):  # silent: asked as before, and the alarm after two minutes
+            await vms.health_pass()
+            found.append(vms.unresponsive())
+            world.now += timedelta(seconds=30)
+        found.append(before)
+        return vm.id, found
+
+    vm_id, found = world.run(body)
+    assert found == [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]
+    assert _asks(world, vm_id) == ["list"] * 5
+    assert sum(line.startswith(f"runner.alert workvm_unresponsive workvm_id={vm_id}") for line in world.logs) == 1
+
+
+def test_without_a_link_or_the_hubs_state_every_vm_is_asked_as_before(world: World) -> None:
+    async def body(vms: WorkVms) -> str:
+        async def unread() -> dict[str, str]:
+            raise RuntimeError("hub unreachable")
+
+        async def broken(vm: WorkVm) -> bytes | None:
+            raise RuntimeError("hub unreachable")
+
+        vms.deps.guest_states, vms.deps.guest_link = unread, broken
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        await vms.health_pass()
+        await vms.health_pass()
+        return vm.id
+
+    vm_id = world.run(body)
+    assert _asks(world, vm_id) == ["list", "list"]
+    assert world.guest_codes == []
+    assert sum("runner.workvm guest_link_unread" in line for line in world.logs) == 1  # asked for once per VM
+    assert sum("runner.workvm guest_states_unread" in line for line in world.logs) == 2
+
+
+def test_no_link_is_asked_for_by_default(world: World) -> None:
+    """The defaults of `Deps` (the switch off, an older hub): no link, no state, the ask of HOT-45 unchanged."""
+
+    async def body(vms: WorkVms) -> str:
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        await vms.health_pass()
+        return vm.id
+
+    vm_id = world.run(body)
+    assert _asks(world, vm_id) == ["list"]
+    assert not any("guest_link" in line for line in world.logs)

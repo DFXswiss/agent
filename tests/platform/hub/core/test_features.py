@@ -88,6 +88,7 @@ ALL = frozenset(
         "github_hook_kinds",
         "github_write_echo",
         "pr_outcomes_compare",
+        "guest_hub_link",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -193,8 +194,11 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "github_hook_kinds",
         "github_write_echo",
         "pr_outcomes_compare",
+        "guest_hub_link",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
+    assert features.GUEST_HUB_LINK == "guest_hub_link"
+    assert features.GUEST_HUB_LINK not in features.KIND_FEATURES.values()
     assert features.PR_OUTCOMES_COMPARE == "pr_outcomes_compare"
     assert features.PR_OUTCOMES_COMPARE not in features.KIND_FEATURES.values()
     assert features.WORK_VM_ANYWHERE == "work_vm_anywhere"
@@ -365,7 +369,7 @@ def test_switches_of_an_environment() -> None:
             " coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
             " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_write_echo,"
-            " head_read_installation, hub_pr_live,"
+            " guest_hub_link, head_read_installation, hub_pr_live,"
             " hub_pr_merge_handoff,"
             " hub_pr_orchestration, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
@@ -561,6 +565,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "github_hook_kinds",
                 "github_write_echo",
                 "pr_outcomes_compare",
+                "guest_hub_link",
             }
         ),
     )

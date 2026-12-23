@@ -35,6 +35,12 @@
    "QUEUE_MAX": "rate",
    "SWEEP_LIMIT": "page"
   },
+  "src/agent_hub/guestlink/models.py": {
+   "JOBS_MAX": "answer"
+  },
+  "src/agent_hub/guestlink/store.py": {
+   "LINKS_MAX": "page"
+  },
   "src/agent_hub/movedtarget/jobs.py": {
    "DECIDE_LIMIT": "page"
   },
@@ -2864,6 +2870,14 @@
   },
   "contracts/api/device-launcher-report.response.json": {
    "/properties/open_orders/maximum": "integer"
+  },
+  "contracts/api/device-guest-links.response.json": {
+   "/properties/links/maxItems": "page"
+  },
+  "contracts/api/guest-health.request.json": {
+   "/properties/jobs_running/maximum": "answer",
+   "/properties/seq/maximum": "integer",
+   "/properties/uptime_s/maximum": "integer"
   },
   "contracts/api/me-step-confirmations.response.json": {
    "/properties/confirmations/maxItems": "page"

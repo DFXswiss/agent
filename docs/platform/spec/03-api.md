@@ -5195,6 +5195,24 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: body `launcher-report/v1` (version, uptime, the time of the measurement, the instances with the state Lima writes, the images, the capacity with the disk terms of D-2020-15, the launcher's health, the orders it carries out and the evidence snapshot of D-2020-17 or null) → `{open_orders}`.
     `open_orders` is the count of the device's queued orders, so the launcher fetches at once when there is work.
     Stored as the newest report of the device in `hub.launcher_report` (no audit row of its own: the generic `request.write`); an evidence snapshot stays until the next one.
+- Endpoint: `POST /v1/device/guest-links` **(ML-06)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `guest_hub_link` is on, else no route (`404`)
+  - Request → Response: body `{vm_kind, vm_id}` (`vm_kind` `work`, the device's work VM `wvm-<8 hex>`) → `{link, code, expires_at, hub}`: a new link of the VM's guest with its single-use enrollment code (32 random bytes, b64u), the time the code ends (10 minutes after the link) and the hub's origin ([ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-9, `contracts/changes/ML-06.md`).
+    The hub keeps only the code's SHA-256; the device hands the code to the VM once and keeps nothing of it; more than 128 links of one device within 10 minutes is `429 rate_limited`.
+    Stored in `hub.guest_link` (no audit row of its own: the generic `request.write`).
+- Endpoint: `GET /v1/device/guest-links` **(ML-06)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`); only while `guest_hub_link` is on
+  - Request → Response: no query → `{links:[{vm_id, link, state}], report_s}`: the device's links made or heard within 10 minutes, newest first, one per work VM, at most 128 (read resource `device.guest_links`).
+    `state` is the hub's: `live` (the guest reported within 75 s and its job helper answered), `pending` (no report yet, within 75 s of the link or its enrollment) or `silent`; the device takes `live` as the VM's answer and asks every other VM itself (13-work-vm.md section 7, health and alarm); `report_s` is 30.
+- Endpoint: `POST /v1/guest/enroll` **(ML-06)**
+  - Right: anon (rate class `guest`: 3 000 per minute and source), proven by the single-use code and a signature of the new key; only while `guest_hub_link` is on
+  - Request → Response: body `{schema, code, public_key, proof}` (`guest-enroll/v1`; `proof` the guest's Ed25519 signature over `agent-guest-enroll/v1`, the code and the public key, each on a line of its own) → `{link, report_s}`.
+    The code signs in once and only before it ends; a wrong, used or ended code is `404 not_found`, a wrong proof `401 signature_invalid`.
+- Endpoint: `POST /v1/guest/health` **(ML-06)**
+  - Right: anon (rate class `guest`), proven by the guest's own signature; only while `guest_hub_link` is on
+  - Request → Response: body `{schema, link, seq, sent_at, uptime_s, helper_ok, jobs_running, sig}` (`guest-health/v1`; `sig` over `agent-guest-health/v1` and the fields in that order, each on a line of its own) → `{report_s}`.
+    An unknown or not enrolled link is `401 key_unknown`, a wrong signature `401 signature_invalid`, a `sent_at` more than 120 s from the hub's time `401 time_skew`, a `seq` not above the last one `401 nonce_replayed`.
+    The report replaces the one before in `hub.guest_link` (no audit row of its own: the generic `request.write`); no content of the VM is sent or stored.
 - Endpoint: `POST /v1/device/github-budgets` **(ADR-1051)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
   - Request → Response: body `{budgets:[{identity, resource, limit, remaining, reset, seen, counted, held, longest, sessions}], apps?:[{slug, events}], owners?:[{owner, open}]}` (at most 64 budgets, 20 Apps, 100 owners;

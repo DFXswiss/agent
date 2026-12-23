@@ -354,6 +354,14 @@ a link a session made for which the watch serves its reader's state, also a clos
 and keeps it beside the booked outcome in `hub.pr_link_outcome_compare`, with the kind of their difference and the
 day's count of each new kind. It books, closes and answers nothing. Off, the job reads and writes nothing; the rows
 stay. No route is behind it."""
+GUEST_HUB_LINK = "guest_hub_link"
+"""The guest of a work VM speaks to the hub itself (ML-06 of docs/platform/runner-host-inventory.md, first part;
+ADR-2020 D-2020-7 and D-2020-9, contracts/changes/ML-06.md, `agent_hub.guestlink`): the routes
+`POST /v1/device/guest-links` (a device asks for a link of a work VM it started and gets a single-use enrollment code,
+valid for minutes), `GET /v1/device/guest-links` (the state of the device's recent links), `POST /v1/guest/enroll`
+(the VM signs in once with the code and its own new key) and `POST /v1/guest/health` (the VM's signed health report).
+A device that reads a link `live` takes it as the VM's answer instead of asking the VM through `limactl shell`. Off,
+none of the routes exists: a device gets no link and asks every work VM itself as before; the table stays."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -410,6 +418,7 @@ FEATURES = (
     GITHUB_HOOK_KINDS,
     GITHUB_WRITE_ECHO,
     PR_OUTCOMES_COMPARE,
+    GUEST_HUB_LINK,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

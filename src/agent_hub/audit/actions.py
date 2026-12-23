@@ -411,6 +411,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.pr_watch",
         "read.device.fix_orders",  # ADR-1088 section 6
         "read.device.launcher_orders",  # ADR-2020 section 4, ML-03
+        "read.device.guest_links",  # ADR-2020 D-2020-7, ML-06
         "read.device.notices",  # ADR-1316 P4
         "read.device.moved_target_rule",  # ADR-1316 P9b
         "read.org.pulls_auto_fix",  # ADR-1088 section 13

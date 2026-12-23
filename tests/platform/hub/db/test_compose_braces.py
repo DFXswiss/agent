@@ -67,8 +67,12 @@ OTHER_BRACES = {
     "20261222201830_launcher_orders": "'/v1/device/launcher/orders/{id}/result'",
     # the same check widened again for the routes of a placed CI check (ML-20), keeping the launcher's routes
     "20261222210500_audit_wait_ci_placement": "'/v1/device/launcher/orders/{id}/result'",
+    # the same check widened again for the routes of placed work VMs (ML-18), keeping the launcher's routes
+    "20261222222426_work_placement": "'/v1/device/launcher/orders/{id}/result'",
     # the quantifiers of the head a pull request's count of changed files was read for (#2149)
     "20261222223012_core_pull_changed_files": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
+    # the closed form of a work VM's ID and the same check widened again for the guest's link (ML-06, first part)
+    "20261223113814_guest_link": "'/v1/device/launcher/orders/{id}/result'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

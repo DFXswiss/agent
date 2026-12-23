@@ -1170,6 +1170,11 @@ machine-id at first boot (cloud-init new instance-id).
   answers_again workvm_id= silent_s=`).
   The teardown of such a VM does not ask it for its open runs (they are recorded
   `lost`), so a release no longer waits for calls that time out.
+- The guest's own link to the hub (ML-06, first part; [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-7 and D-2020-9; switch `guest_hub_link`; `contracts/changes/ML-06.md`): the first ask of a running work VM asks the hub for the link of its guest (`POST /v1/device/guest-links`).
+  With a link, that one ask is `sudo -n /usr/local/sbin/workvm-guestlink link` with the single-use code on stdin instead of `list`: the VM creates its own Ed25519 key, signs in once (`POST /v1/guest/enroll`), starts the unit `workvm-guestlink.service` and answers like `list`.
+  The unit reports every 30 s, the hub's figure, signed with the VM's key: whether the job helper answers, how many of its jobs run and the uptime (`POST /v1/guest/health`); no content of the VM.
+  Every pass reads the hub's state of the device's links once (`GET /v1/device/guest-links`): a VM the hub reads `live` answered through the hub, and the pass starts no process for it; every other VM is asked as above, so the alarm stays as it is.
+  Without a link - the switch off, an older hub or work image, no answer of the hub - nothing changes; a link is asked for once per running VM, and a VM that resumes reports again because the unit starts at its boot.
 
 ## 8. Data and events
 - Runner migration 0012: `runner.workvm (id PK, lima_name UNIQUE, slot, scope, task_id, session_id NULL, org_id,

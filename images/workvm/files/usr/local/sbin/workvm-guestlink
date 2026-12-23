@@ -1,0 +1,220 @@
+#!/usr/bin/python3 -I
+"""The guest's own link to the hub in a work VM (ML-06 of docs/platform/runner-host-inventory.md, first part; ADR-2020
+D-2020-7 and D-2020-9; contracts/changes/ML-06.md; the hub's side is `agent_hub.guestlink`).
+
+  workvm-guestlink link      stdin: {"hub": <origin>, "code": <b64u>}; signs in once, starts the reports, then
+                             answers exactly like `workvm-job list` (its output and exit code)
+  workvm-guestlink _report   internal: the reports, run by the unit `workvm-guestlink.service`
+
+`link` is the one ask of the device that hands the VM its single-use enrollment code. The VM creates its own Ed25519
+key (`openssl genpkey`) in `STATE` (root, `0700`), signs in at the hub with the code and the public key
+(`POST /v1/guest/enroll`, a signature over the code and the key proves that it holds the key) and keeps the link, the
+hub's address and the period the hub named (`link.json`); the key never leaves the VM, and the code is kept nowhere.
+Then it starts the unit, and answers like `workvm-job list`, so the device's ask is answered as before whatever the
+link did: a failed sign-in is one line on stderr, never the answer of the ask. A VM that signed in once keeps its link:
+a second `link` signs in no more.
+
+`_report` reports every `report_s` seconds (the hub's figure): whether the job helper answers (`workvm-job list`), how
+many of its jobs run and the VM's uptime, numbered by `seq` (kept in `STATE`, so it rises across restarts) and signed
+with the VM's key over the text of `agent_hub.guestlink.store.health_text` (`POST /v1/guest/health`). It reports no
+log, no command and no output of a job (rule E-67). A report the hub does not take is one line on stderr; the next
+one follows after the period. The unit starts at every boot of a VM that holds a link (`ConditionPathExists`), so a
+resumed VM reports again; a VM without a link (every image and every clone before its `link`) starts nothing.
+
+The hub decides what a report means (E-76): it reads a link `live` while its reports come and the helper answers, and
+the device asks every other VM itself. The VM belongs to its session, which may read the key: the key only speaks for
+this VM's own health (A25 point 2).
+"""
+
+import base64
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+
+STATE = "/var/lib/workvm-guestlink"
+KEY = os.path.join(STATE, "key.pem")
+LINK = os.path.join(STATE, "link.json")
+SEQ = os.path.join(STATE, "seq")
+HELPER = "/usr/local/sbin/workvm-job"
+UNIT = "workvm-guestlink.service"
+ENROLL_CONTEXT = "agent-guest-enroll/v1"
+HEALTH_CONTEXT = "agent-guest-health/v1"
+HUB_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
+CODE_RE = re.compile(r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
+STDIN_LIMIT = 4096
+CALL_SECONDS = 10
+"""The bound of one request to the hub and of one call of a program here, so no step hangs the ask or a report."""
+HELPER_SECONDS = 20
+
+
+def note(line: str) -> None:
+    print(f"workvm-guestlink: {line}", file=sys.stderr, flush=True)
+
+
+def b64u(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def run(argv: list[str], data: bytes | None = None, seconds: int = CALL_SECONDS) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, input=data, capture_output=True, timeout=seconds, check=False)
+
+
+def public_key() -> bytes:
+    """The raw 32 bytes of the VM's Ed25519 public key: the last 32 bytes of its DER form."""
+    found = run(["openssl", "pkey", "-in", KEY, "-pubout", "-outform", "DER"])
+    if found.returncode != 0 or len(found.stdout) < 32:
+        raise RuntimeError("public_key")
+    return found.stdout[-32:]
+
+
+def sign(text: bytes) -> bytes:
+    """The VM key's Ed25519 signature of `text` (`openssl pkeyutl -rawin`)."""
+    with tempfile.NamedTemporaryFile(dir=STATE) as message:
+        message.write(text)
+        message.flush()
+        found = run(["openssl", "pkeyutl", "-sign", "-inkey", KEY, "-rawin", "-in", message.name])
+    if found.returncode != 0 or len(found.stdout) != 64:
+        raise RuntimeError("sign")
+    return found.stdout
+
+
+def post(hub: str, path: str, body: dict) -> dict:
+    """One JSON request to the hub, bounded by `CALL_SECONDS`; the answer's object."""
+    request = urllib.request.Request(
+        hub + path,
+        data=json.dumps(body, separators=(",", ":")).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=CALL_SECONDS) as answer:
+        found = json.loads(answer.read(65536))
+    if not isinstance(found, dict):
+        raise RuntimeError("answer")
+    return found
+
+
+def write_private(path: str, data: bytes) -> None:
+    """`data` into `path` (`0600`) through a temporary name and one rename."""
+    descriptor, temporary = tempfile.mkstemp(dir=STATE)
+    with os.fdopen(descriptor, "wb") as handle:
+        handle.write(data)
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, path)
+
+
+def enroll(granted: dict) -> None:
+    """The one sign-in with the code (module docstring); a VM that holds a link signs in no more."""
+    hub, code = granted.get("hub"), granted.get("code")
+    if not isinstance(hub, str) or not HUB_RE.match(hub) or not isinstance(code, str) or not CODE_RE.match(code):
+        raise RuntimeError("stdin")
+    if os.path.exists(LINK):
+        return
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    if not os.path.exists(KEY):
+        old = os.umask(0o077)
+        try:
+            created = run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", KEY])
+        finally:
+            os.umask(old)
+        if created.returncode != 0:
+            raise RuntimeError("genpkey")
+    key = b64u(public_key())
+    proof = b64u(sign(f"{ENROLL_CONTEXT}\n{code}\n{key}".encode("ascii")))
+    found = post(hub, "/v1/guest/enroll", {"schema": "guest-enroll/v1", "code": code, "public_key": key, "proof": proof})
+    link, period = found.get("link"), found.get("report_s")
+    if not isinstance(link, str) or not isinstance(period, int) or period < 1:
+        raise RuntimeError("enroll_answer")
+    write_private(LINK, json.dumps({"hub": hub, "link": link, "report_s": period}).encode("utf-8"))
+
+
+def cmd_link() -> None:
+    try:
+        granted = json.loads(sys.stdin.buffer.read(STDIN_LIMIT) or b"{}")
+        enroll(granted if isinstance(granted, dict) else {})
+        if os.path.exists(LINK):
+            run(["systemctl", "start", "--no-block", UNIT])
+    except Exception as error:  # the ask is answered as before, whatever the link did
+        note(f"link_failed error={type(error).__name__} {error}")
+    os.execv(HELPER, [HELPER, "list"])
+
+
+def helper() -> tuple[bool, int]:
+    """Whether the job helper answers its list, and how many of its jobs run."""
+    try:
+        found = run([HELPER, "list"], seconds=HELPER_SECONDS)
+        jobs = json.loads(found.stdout) if found.returncode == 0 else None
+    except (subprocess.TimeoutExpired, ValueError):
+        return False, 0
+    if not isinstance(jobs, list):
+        return False, 0
+    running = sum(1 for job in jobs if isinstance(job, dict) and job.get("state") == "running")
+    return True, min(running, 50)
+
+
+def next_seq() -> int:
+    """The next number of a report, kept before the report is sent, so it rises across restarts."""
+    try:
+        with open(SEQ, encoding="ascii") as handle:
+            last = int(handle.read().strip() or "0")
+    except (FileNotFoundError, ValueError):
+        last = 0
+    write_private(SEQ, str(last + 1).encode("ascii"))
+    return last + 1
+
+
+def uptime_s() -> int:
+    with open("/proc/uptime", encoding="ascii") as handle:
+        return int(float(handle.read().split()[0]))
+
+
+def report(link: dict) -> int:
+    """One signed report; the period of the hub's answer (else the one kept)."""
+    helper_ok, jobs_running = helper()
+    seq, sent_at = next_seq(), datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    uptime = uptime_s()
+    lines = (HEALTH_CONTEXT, link["link"], str(seq), sent_at, str(uptime), "true" if helper_ok else "false")
+    text = "\n".join((*lines, str(jobs_running))).encode("ascii")
+    body = {
+        "schema": "guest-health/v1",
+        "link": link["link"],
+        "seq": seq,
+        "sent_at": sent_at,
+        "uptime_s": uptime,
+        "helper_ok": helper_ok,
+        "jobs_running": jobs_running,
+        "sig": b64u(sign(text)),
+    }
+    found = post(link["hub"], "/v1/guest/health", body)
+    period = found.get("report_s")
+    return period if isinstance(period, int) and period >= 1 else int(link["report_s"])
+
+
+def cmd_report() -> None:
+    with open(LINK, encoding="utf-8") as handle:
+        link = json.load(handle)
+    period = int(link["report_s"])
+    while True:
+        try:
+            period = report(link)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, urllib.error.URLError) as error:
+            note(f"report_failed error={type(error).__name__}")
+        time.sleep(period)
+
+
+def main(argv: list[str]) -> None:
+    commands = {"link": cmd_link, "_report": cmd_report}
+    if len(argv) != 1 or argv[0] not in commands:
+        note("usage: workvm-guestlink link|_report")
+        sys.exit(2)
+    commands[argv[0]]()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

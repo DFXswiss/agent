@@ -306,6 +306,7 @@
       "/v1/device/sessions/{session}/browser/live": "execution:session"
     },
     "agent_runner.workvm.service": {
+      "/v1/device/guest-links": "execution:VM",
       "/v1/device/run-placements/cancel": "execution:VM",
       "/v1/device/work-start": "execution:VM"
     }

@@ -59,6 +59,8 @@ DIRECT_MESSAGE = "01930028-0000-7000-8000-0000000000d1"
 """The ID of the estate's direct message (ADR-1050)."""
 LAUNCHER_ORDER = "01930028-0000-7000-8000-0000000000d2"
 """The ID of the estate's queued start of the minimal VM launcher, with boot data (ML-03)."""
+GUEST_LINK = "01930028-0000-7000-8000-0000000000d3"
+"""The ID of the estate's link of a work VM's guest to the hub (ML-06)."""
 CONTENT_SIZE = contents.CAP_BYTES + 1
 """The size of the estate's event content above the cap that the cleanup class removes (`Estate._stored_content`)."""
 
@@ -1158,6 +1160,24 @@ class Estate:
                     Jsonb({"cpus": 8, "memory_mib": 16384}),
                     Jsonb({"ok": True}),
                     Jsonb([]),
+                ),
+            ),
+            # the guest's own link to the hub of a work VM of the device, enrolled and heard once (ML-06, migration
+            # 20261223113814_guest_link)
+            (
+                "INSERT INTO hub.guest_link (id, device_id, vm_kind, vm_id, enroll_hash, enroll_expires_at, public_key,"
+                " created_at, enrolled_at, seen_at, seq, heard_at, uptime_s, jobs_running, helper_ok)"
+                " VALUES (%s, %s, 'work', 'wvm-0a1b2c3d', %s, %s, %s, %s, %s, %s, 1, %s, 120, 0, true)",
+                (
+                    GUEST_LINK,
+                    device.id,
+                    bytes(range(32)),
+                    now + timedelta(minutes=5),
+                    bytes(range(32, 64)),
+                    now,
+                    now,
+                    now,
+                    now,
                 ),
             ),
             (

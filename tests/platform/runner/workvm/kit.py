@@ -336,6 +336,11 @@ class FakeHelper:
         if tuple(argv) == workvm_metrics.PROBE_ARGV:  # the CPU probe (CPU-HEALTH) with the file systems (DISK-SERIES)
             proc = self.world.proc_answer
             return ShellResult(proc.returncode, self.world.disk_text + proc.stdout, proc.truncated)
+        if list(argv) == jobs.link_argv():  # the guest's one sign-in, then the helper's list (ML-06)
+            self.world.shell_calls.append((vm.id, "guestlink.link"))
+            assert isinstance(stdin, bytes)
+            self.world.guest_codes.append((vm.id, stdin))
+            return self.world.helper_fail.get("guestlink.link", ShellResult(0, b"[]\n", False))
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
         command, args = argv[3], list(argv[4:])
         self.world.shell_calls.append((vm.id, command))
@@ -565,6 +570,8 @@ class World:
     """Lima's stderr tail of a failing operation (`LimaError.detail`)."""
     shell_calls: list[tuple[str, str]] = field(default_factory=list)
     helper_fail: dict[str, ShellResult] = field(default_factory=dict)
+    guest_codes: list[tuple[str, bytes]] = field(default_factory=list)
+    """The stdin of every `workvm-guestlink link` (ML-06): VM and the hub's code with its address."""
     volumes: list[tuple[str, int, bytes]] = field(default_factory=list)
     """The openings of each VM's task volume: VM, size and key (`workvm-job crypt`)."""
     started: list[dict[str, Any]] = field(default_factory=list)
