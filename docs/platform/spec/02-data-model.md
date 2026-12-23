@@ -2014,8 +2014,10 @@ audit row.
   - Columns: `id` PK, `org_id` → `org`, `started_by` → `principal`, `direction` CHECK in (`to_org`,`to_user`), `filter` (at most 200 characters), `items` (1 to 200), `done`, `failed`, `created_at`, `updated_at`; index (`org_id`, `created_at` DESC, `id` DESC)
   - Notes: a transfer job of subscriptions between a user and an organization (ADR-1892 §4, hub migration `20261221110000_subscription_transfer`): started by an admin of the organization for its own records, read by every admin; never deleted
 - Table: `subscription_transfer_item`
-  - Columns: (`transfer_id` → `subscription_transfer`, `credential_id`) PK, `from_owner`, `to_owner`, `state` CHECK in (`pending`,`done`,`failed`), `reason` NULL (at most 64 characters), `updated_at`; indexes (`credential_id`), (`to_owner`) WHERE `state = 'pending'`
+  - Columns: (`transfer_id` → `subscription_transfer`, `credential_id`) PK, `from_owner`, `to_owner`, `state` CHECK in (`pending`,`done`,`failed`), `reason` NULL (at most 64 characters), `updated_at`, `further` bool; indexes (`credential_id`), (`to_owner`) WHERE `state = 'pending'`
+  - Notes: its other indexes are (`credential_id`) WHERE `state = 'pending'` (migration `20261223152632_subscription_transfer_item_reservation`), (`credential_id`, `updated_at` DESC) WHERE `state = 'done'` (`20261223155634_subscription_transfer_item_last_done`) and (`to_owner`) WHERE `state = 'pending' AND further` (`20261223172212_subscription_transfer_item_further`)
   - Notes: one record of a transfer job; the client seals the record again under the new owner's key and writes it with the item (`PUT .../items/{subscription}`), which moves the record's mirrors with it; never deleted
+  - Notes: since migration `20261223172212_subscription_transfer_item_further` (ADR-1882 amendment) the trigger `subscription_transfer_item_further` marks an item of a further subscription on insert (`further`), which the bound of a start counts by its own index; the trigger `credential_ends_transfer_items` of `credential` ends the pending items of a deleted record (`failed`, reason `deleted`)
 - Table: `quota_limit`
   - Columns: `owner_id` PK, `at`, `until` NULL, `readable` bool, `device_id`, `fetched_at`
   - Notes: the latest observed limit of an owner's own subscription (`quota.limited`, ADR-081 §6, KOR-50)
@@ -2549,6 +2551,8 @@ wipe never changes the identity (legacy rule).
   - Notes: `failure_detail` text NULL (same migration): for a start refused for capacity the refused resource (`details.capacity`, e.g. `disk`); a parent's `get_subagent_result` names both (`subagents.retries`).
   - Notes: `retry_decided` text NULL CHECK in (`attempt`,`none`) (same migration): the hub's decision about a child refused for capacity, kept once the device first saw it in `refused_children` (the hub lists it while the child's parent has not ended); NULL: not decided yet.
   - Notes: the same runner migration adds `remote_child.retry_of` uuid NULL: for the hub's next attempt of a child a device refused for capacity, the first child of the chain, the session ID the parent holds.
+  - Notes: `held_holder` text NULL (runner migration `20261223180457_session_held_holder`, ADR-1882 amendment): the holder of the session's credential - `entry:<name>`, `owner:<owner ID>` or `owner:<owner ID>:<record ID>`, `relay` -, never a secret.
+  - Notes: `held_holder` is written once a delivery succeeded and, while the value is empty, also before a delivery; it is empty only when the guest provably holds nothing, and NULL when it is unknown (a session provisioned before the migration).
 - Table: `session_question_rule` (ADR-2194, runner migration `20261223111312_session_question_rule`)
   - Columns: `session_id` uuid PK, `reasons` jsonb NULL (CHECK an array), `updated_at` timestamptz default `now()`
   - Notes: per main session of this device, the reasons of the hub's question rule its newest start handed to the guest (`question_rule` of the device state), or NULL when that start handed none; written again by every start, also of a resumed session.
