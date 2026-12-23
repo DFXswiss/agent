@@ -918,6 +918,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "milestone.profile",
                         "milestone.item",
                         "task.worklog",
+                        "task.todo",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -3278,6 +3279,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull_open_history": {"properties": {}, "required": []},
     "read.org.pull_open_list": {"properties": {}, "required": []},
     "read.org.pull_overview": {"properties": {}, "required": []},
+    "read.org.pull_todos": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},
@@ -3561,6 +3563,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.task.operations": {"properties": {}, "required": []},
     "read.task.queue": {"properties": {}, "required": []},
     "read.task.rule_runs": {"properties": {}, "required": []},
+    "read.task.todos": {"properties": {}, "required": []},
     "read.task.transitions": {"properties": {}, "required": []},
     "read.task.watchers": {"properties": {}, "required": []},
     "read.task.worklogs": {"properties": {}, "required": []},
@@ -4409,6 +4412,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "milestone.profile",
                         "milestone.item",
                         "task.worklog",
+                        "task.todo",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -4848,6 +4852,38 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "pulls": [{"type": "integer", "minimum": 0, "maximum": 100}],
         },
         "required": ["event", "reason", "pulls"],
+    },
+    "task.todo_add": {
+        "properties": {
+            "todo_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "position": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "state": [{"type": "string", "enum": ["open", "done", "dropped"]}],
+        },
+        "required": ["todo_id", "position", "state"],
+    },
+    "task.todo_done": {
+        "properties": {
+            "todo_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "position": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "state": [{"type": "string", "enum": ["open", "done", "dropped"]}],
+            "number": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "head_sha": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
+        },
+        "required": ["todo_id", "position", "state", "number", "head_sha"],
+    },
+    "task.todo_drop": {
+        "properties": {
+            "todo_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "position": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "state": [{"type": "string", "enum": ["open", "done", "dropped"]}],
+        },
+        "required": ["todo_id", "position", "state"],
     },
     "task.unlink": {
         "properties": {

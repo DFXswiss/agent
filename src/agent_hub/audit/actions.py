@@ -237,6 +237,12 @@ AUDIT_ACTIONS = frozenset(
         "task.worklog",
         "task.worklog_void",
         "read.task.worklogs",
+        # the to-do list of a task (pull-request-records.md, switch `task_todos`)
+        "task.todo_add",
+        "task.todo_done",
+        "task.todo_drop",
+        "read.task.todos",
+        "read.org.pull_todos",
         "task.due",
         "read.org.topic.timeline",
         "task.model_consent",
