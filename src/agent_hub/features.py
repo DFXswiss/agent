@@ -410,6 +410,12 @@ local CI report's comment (`agent_hub.operations.local_ci_records`), the reader 
 comment with the record of its head, `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` adds `counts` and
 `head_records`, and the routes of `agent_hub.records.routes` exist; off, the field is ignored, the routes answer as
 unknown ones and nothing reads or writes the records."""
+PULL_RECORDS_LOCAL_CI = "pull_records_local_ci"
+"""The record of kind `local_ci` (docs/platform/pull-request-records.md, "The local CI record"), the switch of its kind:
+check H3g stores the local CI record of a report only while `pull_records` and this switch are on
+(`agent_hub.operations.local_ci_records.taken`), and the record alone counts - the report's comment is not posted and
+its readers read the record (`agent_hub.records.device_local_ci`) - only while `records_decide` is on as well. With
+this switch off the local CI report is exactly as before, whatever the other switches say."""
 TASK_TODOS = "task_todos"
 """The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): the table
 `hub.task_todo_item`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`. Behind
@@ -540,6 +546,7 @@ FEATURES = (
     HUB_PULL_FACTS,
     ROUNDS_FROM_HUB,
     PULL_RECORDS,
+    PULL_RECORDS_LOCAL_CI,
     TASK_TODOS,
     FINDING_CLASSES,
     RECORDS_DECIDE,

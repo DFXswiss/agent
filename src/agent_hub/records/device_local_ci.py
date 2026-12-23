@@ -1,14 +1,16 @@
 """`GET /v1/device/core-local-ci/{owner}/{name}/{number}?head=<sha>`: the local CI records of one head of a pull request
 of a core repository, the one read of every place of a device that judges the local CI report while the records decide
-(docs/platform/pull-request-records.md, "The local CI record", switch `records_decide`).
+(docs/platform/pull-request-records.md, "The local CI record", switches `pull_records`, `pull_records_local_ci` and
+`records_decide`).
 
-While the switch `records_decide` is on, the local CI record alone counts for a pull request of a listed coordinated
-core repository: the report's comment is not posted (`agent_hub.operations.local_ci_records`). A device that judges the
-report - the approval gate, which carries the A38 guard's judgment (`agent_runner.github.a38_local_ci`) - then reads
-the records here instead of the comments. The hub decides which records exist; the device judges them against the
-repository's job set as the guard judges a report (`agent_cli.local_ci_gate`, KONZEPT E-76):
+While the switches `pull_records`, `pull_records_local_ci` and `records_decide` are on (`DECIDING`), the local CI record
+alone counts for a pull request of a listed coordinated core repository: the report's comment is not posted
+(`agent_hub.operations.local_ci_records`). A device that judges the report - the approval gate, which carries the A38
+guard's judgment (`agent_runner.github.a38_local_ci`) - then reads the records here instead of the comments. The hub
+decides which records exist; the device judges them against the repository's job set as the guard judges a report
+(`agent_cli.local_ci_gate`, KONZEPT E-76):
 
-- `{records: false, reason}`: the comments decide for the repository, as before - `switch` while `records_decide` is
+- `{records: false, reason}`: the comments decide for the repository, as before - `switch` while one of the switches is
   off (nothing is read), `not_core` for a device of no workgroup of the core organization (`AGENT_HUB_CORE_REPOS_ORG`,
   as `GET /v1/device/core-repos`) or a repository that is no listed coordinated core repository of that organization.
 - `{records: true, head_sha, pull, local_ci}`: the records decide. `pull` is null when the hub keeps no such pull
@@ -16,7 +18,7 @@ repository's job set as the guard judges a report (`agent_cli.local_ci_gate`, KO
   run first (`ran_at`), at most `MAX_RUNS`: each with the time of its run, the base it names, whether the report says
   the repository is private, why it omitted its jobs and its jobs (`agent_hub.records.store.CiFacts`).
 
-**Statements** (ADR-1191): the device's view (`_device_work`), and nothing else while the switch is off; else the
+**Statements** (ADR-1191): the device's view (`_device_work`), and nothing else while a switch is off; else the
 repository by the key `core_repo_listed_name`, the pull request by the key `core_pull_repo_id_number_key` and at most
 `MAX_RUNS` records of the head by the partial index `pull_record_local_ci` (its prefix repository, number and head).
 Nothing is written, no GitHub request is made.
@@ -32,7 +34,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
-from agent_hub.features import RECORDS_DECIDE
+from agent_hub.features import PULL_RECORDS, PULL_RECORDS_LOCAL_CI, RECORDS_DECIDE
 from agent_hub.records import store
 
 Connection = psycopg.Connection[Any]
@@ -41,6 +43,8 @@ SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 MAX_RUNS = 20
 """The most local CI records of one head an answer names, newest run first."""
 REASONS = ("switch", "not_core")
+DECIDING = (PULL_RECORDS, PULL_RECORDS_LOCAL_CI, RECORDS_DECIDE)
+"""The switches under which the local CI record alone counts (`agent_hub.operations.local_ci_records.deciding`)."""
 _REPO = "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL AND coordinated"
 """The listed coordinated core repository of the organization by its name in lower case (`core_repo_listed_name`)."""
 _PULL = "SELECT head_sha FROM hub.core_pull WHERE repo_id = %s AND number = %s"
@@ -76,7 +80,7 @@ def device_local_ci(
     """The answer of the route (module docstring); `asked` is `(owner/name in any case, number, head)` and `switches`
     the hub's features."""
     full_name, number, head = asked
-    if not switches.enabled(RECORDS_DECIDE):
+    if not all(switches.enabled(name) for name in DECIDING):
         return {"records": False, "reason": "switch"}
     org = None if core_org is None else view.org(core_org)
     found = None

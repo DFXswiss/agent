@@ -18,10 +18,10 @@ report under a new operation ID (`duplicate`), the same run under another tag (`
 that, a record of an earlier head (`stale_head`) and one of a pull request the hub keeps no row of (`not_kept`) - every
 single request through the hub app from the client's call to its answer, and at the hub (`agent_hub.http.timing`):
 every request and every statement of the route must hold the bound, no percentile and no second round (ADR-1191 section
-2). Then every execution of the two reads of the records. Both states that store records are measured:
-`pull_records` alone, and `records_decide`, where the same statements answer `post: false` or refuse the registration
-after the dedupe slot. The test prints the figures of the hub call
-inventory. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+2). Then every execution of the two reads of the records. Both states that store records are measured: `pull_records`
+with `pull_records_local_ci`, and `records_decide` as well, where the same statements answer `post: false` or refuse the
+registration after the dedupe slot. The test prints the figures of the hub call inventory. Marked `timing`: CI runs it
+without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

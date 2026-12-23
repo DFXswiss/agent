@@ -1,8 +1,8 @@
 """U-HUB-records (docs/platform/pull-request-records.md, "The local CI record"):
 `GET /v1/device/core-local-ci/{owner}/{name}/{number}?head=<sha>` answers the local CI records of one head of a pull
-request of a core repository while the switch `records_decide` is on (`agent_hub.records.device_local_ci`), so a device
-that judges the local CI report reads the records instead of the comments; while the switch is off it answers that the
-comments decide."""
+request of a core repository while the switches `pull_records`, `pull_records_local_ci` and `records_decide` are on
+(`agent_hub.records.device_local_ci`), so a device that judges the local CI report reads the records instead of the
+comments; while one of them is off it answers that the comments decide."""
 
 from __future__ import annotations
 
@@ -33,6 +33,10 @@ VALUES (gen_random_uuid(), %s, %s, %s, 7, 'local_ci', %s, gen_random_uuid(), gen
 """One local CI record of #7 of a session the test does not need."""
 IN_ADDITION = Switches("dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
 """`pull_records` on, `records_decide` off: the comments decide."""
+KIND_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULL_RECORDS_LOCAL_CI})
+"""`pull_records` and `records_decide` on, the switch of the kind `local_ci` off: the comments decide."""
+NO_PULL_RECORDS = Switches("dev", frozenset(features.FEATURES) - {features.PULL_RECORDS})
+"""`records_decide` and the switch of the kind on, `pull_records` off: the comments decide."""
 
 
 def path(number: int = 7, head: str = SHA, repo_name: str = REPO) -> str:
@@ -120,9 +124,11 @@ def test_at_most_max_runs_records_are_named(ops: Ops, core_org: CoreOrg) -> None
     assert found == sorted(found, key=lambda item: item["ran_at"], reverse=True)
 
 
-@pytest.mark.parametrize("switches", [IN_ADDITION], ids=["records-in-addition"])
+@pytest.mark.parametrize(
+    "switches", [IN_ADDITION, KIND_OFF, NO_PULL_RECORDS], ids=["records-in-addition", "kind-off", "no-pull-records"]
+)
 def test_while_records_decide_is_off_the_comments_decide(ops: Ops, core_org: CoreOrg) -> None:
-    """The switch off: the hub answers `switch` and reads nothing, also for a core repository with records."""
+    """A switch off: the hub answers `switch` and reads nothing, also for a core repository with records."""
     client = ops.fleet.client(ops.device)
     repo_id = repo(ops, REPO.lower())
     core_org(ops.scene.org)

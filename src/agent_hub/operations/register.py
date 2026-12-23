@@ -92,15 +92,15 @@ registration runs in one transaction:
      which a repetition answers. Off, the field is ignored and the registration is decided as before. Decided once
      with H3e, refused after the dedupe slot (H5/H6), so a repeated verdict of the same tag is a `duplicate`;
    - H3g a local CI record (docs/platform/pull-request-records.md, "The local CI record",
-     `agent_hub.operations.local_ci_records`), only while the switch `pull_records` or `records_decide` is on: with
-     `pull_records` alone a `github.comment` whose registration names `local_ci_record` is never refused for it
+     `agent_hub.operations.local_ci_records`), only while the switches `pull_records` and `pull_records_local_ci` are
+     on: without `records_decide` a `github.comment` whose registration names `local_ci_record` is never refused for it
      (records in addition: the report's comment counts); an accepted one stores the record when its facts hold, the
      head is the one the hub keeps, the session's task has a link of the pull request and no record of the same session
      and run exists for the head (step 5), and answers `local_ci_record: {accepted: true}`, else the reason it stored
-     none (`local_ci_record: {refused}`). With `records_decide` the record alone counts for a core repository: every
-     reason but `not_core` is `rejected` with `params_invalid`, refused after the dedupe slot like H3f, and a stored
-     record answers `local_ci_record: {accepted: true, post: false}`, so the runner posts no comment. The audit row of
-     the decision keeps what H3g decided (`local_ci_record`), which a repetition answers. Decided once with H3f;
+     none (`local_ci_record: {refused}`). With `records_decide` as well the record alone counts for a core repository:
+     every reason but `not_core` is `rejected` with `params_invalid`, refused after the dedupe slot like H3f, and a
+     stored record answers `local_ci_record: {accepted: true, post: false}`, so the runner posts no comment. The audit
+     row of the decision keeps what H3g decided (`local_ci_record`), which a repetition answers. Decided once with H3f;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -1249,7 +1249,7 @@ def _device_facts(
     """The features the parent's device announced (one statement with its runner version), the request as the hub
     decides it (`_review_fallback`, ADR-1882 amendment of 2026-12-23), the decision of H3e (`_ready_decision`) and the
     one of H3f (`review_records.decide`, a review record, only with `pull_records`) or of H3g
-    (`local_ci_records.decide`, a local CI record with the runner version read here, with either records switch), each
+    (`local_ci_records.decide`, a local CI record with the runner version read here, with `pull_records_local_ci`), each
     decided once and reused for the refusal and the answer (ADR-1191)."""
     announced, running = features_and_version(connection, parent.device_id)
     decided = _review_fallback(connection, request, task, parent, now=now, announced=announced)

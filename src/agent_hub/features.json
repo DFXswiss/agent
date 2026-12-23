@@ -497,6 +497,14 @@
         "local": false
       }
     },
+    "pull_records_local_ci": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "task_todos": {
       "environments": {
         "dev": false,

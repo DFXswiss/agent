@@ -1,10 +1,10 @@
 """U-HUB-operations (docs/platform/pull-request-records.md, "The local CI record"): check H3g of
 `POST /v1/device/operations` - the local CI record of a `github.comment` that posts a local CI report, named in clear by
 the runner beside the sealed parameters (`local_ci_record`), checked and stored by the hub in the accepting transaction.
-The three states of the switches: both off, the field is ignored and every registration is decided and answered as
-before; `pull_records` on, the record is stored beside the comment and no reason of H3g refuses the comment;
-`records_decide` on, the record alone counts - a stored one answers that no comment is posted, and every reason but
-`not_core` refuses the registration."""
+The three states of the switches: `pull_records` or the switch of the kind, `pull_records_local_ci`, off, the field is
+ignored and every registration is decided and answered as before, whatever `records_decide` says; both on, the record
+is stored beside the comment and no reason of H3g refuses the comment; `records_decide` on as well, the record alone
+counts - a stored one answers that no comment is posted, and every reason but `not_core` refuses the registration."""
 
 from __future__ import annotations
 
@@ -44,15 +44,23 @@ DUPLICATE = ("duplicate", None, None, False)
 ALONE = ("accepted", None, {"accepted": True, "post": False}, False)
 """A record stored while the record alone counts: the runner posts no comment."""
 DECIDING = Switches("dev", frozenset(features.FEATURES))
-"""`records_decide` on (with `pull_records`): the record alone counts."""
+"""`records_decide` on (with `pull_records` and `pull_records_local_ci`): the record alone counts."""
+KIND_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULL_RECORDS_LOCAL_CI})
+"""`pull_records` and `records_decide` on, the switch of the kind off: the local CI report is as before."""
+NO_PULL_RECORDS = Switches("dev", frozenset(features.FEATURES) - {features.PULL_RECORDS})
+"""`records_decide` and the switch of the kind on, `pull_records` off: no record is stored, the report is as before."""
+AS_BEFORE = [RECORDS_OFF, KIND_OFF, NO_PULL_RECORDS]
+"""Every state in which the local CI report is exactly as before."""
 UNREADABLE = {"repo": REPO, "number": 7, "unreadable": True}
 """The field of a report whose machine block the runner cannot read."""
 in_addition = pytest.mark.parametrize("switches", [IN_ADDITION], ids=["records-in-addition"])
-records_off = pytest.mark.parametrize("switches", [RECORDS_OFF], ids=["records-off"])
 records_decide = pytest.mark.parametrize("switches", [DECIDING], ids=["records-decide"])
 three_states = pytest.mark.parametrize(
-    "switches", [RECORDS_OFF, IN_ADDITION, DECIDING], ids=["records-off", "records-in-addition", "records-decide"]
+    "switches",
+    [*AS_BEFORE, IN_ADDITION, DECIDING],
+    ids=["records-off", "kind-off", "no-pull-records", "records-in-addition", "records-decide"],
 )
+as_before = pytest.mark.parametrize("switches", AS_BEFORE, ids=["records-off", "kind-off", "no-pull-records"])
 
 
 def facts(**change: Any) -> dict[str, Any]:
@@ -249,10 +257,10 @@ def test_an_omitted_run_without_jobs_is_recorded_and_passes(ops: Ops) -> None:
     assert (ci["omitted"], ci["passed"], ci["jobs"]) == ("markdown", True, [])
 
 
-@records_off
+@as_before
 def test_with_the_switch_off_the_field_is_ignored_and_nothing_is_stored(ops: Ops) -> None:
-    """While `pull_records` is off the comment is decided and answered as before, with or without the field, and its
-    audit row names nothing of H3g."""
+    """While `pull_records` or `pull_records_local_ci` is off the comment is decided and answered as before, with or
+    without the field and whatever `records_decide` says, and its audit row names nothing of H3g."""
     task, session = ops.session()
     seed(ops, task)
     body = report(ops, session)
@@ -328,16 +336,16 @@ def test_with_records_decide_a_repository_outside_the_core_keeps_its_comment(ops
 
 @three_states
 def test_an_unreadable_report_in_the_three_states(ops: Ops, switches: Switches) -> None:
-    """A report whose machine block the runner cannot read: ignored while both switches are off, a comment without a
-    record with `pull_records`, refused while the record alone counts."""
+    """A report whose machine block the runner cannot read: ignored while the hub takes no local CI record, a comment
+    without a record while it takes them, refused while the record alone counts."""
     task, session = ops.session()
     seed(ops, task)
     body = ops.request(session, TYPE)
     body["local_ci_record"] = dict(UNREADABLE)
-    if switches.enabled(features.RECORDS_DECIDE):
+    if local_ci_records.deciding(switches):
         expected = rejected("ci_facts")
     else:
-        expected = stored_none("ci_facts") if switches.enabled(features.PULL_RECORDS) else PLAIN
+        expected = stored_none("ci_facts") if local_ci_records.taken(switches) else PLAIN
     assert told(ops.register(body).json()) == expected
     assert records(ops) == []
 
@@ -489,6 +497,17 @@ def test_the_runner_reads_the_answers_while_the_record_alone_counts(ops: Ops) ->
     unreadable["local_ci_record"] = dict(UNREADABLE)
     assert parse_decision(ops.register(unreadable).json()).ci_refused == "ci_facts"
     assert not runner_ci.alone(runner_ci.kept(True, None))
+
+
+def test_the_switch_of_the_kind_takes_and_decides_with_the_records_switches() -> None:
+    """`pull_records_local_ci` is a switch of its own, off without the file: the hub takes local CI records only with
+    `pull_records`, and the record alone counts only with `records_decide` as well."""
+    assert features.PULL_RECORDS_LOCAL_CI == "pull_records_local_ci"
+    assert features.PULL_RECORDS_LOCAL_CI in features.FEATURES
+    assert not features.OFF.enabled(features.PULL_RECORDS_LOCAL_CI)
+    found = [(local_ci_records.taken(state), local_ci_records.deciding(state)) for state in (*AS_BEFORE, IN_ADDITION)]
+    assert found == [(False, False)] * 3 + [(True, False)]
+    assert (local_ci_records.taken(DECIDING), local_ci_records.deciding(DECIDING)) == (True, True)
 
 
 def test_the_reasons_and_bounds_are_those_of_the_contracts_and_the_store() -> None:

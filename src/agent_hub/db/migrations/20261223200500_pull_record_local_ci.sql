@@ -2,7 +2,7 @@
 -- requires: 20261223134000_pull_records
 --
 -- The kind `local_ci` of `hub.pull_record` records the local CI report of a head, given by the session that ran the
--- tests, in addition to its comment while the switch `pull_records` is on (`agent_hub.operations.local_ci_records`).
+-- tests, while the switches `pull_records` and `pull_records_local_ci` are on (`agent_hub.operations.local_ci_records`).
 -- Its facts are clear columns of the record's row, set exactly on a `local_ci` record and NULL on every other kind,
 -- so no new table and no new bound: the row's history (append-only), its bound and the backup keep them with the row.
 -- They are what the report's machine block states (`agent_cli.local_ci`), never a command, a job's name or a file:

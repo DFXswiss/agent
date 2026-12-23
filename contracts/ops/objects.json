@@ -1120,7 +1120,7 @@
           "additionalProperties": false
         },
         "local_ci_record": {
-          "description": "only for a local CI report of schema dfx-local-ci/v2 whose registration named its clear facts, toward a hub whose switch pull_records or records_decide is on (docs/platform/pull-request-records.md, \"The local CI record\", check H3g): accepted - the hub stored the local CI record; with posted false the record alone counts (records_decide) and no comment was posted, so the result names no comment_id and url; refused - it stored none, the report stays a comment alone, with the sentence local_ci_record=<reason>: ...",
+          "description": "only for a local CI report of schema dfx-local-ci/v2 whose registration named its clear facts, toward a hub whose switches pull_records and pull_records_local_ci are on (docs/platform/pull-request-records.md, \"The local CI record\", check H3g): accepted - the hub stored the local CI record; with posted false the record alone counts (records_decide) and no comment was posted, so the result names no comment_id and url; refused - it stored none, the report stays a comment alone, with the sentence local_ci_record=<reason>: ...",
           "oneOf": [
             {
               "type": "object",

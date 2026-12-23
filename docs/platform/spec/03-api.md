@@ -5682,7 +5682,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `GET /v1/device/core-local-ci/{owner}/{name}/{number}?head=<sha>` **(pull request records, the local CI record)**
   - Right: device:wg
   - Request → Response: `head` (the head the device judges) → `{records:false,reason}` or `{records:true,head_sha,pull:{number,head_sha}|null,local_ci:[{ran_at,base_sha,private,omitted,jobs:[{id,result,exit_code,duration_ms,timeout_ms}]}]}`.
-    `reason` `switch` while `records_decide` is off (nothing is read), `not_core` for a device of no workgroup of the core organization or a repository that is no listed coordinated core repository; the comments decide then.
+    `reason` `switch` while `pull_records`, `pull_records_local_ci` or `records_decide` is off (nothing is read), `not_core` for a device of no workgroup of the core organization or a repository that is no listed coordinated core repository; the comments decide then.
     Otherwise the local CI records of the head, newest run first, at most 20, by the partial index `pull_record_local_ci` (`agent_hub.records.device_local_ci`); `pull` null when the hub keeps no such pull request.
     The approval gate reads it while the records decide (`agent_runner.github.a38_local_ci`) and judges the records instead of the author's report comment (docs/platform/pull-request-records.md, "The local CI record").
     A malformed owner, name or number is `404 not_found`, a missing or malformed `head` `400 request_invalid`.
@@ -6406,7 +6406,7 @@ The audit row of the decision keeps what H3f decided (detail `review_record`: `a
 decided nothing, also when an earlier check refused with the same code), and a repetition answers exactly that, read
 with the audit row the repetition reads anyway.
 The verdict's result names it for the session (`review_record:{accepted:true}` or `{refused,message}`).
-H3g, the local CI record of a `github.comment` that posts a local CI report (docs/platform/pull-request-records.md, "The local CI record"; `agent_hub.operations.local_ci_records`), is decided only while the switch `pull_records` or `records_decide` is on, else the field is ignored and the registration is decided and answered as before.
+H3g, the local CI record of a `github.comment` that posts a local CI report (docs/platform/pull-request-records.md, "The local CI record"; `agent_hub.operations.local_ci_records`), is decided only while the switches `pull_records` and `pull_records_local_ci` are on, else the field is ignored and the registration is decided and answered as before.
 A runner names `local_ci_record:{repo,number,head_sha,base_sha,ran_at,private,omitted?,jobs:[{id,result,exit_code,duration_ms,timeout_ms}]}` for a report of schema `dfx-local-ci/v2`, sent only to a hub with `limits.api` 13 (the device state's `limits.api` is 13 since this change); on any other type or a registration that did not pass the local checks it is `400 request_invalid`.
 For a report it cannot carry the runner names `local_ci_record:{repo,number,unreadable:true}`, so the hub knows that the comment is a report.
 The hub checks, before anything is written, in indexed statements of one pull request: a listed, coordinated core repository (else `not_core`), a readable report within the closed lists and limits of `agent_hub.records.lists` (else `ci_facts`) and a row of the pull request (else `not_kept`).

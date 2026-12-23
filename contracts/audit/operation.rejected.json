@@ -87,7 +87,7 @@
         "not_linked",
         "local_ci_recorded"
       ],
-      "description": "github.comment of a local CI report rejected params_invalid by check H3g while the hub's switch records_decide is on and the record alone counts (docs/platform/pull-request-records.md, \"The local CI record\"): the reason; nothing was stored or posted; a repetition of the registration answers it; missing for every other registration"
+      "description": "github.comment of a local CI report rejected params_invalid by check H3g while the hub's switches pull_records, pull_records_local_ci and records_decide are on and the record alone counts (docs/platform/pull-request-records.md, \"The local CI record\"): the reason; nothing was stored or posted; a repetition of the registration answers it; missing for every other registration"
     }
   },
   "required": [

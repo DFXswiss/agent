@@ -2,9 +2,9 @@
 
 The concept is [pull request records](../../docs/platform/pull-request-records.md), section "The local CI record".
 
-Additive contract change (ADR-027 section 3) behind the feature switches `pull_records` and `records_decide` (`src/agent_hub/features.json`, both off).
-While both switches are off the hub ignores the new field, stores no record, and every existing answer stays as it was.
-With `pull_records` on the record is stored beside the report comment; with `records_decide` on the record alone counts and the comment is not posted (owner decision of 2026-12-23: one hard switch, no comparison of comment and record).
+Additive contract change (ADR-027 section 3) behind the feature switches `pull_records`, `pull_records_local_ci` (the switch of the kind) and `records_decide` (`src/agent_hub/features.json`, all off).
+While `pull_records` or `pull_records_local_ci` is off the hub ignores the new field, stores no record, and every existing answer stays as it was.
+With `pull_records` and `pull_records_local_ci` on the record is stored beside the report comment; with `records_decide` on as well the record alone counts and the comment is not posted (owner decision of 2026-12-23: one hard switch, no comparison of comment and record).
 
 ## Added
 
@@ -14,8 +14,8 @@ With `pull_records` on the record is stored beside the report comment; with `rec
   - It is sent only towards a hub with `limits.api` 13 or more; it names no command, no job name and no file.
 - Contract: `api/device-operations.response.json`
   - Added: `local_ci_record` of an accepted registration: `{accepted: true}` when the hub stored the record, `{accepted: true, post: false}` when it stored it while the record alone counts (the device posts no comment), `{refused: <reason>}` when it stored none.
-  - The reasons: `not_core`, `ci_facts`, `not_kept`, `stale_head`, `not_linked`, `local_ci_recorded`; while only `pull_records` is on none of them refuses the comment.
-  - Added: `local_ci_record: {refused}` of a rejected registration, while `records_decide` is on, for every reason but `not_core`.
+  - The reasons: `not_core`, `ci_facts`, `not_kept`, `stale_head`, `not_linked`, `local_ci_recorded`; while `records_decide` is off none of them refuses the comment.
+  - Added: `local_ci_record: {refused}` of a rejected registration, while the record alone counts, for every reason but `not_core`.
 - Contract: `audit/operation.accepted.json`
   - Added: the optional detail `local_ci_record`, what check H3g decided: `accepted`, `recorded` (stored while the record alone counts) or one of the reasons above.
 - Contract: `audit/operation.rejected.json`
@@ -27,6 +27,8 @@ With `pull_records` on the record is stored beside the report comment; with `rec
 - Contract: `api/device-core-local-ci.request.json` and `api/device-core-local-ci.response.json`, route `GET /v1/device/core-local-ci/{owner}/{name}/{number}?head=<sha>` (`api/INDEX.json`).
   - `{records: false, reason}` (`switch`, `not_core`) where the comments decide, or `{records: true, head_sha, pull, local_ci: [{ran_at, base_sha, private, omitted, jobs}]}`, at most 20 records, newest run first.
 - Contract: `audit/read.device.core_local_ci.json` and the audit action `read.device.core_local_ci` (`enums/audit-actions.json`).
+- Contract: `api/config.response.json`
+  - Added: the feature `pull_records_local_ci`, the switch of the kind `local_ci`, off.
 
 ## Hub
 

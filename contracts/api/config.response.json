@@ -403,6 +403,10 @@
           "type": "boolean",
           "description": "docs/platform/pull-request-records.md, records in addition: the hub stores the record of a review beside the comment and the page shows the reviews; the tables exist, nothing writes them yet and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "pull_records_local_ci": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, the local CI record: with pull_records the hub stores the local CI record of a report beside its comment, with records_decide as well the record alone counts and the comment is not posted; off, the local CI report is as before; absent from a hub older than the feature, which a client reads as off"
+        },
         "task_todos": {
           "type": "boolean",
           "description": "docs/platform/pull-request-records.md, the to-do list of a task: its table and count exist, nothing writes them yet and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"

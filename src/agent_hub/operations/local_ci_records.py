@@ -1,6 +1,6 @@
 """The local CI record of a `github.comment` that posts a local CI report (docs/platform/pull-request-records.md, "The
-local CI record"; check H3g of `agent_hub.operations.register`), behind the switches `pull_records` and
-`records_decide`.
+local CI record"; check H3g of `agent_hub.operations.register`), behind the switch of its kind,
+`pull_records_local_ci`, together with `pull_records` (`taken`) and `records_decide` (`deciding`).
 
 The session that ran the tests posts its local CI report with `github.comment` (`agent a38 run`, marker
 `DFX-LOCAL-CI:v1`). Its runner reads the report's machine block (`agent_cli.local_ci`) and names its clear facts beside
@@ -13,9 +13,10 @@ registering device as it keeps it (`hub.device.runner_version`, read with the de
 A report whose machine block the runner cannot read names only `{repo, number, unreadable: true}` (`Unreadable`), so
 the hub knows that the comment is a report.
 
-While both switches are off the hub ignores the field: every registration is decided and answered as before. While
-either is on, `decide` checks the field of a registration that passed the local checks, in this order, before anything
-is written (ADR-1191: one statement by key or one bounded index range each, no call to GitHub):
+While `pull_records` or `pull_records_local_ci` is off the hub ignores the field: every registration is decided and
+answered as before, whatever `records_decide` says. While both are on, `decide` checks the field of a registration that
+passed the local checks, in this order, before anything is written (ADR-1191: one statement by key or one bounded index
+range each, no call to GitHub):
 
 - the repository is no listed, coordinated core repository of the task's organization: `not_core`;
 - the report is unreadable, or the facts break the closed lists and limits of the columns
@@ -26,18 +27,18 @@ is written (ADR-1191: one statement by key or one bounded index range each, no c
 - a local CI record of the same session and run (`ran_at`) exists for the head (`pull_record_local_ci`):
   `local_ci_recorded`.
 
-While only `pull_records` is on, every reason refuses nothing: the report's comment is the one that counts, so a record
+While `records_decide` is off, every reason refuses nothing: the report's comment is the one that counts, so a record
 the hub cannot store never holds the report. The comment is decided as without the field and, accepted, answers the
 reason (`local_ci_record: {refused}`), so the session knows that no record was stored; an accepted one with a record
 stores it (`agent_hub.operations.review_records.record`, step 5) and answers `local_ci_record: {accepted: true}`.
 
-While `records_decide` is on, the record alone counts for a core repository (`CiDecision.alone`): the report's comment
-is never posted. An accepted registration with a record stores it and answers `local_ci_record: {accepted: true, post:
-false}` (`ALONE`), and the runner posts nothing (`agent_runner.github.comments`). Every reason but `not_core`
-(`ALONE_REFUSING`) refuses the registration (`rejected` with `params_invalid`, `refusal`) and answers it, so nothing is
-posted and nothing is stored: a report that cannot become a record counts for nothing. `not_core` keeps the comment,
-as before: the records decide only for a listed coordinated core repository. A reader takes the record instead of the
-comment (`agent_hub.records.device_local_ci`).
+While `records_decide` is on as well (`deciding`), the record alone counts for a core repository (`CiDecision.alone`):
+the report's comment is never posted. An accepted registration with a record stores it and answers `local_ci_record:
+{accepted: true, post: false}` (`ALONE`), and the runner posts nothing (`agent_runner.github.comments`). Every reason
+but `not_core` (`ALONE_REFUSING`) refuses the registration (`rejected` with `params_invalid`, `refusal`) and answers it,
+so nothing is posted and nothing is stored: a report that cannot become a record counts for nothing. `not_core` keeps
+the comment, as before: the records decide only for a listed coordinated core repository. A reader takes the record
+instead of the comment (`agent_hub.records.device_local_ci`).
 
 The decision is a `Decision` of the review record (`kind` `local_ci`, `CiDecision`), so the registration carries both
 kinds by one path; its outcome is kept in the detail `local_ci_record` of the registration's audit row, which a
@@ -47,7 +48,7 @@ the comment counts the record is in addition, and while the record counts there 
 
 The record is what the session ran, not what the guard counts: the guard's own rules - the job set of
 `.github/a38.json`, the order to Review 1 - apply to the record where a reader takes it
-(`agent_cli.local_ci_gate`). While only `pull_records` is on, the report gate of the comment
+(`agent_cli.local_ci_gate`). While the record does not decide, the report gate of the comment
 (`agent_runner.github.a38_report`) runs when the comment is posted, after the registration, and a refused comment
 leaves its record.
 """
@@ -64,7 +65,7 @@ from pydantic import Field, StringConstraints
 
 from agent_hub.auth.fields import Strict
 from agent_hub.errors import HubError
-from agent_hub.features import PULL_RECORDS, RECORDS_DECIDE, Switches
+from agent_hub.features import PULL_RECORDS, PULL_RECORDS_LOCAL_CI, RECORDS_DECIDE, Switches
 from agent_hub.operations import review_records
 from agent_hub.records import lists, store
 
@@ -145,8 +146,13 @@ class CiDecision(review_records.Decision):
 
 
 def taken(switches: Switches) -> bool:
-    """The hub decides local CI records: `pull_records` or `records_decide` is on."""
-    return switches.enabled(PULL_RECORDS) or switches.enabled(RECORDS_DECIDE)
+    """The hub decides local CI records: `pull_records` and the switch of the kind, `pull_records_local_ci`, are on."""
+    return switches.enabled(PULL_RECORDS) and switches.enabled(PULL_RECORDS_LOCAL_CI)
+
+
+def deciding(switches: Switches) -> bool:
+    """The local CI record alone counts: `records_decide` is on as well as the switches of `taken`."""
+    return taken(switches) and switches.enabled(RECORDS_DECIDE)
 
 
 def decide(
@@ -163,11 +169,11 @@ def decide(
     now: datetime,
 ) -> CiDecision | None:
     """The decision of check H3g (module docstring), None for every other type, for a registration without
-    `local_ci_record` and while both switches are off."""
+    `local_ci_record` and while the hub does not take local CI records (`taken`)."""
     if operation_type != TYPE or facts is None or not taken(switches):
         return None
     found = _decide(connection, facts, org=org, wg=wg, task=task, session=session, running=running, now=now)
-    return CiDecision(reason=found.reason, record=found.record, kind=KIND, alone=switches.enabled(RECORDS_DECIDE))
+    return CiDecision(reason=found.reason, record=found.record, kind=KIND, alone=deciding(switches))
 
 
 def refusal(decision: review_records.Decision | None) -> tuple[str, str] | None:
