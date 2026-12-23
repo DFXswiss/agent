@@ -1159,9 +1159,9 @@ def test_a_device_that_may_not_write_for_the_organization_takes_no_lock_of_it(de
 def test_a_device_write_that_waited_for_a_demotion_of_the_requesting_admin_is_refused(desk: Any) -> None:
     """The device's write of the organization's record answering an admin's `program.login`
     (`PUT /v1/device/credentials/{org}/openai_subscription`) is authorized under the owner's lock
-    (`records.lock_owner` first, then the writer, the request and its admin): a demotion of the requesting admin holds
-    the organization's row and commits while the write waits behind it (shown in `pg_locks`), and the write is refused
-    - no record of the organization is stored."""
+    (`writer` first, then `records.lock_owner`, then the writer, the request and its admin again): a demotion of the
+    requesting admin holds the organization's row and commits while the write waits behind it (shown in `pg_locks`),
+    and the write is refused - no record of the organization is stored."""
     import threading  # noqa: PLC0415
     import time  # noqa: PLC0415
 
