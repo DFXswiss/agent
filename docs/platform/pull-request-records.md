@@ -59,7 +59,7 @@ https://agent.dfx.swiss/github/DFXswiss/agent/pull/2029
 - The line is the address alone, without a label, so GitHub renders it as a link.
   The host is the public address of the hub that coordinates the repository.
 - The number exists only after GitHub created the pull request.
-  The component that sends the creation to GitHub therefore writes the text a second time, with the line, as part of the same job; a session never writes the line itself.
+  The component that sends the creation to GitHub, today the runner (`agent_runner.github.pulls`), therefore writes the text a second time, with the line, as part of the same operation; a session never writes the line itself.
 - A later change of the text keeps the line: the same component puts it first whatever the session sent.
 - A pull request a person opened on GitHub directly gets the line by a job the hub starts when the `opened` delivery arrives.
 - The rule for pull request texts ([pull request text sections](adr/702-pull-request-text-sections.md), `CONTRIBUTING.md` "Pull request text") is amended: the line stands before the summary and counts for no limit.
@@ -91,8 +91,9 @@ A record has two halves.
 
 ### How a review is recorded
 
-- The platform already has the operation `review.verdict`: a session gives a verdict for a repository, a number and a head, with sealed text, and the hub keeps who gave it.
-  It is extended; no second operation appears.
+- The platform already has the operation `review.verdict`: a session gives a verdict for a repository, a number and a head, with sealed text.
+  Its parameters and its result are sealed for the hub today, so the hub knows that a verdict was given and by which session, and nothing of what it says (`agent_hub.mergepolicy.constraints`).
+  It is extended by the clear half; no second operation appears.
 - The registration of the operation carries the clear facts beside the sealed parameters, as the registration of a review comment carries them today ([one review comment per head](adr/1145-one-review-comment-per-head.md)).
   The hub checks them: the head is the head it keeps for the pull request, the session may review this pull request, and no other review record of the same run exists for the head.
 - In the transaction that accepts the registration the hub writes the record row, one row per finding, the row of `hub.core_review` and the review columns of `hub.core_pull`.
