@@ -173,6 +173,7 @@ from agent_guest import (
     skills,
     tmux,
     toolsready,
+    turn_rules,
 )
 from agent_guest.clock import iso_ms
 from agent_guest.codex_stdio import CodexStdioSession, FailureCode, ThreadConfig
@@ -1415,6 +1416,8 @@ class SessionManager:
         if not accepted:
             return
         submitted = normalise(text)
+        # the scope of a person's instruction for the early-stop rule, as the first program's hook sets it (#2194)
+        turn_rules.prompt_accepted(self.context, self._meta(session_id), session_id, submitted, speaker)
         if speaker is not None:
             submitted = f"{submitted}\n\n{speaker}"
         if running is not None and running.start.resume is not None and not running.noticed:
@@ -1430,7 +1433,12 @@ class SessionManager:
             if session is not None and session.state not in ENDED_STATES:
                 self._fail(session, "agent_exited")
             raise OSError("Codex turn failed")
-        self._codex_idle(session_id)
+        if result.failure is not None:
+            self._codex_idle(session_id)  # an interrupted turn: no final text to read
+            return
+        # a successful turn's final text against the hub's rules, as the first program's `Stop` reads it (#2194)
+        final = _final_text(result)
+        self._codex_idle(session_id, *turn_rules.turn_ended(self.context, self._meta(session_id), session_id, final))
 
     def _hand_over(self, session_id: str, prompt: tuple[str, str], running: _CodexRunning) -> None:
         """(Under the lock.) A registered prompt that the stopped worker ``running`` had taken but did not run: in
@@ -1446,13 +1454,21 @@ class SessionManager:
             current.queued.add(prompt[0])
             _put_first(current.prompts, prompt)
 
-    def _codex_idle(self, session_id: str) -> None:
+    def _codex_idle(self, session_id: str, moved: int | None = None, early: dict[str, Any] | None = None) -> None:
+        """``working`` -> ``idle`` after a turn of a piped program, with the version of the moved-target rule its final
+        text matched (``moved_target``) and the early stop it ended with (``early_stop``), as ``control.mark_idle``
+        names them for the first program."""
         with self.context.journal.transaction() as db:
             session = self.context.state.session(session_id)
             if session is None or session.state != "working":
                 return
             self.context.state.save_session(_with_state(session, "idle"), db)
-            self.context.journal.insert(db, "session.state", self._codex_state_body(session, "idle"), session_id)
+            body = self._codex_state_body(session, "idle")
+            if moved is not None:
+                body["moved_target"] = moved
+            if early is not None:
+                body["early_stop"] = early
+            self.context.journal.insert(db, "session.state", body, session_id)
 
     def submit_codex(self, session_id: str, prompt_id: str, text: str) -> bool:
         """Queue one already-registered prompt for the selected Codex session."""
@@ -2546,6 +2562,16 @@ def _with_state(session: Session, state: str) -> Session:
         claude_session_id=session.claude_session_id,
         created_at=session.created_at,
     )
+
+
+def _final_text(result: Any) -> str | None:
+    """The final text of a successful turn of a piped program: the text of its ``session.output`` record (the answer
+    the program streamed, ``codex_stdio``, ``antigravity_runtime``); None without one."""
+    record = result.record
+    if record is None or record.kind != "session.output":
+        return None
+    text = record.body.get("text")
+    return text if isinstance(text, str) else None
 
 
 # -- extension points and process-wide access -----------------------------------------------------------------

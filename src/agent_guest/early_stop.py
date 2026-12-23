@@ -8,12 +8,14 @@ it to a main session with its start (`sessions-create.request.json#/properties/e
 meta). The control process applies
 it twice, and nothing of either text leaves the guest:
 
-1. when a prompt is accepted (`note_prompt`, from `control_routes/prompts.py`): a prompt whose sender line is the
+1. when a prompt is accepted (`note_prompt`, through `agent_guest.turn_rules` from the first program's hook and from
+   the piped programs' worker, which accepts its prompts itself): a prompt whose sender line is the
    platform's (`platform`) changes nothing; every other prompt - an instruction of a person, or text typed into the
    pane - sets the session's scope: `ONLY` when it asks only for an answer, a plan or a stop (`asks_only`), else
    `WORK`. The scope lives in the control process only (`Scopes`): after a restart of it a session has none until the
    next instruction of a person, and is not reported until then;
-2. at the end of a turn of a main session (`Stop`, never `StopFailure`; `matched`, from `control_routes/control.py`)
+2. at the end of a successful turn of a main session (`Stop`, never `StopFailure`, or a piped program's completed turn;
+   `matched`, through `agent_guest.turn_rules`)
    whose scope is `WORK`: the cause of an early stop in the final text (`cause`) - the `session.state idle` record then
    names `early_stop {rule, cause}`, the rule's version and the kind, never the text. A turn end the moved-target rule
    matched names only that (`agent_guest.moved_target`): its own answer continues the session.

@@ -47,7 +47,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Any
 
-from agent_guest import contexts, delivery, early_stop, moved_target, registry, sessions, tmux
+from agent_guest import contexts, delivery, registry, sessions, tmux, turn_rules
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import turns
@@ -187,36 +187,6 @@ def mark_idle(
     return True
 
 
-def _moved_target(context: ControlContext, session_id: str, final_text: str | None) -> int | None:
-    """The version of the hub's moved-target rule the final text of a main session's turn matches
-    (``agent_guest.moved_target``, ADR-1316 D-5); None for a subagent, a session started without a rule, a turn without
-    a final text or one that does not match. A rule that cannot be applied changes nothing about the turn's end."""
-    if final_text is None or _subagent(context, session_id):
-        return None
-    try:
-        return moved_target.matches(moved_target.rule_of(sessions.manager(context)._meta(session_id)), final_text)
-    except Exception:  # the end of the turn never fails for the check
-        sys.stderr.write("agent-guest-control: moved-target check failed\n")
-        traceback.print_exc(file=sys.stderr)
-        return None
-
-
-def _early_stop(context: ControlContext, session_id: str, final_text: str | None) -> dict[str, Any] | None:
-    """The early stop the final text of a main session's turn ends with, ``{rule, cause}`` (``agent_guest.early_stop``,
-    pull request #2194); None for a subagent, a session started without the rule, a turn without a final text, one
-    whose last instruction of a person asked only for an answer, a plan or a stop, or one that ends no early stop. A
-    rule that cannot be applied changes nothing about the turn's end."""
-    if final_text is None or _subagent(context, session_id):
-        return None
-    try:
-        rule = early_stop.rule_of(sessions.manager(context)._meta(session_id))
-        return early_stop.matched(context, rule, session_id, final_text)
-    except Exception:  # the end of the turn never fails for the check
-        sys.stderr.write("agent-guest-control: early-stop check failed\n")
-        traceback.print_exc(file=sys.stderr)
-        return None
-
-
 def subagent_stop_handlers() -> list[SubagentStop]:
     """``SUBAGENT_STOP`` of every ``control_routes`` module (a sequence of callables), in module order."""
     found: list[SubagentStop] = []
@@ -229,9 +199,7 @@ def subagent_stop_handlers() -> list[SubagentStop]:
 
 
 def _subagent(context: ControlContext, session_id: str) -> bool:
-    identity = sessions.manager(context)._meta(session_id).get("identity")
-    depth = identity.get("depth") if isinstance(identity, dict) else None
-    return type(depth) is int and depth > 0
+    return turn_rules.subagent(sessions.manager(context)._meta(session_id))
 
 
 def turn_ended(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -251,9 +219,10 @@ def turn_ended(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     ):
         raise StateError("request_invalid")
     turns.close(context, session_id)
-    matched = _moved_target(context, session_id, final_text)
-    # a turn end the moved-target rule matched gets that answer alone (ADR-497); only another one can be an early stop
-    early = _early_stop(context, session_id, final_text) if matched is None else None
+    # the same reading as the piped programs' worker (`agent_guest.turn_rules`): a turn end the moved-target rule
+    # matched gets that answer alone (ADR-497); only another one can be an early stop
+    meta = sessions.manager(context)._meta(session_id)
+    matched, early = turn_rules.turn_ended(context, meta, session_id, final_text)
     ended = mark_idle(context, session_id, claude_session_id, stop_error, matched, early=early)
     if ended and not failed and _subagent(context, session_id):
         _subagent_stopped(context, session_id, subagent_stop_handlers())
