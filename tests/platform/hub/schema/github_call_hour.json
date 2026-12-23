@@ -1,0 +1,24 @@
+{
+  "columns": [
+    ["identity", "text"],
+    ["resource", "text"],
+    ["hour", "timestamp with time zone"],
+    ["kind", "text"],
+    ["endpoint", "text"],
+    ["outcome", "text"],
+    ["calls", "bigint"]
+  ],
+  "primary_key": ["identity", "resource", "hour", "kind", "endpoint", "outcome"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the breakdown per caller, endpoint, outcome and task (ADR-1914 addendum, 20261221151507_github_breakdown)"
+    ],
+    "primary_key": [
+      "ADR-1914 addendum"
+    ],
+    "writer": [
+      "only added to (E-66, ADR-1914 addendum, 20261221151507_github_breakdown)"
+    ]
+  }
+}

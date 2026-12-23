@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["identity", "text"],
+    ["resource", "text"],
+    ["hour", "timestamp with time zone"],
+    ["task_id", "uuid"],
+    ["calls", "bigint"]
+  ],
+  "primary_key": ["identity", "resource", "hour", "task_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "primary_key": [
+      "ADR-1914 addendum"
+    ],
+    "writer": [
+      "only added to (E-66, ADR-1914 addendum, 20261221151507_github_breakdown)"
+    ]
+  }
+}

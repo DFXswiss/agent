@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["day", "date"],
+    ["version", "text"],
+    ["view", "text"],
+    ["reports", "bigint"],
+    ["blocks", "bigint"],
+    ["blocked_ms", "bigint"],
+    ["max_bucket", "smallint"]
+  ],
+  "primary_key": ["day", "version", "view"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "anonymous UI health counters of the web clients (KOR-35, ADR-086 section 5, migration 0030): no identity"
+    ]
+  }
+}

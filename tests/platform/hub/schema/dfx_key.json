@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["request_id", "uuid"],
+    ["org_id", "uuid"],
+    ["device_id", "uuid"],
+    ["requested_at", "timestamp with time zone"],
+    ["issuer_device_id", "uuid"],
+    ["key_ref", "text"],
+    ["envelope", "text"],
+    ["issued_at", "timestamp with time zone"],
+    ["booked_micro_usd", "bigint"],
+    ["booked_at", "timestamp with time zone"],
+    ["revoked_at", "timestamp with time zone"],
+    ["closed_at", "timestamp with time zone"]
+  ],
+  "unique": [
+    "key_ref",
+    "org_id, device_id) WHERE (revoked_at IS NULL"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["at", "timestamp with time zone"],
+    ["kind", "text"],
+    ["from_value", "text"],
+    ["to_value", "text"],
+    ["cause", "text"],
+    ["delivery_seq", "bigint"]
+  ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "append_only": [
+      "every change of a core pull request the hub wrote and every task link of one (ADR-1137 section 4, migration",
+      "20261214110324_core_pulls)"
+    ]
+  }
+}

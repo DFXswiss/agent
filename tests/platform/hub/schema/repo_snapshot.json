@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["watch_id", "uuid"],
+    ["at", "timestamp with time zone"],
+    ["private", "boolean"],
+    ["open_issues", "integer"],
+    ["ci_develop", "text"],
+    ["ci_staging", "text"],
+    ["ci_main", "text"],
+    ["superseded_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

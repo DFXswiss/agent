@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["sealed", "text"],
+    ["added_by", "uuid"],
+    ["added_at", "timestamp with time zone"],
+    ["removed_by", "uuid"],
+    ["removed_at", "timestamp with time zone"],
+    ["read_at", "timestamp with time zone"],
+    ["read_error", "text"],
+    ["read_by", "uuid"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the central repository overview (ADR-1035, migration 20261212121117_repo_overview): names and pull request",
+      "bodies only sealed under the workgroup key, states beside an opaque tag"
+    ]
+  }
+}

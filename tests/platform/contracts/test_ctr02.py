@@ -145,9 +145,10 @@ SPEC_GUEST_NESTED = {
     ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown personal_rules skills",
     ("guest/sessions-create.request.json", "/properties/model"): "access model_id env",
     ("guest/sessions-create.request.json", "/properties/initial_prompt"): "prompt_id text speaker",
-    # runtime_unbounded: the hosted orchestrator's main session (guest change ORCHESTRATOR-LIFETIME, ADR-320 section 4)
+    # runtime_unbounded: the hosted orchestrator's main session (guest change ORCHESTRATOR-LIFETIME, ADR-320 section 4);
+    # rest_at_limit: the hub's order for a main session at its unit's lifetime (RUNTIME-LIMIT-RESTS, task 01a29fc0)
     ("guest/sessions-create.request.json", "/properties/limits"): "memory_max cpu_quota tasks_max runtime_max_sec"
-    " runtime_unbounded",
+    " runtime_unbounded rest_at_limit",
     ("guest/sessions-create.request.json", "/properties/restore"): "claude_session_id object_id note",
     # The optional CPU health before `cpu_usage_usec`: CPU-HEALTH (contracts/changes/CPU-HEALTH.md).
     ("guest/objects.json", "/$defs/vm_metrics"): "cpu_total_usec cpu_psi_some_avg10 cpu_psi_some_total_usec"

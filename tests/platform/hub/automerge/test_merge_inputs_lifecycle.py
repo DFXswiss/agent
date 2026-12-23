@@ -24,6 +24,7 @@ from agent_hub.merging.policy import Pinned
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_decision import setting
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import HEAD, Scene, built, scene
+from tests.platform.hub.seeding import seeding
 
 __all__ = ["scene"]
 
@@ -163,7 +164,7 @@ def _many(scene: Scene, count: int = MANY) -> None:
     """`count` more open pull requests of the scene's link, each a candidate (an involvement row of the link and a task
     link of its own number) without kept facts - all changed."""
     ids = [str(uuid7()) for _ in range(count)]
-    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+    with seeding(scene.desk.hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
         connection.execute(
             "WITH src AS (SELECT ct.id FROM hub.core_pull_task ct"
             " WHERE ct.repo_id = %(repo)s AND ct.number = %(number)s LIMIT 1),"

@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["day", "date"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["at", "timestamp with time zone"]
+  ],
+  "primary_key": ["task_id", "day"],
+  "indexes": [
+    "(at, task_id)"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "the due days the job reached, the record of \"once\" and the event of the rules (ADR-906 section 9, migration",
+      "20261216091853_work_dates); append-only by grant"
+    ],
+    "primary_key": [
+      "one row per task and due day the job reached (ADR-906 section 9, migration 20261216091853_work_dates)"
+    ]
+  }
+}
