@@ -95,6 +95,7 @@ def test_create_renders_the_rules_as_the_switches_of_the_request_state_them(
     schemas: SchemaSet,
     session_paths: sessions.Paths,
     tmp_path: Path,
+    *,
     switches: list[str] | None,
     kept: str,
     dropped: str,

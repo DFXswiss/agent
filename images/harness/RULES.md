@@ -868,9 +868,9 @@ When the answer has no `review2_model` at all, no such rule applies to the pull 
 The names pass only on the exact
 title and lane lines and in the machine block, nowhere else in the comment.
 <!-- switch: records_decide -->
-Where records decide (section "Where records decide", case (a)), a review is no text on GitHub: it names the model
-number of each lane in `models` of its record, and the platform checks them against the model it recorded for the
-review subagent's session.
+Where records decide (section "Where records decide", case (a)), a review is no text on GitHub: it names in `models`
+of its record the model number each lane really ran with, the `model_id` its review subagent was started with.
+The platform takes the model of a Review 2 from these numbers of its record.
 There the Review 2 subagent started with the `model_id` of `review2_model` gives its own `review.verdict` with its
 record, and you post no comment for it.
 <!-- switch end -->

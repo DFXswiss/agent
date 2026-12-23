@@ -391,6 +391,7 @@ def render(
     context_markdown: str,
     personal_rules: str | None = None,
     skills: Sequence[tuple[str, str]] = (),
+    *,
     switches: frozenset[str] = frozenset(),
 ) -> str:
     """``RULES.md`` as the switches ``switches`` state it (``switched``) + the context block of this session + the

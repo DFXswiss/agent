@@ -972,6 +972,9 @@ SWITCHED = {
         "give no review record either, in no job;",
         "the review subagents give `review.verdict` with their records, and no review comment is posted.",
         "the reviews are records in place of the review comments.",
+        "it names in `models` of its record the model number each lane really ran with, the `model_id` its review"
+        " subagent was started with.",
+        "The platform takes the model of a Review 2 from these numbers of its record.",
     ],
 }
 """Sentences each switch adds (line breaks of the Markdown source are spaces)."""
@@ -1170,6 +1173,14 @@ def test_the_reading_of_a_comment_follows_finding_classes_alone(switches: frozen
     assert (DEFECTS_OF_A_COMMENT in flat_of(switches)) is ("finding_classes" in switches)
     assert DEFECTS_OF_A_COMMENT not in BOTH
     assert all(DEFECTS_OF_A_COMMENT not in sentences for sentences in REPLACED.values())
+
+
+@pytest.mark.parametrize("switches", STATES, ids=STATE_IDS)
+def test_no_state_claims_a_check_of_the_record_s_models(switches: frozenset[str]) -> None:
+    """Review 2 of #2364, D2: the hub checks the form of the model numbers of a record, never compares them with the
+    model of the reviewer's session, so no state of the rules claims such a check for a record."""
+    flat = flat_of(switches)
+    assert "checks them against the model it recorded for the review subagent's session" not in flat
 
 
 def test_records_decide_alone_defines_the_terms_it_uses() -> None:
