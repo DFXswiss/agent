@@ -24,7 +24,8 @@
 import { meOrgs } from '../account/session';
 import { getAssertion, type Credentials } from '../account/ceremony';
 import { b64uDecode } from '../encoding/b64u';
-import { bytesOf, equalBytes, utf8 } from '../encoding/bytes';
+import { sha256 } from '../crypto/subtle';
+import { bytesOf, equalBytes, toHex, utf8 } from '../encoding/bytes';
 import { isPlainObject } from '../encoding/json';
 import { WG } from '../log/state';
 import { HubError } from '../net/signedFetch';
@@ -111,6 +112,9 @@ const requestOf = (item: Listed): unknown =>
   isPlainObject(item.entry) && isPlainObject(item.entry.header) && isPlainObject(item.entry.header.meta)
     ? item.entry.header.meta.request
     : undefined;
+
+/** The request ID of a text: the lower-case hex SHA-256 of its bytes, as the gate computes it. */
+const textIdOf = async (text: string): Promise<string> => toHex(await sha256(utf8(text)));
 
 type Opened =
   | { readonly ok: true; readonly text: string; readonly sig: string; readonly meta: Readonly<Record<string, string>> }
@@ -228,30 +232,41 @@ export async function assemble(
 ): Promise<ApprovalView> {
   const refusals: Refusal[] = [];
   if (target.retiredAt !== null) refusals.push({ kind: 'retired' });
-  const named = entries.filter((item) => kindOf(item) === 'proposal' && requestOf(item) === requestId);
-  // the newest proposal that names the request and verifies; without one, the reason of the newest that names it
-  let found: { item: Listed; opened: Extract<Opened, { ok: true }> } | null = null;
+  // every proposal that opens and verifies, with the request ID of its text: the header is the hub's and checked
+  // against the body before it counts (section 3.4)
+  type Verified = { item: Listed; opened: Extract<Opened, { ok: true }>; textId: string };
+  const verified: Verified[] = [];
   let failed: Refusal | null = null;
-  for (const item of [...named].reverse()) {
+  let failedSeq: number | null = null;
+  for (const item of entries) {
+    if (kindOf(item) !== 'proposal') continue;
     const opened = await openProposal(target, item);
-    if (opened.ok) {
-      found = { item, opened };
-      break;
-    }
-    failed ??= opened.refusal;
+    if (opened.ok) verified.push({ item, opened, textId: await textIdOf(opened.text) });
+    else if (requestOf(item) === requestId) [failed, failedSeq] = [opened.refusal, item.seq];
   }
+  // the newest whose text is the request and whose header names it; else the newest whose text or header is the request
+  // (refused for its `meta`); without one, the reason of the newest that names it
+  const newestOf = (test: (item: Verified) => boolean) => verified.filter(test).at(-1) ?? null;
+  const names = (item: Verified) => requestOf(item.item) === requestId;
+  const found =
+    newestOf((item) => item.textId === requestId && names(item)) ??
+    newestOf((item) => item.textId === requestId || names(item));
   let proposal: ProposalView | null = null;
   if (found === null) {
     refusals.push(failed ?? { kind: 'not_found' });
-    if (named.length > 0) proposal = { seq: named.at(-1)!.seq, text: null, request: null };
+    if (failedSeq !== null) proposal = { seq: failedSeq, text: null, request: null };
   } else {
     const checked = await checkText(target, found.opened, requestId, now);
     proposal = { seq: found.item.seq, text: found.opened.text, request: checked.request };
     refusals.push(...checked.refusals);
-    // a newer proposal of the target that the device signed supersedes this one (section 3.7 step 4)
-    for (const item of entries) {
-      if (item.seq <= found.item.seq || kindOf(item) !== 'proposal' || requestOf(item) === requestId) continue;
-      if ((await openProposal(target, item)).ok) {
+    // a newer proposal of another request of this target supersedes this one (section 3.7 step 4), counted only once
+    // it passes the checks of section 3.4: the device's signature, the gate's parser, its header against its text and
+    // the target's fields
+    for (const other of verified) {
+      // a later box of this same text passes no check below that `found` did not: it supersedes nothing
+      if (other.item.seq <= found.item.seq || other.textId === requestId) continue;
+      const own = await checkText(target, other.opened, other.textId, now);
+      if (own.request !== null && !own.refusals.some((item) => item.kind === 'target_mismatch')) {
         refusals.push({ kind: 'superseded' });
         break;
       }

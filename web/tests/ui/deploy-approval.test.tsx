@@ -189,6 +189,8 @@ describe('the approval page', () => {
     expect(notice()).toHaveAttribute('data-kind', 'signed');
     expect(screen.getByTestId('deploy.sign.second')).toBeVisible();
     expect(screen.getAllByTestId('deploy.key.signed')).toHaveLength(1);
+    // the state in words is the calm block, with its tone
+    expect(screen.getByTestId('deploy.key.signed')).toHaveAttribute('data-tone', 'good');
     expect(screen.getAllByTestId('deploy.sign.key')).toHaveLength(1);
     fireEvent.click(screen.getByTestId('deploy.sign.key'));
     await waitFor(() => expect(count()).toHaveAttribute('data-count', '2'));

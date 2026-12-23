@@ -43,6 +43,7 @@ import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
+import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
@@ -265,7 +266,7 @@ function Approval({
       testId="deploy.screen"
       data={{ 'data-status': load.kind }}
     >
-      <div className="flex w-full min-w-0 max-w-2xl flex-col gap-4">
+      <div className="flex w-full min-w-0 flex-col gap-4">
         <Warning />
         {load.kind === 'loading' && <LoadingLine />}
         {load.kind === 'failed' && <FailedLine code={load.code} onRetry={reread} />}
@@ -523,9 +524,7 @@ function KeyRow({ item }: RowProps<KeyItem>) {
     >
       <span className={`${VALUE} md:flex-1`}>{t('deploy.key', { n, fingerprint: key.fingerprint })}</span>
       {signed && (
-        <span className="text-sm text-green-800" data-testid="deploy.key.signed">
-          {t('deploy.key.signed')}
-        </span>
+        <StateLabel label={t('deploy.key.signed')} tone="good" code="signed" testId="deploy.key.signed" wrap />
       )}
       {usable && (
         <button

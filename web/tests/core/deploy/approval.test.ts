@@ -209,6 +209,35 @@ describe('the request of the page', () => {
     expect(kinds((await made.view()).refusals)).toEqual(['superseded']);
   });
 
+  it('counts a later proposal as superseding only once its header matches its text and it names this target', async () => {
+    const made = await world();
+    await made.put(made.text);
+    // an older text of the device the hub sealed again under another header
+    const older = approvalText({ commit: 'f'.repeat(40) });
+    await made.put(older, { meta: { request: 'c'.repeat(64) } });
+    await made.put(approvalText({ commit: 'd'.repeat(40) }), { meta: { not_after: '2026-12-20T08:00:00Z' } });
+    // the same text of this request again under another header, and a text the gate refuses
+    await made.put(made.text, { meta: { request: 'c'.repeat(64) } });
+    await made.put(approvalText({ branch: 'develop' }));
+    // a request of another target of the device
+    await made.put(approvalText({ commit: 'e'.repeat(40), target: 'host-b/api/service' }));
+    const found = await made.view();
+    expect(found.refusals).toEqual([]);
+    expect(found.proposal?.seq).toBe(1);
+  });
+
+  it('refuses for its meta a proposal whose text is the request under a header that names another', async () => {
+    const made = await world();
+    await made.put(made.text, { meta: { request: 'c'.repeat(64) } });
+    const found = await made.view();
+    expect(kinds(found.refusals)).toEqual(['meta']);
+    expect(found.proposal?.text).toBe(made.text);
+    // and a header that names the request over another text
+    const other = await world();
+    await other.put(approvalText({ commit: 'f'.repeat(40) }), { meta: { request: other.id } });
+    expect(kinds((await other.view()).refusals)).toEqual(['meta']);
+  });
+
   it("refuses a request the device's newest signed status names deployed, and shows what it counted", async () => {
     const made = await world();
     await made.put(made.text);
