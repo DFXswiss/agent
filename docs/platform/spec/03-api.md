@@ -6345,9 +6345,14 @@ repository, number, head and session) is the `duplicate` of the first, never `re
 An accepted one with a record stores the record and its findings in the accepting transaction (the hub counts the
 classes), compares it with the review comment of the same head and run the reader keeps (`hub.core_pull.record_agreed`,
 `record_differed`; a comment read later is compared by the reader) and answers `review_record:{accepted:true}`.
-It writes nothing else, whatever the switch `records_decide` says: no row of `hub.core_review` and no review column of
-`hub.core_pull`, which the review comment alone keeps writing; the step in which the record decides is a change of its
-own.
+While the switch `records_decide` is on, the record decides in the same transaction, right after it is stored
+(`agent_hub.records.store.decide_review`, only in a listed coordinated repository): it writes the row of
+`hub.core_review` with the record as its source and the review columns of `hub.core_pull` from the review records of
+the current head with their change rows (`agent_hub.pulls.records.write_reviews`), records for a clean Review 1 the
+dispatch of the head's light checks as the flow's intent, and the frame `pulls` of the organization goes out after the
+commit when the review columns changed; the reader then sets nothing from a parsed review comment.
+Off, the record writes no row of `hub.core_review` and no review column of `hub.core_pull`, which the review comment
+alone keeps writing.
 The audit row of the decision keeps what H3f decided (detail `review_record`: `accepted` or the reason; absent when it
 decided nothing, also when an earlier check refused with the same code), and a repetition answers exactly that, read
 with the audit row the repetition reads anyway.
