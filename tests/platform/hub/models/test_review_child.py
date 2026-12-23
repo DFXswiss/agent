@@ -481,19 +481,48 @@ def test_a_review_child_of_a_task_that_read_production_logs_gets_its_attempt(
     assert keys.rows("SELECT agent_program FROM hub.session_combination WHERE session_id = %s", attempt) == [(CODEX,)]
 
 
-def test_a_review_child_registers_only_its_review_scope(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The review child reads the pull request, reviews and gives its verdict - no production data, no mailbox, no
-    write, no subagent; its parent keeps its own rights."""
+PARITY_TYPES = (
+    "github.get_pull_request",
+    "review.verdict",
+    "github.comment",
+    "dfx.debug",
+    "loki.query",
+    "mail.find",
+    "subagent.request",
+)
+"""Operation types the `review` profile allows and refuses, asked of both reviewers."""
+
+
+def _decided(ops: Any, session: str, op_type: str) -> tuple[str, str | None]:
+    operation, _answer = ops.decide(session, op_type)
+    state, code = ops.operation(operation)[:2]
+    return ("accepted" if state == "duplicate" else state), code
+
+
+def test_a_review_child_follows_its_review_profile_like_a_first_program_reviewer(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1882 as amended on 2026-12-23 (the owner's decision: "da soll es keiunen unterschied in der behandlung
+    geben"): the review child of the second program has no scope of its own - its operations are bounded by its `review`
+    profile exactly like those of a first-program review subagent of the same task. An operation the profile allows is
+    admitted for both, one it refuses is refused for both; the parent keeps its own rights."""
     task, session, child, ops = _child(keys, monkeypatch)
-    _kept_with_parent(keys, child)  # the scene's operations register from the parent's device
-    keys.bill.scene.sessions[child] = (task, _desk(keys).wg)
-    _desk(keys).walk(child, "vm_assigning", "prompt_delivering", "working")
-    for op_type in ("dfx.debug", "mail.find", "subagent.request", "github.comment"):
-        operation, _answer = ops.decide(child, op_type)
-        assert ops.operation(operation)[:2] == ("denied", "rights_denied"), op_type
-    for op_type in ("github.get_pull_request", "review.verdict"):
-        operation, _answer = ops.decide(child, op_type)
-        assert ops.operation(operation)[0] in ("accepted", "duplicate"), op_type
+    operation, answer = _review(ops, session, FABLE)  # a first-program review subagent of the same task
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    first = str(answer["child_session_id"])
+    assert keys.rows("SELECT 1 FROM hub.session_combination WHERE session_id = %s", first) == []
+    desk = _desk(keys)
+    for reviewer in (child, first):
+        _kept_with_parent(keys, reviewer)  # the scene's operations register from the parent's device
+        keys.bill.scene.sessions[reviewer] = (task, desk.wg)
+        desk.walk(reviewer, "vm_assigning", "prompt_delivering", "working")
+    for op_type in PARITY_TYPES:
+        assert _decided(ops, child, op_type) == _decided(ops, first, op_type), op_type
+    # the profile reads the pull request and gives the verdict, and writes nothing on GitHub - for both
+    for reviewer in (child, first):
+        assert _decided(ops, reviewer, "github.get_pull_request")[0] == "accepted"
+        assert _decided(ops, reviewer, "review.verdict")[0] == "accepted"
+        assert _decided(ops, reviewer, "github.comment") == ("denied", "rights_denied")
     operation, _answer = ops.decide(session, "dfx.debug")  # the parent's rights are its own
     assert ops.operation(operation)[1] != "rights_denied"
 

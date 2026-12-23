@@ -18,7 +18,8 @@ like the attempt of a main session:
   `requested` carries the reason `capacity_exhausted` (audit `session.requested` by the hub with that reason);
 - a review child of the second program (ADR-1882, `agent_hub.agents.review_child`) keeps what makes it one: its
   attempt takes over its own combination (`hub.session_combination`) in the same transaction, so its access, device
-  state, relay and review scope (`review_child.out_of_scope`) read it as they read the refused child, and it goes only
+  state and relay read it as they read the refused child (its operations are bounded by its `review` profile alone,
+  like those of any review subagent, ADR-1882 as amended on 2026-12-23), and it goes only
   to a device that announced that program's runtime, at its creation and in the sweep. A task that has read production
   logs meanwhile gets such an attempt like any other (ADR-775 section 3 as amended on 2026-12-23: the family of such a
   child, `openai`, is one of `agent_hub.agents.combinations.LOG_PROVIDERS` - the only family `hub.session_combination`
@@ -267,7 +268,7 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
         review2_fallback.record(connection, task.id, fallback, now, _operation_of(connection, plan.refused))
     elif plan.combined:
         # a review child of the second program (ADR-1882): the attempt is the same child, so it keeps the refused
-        # one's own combination - read before the task's pin by its access, device state, relay and scope
+        # one's own combination - read before the task's pin by its access, device state and relay
         connection.execute(
             "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
             " created_at) SELECT %s, agent_program, provider_family, access_kind, model_id, %s"

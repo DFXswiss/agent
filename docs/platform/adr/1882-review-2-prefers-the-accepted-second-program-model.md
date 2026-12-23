@@ -107,8 +107,12 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    This amendment supersedes every sentence of the earlier amendments that says ADR-775 section 3 keeps a task that
    read production logs from the second program's family or its reviewer (also the one naming `review_child.LOGS_READ`
    in the amendment "held exactly like the first-program subscriptions", left as written).
-4. The review scope of the reviewer (`review_child.SCOPE`: no `loki.query`, no `dfx.debug`) is the narrow exception's
-   own and stays; ADR-775 section 3 is no longer its reason. Widening it is a person's decision.
+4. The reviewer has no scope of its own any more: `review_child.SCOPE` and `review_child.out_of_scope` (check H4 of
+   `agent_hub.operations.register`) are removed, so the reviewer of the second program is bounded by its `review`
+   rights profile exactly like a first-program review subagent - an operation the profile allows is admitted for both,
+   one it refuses is refused for both. The owner's words above ("da soll es keiunen unterschied in der behandlung
+   geben") leave no rule-only difference between the two reviewers; 03-api.md section 4 no longer says the child
+   "registers only its review scope".
 5. An older runner still refuses the second program's order for such a task (`access_refused` `logs_read`); the
    reviewer then fails before it works, and the parent's next request falls back with `start_failed` - the older side
    keeps the stricter rule until it is updated.

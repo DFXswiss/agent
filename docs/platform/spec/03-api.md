@@ -2238,8 +2238,9 @@ names its own in `combination_detail` (below).
   (`hub.session_combination`) while that model is in effect (every device the hub gives gate work takes the decision,
   ADR-1932 section 2 as amended on 2026-12-22, `policy.in_effect`); it is refused `combination_unavailable` when the
   task read production logs or neither the task's organization holds a subscription of the family nor the owner an own
-  record of it (ADR-1882 as amended on 2026-12-21), and its child registers only its review scope (else
-  `rights_denied`).
+  record of it (ADR-1882 as amended on 2026-12-21; since its amendments of 2026-12-23 it falls back to the base's
+  model instead, and production logs are no reason), and its child's operations are bounded by its `review` profile
+  exactly like those of a first-program review subagent (no scope of its own since 2026-12-23).
   No fallback: the settings `fallback_own_to_dfx`, `fallback_operator_to_platform` and `model_consent` do
   not apply to it.
   `GET /v1/device/state` names the pinned program in `sessions[].agent_program`, and the runner names

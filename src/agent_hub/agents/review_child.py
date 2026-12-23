@@ -40,7 +40,11 @@ session reads it before the task's pin (`SESSION_PIN`): the access decision and 
 (`agent_hub.central.relay`), the outside claims of production logs (`agent_hub.loki.service`), and the placement of the
 child, which goes only to another device than its parent's that announces the program's runtime and `capacity.move`
 (`agent_hub.operations.placement.device_for`, ADR-1882 amendment of 2026-12-21).
-The child sees only what its parent hands it in the prompt and what its `review` profile reads; it opens no record of
+The child sees only what its parent hands it in the prompt and what its `review` profile reads: its operations are
+bounded by that profile exactly like those of a first-program review subagent, with no scope of its own (ADR-1882 as
+amended on 2026-12-23, the owner's decision "wir unterscheiden nicht zwischen claude und astra, ist exakt das selbe, da
+soll es keiunen unterschied in der behandlung geben"; the former `SCOPE` and `out_of_scope` are removed); it opens no
+record of
 the parent's family and copies no credential: its access is the organization's subscription of the family, else the
 owner's own record of it, opened like that of any session of the program (`agent_hub.models.access.org_program_step`,
 `program_step`).
@@ -208,37 +212,6 @@ def _access(
     return None, review2_fallback.QUOTA if usable else review2_fallback.CREDENTIAL
 
 
-SCOPE = frozenset(
-    {
-        "github.get_pull_request",
-        "github.get_issue",
-        "github.list_issues",
-        "github.list_pull_requests",
-        "github.list_commits",
-        "github.list_reviews",
-        "github.get_checks",
-        "github.get_job_logs",
-        "github.bundle",
-        "github.checkout",
-        "review.verdict",
-        "workvm.request",
-        "workvm.release",
-    }
-)
-"""The operations a review child may register (module docstring): it reads the pull request and its code, reviews it in
-a work VM and gives its verdict - nothing else. No production data (`loki.query`, `dfx.debug`), no mailbox, chat,
-vault or web request, no laptop, no subagent, no write on GitHub: the profile `review` already writes nothing, and this
-scope keeps the narrow exception of ADR-1882 section 4 to the review it is made for. ADR-775 section 3 as amended on
-2026-12-23 is no longer a reason for it (the second program's family may read production logs like the first's); the
-scope stays as it is until a person decides to widen it."""
-
-
-def out_of_scope(connection: Connection, session: UUID | str, operation_type: str) -> bool:
-    """Whether `session` is a review child and `operation_type` lies outside its `SCOPE` (the registration refuses it
-    `rights_denied`); one lookup of the session's key, and none for a type of the scope."""
-    return operation_type not in SCOPE and of_session(connection, session) is not None
-
-
 def pin(connection: Connection, session: UUID, combination: Combination, model: str, now: datetime) -> None:
     """Write the child's own combination (`hub.session_combination`), once, in the transaction that creates it."""
     connection.execute(
@@ -246,12 +219,3 @@ def pin(connection: Connection, session: UUID, combination: Combination, model: 
         " created_at) VALUES (%s, %s, %s, %s, %s, %s)",
         (session, combination.program, combination.family, combination.kind, model, now),
     )
-
-
-def of_session(connection: Connection, session: UUID | str) -> Combination | None:
-    """The own combination of a session, None for every session but such a review child."""
-    row = connection.execute(
-        "SELECT agent_program, provider_family, access_kind FROM hub.session_combination WHERE session_id = %s",
-        (session,),
-    ).fetchone()
-    return None if row is None else combinations.find(row[0], row[1], row[2])

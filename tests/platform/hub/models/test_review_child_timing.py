@@ -2,8 +2,8 @@
 volume like production's.
 
 The changed calls: the registration of a `subagent.request` (H4b with `review_child.decide`, the child's placement on a
-device that runs the program, its own combination and its access decision), the registration of every operation (the
-scope check of a review child: one lookup of the session's key, none for a type of the scope), the device state
+device that runs the program, its own combination and its access decision), the registration of an operation of a
+review child (bounded by its `review` profile alone since 2026-12-23, like any review subagent), the device state
 (`GET /v1/device/state`: the own combination joined, `review2_models`), the access facts of a session
 (`access.SESSION` with the own combination joined) and the outside check of a production-log query
 (`loki.service.OUTSIDE`). The volume is the one of `test_program_limits_timing.volume` (sessions of many owners, most of
@@ -203,7 +203,7 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
         assert placed == keys.issuer.id  # never on its parent's device (ADR-1882)
         keys.bill.scene.sessions[child] = (task, _desk(keys).wg)
         _desk(keys).walk(child, "vm_assigning", "prompt_delivering", "working", device=keys.issuer)
-        figures["POST /v1/device/operations dfx.debug (review child, refused)"] = _slowest(
+        figures["POST /v1/device/operations dfx.debug (review child, by its profile)"] = _slowest(
             lambda: register(child, "dfx.debug", keys.issuer)
         )
         figures["GET /v1/device/state (with review children)"] = _slowest(lambda: keys.bill.meter.state(keys.issuer))
