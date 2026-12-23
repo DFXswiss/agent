@@ -266,10 +266,10 @@ def floor_of(claimed: store.Claimed, newest: datetime | None, now: datetime) -> 
         return (now if newest is None else newest) - timedelta(seconds=LATE_SECONDS), True
     if claimed.compared_at is not None and _slot(claimed.compared_at) == _slot(now):
         return claimed.compared_through - timedelta(seconds=RECENT_SECONDS), False
-    floor = claimed.compared_through - timedelta(seconds=SWEEP_REACH_SECONDS)
-    if claimed.swept_through is not None:
-        floor = min(floor, claimed.swept_through - timedelta(seconds=LATE_SECONDS))
-    return floor, True
+    swept = claimed.swept_through or claimed.compared_through  # a first walk is a sweep: both are set together
+    return min(
+        claimed.compared_through - timedelta(seconds=SWEEP_REACH_SECONDS), swept - timedelta(seconds=LATE_SECONDS)
+    ), True
 
 
 def _start(run: _Pass, claimed: store.Claimed) -> tuple[_Walk, int | None]:

@@ -20,7 +20,6 @@ one that posts to the hub it runs in process).
 
 from __future__ import annotations
 
-import json
 import threading
 import urllib.error
 import urllib.request
@@ -192,30 +191,3 @@ class HookLedger:
         page = found[:per_page]
         following = f"v1_{page[-1].id}" if len(found) > per_page else None
         return [a.item() for a in page], following
-
-    def redeliver(self, app_id: int, attempt_id: int, *, sink: Sink, now: int) -> int:
-        """Send attempt `attempt_id` again (module docstring): GitHub's status of the request."""
-        hook = self.hook(app_id)
-        with self._lock:
-            found = next((a for a in ([] if hook is None else hook.attempts) if a.id == attempt_id), None)
-        if hook is None or found is None:
-            return 404
-        if found.delivered_at < now - WINDOW_SECONDS:
-            return 422
-        if not hook.active:
-            return 202
-        old = found.delivery  # signed again with the hook's secret of now, under the same delivery ID
-        delivery = webhooks.deliver(old.event, json.loads(old.body), hook.secret, old.delivery_id)
-        status = sink(hook.url, delivery.headers, delivery.body)
-        attempt = Attempt(
-            0,
-            delivery,
-            now,
-            True,
-            status,
-            found.action,
-            found.installation_id,
-            found.repository_id,
-        )
-        self._record(hook, attempt)
-        return 202

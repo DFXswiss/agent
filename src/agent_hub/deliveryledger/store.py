@@ -10,8 +10,7 @@ counted on the hook's row as they open and close (`open_failed`, `open_signature
 - `claim`: the lease of one hook until `until` for the pass `holder`, its row made on first use; None while another
   pass holds it. `hold`, at the start of every later transaction of the pass, locks the row and answers whether the pass
   still holds it, so no write of a pass whose lease ran out lands (`ledger.LeaseLost`). `release` ends it.
-- `stored_of`: which of the listed delivery IDs `hub.github_delivery_raw` holds (its unique index); `known_gaps`: which
-  of them are gaps of the hook already.
+- `stored_of`: which of the listed delivery IDs `hub.github_delivery_raw` holds (its unique index).
 - `open_gaps`: append the listed deliveries the hub does not hold, a settled refusal closed at once; the reasons of the
   rows that were new.
 - `close_stored`: close as `stored` the open gaps whose delivery arrived, reading the stored deliveries after the hook's
@@ -119,17 +118,6 @@ def stored_of(connection: Any, delivery_ids: Sequence[str]) -> frozenset[str]:
     rows = connection.execute(
         "SELECT delivery_id FROM hub.github_delivery_raw WHERE delivery_id = ANY(%s)", (list(delivery_ids),)
     ).fetchall()
-    return frozenset(str(row[0]) for row in rows)
-
-
-KNOWN_GAPS = "SELECT delivery_id FROM hub.gh_delivery_gap WHERE hook = %s AND delivery_id = ANY(%s)"
-
-
-def known_gaps(connection: Any, hook: str, delivery_ids: Sequence[str]) -> frozenset[str]:
-    """The listed delivery IDs that are gaps of the hook already, open or closed (the unique `(hook, delivery_id)`)."""
-    if not delivery_ids:
-        return frozenset()
-    rows = connection.execute(KNOWN_GAPS, (hook, list(delivery_ids))).fetchall()
     return frozenset(str(row[0]) for row in rows)
 
 
