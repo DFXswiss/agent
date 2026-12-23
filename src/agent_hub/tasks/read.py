@@ -45,7 +45,7 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -447,6 +447,23 @@ def _counted(
     return [row[1:6] + row[7:] for row in found if row[0] == 0], [(row[6], row[7]) for row in found if row[0] == 1]
 
 
+def kept_selection(ticket: TicketFilter) -> kept.By | None:
+    """The one selection of the counts per dimension a request with exactly one of a person, a topic and "My tasks"
+    reads (`agent_hub.tasks.kept.By`; ADR-108 section 1b, part 2); None with none or with two of them."""
+    given = [
+        ("assignee", ticket.assignee),
+        ("topic", ticket.topic),
+        ("mine", ticket.mine),
+    ]
+    chosen = [(kind, value) for kind, value in given if value is not None]
+    if len(chosen) != 1:
+        return None
+    kind, value = chosen[0]
+    if kind == "mine":
+        return kept.By("mine", user=cast(UUID, value))
+    return kept.By(kind, "" if value == NONE else str(value))
+
+
 def count_tasks(
     connection: Connection,
     wgs: list[UUID],
@@ -479,10 +496,11 @@ def count_tasks(
         clauses.append("t.state = %s")
         params.append(state)
     more, values = TicketFilter(assignee=ticket.assignee, topic=ticket.topic, mine=ticket.mine).clauses()
-    # ADR-108 section 1b: without a person, a topic, a tree and a grouping the counts the hub keeps answer
-    # (`agent_hub.tasks.kept`); else, or while they cannot answer exactly, the present read of every task
-    plain = not clauses_of and not joins and group is None and not more
-    found = kept.counted_rows(connection, wgs, state=state, today=today) if plain else None
+    # ADR-108 section 1b: without a tree and a grouping, and with at most one of a person, a topic and "My tasks", the
+    # counts the hub keeps answer (`agent_hub.tasks.kept`); else, or while they cannot answer exactly, the present read
+    by = kept_selection(ticket)
+    plain = not clauses_of and not joins and group is None and (not more or by is not None)
+    found = kept.counted_rows(connection, wgs, state=state, today=today, by=by) if plain else None
     grouped: list[tuple[str | None, int]] = []
     if found is None:
         found, grouped = _counted(connection, clauses + more, params + values, ticket, group, today=today, joins=joins)

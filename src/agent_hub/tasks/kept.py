@@ -26,6 +26,16 @@ each request; at 100,000 tasks single requests passed 100 ms. Here the hub keeps
   under the next generation.
 - **State** (`status`): `GET /v1/orgs/{org}/tasks/counts/status`.
 
+**Per person and per topic** (part 2, #2239, migration `20261223162335_task_counts_by`): each task also counts under
+one value of each dimension of `DIMENSIONS` (`dimensions`) in `hub.task_count_by`, and a closed one per quarter hour in
+`hub.task_count_by_closed` (every dimension but `subject`). `hub.task_count_key` keeps the task's owner, person and
+topic beside its key, so the fold and the read's correction derive the old value of every dimension. A counter request
+with one of `assignee`, `topic` and `mine=1` reads the rows of that selection (`By`; `mine=1` the owner and the person
+in the caller's set minus the pairs with both in it, the set read in the same statement), and `people=1` reads the rows
+of `subject` summed per person in SQL (`counted_people`). IDs are kept as stored; an agent is read as its user by the
+request (it gets its user when it is confirmed, which marks no task). The drift check reads these rows in pages of
+`CHECK_PAGE`.
+
 A step that fails is rolled back whole; the job counts the failed steps in a row (`attempts`, the error's class) and
 waits `BACKOFF_SECONDS` before the next pass. Nothing is deleted (rule E-66): a count that falls to zero stays a row.
 The job runs whatever a feature switch says (ADR-1191 section 6: a repair is never behind one).
@@ -33,20 +43,23 @@ The job runs whatever a feature switch says (ADR-1191 section 6: a repair is nev
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import time
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.attention.derive import CLOSED, DONE
+from agent_hub.attention.derive import CLOSED, DONE, OVERVIEW, WORK_STATES, overview_of, situation_of, work_state_of
+from agent_hub.attention.read import situation_clause, work_state_clause
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
+from agent_hub.tasks.people import ACTIVE_STATES, OPEN_STATUSES
 
 LOG = logging.getLogger("agent_hub.tasks.kept")
 Connection = psycopg.Connection[Any]
@@ -65,6 +78,8 @@ INTERVAL_SECONDS = 1.0
 """The time between two passes: a change is folded within about a second."""
 CHECK_INTERVAL = timedelta(hours=24)
 """How often each ready workgroup is counted fully against its kept counts."""
+CHECK_PAGE = 5000
+"""The rows of `hub.task_count_by` or `hub.task_count_by_closed` one statement of the drift check reads at most."""
 BACKOFF_SECONDS = (1, 2, 4, 8, 16, 32, 60)
 """The pause after the first, second, ... failed step in a row."""
 SLOT = timedelta(minutes=15)
@@ -81,10 +96,17 @@ CLUSTER_SQL = "(pg_catalog.pg_control_system()).system_identifier"
 KEY_SQL = (
     "t.state, t.status, t.urgency, COALESCE(a.category, ''), COALESCE(a.reason, ''),"
     f" CASE WHEN a.category = '{DONE}' AND a.reason = '{CLOSED}'"
-    " THEN date_bin('15 minutes', a.since, TIMESTAMPTZ '2000-01-01 00:00:00+00') END"
+    " THEN date_bin('15 minutes', a.since, TIMESTAMPTZ '2000-01-01 00:00:00+00') END,"
+    " t.owner_id, t.assignee_id, t.topic_id"
 )
-"""The key of a task `t` with its attention record `a` (none: `''`) and, for a closed task, the quarter hour of UTC in
-which its record entered `done/closed` - the six values `hub.task_count_key` keeps."""
+"""The key of a task `t` with its attention record `a` (none: `''`), for a closed task the quarter hour of UTC in
+which its record entered `done/closed`, and its owner, person and topic - the nine values `hub.task_count_key`
+keeps."""
+KEPT_KEY_COLUMNS = "state, status, urgency, category, reason, slot, owner_id, assignee_id, topic_id"
+"""The same nine values as columns of `hub.task_count_key`."""
+DIMENSIONS = ("assignee", "topic", "owner", "pair", "subject")
+"""The dimensions of `hub.task_count_by` (`dimensions`); `hub.task_count_by_closed` keeps every one but `subject`."""
+SUBJECT = "subject"
 XMAX_SQL = "pg_catalog.pg_snapshot_xmax(pg_catalog.pg_current_snapshot())::text::bigint"
 """The first transaction the statement's snapshot does not know yet: every mark this database wrote lies below it."""
 MARKED_SQL = (
@@ -103,37 +125,89 @@ ClosedKey = tuple[datetime, str, str, str]
 """`(slot, state, status, urgency)` of a closed task."""
 
 
+ByKey = tuple[str, str, str, str, str, str, str]
+"""`(dim, value, state, status, urgency, category, reason)` of `hub.task_count_by`."""
+ByClosedKey = tuple[str, str, datetime, str, str, str]
+"""`(dim, value, slot, state, status, urgency)` of `hub.task_count_by_closed`."""
+
+
+def _text(value: UUID | None) -> str:
+    """An ID as a value of a dimension: `''` for none."""
+    return "" if value is None else str(value)
+
+
 @dataclass(frozen=True)
 class Counted:
-    """The key a task is counted under and its quarter hour (closed tasks only)."""
+    """The key a task is counted under, its quarter hour (closed tasks only), its owner, person and topic."""
 
     key: Key
     slot: datetime | None
+    owner: UUID | None = None
+    assignee: UUID | None = None
+    topic: UUID | None = None
 
     @staticmethod
     def of(row: Sequence[Any]) -> Counted:
-        return Counted(cast(Key, tuple(row[:5])), cast(datetime | None, row[5]))
+        return Counted(
+            cast(Key, tuple(row[:5])),
+            cast(datetime | None, row[5]),
+            cast(UUID | None, row[6]),
+            cast(UUID | None, row[7]),
+            cast(UUID | None, row[8]),
+        )
+
+    def dimensions(self) -> list[tuple[str, str]]:
+        """The value of each dimension the task counts under (`DIMENSIONS`): `pair` only with a person."""
+        owner, assignee = _text(self.owner), _text(self.assignee)
+        found = [("assignee", assignee), ("topic", _text(self.topic)), ("owner", owner), (SUBJECT, assignee or owner)]
+        if self.assignee is not None:
+            found.append(("pair", f"{owner}/{assignee}"))
+        return found
 
 
 @dataclass
 class Counts:
-    """Kept counts with their changes: per key, and per closed quarter hour."""
+    """Kept counts with their changes: per key, per closed quarter hour, and both per dimension and value."""
 
-    main: Counter[Key]
-    closed: Counter[ClosedKey]
+    main: Counter[Key] = field(default_factory=Counter)
+    closed: Counter[ClosedKey] = field(default_factory=Counter)
+    by: Counter[ByKey] = field(default_factory=Counter)
+    by_closed: Counter[ByClosedKey] = field(default_factory=Counter)
 
     def add(self, counted: Counted | None, sign: int) -> None:
         if counted is None:
             return
         self.main[counted.key] += sign
+        state, status, urgency = counted.key[:3]
         if counted.slot is not None:
-            state, status, urgency = counted.key[:3]
             self.closed[(counted.slot, state, status, urgency)] += sign
+        for dim, value in counted.dimensions():
+            self.by[(dim, value, *counted.key)] += sign
+            if counted.slot is not None and dim != SUBJECT:
+                self.by_closed[(dim, value, counted.slot, state, status, urgency)] += sign
 
     def change(self, old: Counted | None, new: Counted | None) -> None:
         if old != new:
             self.add(old, -1)
             self.add(new, 1)
+
+
+@dataclass(frozen=True)
+class By:
+    """The one selection of a counter request the counts per dimension answer (ADR-108 section 1b, part 2): `assignee`
+    or `topic` with its value (`''` for none), or `mine` with the caller."""
+
+    kind: str
+    value: str = ""
+    user: UUID | None = None
+
+    def weight(self, counted: Counted, mine: frozenset[str]) -> int:
+        """How often a task counts in the selection: 0 or 1. `mine`: the caller and the caller's agents."""
+        if self.kind == "assignee":
+            return int(_text(counted.assignee) == self.value)
+        if self.kind == "topic":
+            return int(_text(counted.topic) == self.value)
+        return int(_text(counted.owner) in mine or _text(counted.assignee) in mine)
 
 
 def on_slot(today: datetime) -> bool:
@@ -144,35 +218,115 @@ def on_slot(today: datetime) -> bool:
 # --- the read ---
 
 
-_READ_TEMPLATE = (
-    "WITH p AS (" + MARKED_SQL.format(w="%(w)s") + ")"
-    " SELECT 0 AS part, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::timestamptz,"
-    " count(*) FILTER (WHERE g.state = 'ready'), NULL::boolean, NULL::text, NULL::text, NULL::text, NULL::text,"
-    " NULL::text, NULL::timestamptz FROM hub.task_count_wg g WHERE g.wg_id = ANY(%(wgs)s)"
-    " UNION ALL SELECT 1, c.state, c.status, c.urgency, c.category, c.reason, NULL, sum(c.tasks), NULL, NULL, NULL,"
-    " NULL, NULL, NULL, NULL FROM hub.task_count c WHERE c.wg_id = ANY(%(wgs)s) AND c.tasks > 0"
-    " GROUP BY c.state, c.status, c.urgency, c.category, c.reason"
-    " UNION ALL SELECT 2, c.state, c.status, c.urgency, NULL, NULL, {slot}, sum(c.tasks), NULL, NULL, NULL, NULL, NULL,"
-    " NULL, NULL FROM hub.task_count_closed c WHERE c.wg_id = ANY(%(wgs)s) AND c.slot >= %(since)s AND c.tasks > 0"
-    " GROUP BY c.state, c.status, c.urgency{slots}"
-    " UNION ALL (SELECT 3, " + KEY_SQL + ", 1, k.generation IS NOT DISTINCT FROM g.generation,"
-    " k.state, k.status, k.urgency, k.category, k.reason, k.slot"
-    " FROM p JOIN hub.task t ON t.id = p.id AND t.wg_id = ANY(%(wgs)s)"
-    " LEFT JOIN hub.task_attention a ON a.task_id = t.id LEFT JOIN hub.task_count_key k ON k.task_id = t.id"
-    " LEFT JOIN hub.task_count_wg g ON g.wg_id = t.wg_id LIMIT %(pending)s)"
+_COLUMNS = (
+    ("state", "text"),
+    ("status", "text"),
+    ("urgency", "text"),
+    ("category", "text"),
+    ("reason", "text"),
+    ("slot", "timestamptz"),
+    ("owner", "uuid"),
+    ("assignee", "uuid"),
+    ("topic", "uuid"),
+    ("n", "bigint"),
+    ("same", "boolean"),
+    *((f"k_{name}", kind) for name, kind in (("state", "text"), ("status", "text"), ("urgency", "text"))),
+    *((f"k_{name}", kind) for name, kind in (("category", "text"), ("reason", "text"), ("slot", "timestamptz"))),
+    *((f"k_{name}", "uuid") for name in ("owner", "assignee", "topic")),
+    ("aux", "text"),
 )
-"""The read of the kept counts in one statement, so in one snapshot (module docstring): part 0 the counted workgroups
-that are `ready`, part 1 the kept counts per key, part 2 the closed tasks per quarter hour at or after `since`, part 3
-the tasks marked at or above the watermark `w` with their key now, whether the key last counted belongs to their
-workgroup's generation, and that key. The watermark is a value of the statement, read just before it (`read_kept`):
-as a sub-select its value is unknown to the planner when it plans the ranges of the marks, which it then estimates
-with the default share of a range instead of the column's statistics."""
+"""The columns of every part of the read (`_READ_TEMPLATE`), each part filling its own."""
 
-_READ_SQL = _READ_TEMPLATE.format(slot="%(since)s::timestamptz", slots="")
-"""The read of a request: the closed tasks at or after `since` summed per state, status and urgency - the request
+
+def _part(part: int, tail: str, **given: str) -> str:
+    """One part of the read: its number, its columns (the others typed NULL) and the rest of its statement."""
+    return f"SELECT {part}, " + ", ".join(given.get(name, f"NULL::{kind}") for name, kind in _COLUMNS) + f" {tail}"
+
+
+_KEY_COLUMNS = {"state": "c.state", "status": "c.status", "urgency": "c.urgency"}
+_MAIN_COLUMNS = {**_KEY_COLUMNS, "category": "c.category", "reason": "c.reason", "n": "sum(c.tasks)::bigint"}
+_MAIN_GROUP = "GROUP BY c.state, c.status, c.urgency, c.category, c.reason"
+_CLOSED_GROUP = "GROUP BY c.state, c.status, c.urgency{slots}"
+_MINE_SET = "s(v) AS (SELECT %(user)s::text UNION SELECT g.id::text FROM hub.agent g WHERE g.user_id = %(user)s::uuid)"
+"""The caller and the caller's agents (`agent_hub.tasks.read.MINE_SQL`), as values of a dimension."""
+_MINE_ROWS = (
+    "((c.dim = 'owner' OR c.dim = 'assignee') AND c.value IN (SELECT v FROM s)"
+    " OR c.dim = 'pair' AND c.value IN (SELECT a.v || '/' || b.v FROM s a CROSS JOIN s b))"
+)
+"""The rows of `mine=1`: the owner in the set, the person in the set, and the pairs with both in it."""
+_MINE_SUM = "sum(CASE WHEN c.dim = 'pair' THEN -c.tasks ELSE c.tasks END)::bigint"
+"""A task whose owner and person are both in the set counts once: once as owner, once as person, minus its pair."""
+
+_SOURCES = {
+    None: (
+        "FROM hub.task_count c WHERE c.wg_id = ANY(%(wgs)s) AND c.tasks > 0",
+        "FROM hub.task_count_closed c WHERE c.wg_id = ANY(%(wgs)s) AND c.slot >= %(since)s AND c.tasks > 0",
+        "sum(c.tasks)::bigint",
+    ),
+    "value": (
+        "FROM hub.task_count_by c WHERE c.wg_id = ANY(%(wgs)s) AND c.dim = %(dim)s AND c.value = %(value)s"
+        " AND c.tasks > 0",
+        "FROM hub.task_count_by_closed c WHERE c.wg_id = ANY(%(wgs)s) AND c.dim = %(dim)s AND c.value = %(value)s"
+        " AND c.slot >= %(since)s AND c.tasks > 0",
+        "sum(c.tasks)::bigint",
+    ),
+    "mine": (
+        f"FROM hub.task_count_by c WHERE c.wg_id = ANY(%(wgs)s) AND {_MINE_ROWS} AND c.tasks > 0",
+        f"FROM hub.task_count_by_closed c WHERE c.wg_id = ANY(%(wgs)s) AND {_MINE_ROWS} AND c.slot >= %(since)s"
+        " AND c.tasks > 0",
+        _MINE_SUM,
+    ),
+}
+"""Where parts 1 and 2 read for each selection (`By`): every task, one value of a dimension, or `mine=1`."""
+
+
+def _read_sql(source: str | None, *, slots: bool) -> str:
+    main, closed, total = _SOURCES[source]
+    pending = (
+        "(SELECT 3, "
+        + KEY_SQL
+        + ", 1::bigint, k.generation IS NOT DISTINCT FROM g.generation, "
+        + ", ".join(f"k.{name}" for name in KEPT_KEY_COLUMNS.split(", "))
+        + ", NULL::text FROM p JOIN hub.task t ON t.id = p.id AND t.wg_id = ANY(%(wgs)s)"
+        " LEFT JOIN hub.task_attention a ON a.task_id = t.id LEFT JOIN hub.task_count_key k ON k.task_id = t.id"
+        " LEFT JOIN hub.task_count_wg g ON g.wg_id = t.wg_id LIMIT %(pending)s)"
+    )
+    parts = [
+        _part(
+            0,
+            "FROM hub.task_count_wg g WHERE g.wg_id = ANY(%(wgs)s)",
+            n="count(*) FILTER (WHERE g.state = 'ready')",
+        ),
+        _part(1, f"{main} {_MAIN_GROUP}", **{**_MAIN_COLUMNS, "n": total}),
+        _part(
+            2,
+            f"{closed} {_CLOSED_GROUP.format(slots=', c.slot' if slots else '')}",
+            **_KEY_COLUMNS,
+            slot="c.slot" if slots else "%(since)s::timestamptz",
+            n=total,
+        ),
+        pending,
+    ]
+    ctes = ["p AS (" + MARKED_SQL.format(w="%(w)s") + ")"]
+    if source == "mine":
+        ctes.append(_MINE_SET)
+        parts.append(_part(4, "FROM s", aux="s.v"))
+    return "WITH " + ", ".join(ctes) + " " + " UNION ALL ".join(parts)
+
+
+_READ_SQL = {source: _read_sql(source, slots=False) for source in _SOURCES}
+"""The reads of a request: the closed tasks at or after `since` summed per state, status and urgency - the request
 needs no quarter hour, and a sum per quarter hour gave one row per quarter hour with a close (thousands in the
-seeded scene of inventory M-PR2196, 33 ms of a 40 ms statement at 100,000 tasks)."""
-_READ_SLOTS_SQL = _READ_TEMPLATE.format(slot="c.slot", slots=", c.slot")
+seeded scene of inventory M-PR2196, 33 ms of a 40 ms statement at 100,000 tasks).
+
+Each is the read of the kept counts in one statement, so in one snapshot (module docstring): part 0 the counted
+workgroups that are `ready`, part 1 the kept counts per key (of the selection), part 2 the closed tasks at or after
+`since`, part 3 the tasks marked at or above the watermark `w` with their key now, whether the key last counted belongs
+to their workgroup's generation, and that key; part 4, for `mine=1`, the caller and the caller's agents. The watermark
+is a value of the statement, read just before it (`read_kept`): as a sub-select its value is unknown to the planner
+when it plans the ranges of the marks, which it then estimates with the default share of a range instead of the
+column's statistics."""
+_READ_SLOTS_SQL = _read_sql(None, slots=True)
 """The read of the drift check: the closed tasks per quarter hour, as `full_counts` counts them."""
 
 _WATERMARK_SQL = (
@@ -185,15 +339,41 @@ system identifier, or a number above every transaction of this one - says nothin
 
 @dataclass(frozen=True)
 class Kept:
-    """The kept counts of some workgroups at one snapshot, corrected by the marked tasks (`read_kept`)."""
+    """The kept counts of some workgroups at one snapshot, corrected by the marked tasks (`read_kept`); `pending` the
+    marked tasks themselves, each with the key last counted for it (None: not counted) and its key now."""
 
     main: Counter[Key]
     closed: Counter[ClosedKey]
+    pending: tuple[tuple[Counted | None, Counted], ...] = ()
+    by: Counter[ByKey] = field(default_factory=Counter)
+    by_closed: Counter[ByClosedKey] = field(default_factory=Counter)
 
 
-def read_kept(connection: Connection, wgs: Sequence[UUID], since: datetime, *, slots: bool = False) -> Kept | None:
-    """The counts of the tasks of `wgs` at the statement's snapshot (`_READ_SQL`), with the closed ones per quarter
-    hour at or after `since`; None when a workgroup is not `ready` or more than `READ_PENDING_MAX` tasks are marked.
+_I_N, _I_SAME, _I_OLD, _I_AUX = 9, 10, 11, 20
+"""The places of `n`, `same`, the old key and `aux` in a row of the read (after the part's number)."""
+NO_JOB = -1
+"""`_watermark` without the job's row: no workgroup is `ready` (a transaction number is never negative)."""
+
+
+def _watermark(connection: Connection) -> int | None:
+    """The watermark of the job, `NO_JOB` without the job's row, None for kept counts of another cluster: the job
+    starts them again (`_job`), and until then every task is read. Every read of the kept counts takes it, so the
+    guard covers every table of them."""
+    held = connection.execute(_WATERMARK_SQL).fetchone()
+    if held is None:
+        return NO_JOB
+    if not held[1]:
+        LOG.info("tasks.counts_foreign read")
+        return None
+    return int(held[0])
+
+
+def read_kept(
+    connection: Connection, wgs: Sequence[UUID], since: datetime, *, slots: bool = False, by: By | None = None
+) -> Kept | None:
+    """The counts of the tasks of `wgs` at the statement's snapshot (`_READ_SQL`), of the selection `by` (every task
+    without), with the closed ones per quarter hour at or after `since`; None when a workgroup is not `ready` or more
+    than `READ_PENDING_MAX` tasks are marked.
 
     The watermark is read first, in its own snapshot: the job only raises it, so the statement after it reads the tasks
     marked since this watermark or a lower one - every task whose key changed since the job last counted it, and
@@ -201,53 +381,77 @@ def read_kept(connection: Connection, wgs: Sequence[UUID], since: datetime, *, s
     `slots`: the closed tasks per quarter hour (the drift check); without, summed (`_READ_SQL`), and the closed counts
     are meaningful only summed over their quarter hours, as `counted_rows` sums them."""
     wanted = sorted(set(wgs))
-    held = connection.execute(_WATERMARK_SQL).fetchone()
-    if held is None:
+    watermark = _watermark(connection)
+    if watermark == NO_JOB:
         return None if wanted else Kept(Counter(), Counter())
-    if not held[1]:
-        # kept counts of another cluster: the job starts them again (`_job`); until then every task is read
-        LOG.info("tasks.counts_foreign read")
+    if watermark is None:
         return None
-    params = {"w": int(held[0]), "wgs": wanted, "since": since, "pending": READ_PENDING_MAX + 1}
-    found = connection.execute(_READ_SLOTS_SQL if slots else _READ_SQL, params).fetchall()
-    counts = Counts(Counter(), Counter())
-    pending = 0
+    params: dict[str, Any] = {"w": watermark, "wgs": wanted, "since": since, "pending": READ_PENDING_MAX + 1}
+    source = None if by is None else ("mine" if by.kind == "mine" else "value")
+    if by is not None:
+        params.update(dim=by.kind, value=by.value, user=None if by.user is None else str(by.user))
+    found = connection.execute(_READ_SLOTS_SQL if slots else _READ_SQL[source], params).fetchall()
+    read = _parts(found, len(wanted))
+    if read is None:
+        return None
+    kept, mine = read
+    if len(kept.pending) > READ_PENDING_MAX:
+        LOG.info("tasks.counts_pending marked=%d over=%d", len(kept.pending), READ_PENDING_MAX)
+        return None
+    chosen = frozenset(mine)
+    for old, new in kept.pending:
+        if old == new:
+            continue
+        for counted, sign in ((_since(old, since), -1), (_since(new, since), 1)):
+            weight = 0 if counted is None else 1 if by is None else by.weight(counted, chosen)
+            if counted is None or not weight:
+                continue
+            kept.main[counted.key] += sign * weight
+            if counted.slot is not None:
+                kept.closed[(counted.slot, *counted.key[:3])] += sign * weight
+    return kept
+
+
+def _parts(found: Sequence[tuple[Any, ...]], workgroups: int) -> tuple[Kept, set[str]] | None:
+    """The rows of the read by part (`_read_sql`): the counts, the marked tasks and the subjects of `mine`; None when
+    not every one of the `workgroups` is `ready` (part 0)."""
+    kept = Kept(Counter(), Counter())
+    pending: list[tuple[Counted | None, Counted]] = []
+    mine: set[str] = set()
     for row in found:
-        part = row[0]
+        part, values = row[0], row[1:]
         if part == 0:
-            if int(row[7]) != len(wanted):
+            if int(values[_I_N]) != workgroups:
                 return None
         elif part == 1:
-            counts.main[cast(Key, tuple(row[1:6]))] += int(row[7])
+            kept.main[cast(Key, tuple(values[:5]))] += int(values[_I_N])
         elif part == 2:
-            counts.closed[(row[6], row[1], row[2], row[3])] += int(row[7])
+            kept.closed[(values[5], values[0], values[1], values[2])] += int(values[_I_N])
+        elif part == 3:
+            old = Counted.of(values[_I_OLD : _I_OLD + 9]) if values[_I_SAME] and values[_I_OLD] is not None else None
+            pending.append((old, Counted.of(values[:9])))
         else:
-            pending += 1
-            old = Counted.of(row[9:15]) if row[8] and row[9] is not None else None
-            counts.change(_since(old, since), _since(Counted.of(row[1:7]), since))
-    if pending > READ_PENDING_MAX:
-        LOG.info("tasks.counts_pending marked=%d over=%d", pending, READ_PENDING_MAX)
-        return None
-    return Kept(counts.main, counts.closed)
+            mine.add(str(values[_I_AUX]))
+    return dataclasses.replace(kept, pending=tuple(pending)), mine
 
 
 def _since(counted: Counted | None, since: datetime) -> Counted | None:
     """A key as the read counts it: the quarter hour only when it lies at or after `since` (part 2 reads only those)."""
     if counted is None or counted.slot is None or counted.slot >= since:
         return counted
-    return Counted(counted.key, None)
+    return dataclasses.replace(counted, slot=None)
 
 
 def counted_rows(
-    connection: Connection, wgs: Sequence[UUID], *, state: str | None, today: datetime
+    connection: Connection, wgs: Sequence[UUID], *, state: str | None, today: datetime, by: By | None = None
 ) -> list[tuple[Any, ...]] | None:
     """The rows `agent_hub.tasks.read.count_tasks` aggregates - `(status, urgency, category, reason, fresh, count)` of
-    the tasks of `wgs` (with `state`: of that task state), `fresh` whether a closed task's record entered
-    `done/closed` at or after `today` - from the kept counts, the same rows the present read groups (`read._counted`);
-    None when the request must take the present read (module docstring)."""
+    the tasks of `wgs` (with `state`: of that task state; with `by`: of that selection), `fresh` whether a closed task's
+    record entered `done/closed` at or after `today` - from the kept counts, the same rows the present read groups
+    (`read._counted`); None when the request must take the present read (module docstring)."""
     if not on_slot(today):
         return None
-    kept = read_kept(connection, wgs, today)
+    kept = read_kept(connection, wgs, today, by=by)
     if kept is None:
         return None
     fresh: Counter[tuple[str, str]] = Counter()
@@ -271,6 +475,164 @@ def counted_rows(
         if count - part:
             rows.append((status, urgency, category, reason, False, count - part))
     return rows
+
+
+_PERSON = "coalesce((SELECT ag.user_id FROM hub.agent ag WHERE ag.id = {s}), {s})"
+"""The person of a subject `{s}` (`agent_hub.tasks.people.PERSON_SQL`): an agent read as its user, once per subject."""
+_PEOPLE_PENDING = (
+    "(SELECT 3, NULL::uuid, NULL::bigint, NULL::bigint, "
+    + ", ".join("NULL::bigint" for _ in WORK_STATES)
+    + ", t.state, t.status, t.urgency, COALESCE(a.category, ''), COALESCE(a.reason, ''), "
+    + _PERSON.format(s="coalesce(t.assignee_id, t.owner_id)")
+    + ", k.generation IS NOT DISTINCT FROM g.generation, k.state, k.status, k.urgency, k.category, k.reason, "
+    + _PERSON.format(s="coalesce(k.assignee_id, k.owner_id)")
+    + " FROM p JOIN hub.task t ON t.id = p.id AND t.wg_id = ANY(%s)"
+    " LEFT JOIN hub.task_attention a ON a.task_id = t.id LEFT JOIN hub.task_count_key k ON k.task_id = t.id"
+    " LEFT JOIN hub.task_count_wg g ON g.wg_id = t.wg_id LIMIT %s)"
+)
+_PEOPLE_TAIL = (
+    ", NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::uuid, NULL::boolean, NULL::text, NULL::text,"
+    " NULL::text, NULL::text, NULL::text, NULL::uuid"
+)
+"""The columns of the marked tasks, empty in parts 0 and 1."""
+
+
+@dataclass(frozen=True)
+class PersonRow:
+    """The open tasks of one person (`agent_hub.tasks.people`): `open`, `active` and per task state."""
+
+    person: UUID
+    open: int
+    active: int
+    by_work_state: tuple[int, ...]
+
+
+def _people_filter(ticket: Any, state: str | None) -> tuple[list[str], list[Any]]:
+    """The conditions over a kept row `c` (category and reason NULL for a task without a record) of every filter of
+    the request but the person, the topic and `mine`, as the present read of `people` applies them."""
+    statuses = [status for status in OPEN_STATUSES if ticket.status is None or status == ticket.status]
+    conditions: list[str] = ["c.status = ANY(%s)"]
+    params: list[Any] = [statuses]
+    if state is not None:
+        conditions.append("c.state = %s")
+        params.append(state)
+    if ticket.urgency is not None:
+        conditions.append("c.urgency = %s")
+        params.append(ticket.urgency)
+    if ticket.overview is not None:
+        conditions.append("(c.category = ANY(%s) AND NOT (c.category = %s AND c.reason = %s))")
+        params.extend([list(OVERVIEW[ticket.overview]), DONE, CLOSED])
+    if ticket.situation is not None:
+        condition, values = situation_clause(ticket.situation, "c")
+        conditions.append(condition)
+        params.extend(values)
+    if ticket.work_state is not None:
+        condition, values = work_state_clause(ticket.work_state, "c")
+        conditions.append(condition)
+        params.extend(values)
+    return conditions, params
+
+
+def _person_matches(key: Key, ticket: Any, state: str | None) -> bool:
+    """`_people_filter` for one key, in Python (the correction by the marked tasks)."""
+    key_state, status, urgency, category, reason = key
+    if status not in OPEN_STATUSES or (ticket.status is not None and status != ticket.status):
+        return False
+    if (state is not None and key_state != state) or (ticket.urgency is not None and urgency != ticket.urgency):
+        return False
+    recorded = category != ""
+    if ticket.overview is not None and not (recorded and overview_of(category, reason) == ticket.overview):
+        return False
+    if ticket.situation is not None and not (recorded and situation_of(category, reason) == ticket.situation):
+        return False
+    return ticket.work_state is None or (recorded and work_state_of(category, reason) == ticket.work_state)
+
+
+def counted_people(
+    connection: Connection, wgs: Sequence[UUID], *, state: str | None, ticket: Any
+) -> list[PersonRow] | None:
+    """`people` of the counters (`agent_hub.tasks.people.count_people`) from the kept counts of `subject`: the open
+    tasks of the counted workgroups per person, the most first, then the person; None when the request must take the
+    present read. `ticket` holds the request's status, urgency, overview, situation and work state (a request with a
+    person, a topic, `mine=1` or a query never comes here). Only the workgroups `wgs`, which the caller reads, are
+    counted, and only their persons named (ADR-906 invariant 2)."""
+    wanted = sorted(set(wgs))
+    watermark = _watermark(connection)
+    if watermark is None or (watermark == NO_JOB and wanted):
+        return None
+    if not wanted:
+        return []
+    conditions, condition_params = _people_filter(ticket, state)
+    per_state = [work_state_clause(work, "c") for work in WORK_STATES]
+    sums = "".join(f", sum(c.tasks) FILTER (WHERE {condition}) AS c{i}" for i, (condition, _) in enumerate(per_state))
+    totals = "".join(f", sum(s.c{i})::bigint" for i in range(len(WORK_STATES)))
+    statement = (
+        "WITH p AS (" + MARKED_SQL.format(w="%s") + "), c AS (SELECT c.value, c.state, c.status, c.urgency,"
+        " NULLIF(c.category, '') AS category, NULLIF(c.reason, '') AS reason, c.tasks FROM hub.task_count_by c"
+        " WHERE c.wg_id = ANY(%s) AND c.dim = 'subject' AND c.tasks > 0)"
+        " SELECT 0, NULL::uuid, count(*) FILTER (WHERE g.state = 'ready'), NULL::bigint, "
+        + ", ".join("NULL::bigint" for _ in WORK_STATES)
+        + _PEOPLE_TAIL
+        + " FROM hub.task_count_wg g WHERE g.wg_id = ANY(%s)"
+        " UNION ALL SELECT 1, "
+        + _PERSON.format(s="s.value::uuid")
+        + f", sum(s.n)::bigint, sum(s.active)::bigint{totals}"
+        + _PEOPLE_TAIL
+        + " FROM (SELECT c.value, sum(c.tasks) AS n, sum(c.tasks) FILTER (WHERE c.state = ANY(%s)) AS active"
+        + sums
+        + " FROM c WHERE "
+        + " AND ".join(conditions)
+        + " GROUP BY c.value) s GROUP BY 2 UNION ALL "
+        + _PEOPLE_PENDING
+    )
+    params = [
+        watermark,
+        watermark,
+        wanted,
+        wanted,
+        list(ACTIVE_STATES),
+        *(value for _, values in per_state for value in values),
+        *condition_params,
+        wanted,
+        READ_PENDING_MAX + 1,
+    ]
+    found = connection.execute(statement, params).fetchall()
+    width = len(WORK_STATES)
+    people: dict[UUID, list[int]] = {}
+    pending = 0
+    for row in found:
+        part = row[0]
+        if part == 0:
+            if int(row[2]) != len(wanted):
+                return None
+        elif part == 1:
+            people[row[1]] = [int(value or 0) for value in row[2 : 4 + width]]
+        else:
+            pending += 1
+            _correct_person(people, row[4 + width :], ticket, state)
+    if pending > READ_PENDING_MAX:
+        LOG.info("tasks.counts_pending marked=%d over=%d", pending, READ_PENDING_MAX)
+        return None
+    rows = [PersonRow(person, c[0], c[1], tuple(c[2:])) for person, c in people.items() if c[0] > 0]
+    return sorted(rows, key=lambda row: (-row.open, str(row.person)))
+
+
+def _correct_person(people: dict[UUID, list[int]], tail: Sequence[Any], ticket: Any, state: str | None) -> None:
+    """One marked task of `counted_people` (`_PEOPLE_PENDING`): off the person and key last counted, onto those now."""
+    new_key, new_person = cast(Key, tuple(tail[0:5])), tail[5]
+    old_key = cast(Key, tuple(tail[7:12])) if tail[6] and tail[7] is not None else None
+    if old_key is not None and (old_key, tail[12]) == (new_key, new_person):
+        return
+    for key, person, sign in ((old_key, tail[12], -1), (new_key, new_person, 1)):
+        if key is None or not _person_matches(key, ticket, state):
+            continue
+        counts = people.setdefault(person, [0] * (2 + len(WORK_STATES)))
+        counts[0] += sign
+        if key[0] in ACTIVE_STATES:
+            counts[1] += sign
+        work = work_state_of(key[3], key[4]) if key[3] else None
+        if work is not None:
+            counts[2 + WORK_STATES.index(work)] += sign
 
 
 # --- the job ---
@@ -367,10 +729,9 @@ def _apply(connection: Connection, tasks: Sequence[UUID], building: UUID | None 
         return 0
     ids = [row[0] for row in current]
     stored = {
-        row[0]: (int(row[1]), Counted.of(row[2:8]))
+        row[0]: (int(row[1]), Counted.of(row[2:11]))
         for row in connection.execute(
-            "SELECT task_id, generation, state, status, urgency, category, reason, slot FROM hub.task_count_key"
-            " WHERE task_id = ANY(%s)",
+            f"SELECT task_id, generation, {KEPT_KEY_COLUMNS} FROM hub.task_count_key WHERE task_id = ANY(%s)",
             (ids,),
         ).fetchall()
     }
@@ -378,65 +739,95 @@ def _apply(connection: Connection, tasks: Sequence[UUID], building: UUID | None 
     changed: list[tuple[Any, ...]] = []
     for row in current:
         task, wg, generation = row[0], row[1], int(row[2])
-        new = Counted.of(row[3:9])
+        new = Counted.of(row[3:12])
         before = stored.get(task)
         counted = before is not None and before[0] == generation
         old = before[1] if before is not None and counted else None
         if counted and old == new:
             continue
-        per_wg.setdefault(wg, Counts(Counter(), Counter())).change(old, new)
-        changed.append((task, wg, generation, *new.key, new.slot))
+        per_wg.setdefault(wg, Counts()).change(old, new)
+        changed.append(_kept_row(task, wg, generation, new))
     _write_counts(connection, per_wg)
     _keep_keys(connection, changed)
     return len(changed)
 
 
+def _kept_row(task: UUID, wg: UUID, generation: int, counted: Counted) -> tuple[Any, ...]:
+    """The row of `hub.task_count_key` of a task counted under `counted`."""
+    return (task, wg, generation, *counted.key, counted.slot, counted.owner, counted.assignee, counted.topic)
+
+
+_BY_UP = (
+    "INSERT INTO hub.task_count_by (wg_id, dim, value, state, status, urgency, category, reason, tasks)"
+    " SELECT * FROM unnest(%s::uuid[], %s::text[], %s::text[], %s::text[], %s::text[], %s::text[], %s::text[],"
+    " %s::text[], %s::bigint[]) ON CONFLICT (wg_id, dim, value, state, status, urgency, category, reason)"
+    " DO UPDATE SET tasks = hub.task_count_by.tasks + EXCLUDED.tasks"
+)
+_BY_DOWN = (
+    "UPDATE hub.task_count_by c SET tasks = c.tasks + d.delta FROM unnest(%s::uuid[], %s::text[], %s::text[],"
+    " %s::text[], %s::text[], %s::text[], %s::text[], %s::text[], %s::bigint[]) AS d(wg_id, dim, value, state,"
+    " status, urgency, category, reason, delta) WHERE c.wg_id = d.wg_id AND c.dim = d.dim AND c.value = d.value"
+    " AND c.state = d.state AND c.status = d.status AND c.urgency = d.urgency AND c.category = d.category"
+    " AND c.reason = d.reason"
+)
+_BY_CLOSED_UP = (
+    "INSERT INTO hub.task_count_by_closed (wg_id, dim, value, slot, state, status, urgency, tasks)"
+    " SELECT * FROM unnest(%s::uuid[], %s::text[], %s::text[], %s::timestamptz[], %s::text[], %s::text[],"
+    " %s::text[], %s::bigint[]) ON CONFLICT (wg_id, dim, value, slot, state, status, urgency)"
+    " DO UPDATE SET tasks = hub.task_count_by_closed.tasks + EXCLUDED.tasks"
+)
+_BY_CLOSED_DOWN = (
+    "UPDATE hub.task_count_by_closed c SET tasks = c.tasks + d.delta FROM unnest(%s::uuid[], %s::text[],"
+    " %s::text[], %s::timestamptz[], %s::text[], %s::text[], %s::text[], %s::bigint[]) AS d(wg_id, dim, value,"
+    " slot, state, status, urgency, delta) WHERE c.wg_id = d.wg_id AND c.dim = d.dim AND c.value = d.value"
+    " AND c.slot = d.slot AND c.state = d.state AND c.status = d.status AND c.urgency = d.urgency"
+)
+
+
 def _write_counts(connection: Connection, per_wg: dict[UUID, Counts]) -> None:
     """Add the differences to the kept counts: a positive one inserts or raises a row, a negative one lowers the row
     its key was counted in (it exists: the key was counted). Rows are never deleted (rule E-66)."""
-    main_up: list[tuple[Any, ...]] = []
-    main_down: list[tuple[Any, ...]] = []
-    closed_up: list[tuple[Any, ...]] = []
-    closed_down: list[tuple[Any, ...]] = []
-    for wg, counts in sorted(per_wg.items()):
-        for key, delta in sorted(counts.main.items()):
-            if delta:
-                (main_up if delta > 0 else main_down).append((wg, *key, delta))
-        for closed, delta in sorted(counts.closed.items()):
-            if delta:
-                (closed_up if delta > 0 else closed_down).append((wg, *closed, delta))
-    if main_up:
-        connection.execute(
-            "INSERT INTO hub.task_count (wg_id, state, status, urgency, category, reason, tasks)"
-            " SELECT * FROM unnest(%s::uuid[], %s::text[], %s::text[], %s::text[], %s::text[], %s::text[],"
-            " %s::bigint[]) ON CONFLICT (wg_id, state, status, urgency, category, reason)"
-            " DO UPDATE SET tasks = hub.task_count.tasks + EXCLUDED.tasks",
-            _columns(main_up, 7),
-        )
-    if main_down:
-        connection.execute(
-            "UPDATE hub.task_count c SET tasks = c.tasks + d.delta FROM unnest(%s::uuid[], %s::text[], %s::text[],"
-            " %s::text[], %s::text[], %s::text[], %s::bigint[]) AS d(wg_id, state, status, urgency, category, reason,"
-            " delta) WHERE c.wg_id = d.wg_id AND c.state = d.state AND c.status = d.status AND c.urgency = d.urgency"
-            " AND c.category = d.category AND c.reason = d.reason",
-            _columns(main_down, 7),
-        )
-    if closed_up:
-        connection.execute(
-            "INSERT INTO hub.task_count_closed (wg_id, slot, state, status, urgency, tasks)"
-            " SELECT * FROM unnest(%s::uuid[], %s::timestamptz[], %s::text[], %s::text[], %s::text[], %s::bigint[])"
-            " ON CONFLICT (wg_id, slot, state, status, urgency)"
-            " DO UPDATE SET tasks = hub.task_count_closed.tasks + EXCLUDED.tasks",
-            _columns(closed_up, 6),
-        )
-    if closed_down:
-        connection.execute(
-            "UPDATE hub.task_count_closed c SET tasks = c.tasks + d.delta FROM unnest(%s::uuid[], %s::timestamptz[],"
-            " %s::text[], %s::text[], %s::text[], %s::bigint[]) AS d(wg_id, slot, state, status, urgency, delta)"
-            " WHERE c.wg_id = d.wg_id AND c.slot = d.slot AND c.state = d.state AND c.status = d.status"
-            " AND c.urgency = d.urgency",
-            _columns(closed_down, 6),
-        )
+    for name, up, down, width in (
+        ("by", _BY_UP, _BY_DOWN, 9),
+        ("by_closed", _BY_CLOSED_UP, _BY_CLOSED_DOWN, 8),
+        ("main", _MAIN_UP, _MAIN_DOWN, 7),
+        ("closed", _CLOSED_UP, _CLOSED_DOWN, 6),
+    ):
+        raised: list[tuple[Any, ...]] = []
+        lowered: list[tuple[Any, ...]] = []
+        for wg, counts in sorted(per_wg.items()):
+            for key, delta in sorted(getattr(counts, name).items()):
+                if delta:
+                    (raised if delta > 0 else lowered).append((wg, *key, delta))
+        for statement, rows in ((up, raised), (down, lowered)):
+            if rows:
+                connection.execute(statement, _columns(rows, width))
+
+
+_MAIN_UP = (
+    "INSERT INTO hub.task_count (wg_id, state, status, urgency, category, reason, tasks)"
+    " SELECT * FROM unnest(%s::uuid[], %s::text[], %s::text[], %s::text[], %s::text[], %s::text[],"
+    " %s::bigint[]) ON CONFLICT (wg_id, state, status, urgency, category, reason)"
+    " DO UPDATE SET tasks = hub.task_count.tasks + EXCLUDED.tasks"
+)
+_MAIN_DOWN = (
+    "UPDATE hub.task_count c SET tasks = c.tasks + d.delta FROM unnest(%s::uuid[], %s::text[], %s::text[],"
+    " %s::text[], %s::text[], %s::text[], %s::bigint[]) AS d(wg_id, state, status, urgency, category, reason,"
+    " delta) WHERE c.wg_id = d.wg_id AND c.state = d.state AND c.status = d.status AND c.urgency = d.urgency"
+    " AND c.category = d.category AND c.reason = d.reason"
+)
+_CLOSED_UP = (
+    "INSERT INTO hub.task_count_closed (wg_id, slot, state, status, urgency, tasks)"
+    " SELECT * FROM unnest(%s::uuid[], %s::timestamptz[], %s::text[], %s::text[], %s::text[], %s::bigint[])"
+    " ON CONFLICT (wg_id, slot, state, status, urgency)"
+    " DO UPDATE SET tasks = hub.task_count_closed.tasks + EXCLUDED.tasks"
+)
+_CLOSED_DOWN = (
+    "UPDATE hub.task_count_closed c SET tasks = c.tasks + d.delta FROM unnest(%s::uuid[], %s::timestamptz[],"
+    " %s::text[], %s::text[], %s::text[], %s::bigint[]) AS d(wg_id, slot, state, status, urgency, delta)"
+    " WHERE c.wg_id = d.wg_id AND c.slot = d.slot AND c.state = d.state AND c.status = d.status"
+    " AND c.urgency = d.urgency"
+)
 
 
 def _columns(rows: Sequence[tuple[Any, ...]], width: int) -> list[list[Any]]:
@@ -449,12 +840,13 @@ def _keep_keys(connection: Connection, rows: Sequence[tuple[Any, ...]]) -> None:
     if not rows:
         return
     connection.execute(
-        "INSERT INTO hub.task_count_key (task_id, wg_id, generation, state, status, urgency, category, reason, slot)"
+        f"INSERT INTO hub.task_count_key (task_id, wg_id, generation, {KEPT_KEY_COLUMNS})"
         " SELECT * FROM unnest(%s::uuid[], %s::uuid[], %s::bigint[], %s::text[], %s::text[], %s::text[], %s::text[],"
-        " %s::text[], %s::timestamptz[]) ON CONFLICT (task_id) DO UPDATE SET generation = EXCLUDED.generation,"
-        " state = EXCLUDED.state, status = EXCLUDED.status, urgency = EXCLUDED.urgency,"
-        " category = EXCLUDED.category, reason = EXCLUDED.reason, slot = EXCLUDED.slot",
-        _columns(rows, 9),
+        " %s::text[], %s::timestamptz[], %s::uuid[], %s::uuid[], %s::uuid[]) ON CONFLICT (task_id) DO UPDATE SET"
+        " generation = EXCLUDED.generation, state = EXCLUDED.state, status = EXCLUDED.status,"
+        " urgency = EXCLUDED.urgency, category = EXCLUDED.category, reason = EXCLUDED.reason, slot = EXCLUDED.slot,"
+        " owner_id = EXCLUDED.owner_id, assignee_id = EXCLUDED.assignee_id, topic_id = EXCLUDED.topic_id",
+        _columns(rows, 12),
     )
 
 
@@ -524,6 +916,8 @@ def build_step(connection: Connection, now: datetime) -> bool:
         since = int(cast(tuple[int], connection.execute(XMIN_SQL).fetchone())[0])
         connection.execute("UPDATE hub.task_count SET tasks = 0 WHERE wg_id = %s AND tasks <> 0", (wg.wg_id,))
         connection.execute("UPDATE hub.task_count_closed SET tasks = 0 WHERE wg_id = %s AND tasks <> 0", (wg.wg_id,))
+        connection.execute("UPDATE hub.task_count_by SET tasks = 0 WHERE wg_id = %s AND tasks <> 0", (wg.wg_id,))
+        connection.execute("UPDATE hub.task_count_by_closed SET tasks = 0 WHERE wg_id = %s AND tasks <> 0", (wg.wg_id,))
         connection.execute(
             "UPDATE hub.task_count_wg SET since_xmin = %s, started_at = %s, built = 0 WHERE wg_id = %s",
             (since, now, wg.wg_id),
@@ -535,12 +929,12 @@ def build_step(connection: Connection, now: datetime) -> bool:
         f" WHERE t.wg_id = %s{after} ORDER BY t.created_at DESC, t.id DESC LIMIT %s",
         (*params, BUILD_BATCH),
     ).fetchall()
-    counts = Counts(Counter(), Counter())
+    counts = Counts()
     keys = []
     for row in batch:
-        counted = Counted.of(row[2:8])
+        counted = Counted.of(row[2:11])
         counts.add(counted, 1)
-        keys.append((row[0], wg.wg_id, wg.generation, *counted.key, counted.slot))
+        keys.append(_kept_row(row[0], wg.wg_id, wg.generation, counted))
     _write_counts(connection, {wg.wg_id: counts})
     _keep_keys(connection, keys)
     if len(batch) == BUILD_BATCH:
@@ -633,7 +1027,7 @@ def full_counts(connection: Connection, wg: UUID) -> Kept:
     """The counts of every task of `wg`, in the form of `read_kept` with every quarter hour: read as the backfill reads
     them, `BUILD_BATCH` tasks per statement along `task_wg` (one statement over 100,000 tasks took 127 to 186 ms on a
     work VM of one core, inventory M-PR2196). The caller's `REPEATABLE READ` transaction makes them one snapshot."""
-    counts = Counts(Counter(), Counter())
+    counts = Counts()
     cursor: tuple[datetime, UUID] | None = None
     while True:
         after = "" if cursor is None else " AND (t.created_at, t.id) < (%s, %s)"
@@ -643,9 +1037,9 @@ def full_counts(connection: Connection, wg: UUID) -> Kept:
             (wg, BUILD_BATCH) if cursor is None else (wg, cursor[0], cursor[1], BUILD_BATCH),
         ).fetchall()
         for row in batch:
-            counts.add(Counted.of(row[2:8]), 1)
+            counts.add(Counted.of(row[2:11]), 1)
         if len(batch) < BUILD_BATCH:
-            return Kept(counts.main, counts.closed)
+            return Kept(counts.main, counts.closed, by=counts.by, by_closed=counts.by_closed)
         cursor = (batch[-1][1], batch[-1][0])
 
 
@@ -654,20 +1048,67 @@ def _nonzero(counter: Counter[Any]) -> dict[Any, int]:
 
 
 def differences(kept: Kept, full: Kept) -> int:
-    """How many keys and quarter hours differ between two counts."""
+    """How many keys and quarter hours differ between two counts, of every dimension."""
     keys = 0
-    for mine, theirs in ((kept.main, full.main), (kept.closed, full.closed)):
+    for mine, theirs in (
+        (kept.main, full.main),
+        (kept.closed, full.closed),
+        (kept.by, full.by),
+        (kept.by_closed, full.by_closed),
+    ):
         a, b = _nonzero(mine), _nonzero(theirs)
         keys += sum(1 for key in set(a) | set(b) if a.get(key, 0) != b.get(key, 0))
     return keys
 
 
+_BY_PAGES = (
+    (
+        "SELECT dim, value, state, status, urgency, category, reason, tasks FROM hub.task_count_by WHERE wg_id = %s"
+        "{after} ORDER BY dim, value, state, status, urgency, category, reason LIMIT %s",
+        "(dim, value, state, status, urgency, category, reason)",
+        7,
+    ),
+    (
+        "SELECT dim, value, slot, state, status, urgency, tasks FROM hub.task_count_by_closed WHERE wg_id = %s"
+        "{after} ORDER BY dim, value, slot, state, status, urgency LIMIT %s",
+        "(dim, value, slot, state, status, urgency)",
+        6,
+    ),
+)
+"""The pages of the drift check over the counts per dimension, in the order of their primary keys."""
+
+
+def _kept_by(connection: Connection, wg: UUID) -> list[Counter[Any]]:
+    """The kept counts per dimension of `wg` as stored, read in pages of `CHECK_PAGE` rows: one statement over every
+    row of a large workgroup would hold the check's snapshot as long as it reads them all."""
+    found: list[Counter[Any]] = []
+    for template, columns, width in _BY_PAGES:
+        counter: Counter[Any] = Counter()
+        last: tuple[Any, ...] | None = None
+        while True:
+            after = "" if last is None else f" AND {columns} > ({', '.join('%s' for _ in range(width))})"
+            page = connection.execute(template.replace("{after}", after), (wg, *(last or ()), CHECK_PAGE)).fetchall()
+            for row in page:
+                counter[tuple(row[:width])] += int(row[width])
+            if len(page) < CHECK_PAGE:
+                break
+            last = tuple(page[-1][:width])
+        found.append(counter)
+    return found
+
+
 def check_one(connection: Connection, wg: UUID) -> int | None:
-    """Compare the kept counts of `wg` with a full count in the caller's `REPEATABLE READ` transaction (one snapshot):
-    how many keys differ, None when the workgroup is not `ready` or too many tasks are marked to compare now."""
+    """Compare the kept counts of `wg`, of every dimension, with a full count in the caller's `REPEATABLE READ`
+    transaction (one snapshot): how many keys differ, None when the workgroup is not `ready` or too many tasks are
+    marked to compare now. The counts per dimension are corrected by the same marked tasks as the counts per key."""
     kept = read_kept(connection, [wg], SLOT_ORIGIN, slots=True)
     if kept is None:
         return None
+    by, by_closed = _kept_by(connection, wg)
+    corrected = Counts(by=by, by_closed=by_closed)
+    for old, new in kept.pending:
+        corrected.change(old, new)
+    kept = dataclasses.replace(kept, by=corrected.by, by_closed=corrected.by_closed)
     return differences(kept, full_counts(connection, wg))
 
 

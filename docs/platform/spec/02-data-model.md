@@ -245,6 +245,7 @@ Size limits from `04-crypto.md` E8.
 
 - Table: `task`
   - Column `count_xid` bigint NULL (ADR-108 section 1b, #2196, hub migration `20261223094944_task_counts_kept`): the transaction that last inserted the task or changed its `state`, `status` or `urgency`, set by the trigger `task_zcount_mark` after every other BEFORE trigger.
+    Since #2239 (migration `20261223162335_task_counts_by`) also a change of its `owner_id`, `assignee_id` or `topic_id`.
     The partial index `task_count_xid` (`count_xid`) WHERE `count_xid` IS NOT NULL (migration `20261223094946_task_counts_kept_index`) reads the tasks marked since the watermark of the kept counts.
   - Columns: `id` PK, `org_id`, `wg_id`, `owner_id`, `github_identity` NULL (KOR-47), `state` CHECK in (`scheduling`,`starting`,`working`,`idle`,`failed`,`closed`), `state_reason` NULL, `created_at`, `state_at`, `last_activity_at`, `closed_at` NULL, `placement_device_id` NULL, `placement_vm_id` NULL (the chosen device and VM, ADR-075 §6), `number` bigint (KOR-52:
     1, 2, 3 … per organization, set by the trigger `task_number` from `task_counter`; UNIQUE (`org_id`,`number`)), `handling` text NOT NULL default `session` CHECK in (`todo`,`session`,`orchestrator`) (ADR-1012 §1, hub migration `20261212092241_task_handling`: how the task is handled;
@@ -411,6 +412,13 @@ Size limits from `04-crypto.md` E8.
   - Written only by the job `tasks.counts`; derived, no export carries it.
 - Table: `task_count_key` (the same migration)
   - Columns: `task_id` PK, `wg_id`, `generation`, `state`, `status`, `urgency`, `category`, `reason`, `slot` NULL: the key and quarter hour the job last counted the task under, in that generation of its workgroup's counts.
+    And `owner_id`, `assignee_id`, `topic_id` NULL (migration `20261223162335_task_counts_by`): the owner, person and topic it was counted under.
+  - Written only by the job `tasks.counts`; derived, no export carries it.
+- Table: `task_count_by` (ADR-108 section 1b part 2, #2239, hub migration `20261223162335_task_counts_by`)
+  - Columns: (`wg_id`,`dim`,`value`,`state`,`status`,`urgency`,`category`,`reason`) PK, `dim` CHECK in (`assignee`,`topic`,`owner`,`pair`,`subject`), `value` the ID as stored (`''` for no person or topic; `pair` `<owner>/<assignee>`), `tasks` bigint ≥ 0.
+  - Written only by the job `tasks.counts`; the counters with one of `assignee`, `topic` and `mine=1`, and `people=1` alone, read it for a workgroup that is `ready`; derived, no export carries it.
+- Table: `task_count_by_closed` (the same migration)
+  - Columns: (`wg_id`,`dim`,`value`,`slot`,`state`,`status`,`urgency`) PK, `dim` CHECK in (`assignee`,`topic`,`owner`,`pair`), `tasks` bigint ≥ 0: the closed tasks per dimension, value and quarter hour of UTC of their close.
   - Written only by the job `tasks.counts`; derived, no export carries it.
 - Table: `task_count_wg` (the same migration)
   - Columns: `wg_id` PK, `state` CHECK in (`building`,`ready`), `generation` ≥ 1, `cursor_at`/`cursor_id` NULL (the backfill's place in the order of `task_wg`; both or neither, CHECK `task_count_wg_cursor`), `since_xmin` NULL, `built` ≥ 0, `started_at`, `ready_at`, `checked_at` NULL, `drifts` ≥ 0, `drift_at` NULL.
@@ -2321,7 +2329,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)
   - Tables (ADR-2032 S3a): `gh_total` (the running totals of `gh_count`, `gh_compare` and the open reasons of `gh_sync_reason`, moved with their rows; `agent-hub ghmirror totals` counts them again)
-  - Tables (ADR-108 section 1b): `task_count`, `task_count_closed`, `task_count_key`, `task_count_wg`, `task_count_job` (counted again by the job `tasks.counts` from `task` and `task_attention`)
+  - Tables (ADR-108 section 1b): `task_count`, `task_count_closed`, `task_count_key`, `task_count_wg`, `task_count_job`, `task_count_by`, `task_count_by_closed` (counted again by the job `tasks.counts` from `task` and `task_attention`)
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)

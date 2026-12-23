@@ -378,8 +378,14 @@ def _people(value: str | None) -> bool:
 def _with_people(
     connection: Any, body: dict[str, Any], wgs: list[UUID], *, state: str | None, ticket: read.TicketFilter, more: Any
 ) -> dict[str, Any]:
-    """`body`, the counters, with `people` over the same workgroups and filters (`agent_hub.tasks.people`)."""
+    """`body`, the counters, with `people` over the same workgroups and filters (`agent_hub.tasks.people`): from the
+    counts the hub keeps without a query, a person, a topic and "My tasks" (ADR-108 section 1b, part 2), else, or while
+    they cannot answer exactly, by the present read. `wgs` are the workgroups the caller reads, in both."""
     where = more.get("where", read.NO_CONDITION)
+    alone = not where[0] and ticket.assignee is None and ticket.topic is None and ticket.mine is None
+    rows = kept.counted_people(connection, wgs, state=state, ticket=ticket) if alone else None
+    if rows is not None:
+        return {**body, "people": people.answer([(r.person, r.open, r.active, r.by_work_state) for r in rows])}
     found = people.count_people(connection, wgs, state=state, clauses=ticket.clauses(), where=where)
     return {**body, "people": found}
 

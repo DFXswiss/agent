@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
@@ -82,13 +83,20 @@ def count_people(
         PEOPLE_SQL.replace("{conditions}", " AND ".join(conditions)),
         [list(ACTIVE_STATES), *(value for _, values in _STATES for value in values), *params, PEOPLE_MAX + 1],
     ).fetchall()
+    return answer([(row[0], int(row[1]), int(row[2]), tuple(int(count) for count in row[3:])) for row in found])
+
+
+def answer(found: Sequence[tuple[Any, int, int, Sequence[int]]]) -> dict[str, Any]:
+    """`people` of the answer from rows `(person, open, active, per task state)` in their order (module docstring):
+    those of `count_people`, or of the counts the hub keeps (`agent_hub.tasks.kept.counted_people`), which hold every
+    person and are cut here."""
     return {
         "items": [
             {
                 "person_id": str(row[0]),
                 "open": int(row[1]),
                 "active": int(row[2]),
-                "by_work_state": {state: int(count) for state, count in zip(WORK_STATES, row[3:], strict=True)},
+                "by_work_state": {state: int(count) for state, count in zip(WORK_STATES, row[3], strict=True)},
             }
             for row in found[:PEOPLE_MAX]
         ],

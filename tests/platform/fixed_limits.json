@@ -2675,6 +2675,7 @@
    "URL_MAX": "size"
   },
   "src/agent_hub/tasks/kept.py": {
+   "CHECK_PAGE": "page",
    "READ_PENDING_MAX": "answer",
    "WORKGROUPS_MAX": "answer"
   },

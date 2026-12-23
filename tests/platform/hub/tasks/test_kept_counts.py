@@ -20,6 +20,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.backup import rebuild
 from agent_hub.db.pool import transaction
 from agent_hub.http import limits
 from agent_hub.tasks import days, kept
@@ -344,7 +345,15 @@ def test_an_agent_confirmed_later_counts_for_its_user_at_once(
     )
     _settle(scene)
     _same(scene, monkeypatch, used, kept_used=True)
-    scene.execute("UPDATE hub.agent SET user_id = %s, state = 'confirmed' WHERE id = %s", scene.scene.reader.id, agent.agent_id)
+    scene.execute(
+        "UPDATE hub.agent SET user_id = %s, state = 'confirmed', confirmed_at = created_at, label_ct = %s,"
+        " claim_hash = %s, bundle_ct = %s WHERE id = %s",
+        scene.scene.reader.id,
+        bytes(80),
+        bytes(32),
+        bytes(140),
+        agent.agent_id,
+    )
     _same(scene, monkeypatch, used, kept_used=True)
     _exact(scene)
 
@@ -355,12 +364,15 @@ def test_counts_per_person_cover_only_the_workgroups_the_caller_reads(
     """ADR-906 invariant 2: the tasks of a workgroup the reader cannot read are neither counted nor is their person
     named, by `people=1`, `assignee`, `topic` or `mine=1`, on the org route and across orgs."""
     other = new_id()
-    stranger = large.person_id(24)
-    scene.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", other, scene.org)
+    stranger = large.person_id(large.PEOPLE + 1000)
+    scene.execute(
+        "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", other, scene.org
+    )
     scene.execute(
         "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number,"
-        " status, urgency, assignee_id, topic_id, model_consent) SELECT gen_random_uuid(), t.org_id, %s, %s, t.state,"
-        " t.created_at, t.state_at, t.last_activity_at, t.number + 900000, t.status, t.urgency, %s, %s,"
+        " status, urgency, assignee_id, topic_id, closed_at, model_consent) SELECT gen_random_uuid(), t.org_id, %s, %s,"
+        " t.state, t.created_at, t.state_at, t.last_activity_at, t.number + 900000, t.status, t.urgency, %s, %s,"
+        " t.closed_at,"
         " t.model_consent FROM hub.task t WHERE t.wg_id = %s AND t.number %% 9 = 0",
         other,
         stranger,
@@ -394,8 +406,6 @@ def test_a_drift_of_the_counts_per_person_is_found(
 def test_the_rebuild_of_projections_leaves_the_kept_counts_alone() -> None:
     """No rebuilder reads or writes the kept counts, and a lock of them would stop the job for the time of a rebuild
     (ADR-108 section 1b, part 2): the rebuild neither locks nor digests them."""
-    from agent_hub.backup import rebuild
-
     tables = {
         "task_count",
         "task_count_closed",
@@ -419,7 +429,7 @@ def _writer(desk: Desk, number: int, rounds: int, failures: list[BaseException])
                         " urgency = (ARRAY['low', 'normal', 'high', 'urgent'])[1 + (%s * number) %% 4],"
                         " assignee_id = (ARRAY[%s, %s, NULL]::uuid[])[1 + (%s + number) %% 3],"
                         " topic_id = (ARRAY[%s, NULL]::uuid[])[1 + (%s + number) %% 2]"
-                        " WHERE number %% 7 = %s",
+                        " WHERE number %% 49 = %s",
                         (step, step, PERSON, desk.scene.reader.id, step, TOPIC, step, number),
                     )
                     connection.execute(

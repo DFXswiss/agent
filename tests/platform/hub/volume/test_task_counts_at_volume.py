@@ -3,10 +3,15 @@ the kept counts serve answer within 100 ms at the volume of `TASKS` tasks in one
 behind them, and `GET /v1/orgs/{org}/tasks/counts/status` as well.
 
 **The scene.** One workgroup seeded by `tests/platform/hub/tasks/query_cost_scene.seed` (every state, status, urgency
-and situation, 40 topics, 25 people, one task of eleven without an attention record), one main session per task, a
-pull request link for every third task and a task key for every task with a topic - the side tables the counters' and
-the lists' statements are planned with -, then the whole database vacuumed and analyzed (`quiet_whole`). The job
-`tasks.counts` counts the workgroup in the test process (`kept.run` until the workgroup is `ready`), timed per pass.
+and situation, 40 topics, one task of eleven without an attention record), its tasks spread over `PEOPLE` persons
+(`_people`, with the reader's share for `mine=1`), one main session per task, a pull request link for every third task
+and a task key for every task with a topic - the side tables the counters' and the lists' statements are planned with
+-, then the whole database vacuumed and analyzed (`quiet_whole`). The job `tasks.counts` counts the workgroup in the
+test process (`kept.run` until the workgroup is `ready`), timed per pass and per step, with task writes and reads of the
+kept counts beside it (`_Waits`); then `FOLDED` tasks change their person, topic and owner at once and the job folds
+them, each step timed, and the drift check runs. Every step stays within `STEP_MS`, asserted: one step is one
+transaction, so this is also the longest time the job holds its row locks; no request statement waits for them (the
+kept counts are read without a lock, and only the job writes them), which `_Waits` shows as the longest lock wait.
 
 **The served hub** is the one of `test_fields_subtasks_at_volume.py` (`served`): uvicorn on a loopback port, started as
 production starts it, its jobs not running; every request signed and sent over real HTTP, one at a time, measured by
@@ -16,10 +21,13 @@ the job runner's, not the counters', and not part of this test.
 
 **The cells**, each `FIRST` requests on the fresh hub and then `WARM` warm ones, asserted: the counters without a
 filter, with `work_state=done`, with `state=closed&urgency=high`, with `tz=Europe/Zurich`, `GET /v1/me/tasks/counts`,
-and the status route. Then the known limit of a long transaction (`_pinned`): the status route and the drift check
-while `PINNED` tasks stay marked, asserted the same way. No cell reads every task: `people=1`, the present read and a
-counter request past `READ_PENDING_MAX` marked tasks are the violation V67, which the statement budget of the suite
-counts in every test (`tests/platform/hub/statement_budget.py`); their figures are in inventory M-PR2196.
+the status route, and (part 2, inventory M-PR2239) with `assignee=<person>`, `assignee=none`, `topic=<topic>`,
+`mine=1`, `people=1`, `people=1&status=todo`, and `GET /v1/me/tasks/counts` with `mine=1` and with `people=1`. Then
+the known limit of a long transaction (`_pinned`): the status route and the drift check while `PINNED` tasks stay
+marked, asserted the same way. No cell reads every task: the present read (a query, a group, two of `assignee`,
+`topic`, `mine` and `people`) and a counter request past `READ_PENDING_MAX` marked tasks are the violation V67, which
+the statement budget of the suite counts in every test (`tests/platform/hub/statement_budget.py`); their figures are
+in inventories M-PR2196 and M-PR2239.
 
 Marked `volume`: it runs alone, by hand (`-m volume`, CONTRIBUTING "Heavy test suites"); `AGENT_HUB_COUNTS_TASKS` and
 `AGENT_HUB_COUNTS_WARM` change the scene and the cells for a shorter local run.
@@ -28,6 +36,7 @@ Marked `volume`: it runs alone, by hand (`-m volume`, CONTRIBUTING "Heavy test s
 from __future__ import annotations
 
 import os
+import threading
 import time
 from typing import Any, cast
 from uuid import UUID
@@ -38,6 +47,7 @@ import pytest
 
 from agent_hub.http import limits, timing
 from agent_hub.tasks import kept
+from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.tasks import query_cost_scene as large
 from tests.platform.hub.tasks.conftest import desk, fresh_state, published, world
@@ -113,8 +123,126 @@ class _Seed:
         self.connection.execute(query, params)
 
 
-def _count(desk: Desk) -> None:
-    """The job `tasks.counts` until the workgroup is `ready` and nothing is marked, each pass timed."""
+PEOPLE = int(os.environ.get("AGENT_HUB_COUNTS_PEOPLE", "1000"))
+"""The persons the seeded tasks are spread over (`_people`)."""
+PERSON = large.person_id(7)
+TOPIC = large.topic_id(5)
+
+
+def _people(database: HubDatabase, desk: Desk) -> None:
+    """The seeded tasks spread over `PEOPLE` persons, as a workgroup of that many members holds them: every seventh
+    task owned by one of them, three of four assigned to one; and the reader's own share - one task in 97 assigned to
+    the reader, one in 89 owned by an agent of the reader - for `mine=1`. Written as the superuser before the
+    analyze."""
+    agent = stored_agent(desk.hub, UUID(desk.scene.reader.id)).agent_id
+    person = "('0193b002-0000-7000-8000-' || lpad(to_hex({index}), 12, '0'))::uuid"
+    with database.admin() as admin:
+        admin.execute(
+            "UPDATE hub.task SET owner_id = CASE WHEN number %% 89 = 2 THEN %s WHEN number %% 7 = 0 THEN "
+            + person.format(index=f"number %% {PEOPLE}")
+            + " ELSE owner_id END, assignee_id = CASE WHEN number %% 97 = 1 THEN %s WHEN number %% 4 = 0 THEN NULL"
+            " ELSE " + person.format(index=f"(number * 7) %% {PEOPLE}") + " END WHERE number > %s",
+            (agent, desk.scene.reader.id, large.FIRST_NUMBER),
+        )
+        admin.execute(
+            "UPDATE hub.task_attention a SET owner_id = t.owner_id FROM hub.task t WHERE t.id = a.task_id"
+            " AND a.owner_id IS DISTINCT FROM t.owner_id"
+        )
+
+
+STEP_MS = 100.0
+"""The bound of one step of the job: one transaction, so also the longest time it holds its row locks."""
+FOLDED = 1000
+"""The tasks written at once for the timed fold steps (`_fold`)."""
+
+
+def _timed_steps(monkeypatch: Any) -> list[float]:
+    """Every step of the job (`kept.step`, one transaction each) from now on, in ms."""
+    steps: list[float] = []
+    original = kept.step
+
+    def step(connection: Any, now: Any) -> bool:
+        began = time.perf_counter()
+        try:
+            return original(connection, now)
+        finally:
+            steps.append((time.perf_counter() - began) * 1000)
+
+    monkeypatch.setattr(kept, "step", step)
+    return steps
+
+
+class _Waits:
+    """Writes of tasks and reads of the counts beside the job, on connections of their own: how long each took, and
+    the longest wait for a lock any backend showed meanwhile (`pg_stat_activity`, sampled every 5 ms)."""
+
+    def __init__(self, database: HubDatabase) -> None:
+        self.database = database
+        self.stop = threading.Event()
+        self.writes: list[float] = []
+        self.reads: list[float] = []
+        self.longest_lock_ms = 0.0
+        self.threads = [threading.Thread(target=self._write), threading.Thread(target=self._sample)]
+
+    def start(self) -> _Waits:
+        for thread in self.threads:
+            thread.start()
+        return self
+
+    def finish(self) -> None:
+        self.stop.set()
+        for thread in self.threads:
+            if thread.is_alive():
+                thread.join(60)
+
+    def _write(self) -> None:
+        with psycopg.connect(self.database.writer_url, autocommit=True) as connection:
+            number = large.FIRST_NUMBER
+            while not self.stop.is_set():
+                number = large.FIRST_NUMBER + 1 + (number * 7919) % TASKS
+                began = time.perf_counter()
+                connection.execute(
+                    "UPDATE hub.task SET assignee_id = CASE WHEN assignee_id IS NULL THEN %s::uuid END"
+                    " WHERE number = %s",
+                    (PERSON, number),
+                )
+                self.writes.append((time.perf_counter() - began) * 1000)
+                began = time.perf_counter()
+                connection.execute("SELECT sum(tasks) FROM hub.task_count_by WHERE dim = 'subject'").fetchone()
+                self.reads.append((time.perf_counter() - began) * 1000)
+                time.sleep(0.01)
+
+    def _sample(self) -> None:
+        with self.database.admin() as connection:
+            while not self.stop.is_set():
+                found = connection.execute(
+                    "SELECT max(extract(epoch FROM clock_timestamp() - state_change)) * 1000 FROM pg_stat_activity"
+                    " WHERE wait_event_type = 'Lock'"
+                ).fetchone()
+                if found and found[0] is not None:
+                    self.longest_lock_ms = max(self.longest_lock_ms, float(found[0]))
+                time.sleep(0.005)
+
+    def line(self, name: str) -> str:
+        writes, reads = sorted(self.writes), sorted(self.reads)
+        return (
+            f"{name}: beside it {len(writes)} task writes median {writes[len(writes) // 2]:.2f} ms slowest"
+            f" {writes[-1]:.1f} ms, {len(reads)} reads of the kept counts slowest {reads[-1]:.1f} ms;"
+            f" longest lock wait of any backend {self.longest_lock_ms:.1f} ms"
+        )
+
+
+def _steps_line(name: str, steps: list[float]) -> str:
+    ordered = sorted(steps)
+    return (
+        f"{name}: {len(ordered)} steps, median {ordered[len(ordered) // 2]:.1f} ms, slowest {ordered[-1]:.1f} ms,"
+        f" {sum(ordered):.0f} ms in all, {sum(1 for value in ordered if value > STEP_MS)} over {STEP_MS:.0f} ms"
+    )
+
+
+def _count(desk: Desk, steps: list[float], waits: _Waits) -> None:
+    """The job `tasks.counts` until the workgroup is `ready` and nothing is marked, each pass timed; the writes of
+    `waits` beside it until the workgroup is `ready`."""
     context = desk.hub.app.state.hub
     passes: list[float] = []
     for _ in range(10_000):
@@ -123,10 +251,43 @@ def _count(desk: Desk) -> None:
         passes.append((time.perf_counter() - began) * 1000)
         with context.pool.connection() as connection:
             state = kept.status(connection, [UUID(desk.wg)])
-        if state["job"]["marked"] == 0 and all(row["state"] == kept.READY for row in state["workgroups"]):
+        ready = all(row["state"] == kept.READY for row in state["workgroups"])
+        if ready and not waits.stop.is_set():
+            waits.finish()
+            print(waits.line("backfill"), flush=True)
+        if state["job"]["marked"] == 0 and ready:
             print(f"counted: {len(passes)} passes, slowest {max(passes):.1f} ms, {sum(passes):.0f} ms in all")
+            print(_steps_line("backfill", steps), flush=True)
             return
     raise AssertionError("the job did not count the workgroup")
+
+
+def _fold(desk: Desk, database: HubDatabase, steps: list[float]) -> None:
+    """`FOLDED` tasks change their person, topic and owner at once; the job folds them, each step timed, and the drift
+    check of the workgroup runs, timed in all (its statements are bounded by the suite's statement budget)."""
+    context = desk.hub.app.state.hub
+    with psycopg.connect(database.writer_url, autocommit=True) as writer:
+        writer.execute(
+            "UPDATE hub.task SET assignee_id = %s, topic_id = %s, owner_id = %s WHERE id IN"
+            " (SELECT id FROM hub.task WHERE number > %s ORDER BY number DESC LIMIT %s)",
+            (PERSON, TOPIC, PERSON, large.FIRST_NUMBER, FOLDED),
+        )
+    steps.clear()
+    waits = _Waits(database).start()
+    try:
+        kept.run(context)
+    finally:
+        waits.finish()
+    while kept.run(context):
+        pass
+    print(_steps_line(f"fold of {FOLDED} written tasks", steps), flush=True)
+    print(waits.line("fold"), flush=True)
+    desk.execute("UPDATE hub.task_count_wg SET checked_at = NULL WHERE wg_id = %s", desk.wg)
+    began = time.perf_counter()
+    assert kept.check(context) == UUID(desk.wg)
+    print(f"drift check: {(time.perf_counter() - began) * 1000:.1f} ms in all", flush=True)
+    drifts = desk.rows("SELECT drifts, state FROM hub.task_count_wg WHERE wg_id = %s", desk.wg)
+    assert drifts == [(0, kept.READY)], f"the drift check found a drift: {drifts}"
 
 
 def _measure(client: httpx.Client, path: str, route: str, *, warm: int, monkeypatch: Any, name: str) -> Cell:
@@ -188,12 +349,23 @@ def test_the_kept_counters_answer_within_100_ms(
     with psycopg.connect(migrated_db.writer_url, autocommit=True) as connection:
         large.seed(cast(Desk, _Seed(connection)), source, TASKS)
     _side_tables(migrated_db, source)
-    print(f"\nscene: {TASKS} tasks with sessions, links and keys, {time.perf_counter() - began:.0f} s")
+    _people(migrated_db, desk)
+    print(
+        f"\nscene: {TASKS} tasks of {PEOPLE} people with sessions, links and keys, {time.perf_counter() - began:.0f} s"
+    )
     quiet_whole(migrated_db)
     with psycopg.connect(migrated_db.writer_url) as connection:
         version = connection.execute("SHOW server_version").fetchone()
     print(f"PostgreSQL {version[0] if version else '?'}; {os.cpu_count()} CPUs")
-    _count(desk)
+    steps = _timed_steps(monkeypatch)
+    waits = _Waits(migrated_db).start()
+    try:
+        _count(desk, steps, waits)
+    finally:
+        waits.finish()
+    slow_steps = [value for value in steps if value > STEP_MS]
+    _fold(desk, migrated_db, steps)
+    slow_steps += [value for value in steps if value > STEP_MS]
     org = COUNTS.replace("{org}", desk.org)
     asserted = (
         ("counts", org, COUNTS),
@@ -202,6 +374,14 @@ def test_the_kept_counters_answer_within_100_ms(
         ("counts tz=Europe/Zurich", f"{org}?tz=Europe/Zurich", COUNTS),
         ("me counts", ME, ME),
         ("status", STATUS.replace("{org}", desk.org), STATUS),
+        ("counts assignee=person", f"{org}?assignee={PERSON}", COUNTS),
+        ("counts assignee=none", f"{org}?assignee=none", COUNTS),
+        ("counts topic=topic", f"{org}?topic={TOPIC}", COUNTS),
+        ("counts mine=1", f"{org}?mine=1", COUNTS),
+        ("counts people=1", f"{org}?people=1", COUNTS),
+        ("counts people=1&status=todo", f"{org}?people=1&status=todo", COUNTS),
+        ("me counts mine=1", f"{ME}?mine=1", ME),
+        ("me counts people=1", f"{ME}?people=1", ME),
     )
     auth = desk.scene.reader.browser.auth
     found: list[Cell] = []
@@ -215,3 +395,4 @@ def test_the_kept_counters_answer_within_100_ms(
         found.append(pinned)
     broken = [cell.line() for cell in found if cell.broken]
     assert not broken, "requests or statements over 100 ms:\n" + "\n".join(broken)
+    assert not slow_steps, f"steps of the job over {STEP_MS:.0f} ms: {slow_steps}"
