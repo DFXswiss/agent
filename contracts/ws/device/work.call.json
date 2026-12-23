@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ws/device/work.call.json",
+  "title": "device hint work.call",
+  "description": "Hint frame work.call from the hub to the target of a placed work VM (03-api.md section 6.2, ML-18): the source opened the placement's calls stream, join its end of the phase calls now; the placement's ID only.",
+  "$ref": "objects.json#/$defs/hint_work_call"
+}

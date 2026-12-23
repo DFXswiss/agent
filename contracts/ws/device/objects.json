@@ -404,6 +404,9 @@
         },
         {
           "$ref": "#/$defs/hint_notice_now"
+        },
+        {
+          "$ref": "#/$defs/hint_work_call"
         }
       ]
     },
@@ -505,6 +508,24 @@
       ],
       "additionalProperties": false
     },
+    "hint_work_call": {
+      "type": "object",
+      "description": "The source of a work VM the hub placed on this device opened the placement's calls stream: join its end of the phase calls now (ML-18, contracts/changes/ML-18-CALLS-STREAM.md); the placement's ID only",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "work.call"
+        },
+        "placement_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "type",
+        "placement_id"
+      ],
+      "additionalProperties": false
+    },
     "run_open": {
       "description": "device to hub: the end joins the phase of the attempt in the role it names (ADR-1776 section 4)",
       "type": "object",
@@ -519,7 +540,8 @@
           "type": "string",
           "enum": [
             "workspace",
-            "result"
+            "result",
+            "calls"
           ]
         },
         "role": {
@@ -552,7 +574,8 @@
           "type": "string",
           "enum": [
             "workspace",
-            "result"
+            "result",
+            "calls"
           ]
         },
         "role": {
@@ -585,7 +608,8 @@
           "type": "string",
           "enum": [
             "workspace",
-            "result"
+            "result",
+            "calls"
           ]
         },
         "role": {
@@ -627,7 +651,8 @@
           "type": "string",
           "enum": [
             "workspace",
-            "result"
+            "result",
+            "calls"
           ]
         },
         "role": {
@@ -666,7 +691,8 @@
           "type": "string",
           "enum": [
             "workspace",
-            "result"
+            "result",
+            "calls"
           ]
         },
         "role": {
@@ -699,7 +725,8 @@
           "type": "string",
           "enum": [
             "workspace",
-            "result"
+            "result",
+            "calls"
           ]
         },
         "role": {

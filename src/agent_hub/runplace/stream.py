@@ -35,6 +35,13 @@ roles, and the frames go back on it with the other role (rule E-92: one device o
 Every record is ciphertext the hub cannot open, signed by the sending device's key (`agent_runner.runplace.seal`); the
 hub learns only the pairing, the time and the byte count (the audit rows `run_stream.connect {phase}` and
 `run_stream.close {phase, reason, seconds, bytes}`).
+
+**The phase `calls`** (ML-18 of docs/platform/runner-host-inventory.md, ADR-2020 D-2020-13): the same frames carry the
+calls of a work VM the hub placed on another device (`agent_hub.workplace`) - the records `call.open`, `call.data`,
+`call.out` and `call.close` of `agent_runner.workvm.remote`, sealed for the placement end to end, so the hub sees
+neither a kind nor a command, only fragments. Its `placement` is a row of `hub.work_placement`, and its ends are checked
+by `agent_hub.workplace.stream.admitted` instead of `admitted` below; everything else - the pairing, the credit, the
+bounds, the audit rows - is the same.
 """
 
 from __future__ import annotations
@@ -52,7 +59,9 @@ from uuid import UUID
 from agent_hub.errors import HubError
 from agent_hub.runplace import store
 
-PHASES = ("workspace", "result")
+CALLS = "calls"
+"""The phase of a placed work VM's calls (module docstring, "The phase `calls`")."""
+PHASES = ("workspace", "result", CALLS)
 ROLES = ("source", "target")
 PEER = {"source": "target", "target": "source"}
 FRAME_TYPES = frozenset({"run.open", "run.data", "run.credit", "run.close"})
@@ -286,8 +295,9 @@ def admitted(connection: Any, device: UUID, placement: UUID, *, phase: str, role
     recorded `source` (role `source`) or `target` (role `target`) - one device that is both may join as either, each
     role once (`Channels` refuses a second end of a role); the phase is open - the workspace while the attempt is placed
     or accepted, the result while it runs or within `store.RESULT_KEEP` after it ended after its start; and a live
-    attempt's lease has not run out. One or two statements over the primary key."""
-    if role not in ROLES or phase not in PHASES:
+    attempt's lease has not run out. One or two statements over the primary key. The phase `calls` belongs to a placed
+    work VM (`agent_hub.workplace.stream.admitted`), never to a run."""
+    if role not in ROLES or phase not in PHASES or phase == CALLS:
         raise HubError("not_found")
     found = store.of_target_or_source(connection, device, placement)
     if (found.source if role == "source" else found.target) != device:

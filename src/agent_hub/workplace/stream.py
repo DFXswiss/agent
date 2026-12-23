@@ -1,0 +1,54 @@
+"""The check of an end of a placed work VM's calls stream (ML-18 of docs/platform/runner-host-inventory.md; ADR-2020
+D-2020-13; the stream itself is `agent_hub.runplace.stream`, its phase `calls`).
+
+The calls of a work VM the hub placed on another device - `workvm_exec`, `workvm_output`, `workvm_sync` both ways and
+every other call the session's device makes through its shell - travel as sealed records over the two devices' own
+sockets `GET /v1/device/ws`, in the phase `calls` of the frames `run.*`. The hub checks an end once, when it opens
+(`admitted`), and then hands the fragments on in memory like those of a placed run; it keeps none.
+
+**Who may join.** The source of the placement in the role `source`, its target in the role `target` (one device that
+is both may join as either, each role once), while the placement runs (`running`: its VM booted) and its lease lives.
+Before the start there is no VM to call, and after the end none is left; a placement of another device is `not_found`,
+as is a run's attempt (another table) - the answer never tells which.
+
+**The target joins on demand.** The source opens its end when its session makes a call; the hub then hints the target
+(`work.call {placement_id}`, content-free) so its end joins within the pairing time (`PAIR_SECONDS`). A target holds no
+end while nobody calls, so a device's socket keeps its places (`ENDS_PER_SOCKET`) for the transfers that run.
+
+The switch `work_vm_anywhere` gates only new placements (`agent_hub.workplace.store`), not this check: a placement made
+while it was on keeps its calls after it went off until it ends, as its report and cancel routes do, so the switch never
+strands a running VM.
+
+ADR-1191: one statement over the primary key of `hub.work_placement`, in a worker thread of the socket that opened the
+end; no statement per fragment.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from agent_hub.errors import HubError
+from agent_hub.runplace.store import lapsed
+from agent_hub.runplace.stream import CALLS, ROLES
+
+HINT = "work.call"
+"""The content-free hint that asks the target's runner to join the calls stream of a placement (`placement_id`)."""
+ADMIT_SQL = "SELECT source, target, state, expires_at FROM hub.work_placement WHERE id = %s"
+
+
+def admitted(connection: Any, device: UUID, placement: UUID, *, phase: str, role: str, now: datetime) -> UUID:
+    """The target of the placement whose calls stream `device` may join in `role` (module docstring, "Who may join");
+    `not_found` otherwise. One statement over the primary key."""
+    if phase != CALLS or role not in ROLES:
+        raise HubError("not_found")
+    row = connection.execute(ADMIT_SQL, (placement,)).fetchone()
+    if row is None:
+        raise HubError("not_found")
+    source, target, state, expires_at = UUID(str(row[0])), UUID(str(row[1])), str(row[2]), row[3]
+    if (source if role == "source" else target) != device:
+        raise HubError("not_found")
+    if state != "running" or lapsed(expires_at, now):
+        raise HubError("not_found")
+    return target
