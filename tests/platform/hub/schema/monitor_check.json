@@ -11,6 +11,15 @@
   "primary_key": ["task_id", "version"],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "task_id": {"uuid": "new"},
+    "version": 1,
+    "sealed": {"bytes": "7365616c6564"},
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "size": 6,
+    "set_by_session": {"uuid": "new"},
+    "set_at": {"time": "now"}
+  },
   "notes": {
     "append_only": [
       "every version of a monitor's sealed check and every telling of a hit by a wake (ADR-940, migration",
@@ -18,6 +27,10 @@
     ],
     "primary_key": [
       "ADR-940, migration 20261211141501_monitor"
+    ],
+    "append_only_sample": [
+      "a monitor's sealed check version and a telling of a hit by a wake (ADR-940, migration",
+      "20261211141501_monitor)"
     ]
   }
 }

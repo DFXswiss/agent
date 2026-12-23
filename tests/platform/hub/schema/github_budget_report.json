@@ -7,6 +7,9 @@
   ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "DELETE"],
+  "triggers": [
+    ["github_budget_report_no_update", "A", ["row", "before", "update"], "refuse_change"]
+  ],
   "notes": {
     "columns": [
       "the executors' reports held until their fold deletes them (ADR-1914 section 2b and gap G6,",
@@ -20,6 +23,11 @@
       "exception to E-66 of 2026-12-22 for exactly these rows (ADR-1914 gap G6, KONZEPT part D); UPDATE only of the",
       "identity `id`, for the row lock of the fold's FOR UPDATE SKIP LOCKED, which no table right shows; the trigger",
       "`github_budget_report_no_update` refuses every UPDATE (tests/platform/hub/monitoring/test_github_capacity.py)"
+    ],
+    "triggers": [
+      "a kept GitHub budget report is inserted, locked and deleted by the fold, never updated: the owner's explicit",
+      "exception to E-66 of 2026-12-22 covers only that delete (ADR-1914 gap G6), so every UPDATE is refused, also the",
+      "writer's `SET id = DEFAULT` (migration 20261221151506_github_capacity; 16 = update)"
     ]
   }
 }
