@@ -346,6 +346,13 @@ class Asked:
 
         return task_query.condition(self.query, task_query.Reader(user, now, self.zone, once))
 
+    def joined(self, user: UUID, now: datetime, readable: list[UUID]) -> read.JoinedCondition:
+        """The same condition for a statement that joins the derived sources itself
+        (`agent_hub.tasks.query.joined_condition`) - the counters', which holds the attention record of each task
+        (`read.COUNTED_SOURCES`); `readable` the workgroups the caller reads, known already."""
+        reader = task_query.Reader(user, now, self.zone, lambda: readable)
+        return task_query.joined_condition(self.query, reader, read.COUNTED_SOURCES)
+
     @property
     def sort(self) -> tuple[tuple[str, bool], ...]:
         return () if self.query is None else self.query.order
@@ -529,12 +536,18 @@ def _ticket_filter(
 def _asked_counts(context: HubContext, user: UUID, asked: Asked | None, readable: list[UUID]) -> dict[str, Any]:
     """The options of `read.count_tasks` for what a counter request asks with the query language (none without), and
     `today`, the start of the reader's day in the request's `tz` (UTC without one, `agent_hub.tasks.days`), from which
-    `done_today` counts the closed tasks."""
+    `done_today` counts the closed tasks. The counters' statement reads the condition with its derived sources joined
+    (`joined`); `where`, the same condition as plain clauses, is the one `people` reads."""
     now = context.clock()
     today = days.start_of(days.DAY, now, UTC if asked is None else asked.zone)
     if asked is None:
         return {"today": today}
-    return {"where": asked.where(user, now, lambda: readable), "group": asked.group, "today": today}
+    return {
+        "where": asked.where(user, now, lambda: readable),
+        "joined": asked.joined(user, now, readable),
+        "group": asked.group,
+        "today": today,
+    }
 
 
 def _counts(

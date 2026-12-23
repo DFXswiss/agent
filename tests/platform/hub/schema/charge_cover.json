@@ -9,5 +9,19 @@
     ["uncovered_micro_usd", "bigint"]
   ],
   "writer": ["SELECT", "INSERT"],
-  "append_only": true
+  "append_only": true,
+  "append_only_sample": {
+    "charge_id": {"uuid": "new"},
+    "org_id": {"uuid": "new"},
+    "at": {"time": "now"},
+    "amount_micro_usd": 3,
+    "purchased_micro_usd": 1,
+    "other_micro_usd": 1,
+    "uncovered_micro_usd": 1
+  },
+  "notes": {
+    "append_only_sample": [
+      "referral credit (ADR-1104, migration 20261214090514_referral_credit)"
+    ]
+  }
 }

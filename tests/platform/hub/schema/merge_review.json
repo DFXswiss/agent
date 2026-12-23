@@ -11,9 +11,21 @@
   "primary_key": ["wg_id", "epoch", "tag", "seq"],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "wg_id": {"uuid": "new"},
+    "epoch": 1,
+    "tag": "t",
+    "seq": 1,
+    "at": {"time": "now"},
+    "review1": null,
+    "review2": null
+  },
   "notes": {
     "primary_key": [
       "ADR-1153, migration 20261214132141_merge_obligation"
+    ],
+    "append_only_sample": [
+      "what a merge left open and every change of it (ADR-1153, migration 20261214132141_merge_obligation)"
     ]
   }
 }

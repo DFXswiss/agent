@@ -16,6 +16,17 @@
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "id": {"uuid": "new"},
+    "org_id": {"uuid": "new"},
+    "wg_id": {"uuid": "new"},
+    "task_id": {"uuid": "new"},
+    "epoch": 1,
+    "tag": "t",
+    "repo_id": null,
+    "number": null,
+    "opened_at": {"time": "now"}
+  },
   "notes": {
     "append_only": [
       "what a merge left open and every change of it (ADR-1153, migration 20261214132141_merge_obligation)"
@@ -26,6 +37,9 @@
     "plaintext_allowed": [
       "the core repository row of a merge obligation (ADR-1153, migration 20261214132141_merge_obligation), an ID of",
       "`core_repo` and never a name"
+    ],
+    "append_only_sample": [
+      "what a merge left open and every change of it (ADR-1153, migration 20261214132141_merge_obligation)"
     ]
   }
 }

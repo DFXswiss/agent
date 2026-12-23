@@ -97,6 +97,14 @@
     "agent_path"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["session_agent_path", "O", ["row", "before", "insert"], "session_agent_path"],
+    ["session_binding_fixed", "O", ["row", "before", "update"], "session_binding_fixed"],
+    ["session_active_at", "A", ["row", "before", "insert"], "session_active_at"],
+    ["session_open_delta", "A", ["insert"], "session_open_delta"],
+    ["session_open_delta_change", "A", ["update"], "session_open_delta"],
+    ["session_open_delta_delete", "A", ["delete"], "session_open_delta"]
+  ],
   "notes": {
     "columns": [
       "KOR-41, migration 0020",
@@ -146,6 +154,15 @@
       "ADR-064 section 1a",
       "KOR-70 (ADR-093 section 4)",
       "ADR-072 addendum 2026-12-12"
+    ],
+    "triggers": [
+      "the numbering of tasks and subagents before an insert (KOR-52, migration 0037; 4 = insert)",
+      "and the model binding of a session that never changes, before an update of its columns (ADR-791, migration",
+      "0101_session_model_binding; 16 = update)",
+      "and the order key of a session and the numbers of the open sessions, enabled always (V57, migration",
+      "20261222182519_session_active_order): the key before an insert of a session and, deferred to the commit, after",
+      "each added transition; the delta rows of the numbers after each statement (0 = statement) that inserts, updates",
+      "or deletes sessions"
     ]
   }
 }

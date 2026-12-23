@@ -11,12 +11,24 @@
   "primary_key": ["milestone_id", "seq"],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "milestone_id": {"uuid": "new"},
+    "seq": 1,
+    "state": "open",
+    "reasons": ["prs_open"],
+    "at": {"time": "now"},
+    "cause": "write",
+    "notified": null
+  },
   "notes": {
     "append_only": [
       "every state a milestone took (ADR-1049 section 4, migration 20261212151830_milestones)"
     ],
     "primary_key": [
       "ADR-1049, migration 20261212151830_milestones"
+    ],
+    "append_only_sample": [
+      "every state a milestone took (ADR-1049 section 4, migration 20261212151830_milestones)"
     ]
   }
 }
