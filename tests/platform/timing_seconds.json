@@ -1,6 +1,7 @@
 {
  "files": {
   "guest/test_transcribe.py": 19.2,
+  "hub/attention/test_inputs_timing.py": 40.0,
   "hub/attention/test_volume.py": 61.9,
   "hub/audit/test_readwait_timing.py": 45.0,
   "hub/audit_api/test_verify_timing.py": 47.5,
