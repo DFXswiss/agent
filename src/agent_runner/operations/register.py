@@ -75,6 +75,13 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   `ready_target.hub_takes`). The hub decides Ready from its own facts and writes it itself; it answers
   `{accepted: true}` (`Decision.ready_target`, kept with the checks: the executor writes nothing) or the reason of its
   refusal (`Decision.ready_refused`).
+- `pull_page` (PR-2279): for a `github.create_pull_request`, and a `github.update_pull_request` that changes `body`,
+  that passed the local checks, the repository as the session named it (`github.pull_page.facts_of`), only towards a
+  hub with `limits.api` 11 or more that publishes its switch `pull_page_link` on (`limits.pull_page_link` true;
+  `page_facts`, `pull_page.hub_takes`): with the switch off the registration names nothing more. The hub answers the
+  address of the pull request's page without its number while its switch is on and it coordinates the repository
+  (`Decision.pull_page`), which the pipeline keeps with the checks; the executor puts that line first in the text it
+  writes.
 
 `attribution(context, session, operation, params)` runs after the pre-checks of every operation: for
 `subagent.request` with `github_identity`, the check that the task (its owner, ADR-636) may use that identity
@@ -106,7 +113,7 @@ from agent_runner.crypto import context as crypto_context
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import dispatch_facts as dispatch_pull
-from agent_runner.github import identity, label_ci, merge_release, ready_target, review_once
+from agent_runner.github import identity, label_ci, merge_release, pull_page, ready_target, review_once
 from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import contentfree, records
@@ -214,6 +221,9 @@ class Decision:
     outdated_needs: str | None = None
     """A refusal `runner_outdated` (`agent_hub.compat`): the registration field the hub needs and this runner does not
     send (`runner_outdated: {needs}`), whose sentence the session reads (`failures.outdated_reason`)."""
+    pull_page: str | None = None
+    """`github.create_pull_request` / `github.update_pull_request` (PR-2279): the address of the pull request's page
+    without its number, which the executor puts first in the text it writes; None when the hub answers none."""
 
 
 OUTDATED = "runner_outdated"
@@ -309,6 +319,7 @@ async def build(
     merge_targets: bool = False,
     ready_targets: bool = False,
     todo_facts: bool = False,
+    page_facts: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
     `label_ci` (`github.label_ci.hub_takes_facts`); `review_facts`: the hub takes `review_once`
@@ -320,7 +331,8 @@ async def build(
     `dispatch_pull` (`github.dispatch_facts.hub_takes_facts`); `merge_targets`: the hub takes `merge_target` and asks
     its own merge request for a `github.merge` (`github.merge_release.hub_takes_target`, ADR-1905); `ready_targets`:
     the hub takes `ready_target` (`github.ready_target.hub_takes`); `todo_facts`: the hub takes `task_todo` in a
-    `task.complete` (`hub_takes_todos`)."""
+    `task.complete` (`hub_takes_todos`); `page_facts`: the hub takes `pull_page` and publishes its switch
+    `pull_page_link` on (`github.pull_page.hub_takes`, PR-2279)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
     # file contents (`contentfree.params`, owner decision of 2026-12-12)
@@ -404,6 +416,7 @@ async def build(
             | dispatch_fields(op.type, params, noted, workgroup_key=key, epoch=epoch, enabled=dispatch_facts)
             | ready_field(op.type, noted, workgroup_key=key, epoch=epoch, enabled=ready_targets)
             | todo_fields(op.type, params, complete=todo_facts)
+            | page_field(op.type, params, enabled=page_facts)
         )
     body["params_event"] = sealed
     return Built(body=body, size_exceeded=size_exceeded)
@@ -619,6 +632,14 @@ def ready_field(
     return {} if found is None else {ready_target.DATA: found}
 
 
+def page_field(op_type: str, params: Mapping[str, Any], *, enabled: bool) -> dict[str, Any]:
+    """`pull_page` of a checked pull request write towards a hub that takes it with its switch on (`enabled`,
+    `github.pull_page.hub_takes`; PR-2279; empty otherwise and
+    for every other operation): the repository as the session named it (`github.pull_page.facts_of`)."""
+    found = pull_page.facts_of(op_type, params) if enabled else None
+    return {} if found is None else {pull_page.DATA: found}
+
+
 def _uuid(value: object) -> str:
     if not isinstance(value, str) or not UUID_RE.fullmatch(value):
         raise ValueError("uuid")
@@ -645,6 +666,7 @@ DECISION_FIELDS = frozenset(
         MAC_BOOKING,
         dispatch_pull.DATA,
         ready_target.DATA,
+        pull_page.DATA,
         OUTDATED,
     }
 )
@@ -726,6 +748,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             mac_booking=booked,
             dispatch_pull=dispatch_pull.parse(data.get(dispatch_pull.DATA)),
             ready_target=ready_target.parse(data.get(ready_target.DATA)),
+            pull_page=pull_page.parse(data.get(pull_page.DATA)),
         )
     if state == "duplicate":
         original = data.get("original")
