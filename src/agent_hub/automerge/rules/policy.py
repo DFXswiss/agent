@@ -221,6 +221,17 @@ def decide(base: Decidable, accepted: Accepted | None = None) -> tuple[str | Non
     return base.review2_model, pending
 
 
+def fallback_of(base: Decidable, accepted: Accepted | None = None) -> str | None:
+    """The model a Review 2 into `base` may name beside the decided one for a pull request whose task fell back
+    (ADR-1882 amendment of 2026-12-23, `agent_hub.agents.review2_fallback`): the base's `review2_model` while the
+    preferred model is decided (`decide`), else None - a base without a preferred model, or one whose preferred model
+    is pending, decides its `review2_model` anyway."""
+    model, _pending_reason = decide(base, accepted)
+    if base.review2_preferred is None or model != base.review2_preferred:
+        return None
+    return base.review2_model
+
+
 @dataclass(frozen=True)
 class Rule:
     """The central rule: its bases, required checks, the release of held runs and the Review 2 waiver."""
@@ -275,6 +286,12 @@ class Policy:
         names none or does not serve the repository."""
         base = self.rule.base(base_ref) if self.serves(repo) else None
         return None if base is None else decide(base)[0]
+
+    def review2_fallback(self, repo: str, base_ref: str) -> str | None:
+        """The model a Review 2 into `base_ref` of `repo` may name beside `review2_model` for a pull request whose task
+        fell back (`fallback_of`); None where there is none."""
+        base = self.rule.base(base_ref) if self.serves(repo) else None
+        return None if base is None else fallback_of(base)
 
     def decisions(self) -> dict[str, str]:
         """`review2_models` of the device state (ADR-1882): the decided Review 2 model of every base that names a
