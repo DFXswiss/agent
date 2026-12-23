@@ -3573,7 +3573,9 @@ Otherwise the runner provisions the direct form:
   A binding to an entry of the organization's pool proves no delivery (an order writes it before its delivery):
   without an order the renewal renews the entry the gateway holds - the confirmed stamp's or the one the row keeps -,
   keeps an unknown holder of a bound session (`KEEP`), and never delivers the bound entry on a guess
-  (`model.gateways._installed_entry`); a purge decides on the installed holder alone, so a matching or unknown holder is
+  (`model.gateways._installed_entry`); the bound entry is still tested first (`bound_target`), so an ended release
+  (`ENDED`) or a revoked approval of the operator's subscriptions withdraws that session, whichever holder the guest
+  holds; a purge decides on the installed holder alone, so a matching or unknown holder is
   withdrawn despite a binding.
   A withdrawal or a purge that waited for the session's lock reads the session's row again under it
   (`model.gateways._current`): its credential and its stop reach the VM a resume moved the session to meanwhile.

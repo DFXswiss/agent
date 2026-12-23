@@ -231,9 +231,16 @@ async def target(
         # before its delivery (`_ordered_entry`, `access.on_entry`): a binding proves no completed change
         installed = await _installed_entry(env, session)
         if installed == access.UNKNOWN_HOLDER:
-            if await operator.bound(env.context, session.id) is not None:
+            name = await operator.bound(env.context, session.id)
+            if name is not None:
+                # an ended release (`ENDED`) or a revoked approval (None) of the bound entry withdraws, which
+                # is fail-closed for both holders the guest may hold; otherwise the entry or the former holder
+                # is kept and nothing is delivered on a guess
+                found = await bound_target(env, session, name)
+                if found is None or found == ENDED:
+                    return found
                 _line(env, f"bound_holder_unknown session_id={session.id}")
-                return KEEP  # the entry or the former holder: nothing is delivered on a guess
+                return KEEP
         elif installed is not None and operator.ensure(env.context) is not None:
             return await bound_target(env, session, installed)
     return await owner_target(env, session, wanted)

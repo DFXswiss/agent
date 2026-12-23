@@ -845,7 +845,8 @@ def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str,
         assert orders.memory(found.context).held == {sid: 5}
         assert await runs_on(found, sid) == own
         # a session the hub sent no order for keeps what it holds, renewed from the same record only
-        found.set_desired(state(listed(1, None), subscriptions=OLD_HUB))  # no order names an access
+        # (a hub that obeys orders: `ordered.current` falls back to the order the session's entry names, none here)
+        found.set_desired(obeying(listed(1, None)))
         store_record(
             found.env, "claude_subscription", {"token": token(9), "email": None, "kind": "setup_token"}, version=2
         )
@@ -854,6 +855,15 @@ def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str,
         assert secret(found.credentials()[-1][1]) == token(9)
         assert orders.memory(found.context).held == {sid: 5}
         assert ordered.away(env, "subscription", desired_of(env, await found.stored(sid))) is False
+        # ... and the same towards a hub that sends no orders at all (`orders.obeys` false)
+        found.set_desired(state(listed(1, None), subscriptions=OLD_HUB))
+        store_record(
+            found.env, "claude_subscription", {"token": token(10), "email": None, "kind": "setup_token"}, version=3
+        )
+        await cache.refresh_owner(found.context, ALICE)
+        await renew(found, sid)
+        assert secret(found.credentials()[-1][1]) == token(10)
+        assert orders.memory(found.context).held == {sid: 5}
 
     case(store_dsn, tmp_path, body)
 
@@ -977,7 +987,7 @@ def test_this_device_moves_no_session_by_itself(store_dsn: str, tmp_path: Path) 
     async def body(found: FKit) -> None:
         sid = await started(found, 1, on_file("a"))
         # the hub sent no newer order and the file is gone: this device takes no other file (`b` is there) and waits
-        found.set_desired(state(listed(1, None), subscriptions=OLD_HUB))  # no order names an access
+        found.set_desired(obeying(listed(1, None)))  # no order names an access
         directory = found.pool.directory
         assert directory is not None
         (directory / "a.token").unlink()
@@ -986,6 +996,12 @@ def test_this_device_moves_no_session_by_itself(store_dsn: str, tmp_path: Path) 
         assert found.pool.bindings == {sid: "a"}
         assert len(found.credentials()) == 1
         assert found.log().count(f"operator_entry_kept session_id={sid} file=a") == 1  # told once, not per renewal
+        # the same towards a hub that sends no orders at all (`orders.obeys` false): the installed entry is kept
+        found.set_desired(state(listed(1, None), subscriptions=OLD_HUB))
+        await renew(found, sid)
+        assert (found.pool.bindings, len(found.credentials())) == ({sid: "a"}, 1)
+        assert found.log().count(f"operator_entry_kept session_id={sid} file=a") == 1
+        found.set_desired(obeying(listed(1, None)))
         # the file is back with a new token: the same entry is provisioned again
         put(directory, "a", token(5))
         await renew(found, sid)
@@ -1497,6 +1513,63 @@ def test_a_binding_made_before_its_delivery_neither_renews_nor_shields_the_sessi
         assert all(secret(body) != token(2) for _sid, body in found.credentials()[delivered:])  # never entry `b`
         await gateways.on_purge(found.context, owner, "claude_subscription")
         assert sid in access.provisions(found.context).withdrawn
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_an_unknown_holder_of_a_bound_session_without_an_order_is_withdrawn_on_an_ended_release_or_revoked_approval(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2349 at 820487b6, over the real store: a bound session without an order whose holder is not known
+    (`held_holder` NULL: every running pool session at the roll-out, and after any delivery whose outcome is not known)
+    keeps what it holds only while its entry stands. An ended release of the further subscription it is bound to
+    (`ENDED`) and a revoked approval of the operator's subscriptions for its organization (None) withdraw it - for
+    either holder the guest may hold. Red before: `target` answered `KEEP` for the unknown holder before
+    `bound_target` ran."""
+
+    async def body(found: FKit) -> None:
+        pool = found.pool
+
+        async def read(_context: Any, _pool: Any, record: str, _owner: str) -> bool:
+            return record == RECORD
+
+        monkeypatch.setattr(operator, "_shared_entry", read)
+        other = "01930061-0000-7000-8000-000000000061"
+        row = {"subscription_id": RECORD, "owner_id": ALICE, "orgs": [ORG]}
+        env = found.kit.session_env
+
+        def allowed_for(org: str) -> None:
+            pool.shared[SHARED] = Entry((0, 0, 1, 0), SHARED_TOKEN, None)
+            pool.uses[SHARED] = Use(ALICE, False, frozenset({org}), 1)
+
+        def holds(sid: str) -> list[str]:
+            return [secret(credential) for session, credential in found.credentials() if session == sid]
+
+        allowed_for(ORG)
+        filed = await started(found, 2, on_file("a"))
+        found.set_desired(obeying(listed(1, on_record()), subscriptions={"api": 6, "shared": [row]}))
+        report = await found.start(1, **vars(desired(1, access=orders.parse(on_record()))))
+        assert report.started
+        await found.state(session_id(1), "working")
+        recorded = session_id(1)
+        assert (holds(recorded), found.pool.bindings[recorded]) == ([SHARED_TOKEN], SHARED)
+        restart(found)
+        for sid in (recorded, filed):
+            await access.keep_held(env, sid, None)
+        # no order (a hub that sends none); the release of the further subscription ended for the organization
+        allowed_for(other)
+        found.set_desired(state(listed(1, None), listed(2, None), subscriptions={**OLD_HUB, "shared": [row]}))
+        await renew(found, recorded)
+        assert holds(recorded) == [SHARED_TOKEN, "withdrawn"]
+        assert f"shared_release_ended session_id={recorded} file={SHARED}" in found.log()
+        assert recorded in access.provisions(found.context).withdrawn
+        # the operator's subscriptions are no longer approved for the organization: the token file's access is revoked
+        found.pool.orgs = frozenset()
+        await renew(found, filed)
+        assert holds(filed) == [token(1), "withdrawn"]
+        assert f"operator_access_revoked session_id={filed}" in found.log()
+        assert filed in access.provisions(found.context).withdrawn
+        assert f"bound_holder_unknown session_id={filed}" not in found.log()
 
     case(store_dsn, tmp_path, body)
 
