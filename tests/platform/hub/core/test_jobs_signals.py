@@ -22,6 +22,7 @@ from agent_hub.http.jobs import JOBS as HTTP_JOBS
 from agent_hub.http.jobs import purge_request_nonces
 from agent_hub.http.nonces import insert_nonce
 from agent_hub.jobs import Job, JobRunner, check_jobs
+from agent_hub.jobs import runner as job_runner
 from agent_hub.jobs.runner import (
     JOB_WORKERS_MAX,
     OFFSET_MAX_SECONDS,
@@ -556,6 +557,64 @@ def test_a_direct_pass_admitted_after_the_stop_leaves_no_thread() -> None:
     assert runner._executor is None, "the threads made for b after the stop were not ended"
     assert wait_until_gone(began) == []
     assert began[0] is not began[1]  # b ran on threads made after the stop
+
+
+def test_a_direct_pass_queued_after_the_stop_is_never_cancelled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same order, with the thread made for `b` held before it takes `b`'s pass until `a`'s caller has ended,
+    cleanup included (as a slow thread start can hold it). Ending `a` wakes `b`, which hands its pass to threads made
+    after the stop; the end of `a`'s caller must neither cancel that queued pass nor retire `b`'s threads: only the
+    last direct pass retires them. Before, `a`'s caller shut `b`'s threads down with `cancel_futures=True`, and `b`
+    never ran: its caller got a `CancelledError` nobody asked for."""
+    release = threading.Event()
+    a_done = threading.Event()
+    stopped = threading.Event()
+    began: list[threading.Thread] = []
+    order: list[str] = []
+
+    def entry() -> None:
+        if stopped.is_set():  # only the threads made after the stop wait
+            assert a_done.wait(10), "a's caller never ended"
+
+    def threads(*args: Any, **kwargs: Any) -> ThreadPoolExecutor:
+        return ThreadPoolExecutor(*args, initializer=entry, **kwargs)
+
+    monkeypatch.setattr(job_runner, "ThreadPoolExecutor", threads)
+
+    def blocked(_context: Any) -> None:
+        began.append(threading.current_thread())
+        order.append("a")
+        release.wait(10)
+
+    def quick(_context: Any) -> None:
+        began.append(threading.current_thread())
+        order.append("b")
+
+    first, second = Job("test.queued.a", 3600, blocked), Job("test.queued.b", 3600, quick)
+    runner = JobRunner([first, second], None, workers=1)
+
+    async def scenario() -> list[object]:
+        deadline = time.monotonic() + 5
+        try:
+            blocking = asyncio.create_task(runner.run_once(first))
+            blocking.add_done_callback(lambda _task: a_done.set())
+            while not began and time.monotonic() < deadline:
+                await asyncio.sleep(0.005)
+            assert began, "the pass of a never began"
+            waiting = asyncio.create_task(runner.run_once(second))
+            while not runner._waiters and time.monotonic() < deadline:
+                await asyncio.sleep(0.005)
+            assert runner._waiters, "b never waited for admission"
+            await runner.stop(grace_seconds=0.1)
+            stopped.set()
+        finally:
+            release.set()
+        return list(await asyncio.gather(blocking, waiting, return_exceptions=True))
+
+    outcomes = asyncio.run(scenario())
+    assert outcomes == [True, True], "a direct pass was lost"
+    assert order == ["a", "b"]
+    assert runner._executor is None, "the threads made for b after the stop were not ended"
+    assert wait_until_gone(began) == []
 
 
 def test_a_hand_over_the_threads_refuse_frees_its_slot(caplog: pytest.LogCaptureFixture) -> None:
