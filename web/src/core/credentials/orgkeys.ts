@@ -21,7 +21,7 @@ import { Secret } from '../crypto/secret';
 import { HubError } from '../net/signedFetch';
 import { excludedFor } from '../log/platform';
 import { DEVICE } from '../log/state';
-import { checkCredWrap, CRED, credReaders, WRAP_KEYS } from '../log/wraps';
+import { checkCredWrap, CRED, credReaders, revokedAgents, WRAP_KEYS } from '../log/wraps';
 import type { VerifiedLog } from '../log/verify';
 import { isRecord } from '../registry';
 import type { StoreState } from '../store';
@@ -83,6 +83,30 @@ export function orgAuthorKey(store: Store, org: string, author: unknown): Uint8A
   if (found === null || typeof author !== 'string') return null;
   const principal = found.log.state.principals.get(author);
   return principal !== undefined && readers(found).has(author) ? b64uDecode(principal.sig) : null;
+}
+
+/**
+ * The signing key of the author of the organization's `kas` record only (ADR-418 as amended on 2026-12-23, "The author
+ * of the organization's record: a former reader"; twin of the agent tool's `orgsubs.former_reader_key`): a current
+ * reader as `orgAuthorKey`; otherwise - unless the author is an agent the log's current state revokes - the key the
+ * author had in the newest state of the verified log in which it was a reader (`credReaders` of that one state, the
+ * decertified platform devices left out as now); null when it never was one. The record must still open under an epoch
+ * the user holds, which a reader that left gets no wrap of after it left. Every other record of the organization keeps
+ * the current-reader rule (`orgAuthorKey`).
+ */
+export function orgKasAuthorKey(store: Store, org: string, author: unknown): Uint8Array | null {
+  const current = orgAuthorKey(store, org, author);
+  if (current !== null) return current;
+  const found = trusted(store, org);
+  if (found === null || typeof author !== 'string' || revokedAgents([found.log.state]).has(author)) return null;
+  const { states } = found.log;
+  for (let index = states.length - 1; index >= 0; index -= 1) {
+    const state = states[index]!;
+    if (!credReaders([state], org, found.excluded).has(author)) continue;
+    const principal = state.principals.get(author);
+    return principal === undefined ? null : b64uDecode(principal.sig);
+  }
+  return null;
 }
 
 /** Every epoch of the organization's key the user opens (module comment), newest first; none for a non-admin and

@@ -33,7 +33,14 @@ import {
   OWN_RECORD_ID,
   seedOrgKas,
 } from './org-kas-hub';
-import type { Actor } from '../log/world';
+import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
+import { orgAuthorKey, orgKasAuthorKey } from '../../../src/core/credentials/orgkeys';
+import { openSubscription } from '../../../src/core/credentials/subscriptions';
+import type { LogFields } from '../../../src/core/log/entries';
+import { setLog } from '../../../src/core/store/slices/orgs';
+import { sealed } from '../github/identity-hub';
+import { actor, actors, type Actor } from '../log/world';
+import { A, body } from './sub-hub';
 import { seed } from './world';
 
 async function bodyOf(key: Secret, record: unknown, author: Actor) {
@@ -137,6 +144,76 @@ describe("an admin and the organization's KAS login", () => {
     expect(w.kas.stored).toBeNull();
     await deleteOrgKas(w.t.context, w.t.org);
     expect(await loadOrgKas(w.t.context, w.t.org)).toEqual({ status: 'none', org: w.t.org });
+  });
+});
+
+/** The `agent_add` fields of `agent` for `user` (generation `gen`), certified by the user. */
+async function agentAdd(user: Actor, agent: Actor, gen: number): Promise<LogFields> {
+  const pub = agent.identity.public();
+  const cert = await signCert(
+    user.identity.sig.privateKey,
+    { agent: agent.id, pub, user: user.id, gen },
+    CERT_VERSION_REPLACING,
+  );
+  return { type: 'agent_add', subject: agent.id, user: user.id, pub, gen, cert };
+}
+
+describe('the author of the organization’s KAS login (ADR-418 as amended: a former reader)', () => {
+  it('lets the remaining admin open and reveal it after its author was demoted by a log entry', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w, KAS, { author: w.cara });
+    await w.t.world.batch(w.t.ada, [{ type: 'role', subject: w.cara.id, role: 'member' }]);
+    setLog(w.t.store, w.t.org, w.t.world.log!);
+    expect(w.t.world.state.isAdmin(w.cara.id)).toBe(false);
+    expect(orgAuthorKey(w.t.store, w.t.org, w.cara.id)).toBeNull();
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'stored', login: KAS.login });
+    expect(await revealOrgKas(w.t.context, w.t.org)).toEqual({ login: KAS.login, password: KAS.password });
+    // and it is replaced under its record ID
+    expect(await putOrgKas(w.t.context, w.t.org, OTHER_KAS)).toBe(2);
+    expect((w.kas.stored!.record.header as Record<string, unknown>).id).toBe(ORG_RECORD_ID);
+  });
+
+  it('refuses an author who never was a reader of the organization key', async () => {
+    const w = await kasWorld();
+    const stranger = await actor('stranger');
+    await seedOrgKas(w, KAS, { author: stranger });
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', code: 'author_not_writer' });
+    expect(requestErrorCode(await failure(revealOrgKas(w.t.context, w.t.org)))).toBe('author_not_writer');
+    expect(w.kas.reveals).toEqual([]);
+  });
+
+  it('refuses a revoked agent, although it was a reader before', async () => {
+    const w = await kasWorld();
+    const [first, second] = await actors('ada-agent-1', 'ada-agent-2');
+    await w.t.world.batch(w.t.ada, [await agentAdd(w.t.ada, first, 1)]);
+    setLog(w.t.store, w.t.org, w.t.world.log!);
+    expect(orgAuthorKey(w.t.store, w.t.org, first.id)).not.toBeNull();
+    await seedOrgKas(w, KAS, { author: first });
+    // a new generation revokes the first agent
+    await w.t.world.batch(w.t.ada, [await agentAdd(w.t.ada, second, 2)]);
+    setLog(w.t.store, w.t.org, w.t.world.log!);
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', code: 'author_not_writer' });
+  });
+
+  it('keeps the current-reader rule for every other record of the organization', async () => {
+    const w = await kasWorld();
+    const record = await sealed(w.t, {
+      id: A,
+      owner: w.t.org,
+      kind: 'claude_subscription',
+      body: body({ name: 'Tessa' }),
+      key: w.key,
+      author: w.cara,
+    });
+    const keys = [{ epoch: 1, key: w.key }];
+    const answer = { owner_id: w.t.org, primary: false, record };
+    await openSubscription(w.t.context, A, answer, keys, w.t.org);
+    await w.t.world.batch(w.t.ada, [{ type: 'role', subject: w.cara.id, role: 'member' }]);
+    setLog(w.t.store, w.t.org, w.t.world.log!);
+    expect(orgKasAuthorKey(w.t.store, w.t.org, w.cara.id)).not.toBeNull();
+    expect(requestErrorCode(await failure(openSubscription(w.t.context, A, answer, keys, w.t.org)))).toBe(
+      'author_not_writer',
+    );
   });
 });
 

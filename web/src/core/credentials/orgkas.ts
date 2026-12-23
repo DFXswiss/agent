@@ -38,7 +38,7 @@ import type { StoreState } from '../store';
 import { meOrgs } from '../account/session';
 import { adminOrgIds } from '../subscriptions/orgs';
 import { featureOn } from '../work/features';
-import { ensureOrgKey, type OrgKey, orgAuthorKey, orgKeys } from './orgkeys';
+import { ensureOrgKey, type OrgKey, orgKasAuthorKey, orgKeys } from './orgkeys';
 import { fetchRecord, isKasBody, type KasBody, listCredentials, listOwnKeys, openRecord, sealRecord } from './records';
 
 export const ORG_KAS = 'org_kas';
@@ -110,7 +110,8 @@ async function fetchOrgKas(context: RequestsContext, org: string): Promise<Recor
   }
 }
 
-/** Verifies and opens the organization's record: owner the organization, kind `kas`, written by a reader of its key,
+/** Verifies and opens the organization's record: owner the organization, kind `kas`, written by a reader of its key
+ *  now or, when it left, by its key of the newest state in which it was one (`orgKasAuthorKey`, ADR-418 as amended),
  *  opened with its key of the record's epoch, a body of `contracts/credentials/kas.json`. */
 async function openOrgKas(
   context: RequestsContext,
@@ -120,7 +121,8 @@ async function openOrgKas(
 ): Promise<{ readonly header: Fields; readonly body: KasBody }> {
   const header = isRecord(record) && isRecord(record.header) ? (record.header as Fields) : {};
   if (header.owner !== org || header.kind !== KIND) refuse('header_invalid');
-  const sigKey = orgAuthorKey(context.store, org, header.author) ?? refuse('author_not_writer');
+  // a former reader's record stays readable for the remaining admins (`orgKasAuthorKey`, the `kas` record only)
+  const sigKey = orgKasAuthorKey(context.store, org, header.author) ?? refuse('author_not_writer');
   const checked = await verifyCredential(record, sigKey);
   const key = keys.find((item) => item.epoch === checked.epoch)?.key ?? refuse('epoch_stale');
   const body = parseJson(await openCredential(key, record, sigKey));
