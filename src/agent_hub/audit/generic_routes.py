@@ -65,7 +65,14 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   target, state, cancel, claim time, placement time or VM size in `hub.row_history`), and the controller polls a
   placement every few seconds, so an audit row each would only repeat that table. Their write log rows wait for their
   place in the chain while another transaction holds the audit lock (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`), so
-  no request of them waits.
+  no request of them waits;
+* it is a step of the guest's own link to the hub (ML-06, switch `guest_hub_link`, `agent_hub.guestlink`): a device's
+  request for the link of a work VM it started and its end of the links of a VM it deleted, the guest's one sign-in
+  with its single-use code and its health report (`POST /v1/device/guest-links`, `.../end`, `POST /v1/guest/enroll`,
+  `POST /v1/guest/health`) are kept in `hub.guest_link` (its own record, never deleted, the enrollment and the end
+  kept in `hub.row_history`), and every work VM reports every 30 seconds, so
+  an audit row each would only repeat that table. Their write log rows wait for their place in the chain while another
+  transaction holds the audit lock (`agent_hub.audit.readwait.GUEST_LINK_ROUTES`), so no request of them waits.
 
 An idempotent repeat of any other route is declared by its handler (`agent_hub.audit.recorder.unchanged`). For every
 other successful write a request without a row of its own is a defect (`agent_hub.http.writelog`); the pipeline's
@@ -84,6 +91,10 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/launcher/report"),
         ("POST", "/v1/device/work-placements/report"),
         ("POST", "/v1/device/work-placements/cancel"),
+        ("POST", "/v1/device/guest-links"),
+        ("POST", "/v1/device/guest-links/end"),
+        ("POST", "/v1/guest/enroll"),
+        ("POST", "/v1/guest/health"),
         ("POST", "/v1/device/image-builds/{id}/report"),
         ("POST", "/v1/platform/image-builds"),
         ("POST", "/v1/device/requests/{id}/responses"),

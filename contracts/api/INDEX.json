@@ -5326,6 +5326,91 @@
     },
     {
       "method": "POST",
+      "path": "/v1/device/guest-links",
+      "name": "device-guest-link",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-guest-link.request.json",
+      "response": "api/device-guest-link.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-06"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/guest-links",
+      "name": "device-guest-links",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-guest-links.request.json",
+      "response": "api/device-guest-links.response.json",
+      "read_resource": "device.guest_links",
+      "streaming": false,
+      "owner": "ML-06"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/guest-links/end",
+      "name": "device-guest-link-end",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-guest-link-end.request.json",
+      "response": "api/device-guest-link-end.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-06"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/guest/enroll",
+      "name": "guest-enroll",
+      "section": "6.1",
+      "auth": "anon",
+      "rights": [
+        "anon"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/guest-enroll.request.json",
+      "response": "api/guest-enroll.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-06"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/guest/health",
+      "name": "guest-health",
+      "section": "6.1",
+      "auth": "anon",
+      "rights": [
+        "anon"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/guest-health.request.json",
+      "response": "api/guest-health.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-06"
+    },
+    {
+      "method": "POST",
       "path": "/v1/device/work-placements/report",
       "name": "device-work-placements-report",
       "section": "6.1",

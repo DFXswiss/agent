@@ -426,6 +426,19 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # the guest's own link to the hub (ML-06, 20261223113814_guest_link): its enrollment and its end happen once and
+        # are kept, the hash of the single-use code never; the newest health report is a moving figure the next one
+        # carries again, so a report calls no trigger function; the hub deletes no row
+        "guest_link": (
+            Kept(
+                DEVICE,
+                ("id",),
+                excluded=("enroll_hash",),
+                watched=("enrolled_at", "ended_at", "end_reason"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
         # the images of the VMs (ADR-2020 D-2020-8, ML-05, 20261223114500_vm_images): hub-wide like the central builds;
         # the tables are the only record of a build and an image (no audit row of their own, audit/generic_routes.py),
         # so every change of a build's state and placement and an image's retirement is kept; the hub deletes no row

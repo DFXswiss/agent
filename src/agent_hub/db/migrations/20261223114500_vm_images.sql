@@ -1,6 +1,7 @@
 -- 20261223114500_vm_images: The images of the VMs built once by the hub's order and kept by their digest (ADR-2020 D-2020-8, ML-05)
 -- requires: 20261210092540_row_history
 -- requires: 20261222222426_work_placement
+-- requires: 20261223113814_guest_link
 --
 -- ADR-2020 D-2020-8 and package ML-05 of docs/platform/runner-host-inventory.md (contracts/changes/ML-05.md): an image
 -- of the VMs (the golden of the session VMs, the image of the work VMs) is built once, in a build VM the hub places on
@@ -36,7 +37,7 @@
 -- No report and no order waits for the global audit lock (ADR-1191): the write log's first rows of
 -- `POST /v1/device/image-builds/{id}/report` and `POST /v1/platform/image-builds` are appended at once while the lock is
 -- free, else stored in `hub.audit_read_wait` to wait for their place (`readwait.IMAGE_ROUTES`). The check of that table
--- admits them here: exactly the check of 20261222222426_work_placement plus these two routes, added NOT VALID like the
+-- admits them here: exactly the check of 20261223113814_guest_link plus these two routes, added NOT VALID like the
 -- earlier widenings (it only widens).
 --
 -- The previous hub code runs on this schema unchanged: it never names the two tables and writes no waiting row of
@@ -135,6 +136,15 @@ ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
         OR (
           detail->>'method' = 'POST'
           AND detail->>'route' IN ('/v1/device/work-placements/report', '/v1/device/work-placements/cancel')
+        )
+        OR (
+          detail->>'method' = 'POST'
+          AND detail->>'route' IN (
+            '/v1/device/guest-links',
+            '/v1/device/guest-links/end',
+            '/v1/guest/enroll',
+            '/v1/guest/health'
+          )
         )
         OR (
           detail->>'method' = 'POST'
