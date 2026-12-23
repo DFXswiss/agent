@@ -617,6 +617,98 @@ def test_a_direct_pass_queued_after_the_stop_is_never_cancelled(monkeypatch: pyt
     assert wait_until_gone(began) == []
 
 
+def test_three_direct_passes_beside_a_stop_all_run_once() -> None:
+    """With one worker a direct `run_once(x)` blocks, `run_once(a)` and `run_once(b)` wait for admission, the stop
+    returns and `x` is released: every call returns True, every pass ran once and no thread is left. Before, the end
+    of `a`'s caller ended the threads `b` had just been handed to, and `run_once(b)` raised `CancelledError`."""
+    release = threading.Event()
+    began: list[threading.Thread] = []
+    order: list[str] = []
+
+    def run(name: str) -> Callable[[Any], None]:
+        def pass_(_context: Any) -> None:
+            began.append(threading.current_thread())
+            order.append(name)
+            if name == "x":
+                release.wait(10)
+
+        return pass_
+
+    jobs = [Job(f"test.three.{name}", 3600, run(name)) for name in ("x", "a", "b")]
+    runner = JobRunner([], None, workers=1)
+
+    async def scenario() -> list[object]:
+        deadline = time.monotonic() + 5
+        try:
+            calls = [asyncio.create_task(runner.run_once(jobs[0]))]
+            while not began and time.monotonic() < deadline:
+                await asyncio.sleep(0.005)
+            assert began, "the pass of x never began"
+            calls += [asyncio.create_task(runner.run_once(job)) for job in jobs[1:]]
+            while len(runner._waiters) < 2 and time.monotonic() < deadline:
+                await asyncio.sleep(0.005)
+            assert len(runner._waiters) == 2, "a and b did not both wait for admission"
+            await runner.stop(grace_seconds=0.05)
+        finally:
+            release.set()
+        return list(await asyncio.gather(*calls, return_exceptions=True))
+
+    assert asyncio.run(scenario()) == [True, True, True], "a direct pass was lost"
+    assert sorted(order) == ["a", "b", "x"]
+    assert order[0] == "x"
+    assert runner._executor is None
+    assert wait_until_gone(began) == []
+
+
+def test_the_stop_never_cancels_a_direct_pass_still_queued(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A direct pass admitted before the stop may still wait in the threads' queue (a thread that has not taken it
+    yet; here the runner's threads are one fewer than its admissions, so the second pass waits behind the first). The
+    stop ends the threads without cancelling it: it runs once the first pass ended, and no thread is left. Before, the
+    stop shut the threads down with `cancel_futures=True` and `run_once` raised `CancelledError`."""
+    release = threading.Event()
+    began: list[threading.Thread] = []
+    order: list[str] = []
+
+    def one_thread(*_args: Any, **kwargs: Any) -> ThreadPoolExecutor:
+        return ThreadPoolExecutor(1, thread_name_prefix=kwargs["thread_name_prefix"])
+
+    monkeypatch.setattr(job_runner, "ThreadPoolExecutor", one_thread)
+
+    def blocked(_context: Any) -> None:
+        began.append(threading.current_thread())
+        order.append("x")
+        release.wait(10)
+
+    def quick(_context: Any) -> None:
+        began.append(threading.current_thread())
+        order.append("a")
+
+    first, second = Job("test.queued.x", 3600, blocked), Job("test.queued.y", 3600, quick)
+    runner = JobRunner([], None, workers=2)
+
+    async def scenario() -> list[object]:
+        deadline = time.monotonic() + 5
+        try:
+            blocking = asyncio.create_task(runner.run_once(first))
+            while not began and time.monotonic() < deadline:
+                await asyncio.sleep(0.005)
+            assert began, "the pass of x never began"
+            queued = asyncio.create_task(runner.run_once(second))
+            while len(runner._passes) < 2 and time.monotonic() < deadline:
+                await asyncio.sleep(0.005)
+            assert len(runner._passes) == 2, "the second pass was not handed over"
+            assert order == ["x"], "the second pass did not wait in the queue"
+            await runner.stop(grace_seconds=0.05)
+        finally:
+            release.set()
+        return list(await asyncio.gather(blocking, queued, return_exceptions=True))
+
+    assert asyncio.run(scenario()) == [True, True], "the stop cancelled a queued direct pass"
+    assert order == ["x", "a"]
+    assert runner._executor is None
+    assert wait_until_gone(began) == []
+
+
 def test_a_hand_over_the_threads_refuse_frees_its_slot(caplog: pytest.LogCaptureFixture) -> None:
     """Threads that refuse a pass (as a shut down executor does) make the pass fail like a failing job (logged, False)
     and free the slot its admission reserved, so the next pass of the job is admitted."""
