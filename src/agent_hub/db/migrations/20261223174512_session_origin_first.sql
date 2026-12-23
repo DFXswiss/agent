@@ -1,5 +1,6 @@
 -- 20261223174512_session_origin_first: the child lookup of a repeated registration reads an index of first children only (ADR-1191, #2307)
 -- requires: 20261223114939_session_origin_operation
+-- requires: 20261215151500_session_retry_of
 -- transaction: none
 --
 -- `agent_hub.operations.children.child_of` answers the first child of an accepted `subagent.request`: `SELECT id FROM
