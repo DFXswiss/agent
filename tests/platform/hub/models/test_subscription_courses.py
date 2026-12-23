@@ -397,6 +397,10 @@ def test_a_piece_reads_two_rows_of_a_token_file_per_device_and_step(keys: Keys) 
             params = history._params(span, org=org, labels=found.labels, steps=steps)
             pairs = _probes(connection, history.LABEL_SAMPLES, params)
             _one_row_per_probe(pairs, {"operator_sample_read", "operator_sample_pkey"}, files[0] * steps)
+            # the sample before the piece: the same two probes per device and file, once (Review 1 of #2028 at
+            # be38a4ba: `OPERATOR_BEFORE` read every sample of a device and file before the piece from the table)
+            pairs = _probes(connection, history.LABEL_BEFORE, params)
+            _one_row_per_probe(pairs, {"operator_sample_read", "operator_sample_pkey"}, files[0])
 
 
 _COPY = (
@@ -809,6 +813,152 @@ def test_a_token_file_reset_at_the_end_of_a_piece_is_the_entry_of_its_last_step(
         for fable, key in ((False, "general"), (True, "fable")):
             assert _without_time(answer[key]["history"]) == expected[fable], shift
         owner.execute("DELETE FROM hub.operator_sample WHERE label = 'seat-b' AND bucket = %s", (bucket_start(at),))
+
+
+STEP = 1800
+"""The step of the token files' samples before a piece below: steps of 1800 s and longer hold a read sample and the
+unread ones after it (the runner reports `fetched_at` null after a restart until its next read)."""
+
+
+class _At:
+    """The hub's context of a pass at `moment` (`prepared.prepare_courses` at an earlier time)."""
+
+    def __init__(self, hub: Any, moment: datetime) -> None:
+        self.pool, self.config, self._moment = hub.pool, hub.config, moment
+
+    def clock(self) -> datetime:
+        return self._moment
+
+
+def _files_only(keys: Keys, owner: psycopg.Connection[Any], *, second: bool = False) -> tuple[str, dict[str, str]]:
+    """The fixed scene with its operator (and with `second` the scene's org device as a second platform device that
+    lists seat-b, `_second_device`) and no token-file sample yet; the request's `names` and their mapping."""
+    writer = keys.bill.meter.scene.writer
+    names_of = fixed_scene(keys)["names"]
+    _operator(keys, writer.id)
+    if second:
+        _second_device(keys)
+    owner.execute("DELETE FROM hub.operator_sample")
+    return names_of, dict(item.split(":", 1) for item in names_of.split(","))
+
+
+def _put(keys: Keys, device: Any, label: str, at: datetime, used: int | None) -> None:
+    """A sample of the token file `label` of `device` at `at`: read then with its five hours at `used` %, or with
+    `used` None one the device reports unread (`fetched_at` null)."""
+    week = format_time(keys.hub.clock() + timedelta(days=3))
+    if used is None:
+        entry = _subscription(label, "usable", readable=False)
+    else:
+        windows = [window("five_hour", used, week), window("seven_day", 20, week)]
+        entry = _subscription(label, "usable", fetched_at=format_time(at), windows=windows)
+    keys.bill.meter.execute(history.UPSERT_OPERATOR, device, label, bucket_start(at), at, Jsonb(entry))
+
+
+def _seat_a_from(keys: Keys, start: datetime) -> None:
+    """Seat-A of the issuer read every 10 minutes from `start` to now: the line of the token files has a fresh
+    measurement in every step, so seat-b's part counts in its value."""
+    at = start
+    while at < keys.hub.clock():
+        _put(keys, keys.issuer.id, "Seat-A", at, 70)
+        at += timedelta(minutes=10)
+
+
+def _week_of(keys: Keys, names_of: str) -> dict[str, str]:
+    """The request's span of the step `STEP`: its longest range, ending with the step that holds now."""
+    span = courses.window(STEP, keys.hub.clock())
+    since = span.until - timedelta(seconds=courses.STEPS[STEP])
+    return {"names": names_of, "since": format_time(since), "until": format_time(span.until), "step": str(STEP)}
+
+
+def _fill_end(keys: Keys) -> datetime:
+    """The end of a piece of the first fill of the token files at `STEP` (`prepared.file_sizes`, `pieces`), at least
+    three hours before now."""
+    now = keys.hub.clock()
+    span = courses.window(STEP, now)
+    with keys.hub.pool.connection() as connection:
+        listing = history.file_devices(connection, UUID(keys.org))
+    devices = max(len(found) for found in listing.values())
+    _size, longest = prepared.file_sizes((span.until - span.since).total_seconds(), devices, STEP)
+    ends = [piece.until for piece in prepared.pieces(span.since, span.until, STEP, longest)]
+    return max(moment for moment in ends if moment <= now - timedelta(hours=3))
+
+
+def _same_files_course(keys: Keys, query: dict[str, str], names: dict[str, str]) -> None:
+    expected = _computed(keys, keys.bill.meter.scene.writer.id, query, names)
+    answer = _course(keys, query)
+    for fable, key in ((False, "general"), (True, "fable")):
+        assert _without_time(answer[key]["history"]) == expected[fable], key
+
+
+def test_a_read_sample_and_an_unread_one_before_a_piece_of_a_first_fill(
+    keys: Keys, owner: psycopg.Connection[Any]
+) -> None:
+    """Review 1 of #2028 at be38a4ba: the issuer reads seat-b 25 minutes before the end of a piece of the first fill
+    at step 1800 and reports it unread 15 minutes later, in the same step. The whole span chooses the step's read
+    sample, so the steps after the piece take it (`summary.FileSeries.before`); the piece after it starts with the
+    same sample (`history.LABEL_BEFORE`: the newest read sample before the piece), not the device's newest sample,
+    the unread one, which has no figure. The course equals the one computed from every sample."""
+    names_of, names = _files_only(keys, owner)
+    end = _fill_end(keys)
+    _put(keys, keys.issuer.id, "seat-b", end - timedelta(minutes=25), 40)
+    _put(keys, keys.issuer.id, "seat-b", end - timedelta(minutes=10), None)
+    _seat_a_from(keys, end - timedelta(minutes=30))
+    owner.execute("DELETE FROM hub.subscription_course_series")
+    run_pass(keys.hub)
+    _same_files_course(keys, _week_of(keys, names_of), names)
+
+
+def test_a_read_sample_and_an_unread_one_before_an_incremental_pass(keys: Keys, owner: psycopg.Connection[Any]) -> None:
+    """The same between passes: each pass computes a series again from the step of its last preparation
+    (`prepared._start`), whose piece starts with the sample before it. seat-b read 5 minutes into a step and reported
+    unread 15 minutes later; passes at 25, 35 and 65 minutes into that step and one at now: the steps after it take the
+    read sample, as the course computed from every sample."""
+    names_of, names = _files_only(keys, owner)
+    now = keys.hub.clock()
+    span = courses.window(STEP, now)
+    start = prepared._step_start(now - timedelta(minutes=90), STEP)
+    _put(keys, keys.issuer.id, "seat-b", start + timedelta(minutes=5), 40)
+    _put(keys, keys.issuer.id, "seat-b", start + timedelta(minutes=20), None)
+    _seat_a_from(keys, start - timedelta(minutes=30))
+    # stored long before the passes: only the step of the last preparation makes a pass compute the steps again
+    owner.execute("ALTER TABLE hub.operator_sample DISABLE TRIGGER USER")
+    owner.execute("UPDATE hub.operator_sample SET stored_at = now() - interval '2 hours'")
+    owner.execute("ALTER TABLE hub.operator_sample ENABLE TRIGGER USER")
+    owner.execute("UPDATE hub.subscription_sample SET stored_at = now() - interval '2 hours'")
+    owner.execute("DELETE FROM hub.subscription_course_series")
+    for minutes in (25, 35, 65):
+        prepared.prepare_courses(_At(keys.hub, start + timedelta(minutes=minutes)))
+    run_pass(keys.hub)
+    since = format_time(span.until - timedelta(hours=12))
+    query = {"names": names_of, "since": since, "until": format_time(span.until), "step": str(STEP)}
+    _same_files_course(keys, query, names)
+
+
+def test_an_older_read_sample_of_one_device_wins_over_a_newer_unread_one_of_another(
+    keys: Keys, owner: psycopg.Connection[Any]
+) -> None:
+    """Across devices: the issuer read seat-b in the step before the last one of a piece and reported it unread 5
+    minutes later, and a second device reported it unread in the last step. The whole span takes the issuer's read
+    sample of the older step (`summary.FileSeries` prefers a read one over every newer unread one), so the piece after
+    it starts with it, not with the newest of the devices' newest samples; the parts of the devices give the same."""
+    names_of, names = _files_only(keys, owner, second=True)
+    second = keys.device.id
+    end = _fill_end(keys)
+    _put(keys, keys.issuer.id, "seat-b", end - timedelta(minutes=55), 40)
+    _put(keys, keys.issuer.id, "seat-b", end - timedelta(minutes=50), None)
+    _put(keys, second, "seat-b", end - timedelta(minutes=20), None)
+    _seat_a_from(keys, end - timedelta(minutes=60))
+    owner.execute("DELETE FROM hub.subscription_course_series")
+    run_pass(keys.hub)
+    _same_files_course(keys, _week_of(keys, names_of), names)
+    piece = history.Query(end, end + timedelta(seconds=STEP), STEP)
+    with keys.hub.pool.connection() as connection:
+        one = history.operator_label_rows(connection, UUID(keys.org), ["seat-b"], piece)
+        parts = [[keys.issuer.id], [second]]
+        assert history.operator_label_rows(connection, UUID(keys.org), ["seat-b"], piece, parts) == one
+    assert [(row[1], row[2]["fetched_at"]) for row in one] == [
+        (end - timedelta(minutes=55), format_time(end - timedelta(minutes=55)))
+    ]
 
 
 def test_a_computation_left_on_a_series_no_pass_prepares_is_cleared(keys: Keys) -> None:

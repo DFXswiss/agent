@@ -295,8 +295,6 @@ the later `at` deciding between devices of that bucket, as `OPERATOR_SAMPLES` or
 descending). So a statement reads at most two rows of the table per device, file and step, whatever autovacuum has
 marked all-visible. `OPERATOR_SAMPLES` filters on `at` and orders by `entry`, so it read every sample of the span from
 the table."""
-LABEL_BEFORE = OPERATOR_BEFORE.replace(" ORDER BY f.label,", " WHERE f.label = ANY(%(labels)s) ORDER BY f.label,")
-"""`OPERATOR_BEFORE` of the token files `labels` only (`operator_label_rows`)."""
 
 
 def _replaced(text: str, old: str, new: str) -> str:
@@ -304,6 +302,21 @@ def _replaced(text: str, old: str, new: str) -> str:
     if text.count(old) != 1:
         raise ValueError(old)
     return text.replace(old, new)
+
+
+_PIECE_STEPS = f" g AS MATERIALIZED ({PIECE_STEPS}),"
+_BEFORE_STEP = " g AS MATERIALIZED (SELECT 0 AS i, '-infinity'::timestamptz AS start, %(since)s::timestamptz AS stop),"
+LABEL_BEFORE = _replaced(LABEL_SAMPLES, _PIECE_STEPS, _BEFORE_STEP)
+"""Per token file of `labels` the sample before a piece the computation from every sample sees there
+(`operator_label_rows`): `LABEL_SAMPLES` of one step that ends at the piece's start and has no start, so the newest
+read sample before the piece of any device that lists the file now, else, when none of them ever read it, the newest
+sample. Over the whole span `LABEL_SAMPLES` chooses per step the newest read sample, else the newest, and
+`summary.FileSeries.before` takes the newest read one of those before a time, else the newest: the newest read sample
+before the piece is the choice of its step, so the piece's steps see the sample the whole span's steps see. The same
+two probes of one row per device (`operator_sample_read`, the primary key), whatever autovacuum has marked
+all-visible. `OPERATOR_BEFORE` took per device its newest sample, read or not, and a read one of those across devices:
+a device's read sample followed by unread ones (the runner reports `fetched_at` null after a restart until its next
+read) gave an unread sample before the piece where the whole span took the read one (V11)."""
 
 
 _OF_DEVICES = " AND c.device_id = ANY(%(devices)s::uuid[])"
@@ -327,27 +340,9 @@ LABEL_SAMPLES_PART = _replaced(
 """`LABEL_SAMPLES` of a part of the devices that list the files (`devices`), with the keys its choice across devices
 needs: per file and step the part's choice, its bucket and whether it was read (`operator_label_rows` merges the
 parts as `LABEL_SAMPLES` chooses across all devices)."""
-LABEL_BEFORE_PART = _replaced(
-    _replaced(
-        LABEL_BEFORE,
-        " WHERE f.label = ANY(%(labels)s) ORDER BY",
-        " WHERE f.label = ANY(%(labels)s) AND f.device_id = ANY(%(devices)s::uuid[]) ORDER BY",
-    ),
-    "SELECT DISTINCT ON (f.label) f.label, b.at, b.entry FROM",
-    f"SELECT DISTINCT ON (f.label) f.label, b.at, b.entry, {UNREAD.format(table='b')} AS unread FROM",
-)
-"""`LABEL_BEFORE` of a part of the devices, with whether its choice was read (`operator_label_rows`)."""
-
-
-def _merged_before(rows: Iterable[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
-    """The parts' rows of `LABEL_BEFORE_PART` merged as `LABEL_BEFORE` chooses: per file a read sample before an
-    unread one, then the later `at`; by file."""
-    best: dict[str, tuple[tuple[bool, Any], tuple[Any, ...]]] = {}
-    for label, at, entry, unread in rows:
-        key = (not unread, at)
-        if label not in best or key > best[label][0]:
-            best[label] = (key, (label, at, entry))
-    return [best[label][1] for label in sorted(best)]
+LABEL_BEFORE_PART = _replaced(LABEL_SAMPLES_PART, _PIECE_STEPS, _BEFORE_STEP)
+"""`LABEL_BEFORE` of a part of the devices, with the keys of its choice (`operator_label_rows` merges the parts as
+`LABEL_SAMPLES_PART`'s, `_merged_samples`: its one step)."""
 
 
 def _merged_samples(rows: Iterable[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
@@ -569,7 +564,7 @@ def operator_label_rows(
         values = {**params, "devices": [UUID(str(device)) for device in part]}
         before.extend(connection.execute(LABEL_BEFORE_PART, values).fetchall())
         samples.extend(connection.execute(LABEL_SAMPLES_PART, values).fetchall())
-    return [*_merged_before(before), *_merged_samples(samples)]
+    return [*_merged_samples(before), *_merged_samples(samples)]
 
 
 def record_rows(
