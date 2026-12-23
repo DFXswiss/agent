@@ -1,7 +1,7 @@
 """Copied from src/agent_hub/crypto/subaddress.py.
 
 The address of a subscription sealed for the members of one organization (04-crypto.md section 4.4d, ADR-1892
-section 6b as amended on 2026-12-23).
+section 6c as amended on 2026-12-23).
 
 A subscription record names its e-mail address only inside its sealed body, which its owner opens (a person with the
 own `CK`, an organization's admins with the organization's credential key). A member who sees the subscription only

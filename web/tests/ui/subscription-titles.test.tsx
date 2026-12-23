@@ -102,11 +102,14 @@ describe('the one name of every subscription', () => {
     expect(titleOf(PERSON_SHARE)).toBe('adas-seat@example.com');
     // Limit 2: nobody can seal the pool's address for an organization without a platform operator as a member
     expect(titleOf(POOLED)).toBe(
-      `Address not stored (pool subscription ${POOLED}) – nobody can store it for an organization without a platform operator as a member; an admin of this organization adds a platform operator as a member, whose next visit to “My subscriptions” stores it.`,
+      `Address not stored (pool subscription ${POOLED}) – nobody can store it for an organization without ` +
+        `a platform operator as a member; an admin of this organization adds a platform operator as a ` +
+        `member, whose next visit to “My subscriptions” stores it.`,
     );
     // Limit 1: a login with a new account cleared it; the next visit of an admin stores the new one
     expect(titleOf(CLEARED)).toBe(
-      `Address cleared by a login with a new account (subscription ${CLEARED}) – an admin of the organization opens “My subscriptions”, which stores the new one for every member.`,
+      `Address cleared by a login with a new account (subscription ${CLEARED}) – an admin of the ` +
+        `organization opens “My subscriptions”, which stores the new one for every member.`,
     );
     // the own record by its address, "own sessions" its second line
     expect(titleOf(OWN)).toBe('mine@example.com');
@@ -140,17 +143,21 @@ describe('the one name of every subscription', () => {
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');
     await waitFor(() =>
       expect(titleOf(ORG_OWNED)).toBe(
-        `Address not stored yet (subscription ${ORG_OWNED}) – an admin of the organization opens “My subscriptions”, which stores it for every member.`,
+        `Address not stored yet (subscription ${ORG_OWNED}) – an admin of the organization opens “My ` +
+          `subscriptions”, which stores it for every member.`,
       ),
     );
     expect(titleOf(PERSON_SHARE)).toBe(
-      `Address not stored yet (subscription ${PERSON_SHARE}) – the person who owns the subscription opens “My subscriptions”, which stores it for the members.`,
+      `Address not stored yet (subscription ${PERSON_SHARE}) – the person who owns the subscription opens ` +
+        `“My subscriptions”, which stores it for the members.`,
     );
     expect(titleOf(CLEARED)).toBe(
-      `Address cleared by a login with a new account (subscription ${CLEARED}) – the person who owns the subscription opens “My subscriptions”, which stores the new one for the members.`,
+      `Address cleared by a login with a new account (subscription ${CLEARED}) – the person who owns the ` +
+        `subscription opens “My subscriptions”, which stores the new one for the members.`,
     );
     expect(titleOf(PROGRAM)).toBe(
-      `No address known (subscription ${PROGRAM}) – its ChatGPT login names no address; log it in again under “Model access”, then it shows its account's address.`,
+      `No address known (subscription ${PROGRAM}) – its ChatGPT login names no address; log it in again ` +
+        `under “Model access”, then it shows its account's address.`,
     );
   });
 
@@ -182,13 +189,15 @@ describe('the one name of every subscription', () => {
       expect(titleOf(ORG_OWNED)).toBe(`Address not loaded (subscription ${ORG_OWNED}) – reload the page.`),
     );
     expect(titleOf(PERSON_SHARE)).toBe(
-      `Address cannot be opened (subscription ${PERSON_SHARE}) – reload the page; if it stays, whoever stores it (an admin for an organization's subscription, else its owner) opens “My subscriptions”, which stores it anew.`,
+      `Address cannot be opened (subscription ${PERSON_SHARE}) – reload the page; if it stays, whoever ` +
+        `stores it (an admin for an organization's subscription, else its owner) opens “My subscriptions”, ` +
+        `which stores it anew.`,
     );
     expect(document.body).not.toHaveTextContent('elsewhere@example.com');
     expect(document.body).not.toHaveTextContent('moved@example.com');
   });
 
-  it('says that the address is loading until the load opened it, and not loaded from a hub that sent none', async () => {
+  it('says the address is loading until the load opened it, and not loaded from a hub that sent none', async () => {
     const t = await credWorld({ member: true });
     setPhase(t.store, 'unlocked');
     const body = {
@@ -242,7 +251,8 @@ describe('the one name of every subscription', () => {
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/', 'de');
     await waitFor(() =>
       expect(titleOf(ORG_OWNED)).toBe(
-        `Adresse noch nicht hinterlegt (Abo ${ORG_OWNED}) – ein Admin der Organisation öffnet „Meine Abos“, dann wird sie für alle Mitglieder hinterlegt.`,
+        `Adresse noch nicht hinterlegt (Abo ${ORG_OWNED}) – ein Admin der Organisation öffnet „Meine Abos“, ` +
+          `dann wird sie für alle Mitglieder hinterlegt.`,
       ),
     );
     expect(document.body).not.toHaveTextContent('Name noch nicht bekannt');

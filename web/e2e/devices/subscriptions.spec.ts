@@ -754,7 +754,7 @@ test('the readings show once, in their category on three levels, sorted, with an
   }
 });
 
-test('a member sees the subscription another member released for the organization, titled with its address, until it is withdrawn', async ({
+test('a member sees a subscription released for the organization, titled with its address, until withdrawn', async ({
   page,
   baseURL,
   newContext,
@@ -858,7 +858,7 @@ test('a member sees the subscription another member released for the organizatio
   await expect(memberPage.locator(`[data-key="${record}"]`)).toHaveCount(0);
 });
 
-test('a subscription the organization owns: a member sees the sentence with its ID, then the address its admin stored, and another organization nothing', async ({
+test('an organization-owned subscription: its ID sentence, then its admin-stored address, elsewhere none', async ({
   page,
   baseURL,
   newContext,
@@ -921,7 +921,8 @@ test('a subscription the organization owns: a member sees the sentence with its 
   // before an admin opened it: the precise sentence with its ID, never a placeholder or a person's name
   const unnamed = await orgRow();
   await expect(unnamed.getByTestId('subscriptions.account.title')).toHaveText(
-    `Address not stored yet (subscription ${record}) – an admin of the organization opens “My subscriptions”, which stores it for every member.`,
+    `Address not stored yet (subscription ${record}) – an admin of the organization opens “My ` +
+      `subscriptions”, which stores it for every member.`,
   );
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Name not known yet');
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Admin Example');
@@ -969,7 +970,7 @@ test('a subscription the organization owns: a member sees the sentence with its 
   expect(await layoutProblems(strangerPage)).toEqual([]);
 });
 
-test("a subscription of the operator's pool: the step that works where the operator is no member, then its address", async ({
+test("the operator's pool: the step that works where the operator is no member, then its address", async ({
   page,
   baseURL,
   newContext,
@@ -1017,7 +1018,8 @@ test("a subscription of the operator's pool: the step that works where the opera
   };
   const outside = await poolRow();
   await expect(outside.getByTestId('subscriptions.account.title')).toContainText(
-    `Address not stored (pool subscription ${record}) – nobody can store it for an organization without a platform operator as a member; an admin of this organization adds a platform operator as a member`,
+    `Address not stored (pool subscription ${record}) – nobody can store it for an organization without ` +
+      `a platform operator as a member; an admin of this organization adds a platform operator as a member`,
   );
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText(LONG_ADDRESS);
   expect(await layoutProblems(memberPage)).toEqual([]);

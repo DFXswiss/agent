@@ -11,7 +11,7 @@
 | `GET /v1/subscriptions/{id}/limits` | `user`: the history of an own record's limits (`refusals.answer`, SUB-LIMITS) |
 | `PUT /v1/subscriptions/{id}` | `user`: an own further subscription (never the primary record) |
 | `DELETE /v1/subscriptions/{id}` | `user`: an own subscription record (also the primary one) |
-| `PUT /v1/subscriptions/{id}/addresses` | `user`: the record's addresses sealed for members (`addresses`, ADR-1892 §6c) |
+| `PUT /v1/subscriptions/{id}/addresses` | `user`: the record's addresses for members (`addresses`, ADR-1892 §6c) |
 | `GET /v1/device/subscriptions?owner_id=` | `device_eligible`: the metadata of every subscription of the owner |
 | `GET /v1/device/subscriptions/{id}` | `device_eligible`: the device holds the owner's `CK` |
 | `PUT /v1/device/subscriptions/{id}` | `device_eligible`: a `claude.login` of the owner, a re-seal or a renewal |
@@ -431,7 +431,7 @@ async def put_subscription_addresses(
     context: Context, principal: CurrentPrincipal, id: str, body: AddressesBody
 ) -> dict[str, Any]:
     """The addresses of a subscription record sealed for the members of its organizations (`addresses.write`, ADR-1892
-    section 6b): the owner's client for a person's own record, an active admin's client for a record of the
+    section 6c): the owner's client for a person's own record, an active admin's client for a record of the
     organization; every other caller `404 not_found`. Appends one row per address in one statement."""
     user, record_id, now = user_id(principal), _path(id), context.clock()
     items = [(item.org_id, item.epoch, item.sealed) for item in body.addresses]

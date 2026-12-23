@@ -1,5 +1,5 @@
 // The address of a subscription sealed for the members of one organization (04-crypto.md section 4.4d, ADR-1892
-// section 6b as amended on 2026-12-23): the twin of `agent_hub.crypto.subaddress`.
+// section 6c as amended on 2026-12-23): the twin of `agent_hub.crypto.subaddress`.
 //
 // - `k_sa = HKDF(ikm=OK_e, info=P || "subscription-address")`,
 // - plaintext `canonical({"email": email})` padded with zero bytes to `PLAIN_BYTES`,
@@ -31,7 +31,8 @@ export const SEALED_CHARS = 496;
 export const MAX_EPOCH = 2 ** 31 - 1;
 const EMAIL_RE = /^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}$/;
 
-/** An address in the form of the subscription record (the pattern of `contracts/credentials/claude_subscription.json`). */
+/** An address in the form of the subscription record (the pattern of
+ *  `contracts/credentials/claude_subscription.json`). */
 export const isAddress = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= 254 && EMAIL_RE.test(value);
 

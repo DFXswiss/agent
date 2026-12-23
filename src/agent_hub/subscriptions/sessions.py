@@ -20,7 +20,8 @@ session row of `GET /v1/tasks/{task}/consumption`, from the rows of `hub.subscri
   of a runner that did not name its subscription, or of a record that was removed since: its rows go with it).
 
 Metadata only: record IDs, figures and sealed addresses, never a name, a plain address, a token or a credential. The
-names are sealed in the records and in the addresses; the reader's client opens the ones it may read. The caller checked `task:read` on the session's workgroup.
+names are sealed in the records and in the addresses; the reader's client opens the ones it may read. The caller
+checked `task:read` on the session's workgroup.
 """
 
 from __future__ import annotations

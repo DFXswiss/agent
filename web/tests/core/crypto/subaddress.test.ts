@@ -13,7 +13,11 @@ const ORG = '01930001-0000-7000-8000-000000000001';
 const RECORD = '01930071-0000-7000-8000-000000000071';
 const BINDING = { orgId: ORG, epoch: 2, recordId: RECORD };
 const VECTOR =
-  'AAAAAAAAAAAAAAAAgBhWPkTVe-MmYWjl6jJNpDF99iDGhZRim-n5ZSVHlceGdJKxyTeQOlP-gf4iLE0I_vb-F_rZ2r5kYLgRhmxAB-nv3wR28WFTxwWuJHZa2OKRGaIYC2YoKIyhif7y1_0AZ5TpBBXaEzpC9ML39cHhDwz2-Oya2vwX4Xkh5qqt3XBO2F_UhNKOEYeUIGxhM0o8yvUKf8csbnIhD9hKTY79bMWJt6zh4B7gwvOthn8VL7857MXY3uQ7kdJC3C7vgOrFfUUKy4vLmRK94KQzXSiSvQoLJFp-Rd1TBsGl_8o6FHjmDzgxctwaT-yXy0JJrlJ4zjB-6Rolu5Vd5yNz2vgvGlJDmgbgU4ntu17nyJCH-VjMGHvYfWr_rGQTbbU53OrBPfy9RbrEavn6p9LmkzH1ho2GEWYqApB0MVw5XXK24ZVEVcntRIJxERhjmFCIg8DQ0WUnAazdXvmuEBw5khddn12Fx-oEklUO';
+  'AAAAAAAAAAAAAAAAgBhWPkTVe-MmYWjl6jJNpDF99iDGhZRim-n5ZSVHlceGdJKxyTeQOlP-gf4iLE0I_vb-F_rZ2r5kYLgRhmxA' +
+  'B-nv3wR28WFTxwWuJHZa2OKRGaIYC2YoKIyhif7y1_0AZ5TpBBXaEzpC9ML39cHhDwz2-Oya2vwX4Xkh5qqt3XBO2F_UhNKOEYeU' +
+  'IGxhM0o8yvUKf8csbnIhD9hKTY79bMWJt6zh4B7gwvOthn8VL7857MXY3uQ7kdJC3C7vgOrFfUUKy4vLmRK94KQzXSiSvQoLJFp-' +
+  'Rd1TBsGl_8o6FHjmDzgxctwaT-yXy0JJrlJ4zjB-6Rolu5Vd5yNz2vgvGlJDmgbgU4ntu17nyJCH-VjMGHvYfWr_rGQTbbU53OrB' +
+  'Pfy9RbrEavn6p9LmkzH1ho2GEWYqApB0MVw5XXK24ZVEVcntRIJxERhjmFCIg8DQ0WUnAazdXvmuEBw5khddn12Fx-oEklUO';
 
 const key = () => Secret.of(Uint8Array.from({ length: 32 }, (_, index) => index));
 const other = () => Secret.of(Uint8Array.from({ length: 32 }, (_, index) => index + 1));

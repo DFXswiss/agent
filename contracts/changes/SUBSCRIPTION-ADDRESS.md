@@ -27,14 +27,15 @@ It replaces the event kind `subscription.address` of the first amendment (sectio
   (`own_subscription_address` per record), so an admin's client opens and seals in one request.
 - New `PUT /v1/subscriptions/{id}/addresses` (`api/subscription-addresses.request.json`, `.response.json`):
   `{addresses: [sealed_subscription_address]}`, at most 50, answers `{written}`.
-  Only an active admin of the owning organization (organization-owned record) or the owner (a person's record) writes;
-  each `org_id` must be an organization whose members may see the row, `epoch` its current member scope epoch.
-  Anything else is `403 forbidden` or `400 request_invalid` with the pointer `/addresses/<n>/org_id|epoch|sealed` (no
-  new error code).
+  Only an active admin of the owning organization (organization-owned record) or the owner (a person's record) writes.
+  Anyone else, and a request for an unknown record or a record of another kind, gets `404 not_found`, as a read of the record would.
+  Each `org_id` must be a target organization the writer may write - the owning organization for an organization's record, any organization of the owner for a person's record -, named once, with `epoch` its current member scope epoch.
+  An item that breaks this is `400 request_invalid` with the pointer `/addresses/<n>/org_id|epoch|sealed` (no new error code).
   The table `hub.subscription_address` is append-only (migration `20261223200000_subscription_address`); the newest
   row per record and organization counts.
 - A login with a new account of a record whose new address the platform device cannot seal (Limit 1) stores a
   cleared row in the same transaction; renewals and re-seals keep the address.
+  Both device writes of a login clear it, each when it answers a device request: `PUT /v1/device/subscriptions/{id}` and `PUT /v1/device/credentials/{owner}/{kind}` of a subscription kind.
 - Fixtures `api/subscription-addresses.request/{valid/one,valid/two-orgs,invalid/short-sealed,invalid/zero-epoch,
   invalid/plain-address,invalid/empty}.json`, `api/subscription-addresses.response/{valid/basic,invalid/zero,
   invalid/extra-field}.json`.

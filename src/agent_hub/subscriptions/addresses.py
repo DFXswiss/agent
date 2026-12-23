@@ -26,9 +26,9 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
 
 The missing reasons the hub names (`MISSING`): `admins` - an organization's record no admin stored an address of yet;
 `owner` - a person's record its owner stored none of yet in the row's organization; `admins_login`, `owner_login` - the
-same after a login with a new account cleared it (Limit 1); `outside` - a record of the operator's pool whose owner is no
-member of the row's organization (Limit 2). A client adds the reasons it finds itself (an address that does not open,
-records it has not loaded).
+same after a login with a new account cleared it (Limit 1); `outside` - a record of the operator's pool whose owner is
+no member of the row's organization (Limit 2). A client adds the reasons it finds itself (an address that does not
+open, records it has not loaded).
 """
 
 from __future__ import annotations

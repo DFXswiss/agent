@@ -282,9 +282,11 @@ function sharedOwner(value: unknown, use: Use): string | null | undefined {
 
 /**
  * The rows of `shared` of `GET /v1/me/subscriptions` (ADR-703): every subscription of another owner the user's
- * sessions may use – the operator's pool, an organization's share. No name or address: the page names them by a
- * sentence with their ID beside it (ADR-073), one shared with an organization by its owner's member name of that
- * organization (`shared.owner`, ADR-754); their use is `via` (the hub counts them in "DFX Workspace", never
+ * sessions may use – the operator's pool, an organization's share. No name: each row carries the hub's `address`
+ * (`shared.hub`, sealed for one of the reader's organizations or the reason there is none; ADR-1892 section 6c) and is
+ * titled by that address once the load opened it (`shared.address`), else by the sentence of its reason with its ID;
+ * the owner of one shared with an organization is named by its member name of that organization (`shared.owner`,
+ * ADR-754); their use is `via` (the hub counts them in "DFX Workspace", never
  * "view only"); the reading (without its device) as for an own record – their figures are the hub's (`summary.ts`) –;
  * the hub lists every one, never cut (ADR-788 section 2 l; the page windows them). The hub's `mine` and `tasks` are not
  * read: the user's own use and tasks are on "Who used how much" (rule E-61). An older hub sends none (and its

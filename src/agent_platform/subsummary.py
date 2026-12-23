@@ -181,9 +181,9 @@ def _named(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 def _name(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str:
     """The name of a subscription as the page names it (owner order of 2026-12-23, `agent_platform.subaddresses`): its
     e-mail address - an own record's from the opened record, one of another owner from the address the hub returns
-    with its row, the own login of the second program from its opened record (`title`, `program_titles`) -, else why there
-    is none with its ID and the repair; a token file by the sentence that names its label (`file`, as the page); one
-    that does not verify never by what it claims; never an owner's name."""
+    with its row, the own login of the second program from its opened record (`title`, `program_titles`) -, else why
+    there is none with its ID and the repair; a token file by the sentence that names its label (`file`, as the page);
+    one that does not verify never by what it claims; never an owner's name."""
     key = str(item["key"])
     if item["source"] == "operator":
         return str(subaddresses.missing("file", key, label=key.removeprefix("operator:"))["title"])

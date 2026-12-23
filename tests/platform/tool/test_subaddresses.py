@@ -279,6 +279,45 @@ def test_an_admin_stores_the_organizations_addresses_from_one_answer(monkeypatch
     ]
 
 
+@pytest.mark.parametrize("case", ["opened", "owner_mismatch", "unverifiable"])
+def test_an_admin_stores_the_address_of_the_organizations_program_login_only_from_its_opened_record(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    # the program loop of `_org_emails`: a record of another owner is never opened, one that does not verify is left
+    # out, and the opened one's body is cleared once its token named the address
+    path = f"/v1/orgs/{ORG}/subscriptions?records=sealed"
+    owner = OTHER_ORG if case == "owner_mismatch" else ORG
+    answer = {
+        "subscriptions": [],
+        "records": [],
+        "program_records": [{"kind": "openai_subscription", "record": {"header": {"id": PROGRAM, "owner": owner}}}],
+        "addresses": [{"id": PROGRAM, "kind": "openai_subscription", "sealed": [], "due": [ORG]}],
+    }
+    account = Account({path: answer})
+    body = {"token": jwt({"email": "org-gpt@example.com"}), "refresh_token": "r"}
+    opened: list[str] = []
+
+    def open_record(_log: object, _readers: object, _keys: object, record: Any) -> tuple[int, dict[str, Any]]:
+        opened.append(record["header"]["id"])
+        if case == "unverifiable":
+            raise subscriptions.Unverifiable("author_not_writer")
+        return 1, body
+
+    monkeypatch.setattr(orgsubs, "_opened_org_record", open_record)
+    monkeypatch.setattr("agent_platform.reader.excluded", lambda _account, _log: frozenset())
+    monkeypatch.setattr("agent_runner.crypto.log.wraps.cred_readers", lambda _states, _org, _excluded: frozenset())
+    found = subaddresses.store(account, type("Args", (), {"org": ORG})(), None)
+    assert opened == ([] if case == "owner_mismatch" else [PROGRAM])
+    if case != "opened":
+        assert (found["written"], found["skipped"]) == ([], [{"id": PROGRAM, "reason": "no_address"}])
+        assert [method for method, _path, _body in account.calls] == ["GET"]
+        return
+    assert (found["written"], found["skipped"]) == ([{"id": PROGRAM, "orgs": [ORG]}], [])
+    assert body == {}
+    [item] = account.calls[-1][2]["addresses"]
+    assert _opened(account, PROGRAM, item) == "org-gpt@example.com"
+
+
 def test_only_an_admin_stores_an_organizations_addresses() -> None:
     account = Account(admin=False)
     with pytest.raises(PlatformError) as refused:

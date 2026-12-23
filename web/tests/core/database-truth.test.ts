@@ -105,7 +105,7 @@ describe('the frontend shows what the database holds', () => {
     expect(subscriptions).not.toMatch(/keptAnswers|listedVersions/);
   });
 
-  it('keeps no subscription address across loads: every load reads the addresses with the rows (ADR-1892 section 6c)', () => {
+  it('keeps no subscription address across loads: each load reads them with the rows (ADR-1892 section 6c)', () => {
     // the address book of pull request 2260 kept the read addresses in a module-level WeakMap of `src/ui` for the whole
     // sign-in, outside the scan of `src/core` above; the addresses now come with the hub's rows of each load
     for (const name of [

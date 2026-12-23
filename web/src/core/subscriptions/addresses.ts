@@ -4,26 +4,26 @@
 //
 // The address stands in the subscription's sealed record, which only its owner opens - a person with the own `CK`, an
 // organization's admins with the organization's credential key (ADR-1892 section 2). A member who sees a subscription
-// only because its sessions may use it (ADR-703, ADR-788) opens nothing of the record. So the record carries its address
-// once more, sealed for the members of each organization whose members may see a row of it, with that organization's
-// member key (04-crypto.md section 4.4d, `core/crypto/subaddress.ts`). The hub stores the sealed text beside the record
-// (`hub.subscription_address`) and returns it with each row of the answers that name the subscription - one more
-// statement of the hub, no request of the browser per row:
+// only because its sessions may use it (ADR-703, ADR-788) opens nothing of the record. So the record carries its
+// address once more, sealed for the members of each organization whose members may see a row of it, with that
+// organization's member key (04-crypto.md section 4.4d, `core/crypto/subaddress.ts`). The hub stores the sealed text
+// beside the record (`hub.subscription_address`) and returns it with each row of the answers that name the
+// subscription - one more statement of the hub, no request of the browser per row:
 //
 // - Reading (`hubAddress`, `openAddressOf`): a shared row of `GET /v1/me/subscriptions` and a served subscription of a
 //   session carry `address` - sealed for one of the reader's organizations, or why there is none (`HubMissing`). The
 //   browser opens it with the member key of that organization and epoch at every load of the page; nothing is kept
-//   across page loads (owner rule 2026-12-10, "Das Frontend zeigt an, was in der Datenbank steht").
+//   across page loads (CONTRIBUTING.md: the frontend shows what the database holds).
 // - Writing (`addressWrites`, `writeAddresses`): the client that opened the record - the owner's for a person's record
 //   (`own_addresses` of the same list), an admin's for an organization's (`addresses` of
-//   `GET /v1/orgs/{org}/subscriptions?records=sealed`) - seals the record's address for every organization where the hub
-//   names it due (missing, cleared by a login with a new account, sealed under an older epoch) or where the stored one
-//   opens to another address, one request per record (`PUT /v1/subscriptions/{id}/addresses`), each only while the load
-//   that read it is still the newest of its page (`live`).
+//   `GET /v1/orgs/{org}/subscriptions?records=sealed`) - seals the record's address for every organization where the
+//   hub names it due (missing, cleared by a login with a new account, sealed under an older epoch) or where the stored
+//   one opens to another address, one request per record (`PUT /v1/subscriptions/{id}/addresses`), each only while the
+//   load that read it is still the newest of its page (`live`).
 // - Limit 1: a login with a new account runs on a platform device that holds no member key; the hub clears the stored
 //   addresses with the record's write (`admins_login`, `owner_login`) and the next visit of the writer stores new ones.
-// - Limit 2: the operator's pool reaches organizations the operator is no member of; nobody can seal an address for such
-//   an organization (`outside`).
+// - Limit 2: the operator's pool reaches organizations the operator is no member of; nobody can seal an address for
+//   such an organization (`outside`).
 import { isAddress, openAddress, sealAddress } from '../crypto/subaddress';
 import { fetchRecord, openRecord, ownKeys } from '../credentials/records';
 import { epochKey, ORG } from '../log/state';

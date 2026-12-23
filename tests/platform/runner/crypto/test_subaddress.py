@@ -20,6 +20,15 @@ OTHER_ORG = "01930001-0000-7000-8000-000000000002"
 RECORD = "01930071-0000-7000-8000-000000000071"
 OTHER_RECORD = "01930071-0000-7000-8000-000000000072"
 NONCE = bytes(12)
+VECTOR = (
+    "AAAAAAAAAAAAAAAAgBhWPkTVe-MmYWjl6jJNpDF99iDGhZRim-n5ZSVHlceGdJKxyTeQOlP-gf4iLE0I_vb-F_rZ2r5kYLgRhmxA"
+    "B-nv3wR28WFTxwWuJHZa2OKRGaIYC2YoKIyhif7y1_0AZ5TpBBXaEzpC9ML39cHhDwz2-Oya2vwX4Xkh5qqt3XBO2F_UhNKOEYeU"
+    "IGxhM0o8yvUKf8csbnIhD9hKTY79bMWJt6zh4B7gwvOthn8VL7857MXY3uQ7kdJC3C7vgOrFfUUKy4vLmRK94KQzXSiSvQoLJFp-"
+    "Rd1TBsGl_8o6FHjmDzgxctwaT-yXy0JJrlJ4zjB-6Rolu5Vd5yNz2vgvGlJDmgbgU4ntu17nyJCH-VjMGHvYfWr_rGQTbbU53OrB"
+    "Pfy9RbrEavn6p9LmkzH1ho2GEWYqApB0MVw5XXK24ZVEVcntRIJxERhjmFCIg8DQ0WUnAazdXvmuEBw5khddn12Fx-oEklUO"
+)
+"""The fixed sealed address of 04-crypto.md section 4.4d: `team@example.com` sealed with `KEY` for `ORG`, epoch 2 and
+`RECORD` under the zero nonce - the same text as in `web/tests/core/crypto/subaddress.test.ts`."""
 
 
 def _seal(email: str = "team@example.com", **fields: object) -> str:
@@ -31,6 +40,11 @@ def _code(call: object) -> str:
     with pytest.raises(CryptoError) as raised:
         call()  # type: ignore[operator]
     return raised.value.code
+
+
+def test_the_fixed_vector_is_reproduced_byte_for_byte() -> None:
+    assert _seal(nonce=NONCE) == VECTOR
+    assert subaddress.open_address(KEY, org_id=ORG, epoch=2, record_id=RECORD, sealed=VECTOR) == "team@example.com"
 
 
 def test_an_address_opens_with_its_organization_epoch_and_record() -> None:

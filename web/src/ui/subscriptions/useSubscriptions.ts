@@ -72,7 +72,7 @@ export function useSubscriptions(hold = false): SubscriptionsState {
       (found) => {
         if (!live) return;
         // the addresses of the opened records for the members who may only use them (`syncOwnAddresses`, ADR-1892
-        // section 6b): written in the background, only while this load is still the newest of the page
+        // section 6c): written in the background, only while this load is still the newest of the page
         void syncOwnAddresses(app.tasks, list, found, () => live).catch(() => undefined);
         setRows(found);
         setError(null);

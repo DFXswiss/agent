@@ -73,9 +73,9 @@ running week, the newest use first (at most `MAX_SESSIONS` sessions, `tasks_trun
 out; only tasks whose workgroup the caller reads, as `readable` of `by_session`; `last_used_at` the end of the newest
 slot, as `last_at` of `by_session`), and `address`: the subscription's address sealed for the members of one of the
 caller's organizations through which the caller sees it, or why there is none (`agent_hub.subscriptions.addresses`,
-ADR-1892 section 6c). Nothing else about the owner (no name - the caller's client reads it in the
-organization's member list -, no plain address, no device, no owner ID of a pool-only one) and nothing of other people but
-the measured percentage of the whole subscription. Every such subscription is listed, with no bound: what a session
+ADR-1892 section 6c). Nothing else about the owner (no name - the caller's client reads it in the organization's member
+list -, no plain address, no device, no owner ID of a pool-only one) and nothing of other people but the measured
+percentage of the whole subscription. Every such subscription is listed, with no bound: what a session
 may be placed on is shown (ADR-788 section 2 l; the page windows the list).
 """
 

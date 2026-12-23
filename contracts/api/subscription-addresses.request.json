@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscription-addresses.request.json",
   "title": "PUT /v1/subscriptions/{id}/addresses request",
-  "description": "The address of a subscription record sealed for the members of its organizations (ADR-1892 section 6c, 04-crypto.md section 4.4d): by the owner's client for a person's own record, by an active admin's client for a record of the organization. Each organization at most once, each one the record's address is due in, each under the current epoch of the organization's scope key.",
+  "description": "The address of a subscription record sealed for the members of its organizations (ADR-1892 section 6c, 04-crypto.md section 4.4d): by the owner's client for a person's own record, by an active admin's client for a record of the organization. Each organization a target organization the writer may write (the owning organization for an organization's record, any organization of the owner for a person's record), at most once, each under the current epoch of the organization's scope key.",
   "type": "object",
   "properties": {
     "addresses": {

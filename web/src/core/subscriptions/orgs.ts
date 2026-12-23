@@ -8,10 +8,10 @@
 //   need as the own list has them (`listedItems`), `owner_requests` (the keys of the ones that ask an admin to act, by
 //   the rule of the tile "Needs a decision", so the page lists exactly what the tile counts), `rotation_due`, every
 //   record sealed as stored and the members' addresses (`addresses`) -, then only the records that ask an admin (the
-//   hub's `owner_requests`; from an older hub that names none, a row whose need names a blocker) opened from that answer
-//   with the organization's key (`orgKeys`, `openSubscription` with `org`) for what only an admin may read: its name,
-//   address, own mailbox and whether it holds a token; no record is read one by one. A record that does not open keeps
-//   the hub's need and names its code; it is never logged in from here.
+//   hub's `owner_requests`; from an older hub that names none, a row whose need names a blocker) opened from that
+//   answer with the organization's key (`orgKeys`, `openSubscription` with `org`) for what only an admin may read: its
+//   name, address, own mailbox and whether it holds a token; no record is read one by one. A record that does not open
+//   keeps the hub's need and names its code; it is never logged in from here.
 // - `syncOrgAddresses`: the admin's writes of the members' addresses from the same answer (ADR-1892 section 6c).
 // - `orgWaiting`: those rows, the longest waiting first.
 import { meOrgs } from '../account/session';
@@ -116,8 +116,7 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
   );
   const sealed = sealedOf(body);
   const entries = addressEntries(body.addresses);
-  const due = entries.some((entry) => entry.due.length > 0);
-  const keys = listed.length === 0 && !due ? [] : await orgKeys(context, org);
+  const keys = listed.length === 0 && entries.length === 0 ? [] : await orgKeys(context, org);
   const rows: OrgSubscriptionRow[] = [];
   for (const item of listed) {
     const base = { key: item.id, org, need: item.need, reading: item.reading };
@@ -184,12 +183,13 @@ async function programAddress(
 /**
  * Writes the address of every record of the organization whose address the hub names due for its members (missing,
  * cleared by a login with a new account, sealed under an older epoch; ADR-1892 section 6c,
- * `core/subscriptions/addresses.ts`) from the answer `loadOrgSubscriptions` read: an active admin's browser opens those
- * records from that answer with the organization's key - also its record of the second program, whose address its
- * access token carries -, seals each address with the organization's current member key and stores it, one request per
- * record, each only while `live()`. No further read: the requests are the writes alone. A record that does not open, or
- * names no address, is left out: its rows keep saying why the address is missing. Returns the number of records
- * written; nothing for a non-admin or while the switch is off.
+ * `core/subscriptions/addresses.ts`) or whose stored address opens to another one than its record names, from the
+ * answer `loadOrgSubscriptions` read: an active admin's browser opens every record of that answer with the
+ * organization's key - also its record of the second program, whose address its access token carries -, compares the
+ * address with the stored ones (`addressWrites`), seals each new one with the organization's current member key and
+ * stores it, one request per record, each only while `live()`. No further read: the requests are the writes alone. A
+ * record that does not open, or names no address, is left out: its rows keep saying why the address is missing.
+ * Returns the number of records written; nothing for a non-admin or while the switch is off.
  */
 export async function syncOrgAddresses(
   context: TasksContext,
@@ -199,10 +199,9 @@ export async function syncOrgAddresses(
   const { org } = found;
   if (!adminOrgIds(context.store.getState()).includes(org)) return 0;
   const { entries, sealed, keys } = found.addresses;
-  const due = entries.filter((entry) => entry.due.length > 0);
   const emails = new Map<string, string>();
   for (const row of found.rows) if (row.code === null && isAddress(row.email)) emails.set(row.key, row.email);
-  for (const entry of due) {
+  for (const entry of entries) {
     if (emails.has(entry.id)) continue;
     try {
       const program = sealed.program.get(entry.id);
@@ -218,7 +217,7 @@ export async function syncOrgAddresses(
       // the row says why its address is missing and how it is repaired
     }
   }
-  const writes = await addressWrites(context.store.getState(), due, emails);
+  const writes = await addressWrites(context.store.getState(), entries, emails);
   return writeAddresses(context, writes, live);
 }
 

@@ -1599,7 +1599,10 @@ describe('the page', () => {
     // the operator's pool without a stored address: exactly why, with its ID and the step that works - never a name;
     // the operator is a member of none of the reader's organizations here, so only an admin's invitation lets it store
     // the address (Limit 2 of ADR-1892 section 6c; Review 1 of pull request 2260, D3)
-    const missing = `Address not stored (pool subscription ${id(70)}) – nobody can store it for an organization without a platform operator as a member; an admin of this organization adds a platform operator as a member, whose next visit to “My subscriptions” stores it.`;
+    const missing =
+      `Address not stored (pool subscription ${id(70)}) – nobody can store it for an organization without ` +
+      `a platform operator as a member; an admin of this organization adds a platform operator as a ` +
+      `member, whose next visit to “My subscriptions” stores it.`;
     expect(pooled.getByTestId('subscriptions.account.title')).toHaveTextContent(missing);
     expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(missing);
     expect(pooled.getByTestId('subscriptions.account.free')).toHaveTextContent('net 50% free');

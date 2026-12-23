@@ -7,9 +7,11 @@ list), Limit 1 (a login with a new account clears the stored addresses) and Limi
 organization without the operator stays without one). The hub never sees an address: the tests seal real ones with an
 invented organization key (`agent_hub.crypto.subaddress`) only to show that the hub passes them through unchanged.
 
-The timing test measures, per ADR-1191 section 6, every single call of the changed and new routes at the bound of the
-records (200 subscriptions of the organization, each with ten earlier addresses in its history), and the three
-statements of `annotate` for the most entries one answer of a session holds (`SERVED_MAX`)."""
+The timing test measures, per ADR-1191 section 6, every single call of the list and write routes at the bound of the
+records (200 subscriptions of the organization, each with ten earlier addresses in its history). It measures the other
+changed routes statement by statement only: the three statements of `annotate` for the most entries one answer of a
+session holds (`SERVED_MAX`, `GET /v1/sessions/{id}`) and the clear of a login (`PUT /v1/device/subscriptions/{id}`,
+`PUT /v1/device/credentials/{owner}/{kind}`)."""
 
 from __future__ import annotations
 
@@ -28,9 +30,12 @@ from agent_hub.http.timing import TIMINGS
 from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.sessions import SERVED_MAX
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, status
+from tests.platform.hub.credentials.test_device import program_device
 from tests.platform.hub.github.support import Studio
-from tests.platform.hub.subscriptions.test_org_owned import _first_key
+from tests.platform.hub.subscriptions.test_org_owned import _first_key, _online
 from tests.platform.hub.subscriptions.test_org_owned_timing import _seed
+from tests.platform.hub.subscriptions.test_org_program_subscription import _login, _store
+from tests.platform.hub.subscriptions.test_org_program_subscription import _record as _program_record
 
 ORG_KEY = secrets.token_bytes(32)
 """An invented member key of the organization: the hub never holds one, so any key shows the pass-through."""
@@ -186,6 +191,32 @@ def test_a_login_with_a_new_account_clears_the_stored_addresses(desk: Any) -> No
     assert _shared(scene.reader, ours) == {"sealed": item, "missing": None}
     # the table keeps every row (KONZEPT E-66)
     assert studio.rows("SELECT count(*) FROM hub.subscription_address WHERE record_id = %s", ours) == [(3,)]
+
+
+def _reasons(studio: Studio, record: str) -> list[tuple[Any, ...]]:
+    return studio.rows("SELECT reason FROM hub.subscription_address WHERE record_id = %s ORDER BY id", record)
+
+
+def test_a_login_of_the_credentials_route_clears_the_addresses_and_a_renewal_keeps_them(desk: Any) -> None:
+    # Limit 1 of ADR-1892 section 6c on the primary records (`PUT /v1/device/credentials/{owner}/{kind}`): the login a
+    # device stores while answering a request clears the record's addresses in the transaction of its write, the
+    # elected device's renewal of the same account keeps them
+    studio = Studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    program_device(desk, scene.device)
+    first = _program_record(studio, scene.device)
+    assert _store(studio, first, 0, request_id=_login(studio, scene.admin)).status_code == 200
+    record = str(first["header"]["id"])
+    _released(studio, record, studio.org)
+    assert _write(scene.admin, record, _sealed(studio, record)).status_code == 200
+    _online(studio, scene.device)
+    renewed = _program_record(studio, scene.device, version=2, record_id=record)
+    assert _store(studio, renewed, 1, renewal=True).status_code == 200
+    assert _reasons(studio, record) == [("written",)]
+    login = _program_record(studio, scene.device, version=3, record_id=record)
+    assert _store(studio, login, 2, request_id=_login(studio, scene.admin)).status_code == 200
+    assert _reasons(studio, record) == [("written",), ("login",)]
 
 
 def test_the_reasons_without_an_address(desk: Any) -> None:
