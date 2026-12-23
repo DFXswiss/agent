@@ -7,8 +7,9 @@
 // bridge (`POST /live/github`: API `<bridge>/live/github`, tarball redirects to codeload through the bridge too);
 // the session is scripted by the model double (this test is about GitHub, not the model).
 //
-// Chain (the session's operations): list repositories (a user token of an OAuth login is refused by GitHub's
-// installations endpoint - `upstream_error`, recorded; with a GitHub App user token it lists, E2E-21), checkout,
+// Chain (the session's operations): list repositories (GitHub's installations endpoint refuses a user token of an
+// OAuth login, so the runner lists the account's repositories, `repos._lists`; a GitHub App user token lists the
+// installations, E2E-21), checkout,
 // create a branch that already exists at GitHub (created by the spec beforehand: the real `422 Reference already
 // exists` must become `branch_exists`, B-13), create the run's branch, write a file, commit, push, open a draft pull
 // request, comment on it, read it back. Asserted: the REST sequence at the bridge, every operation's hub record,
@@ -45,7 +46,7 @@ const TYPES = [
   'github.get_pull_request',
 ];
 const OUTCOMES = [
-  ['failed', 'upstream_error'],
+  ['succeeded', null],
   ['succeeded', null],
   ['failed', 'branch_exists'],
   ['succeeded', null],
@@ -83,7 +84,7 @@ function chainScenario(repo: string, branch: string, existing: string, number: n
         { type: 'text', text: 'Looking at the repositories first.' },
         operation('github.list_repositories', {}),
       ]),
-      step('checkout', { tool_result_contains: 'upstream_error' }, [operation('github.checkout', { repo })]),
+      step('checkout', { tool_result_contains: '"repositories":' }, [operation('github.checkout', { repo })]),
       step('branch-exists', { tool_result_contains: '"dir":"repos/' }, [
         operation('github.create_branch', { repo, branch: existing, from: 'main' }),
       ]),
@@ -132,41 +133,121 @@ function chainScenario(repo: string, branch: string, existing: string, number: n
   };
 }
 
-/** The chain's REST calls at the bridge (method, path pattern, status), E2E-21's sequence at the real GitHub, without
- * the repository's own reads (`repoRead`). */
-function expectedSequence(repo: string, branch: string, number: number) {
-  const r = repo.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-  const b = (name: string) => name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-  const sha = '[0-9a-f]{40}';
-  return [
-    ['GET', '^/user/installations$', 403],
-    ['GET', `^/repos/${r}/commits/[^/]+$`, 200],
-    ['GET', `^/repos/${r}/tarball/${sha}$`, 302],
-    ['GET', `^/${r}/legacy\\.tar\\.gz/.+$`, 200],
-    ['GET', `^/repos/${r}/git/ref/heads/main$`, 200],
-    ['POST', `^/repos/${r}/git/refs$`, 422],
-    ['GET', `^/repos/${r}/git/ref/heads/main$`, 200],
-    ['POST', `^/repos/${r}/git/refs$`, 201],
-    ['GET', `^/repos/${r}/git/ref/heads/${b(branch)}$`, 200],
-    ['GET', `^/repos/${r}/git/trees/${sha}$`, 200],
-    ['POST', `^/repos/${r}/git/trees$`, 201], // LIVE02.md is a short text: inline, no blob of its own (ADR-798)
-    ['POST', `^/repos/${r}/git/commits$`, 201],
-    ['GET', `^/repos/${r}/git/ref/heads/${b(branch)}$`, 200],
-    ['GET', `^/repos/${r}/compare/.+$`, 200],
-    ['PATCH', `^/repos/${r}/git/refs/heads/${b(branch)}$`, 200],
-    ['GET', `^/repos/${r}/pulls$`, 200],
-    ['POST', `^/repos/${r}/pulls$`, 201],
-    ['POST', `^/repos/${r}/issues/${number}/comments$`, 201],
-    ['GET', `^/repos/${r}/pulls/${number}$`, 200],
-    ['GET', `^/repos/${r}/pulls/${number}/files$`, 200],
-    ['GET', `^/repos/${r}/issues/${number}/comments$`, 200],
-  ].map(([method, pattern, status]) => ({ method, pattern: new RegExp(pattern as string, 'i'), status }));
+interface Call {
+  readonly method: string;
+  readonly path: string;
+  readonly status: number;
 }
 
-/** The repository's own read: the device sends it only when its kept answer is no longer fresh (ADR-798), so the
- * sequence leaves it out and counts it apart, at most once per pre-check (every operation but the listing). */
-const repoRead = (repo: string, call: { method: string; path: string }) =>
-  call.method === 'GET' && call.path.toLowerCase() === `/repos/${repo.toLowerCase()}`;
+/** Calls of one method whose path matches `pattern`, each with one of the statuses, from `min` to `max` in a row. */
+interface Want {
+  readonly method: string;
+  readonly pattern: RegExp;
+  readonly status: readonly number[];
+  readonly min: number;
+  readonly max: number;
+}
+
+const want = (method: string, pattern: string, status: readonly number[], min = 1, max = 1): Want => ({
+  method,
+  pattern: new RegExp(pattern, 'i'),
+  status,
+  min,
+  max,
+});
+
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+
+/** Where `calls` leave `wants`, in order (empty when they match); it names positions and statuses, no path. */
+function mismatches(calls: readonly Call[], wants: readonly Want[]): string[] {
+  const found: string[] = [];
+  let at = 0;
+  for (const [index, wanted] of wants.entries()) {
+    const fits = (call: Call | undefined) =>
+      call !== undefined && call.method === wanted.method && wanted.pattern.test(call.path);
+    let taken = 0;
+    while (taken < wanted.max && fits(calls[at])) {
+      if (!wanted.status.includes(calls[at]!.status)) found.push(`call ${at + 1}: status ${calls[at]!.status}`);
+      at += 1;
+      taken += 1;
+    }
+    if (taken < wanted.min) found.push(`want ${index + 1} (${wanted.method}): missing at call ${at + 1}`);
+  }
+  if (at < calls.length) found.push(`call ${at + 1} (${calls[at]!.method}): not expected`);
+  return found;
+}
+
+/** The reads of the pull request text's rule at `main` (`pull_text.contributing`, the pre-check of
+ * `github.create_pull_request`), from the test repository's own layout: the listing of `.github`, the file there only
+ * when that listing may name it (`pull_text._named`), then the paths in GitHub's order up to the first that exists.
+ * A repeated read may be a `304` of a kept answer. The repository must state no rule of its own for the session's
+ * text. */
+async function ruleReads(github: GitHub, repo: string): Promise<Want[]> {
+  const path = (name: string) => `/repos/${repo}/contents/${name}`;
+  const kept = (status: number) => (status === 200 ? [200, 304] : [status]);
+  const listing = await github.call<unknown>('GET', `${path('.github')}?ref=main`);
+  const names = Array.isArray(listing.body)
+    ? listing.body.map((entry: { name?: unknown } | null) => entry?.name)
+    : null;
+  const naming = (name: unknown) => typeof name !== 'string' || name === 'CONTRIBUTING.md';
+  const unnamed = names !== null && names.length < 1000 && !names.some(naming);
+  const reads = [want('GET', `^${escape(path('.github'))}$`, kept(listing.status))];
+  for (const name of ['.github/CONTRIBUTING.md', 'CONTRIBUTING.md', 'docs/CONTRIBUTING.md']) {
+    if (name.startsWith('.github/') && (listing.status === 404 || unnamed)) continue;
+    const file = await github.call<{ content?: string }>('GET', `${path(name)}?ref=main`);
+    reads.push(want('GET', `^${escape(path(name))}$`, kept(file.status)));
+    if (file.status === 404) continue;
+    const text = Buffer.from(file.body.content ?? '', 'base64').toString('utf8');
+    expect(text, 'the test repository states no pull request text rule').not.toMatch(/^Visible summary:/m);
+    break;
+  }
+  return reads;
+}
+
+/** The chain's REST calls at the bridge, E2E-21's sequence at the real GitHub with the account's list after the refused
+ * installations and the rule reads of the test repository (`rules`). The repository's own read is sent only when its
+ * kept answer is no longer fresh (ADR-798), so each pre-check but the listing may start with it once, `200`, or `304`
+ * after its `ETag`. */
+function expectedCalls(repo: string, branch: string, number: number, rules: readonly Want[]): Want[] {
+  const r = escape(repo);
+  const b = escape(branch);
+  const sha = '[0-9a-f]{40}';
+  const repoRead = want('GET', `^/repos/${r}$`, [200, 304], 0);
+  return [
+    want('GET', '^/user$', [200, 304]), // the account of the deposited token, checked once (`identity.check_account`)
+    want('GET', '^/user/installations$', [403]),
+    want('GET', '^/user/repos$', [200, 304], 1, 100), // every page of the account's list (`repos._lists`)
+    repoRead,
+    want('GET', `^/repos/${r}/commits/[^/]+$`, [200]),
+    want('GET', `^/repos/${r}/tarball/${sha}$`, [302]),
+    want('GET', `^/${r}/legacy\\.tar\\.gz/.+$`, [200]),
+    repoRead,
+    want('GET', `^/repos/${r}/git/ref/heads/main$`, [200]),
+    want('POST', `^/repos/${r}/git/refs$`, [422]),
+    repoRead,
+    want('GET', `^/repos/${r}/git/ref/heads/main$`, [200]),
+    want('POST', `^/repos/${r}/git/refs$`, [201]),
+    repoRead,
+    want('GET', `^/repos/${r}/git/ref/heads/${b}$`, [200]),
+    want('GET', `^/repos/${r}/git/trees/${sha}$`, [200]),
+    want('POST', `^/repos/${r}/git/trees$`, [201]), // LIVE02.md is a short text: inline, no blob of its own (ADR-798)
+    want('POST', `^/repos/${r}/git/commits$`, [201]),
+    repoRead,
+    want('GET', `^/repos/${r}/git/ref/heads/${b}$`, [200]),
+    want('GET', `^/repos/${r}/compare/.+$`, [200]),
+    want('PATCH', `^/repos/${r}/git/refs/heads/${b}$`, [200]),
+    repoRead,
+    ...rules,
+    want('GET', `^/repos/${r}/pulls$`, [200]),
+    want('POST', `^/repos/${r}/pulls$`, [201]),
+    repoRead,
+    want('POST', `^/repos/${r}/issues/${number}/comments$`, [201]),
+    repoRead,
+    want('GET', `^/repos/${r}/pulls/${number}$`, [200]),
+    want('GET', `^/repos/${r}/pulls/${number}/files$`, [200]),
+    want('GET', `^/repos/${r}/issues/${number}/comments$`, [200]),
+  ];
+}
 
 test.describe.configure({ mode: 'serial' });
 
@@ -196,6 +277,7 @@ test('@LIVE-02 @R-9.2 @R-9.3 @R-9.6 @R-11.8 @R-P.6 @live @needs-vm the GitHub op
     const number = (await github.lastNumber()) + 1;
     results.pull_request = number;
     await github.createBranch(existing, main!);
+    const rules = await ruleReads(github, repo);
     await orchestrator.loadScenario('model', chainScenario(repo, branch, existing, number, marker));
 
     const device = await platformDevice(orchestrator);
@@ -241,23 +323,13 @@ test('@LIVE-02 @R-9.2 @R-9.3 @R-9.6 @R-11.8 @R-P.6 @live @needs-vm the GitHub op
     await expectAnswerInChat(page, `Draft pull request #${number} is open: ${url} ${marker}-done.`);
     await expect.poll(async () => (await orchestrator.doubleState('model')).ok, { timeout: 60_000 }).toBe(true);
 
-    // The REST sequence at the real GitHub (through the bridge), E2E-21's with the refused list and the real 422.
-    const all = (await bridgeJournal(orchestrator))
+    // The REST sequence at the real GitHub (through the bridge), E2E-21's with the account's list and the real 422.
+    const calls = (await bridgeJournal(orchestrator))
       .slice(from)
       .filter((call) => call.upstream === 'github' || call.upstream === 'codeload');
-    results.rest = all.map((call) => `${call.method} ${call.status} ${call.upstream}`);
-    const calls = all.filter((call) => !repoRead(repo, call));
-    expect(all.length - calls.length, 'repository reads').toBeLessThanOrEqual(TYPES.length - 1);
-    const expected = expectedSequence(repo, branch, number);
-    expect(calls.length, JSON.stringify(results.rest)).toBe(expected.length);
-    expected.forEach((want, index) => {
-      const got = calls[index]!;
-      expect([got.method, want.pattern.test(got.path), got.status], `call ${index + 1}`).toEqual([
-        want.method,
-        true,
-        want.status,
-      ]);
-    });
+    results.rest = calls.map((call) => `${call.method} ${call.status} ${call.upstream}`);
+    const expected = expectedCalls(repo, branch, number, rules);
+    expect(mismatches(calls, expected), JSON.stringify(results.rest)).toEqual([]);
 
     // One hub record per operation with its outcome, transitions and audit rows.
     const operations = await hubOperations(orchestrator, task);

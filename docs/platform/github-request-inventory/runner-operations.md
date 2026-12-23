@@ -533,8 +533,12 @@ Counts that depend on data are per page or per item, as the code says.
   - Executor: R-093 per 100, a fact read.
 - `github.rebase`
   - Pre-check: the identity, R-011, the fork route, R-089 twice.
-  - Executor: R-094, R-103 once per commit (tip, merge base, each replayed commit), for an App R-089 and [R-096] (the recovery of an earlier attempt), R-104 as needed, R-087 per commit (twice after a refused or different inline tree), [R-086] for a merged content that is no inline text or after such a refusal, R-097 per commit not recovered, R-089, [R-078], R-098, R-092 per commit.
-  - Fact reads: R-089 (tips, for an App also the recovery's read of the branch), [R-096] (an App's recovery).
+  - Executor: R-094, R-103 once per commit, R-104 as needed, [R-086] and R-087 per commit, R-097 per commit, R-089, [R-078], R-098, R-092 per commit.
+    - R-103 lists the tip, the merge base and each replayed commit, each once.
+    - For an App, R-089 and [R-096] recover an earlier attempt first, and R-097 skips a commit that recovery found written.
+    - [R-086] writes a merged content that is no inline text, and every inline content after a refused or different inline tree, which a second R-087 follows.
+  - Fact reads: R-089 (tips).
+    - For an App, R-089 also reads the branch for the recovery, and [R-096] is the recovery's read.
   - Content reads: R-094, R-103, R-104, all cached.
 - `github.merge_base`
   - Pre-check: R-011, the fork route, R-099, R-100, R-101, [R-103, R-102 once or twice].
@@ -624,7 +628,8 @@ Every write of this part, with the reads it does before and after itself:
 - R-076, create a branch: before R-075, [R-077, R-078]; after R-089 only on a retry that finds the branch.
 - R-086, R-087, R-088, the blobs, the tree and the commit: before R-083, R-085; after none that is counted (note 12).
 - R-091, create or move a ref: before R-089, [R-090]; after [R-089 to settle] and R-092 per brought commit that R-090 did not list (none after a move of up to 250 commits).
-- R-097 and R-098, the replayed commits and the forced move: before R-089 twice, R-094, R-103, [R-089 and R-096, an App's recovery], R-104, [R-086], R-087, R-089, [R-078]; after [R-089 to settle] and R-092 per commit.
+- R-097 and R-098, the replayed commits and the forced move: before R-089 twice, R-094, R-103, R-104, [R-096], R-089, [R-078]; after [R-089 to settle] and R-092 per commit.
+  - Before them also [R-086] and R-087 per commit, and for an App the recovery's R-089 before [R-096].
 - R-105, a hidden blob: before R-099 to R-104; after none.
 - R-124, re-run: before R-011, R-118, R-123, R-118; after none.
 - R-129, dispatch a workflow: before R-125, R-127, R-128, R-126; after R-118.

@@ -639,10 +639,16 @@ BAD_ENTRY = [{"path": "../x", "mode": "100644", "type": "blob"}]
         {"sha": PARENT, "tree": []},  # the commit's own ID: no tree (ADR-2032, `merge_base.commit_tree`)
         {"sha": "b" * 64, "tree": []},  # a tree of another object format than the parent
         {"tree": []},  # no tree named at all
+        {"sha": "b" * 40},  # a tree named, its entries not listed (`_parent_files`)
+        {"sha": "b" * 40, "tree": None},  # a tree named, its listing null
+        {"sha": "b" * 40, "tree": {"path": "README.md"}},  # a tree named, its listing no list
     ],
 )
 def test_parent_answers_outside_the_git_format(store_dsn: str, tmp_path: Path, listing: dict[str, Any]) -> None:
+    methods: list[str] = []
+
     def handle(request: httpx.Request) -> httpx.Response:
+        methods.append(request.method)
         path = request.url.path
         if path.endswith("/git/ref/heads/work"):
             return httpx.Response(200, json={"object": {"sha": PARENT}})
@@ -655,6 +661,7 @@ def test_parent_answers_outside_the_git_format(store_dsn: str, tmp_path: Path, l
         sid = await r.session()
         op = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "M."})
         assert refused(op) == "upstream_error"
+        assert "POST" not in methods  # refused before anything is written
 
     run10(store_dsn, MockDouble(), tmp_path, body)
 

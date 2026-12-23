@@ -19,12 +19,10 @@
     `repo_not_accessible`, `upstream_error` pre-checks; `size_exceeded` (archive and re-packed tar); unsafe archives
     (`..`, absolute → `path_invalid`, garbage → `upstream_error`); guest unreachable (retried 3 times, retryable),
     ended session, odd answer; session without VM; scratch removed; sweep of old scratch directories;
-  - commit: after a checkout whose answer of `GET /repos/{r}` is still kept, exact sequence `GET …/git/ref/heads/{b}`,
-    `GET …/git/trees/{parent}?recursive=1`, `POST …/git/trees` with every changed UTF-8 text without a NUL byte inline
-    (ADR-798), `POST …/git/commits`;
-    a file that is no such text or beyond the inline room is one `POST …/git/blobs` before the tree, each content once;
-    a tree GitHub refuses (not for a moment) or builds otherwise with inline texts is followed by one `POST …/git/blobs`
-    per inline content and a second `POST …/git/trees`; no ref update; parent from the branch or from the session's checkout; GitHub's tree equals the
+  - commit: exact sequence `GET …/git/ref/heads/{b}`,
+    `GET …/git/trees/{parent}?recursive=1`,
+    `POST …/git/trees`,
+    `POST …/git/commits`; no ref update; parent from the branch or from the session's checkout; GitHub's tree equals the
     local one (the commit's files in the double are compared); executable bit and link kept; `paths`; deletions;
     dedupe tags equal for the same snapshot and different after a change; `tree_mismatch` (double fault, and a blob
     stored under another SHA); a retried `5xx` within one operation keeping the snapshot; `secret_detected` for every
@@ -32,9 +30,16 @@
     limits (changes, file, total); `path_invalid`; truncated parent listing; export too large, unreachable or not
     matching its manifest; missing pipeline or VM; revoked token and unusable credential (`github_not_connected`);
     snapshot missing or altered at execution; every way an export can differ from its manifest (17 cases);
+    - The sequence follows a checkout whose answer of `GET /repos/{r}` is still kept, so the pre-check sends no read of the repository itself (ADR-798).
+    - `POST …/git/trees` carries every changed UTF-8 text without a NUL byte inline (ADR-798).
+    - A file that is no such text or beyond the inline room is one `POST …/git/blobs` before the tree, each content once.
+    - A tree GitHub refuses (not for a moment) or builds otherwise with inline texts is followed by one `POST …/git/blobs` per inline content and a second `POST …/git/trees`.
   - commit: the parent's tree and files come from that one listing of the parent commit, its tree the answer's `sha` (ADR-2032);
   - commit: that `sha` counts only when the listed entries make it, every subtree as listed (`gitobj.listing_root`), else `upstream_error` before anything is written, also for an empty commit;
-  - E2E-21 (also run by E2E-09 and E2E-32) and LIVE-02 compare their exact sequences without the repository's own read `GET /repos/{r}`, which a pre-check sends only when the kept answer is no longer fresh (ADR-798), and count those reads apart, at most one per pre-check;
+  - E2E-21 (also run by E2E-09 and E2E-32) expects the account check `GET /user` of the new connection, the read of the repository itself at the checkout and the rule reads of the pull request text (`pull_text.contributing`);
+  - E2E-21 accepts the read of the repository itself at most once at the start of every later pre-check, which sends it only when the kept answer is no longer fresh (ADR-798);
+  - LIVE-02 expects the account's list `GET /user/repos` after the refused `GET /user/installations`, every page of it, and the rule reads of the test repository's own layout;
+  - LIVE-02 accepts the read of the repository itself at most once at the start of every pre-check but the listing, `200` or `304`;
   - push: new branch (`POST …/git/refs`), fast-forward (`GET …/compare/{head}...{sha}` then `PATCH` with
     `force:false`), identical branch (no write), backwards and diverged (`non_fast_forward`), a commit of no
     `github.commit` of the task (`not_found`), protected branch; lost races on create and update settled by reading the
