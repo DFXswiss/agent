@@ -5869,8 +5869,9 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   keeps it with the child's first instruction (`subagents.instructions.requested_model`), so a resume, a stalled start
   set up again and a new order of its gateway never go back to a requested model the hub replaced; a child placed
   here for a parent on another device takes the required model its entry lists, the hub's decision, over its
-  request's (`remote.decided_model`). One without a requested model takes the model of its entry (the task's as a
-  required model, or the model of its binding).
+  request's (`remote.decided_model`).
+  One without a requested model takes the model of its entry (the task's as a required model, or the model of its
+  binding).
   Initial prompt = `"Purpose: <purpose>\n\n<prompt>"` (prompt ID = the
   operation ID: the child's first instruction); harness adds "You are a subagent session of session <parent> for task
   <task>; answer each instruction of your main agent with your last message of that turn; you keep running and
