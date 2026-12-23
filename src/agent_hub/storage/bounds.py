@@ -286,7 +286,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "device_vm_queue": ("latest", "one row per device: its newest VM start queue (at most 100 entries)"),
         "metric_latest": (
             "latest",
-            "one row per sampled device, VM, session and work VM: the key of its newest sample",
+            "one row per sampled device, VM, session and work VM: the key and six figures of its newest sample",
         ),
         "task_counter": ("latest", "one row per org: the next task number"),
         "session_open_count": (
@@ -888,6 +888,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per work VM start a runner asked the hub to admit for a session (ticket, caller and kind), closed and"
             " never deleted; its overwritten grants and closes are kept in row_history (WORK-START, E-66)",
         ),
+        "run_placement": (
+            "record",
+            "one per attempt of a test run the hub placed on a device (ADR-1776), ended and never deleted; its changes"
+            " of state and target are kept in row_history (E-66)",
+        ),
         "launcher_order": (
             "record",
             "one per order of the minimal VM launcher to a device (start, stop, delete; ADR-2020 section 4, ML-03,"
@@ -905,6 +910,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per CI check a short device handed to a device with room before the ADR-631 addendum of"
             " 2026-12-12; no row is written any more, those written stay (KONZEPT E-66)",
+        ),
+        "ci_placement": (
+            "record",
+            "one per CI check the hub placed on a device with room (ML-20, 20261222190103_ci_placement): metadata and"
+            " two sealed parts of at most 16 and 32 KiB, never code; ended, never deleted (KONZEPT E-66)",
         ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),

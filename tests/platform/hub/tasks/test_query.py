@@ -1339,9 +1339,13 @@ def test_the_deepest_json_of_the_parameter_is_refused_by_the_check(name: str) ->
 
 def test_the_deepest_tree_the_bounds_allow_needs_a_bounded_stack() -> None:
     """A tree at every bound at once - `MAX_DEPTH` deep, `MAX_LEAVES` clauses, a function in a function - is
-    checked and written as a condition with the same small stack."""
+    checked and written as a condition with the same small stack. Its clauses are distinct: the writer checks a
+    clause a group already holds once, so copies would leave the parameters of one."""
     person = {"fn": "currentUser", "args": []}
-    leaves = [_leaf("assignee", "in", values=[A_USER, person])] * (query.MAX_LEAVES - 1)
+    leaves = [
+        _leaf("assignee", "in", values=[f"0193a000-0000-7000-8000-{index:012x}", person])
+        for index in range(1, query.MAX_LEAVES)
+    ]
     node: Any = {"or": [_leaf("task", "in", list={"fn": "linkedTasks", "args": [{"number": 3}]}), *leaves]}
     for level in range(query.MAX_DEPTH - 2):
         node = {"not": node} if level % 2 else {"and": [node]}
@@ -1447,7 +1451,8 @@ def test_a_null_among_the_members_of_a_list_is_no_member(desk: Desk) -> None:
 
 def test_a_derived_value_is_joined_once_whatever_the_clauses(desk: Desk) -> None:
     """`overview` and `situation` read the attention record of a task: one join per task for the whole tree, and
-    the clauses compare its columns - fifty clauses cost fifty comparisons, not fifty sub-selects."""
+    the clauses compare its columns - fifty clauses cost fifty comparisons, not fifty sub-selects, and a clause the
+    group already holds is compared once."""
     reader = Reader(UUID(A_USER), NOW)
     leaves = [
         _leaf("situation", "empty"),
@@ -1461,7 +1466,10 @@ def test_a_derived_value_is_joined_once_whatever_the_clauses(desk: Desk) -> None
     assert clause.count("LEFT JOIN LATERAL") == 1
     assert clause.startswith("(SELECT (")
     assert clause.endswith("att ON TRUE)")
-    assert len(params) == 24  # one list of codes per clause that names codes
+    # the twelve copies of the four clauses are the four clauses once: one list of codes per distinct clause that
+    # names codes (`overview =` and `situation in`)
+    assert len(params) == 2
+    assert clause.count("COALESCE(") == 4
     # only a code in form is ever written into the text of the source
     assert query_fields._text("done") == "'done'"
     with pytest.raises(ValueError, match="not a code"):
@@ -1475,6 +1483,208 @@ def test_a_derived_value_is_joined_once_whatever_the_clauses(desk: Desk) -> None
     open_ones = {"where": {"and": [_leaf("situation", "not_empty"), _leaf("overview", "not_empty")] * 20}}
     assert _ids(_list(desk, open_ones)) == [first]
     assert _ids(_list(desk, {"where": {"or": [_leaf("situation", "empty")] * 50}})) == [second]
+
+
+def _apart(tree: Json) -> Json:
+    """The same tree with each child of its top group in a group of its own: the writer then checks every list
+    function on its own, the form before lists of one group were merged."""
+    ((joiner, children),) = tree["where"].items()
+    return {"where": {joiner: [{"and": [child]} for child in children]}}
+
+
+def _counted(desk: Desk, tree: Json) -> int:
+    response = _get(desk.scene.writer, f"/v1/orgs/{desk.org}/tasks/counts", query=json.dumps(tree))
+    assert response.status_code == 200, response.text
+    return cast(int, response.json()["total"])
+
+
+def test_the_lists_of_a_group_are_one_membership_test(desk: Desk) -> None:
+    """Distinct list functions of one field in one group - `in` under `or`, `not in` under `and` - are one test with
+    the union of their members, among them a list without members; the route selects and counts what the clauses
+    checked one by one select."""
+    first, second, third, fourth, alone = (_capture(desk) for _index in range(5))
+    for source, target in ((first, second), (third, fourth)):
+        body = {"link_id": new_id(), "to_task_id": target, "kind": "blocks"}
+        assert desk.scene.writer.browser.post(f"/v1/tasks/{source}/links", json=body).status_code == 200
+    reader = Reader(UUID(A_USER), NOW, UTC, lambda: [UUID(desk.wg)])
+    linked = [_leaf("task", "in", list={"fn": "linkedTasks", "args": [ref]}) for ref in (first, third, alone)]
+    any_of = {"where": {"or": [*linked, _leaf("number", "=", value=99)]}}
+    none_of = {"where": {"and": [*({**leaf, "op": "not_in"} for leaf in linked), _leaf("status", "=", value="todo")]}}
+    for tree, test in ((any_of, "t.id IN ("), (none_of, "t.id NOT IN (")):
+        (clause,), params = query.condition(query.parse(json.dumps(tree)), reader)
+        assert clause.count(test) == 1, clause
+        # one select of the three calls (`QueryFunction.batch`): its part of tasks by ID and its part by handle
+        assert clause.count(" UNION ALL ") == 1, clause
+        assert clause.count("unnest(") == 2, clause
+        assert len(params) == 7  # the batch's IDs, kinds, workgroups, numbers, kinds, workgroups; the plain value
+        (apart,), _params = query.condition(query.parse(json.dumps(_apart(tree))), reader)
+        assert apart.count(test) == 3
+        assert " UNION ALL " not in apart
+    assert sorted(_ids(_list(desk, any_of))) == sorted([second, fourth])
+    assert sorted(_ids(_list(desk, none_of))) == sorted([first, third, alone])
+    for tree in (any_of, none_of):
+        assert sorted(_ids(_list(desk, tree))) == sorted(_ids(_list(desk, _apart(tree))))
+        assert _counted(desk, tree) == _counted(desk, _apart(tree)) == len(_ids(_list(desk, tree)))
+    # the call of one task twice is one call of the batch; a single list is no batch and no union
+    twice = {"where": {"or": [linked[0], linked[0], linked[2]]}}
+    (clause,), params = query.condition(query.parse(json.dumps(twice)), reader)
+    assert clause.count(" UNION ALL ") == 1
+    assert params[0] == [UUID(first), UUID(alone)]
+    assert sorted(_ids(_list(desk, twice))) == [second]
+    (single,), _params = query.condition(query.parse(json.dumps({"where": {"or": [linked[0]]}})), reader)
+    assert " UNION ALL " not in single
+    # a function without a batch is one select per call, and the same call twice is one select
+    children = _leaf("task", "in", list={"fn": "childrenOf", "args": [first]})
+    (clause,), _params = query.condition(query.parse(json.dumps({"where": {"or": [children, children]}})), reader)
+    assert clause.count("t.id IN (") == 1, clause
+    assert " UNION ALL " not in clause, clause
+    assert _ids(_list(desk, {"where": {"or": [children, children]}})) == []
+
+
+def test_the_clauses_without_a_derived_value_stay_outside_the_sub_select(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sub-select per task holds only clauses that read a derived value, at every level of the tree - in the top
+    group, under `not` and in a nested group: the plain children of a group are one group outside it, so its list
+    functions are one membership test (one select of their batch, `QueryFunction.batch`). The route selects and counts
+    what the clauses say."""
+    first, second, third, fourth, alone = (_capture(desk) for _index in range(5))
+    for source, target in ((first, second), (third, fourth)):
+        body = {"link_id": new_id(), "to_task_id": target, "kind": "blocks"}
+        assert desk.scene.writer.browser.post(f"/v1/tasks/{source}/links", json=body).status_code == 200
+    _set(desk, alone, status="completed")
+    reader = Reader(UUID(A_USER), NOW, UTC, lambda: [UUID(desk.wg)])
+    one, three = (_leaf("task", "in", list={"fn": "linkedTasks", "args": [ref]}) for ref in (first, third))
+    empty, todo = _leaf("situation", "empty"), _leaf("status", "=", value="todo")
+    joined: list[Any] = []
+    real = query._with_sources
+
+    def recorded(node: Any, given: Reader, *more: Any) -> tuple[str, list[Any]]:
+        joined.append(node)
+        return real(node, given, *more)
+
+    monkeypatch.setattr(query, "_with_sources", recorded)
+    shapes: list[tuple[Json, list[str], int]] = [
+        ({"or": [one, three, empty]}, [second, fourth, alone], 1),
+        ({"not": {"or": [one, empty]}}, [first, third, fourth], 0),
+        ({"and": [{"or": [one, empty]}, todo]}, [second], 0),
+        ({"and": [{"or": [one, three, empty]}, todo]}, [second, fourth], 1),
+        ({"not": {"and": [{"not": one}, {"not": three}, {"not": empty}]}}, [second, fourth, alone], 0),
+        ({"or": [{"and": [{"not": one}, _leaf("overview", "not_empty")]}, empty]}, [first, third, fourth, alone], 0),
+    ]
+    for where, selected, unions in shapes:
+        joined.clear()
+        (clause,), _params = query.condition(query.parse(json.dumps({"where": where})), reader)
+        assert joined, where
+        assert all(not query._reads_plain(node) for node in joined), where
+        assert clause.count(" UNION ALL ") == unions, clause
+        assert sorted(_ids(_list(desk, {"where": where}))) == sorted(selected), where
+        assert _counted(desk, {"where": where}) == len(selected), where
+
+
+def test_a_mixed_child_twice_is_checked_once(desk: Desk) -> None:
+    """A group whose children read both plain and derived values, twice the same, is split once: the copy is the
+    same part and is checked once, so the condition is the one of the child alone, on the route and in the
+    counters."""
+    first, second, other = (_capture(desk) for _index in range(3))
+    body = {"link_id": new_id(), "to_task_id": second, "kind": "blocks"}
+    assert desk.scene.writer.browser.post(f"/v1/tasks/{first}/links", json=body).status_code == 200
+    reader = Reader(UUID(A_USER), NOW, UTC, lambda: [UUID(desk.wg)])
+    mixed = {
+        "and": [
+            _leaf("task", "in", list={"fn": "linkedTasks", "args": [first]}),
+            _leaf("situation", "not_empty"),
+        ]
+    }
+    twice = query.condition(query.parse(json.dumps({"where": {"or": [mixed, mixed]}})), reader)
+    assert twice == query.condition(query.parse(json.dumps({"where": mixed})), reader)
+    (clause,), _params = twice
+    assert clause.count("(SELECT 1) one") == 1, clause
+    assert _ids(_list(desk, {"where": {"or": [mixed, mixed]}})) == [second]
+    assert _ids(_list(desk, {"where": mixed})) == [second]
+    assert _counted(desk, {"where": {"or": [mixed, mixed]}}) == 1
+    assert other not in _ids(_list(desk, {"where": {"or": [mixed, mixed]}}))
+
+
+def test_the_counters_join_the_derived_sources_and_batch_the_lists(desk: Desk) -> None:
+    """The counters' statement reads `situation` and `overview` from its own join of the attention record
+    (`query.joined_condition` with `read.COUNTED_SOURCES`) instead of a sub-select per task, and the calls of
+    `linkedTasks` of one group are one select of its batch - by ID and by handle, with and without a kind, a call twice
+    and a task without links: every counter equals what the sub-select per task and the calls one by one answer."""
+    first, second, third, fourth, alone = (_capture(desk) for _index in range(5))
+    for source, target, kind in ((first, second, "blocks"), (third, fourth, "relates"), (fourth, first, "duplicates")):
+        body = {"link_id": new_id(), "to_task_id": target, "kind": kind}
+        assert desk.scene.writer.browser.post(f"/v1/tasks/{source}/links", json=body).status_code == 200
+    _set(desk, alone, status="completed")
+    _set(desk, second, status="inProgress")
+    number = desk.rows("SELECT number FROM hub.task WHERE id = %s", third)[0][0]
+    reader = Reader(UUID(desk.scene.writer.id), NOW, UTC, lambda: [UUID(desk.wg)])
+
+    def linked(*args: Any) -> Json:
+        return _leaf("task", "in", list={"fn": "linkedTasks", "args": list(args)})
+
+    calls = [linked(first), linked({"number": number}), linked(first, "blocks"), linked({"number": number}, "blocks")]
+    calls += [linked(alone), linked(first)]
+    empty, todo, none = _leaf("situation", "empty"), _leaf("status", "=", value="todo"), _leaf("overview", "empty")
+    trees: list[dict[str, Any]] = [
+        {"or": [*calls, empty]},
+        {"and": [*({**call, "op": "not_in"} for call in calls), _leaf("situation", "not_empty")]},
+        {"not": {"and": [{"or": [*calls, empty]}, todo]}},
+        {"or": [{"and": [{"or": calls}, none]}, {"and": [{"not": {"or": calls[2:4]}}, todo]}]},
+        {"or": calls},
+    ]
+    today = datetime(2026, 11, 21, tzinfo=UTC)
+    with desk.hub.pool.connection() as connection:
+
+        def counted(**where: Any) -> dict[str, Any]:
+            return read.count_tasks(
+                connection, [UUID(desk.wg)], state=None, ticket=read.TicketFilter(), today=today, **where
+            )
+
+        for tree in trees:
+            parsed = query.parse(json.dumps({"where": tree}))
+            clauses, params, joins = query.joined_condition(parsed, reader, read.COUNTED_SOURCES)
+            reads_derived = "situation" in json.dumps(tree) or "overview" in json.dumps(tree)
+            assert joins == ([f"CROSS JOIN LATERAL ({query_fields.ATTENTION_CODES}) att"] if reads_derived else [])
+            assert "(SELECT 1) one" not in clauses[0]
+            # the six calls of a group are one select of the batch: one part by ID, one by handle
+            assert clauses[0].count("FROM unnest(%s::uuid[], %s::text[])") == (2 if tree is trees[3] else 1)
+            # without a source the statement provides, the condition is `condition`'s, joins none
+            bare = query.joined_condition(parsed, reader, {})
+            assert (bare[0], bare[1], bare[2]) == (*query.condition(parsed, reader), [])
+            found = counted(joined=(clauses, params, joins))
+            assert found == counted(where=query.condition(parsed, reader)), tree
+            apart = {"where": {key: [{"and": [child]} for child in children] for key, children in tree.items()}}
+            if "not" not in tree:
+                assert found == counted(where=query.condition(query.parse(json.dumps(apart)), reader)), tree
+    assert _counted(desk, {"where": trees[0]}) == len(_ids(_list(desk, {"where": trees[0]})))
+    # a derived source the statement does not hold (`epic`) stays a sub-select per task beside the joined one
+    mixed = query.parse(json.dumps({"where": {"or": [_leaf("epic", "empty"), empty, calls[0]]}}))
+    (clause,), _params, joins = query.joined_condition(mixed, reader, read.COUNTED_SOURCES)
+    assert joins == [f"CROSS JOIN LATERAL ({query_fields.ATTENTION_CODES}) att"]
+    assert clause.count("(SELECT 1) one") == 1
+    assert "hub.task_attention" not in clause
+    with desk.hub.pool.connection() as connection:
+        found = read.count_tasks(
+            connection,
+            [UUID(desk.wg)],
+            state=None,
+            ticket=read.TicketFilter(),
+            today=today,
+            joined=([clause], _params, joins),
+        )
+        assert found == read.count_tasks(
+            connection,
+            [UUID(desk.wg)],
+            state=None,
+            ticket=read.TicketFilter(),
+            today=today,
+            where=query.condition(mixed, reader),
+        )
+    # a function with a batch needs its members
+    batch_only = QueryFunction(TASK, args=(TASK,), value=lambda _reader, _args: None, batch=lambda _r, _c: ("", []))
+    with pytest.raises(RegistryError, match="batch but no members"):
+        query.configure(query.registered(), {**query.functions(), "batchOnly": batch_only})
 
 
 def test_the_tasks_a_clause_names_are_two_arrays() -> None:
@@ -1569,10 +1779,15 @@ def test_the_time_of_a_statement_is_set_for_a_request_with_a_query_only(desk: De
         assert refused.value.code == "quota_exceeded"
         assert cast(dict[str, Any], refused.value.detail)["quota"]["scope"] == "query"
     with desk.hub.pool.connection() as connection:
+        with connection.transaction(), query.bounded(connection, asked=False):
+            jit = connection.execute("SHOW jit").fetchone()  # the server's setting, untouched without a query
         with connection.transaction(), query.bounded(connection, asked=True):
             assert connection.execute("SHOW statement_timeout").fetchone() != ("0",)
+            # and the statements of a tree run without JIT compilation (ADR-1191)
+            assert connection.execute("SHOW jit").fetchone() == ("off",)
         # local to the transaction: gone with it, before the pool resets anything of the session
         assert connection.execute("SHOW statement_timeout").fetchone() == ("0",)
+        assert connection.execute("SHOW jit").fetchone() == jit
     schema = json.loads((CONTRACTS / "common.json").read_text(encoding="utf-8"))
     assert '"query"' in json.dumps(schema)  # the scope is one of the contract's (`detail.quota.scope`)
 

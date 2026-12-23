@@ -1,0 +1,58 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["source_id", "uuid"],
+    ["ticket", "text"],
+    ["session_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["cpus", "integer"],
+    ["memory_mib", "integer"],
+    ["order_sealed", "text"],
+    ["target_id", "uuid"],
+    ["refused", "ARRAY"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["cancel", "text"],
+    ["result_sealed", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["placed_at", "timestamp with time zone"],
+    ["started_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(target_id) WHERE (state = ANY (ARRAY['placed'::text, 'running'::text]))",
+    "(created_at, id) WHERE (state = ANY (ARRAY['requested'::text, 'placed'::text, 'running'::text]))"
+  ],
+  "closed": [
+    ["state", ["requested", "placed", "running", "ended", "gone"]],
+    ["cancel", ["superseded", "closed", "stopped"]]
+  ],
+  "plaintext_allowed": [
+    "result_sealed"
+  ],
+  "handed": [
+    "session_id",
+    "source_id",
+    "target_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "a CI check the hub placed on a device with room (ML-20, migration 20261222190103_ci_placement)"
+    ],
+    "indexes": [
+      "ML-20, migration 20261222190103_ci_placement: the open placements of a device (its desired state, occupancy)",
+      "and the rows the job ciplace.place reads each round: the requests and the placements that have not ended"
+    ],
+    "closed": [
+      "ML-20, migration 20261222190103_ci_placement: a request is stored, the job ciplace.place places it"
+    ],
+    "plaintext_allowed": [
+      "a placed CI check's result sealed under the workgroup key (ML-20)"
+    ],
+    "writer": [
+      "ended, never deleted (E-66, ML-20, migration 20261222190103_ci_placement)"
+    ]
+  }
+}

@@ -386,16 +386,27 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",)),),
         # the work VM starts of a session (WORK-START, 20261218024906_work_start_history): the table is the only record
         # of a ticket's grant and close (no audit row per poll, audit/generic_routes.py), so an overwritten grant is
-        # kept; the trigger fires only for a change of the grant or the close (`changed`), so a poll that only renews
-        # the lease or moves the retry time calls no trigger function (M44); the hub deletes no row. A ticket judged
-        # again loses its grant time with its grant (`granted_at`, #1855), which the history keeps as well
-        # (20261222143700_work_start_history_granted_at); it changes only together with `target`, so no more
-        # updates fire
+        # kept; the trigger fires only for a change of what it watches (`changed`), so a poll that only renews the lease
+        # or moves the retry time calls no trigger function (M44); the hub deletes no row. A ticket judged again loses
+        # its grant time with its grant (`granted_at`, #1855, 20261222143700_work_start_history_granted_at); a grant, a
+        # placement or a new judgement overwrites the wait reason and the size, which the history keeps as well
+        # (20261222151509_work_start_history_reason, ADR-1776)
         "work_start": (
             Kept(
                 (("session", "session_id"),),
                 ("seq",),
-                watched=("target", "closed_at", "granted_at"),
+                watched=("target", "closed_at", "granted_at", "reason", "memory_mib"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
+        # the attempts of a placed test run (ADR-1776, 20261219103000_run_placement): a change of state or target keeps
+        # their old values; a renewed lease or a report that changes neither calls no trigger function; never deleted
+        "run_placement": (
+            Kept(
+                (("session", "session_id"),),
+                ("id",),
+                watched=("state", "target"),
                 events="UPDATE",
                 changed=True,
             ),
@@ -412,6 +423,17 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 DEVICE,
                 ("device_id",),
                 watched=("version", "instances", "images", "evidence"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
+        # the CI checks the hub placed on a device with room (ML-20, 20261222190103_ci_placement): the table is the only
+        # record of where a check ran, so a changed target, state or cancel is kept; the hub deletes no row
+        "ci_placement": (
+            Kept(
+                (("session", "session_id"),),
+                ("id",),
+                watched=("target_id", "state", "cancel"),
                 events="UPDATE",
                 changed=True,
             ),
@@ -663,7 +685,15 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
-        "core_pull": (Kept(ORG, ("id",), bumped=("read_at", "written_by", "delivery_seq", "claimed", "changed_at")),),
+        # `claimed` and `responsible_task` are derived by the database (20261214231556_core_pull_claimed,
+        # 20261222190503_core_pull_responsible_task): a change of them alone keeps no version
+        "core_pull": (
+            Kept(
+                ORG,
+                ("id",),
+                bumped=("read_at", "written_by", "delivery_seq", "claimed", "changed_at", "responsible_task"),
+            ),
+        ),
         "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
@@ -832,7 +862,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "metric_latest": (
             "3c",
-            "the key, device, session and state of the newest sample of each entity, replaced only by a newer sample;"
+            "the key, device, session, state and six figures of the newest sample of each entity, replaced only by a"
+            " newer sample;"
             " every sample is in metric_sample and metric_sample_removed (outbox.handlers_metrics.LATEST)",
         ),
         "metric_rollup_2h": (

@@ -102,7 +102,12 @@ while the record had free quota):
 
 - a readable reading of the record (`read`; a reading the usage endpoint refused, `unavailable`, never reaches it)
   taken after the block and after the record's current version was written (`updated_at`): the usage endpoint
-  accepted the token of that version;
+  accepted the token of that version. The organization's subscription of a further program's family (its primary
+  record of `<family>_subscription`, ADR-1882 as amended on 2026-12-21) is read by its measuring device under the
+  family's key of the organization (`own:<family>:<org>`), while its sessions are ordered and limited under the
+  record's ID: such a reading is applied to the record's key as well (`agent_hub.models.outbox.quota_read`), so it
+  ends the record's blocks and the hub decides again for the record's sessions like for every record of the
+  organization;
 - an answered request (`worked`, from a `usage` item with output tokens and the request's time `at`) of a session
   whose order in effect at `at` - the newest order the hub made for it up to then - named the record and was carried
   out, made after the block and after the current version was written. An item without `at` (an older runner) ends
@@ -157,9 +162,11 @@ and 24 hours - the first of them confirms the block.
 **The runner's own check** (ADR-818 section 5): a runner that refuses an access order provisions nothing and reports
 `access_refused`. `refuse` keeps that as a limit of kind `runner_refused` on the access the order named, with the
 runner's reason: for `RUNNER_REFUSED_TIME`, on that device only, and for a record only while its version is the
-refused one. It is the state of nobody else: another device may open the same record. An own API key and the platform
-key of a platform device cannot run out and have no access key; their refusal is kept under `apikey:<owner>` and
-`platform:<device>`. `refused` answers until when an access is refused on a device.
+refused one. It is the state of nobody else: another device may open the same record. The one exception is the
+organization's record of a further program, which a refusal by a central executor that serves the session's relay
+bars for the sessions that relay serves (`access.org_program_step`, ADR-1882 decision 4). An own API key and the
+platform key of a platform device cannot run out and have no access key; their refusal is kept under `apikey:<owner>`
+and `platform:<device>`. `refused` answers until when an access is refused on a device.
 
 Readers: `active`, `states` and `of` give the limits that hold now; `state` is the one state of a subscription for
 "My subscriptions", the model picker and the decision alike (`blocked` before `exhausted` before `deferred`:
@@ -173,6 +180,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -1037,15 +1045,18 @@ def refuse(connection: Connection, refused: Refused, now: datetime) -> bool:
 def refused(connection: Connection, key: str, device: UUID, now: datetime) -> datetime | None:
     """Until when the runner of `device` refused the access `key` (the latest end; a refusal always has one), None
     while it did not."""
-    return refused_by(active(connection, [key], now).get(key, []), device, now)
+    return refused_by(active(connection, [key], now).get(key, []), {device}, now)
 
 
-def refused_by(held: Iterable[Limit], device: UUID, now: datetime) -> datetime | None:
-    """`refused` from the limits of one access that hold at `now` (`active`), for a caller that reads them anyway."""
+def refused_by(held: Iterable[Limit], devices: AbstractSet[UUID], now: datetime) -> datetime | None:
+    """`refused` from the limits of one access that hold at `now` (`active`), for a caller that reads them anyway: the
+    latest end of a refusal by the runner of one of `devices` - the session's own device, and for the organization's
+    record of a further program also the central executors whose relay serves the session (`access.org_program_step`),
+    which open that record and refuse it (`unreadable`, or `order_invalid` of an older executor)."""
     ends = [
         limit.until or now + RUNNER_REFUSED_TIME
         for limit in held
-        if limit.kind == RUNNER_REFUSED and limit.device == device
+        if limit.kind == RUNNER_REFUSED and limit.device in devices
     ]
     return max(ends, default=None)
 

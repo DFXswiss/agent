@@ -1492,15 +1492,22 @@ class WorkVms:
             chosen = self._ran(choice.need, vm, previous, command)
             return self._result(vm, created=True, started=started, choice=chosen)
 
-    def size_for(self, need: Need | None, requested: int | None = None, *, scope: str = "task") -> Choice | None:
+    def size_for(
+        self, need: Need | None, requested: int | None = None, *, scope: str = "task", any_class: bool = False
+    ) -> Choice | None:
         """The cores for `need` and the `requested` cores (the larger of both) on this device, None when neither names
         any; more than the device gives is `limit_exceeded` with the sentence of a size above the limit
         (`SIZE_LIMIT`) and what was asked for. A VM of a `scope` the hub caps (`work_cap`, ADR-1836; the test VM of one
         `test.run` sizes itself with its scope `run`) is held to the cap: more cores, from the call's `cpus` or from a
-        resource declaration, are `vm_size_invalid` with the sentence that names each source and its cores."""
+        resource declaration, are `vm_size_invalid` with the sentence that names each source and its cores.
+        `any_class`: a placed run (rule E-92, ADR-1776), sized by every class's table and the largest size of all, never
+        by this device's class or cores limit - the hub judges the targets'."""
         try:
             settings = self.deps.settings
-            choice = resources.choose(need, requested, max_cpus=settings.max_cpus, vm_class=settings.vm_class)
+            if any_class:
+                choice = resources.choose(need, requested, max_cpus=vm_size.MAX_CPUS, vm_class=None)
+            else:
+                choice = resources.choose(need, requested, max_cpus=settings.max_cpus, vm_class=settings.vm_class)
         except resources.TooLarge as error:
             raise OperationFailed("limit_exceeded", message=_ascii(f"{SIZE_LIMIT} {error}")) from None
         except vm_size.VmSizeInvalid as error:
@@ -1633,6 +1640,10 @@ class WorkVms:
     def _check_credit(self, session: LocalSession) -> None:
         if self.deps.exhausted(session.org_id):
             raise OperationFailed("credit_exhausted", message=NO_CREDIT)
+
+    def check_credit(self, session: LocalSession) -> None:
+        """The organization's credit for a new VM (`credit_exhausted`), the one check of a placed run here."""
+        self._check_credit(session)
 
     async def check_new(self, session: LocalSession, *, cpus: int, wait: bool = True) -> str:
         """The formal checks of a new VM (credit, its cores - a size of the table of the device's class,

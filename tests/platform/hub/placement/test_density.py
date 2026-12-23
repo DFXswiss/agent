@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.outbox.handlers_metrics import LATEST_VALUES
 from agent_hub.placement import density
 from agent_hub.placement.density import VmFacts
 from tests.platform.hub.device.support import Fleet
@@ -212,10 +213,14 @@ def sample(desk: Desk, kind: str, entity: str, *, age_s: int = 5, **values: Any)
         f"INSERT INTO hub.metric_sample ({', '.join(columns)}) VALUES ({', '.join(['%s'] * len(columns))})",
         kind, entity, ts, desk.scene.device.id, True, "running", *values.values(),
     )  # fmt: skip
+    # the newest sample with its figures, as the outbox handler keeps it (`handlers_metrics.LATEST`)
+    figures = [name for name in values if name in LATEST_VALUES]
+    named = "".join(f", {name}" for name in figures)
     desk.execute(
-        "INSERT INTO hub.metric_latest (entity_kind, entity_id, ts, device_id, state)"
-        " VALUES (%s, %s, %s, %s, 'running') ON CONFLICT (entity_kind, entity_id) DO UPDATE SET ts = EXCLUDED.ts",
-        kind, entity, ts, desk.scene.device.id,
+        f"INSERT INTO hub.metric_latest (entity_kind, entity_id, ts, device_id, state{named})"
+        f" VALUES (%s, %s, %s, %s, 'running'{', %s' * len(figures)}) ON CONFLICT (entity_kind, entity_id) DO UPDATE"
+        f" SET ts = EXCLUDED.ts{''.join(f', {name} = EXCLUDED.{name}' for name in figures)}",
+        kind, entity, ts, desk.scene.device.id, *(values[name] for name in figures),
     )  # fmt: skip
 
 

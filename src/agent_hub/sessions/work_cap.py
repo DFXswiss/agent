@@ -50,6 +50,10 @@ ALL_WORK_SCOPES = (*WORK_CAP_SCOPES, "run")
 `test.run`. Never `ci` or `login`."""
 WORK = "work"
 """The kind of a work start (`POST /v1/device/work-start`) that `start_cap` caps; the kind `ci` never is."""
+RUN = "run"
+"""The kind of the start of a placed test run (ADR-1776), which `start_cap` caps as well: its VM is the test VM of one
+`test.run`."""
+CAPPED_KINDS = (WORK, RUN)
 CAP = "cap"
 """The reason of the final answer `impossible` to a work start above the cap (`start_refused`)."""
 RULE = "owner decision of 2026-12-22, KONZEPT E-97, ADR-2054"
@@ -81,8 +85,9 @@ def start_cap(switches: Switches | None, kind: str) -> int | None:
     """The most cores the hub admits for a work start of `kind` (ADR-2054): `WORK_MAX_CPUS` for the kind `work` while
     `work_vm_one_core_all` is on, else None (the class table of the device decides as before). A ticket of the kind
     `work` comes from every VM of a session the runner starts through the hub - task, session, subagent, browser and
-    the test VM of `test.run` -, so no scope a device names moves a start out of it."""
-    if kind != WORK or not all_work(switches):
+    the test VM of `test.run` -, so no scope a device names moves a start out of it; the kind `run` of a placed test run
+    (ADR-1776) is that test VM's start and is capped alike."""
+    if kind not in CAPPED_KINDS or not all_work(switches):
         return None
     return WORK_MAX_CPUS
 
