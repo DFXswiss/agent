@@ -18,8 +18,9 @@ hub process judges alike.
   least the need stored at the release request, `release_need_mib`) plus everything already **booked** on it
   (`booked_mib`): the task of every open release mark whose target it is and of every main session a move created
   there that has no VM yet (`agent_hub.capacity.marks`), and every child placed there that is in no capacity sample of
-  it yet (`unstarted_mib`). The child placement (`agent_hub.operations.placement.room`) reads the same `booked_mib`, so
-  a move and a child never count the same room twice.
+  it yet (`unstarted_mib`). The child placement reads the same bookings for all its candidates at once
+  (`agent_hub.operations.placement.with_room` through `booked_many`, the same sum as `booked_mib`), so a move and a
+  child never count the same room twice.
 
 "Free RAM" is `Capacity.host_free_mib` (`memory_free_mib` less the work VMs waiting in the device's queue). A device
 without a fresh load score is not eligible and so never has room, whatever its RAM (ADR-819 section 6); the terms of
@@ -248,10 +249,11 @@ def booked_mib(connection: Connection, device_id: str, now: datetime, *, without
     starts handed to it (`unstarted_mib`: the children placed there); a test run placed there books its RAM through its
     ticket's grant, which names the device until the device accepts the run and holds its VM (ADR-1776,
     `runplace.ACCEPTED`), and no CI check is handed (ADR-631 addendum);
-    `without` leaves one task's move out (the task that is being placed). A child placement adds this whole sum to its
-    child's size (`agent_hub.operations.placement.room`). Its statements are those of develop, unchanged for every
-    caller (ADR-1191); `booked_many` gives the same sum for several devices at once
-    (`tests/platform/hub/capacity/test_run_placement.py` keeps both equal)."""
+    `without` leaves one task's move out (the task that is being placed). Its statements are those of develop for its
+    callers (the work-start moves, the capacity move, the balance, ADR-1191); `booked_many` gives the same sum for
+    several devices at once (`tests/platform/hub/capacity/test_run_placement.py` keeps both equal), and the placed run
+    and the child placement read that one (`agent_hub.operations.placement.with_room` adds the sum to its child's
+    size)."""
     tasks = connection.execute(
         "SELECT s.task_id FROM hub.session s WHERE s.release_target = %s AND s.release_requested_at IS NOT NULL"
         " AND s.release_closed_at IS NULL UNION ALL SELECT s.task_id FROM hub.session s WHERE s.device_id = %s"
@@ -309,7 +311,8 @@ def unstarted_mib(connection: Connection, device_id: str, now: datetime) -> int:
     """The starts the hub hands to a device that are in no capacity sample of it yet (ADR-631 section 1): every child
     placed there (section 7, `agent_hub.operations.placement.booked_mib`); `booked_mib` adds them under the audit lock
     like every booking. No test run or CI check is handed to a device any more (ADR-631, addendum of 2026-12-12)."""
-    # the placement asks `booked_mib` for the whole booking of a device (`placement.room`): imported here
+    # the children placed there are counted by `placement.booked_mib`, and `placement` imports this module:
+    # imported here, not at the top
     from agent_hub.operations import placement  # noqa: PLC0415
 
     del now
