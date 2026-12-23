@@ -380,9 +380,11 @@ def sweep(pool: Any, now: datetime, pending: Pending) -> int:
     """Note the stored `opened` and `edited` deliveries again (module docstring, "Durable"), at most `SWEEP_PAGES`
     statements of at most `SWEEP_PAGE` rows each, only while `pending` has room; the deliveries noted. The first call
     after the start of the process reads the window of `SWEEP_WINDOW` (`WINDOW`: from a bound below every delivery
-    received in it to the newest one); a sweep ends when it read its last `seq` (`sweep_until`) or a page comes back short. The start
-    counts as swept only once the transaction of `WINDOW` committed and its result is taken: a failure of it (the
-    connection, the statement, the commit) raises and leaves the start due, so the next pass reads `WINDOW` again."""
+    received in it to the newest one); a sweep ends when it read its last `seq` (`sweep_until`) or a page comes back
+    short.
+    The start counts as swept only once the transaction of `WINDOW` committed and its result is taken: a failure of it
+    (the connection, the statement, the commit) raises and leaves the start due, so the next pass reads `WINDOW`
+    again."""
     with pending._lock:
         starting = not pending.started
     if starting:
