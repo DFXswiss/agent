@@ -1,6 +1,6 @@
 # ADR-1191: Every API call of the hub answers within 100 ms
 
-Status: Accepted (2026-12-14; rule of the owner).
+Status: Accepted (2026-12-14; rule of the owner); amended 2026-12-23 by the owner's rule „die regel so ändern dass 100ms verstösse dokumentiert aber nicht direkt umgebaut werden“ (section 6).
 Supersedes nothing; the page budget of [06-web.md section 12.2a](../spec/06-web.md#122a-page-budget-100-ms) stays as it is and is the stricter bound where it applies.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-19](../KONZEPT.md#e-19), [E-66](../KONZEPT.md#e-66)
@@ -8,7 +8,7 @@ Supersedes nothing; the page budget of [06-web.md section 12.2a](../spec/06-web.
 - Summary: No API call of the hub may take longer than 100 ms, for every single request of every route.
   The measure runs from the moment the hub's server hands the request (request line and headers) to the application to the moment the hub hands the last byte of the answer to the transport, or, when the client leaves first, to the end of the hub's work on the request, receiving the body and every wait inside the hub included.
   Work that needs longer is rebuilt so that the call still answers within 100 ms; nothing raises the bound and nobody but the owner exempts a call.
-  A call over the bound is a bug, repaired in its own pull request with figures before and after.
+  A call over the bound is a bug: it is documented with its figures and reported, not rebuilt right away, and its repair, once ordered as a job, is a pull request of its own with figures before and after.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -138,8 +138,12 @@ A pull request that adds a call of one of these kinds does not list it here eith
 ### 6. A violation is a bug
 
 A call or a statement over the bound is a bug.
-It is repaired as a bug fix in a pull request of its own, with the figures before and after, measured as section 2 says.
-It is never repaired behind a feature switch, and the repair never waits for another feature.
+Owner rule of 2026-12-23, verbatim: „die regel so ändern dass 100ms verstösse dokumentiert aber nicht direkt umgebaut werden“.
+A violation is documented, not rebuilt right away: the task that measures it records it with its figures in the inventory of section 7 (in the pull request of its own job when that pull request is in this repository, otherwise in its answer) and reports it.
+Its repair starts only when a person or the orchestrator orders it as a job of its own; an answer to a task's question is no such order.
+The ordered repair is a bug fix in a pull request of its own, with the figures before and after, measured as section 2 says.
+It is never repaired behind a feature switch, and once ordered the repair never waits for another feature.
+A violation is never hidden, never excused and never answered with a higher bound.
 This section alone states which calls are open and what a pull request that touches a call must show; every other document refers to it.
 
 Open calls are exactly the calls section 5 lists by name.
@@ -169,7 +173,7 @@ The rule requires the following; this decision states them as requirements, not 
 - A statement timeout and pool settings that fit the rule: no statement runs longer than 100 ms, and no call waits for a connection so long that it cannot answer within 100 ms.
 - A bound on every wait for a lock inside a request, also for the advisory locks the hub takes with `pg_advisory_xact_lock`: at the snapshot of section 6 no request path sets a `lock_timeout`, so such a wait has no bound (section 9).
 - A bound on identical work that runs at the same time: the same expensive request of several callers does not run several times side by side.
-- An inventory in the repository that lists every known violation with its route or statement, its figures and the pull request that repairs it, until it lists none.
+- An inventory in the repository that lists every known violation with its route or statement, its figures and, once its repair is ordered, the pull request that repairs it, until it lists none.
 
 ### 8. Relation to the page budget
 

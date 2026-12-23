@@ -4,7 +4,8 @@ Status: read at `develop` a1345c1 on 2026-12-16; #1370 and #1372 were merged on 
 #1379 was merged on 2026-12-16 as well (`develop` 76766ba, merged into this branch): it adds the alarm rules and the dashboard for calls over 100 ms and the list of the open calls `agent_hub.http.open_calls.OPEN_CALLS`, and adds or removes no route.
 The state of a pull request named here (merged, closed without merge) is the state on the date given with it; a repair is named only by the number of a pull request that exists, and as merged only once it is merged.
 Rule [E-87](KONZEPT.md#e-87): every API call of the hub answers within 100 ms, every statement behind it too ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md)).
-This file is the inventory that ADR-1191 section 7 requires: every known violation with its route or statement, its figures and the pull request that repairs it, until it lists none.
+This file is the inventory that ADR-1191 section 7 requires: every known violation with its route or statement, its figures and, once its repair is ordered as a job, the pull request that repairs it, until it lists none.
+A task that measures a violation beside its job documents it here in the pull request of its own job when that pull request is in this repository, otherwise only in its answer, and does not rebuild the call (owner rule of 2026-12-23, ADR-1191 section 6).
 It states no duty: which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6 alone, and the calls whose nature does not fit a 100 ms answer are named in ADR-1191 section 5 and stay open in [KONZEPT part D](KONZEPT.md#d-offen) until the owner decides.
 The places of ADR-1191 section 9 (bounds, waits, locks, timeouts, alarms and tests that do not fit the rule) are listed there and in part D, not here.
 

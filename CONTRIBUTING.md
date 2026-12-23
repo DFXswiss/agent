@@ -446,6 +446,7 @@ Mandatory owner rules of priority 1 for DFXswiss/agent, in the owner's words:
   Never conceal it with a timeout, an error response or a raised limit.
 
 The sections "The frontend shows what the database holds", "Every page within 100 ms" and "Every hub call within 100 ms" below apply these rules; where they are stricter, they stay as they are.
+"Treat any overrun as a priority 1 defect" orders no immediate rebuild: by the owner's rule of 2026-12-23 („die regel so ändern dass 100ms verstösse dokumentiert aber nicht direkt umgebaut werden“) an overrun is documented and reported, and its repair starts only when it is ordered as a job ("Every hub call within 100 ms" below).
 
 Open deviation for the owner to decide: the agent pairing, of an existing account and of a new account by invitation, posts the handover secret from the browser to the local agent's loopback listener `http://127.0.0.1:<port>/agent-pairing` ([11-agent-access.md](docs/platform/spec/11-agent-access.md) sections 5.1, 5.2 and 8.2), not through the Agent API.
 It stays as it is only until the owner grants it as an exception or orders it rebuilt; being named here is no exemption, and no new frontend access outside the Agent API may follow it.
@@ -488,10 +489,12 @@ Owner rule of 2026-12-14 ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-11
 - Work that needs longer is rebuilt so that the call answers within the bound (ADR-1191 section 4); the bound is never raised.
 - Only the owner exempts a call; until the owner decides, the calls ADR-1191 section 5 lists by name are open in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen).
   Being listed there is no exemption.
-- A call over the bound is a bug, fixed in a pull request of its own with the figures before and after, never behind a feature switch.
-- Such a bug is a priority 1 defect and is never concealed with a timeout, an error response or a raised limit; longer work leaves the request path and the Agent API shows its status ("Priority 1 owner rules" above).
+- A call over the bound is a bug, documented and not rebuilt right away; owner rule of 2026-12-23, verbatim: „die regel so ändern dass 100ms verstösse dokumentiert aber nicht direkt umgebaut werden“.
+  A task that measures it records it with its figures in the inventory below (in the pull request of its own job when that pull request is in this repository, otherwise in its answer) and reports it; it does not rebuild the call.
+  Its repair starts only when a person or the orchestrator orders it as a job of its own, and is then a pull request of its own with the figures before and after, never behind a feature switch (ADR-1191 section 6).
+- Such a bug is a priority 1 defect and is never concealed with a timeout, an error response or a raised limit; the ordered repair moves longer work out of the request path and the Agent API shows its status ("Priority 1 owner rules" above).
 - Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
-- The inventory [hub-call-inventory.md](docs/platform/hub-call-inventory.md) lists every route of the hub with its state and every known violation with its figures and the pull request that repairs it (ADR-1191 section 7).
+- The inventory [hub-call-inventory.md](docs/platform/hub-call-inventory.md) lists every route of the hub with its state and every known violation with its figures and, once its repair is ordered, the pull request that repairs it (ADR-1191 section 7).
   It keeps one file per entry and one file per route and method in [hub-call-inventory/](docs/platform/hub-call-inventory/README.md), so pull requests that change different calls change different files.
   `tests/platform/test_hub_call_inventory.py` fails on a route it does not list; a pull request that measures or repairs a call updates the call's entry file and route file there.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
@@ -853,6 +856,14 @@ Commit messages: a short English sentence ending with a period.
 No session-id prefix on commits.
 No force-push except rebasing an unmerged feature branch onto its current base.
 Do not squash the feature branch.
+
+## A task opens only the pull requests of its job
+
+A task opens only the pull requests of its job; side findings are recorded and reported, not built.
+An answer of the orchestrator is not an owner decision and is never named one.
+Owner rule of 2026-12-23, verbatim: „die regel so ändern dass 100ms verstösse dokumentiert aber nicht direkt umgebaut werden“.
+A side finding is recorded where this repository keeps it (a 100 ms violation in [hub-call-inventory.md](docs/platform/hub-call-inventory.md)) in the pull request of the task's job when that pull request is in this repository, otherwise only in the task's answer.
+Its repair starts only when a person or the orchestrator orders that repair as a job of its own; an answer to a task's question is no such order.
 
 ## Work of other sessions
 
