@@ -55,7 +55,24 @@ _RULE = (
     " WHERE d.unassigned_seq IS NULL"
 )
 """The rule of the module docstring over a device assignment `d` and a user's workgroup access `a`."""
-_ELIGIBLE = "SELECT dv.id, dv.kind, w.org_id, d.wg_id, dv.enrolled_at" + _RULE + " AND a.user_id = %(user)s"
+_ELIGIBLE = (
+    "WITH u AS MATERIALIZED (SELECT a.wg_id, w.org_id FROM hub.wg_access a"
+    " JOIN hub.wg w ON w.id = a.wg_id"
+    " JOIN hub.org_member mu ON mu.org_id = w.org_id AND mu.principal_id = a.user_id AND mu.removed_seq IS NULL"
+    " AND mu.consented"
+    " WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL AND NOT a.inherited)"
+    " SELECT dv.id, dv.kind, u.org_id, d.wg_id, dv.enrolled_at FROM u"
+    " JOIN hub.wg_device d ON d.wg_id = u.wg_id"
+    " JOIN hub.org_member md ON md.org_id = u.org_id AND md.principal_id = d.device_id AND md.removed_seq IS NULL"
+    " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
+    " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
+    " WHERE d.unassigned_seq IS NULL"
+)
+"""`_RULE` for one user (`eligible_devices`, `is_eligible`, which appends a device): the user's own part - its
+explicit accesses and its consented memberships - read once (`u`, a materialized CTE), then the devices assigned to
+those workgroups. Written as `_RULE` with the user's condition, PostgreSQL searched the join orders of seven relations
+on every call: 1.2 to 1.5 ms of planning for 0.02 ms of execution, once in every `POST /v1/tasks` (V7 of the hub call
+inventory)."""
 _ELIGIBLE_OWNERS = (
     "SELECT DISTINCT a.user_id" + _RULE + " AND a.user_id = ANY(%(users)s::uuid[]) AND d.device_id = %(device)s"
 )

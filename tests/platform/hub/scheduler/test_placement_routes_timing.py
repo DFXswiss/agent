@@ -17,17 +17,31 @@ cold, V7 of `docs/platform/hub-call-inventory/V7.md`).
 
 Counted as well, independent of the machine: each call reads the disk reservations of the candidates once
 (`diskroom.RESERVED_SQL`, after the placement lock in `load.refreshed`); the placement read them twice before V7's
-repair, the first time for nothing."""
+repair, the first time for nothing.
+
+The hub's pool is the served hub's (`served_pool`: `open_served_pool` where the code has it, else `open_pool` with the
+general lane as `agent_hub.app` opened it before), so the browser's calls borrow from the general lane as in
+production. After the two routes, `POST /v1/tasks` is measured again `RESTARTS` times, each the first call after a
+restart (`_restart`, as `test_access_candidates_timing._restart` makes it): the process's kept results emptied and every
+connection of both lanes replaced by a new one, opened by the pool as the served hub opens its connections."""
 
 from __future__ import annotations
 
+import sys
+import time
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import psycopg
 import pytest
+from psycopg_pool import ConnectionPool
 
+from agent_core.record.connection import parse_connection_string
+from agent_hub.db import pool as pool_module
 from agent_hub.http import timing
+from agent_hub.orgs import logs
 from agent_hub.scheduler import diskroom
+from agent_hub.subscriptions import verdict
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -76,6 +90,68 @@ _ENDED = "UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE task_id 
 CREATE = "POST /v1/tasks"
 PROMPT = "POST /v1/tasks/{task}/prompts"
 """The owners of the two routes' statements in the hub's own timing (`agent_hub.http.timing.Owner.name`)."""
+
+
+RESTARTS = 5
+"""How many times `POST /v1/tasks` is measured as the first call after a restart."""
+
+
+@pytest.fixture
+def hub_pool(migrated_db: HubDatabase) -> Iterator[ConnectionPool[psycopg.Connection[Any]]]:
+    """The served hub's pool for this module's hub (it replaces the fixture of `tests/platform/hub/conftest.py`)."""
+    dsn = parse_connection_string(migrated_db.writer_url)
+    served = getattr(pool_module, "open_served_pool", None)
+    pool = served(dsn) if served is not None else pool_module.open_pool(dsn, general_size=pool_module.GENERAL_POOL_MAX)
+    try:
+        yield pool
+    finally:
+        pool.close()
+
+
+def _restart(pool: ConnectionPool[psycopg.Connection[Any]]) -> None:
+    """What a restart of the hub starts without, emptied in this process (a new process is not feasible here: the
+    scene's clients and the hub context belong to the fixtures of one process): every `functools` cache of the hub's
+    modules, the verified organization logs and platform states, the kept signature checks and the shapes the request
+    timing has seen; then every connection of both lanes closed and given back, so the pool opens new ones - without a
+    prepared plan and with fresh backends, configured as the pool configures every new connection - and waits until each
+    lane holds as many as before. What stays warm: the imported modules, the hub context with its app and routes, and
+    the database server's buffers and the machine's file cache."""
+    for name, module in list(sys.modules.items()):
+        if name != "agent_hub" and not name.startswith("agent_hub."):
+            continue
+        for value in list(vars(module).values()):
+            if callable(getattr(value, "cache_clear", None)) and getattr(value, "__module__", None) == name:
+                value.cache_clear()
+    logs.ORG_LOGS.clear()
+    logs.PLATFORM_LOGS.clear()
+    with verdict._SIGNED_LOCK:
+        verdict._SIGNED.clear()
+    with timing._SHAPES_LOCK:
+        timing._SHAPES.clear()
+        timing._COMPOSED.clear()
+        timing._COMMAND_SEEN.clear()
+    general = getattr(pool, "general", None)
+    for lane in [pool] if general is None else [pool, general]:
+        size = int(lane.get_stats().get("pool_size", 1))
+        held = [lane.getconn() for _ in range(size)]
+        for connection in held:
+            connection.close()
+            lane.putconn(connection)
+        lane.wait()
+        for _ in range(600):  # the lane opens the replacements beyond its minimum in its workers
+            if int(lane.get_stats().get("pool_size", 0)) >= size and lane.get_stats().get("pool_available") == size:
+                break
+            time.sleep(0.05)
+
+
+def _at_hub_once(hub_time: HubTime, call: Callable[[], object]) -> tuple[float, float]:
+    """The duration at the hub of one call that makes one HTTP request (held to the bound), and at the client."""
+    before = len(hub_time.seconds)
+    started = time.perf_counter()
+    call()
+    client = time.perf_counter() - started
+    assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
+    return hub_time.seconds[-1], client
 
 
 def _reservation_reads(owner: str) -> int:
@@ -149,6 +225,12 @@ def test_the_calls_that_place_a_main_session_answer_within_100_ms_at_production_
         "SELECT count(DISTINCT task_id) FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND state <> 'stopped'", tasks
     )
     assert created_again[0][0] == TRIES, "every follow-up created a main session"
+    after_restart: list[float] = []
+    for _ in range(RESTARTS):
+        _restart(hub.pool)
+        first, _first_client = _at_hub_once(hub_time, created)
+        after_restart.append(first)
+    figures["POST /v1/tasks (first call after a restart)"] = after_restart
     print(
         "\n".join(
             f"E-87 {name}: {max(values) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in values]}"
