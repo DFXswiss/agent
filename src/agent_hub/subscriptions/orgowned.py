@@ -153,14 +153,16 @@ class Item:
 
 
 _MOVED_BY = (
-    "SELECT r.id FROM unnest(%s::uuid[]) AS r(id) WHERE EXISTS (SELECT 1 FROM hub.subscription_transfer_item i"
-    " JOIN hub.subscription_transfer t ON t.id = i.transfer_id"
-    " WHERE i.credential_id = r.id AND i.from_owner = %s AND i.to_owner = %s AND i.state = 'done'"
-    " AND t.direction = 'to_org')"
+    "SELECT r.id FROM unnest(%s::uuid[]) AS r(id) CROSS JOIN LATERAL (SELECT i.transfer_id, i.from_owner, i.to_owner"
+    " FROM hub.subscription_transfer_item i WHERE i.credential_id = r.id AND i.state = 'done'"
+    " ORDER BY i.updated_at DESC LIMIT 1) AS last"
+    " WHERE last.from_owner = %s AND last.to_owner = %s"
+    " AND (SELECT t.direction FROM hub.subscription_transfer t WHERE t.id = last.transfer_id) = 'to_org'"
 )
-"""The records among some that were moved from the user to the organization by a job item that is done (the
-rollback's condition): one probe of `subscription_transfer_item_credential` per record that stops at its first such
-item (`EXISTS`), so a long finished history of a record is never read in full."""
+"""The records among some whose last done move brought them from the user to the organization (the rollback's
+condition): per record its newest done item alone, by the partial index `subscription_transfer_item_credential_done`
+(the migration `20261223155634_subscription_transfer_item_last_done`), and that item's job by its primary key - so a
+long finished history of a record is never read."""
 PROGRAM_KINDS = records.ORG_PRIMARY_KINDS
 """The kinds of a primary record a job moves as well (ADR-1882 amendment of 2026-12-23): the subscription login of the
 second agent program's family, which a person holds as its one primary record of the kind and an organization holds as
@@ -680,6 +682,8 @@ def _rotate_org(
     """`rotate_org` inside its `verdict.held` block."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     records.lock_owner(connection, org, records.ORG)
+    # the admin right again under the organization's lock, which a demotion in its log holds as well
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     current = cred_epoch(connection, str(org)) or 0
     if epoch != current + 1:
         raise HubError("version_conflict", detail={"expected": current + 1})
