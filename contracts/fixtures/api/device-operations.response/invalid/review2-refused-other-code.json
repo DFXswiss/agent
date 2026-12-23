@@ -1,7 +1,0 @@
-{
-  "state": "rejected",
-  "error_code": "params_invalid",
-  "review2_refused": {
-    "reason": "logs_read"
-  }
-}

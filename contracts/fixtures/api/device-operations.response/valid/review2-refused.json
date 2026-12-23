@@ -1,7 +1,0 @@
-{
-  "state": "rejected",
-  "error_code": "combination_unavailable",
-  "review2_refused": {
-    "reason": "credential_missing"
-  }
-}

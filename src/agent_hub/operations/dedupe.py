@@ -13,9 +13,7 @@ Slots are released (deleted) when their operation ends `failed` or `expired` (th
 job); a `duplicate` operation never takes one, and an operation refused before its claim neither. An operation the
 registration refuses after its claim keeps its row, which holds nothing - a `denied` or `rejected` holder no longer
 holds it - so the next operation of that tag takes it over: a `subagent.request` denied with `model_not_allowed` (no
-child for the task's chosen model, `agent_hub.operations.register._child_placement`), one rejected with
-`combination_unavailable` and the reason `no_device` (no device takes the reviewer of the second program, the same
-placement, DFXswiss/intern#787), and a review comment rejected with
+child for the task's chosen model, `agent_hub.operations.register._child_placement`), and a review comment rejected with
 `review_duplicate` because another operation holds its review claim (`agent_hub.operations.reviews.claim`, after the
 slot), and a hand-over the hub cannot route, `rejected` with `params_lost` (`agent_hub.central.store.route_operation`,
 ADR-538 section 4b point 1). Tags of different epochs never match: a key rotation inside a window allows one

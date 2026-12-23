@@ -59,12 +59,6 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the agent stopped with review work of a pull request it changed for the newest instruction unfinished, and the
     // platform's one wake did not finish it (ADR-1490): a person looks at the task
     'pulls_unfinished',
-    // the hub refused the reviewer of the second program for Review 2 (DFXswiss/intern#787), by its reason; the text
-    // names the next step: a review task without production logs or a person, the organization's or owner's record,
-    // a device that runs the program
-    'review2_logs_read',
-    'review2_credential_missing',
-    'review2_no_device',
   ],
   // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on
   // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21);

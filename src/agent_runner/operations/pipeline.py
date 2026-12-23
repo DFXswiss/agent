@@ -171,7 +171,7 @@ from agent_runner.operations.extensions import (
     known_code,
     prechecks,
 )
-from agent_runner.operations.failures import conforming_message, hub_reason, review2_reason
+from agent_runner.operations.failures import conforming_message, hub_reason
 from agent_runner.operations.records import Operation
 from agent_runner.orgs.db import session as store_session
 from agent_runner.profiles import check as profile_check
@@ -1171,9 +1171,6 @@ class Pipeline:
         elif (decision.state, code, op.type) == ("rejected", "rights_denied", ready_target.TYPE):
             # the hub's check H3e (WP-29b of ADR-1932): its only rejection of this type with that code, by its reason
             text = ready_target.message(decision.ready_refused)
-        elif decision.review2_refused is not None:
-            # DFXswiss/intern#787: a refused reviewer of the second program, by the hub's reason with its next step
-            text = review2_reason(decision.review2_refused)
         else:
             text = hub_reason(op.type, decision.state, code, needs=decision.outdated_needs)
         return {"code": code, "message": text}

@@ -304,26 +304,6 @@ def test_the_newest_operation_that_matters_decides(situation: Situation) -> None
     assert (record.kind, record.ref_id) == (("blocked", "operation_refused"), refused)
 
 
-@pytest.mark.parametrize("reason", ["logs_read", "credential_missing", "no_device"])
-def test_a_refused_reviewer_names_its_reason(situation: Situation, reason: str) -> None:
-    """DFXswiss/intern#787: rule 3b reads the reason of a refused reviewer of the second program from the operation's
-    row (`refusal_reason`, written by the registration) - `blocked/review2_<reason>` with the operation as ref,
-    whatever its code; a `combination_unavailable` without a reason does not matter and never hides an older refusal
-    that does."""
-    task, session = situation.working()
-    older = situation.refused(session, "github.commit", "branch_protected")
-    plain = situation.refused(session, "subagent.request", "combination_unavailable")
-    situation.step(session, "idle")
-    record = situation.record(task)
-    assert record is not None
-    assert (record.kind, record.ref_id) == (("blocked", "operation_refused"), older)
-    situation.desk.execute("UPDATE hub.operation SET refusal_reason = %s WHERE id = %s", reason, plain)
-    situation.refresh(task)
-    record = situation.record(task)
-    assert record is not None
-    assert (record.kind, record.ref_kind, record.ref_id) == (("blocked", f"review2_{reason}"), "operation", plain)
-
-
 def test_an_open_question_comes_before_a_refused_operation(situation: Situation) -> None:
     task, session = situation.working()
     question = situation.ask(session)

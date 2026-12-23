@@ -155,7 +155,6 @@ FEATURES = (
     "review.once",
     "subagent.retry",
     "ready.hub",
-    "refusal.review2",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -215,9 +214,7 @@ lists `retry_of` only for such a device; `ready.hub` - it decides no Ready and w
 every registration of `github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so
 the hub decides Ready for such a device and refuses its registration without the target, while an older runner's
 passes as before from version 7 and is refused `runner_outdated` below it (ADR-1932, the hub's
-`policy.GATE_WORK_MINIMUM`); `refusal.review2` - it reads `review2_refused: {reason}` of a refused `subagent.request`
-and names the reason of a refused reviewer of the second program with its next step (DFXswiss/intern#787,
-`operations.failures.review2_reason`), so the hub answers the field only to such a device."""
+`policy.GATE_WORK_MINIMUM`)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

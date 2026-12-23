@@ -2240,8 +2240,6 @@ names its own in `combination_detail` (below).
   task read production logs or neither the task's organization holds a subscription of the family nor the owner an own
   record of it (ADR-1882 as amended on 2026-12-21), and its child registers only its review scope (else
   `rights_denied`).
-  The refusal names its reason (DFXswiss/intern#787, `agent_hub.agents.review_refusal`): `logs_read`, `credential_missing`, or `no_device` when no device but the parent's takes the child (none announces the program's runtime and `capacity.move` with room, or the task keeps its children with their parent) - also `rejected` `combination_unavailable`, no longer `denied` `model_not_allowed`.
-  The hub writes it into the operation's row (`refusal_reason`) and answers it as `review2_refused: {reason}` only to a device that announced `refusal.review2`, also on a repetition; the runner names the reason with its next step (`agent_runner.operations.failures.REVIEW2_REASONS`), and the task's attention shows `blocked/review2_<reason>` (ADR-076 rule 3b).
   No fallback: the settings `fallback_own_to_dfx`, `fallback_operator_to_platform` and `model_consent` do
   not apply to it.
   `GET /v1/device/state` names the pinned program in `sessions[].agent_program`, and the runner names

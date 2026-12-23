@@ -133,12 +133,7 @@ registration runs in one transaction:
    The child's device is decided before the decision is written (`children.child_device`): when the task's model is
    chosen and the requesting device has not announced `task.model`, a subagent of such a parent is refused until the
    device is updated or the model cleared - the request is `denied` with `model_not_allowed` (`CHILD_MODEL_REFUSAL`),
-   no child is created and none is placed on another device (ADR-641 section 2 as amended). The reviewer of ADR-1882
-   decision 4 that H4b refuses (`logs_read`, `credential_missing`) or that no device takes (`no_device`: none but its
-   parent's announces the program's runtime and `capacity.move` with room) is `rejected` `combination_unavailable`
-   with its reason, written into the operation's row (`refusal_reason`) and answered as `review2_refused: {reason}`
-   only to a device that announced `refusal.review2`, also on a repetition (`agent_hub.agents.review_refusal`,
-   DFXswiss/intern#787). The
+   no child is created and none is placed on another device (ADR-641 section 2 as amended). The
    hub decides the model access of the child in the same transaction, for the model the registration names
    (`child_model`, ADR-818 section 5), and answers the order as `child_access` - only to a device whose runner
    announced `model.access_order`, because the parser of an older runner refuses unknown fields of this answer (null
@@ -569,8 +564,7 @@ def _replay(
     row = _one(
         connection,
         "SELECT session_id, task_id, wg_id, type, created_at, dedupe_epoch, dedupe_tag, params_event_id, duplicate_of,"
-        " github_identity, triggered_by, device_id, boot_key, boot_sig, refusal_reason"
-        " FROM hub.operation WHERE id = %s",
+        " github_identity, triggered_by, device_id, boot_key, boot_sig FROM hub.operation WHERE id = %s",
         (operation,),
     )
     decision = _one(
@@ -634,8 +628,7 @@ def _replay(
         knows_outdated=knows,
         request=request,
     )
-    # the reason of a refused reviewer as the first answer named it (`agent_hub.agents.review_refusal`)
-    body.update(_refusal_fields(request, (decision[0], decision[1], row[14]), announced_now))
+    body.update(compat.refusal_field(decision[1], request, knows=knows))
     captured = requests.request_task(connection, operation)
     if captured is not None:
         body["request_task_id"] = str(captured)
@@ -1167,7 +1160,7 @@ def _child_placement(
     decision: tuple[str, str | None],
     *,
     now: datetime,
-) -> tuple[str, str | None, UUID | None, str | None]:
+) -> tuple[str, str | None, UUID | None]:
     """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
     written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model, or
     would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`); every
@@ -1175,7 +1168,7 @@ def _child_placement(
     `_review_fallback` found for it (one that runs its program, else it fell back before the checks)."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
-        return state, error_code, None, _refusal_reason(request, decision)
+        return state, error_code, None
     reviewer = _review_child(connection, request, task)
     # a reviewer with its own combination was placed by `_review_fallback` (else it fell back there)
     device = (
@@ -1205,7 +1198,7 @@ def _place(
         task,
         parent,
         now,
-        requested_model=requested_model,
+        requested_model=_requested(connection, task, parent, request)["requested_model"],
         runtime=None if reviewer is None else reviewer.runtime_feature,
     )
 
@@ -1229,13 +1222,11 @@ def _write_decision(
     route: _Route,
     now: datetime,
     online_seconds: int,
-    refusal_reason: str | None = None,
 ) -> tuple[str, str | None, UUID | None]:
     """Step 5: the routing of an accepted operation (step 4) - a hand-over the hub cannot route is `rejected` with
-    `params_lost`, and the review row it claimed (H3b) is released -, the decision in the operation row (with the
-    reason of a refused reviewer, `refusal_reason`, `agent_hub.agents.review_refusal`) and transition 2; the state and
-    error code written and the central executor the operation was routed to, None when the session's device executes
-    it."""
+    `params_lost`, and the review row it claimed (H3b) is released -, the decision in the operation row and transition
+    2; the state and error code written and the central executor the operation was routed to, None when the session's
+    device executes it."""
     state, error_code, duplicate_of = decision
     executor = None
     if state == "accepted":
@@ -1255,9 +1246,9 @@ def _write_decision(
             # the review row H3b claimed for it stops holding (kept, E-66), so the same review can be asked again
             reviews.release(connection, operation, now)
     connection.execute(
-        "UPDATE hub.operation SET state = %s, error_code = %s, duplicate_of = %s, decided_at = %s, executor_id = %s,"
-        " refusal_reason = %s WHERE id = %s",
-        (state, error_code, duplicate_of, now, executor, refusal_reason if state == "rejected" else None, operation),
+        "UPDATE hub.operation SET state = %s, error_code = %s, duplicate_of = %s, decided_at = %s, executor_id = %s"
+        " WHERE id = %s",
+        (state, error_code, duplicate_of, now, executor, operation),
     )
     add_transition(connection, operation, state, error_code, at=now, by_id=None)
     return state, error_code, executor
@@ -1515,8 +1506,7 @@ def register(
     state, error_code, booking = _mac_decision(
         connection, request, task, device, decision=(state, error_code), switches=switches, now=now
     )
-    # DFXswiss/intern#787: a refused reviewer names its reason, kept in the operation's row
-    state, error_code, device_of_child, refusal_reason = _child_placement(
+    state, error_code, device_of_child = _child_placement(
         connection, request, task, parent, (state, error_code), now=now
     )
     state, error_code, executor = _write_decision(
@@ -1532,7 +1522,6 @@ def register(
         ),
         now=now,
         online_seconds=online_seconds,
-        refusal_reason=refusal_reason,
     )
     ref = OperationRef(
         id=operation,
@@ -1605,7 +1594,7 @@ def register(
         knows_outdated=knows,
         request=request,
     )
-    outcome.body.update(_refusal_fields(request, (state, error_code, refusal_reason), announced_now))
+    outcome.body.update(compat.refusal_field(error_code, request, knows=knows))
     # ADR-820 (WP-00): the fields later work packages register for the answer (`<area>/operation_decisions.py:FIELDS`)
     decisions.operation_fields(
         decisions.OperationDecisionRequest(

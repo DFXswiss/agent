@@ -53,9 +53,8 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     # code.runner_outdated (agent_hub.compat.KNOWS_CODE), central.revocation (ADR-538 P4) and ci.central_build (the
     # device's end of the archive channel, D-538-6); central.builds and central.builds.socket of a central executor
     # (ADR-538 section 4c points 9 and 11); run.placed (ADR-1776); ready.hub (ADR-1939); ci.placed_check, the checks
-    # the hub places on the device (ML-20); refusal.review2 (DFXswiss/intern#787)
-    assert len(announced) == 51
-    assert features.REVIEW2_REFUSAL in runner_ws.FEATURES
+    # the hub places on the device (ML-20)
+    assert len(announced) == 50
     assert len(set(announced)) == len(announced) < features.MAX_FEATURES
     assert features.parse_features(",".join(announced)) == tuple(sorted(announced))
     assert features.CI_CHECKS in announced
@@ -84,15 +83,14 @@ PREVIOUS_MAX = 48
 
 def test_a_hub_of_the_previous_bound_keeps_the_largest_announcement_whole(monkeypatch: pytest.MonkeyPatch) -> None:
     """Mixed versions: a hub still on the bound of 48 (released after or rolled back behind the runners) keeps the first
-    48 of the 50 sorted tokens of the largest announcement of this release - a fully configured central executor's,
-    since `run.placed` (ADR-1776), `ready.hub` (ADR-1939) and `refusal.review2` (DFXswiss/intern#787) each added one -
-    and cuts only the last two, `vm.cpus` and `vnc`; every announcement of 48 tokens or fewer stays whole, and a hub of
-    52 keeps all 50."""
+    48 of the 49 sorted tokens of the largest announcement of this release - a fully configured central executor's,
+    since `run.placed` (ADR-1776) and `ready.hub` (ADR-1939) each added one - and cuts only the last, `vnc`; every
+    announcement of 48 tokens or fewer stays whole, and a hub of 52 keeps all 49."""
     assert features.RUN_PLACED in FULL
-    assert len(FULL) == PREVIOUS_MAX + 2
+    assert len(FULL) == PREVIOUS_MAX + 1
     monkeypatch.setattr(features, "MAX_FEATURES", PREVIOUS_MAX)
     assert features.parse_features(",".join(FULL)) == tuple(sorted(FULL))[:PREVIOUS_MAX]
-    assert sorted(FULL)[PREVIOUS_MAX:] == ["vm.cpus", "vnc"]
+    assert sorted(FULL)[PREVIOUS_MAX:] == ["vnc"]
     assert features.parse_features(",".join(FULL[:PREVIOUS_MAX])) == tuple(sorted(FULL[:PREVIOUS_MAX]))
 
 
@@ -101,11 +99,10 @@ BEFORE_PLACED_CHECK_MAX = 52
 
 
 def test_a_hub_of_the_bound_before_ml20_keeps_the_largest_announcement_whole(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Mixed versions of ML-20: a hub still on the bound of 52 keeps all 51 tokens of a runner that also announces
-    `ci.placed_check` (and `refusal.review2`, DFXswiss/intern#787), so neither order of release nor a downgrade of the
-    hub loses a feature."""
+    """Mixed versions of ML-20: a hub still on the bound of 52 keeps all 50 tokens of a runner that also announces
+    `ci.placed_check`, so neither order of release nor a downgrade of the hub loses a feature."""
     largest = (*FULL, runner_ws.PLACED_CHECK)
-    assert len(set(largest)) == len(largest) == 51
+    assert len(set(largest)) == len(largest) == 50
     monkeypatch.setattr(features, "MAX_FEATURES", BEFORE_PLACED_CHECK_MAX)
     assert features.parse_features(",".join(largest)) == tuple(sorted(largest))
 

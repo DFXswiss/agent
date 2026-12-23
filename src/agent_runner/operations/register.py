@@ -112,7 +112,6 @@ from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import contentfree, records
 from agent_runner.operations.dedupe import WINDOWS, dedupe_slot
 from agent_runner.operations.extensions import CheckFailed, known_code
-from agent_runner.operations.failures import REVIEW2_REASONS
 from agent_runner.operations.records import Operation
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.profiles.model import Profile
@@ -212,35 +211,12 @@ class Decision:
     outdated_needs: str | None = None
     """A refusal `runner_outdated` (`agent_hub.compat`): the registration field the hub needs and this runner does not
     send (`runner_outdated: {needs}`), whose sentence the session reads (`failures.outdated_reason`)."""
-    review2_refused: str | None = None
-    """A refusal `combination_unavailable` of the reviewer of the second program (DFXswiss/intern#787): the hub's
-    reason (`review2_refused: {reason}`), whose sentence and next step the session reads (`failures.review2_reason`)."""
 
 
 OUTDATED = "runner_outdated"
 """The field of a refusal with the code `runner_outdated` (`{needs}`), answered only to a runner that announced
 `code.runner_outdated` (`agent_runner.sync.ws.FEATURES`)."""
 NEEDS_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
-REVIEW2 = "review2_refused"
-"""The field of a refused reviewer of the second program (`{reason}`), answered only with the code
-`combination_unavailable` and only to a runner that announced `refusal.review2` (`agent_runner.sync.ws.FEATURES`)."""
-REVIEW2_CODE = "combination_unavailable"
-
-
-def parse_review2(data: Mapping[str, object], state: object, code: str) -> str | None:
-    """The reason of `review2_refused: {reason}` of the decision `data` (one of `failures.REVIEW2_REASONS`), None
-    without the field (a hub before it, or one that answers it only to a runner that announced it); ValueError for any
-    other form - also an explicit null - and for the field on another state than `rejected` or with another code than
-    `REVIEW2_CODE` (the contract's branch of the reviewer's refusal)."""
-    if REVIEW2 not in data:
-        return None
-    value = data[REVIEW2]
-    if state != "rejected" or code != REVIEW2_CODE or not isinstance(value, Mapping) or set(value) != {"reason"}:
-        raise ValueError("decision")
-    reason = value["reason"]
-    if not isinstance(reason, str) or reason not in REVIEW2_REASONS:
-        raise ValueError("decision")
-    return reason
 
 
 def parse_outdated(value: object) -> str | None:
@@ -618,10 +594,9 @@ DECISION_FIELDS = frozenset(
         dispatch_pull.DATA,
         ready_target.DATA,
         OUTDATED,
-        REVIEW2,
     }
 )
-ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original", OUTDATED, REVIEW2}
+ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original", OUTDATED}
 """The fields of an accepted decision."""
 CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 """The form of an operation error code (`contracts/enums/operation-error-codes.json`). A refusal with a code of this
@@ -708,7 +683,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             original_result_event_id=None if event_id is None else _uuid(event_id),
         )
     code = data.get("error_code")
-    fields = {"state", "replayed", "error_code", dispatch_pull.DATA, ready_target.DATA, OUTDATED, REVIEW2}
+    fields = {"state", "replayed", "error_code", dispatch_pull.DATA, ready_target.DATA, OUTDATED}
     if set(data) - fields or not isinstance(code, str) or not CODE_RE.fullmatch(code):
         raise ValueError("decision")
     refused = dispatch_pull.parse_refused(data.get(dispatch_pull.DATA))
@@ -721,7 +696,6 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         dispatch_refused=refused,
         outdated_needs=needs,
         ready_refused=ready_target.parse_refused(data.get(ready_target.DATA)),
-        review2_refused=parse_review2(data, state, code),
     )
 
 

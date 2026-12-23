@@ -265,37 +265,6 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
             )
             for state in ("rejected", "denied")
         ],
-        # a refused reviewer of the second program names its reason (DFXswiss/intern#787), whatever its code
-        *[
-            (
-                _inputs(
-                    "idle",
-                    main_state="idle",
-                    last_turn=[Operation(OP, "subagent.request", state, code, refusal_reason=reason)],
-                ),
-                Attention("blocked", f"review2_{reason}", "operation", OP),
-            )
-            for state, code, reason in (
-                ("rejected", "combination_unavailable", "logs_read"),
-                ("rejected", "combination_unavailable", "credential_missing"),
-                ("rejected", "combination_unavailable", "no_device"),
-            )
-        ],
-        # ... but not once superseded, and a refusal without a reason by its code alone
-        (
-            _inputs(
-                "idle",
-                main_state="idle",
-                last_turn=[Operation(OP, "subagent.request", "rejected", "combination_unavailable", True, "logs_read")],
-            ),
-            Attention("done", "idle"),
-        ),
-        (
-            _inputs(
-                "idle", main_state="idle", last_turn=[_op("subagent.request", "rejected", "combination_unavailable")]
-            ),
-            Attention("done", "idle"),
-        ),
         # other codes, a missing code, a non-final state and a superseded refusal do not matter
         (
             _inputs("idle", main_state="idle", last_turn=[_op("github.push", "failed", "non_fast_forward")]),
