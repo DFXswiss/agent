@@ -1,0 +1,422 @@
+# ADR-2240: A macOS VM as a further VM kind, for iOS release builds on any runner device
+
+Status: Proposed (2026-12-23).
+A concept only: nothing is built and no rule changes until the owner takes the decisions of section "Decisions the owner must take".
+
+- [KONZEPT](../KONZEPT.md): [E-78](../KONZEPT.md#e-78), [E-92](../KONZEPT.md#e-92), [E-96](../KONZEPT.md#e-96), [E-84](../KONZEPT.md#e-84), [E-97](../KONZEPT.md#e-97), [E-86](../KONZEPT.md#e-86), [E-88](../KONZEPT.md#e-88), [E-62](../KONZEPT.md#e-62), [E-76](../KONZEPT.md#e-76), [E-89](../KONZEPT.md#e-89), [E-34](../KONZEPT.md#e-34), [E-93](../KONZEPT.md#e-93)
+- Deviates from DESIGN.md: no
+- Summary: A release tag of an allowed app repository becomes an order "iOS build" at the hub, which places it on any runner device with room; the launcher starts a macOS VM from one central image with Xcode, the VM builds and is deleted, and the central executor signs and uploads to TestFlight.
+  No device is prepared for iOS and none has a role; pull request code never runs where a signing key is; a failed device only means the hub orders the same build on another one.
+  The ADR answers the technical, licence and resource questions from sources and lists what only the owner decides, above all the conflict with E-96 if Lima cannot run macOS guests unattended.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## The owner's words of 2026-12-23
+
+The owner's words, binding, said about a proposal of one Mac dedicated to iOS builds:
+
+- „das verstösst gegen das agent prinzip, auf agent hosten die runner nur vm, jeder runner muss mit jedem runner austauschbar sein“
+
+And as the order for this document:
+
+- „das kontept bitte als konzept im agent repo dokumentieren“
+
+The owner has also ruled out Intel Macs for these builds.
+
+Meaning for this concept:
+
+1. An iOS build runs in a VM like every other work of a runner device, never on the macOS of a device and never on a Mac kept for it.
+2. Every runner device can take an iOS build; none is prepared, configured or named for it ([E-78](../KONZEPT.md#e-78) points 1, 4 and 6, [E-92](../KONZEPT.md#e-92)).
+3. Only Apple silicon devices take part; the runner devices of the platform are Apple silicon already ([E-84](../KONZEPT.md#e-84) point 1: class M6, chips M6).
+
+## Context
+
+- GitHub's hosted Apple silicon macOS runners are short.
+  Two iOS release jobs of DFXswiss/btc-wallet (`runs-on: macos-26`) were cancelled after about 15 minutes without ever getting a runner: run 44148068260 of 2026-11-17 and run 51316287943, attempt 1, of 2026-12-23, with the annotation "The job was not acquired by Runner of type hosted even after multiple attempts" (the run numbers and the annotation as given by the task that ordered this concept).
+- The same failure is reported by many projects since 2026-11-02 in GitHub's community discussion 211885 ("macos-latest ARM64 jobs cancelled with zero steps after hosted-runner acquisition failures", found through a search on 2026-12-23); no source read names an end of the shortage.
+- DFX wants to build its iOS apps on its own runner devices.
+- What exists:
+  - [spec 16 section 8](../spec/16-ci-runners.md#8-macos-ci-profile) researched macOS VMs for CI on 2026-11-25 (licence 8.1, tools 8.2, technique 8.3, the licence limit counter 8.4, the recommendation 8.6, not decided, D-19) and [section 9](../spec/16-ci-runners.md#9-security) the security of CI VMs.
+  - Since 2026-11-30 the platform runs no GitHub Actions workflow for its CI: no scale set, no runner registration, no JIT configuration ([spec 16 section 13](../spec/16-ci-runners.md#13-open-decisions), D-2 changed).
+  - The dedicated Mac of `mac.request` ([ADR-325](325-dedicated-mac.md), [ADR-1106](1106-whole-mac-mini-booked-24-hours-per-workgroup.md), [E-86](../KONZEPT.md#e-86), [spec 17](../spec/17-dedicated-mac.md), [runbook](../runbooks/dedicated-mac.md)) is a whole Mac mini of a separate stock, booked for at least 24 hours.
+  - [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) and [E-96](../KONZEPT.md#e-96): on the macOS of a runner device runs only the launcher, which starts, stops and deletes Lima VMs for the hub.
+  - [ADR-538](538-a-runner-is-only-hardware.md) section 4c: a build VM the hub orders receives no credential; the central executor fetches the code and writes the result.
+
+## Decision (proposed)
+
+1. **A release tag becomes an order.**
+   A tag of an allowed app repository that matches the repository's release pattern becomes one order "iOS build" at the hub, recorded with the repository, the tag, its commit, the version and the build number (point 5).
+   The hub learns of the tag from the webhook delivery it stores anyway ([E-94](../KONZEPT.md#e-94), [ADR-1937](1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), [ADR-2032](2032-webhook-deliveries-replace-github-reads.md)), never by reading GitHub outside the central synchronization ([E-93](../KONZEPT.md#e-93)).
+2. **Any device with room.**
+   The hub places the order on any runner device with free capacity, by the same placement as every VM ([E-71](../KONZEPT.md#e-71), [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md), D-2020-15), plus the licence counter of point 7.
+   No device is prepared for iOS and none has a role ([E-78](../KONZEPT.md#e-78), [E-92](../KONZEPT.md#e-92), ADR-1774).
+3. **The launcher starts a macOS VM like any VM.**
+   The launcher ([E-96](../KONZEPT.md#e-96), ADR-2020 section 3) starts a macOS VM from one central image with Xcode, named by its address and SHA-256, with a size of the class table ([E-84](../KONZEPT.md#e-84)).
+   Nothing else is added to the macOS of the host: no Xcode, no keychain, no account, no certificate, no cache.
+4. **The VM builds; it holds no signing key.**
+   The central executor fetches the tag's commit as an archive (ADR-538 section 4c) and hands it to the VM; the VM builds an unsigned archive of the app, returns it and is deleted.
+   The central executor signs the app and uploads it to TestFlight; the signing key and the App Store Connect key never reach a runner device ([E-78](../KONZEPT.md#e-78) point 5, [E-62](../KONZEPT.md#e-62)).
+   Whether signing outside macOS is reliable enough is open (question Q7, decision D-2240-2); if it is not, the fallback is that the VM receives the signing identity for this one order only, which needs the owner's decision because it puts a private key on a runner device for the time of one build.
+5. **A failed device repeats the build, never the upload.**
+   The hub fixes the version and the build number of the order before the first attempt and never changes them for that order.
+   If the device or the VM fails, the hub orders the same build again on another device ([E-78](../KONZEPT.md#e-78) point 6, [E-92](../KONZEPT.md#e-92) point 4); a build has no effect outside its VM, so repeating it is safe.
+   The upload is one step of the central executor and is never repeated blindly.
+   Before an upload, and after an upload whose answer was lost, the executor reads from App Store Connect whether a build of this bundle ID, version and build number exists.
+   - It exists and is processing or processed: the order is done; no second upload.
+   - Only a failed delivery exists: the executor uploads again with the same number, which App Store Connect allows after a failed delivery (Q6).
+   - App Store Connect refuses the upload as a duplicate (ITMS-90189, "Redundant Binary Upload") and the existing build is not this order's: the order ends as a conflict and is shown to a person; the hub never raises the number by itself.
+6. **Only a release tag of an allowed repository reaches a release build.**
+   App repositories may be public; code of a pull request, of a fork or of any branch never runs in a VM of a release order, and a release order never runs code that is not the tagged commit (section "Security").
+7. **At most two macOS VMs per device.**
+   The admission of a device counts every macOS VM, the image builds included, and admits no third (spec 16 section 8.4; Q2).
+8. **The dedicated Mac stays as it is.**
+   This concept complements `mac.request` and replaces nothing of it; `mac.request` is the interim way for an urgent release build (section "Relation to mac.request").
+
+## How a GitHub workflow uses it
+
+The ways compared:
+
+- **A. A just-in-time GitHub runner inside the VM.**
+  The workflow names a self-hosted label (`runs-on: [self-hosted, macos]`); the platform creates a single-use runner configuration (`generate-jitconfig`, [GH-REST] of spec 16) and starts it in a fresh macOS VM.
+  - Against it: it reverses the owner's change of D-2 of 2026-11-30 (no runner registration, no JIT configuration, no GitHub Actions).
+  - Against it: every workflow of the repository can ask for the label, also one of a pull request from the same repository, and on a public repository GitHub itself advises against self-hosted runners ([GH-SECURE] of spec 16 section 9.1).
+  - Against it: the signing secrets would sit in GitHub's repository secrets and reach the VM through the workflow, and the platform would have to learn of queued jobs from GitHub.
+  - For it: the workflow stays as it is, with GitHub's log view.
+- **B. A tag order at the hub, no workflow at all (recommended).**
+  The hub reads the tag from the stored webhook delivery, runs the order of section "Decision" and reports the result as a commit status or check at the tag's commit, written by the central executor ([E-93](../KONZEPT.md#e-93) point 7).
+  - For it: no GitHub runner, no label to hijack, no queue to poll, no secret in GitHub and no path by which a pull request reaches the build; it fits D-2 as changed, [E-34](../KONZEPT.md#e-34) (every self-hosted run through agent.dfx.swiss), E-93 (only the central synchronization reads GitHub) and [E-88](../KONZEPT.md#e-88) (the hub coordinates).
+  - Against it: the release job leaves the repository's workflow file; its log is served by the Agent API instead of GitHub; the repository needs the webhook and the App that writes statuses (Q9).
+- **C. A workflow that asks the hub.**
+  A GitHub-hosted workflow on the tag (or a `workflow_dispatch`) calls the Agent API to order the build and waits for it.
+  - Against it: a token of the hub in GitHub's secrets, a GitHub Actions run against D-2 as changed, and a hosted runner that waits; it adds nothing that B lacks.
+- **D. Keep GitHub-hosted runners and retry.**
+  - Against it: the failure of the context is GitHub's capacity, which a retry does not create.
+
+Recommendation: B.
+Reasons: it is the only way in which no code but the tagged commit can reach the build and no signing secret is ever held by GitHub or a runner device; it adds no GitHub read and no runner registration, which the owner removed on 2026-11-30; and it needs nothing on a device beyond a VM.
+
+## Answers from sources
+
+Each answer names its source and the date it was read.
+Facts taken from spec 16 name its source key; spec 16 says it retrieved its sources on 2026-11-25, and it was read from this repository on 2026-12-23.
+Assumptions are marked as such.
+
+### Q1 Can Lima run macOS guests unattended, with Xcode?
+
+- **Since when and how mature.**
+  "Running macOS guests is experimentally supported since Lima v2.1"; requirement "Lima >= 2.1, macOS (same or newer than the guest OS), ARM" (lima-vm.io, macOS guests page, last modified 2026-12-14, read 2026-12-23).
+  The newest release is v2.3.1 of 2026-12-07 (Lima releases page, read 2026-12-23).
+- **First-login screens.**
+  `osOpts.Darwin.suppressFirstLoginSetup` skips the Setup Assistant from Lima 2.3 (same page; release notes of v2.3.0, 2026-11-06).
+- **Without a display window (issue 4614).**
+  Closed as completed by pull request 5987, which adds `video.display: headless`; the documentation requires Lima 2.4 for it, a release that does not exist on 2026-12-23 (issue 4614 and the releases page, read 2026-12-23).
+  The same page says macOS 15 and macOS 26.6.2 guests need the display device (without it "the installer fails and an installed guest does not answer SSH"), while a macOS 27.2.1 guest works with or without it.
+  A comment in issue 4614 says that with the display a guest can only be created from a local desktop session, not over SSH; whether a VM with `headless` starts from a LaunchDaemon without any login session, as the launcher is (ADR-2020 L1, L7), is **open** (Q-open 1).
+- **Provisioning (issue 5516).**
+  Open on 2026-12-23: Lima prepares a macOS guest by patching its disk; the use of `VZMacGuestProvisioningOptions` for macOS 27 guests is worked on in a contributor's branch, not released (issue 5516, read 2026-12-23).
+  How the launcher's boot data (ADR-2020 section 3 point 1, cloud-init user data for Linux guests) reach a macOS guest is **open** (Q-open 2).
+- **Other limits.**
+  No automatic port forwarding, no custom CA certificates, password-less `sudo` disabled except for shutdown, a random password in the guest (macOS guests page, read 2026-12-23).
+  Lima's macOS guest agent is removed by the own-device package ([HOT-20](../decisions/HOT-20.md), spec 16 section 8.3); a device with macOS VMs needs a Lima build that keeps it.
+- **Login keychain.**
+  [TART-FAQ] of spec 16: since macOS 15 a VM started without a login needs an unlocked login keychain; whether this binds a Lima guest started by the launcher is M-12 of spec 16, **open**.
+  The concept needs no keychain in the guest as long as the guest does not sign (Decision point 4).
+- **Xcode in the guest.**
+  Xcode 27.3 needs macOS Tahoe 26.6 or later (Apple, Xcode system requirements page, read 2026-12-23); App Store Connect takes iOS apps built with Xcode 26 or later (Apple, App Store Connect Help "Upload builds", read 2026-12-23).
+  So the guest runs macOS 26.6 or later, and the host is the same or newer.
+  That Xcode builds a release archive inside a Lima macOS guest is **not proven by any source read**: an assumption to be checked by MV-01.
+- **What it means for the launcher rule.**
+  E-96 and ADR-2020 speak of Lima VMs.
+  As long as Lima can start, stop and delete macOS guests unattended, a macOS VM is a Lima VM and the rule holds unchanged.
+  On 2026-12-23 Lima cannot yet be shown to do that: the headless mode is unreleased and the start from a LaunchDaemon is unproven.
+  If Lima cannot do it reliably, the launcher may not start macOS VMs through another tool (Tart, or the Virtualization framework directly) without the owner's change of E-96; this concept does not weaken the rule and lists the choice as D-2240-1.
+
+### Q2 What does Apple's macOS licence allow?
+
+Source: macOS 27 software licence agreement, EA2005, 07/11/2026, https://www.apple.com/legal/sla/docs/macOS27.pdf, linked from https://www.apple.com/legal/sla/ (read 2026-12-23).
+This is a reading of the text, **no legal advice**; the legal reading is open for the owner (D-2240-3).
+
+- **Number.**
+  2B(iii): "to install, use and run up to two (2) additional copies or instances of the Apple Software … within virtual operating system environments on each Apple-branded computer you own or control that is already running the Apple Software".
+  So at most two macOS VMs per device, the image builds included; the Virtualization framework enforces the same limit ([APPLE-FORUM] of spec 16).
+- **Purposes.**
+  2B(iii): "(a) software development; (b) testing during software development; (c) using macOS Server; or (d) personal, non-commercial use".
+- **Services.**
+  After 2B(iii): "Except as expressly permitted in Section 3, the grant set forth in Section 2B(iii) above does not permit you to use the virtualized copies or instances of the Apple Software in connection with service bureau, time-sharing, terminal sharing, relay service or other similar types of services."
+- **Where 2B(iii) stands.**
+  It is part of 2B, the licence for software "obtained … from the Mac App Store or through an automatic download"; preinstalled software falls under 2A (one copy).
+  Whether 2B(iii) covers the installation type of each device is D-21 of spec 16, **open**.
+- **The 24 hours.**
+  Section 3A(ii), "each lease period must be for a minimum period of twenty-four (24) consecutive hours", binds only a lease of the Apple Software to a lessee for "Permitted Developer Services".
+  A build of DFX's own apps on DFX's own devices is no lease, so the 24 hours do not apply to it (reading, not legal advice).
+  A build for another organization on a shared runner device would be a service to it: 2B(iii) excludes services, and section 3 allows them only as a lease of at least 24 hours with "sole and exclusive use and control of the Apple Software and the Apple-branded hardware", which a shared, interchangeable device cannot give.
+  So under this reading the macOS VM kind serves DFX's own apps only; whether group companies count as DFX is D-16 of spec 16, **open**.
+- **Release builds and TestFlight.**
+  Spec 16 section 8.1 assessed "Production deployments, continuous services in macOS VMs" as not covered.
+  A release build compiles DFX's own source and hands the result to Apple for testing and distribution; the VM itself serves nobody and runs no service.
+  Section 3 counts "building software from source" among "Permitted Developer Services", which suggests that Apple sees building as developer activity, but that sentence defines leasing, not 2B(iii).
+  Whether a release build and its upload count as "software development" under 2B(iii) is **open** for the legal review (D-2240-3); the upload itself runs at the central executor, outside every macOS VM.
+
+### Q3 May Xcode be in VM images on DFX's Macs, and how is it obtained?
+
+Source: Xcode and Apple SDKs Agreement, EA2002, 06/08/2026, https://www.apple.com/legal/sla/docs/xcode.pdf (read 2026-12-23).
+No legal advice.
+
+- 2.2A allows to "Install a reasonable number of copies of the Apple Software on Apple-branded computers that are owned or controlled by You to be used internally".
+  The agreement does not mention VMs; a VM on a DFX device runs on an Apple-branded computer DFX owns, which the wording plausibly covers (reading, **open** for D-2240-3, as in spec 16 section 8.1).
+- The head of the agreement: use is "AUTHORIZED ONLY FOR EXECUTION ON AN APPLE-BRANDED PRODUCT RUNNING MACOS"; 2.7 forbids to "install, use or run the Apple Software … on any non-Apple-branded computer".
+  So no part of Xcode or an Apple SDK may run on the central executor's Linux host; the signing of Decision point 4 must use a tool that is no Apple software (Q7).
+- 2.7 forbids to "rent, lease, lend, upload to or host on any website or server, sell, redistribute, or sublicense the Apple Software".
+  Whether keeping the image with Xcode, or the Xcode archive, in the platform's internal image store for DFX's own devices is "host on any … server" is **open** for the legal review; the image is never public (spec 16 section 8.1).
+- How Xcode is obtained: as the `.xip` archive from Apple's developer downloads, signed in with an Apple Account; the command-line tool `xcodes` downloads it with an Apple Account and asks for the second factor interactively (XcodesOrg/xcodes on GitHub, read 2026-12-23).
+  So a person with a DFX Apple Account downloads each Xcode release once, the archive is pinned by its SHA-256 and goes into the image build; no Apple Account and no password enter an image or a device.
+  The `.xip` is signed by Apple, so its integrity can be checked before the image build (assumption to be checked with MV-02).
+- Sizes (The Apple Wiki, Xcode page, a secondary source, read 2026-12-23): Xcode 27.3 (27C47) of 2026-12-14 is 2,072,504,600 bytes as `.xip`; the iOS 27.1 simulator runtime is a separate download of 7,851,737,088 bytes.
+
+### Q4 What resources does a macOS build VM need?
+
+- **Which kind of VM.**
+  A macOS build VM is no work VM: no session starts it, so [E-97](../KONZEPT.md#e-97) and [ADR-2054](2054-every-work-vm-has-one-core-test-run-included.md) (one core) do not apply.
+  It is a build VM the hub orders, like the image build VM of ADR-538 section 4c, and it takes a size of the class table of [E-84](../KONZEPT.md#e-84) and [ADR-1085](1085-vm-sizes-are-cpu-packages.md), with no size of its own.
+- **The table** (`contracts/vm/packages.json`, read 2026-12-23): class M6 sells 1, 2, 4, 8 and 12 cores with 2 GiB of RAM and 15 GiB of disk per core; 12 cores get the memory budget of the device.
+- **The device** ([E-84](../KONZEPT.md#e-84) points 1 and 7): a Mac mini M6 with 12 cores, 32 GB and a 256 GB SSD of about 228 GiB; 12 × 15 = 180 GiB for VMs leave 48 GiB for macOS, images and the platform.
+- **What a build needs.**
+  [OPS] figures of spec 16 section 8.3: Xcode about 30 GB, DerivedData 20 to 30 GB, simulators 50 GB and more; section 10.2 takes as a pilot value (an assumption) 4 to 5 cores, 16 GiB and 100 GiB of logical disk per macOS VM.
+  A release archive needs no simulator runtime (assumption: an archive for a device targets the iOS SDK that ships in Xcode; to be checked with MV-01).
+  With the table, 4 cores give 8 GiB and 60 GiB, 8 cores 16 GiB and 120 GiB; which of them a release build of DFX's apps needs, in time and disk, is **to be measured** (MV-01).
+- **The image on the device.**
+  A macOS image with Xcode stays on every device that took an order, outside the 180 GiB of the VMs; two generations of it must fit into the reserve of 48 GiB with macOS and the Linux images.
+  Its size is **to be measured**; if it does not fit, the reserve of E-84 point 1 or the class table needs the owner's change, which this concept does not assume.
+- **Effect on Linux VMs on the same device.**
+  The licence limit binds macOS VMs only; Linux VMs have no fixed limit ([APPLE-FORUM] of spec 16).
+  Two macOS VMs of 4 cores take 8 of 12 packages and 16 GiB of RAM, so the device keeps 4 packages for Linux VMs while they run; the admission counts them like any VM and adds the counter of Decision point 7.
+
+### Q5 How is the image built, updated and distributed?
+
+- **Built.**
+  From Apple's restore image (IPSW) with `VZMacOSInstaller` ([APPLE-INSTALL] of spec 16); Lima's template names the IPSW with its SHA-256 ([LIMA-MACOS-TPL] of spec 16), and the concept pins it.
+  Xcode comes from the pinned `.xip` of Q3, installed in the guest during the image build, never on the host.
+  The build runs in a build VM the hub orders on any device, by the way of [ADR-538](538-a-runner-is-only-hardware.md) section 4c and package ML-05 of [runner-host-inventory.md](../runner-host-inventory.md) (images built once by the hub's order and fetched by their digest); the open pull request #2231 builds that way for Linux images and is not changed by this concept.
+  The image build is one of the two macOS VMs a device may run (Decision point 7).
+- **Updated.**
+  For every macOS release the guest needs and every Xcode release the apps need, at the latest when App Store Connect raises its minimum Xcode (Q1), as a new image with a new digest; the old one stays until no order names it.
+  The guest is never newer than the host (Q1), so a new guest version waits until every runner device runs a host macOS of at least that version.
+- **Interchangeable devices.**
+  E-78 point 1 asks that all devices carry the same installation; this concept relies on it: every device runs the same host macOS release, kept current by the operator's base operation (A25 point 4), and the newest image's guest version is never above it.
+  During a rollout of a new host macOS, the hub places an order only on a device whose reported host version is at least the image's guest version, as it places a VM only where it has room; that is a fact of the device, not a role, and it ends when the rollout ends (D-2240-6).
+- **Distributed.**
+  Fetched by its address and SHA-256 as part of a start (ADR-2020 section 3 point 1, D-2020-8).
+  The size and the time of a transfer to every device, and where the image is kept within the Xcode agreement (Q3), are **open** (Q-open 8).
+
+### Q6 How does App Store Connect treat a repeated upload of the same build number?
+
+- "The build string is used to uniquely identify the build throughout the system" (Apple, App Store Connect Help "Upload builds", read 2026-12-23); "A build is uniquely identified by the combination of the bundle ID, version number, and build string" (Apple, App Store Connect Help "App and compliance information", seen through a search on 2026-12-23).
+- "You'll be able to reuse a build number should your app delivery fail with an error" (Apple, WWDC25 session 328 "What's new in App Store Connect", transcript at 3:16, read 2026-12-23).
+- Builds can be uploaded with the App Store Connect API (Help "Upload builds"; WWDC25 sessions 324 and 328), so the upload needs no Mac.
+- A second upload of a number App Store Connect already holds is refused as ITMS-90189 "Redundant Binary Upload" (secondary sources found by a search on 2026-12-23; Apple's own error list was not read).
+- Upload needs the role Account Holder, Admin, App Manager or Developer (Help "Upload builds").
+- Hence Decision point 5: the number is fixed per order, a confirmed upload is never repeated, and a refusal as a duplicate is resolved by reading the existing build, never by a new number chosen by the hub.
+  Which API answer distinguishes "this order's build" from another one with certainty is **open** (Q-open 7).
+
+### Q7 Can the app be signed outside macOS?
+
+- `rcodesign` (apple-codesign, Apache-2.0 or MIT, written in Rust, "doesn't require any 3rd party or proprietary software") signs directory bundles such as `.app` on Linux with a certificate from a PKCS#12 file, a PEM file or a smartcard (its documentation 0.29.0, read 2026-12-23).
+- Its author wrote that iOS app bundles are reported to sign correctly, but "we don't yet have good end-user documentation for signing iOS apps", and its documentation lists a "Long Tail of Random Discrepancies from Apple's Tooling" (blog post of 2022-04-25 and documentation, read 2026-12-23).
+- Several open projects package and upload iOS apps from Linux with it (found by a search on 2026-12-23); none of them is a source for DFX's apps.
+- So signing at the central executor is plausible but **unproven** for DFX's apps: Q-open 6 and MV-01 decide it.
+  Apple supports only its own `codesign`; a rejection by App Store Connect would show at the first upload, never in production, because TestFlight processes and checks every build first (assumption from the upload flow of Q6).
+
+## Security
+
+- **Which code runs.**
+  A release order runs exactly the tagged commit of an allowed repository, fetched by the central executor (ADR-538 section 4c).
+  No pull request, fork, branch or workflow can start a release order: the order comes from the hub's own rule on a tag, not from anything the repository's code asks for (way B).
+  A tag counts only when the repository is on the release list the owner keeps, the tag matches its pattern, the tag is protected by a ruleset of the repository against creation by others, and its commit is contained in the repository's release branch (`main`), all read from the Agent database ([E-93](../KONZEPT.md#e-93)).
+- **Where the secrets live.**
+  The signing certificate with its private key and the App Store Connect API key are central records of the central executor on the hub host ([E-62](../KONZEPT.md#e-62), [E-78](../KONZEPT.md#e-78) point 5, [E-50](../KONZEPT.md#e-50), [ADR-538](538-a-runner-is-only-hardware.md)), never on a runner device, never in an image and never in GitHub.
+  [E-95](../KONZEPT.md#e-95) concerns subscriptions and does not apply to them.
+  [E-92](../KONZEPT.md#e-92) holds DFX's own credentials apart, "nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts …); DFX braucht keinen Tresor"; whether the signing key of DFX's apps is such a credential and so must stay in that regime instead of a central record is D-2240-2.
+- **Who releases them.**
+  The owner, or a person the owner names, adds a repository to the release list and the secrets as central records; every use is one order of the hub and is audited with the order.
+  The first release of each repository waits for a person's approval in the web before the executor signs (D-2240-7).
+- **The fallback with the key in the VM.**
+  If D-2240-2 chooses it: the VM receives the signing identity once, for this order, in a temporary keychain removed with the VM ([ADR-101](101-agent-vault.md) as amended by ADR-904 decision 3 is the precedent of a vault item in one VM for one job).
+  The tagged commit's build scripts and dependencies run in the same VM and can read that key; this risk is the owner's to accept, and a forged or leaked key is revoked at Apple.
+- **What the VM can still do.**
+  The VM, or a compromised host, can change the app it returns; the executor signs what it receives, so the signature names what the executor checked, not what a device built, the same residual as ADR-538 section 8 names for image builds.
+  The App Store Connect key never leaves the executor, so a VM can upload nothing itself.
+- **Isolation.**
+  Spec 16 section 9.3 applies unchanged: no shared folders, no SSH agent, no clipboard, no USB in a macOS guest; the network boundary of the VMs is O-2020-2 of ADR-2020 and package ML-07.
+  Dependencies the build fetches (Swift packages, CocoaPods, a Flutter SDK) are the repository's supply chain; caches follow spec 16 section 9.5 (no writable cache shared with other VMs).
+
+## Relation to mac.request
+
+- **What it is.**
+  A whole Mac mini of a separate stock, steered by one execution device, booked by a workgroup for at least 24 hours (the leasing minimum of the macOS licence that [E-86](../KONZEPT.md#e-86) and ADR-1106 cite), for interactive work of the workgroup's agents ([spec 17](../spec/17-dedicated-mac.md)).
+- **Decision: it stays, as a complement.**
+  It serves what a VM does not: interactive Xcode, the simulator with the hardware a session needs, a real device, work for a customer on a booked Mac (section 3 of the licence).
+  The macOS VM kind serves the unattended release build on the shared runner devices, which a 24-hour booking of a whole Mac per release cannot serve and which the owner's words of 2026-12-23 exclude from a Mac kept for it.
+  Neither replaces the other; once the macOS VM kind runs in production, release builds of DFX's apps no longer use a dedicated Mac.
+- **Interim for an urgent build.**
+  A member with write access, or an agent of the workgroup with `mac.request`, books the Mac; the agent builds, signs and uploads there.
+  - Cost: at least 24 hours at the price of 12 packages, 12 × 0.072 = 0.864 USD per hour, so at least 20.74 USD per booking once billing is switched on ([E-84](../KONZEPT.md#e-84) points 5 and 10, [E-86](../KONZEPT.md#e-86)).
+  - Who acts: a person or agent of the workgroup that holds the booking; a box must be free in the stock, and the requesting session must run on the box's controller device ([spec 17](../spec/17-dedicated-mac.md) section 2a, today's state, itself an open deviation of E-78 point 6).
+  - Secrets: they reach the job only as an agent vault item the owner released for that task, never typed into a prompt; the keychain and every file with the key are deleted when the build ends, because the Mac is erased only at the end of the booking, not when another agent of the workgroup takes it.
+    Whether `workvm_exec` delivers vault items on the target `mac` is **open** (Q-open 11).
+  - It is an interim only, and it is no runner device: nothing of it is set up on a runner device.
+
+## What this confirms or changes in spec 16
+
+- Confirms: Lima as the first choice (section 8.6), the licence way 2B(iii) for DFX's own software only and the hard counter of two macOS VMs per device (sections 8.1 and 8.4), the IPSW pinned by digest and an image rebuilt with every macOS and Xcode release (section 8.3), signing keys never in pull request VMs and signed releases on a separate way (section 9.6).
+- Updates facts: issue 4614 is closed and the headless display is in Lima's documentation for the unreleased 2.4 (section 8.3 still says open); Lima 2.3.1 is the newest release; Xcode 27 needs macOS 26.6 or later.
+- Changes: section 8.6 recommends a pilot on one pool device; this concept places macOS VMs on any runner device, as the owner's words of 2026-12-23 and E-78 point 6 require, and section 10.2's "pool device with macOS VMs" becomes every runner device.
+- Changes: the trigger is a tag order at the hub (way B), not a GitHub runner; this follows D-2 as changed on 2026-11-30.
+- Adds: signing and upload at the central executor, outside every VM.
+
+## Consequences
+
+- A runner device gains no software, file, account or role: a macOS VM is one more kind of VM the launcher starts from an image.
+- The launcher's start order gets a second kind of guest, and its boot data take another way into a macOS guest (Q-open 2); that is VM operation, so the runner (launcher) version rises with the kind `vm` ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), [ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md)).
+  Because every device must be able to take an order, the minimum rises with it when the kind ships, instead of a per-device capability (D-2240-5).
+- The macOS VM kind is built in the launcher only: adding it to today's runner would extend an open deviation that [E-96](../KONZEPT.md#e-96) point 4 forbids to extend; so it comes after ML-04 and ML-05 of ADR-2020 unless the owner decides otherwise (D-2240-5).
+- [E-88](../KONZEPT.md#e-88) names "Ubuntu-VMs" among the three things a runner device does; a macOS build VM fits there as the execution of a build, a CI-like job, but the wording does not name it (D-2240-5).
+- The hub's work for an order (the tag rule, the build number, the placement, the retry, the status) runs on the hub ([E-88](../KONZEPT.md#e-88), [ADR-1316](1316-hub-work-runs-only-on-the-hub.md)); signing, upload and every call with a credential run at the central executor; only the build runs on a device.
+- The licence limit lowers the macOS parallelism to two per device and binds the image builds too; Linux VMs keep their room except for the packages a macOS VM takes.
+- The release job of DFXswiss/btc-wallet leaves GitHub-hosted runners once the kind runs; until then the interim of `mac.request` or GitHub's queue remain.
+
+## Decisions the owner must take
+
+- **D-2240-1 The tool that starts a macOS VM.**
+  - Option (a): Lima only, and the macOS VM kind waits until Lima starts macOS guests headless from the launcher, proven by MV-01.
+  - Option (b): the owner changes E-96 so that the launcher may also start macOS VMs of the Virtualization framework through another tool (Tart, under its FSL-1.1-ALv2 licence of spec 16 section 8.2), with the same hard limits of ADR-2020 section 6.
+  - Option (c): the launcher calls the Virtualization framework itself, which also needs the owner's change of E-96.
+  - Recommendation: (a), because it keeps E-96 as it is; (b) only if MV-01 shows that Lima cannot do it, and then as the owner's change of E-96, never as an exception of a text.
+- **D-2240-2 Where the app is signed.**
+  - Options: (a) at the central executor with a signing tool that is no Apple software, the key a central record (Decision point 4); (b) in the VM for one order, the key released for it; (c) in DFX's own per-device regime of [E-92](../KONZEPT.md#e-92), which binds a key to a device and so contradicts the interchangeable devices.
+  - Recommendation: (a) if MV-01 shows that App Store Connect accepts the result; otherwise (b), with the risk of the section "Security" accepted in writing.
+- **D-2240-3 The licence reading.**
+  - Question: does 2B(iii) cover release builds of DFX's own apps on DFX's devices, with the upload outside the VM, for the installation type of each device (D-21 of spec 16), and does keeping Xcode in the internal image store fit 2.7 of the Xcode agreement?
+  - Recommendation: a legal review on the original texts before the first production build; until it answers, only DFX's own apps, never another organization's (D-16 of spec 16).
+- **D-2240-4 The trigger.**
+  - Options: A, B, C or D of section "How a GitHub workflow uses it".
+  - Recommendation: B.
+- **D-2240-5 The VM kind in the rules and its release.**
+  - Questions: does a macOS build VM count as one of the things a runner device does under E-88 (which names Ubuntu VMs), and is it built in the launcher only (after ML-04 and ML-05) with the minimum version raised when it ships?
+  - Recommendation: yes to both; no interim in today's runner, because E-96 point 4 forbids to extend it; the interim is `mac.request`.
+- **D-2240-6 Host macOS on the devices.**
+  - Options: (a) every runner device on the same host macOS release, updated together, and the image's guest version never above it; (b) devices on different releases, with the hub matching guest and host versions.
+  - Recommendation: (a); (b) makes some devices unable to take an order, which comes close to the device binding E-78 excludes.
+- **D-2240-7 Who may release a release build.**
+  - Options: (a) the release list of the owner alone; (b) plus a person's approval of each first release of a repository; (c) plus a person's approval of every release.
+  - Recommendation: (b).
+- **D-2240-8 The size of a macOS build VM.**
+  - Options: (a) a size of the class table (4 or 8 cores), its disk following; (b) a new row of the catalogue for macOS VMs.
+  - Recommendation: (a) if MV-01 shows a release build fits; (b) only on the owner's change of E-84.
+
+## Open questions
+
+Each with the check that settles it.
+
+1. Does a Lima macOS guest with `video.display: headless` start, run and stop from a LaunchDaemon without any login session, also while the directory service stalls (ADR-2020 L10)?
+   Check: MV-01 on a test device with the Lima release that ships the headless mode.
+2. How do the launcher's boot data and the guest's single-use enrollment code (D-2020-9) reach a macOS guest, which has no cloud-init?
+   Check: MV-01, with Lima's provisioning of issue 5516 or a file on a second disk the guest reads at its first boot.
+3. Does a build in the guest need an unlocked login keychain or a GUI session (M-12 of spec 16)?
+   Check: an unattended `xcodebuild archive` with signing switched off in MV-01; for the fallback of D-2240-2 (b), a temporary keychain unlocked over SSH.
+4. Size of the image (macOS, Xcode, tools) and of DerivedData of a release build, and whether a release archive needs a simulator runtime.
+   Check: MV-01 measures each with the release of one DFX app.
+5. Cores, RAM and time a release build needs.
+   Check: MV-01 builds the same tag on 4 and on 8 cores and records the duration and the peak memory.
+6. Does App Store Connect accept an app built unsigned in the guest and signed with `rcodesign` at the executor, with its extensions and frameworks?
+   Check: one TestFlight upload of a test build of one DFX app in MV-01.
+7. Which App Store Connect API answer identifies an existing build by bundle ID, version and build number, and its state, reliably enough for Decision point 5?
+   Check: MV-05 with a test app: upload, upload the same number again, fail a delivery on purpose, and read the answers.
+8. Transfer time and storage of the image to every device, and where it is kept within the Xcode agreement.
+   Check: MV-02 measures the transfer on the network of the devices; D-2240-3 answers the place.
+9. Which App writes the statuses on the app repositories, and are their webhook deliveries stored (E-94)?
+   Check: the installations of the hub's Apps on the app repositories and `hub.github_delivery_raw` for one tag push.
+10. What the release job of DFXswiss/btc-wallet does today (its tool chain, its signing, its secrets).
+    Check: read its workflow file and its last successful release run.
+11. Does `workvm_exec` hand a vault item to a job on the target `mac`?
+    Check: one job of the interim with a test item.
+12. Which installation type each device has, for 2A against 2B (D-21 of spec 16).
+    Check: the operator's records of each device.
+
+## Work packages for a later implementation
+
+Each package is one pull request; none starts before the owner's decisions it depends on.
+
+- **MV-01 Spike on a test device.**
+  - Depends on: D-2240-1 (a) as the default; a Lima release with the headless mode.
+  - Acceptance:
+    - a macOS guest of the pinned IPSW starts, runs and is deleted from a LaunchDaemon without a login session, also while `opendirectoryd` is stopped (ADR-2020 L10);
+    - Xcode from the pinned `.xip` is installed in the guest only, and nothing is added to the host;
+    - one release tag of one DFX app builds to an unsigned archive; the figures of Q-open 4 and 5 are recorded;
+    - the archive signed with `rcodesign` is accepted by TestFlight (Q-open 6), or the failure is recorded and D-2240-2 falls back.
+- **MV-02 The macOS image, built centrally.**
+  - Depends on: MV-01, ML-05, D-2240-3.
+  - Acceptance:
+    - a build VM the hub orders on any device builds the image from the pinned IPSW and `.xip` digests, checks Apple's signature of the `.xip`, and publishes it by its SHA-256;
+    - a device fetches it by its digest as part of a start and refuses a wrong digest;
+    - the image holds no Apple Account, no password, no key and no certificate (checked by a scan of the image).
+- **MV-03 The launcher starts macOS VMs.**
+  - Depends on: ML-04, MV-01, D-2240-5.
+  - Acceptance:
+    - the start order names the guest kind; the schema stays closed and every limit of ADR-2020 section 6 holds, each with its test;
+    - the admission counts every macOS VM and refuses a third on a device, image builds included;
+    - the launcher version rises with the kind `vm`, and the hub's minimum rises when the kind ships.
+- **MV-04 The release order at the hub.**
+  - Depends on: D-2240-4, D-2240-7.
+  - Acceptance:
+    - a stored tag delivery of an allowed repository makes exactly one order; a second delivery of the same tag makes none;
+    - a tag that fails a condition of section "Security" makes no order and is shown with its reason;
+    - version and build number are fixed in the order before its first attempt;
+    - a failed device or VM leads to the same order on another device, never to a second upload;
+    - every request and statement stays within 100 ms ([E-87](../KONZEPT.md#e-87)).
+- **MV-05 Sign and upload at the central executor.**
+  - Depends on: D-2240-2, MV-01.
+  - Acceptance:
+    - the executor fetches the tagged commit, receives the archive over the archive channel, signs it and uploads it with the App Store Connect API;
+    - the check before and after an upload follows Decision point 5, with a test for each of its three cases;
+    - no key, certificate or API key reaches a runner device or a VM (with D-2240-2 (a)).
+- **MV-06 Security tests.**
+  - Depends on: MV-04, MV-05.
+  - Acceptance:
+    - a pull request, a fork, a branch and an unprotected or unlisted tag never start a release order;
+    - a release order never receives code other than its tagged commit;
+    - the audit names every use of a signing record with its order.
+- **MV-07 Status and log through the Agent API.**
+  - Depends on: MV-04.
+  - Acceptance:
+    - the order's state, attempts, device and log are served by the Agent API only, each request within 100 ms; the web reads nothing else;
+    - the result is written to the tag's commit as a status by the central executor.
+- **MV-08 Documents and the move of the first app.**
+  - Depends on: MV-01 to MV-07.
+  - Acceptance:
+    - spec 16 section 8 and section 10.2 and spec 17 name the macOS VM kind; a runbook covers the image release and a failed upload;
+    - DFXswiss/btc-wallet releases one tag through the order, and its GitHub-hosted iOS release job is removed in its own pull request.
+
+## Sources
+
+Read on 2026-12-23 unless a date is named.
+
+- GitHub community discussion 211885: https://github.com/orgs/community/discussions/211885
+- Lima, macOS guests: https://lima-vm.io/docs/usage/guests/macos/
+- Lima releases: https://github.com/lima-vm/lima/releases
+- Lima issue 4614: https://github.com/lima-vm/lima/issues/4614
+- Lima issue 5516: https://github.com/lima-vm/lima/issues/5516
+- Apple software licence agreements: https://www.apple.com/legal/sla/
+- macOS 27 licence, EA2005: https://www.apple.com/legal/sla/docs/macOS27.pdf
+- Xcode and Apple SDKs Agreement, EA2002: https://www.apple.com/legal/sla/docs/xcode.pdf
+- Xcode system requirements: https://developer.apple.com/xcode/system-requirements/
+- App Store Connect Help, Upload builds: https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds
+- App Store Connect Help, App and compliance information (through a search): https://developer.apple.com/help/app-store-connect/reference/app-information/app-and-compliance-information/
+- WWDC25 session 328, What's new in App Store Connect: https://developer.apple.com/videos/play/wwdc2025/328/
+- WWDC25 session 324, the App Store Connect API (through a search): https://developer.apple.com/videos/play/wwdc2025/324/
+- The Apple Wiki, Xcode (secondary): https://theapplewiki.com/wiki/Xcode
+- xcodes: https://github.com/XcodesOrg/xcodes
+- apple-codesign documentation: https://gregoryszorc.com/docs/apple-codesign/stable/
+- apple-codesign, the post of 2022-04-25: https://gregoryszorc.com/blog/2022/04/25/expanding-apple-ecosystem-access-with-open-source,-multi-platform-code-signing/
+- ITMS-90189 (secondary, through a search): https://ptkd.com/app-store/errors/itms-90189
+- Spec 16 section 16 (retrieved 2026-11-25, read from this repository on 2026-12-23): the keys GH-REST, GH-SECURE, LIMA-MACOS, LIMA-MACOS-TPL, TART-FAQ, TART-LICENSE, APPLE-FORUM, APPLE-INSTALL and OPS of [16-ci-runners.md](../spec/16-ci-runners.md#16-sources).
+- This repository: the ADRs and specifications linked above, [runner-host-inventory.md](../runner-host-inventory.md) and `contracts/vm/packages.json`.
