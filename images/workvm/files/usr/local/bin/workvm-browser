@@ -43,7 +43,9 @@ const VIEWPORT = { width: 1280, height: 800 };
 // The X screen holds the whole window: the viewport plus the browser's own bars (tabs, address line). With a screen of
 // only the viewport's size the window reached below its edge (outerHeight 931 on a screen of 800, 2026-12-22): a person
 // on VNC could not see or click the bottom of the page, and a window larger than its screen is no real one.
-const SCREEN = { width: VIEWPORT.width, height: 1024 };
+// Measured on the display (2026-12-23): the window is 1288 x 931 for the viewport 1280 x 800, so the screen is wider
+// than the viewport too.
+const SCREEN = { width: 1360, height: 1024 };
 // The browser does not announce itself as remote-controlled (`navigator.webdriver`), so a provider's check for humans
 // judges the person's answer and not the driver of the page; the person still answers every check (2026-12-22).
 const BROWSER_ARGS = ['--disable-blink-features=AutomationControlled'];

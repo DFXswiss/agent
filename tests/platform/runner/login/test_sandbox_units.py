@@ -780,35 +780,103 @@ def test_a_page_that_stays_unreadable_ends_as_an_unknown_page_long_before_the_ch
 
 
 @pytest.mark.parametrize(
-    ("person", "extended", "automation", "found"),
+    ("person", "extended", "planned", "found"),
     [
-        (True, True, True, "plan"),
-        (False, True, True, None),  # an agent's request: the link signs in, no agent gets it
-        (True, False, True, None),  # a client that does not know the step
-        (True, True, False, None),  # no mailbox automation on this device (E-62)
+        (True, True, True, True),
+        (False, True, True, False),  # an agent's request: the link signs in, no agent gets it
+        (True, False, True, False),  # a client that does not know the step
+        (True, True, False, False),  # no plan: a manual login (or the automation off) reads no mailbox, E-62/E-78
     ],
 )
-def test_only_a_persons_extended_relay_on_a_device_of_the_mailbox_automation_reads_the_mail(
-    person: bool, extended: bool, automation: bool, found: str | None
+def test_only_the_relay_of_a_persons_automatic_login_reads_the_mail(
+    person: bool, extended: bool, planned: bool, found: bool
 ) -> None:
-    flow = SimpleNamespace(
-        request=SimpleNamespace(person=person),
-        context=SimpleNamespace(config=SimpleNamespace(login_automation=automation)),
-    )
-    plan = Plan(BOX, "plan@x.example")
-    got = requests._relay_mailbox(flow, plan, None, extended=extended)  # type: ignore[arg-type]
-    assert got == ((BOX, "plan@x.example") if found == "plan" else None)
+    flow = SimpleNamespace(request=SimpleNamespace(person=person))
+    plan = Plan(BOX, "plan@x.example") if planned else None
+    got = requests._relay_mailbox(flow, plan, extended=extended)  # type: ignore[arg-type]
+    assert got == ((BOX, "plan@x.example") if found else None)
 
 
-def test_the_relay_reads_the_own_mailbox_of_the_record_with_its_address() -> None:
-    flow = SimpleNamespace(
-        request=SimpleNamespace(person=True), context=SimpleNamespace(config=SimpleNamespace(login_automation=True))
-    )
-    stored = requests.Stored("rec@x.example", (BOX, "box@x.example"))
-    assert requests._relay_mailbox(flow, None, stored, extended=True) == (BOX, "rec@x.example")  # type: ignore[arg-type]
-    without = requests.Stored(None, (BOX, "box@x.example"))
-    assert requests._relay_mailbox(flow, None, without, extended=True) == (BOX, "box@x.example")  # type: ignore[arg-type]
-    assert requests._relay_mailbox(flow, None, requests.Stored("a@x.example", None), extended=True) is None  # type: ignore[arg-type]
+def test_the_watch_announces_itself_only_once_it_holds_the_turn_and_keeps_it_after_it_ends() -> None:
+    """2026-12-23 (Review 2): while another login of the mailbox holds its turn, the watch tells its person nothing yet
+    (nobody is asked for a mail before the device reads for them); a cancelled watch gives the turn up only
+    `mail_turn_hold` later, longer than the mail server's date slack of the next login's window."""
+    sent: list[dict[str, Any]] = []
+    flow = SimpleNamespace(respond=lambda body, **_kw: _record(sent, body), context=None, id="req-1")
+    opts = dataclasses.replace(FAST, mail_turn_hold=0.2, mail_poll=0.01)
+    released: list[float] = []
+
+    def nothing(*_a: Any, **_k: Any) -> str | None:
+        return None
+
+    async def main() -> None:
+        loop = asyncio.get_running_loop()
+        lock = automation.mail_lock(BOX)
+        await lock.acquire()  # another login holds the turn
+        original = (mailcode.newest_link, mailcode.newest_code)
+        mailcode.newest_link = mailcode.newest_code = nothing  # type: ignore[assignment]
+        try:
+            task = asyncio.create_task(
+                requests._read_mail(flow, "https://x.example/oauth/authorize", BOX, "a@x.example", opts)  # type: ignore[arg-type]
+            )
+            await asyncio.sleep(0.05)
+            assert sent == []  # no promise while the turn is another's
+            lock.release()
+            await asyncio.sleep(0.05)
+            assert sent == [{"step": "mail", "watching": True}]
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            ended = loop.time()
+            assert lock.locked()  # the turn is still held right after the watch ended
+            await lock.acquire()
+            released.append(loop.time() - ended)
+            lock.release()
+        finally:
+            mailcode.newest_link, mailcode.newest_code = original  # type: ignore[assignment]
+
+    asyncio.run(main())
+    assert released[0] >= 0.15
+
+
+async def _record(sent: list[dict[str, Any]], body: dict[str, Any]) -> None:
+    sent.append(body)
+
+
+def test_the_helper_sandbox_observes_a_page_without_a_picture_or_a_result() -> None:
+    """The helper may take no picture (`image` null) and the script may give no value: `observe` answers `null` and no
+    picture, and the check then takes the picture apart (`HumanCheck.show`)."""
+
+    async def run(payload: bytes) -> ShellResult:
+        return ShellResult(0, answer(result=None, image=None), False)
+
+    async def release() -> None:
+        return None
+
+    async def main() -> tuple[str, Picture | None]:
+        return await HelperSandbox(run, release).observe("CLASSIFY")
+
+    assert asyncio.run(main()) == ("null", None)
+
+
+def test_a_round_without_a_picture_takes_the_picture_apart() -> None:
+    class Blind(Scripted):
+        def __init__(self, pages_: list[str]) -> None:
+            super().__init__(pages_, picture=SHOT)
+            self.pictures = 0
+
+        async def picture(self) -> Picture | None:
+            self.pictures += 1
+            return Picture(960, 600, b"\xff\xd8" + bytes([self.pictures]))
+
+        async def observe(self, script: str) -> tuple[str, Picture | None]:
+            return self.pages[self.index], None
+
+    flow = Flow([None, follow({"click": {"x": 0.1, "y": 0.25}})])
+    box = Blind([page("challenge"), page("email")])
+    assert check_human(flow, box) == ["verified"]
+    assert box.pictures == 2  # the first picture, then the one of the round whose look brought none
+    assert [body["step"] for body in flow.sent if "step" in body] == ["verify", "verify"]
 
 
 def test_the_log_names_the_page_that_ended_the_check() -> None:
@@ -1110,6 +1178,52 @@ def test_the_link_of_the_newest_sign_in_mail() -> None:
         imap_factory=lambda *_a, **_k: imap,
     )
     assert found == link
+
+
+def addressed(text: str, header: str, value: str) -> bytes:
+    """A sign-in mail with one recipient header."""
+    message = EmailMessage()
+    message["From"] = "Claude <no-reply@mail.anthropic.com>"
+    message[header] = value
+    message.set_content(text)
+    return message.as_bytes()
+
+
+def test_with_a_recipient_only_a_mail_addressed_to_it_counts() -> None:
+    """2026-12-23 (Review 2): a mailbox that serves several addresses holds the sign-in mails of each; the relay's
+    watch takes only the mail of its login's address, so it never hands another login's link to its person."""
+    link = "https://claude.example/magic-link#mine"
+    mine = addressed(f"Sign in: {link}", "To", "Tessa <TESSA@example.test>")
+    alias = addressed("Sign in: https://claude.example/magic-link#theirs", "To", "hugo@example.test")
+    pattern = automation.magic_pattern("https://claude.example/oauth/authorize")
+
+    def found(*mails: bytes, recipient: str | None = "tessa@example.test") -> str | None:
+        imap = Imap({"INBOX": list(mails)})
+        return mailcode.newest_link(
+            BOX,
+            0.0,
+            pattern=pattern,
+            mail_from="mail.anthropic.com",
+            imap_factory=lambda *_a, **_k: imap,
+            recipient=recipient,
+        )
+
+    assert found(mine, alias) == link  # the newer mail is the alias's: skipped
+    assert found(alias) is None
+    assert found(mine, alias, recipient=None) == "https://claude.example/magic-link#theirs"  # without: as before
+    for header in ("Cc", "Delivered-To", "X-Original-To"):
+        assert found(addressed(f"Sign in: {link}", header, "tessa@example.test")) == link
+    code = addressed("Your login code is 123456.", "To", "hugo@example.test")
+    assert (
+        mailcode.newest_code(
+            BOX,
+            0.0,
+            mail_from="mail.anthropic.com",
+            imap_factory=lambda *_a, **_k: Imap({"INBOX": [code]}),
+            recipient="tessa@example.test",
+        )
+        is None
+    )
 
 
 @pytest.mark.parametrize("failing", ["select", "search", "fetch"])

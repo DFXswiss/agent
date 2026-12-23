@@ -29,12 +29,13 @@ and stores nothing.
   the final `{step:"done", email}` names the mailbox address the subscription signed in with. When the automation is
   switched off, the extra is missing or a page is not as expected, the flow falls back to the relay with
   `{step:"authorize", url, automation:"failed"}` (the web shows `login_automation_failed`).
-- The relay's mail (the fall-back of 2026-12-22, `_relay_mailbox`, `_watch_mail`): when the full login of a person's
-  `extended` request relays and the subscription has its own mailbox (or the automatic login's plan one), the device
-  says so (`{step:"mail", watching:true}`), reads the sign-in mail the person asks for in their own browser from that
-  mailbox and answers `{step:"mail", link}` (else `{step:"mail", code}`), and stores the login only for that
-  mailbox's address (`token_invalid` for another account, e.g. the person's own one in that browser). The person needs
-  neither the mailbox nor its password.
+- The relay's mail (the fall-back of 2026-12-22, `_relay_mailbox`, `_watch_mail`): when the automatic full login of
+  a person's `extended` request falls back to the relay, the device reads the mailbox of its plan for the person: once
+  it holds the mailbox's turn it says so (`{step:"mail", watching:true}`), reads the sign-in mail addressed to the
+  login's address that the person asks for in their own browser and answers `{step:"mail", link}` (else
+  `{step:"mail", code}`), and stores the login only for that address (`token_invalid` for another account, e.g. the
+  person's own one in that browser). The person needs neither the mailbox nor its password; a manual login reads no
+  mailbox.
 
 Failures end with `{step:"failed", code}`: `timeout`, `login_cli_failed`, `code_invalid`, `token_invalid`,
 `credential_missing`, `upstream_error`, `upstream_unreachable` (`contracts/requests/objects.json`); a malformed root or
@@ -481,85 +482,85 @@ async def _plan(flow: Flow, wanted: Mapping[str, object], stored: Stored | None)
     return Plan(mailbox, str(email), account if isinstance(account, dict) else None)
 
 
-def _relay_mailbox(
-    flow: Flow, plan: Plan | None, stored: Stored | None, *, extended: bool
-) -> tuple[Mailbox, str] | None:
+def _relay_mailbox(flow: Flow, plan: Plan | None, *, extended: bool) -> tuple[Mailbox, str] | None:
     """The mailbox the device reads the sign-in mail of a relay from, with the address the login must be for (the
-    fall-back of 2026-12-22): only for a client that knows the step `mail` (`extended`), a person's request (never an
-    agent's: the link signs in), a subscription with its own mailbox (or the mailbox of the automatic login's plan) and
-    the mailbox automation of §11.3 switched on (`LOGIN_AUTOMATION`; a device with it off reads no subscription's
-    mailbox, E-62). None otherwise: the relay runs as before, and the device announces no watch."""
-    if not extended or not flow.request.person or not flow.context.config.login_automation:
+    fall-back of 2026-12-22): only the relay an automatic login of §11.3 fell back to (its `plan`: the mailbox
+    automation already reads that mailbox, so the device gains no function, E-62/E-78; a manual login reads no
+    mailbox), for a client that knows the step `mail` (`extended`) and a person's request (never an agent's: the link
+    signs in). None otherwise: the relay runs as before, and the device announces no watch."""
+    if plan is None or not extended or not flow.request.person:
         return None
-    if plan is not None:
-        return plan.mailbox, plan.email
-    if stored is not None and stored.mailbox is not None:
-        return stored.mailbox[0], stored.email or stored.mailbox[1]
-    return None
+    return plan.mailbox, plan.email
 
 
-async def _watch_mail(flow: Flow, url: str, mailbox: Mailbox, opts: LoginOptions, since: float) -> None:
+async def _watch_mail(flow: Flow, url: str, mailbox: Mailbox, recipient: str, opts: LoginOptions) -> None:
     """The relay's sign-in mail for the person (the fall-back of 2026-12-22): the person opens the link in their own
-    browser and asks the provider for the mail there; the device reads the subscription's own mailbox every
-    `mail_poll` seconds - INBOX only, the provider's sender, received after the link went out and after the watch got
-    the mailbox's turn (`mailcode`) - and answers `{step: "mail", link}` with the sign-in link of the newest such mail,
-    else `{step: "mail", code}` with its code. The person needs no mailbox and no password; the answer is sealed to the
-    person's own key like every response. It holds the mailbox's turn (`automation.mail_lock`) from then until it found
-    a mail (and `mail_turn_hold` after it), so neither takes the mail of another login of the same mailbox (an alias,
-    or this login's own automation before it fell back); an automatic login of an alias waits meanwhile. It ends with
-    the code's follow-up (cancelled).
+    browser and asks the provider for the mail there. The watch first takes the mailbox's turn (`automation.mail_lock`)
+    and only then tells the person (`{step: "mail", watching: true}`), so nobody is asked for a mail before this
+    device reads for them. It then reads the subscription's own mailbox every `mail_poll` seconds - INBOX only, the
+    provider's sender, addressed to `recipient` (the login's address: another alias of the mailbox is another login's),
+    received after the watch got the turn (`mailcode`, with its 5 s slack of the mail server's clock) - and answers
+    `{step: "mail", link}` with the sign-in link of the newest such mail, else `{step: "mail", code}` with its code.
+    The person needs no mailbox and no password; the answer is sealed to the person's own key like every response.
+    The turn is given up `mail_turn_hold` after the watch ends - a mail found, the code's follow-up (cancelled) or a
+    failure -, longer than that slack, so a later login of the mailbox never takes a mail of this one's.
     A mailbox that cannot be read is logged once (`relay_mail_unreadable`) and read again; any other failure ends the
     watch with `relay_mail_failed reason=<class>` and never the relay itself (the person can still paste a code)."""
     try:
-        await _read_mail(flow, url, mailbox, opts, since)
+        await _read_mail(flow, url, mailbox, recipient, opts)
     except Exception as error:  # the watch is a help: its failure never ends the login
         _line(flow, f"relay_mail_failed reason={type(error).__name__}")
 
 
-async def _read_mail(flow: Flow, url: str, mailbox: Mailbox, opts: LoginOptions, since: float) -> None:
+async def _read_mail(flow: Flow, url: str, mailbox: Mailbox, recipient: str, opts: LoginOptions) -> None:
     lock = automation.mail_lock(mailbox)
-    pattern = automation.magic_pattern(url)
-    warned = False
     await lock.acquire()
-    held = True
-    # the window starts when this watch holds the turn, never before (Review 2 of 2026-12-22): a mail another login
-    # of the mailbox took - an alias, or this login's own automation just before it fell back - was received before
-    # the turn came free (`mail_turn_hold` after its read, longer than the mail's date slack), so it is never handed on
-    since = max(since, time.time())
     try:
-        while True:
-            try:
-                link = await asyncio.to_thread(
-                    mailcode.newest_link,
+        await _poll_mail(flow, mailbox, recipient, automation.magic_pattern(url), opts, since=time.time())
+    finally:
+        # a turn given up at once would let the next login of the mailbox read within the slack of this one's window
+        asyncio.get_running_loop().call_later(opts.mail_turn_hold, lock.release)
+
+
+async def _poll_mail(
+    flow: Flow, mailbox: Mailbox, recipient: str, pattern: re.Pattern[str], opts: LoginOptions, *, since: float
+) -> None:
+    """The watch while it holds the turn: announce it, then read until a mail is found (`_watch_mail`)."""
+    await flow.respond({"step": "mail", "watching": True})
+    warned = False
+    while True:
+        try:
+            link = await asyncio.to_thread(
+                mailcode.newest_link,
+                mailbox,
+                since,
+                pattern=pattern,
+                mail_from=opts.mail_from,
+                imap_factory=opts.imap_factory,
+                recipient=recipient,
+            )
+            code = (
+                None
+                if link is not None
+                else await asyncio.to_thread(
+                    mailcode.newest_code,
                     mailbox,
                     since,
-                    pattern=pattern,
                     mail_from=opts.mail_from,
                     imap_factory=opts.imap_factory,
+                    recipient=recipient,
                 )
-                code = (
-                    None
-                    if link is not None
-                    else await asyncio.to_thread(
-                        mailcode.newest_code, mailbox, since, mail_from=opts.mail_from, imap_factory=opts.imap_factory
-                    )
-                )
-            except (imaplib.IMAP4.error, OSError, StoreError):
-                if not warned:
-                    _line(flow, "relay_mail_unreadable")
-                    warned = True
-                link = code = None
-            if link is not None or code is not None:
-                _line(flow, f"relay_mail kind={'link' if link is not None else 'code'}")
-                found = {"step": "mail", "link": link} if link is not None else {"step": "mail", "code": code}
-                await flow.respond(found)
-                held = False
-                asyncio.get_running_loop().call_later(opts.mail_turn_hold, lock.release)
-                return
-            await asyncio.sleep(opts.mail_poll)
-    finally:
-        if held:
-            lock.release()
+            )
+        except (imaplib.IMAP4.error, OSError, StoreError):
+            if not warned:
+                _line(flow, "relay_mail_unreadable")
+                warned = True
+            link = code = None
+        if link is not None or code is not None:
+            _line(flow, f"relay_mail kind={'link' if link is not None else 'code'}")
+            await flow.respond({"step": "mail", "link": link} if link is not None else {"step": "mail", "code": code})
+            return
+        await asyncio.sleep(opts.mail_poll)
 
 
 async def _code(flow: Flow, opts: LoginOptions) -> FollowUp:
@@ -587,14 +588,10 @@ async def _relay(
     flow: Flow, url: str, answer: Mapping[str, object], relay: tuple[Mailbox, str] | None, opts: LoginOptions
 ) -> FollowUp:
     """The relay: the link goes out (`answer`) and the follow-up with the code is awaited; with `relay` the device
-    reads the sign-in mail of the subscription's own mailbox for the person meanwhile (`_watch_mail`) and says so
-    first (`mail {watching: true}`), so a client promises the person the mail only when this device reads it."""
+    reads the sign-in mail of the subscription's own mailbox for the person meanwhile (`_watch_mail`), which says so
+    (`mail {watching: true}`) once it holds the mailbox's turn, so a client promises the person the mail only then."""
     await flow.respond(dict(answer))
-    watch = None
-    if relay is not None:
-        since = time.time()
-        await flow.respond({"step": "mail", "watching": True})
-        watch = asyncio.create_task(_watch_mail(flow, url, relay[0], opts, since))
+    watch = None if relay is None else asyncio.create_task(_watch_mail(flow, url, relay[0], relay[1], opts))
     try:
         return await _code(flow, opts)
     finally:
@@ -631,7 +628,7 @@ async def _login(flow: Flow, session: LoginSession, opts: LoginOptions) -> None:
     if code is None:
         answer = _authorize_answer(url, mode, reason if extended else None)
         # only the full login checks the address the program reports, so only it reads the mail for the person
-        relay = _relay_mailbox(flow, plan, stored, extended=extended) if session.full else None
+        relay = _relay_mailbox(flow, plan, extended=extended) if session.full else None
         target = await _relay(flow, url, answer, relay, opts)
         if relay is not None:
             email = relay[1]  # the login is stored only for the address of the mailbox the device read

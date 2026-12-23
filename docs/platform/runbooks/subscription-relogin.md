@@ -52,6 +52,8 @@ It needs no mailbox access and no password of the person.
    The device reads the sign-in mail from the subscription's own mailbox and shows **Open the sign-in link** in the
    row (or a code to type): open it in the same browser, **Authorize**, and paste the code shown at the end into the
    row.
+   It takes only a mail addressed to the subscription's address, so keep the address the page shows; the row says
+   that the device reads the mailbox only once no other login of the same mailbox is reading it.
 4. **Verify.**
    The row leaves the box with the device's next measurement (normally within a minute); the tile
    `GET /v1/health/subscriptions` counts it as measured.

@@ -284,7 +284,7 @@ def test_the_screen_holds_the_whole_window() -> None:
     """The X screen of the window is taller than the viewport: the browser's bars fit on it, so a person on VNC sees and
     reaches the whole page (with a screen of the viewport's size the window reached 131 pixels below its edge)."""
     source = HELPER.read_text(encoding="utf-8")
-    assert "const SCREEN = { width: VIEWPORT.width, height: 1024 };" in source
+    assert "const SCREEN = { width: 1360, height: 1024 };" in source
     assert "const screenSize = `${SCREEN.width}x${SCREEN.height}x24`;" in source
     assert "const BROWSER_ARGS = ['--disable-blink-features=AutomationControlled'];" in source
     # both starts take the flags: headless (the test machine) and on the display (production, VNC)
@@ -293,6 +293,41 @@ def test_the_screen_holds_the_whole_window() -> None:
         ": ['--no-sandbox', ...BROWSER_ARGS, '--window-position=0,0', "
         "`--window-size=${VIEWPORT.width},${VIEWPORT.height}`],"
     ) in source
+
+
+def test_on_the_display_the_window_fits_its_screen_and_the_page_its_viewport(
+    node_env: dict[str, str], site: str
+) -> None:
+    """2026-12-23 (Review 2): the window the browser gets on the X display, not only the helper's source: it is no
+    larger than its screen (a person on VNC reaches the whole page), the page keeps the viewport the pictures are scaled
+    to, and the browser does not announce itself as remote-controlled. Runs where Xvfb is installed, as in the image."""
+    if not Path("/usr/bin/Xvfb").is_file():
+        _unavailable("Xvfb is not installed (apt-get install xvfb)")
+    base = Path(tempfile.mkdtemp(prefix="wd-", dir="/tmp"))
+    shown = Helper(node_env, base / "state", base / "d.sock")
+    shown.env.pop("WORKVM_BROWSER_DISPLAY", None)
+    try:
+        shown.call("browser_navigate", url=f"{site}/")
+        found = shown.call(
+            "browser_evaluate",
+            snapshot=False,
+            expression="[outerWidth, outerHeight, innerWidth, innerHeight, navigator.webdriver]",
+        )
+        outer_w, outer_h, inner_w, inner_h, driven = json.loads(found["result"])
+        # the page's `screen` is the emulated viewport: the X screen is the one the helper's Xvfb was started with
+        listed = subprocess.run(["pgrep", "-a", "Xvfb"], capture_output=True, text=True, check=False).stdout
+        sizes = re.findall(r":99 -screen 0 ([0-9]+)x([0-9]+)x24", listed)
+        assert sizes, listed
+        screen_w, screen_h = (int(value) for value in sizes[0])
+        assert (screen_w, screen_h) == (1360, 1024)
+        assert outer_w <= screen_w
+        assert outer_h <= screen_h
+        assert outer_h > inner_h  # a real window with its bars, on the display
+        assert (inner_w, inner_h) == (1280, 800)
+        assert driven is False
+    finally:
+        shown.stop()
+        shutil.rmtree(base, ignore_errors=True)
 
 
 def test_select_and_click_in_a_frame_by_ref(helper: Helper, site: str) -> None:
