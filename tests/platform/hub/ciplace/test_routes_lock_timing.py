@@ -44,8 +44,10 @@ from agent_hub.audit.chain import AUDIT_LOCK, verify_chain
 from agent_hub.ciplace import jobs, store
 from agent_hub.features import CI_CHECK_ANYWHERE
 from agent_hub.http import limits, timing
+from agent_hub.scheduler import load
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.ciplace.test_routes import FULL, linked, scene
+from tests.platform.hub.ciplace.test_routes_timing import FIGURES
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.github.test_head_read_installation_lock_timing import HOLD_SECONDS, Holder, _while_held
 from tests.platform.hub.tasks.support import Desk
@@ -256,15 +258,20 @@ def caught_up(desk: Desk, start: int) -> None:
 
 @pytest.mark.timing
 @pytest.mark.timeout(600)
+@pytest.mark.parametrize("free", ["off", "on"])
 def test_the_routes_and_the_job_wait_for_no_audit_lock_of_another_transaction(
-    scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, free: str
 ) -> None:
+    """Also with the switch `placement_free_figure` (ML-22) in both states: on, the candidates' statement of `room` and
+    of the job's placing reads the stored free figure every device has here, and the order goes by it."""
+    monkeypatch.setitem(load._bound, "placement_free_figure", free == "on")
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
     extra = scene.device(ROOM)
     scene.desk.execute(
         "UPDATE hub.device SET features = array_append(array_remove(features, %s), %s)", store.FEATURE, store.FEATURE
     )
+    scene.desk.execute(FIGURES)
     devices = {scene.room.id: scene.room, extra.id: extra}
     with scene.desk.hub.pool.connection() as connection:
         found = connection.execute("SELECT coalesce(max(seq), 0) FROM hub.audit").fetchone()

@@ -22,7 +22,7 @@
   "hub/centralbuilds/test_device_state_timing.py": 31.9,
   "hub/centralbuilds/test_loop_timing.py": 14.4,
   "hub/centralbuilds/test_routes_timing.py": 28.7,
-  "hub/ciplace/test_routes_lock_timing.py": 30.0,
+  "hub/ciplace/test_routes_lock_timing.py": 60.0,
   "hub/ciplace/test_routes_timing.py": 30.0,
   "hub/contexts/test_core_pull_read_timing.py": 3.3,
   "hub/contexts/test_merge_obligations_timing.py": 137.9,

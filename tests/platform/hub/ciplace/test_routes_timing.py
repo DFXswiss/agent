@@ -31,6 +31,11 @@ placement lock (`job unplaced`: `TRIES` new requests ended `gone` `unplaced` by 
 does with a request past `store.UNPLACED_AFTER` whose lock stayed held, and with every request while the switch is off;
 Review 2 defects 1 and 3).
 
+Every device has a stored free figure (`FIGURES`). The calls that read the candidates run with the switch
+`placement_free_figure` (ML-22) in both states (`STATES`, the figures named `[off]` and `[on]`): `room` in each, the
+first `job place` in the first, and the second `job place`, `job refused` and `job lost targets` in the second. On, the
+candidates' statement also reads the figure and the placed sessions' work VMs, and the order goes by the figure.
+
 The statements: `store.device_orders` of a device (`ci_placements` of its desired state) and the occupancy of every
 device (`occupancy.counts`, which counts the open placements since ML-20), each read by its index.
 """
@@ -47,7 +52,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.ciplace import jobs, store
-from agent_hub.scheduler import occupancy
+from agent_hub.scheduler import load, occupancy
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.capacity.test_work_start_timing import ROOMY, _estate
 from tests.platform.hub.centralbuilds.test_routes_timing import AUDIT_ROWS, SEED_AUDIT
@@ -90,6 +95,11 @@ FROM s, d, generate_series(1, %(count)s * cardinality(d.a)) i
 """
 """The open placements of every other device: half placed, half running, each running one claimed (`started_at`, as
 `store.report` writes it) after its device's capacity sample, so the room rule counts every one of them."""
+FIGURES = "UPDATE hub.device SET free_milli = mod(abs(hashtext(id::text)), 1000), free_binding = 'disk'"
+"""Every device a stored free figure (ML-22), so with the switch `placement_free_figure` on the candidates' statement
+reads it and the order goes by it (`core.free_ordered`); with the switch off nothing reads it."""
+STATES = ("off", "on")
+"""The switch `placement_free_figure` (ML-22): `room` and the job's placing read the candidates in both states."""
 
 
 def _mains(desk: Desk) -> list[str]:
@@ -137,6 +147,7 @@ def _seeded(desk: Desk, fleet: Fleet, migrated_db: HubDatabase) -> tuple[list[st
         connection.execute("ANALYZE hub.ci_placement, hub.device, hub.pr_link, hub.audit")
     for device in roomy.values():
         desk.online(device, ROOMY)
+    desk.execute(FIGURES)  # after the reports of the devices with room, which store no figure of their own
     quiet(migrated_db, *SEEDED, "hub.ci_placement", "hub.audit")
     return mains, roomy
 
@@ -180,13 +191,20 @@ def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volum
     def job(name: str) -> int:
         return _job(hub, figures, name)
 
-    rooms = at_hub("room", lambda index: post("/room", {"session_id": mains[index], "cpus": 2}))
-    assert all(answer == {"room": True} for answer in rooms)
+    def switched(state: str) -> str:
+        """The switch `placement_free_figure` as `state` names it; the suffix of the figures."""
+        monkeypatch.setitem(load._bound, "placement_free_figure", state == "on")
+        return f" [{state}]"
+
+    for state in STATES:
+        rooms = at_hub("room" + switched(state), lambda index: post("/room", {"session_id": mains[index], "cpus": 2}))
+        assert all(answer == {"room": True} for answer in rooms)
+    opening, closing = STATES
     stored = at_hub("place", lambda index: placed(index, 1000 + index))
     assert all(answer["state"] == "requested" and answer["target_id"] is None for answer in stored)
     again = at_hub("place, repeated", lambda index: placed(index, 1000 + index))
     assert again == stored
-    assert job("job place") == TRIES
+    assert job("job place" + switched(opening)) == TRIES
     first = [post("/poll", {"ids": [answer["id"]]})["placements"][0] for answer in stored]
     assert all(answer["state"] == "placed" and answer["target_id"] in roomy for answer in first)
     at_hub("poll", lambda index: post("/poll", {"ids": [first[index]["id"]]}))
@@ -204,9 +222,9 @@ def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volum
         ),
     )
     assert all(answer["state"] == "ended" for answer in ended)
-    # unmeasured: the checks the next paths use, placed by the job
+    # the checks the next paths use, placed by the job with the switch in its other state
     requests = [placed(index, 2000 + index)["id"] for index in range(TRIES)]
-    assert job("job place") == TRIES
+    assert job("job place" + switched(closing)) == TRIES
     second = post("/poll", {"ids": requests})["placements"]
     refused = at_hub(
         "report refused",
@@ -215,14 +233,14 @@ def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volum
         ),
     )
     assert all(answer["state"] == "requested" for answer in refused)
-    assert job("job refused") == TRIES
+    assert job("job refused" + switched(closing)) == TRIES
     assert all(item["state"] == "placed" for item in post("/poll", {"ids": requests})["placements"])
     cancelled = at_hub("cancel", lambda index: post("/cancel", {"id": second[index]["id"], "reason": "superseded"}))
     assert all(answer["state"] == "ended" for answer in cancelled)
     lost = _lost(hub, desk.wg, scene.device.id, mains, list(roomy))
     polled = at_hub("poll, lost targets", lambda _index: post("/poll", {"ids": lost}))
     assert all(len(answer["placements"]) == store.POLL_MAX for answer in polled)
-    assert job("job lost targets") == store.DUE_MAX
+    assert job("job lost targets" + switched(closing)) == store.DUE_MAX
     after = post("/poll", {"ids": lost})["placements"]
     assert sum(item["state"] == "gone" or item["target_id"] in roomy for item in after) == store.DUE_MAX
     # the end path (Review 2 defects 1 and 3): requests the job ends `unplaced` without the placement lock
