@@ -9639,6 +9639,80 @@
       "read_resource": null,
       "streaming": false,
       "owner": "TASK-TODOS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/ci-starts",
+      "name": "workgroup-ci-starts",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-ci-starts.request.json",
+      "response": "api/workgroup-ci-starts.response.json",
+      "read_resource": "workgroup.ci_starts",
+      "streaming": false,
+      "owner": "CI-START"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/ci-starts",
+      "name": "workgroup-ci-starts-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-ci-starts-post.request.json",
+      "response": "api/workgroup-ci-starts-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "CI-START"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/ci-starts",
+      "name": "device-ci-starts",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-ci-starts.request.json",
+      "response": "api/device-ci-starts.response.json",
+      "read_resource": "device.ci_starts",
+      "streaming": false,
+      "owner": "CI-START"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-starts/{start}",
+      "name": "device-ci-start-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "start": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-ci-start-post.request.json",
+      "response": "api/device-ci-start-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "CI-START"
     }
   ]
 }

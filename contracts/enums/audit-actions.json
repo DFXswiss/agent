@@ -1146,6 +1146,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.ci_starts",
+      "group": "read"
+    },
+    {
       "action": "read.device.launcher_orders",
       "group": "read"
     },
@@ -1422,6 +1426,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.ci_start",
+      "group": "pr"
+    },
+    {
       "action": "pr.release_approval",
       "group": "pr"
     },
@@ -1447,6 +1455,10 @@
     },
     {
       "action": "read.workgroup.merge_requests",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.ci_starts",
       "group": "read"
     },
     {

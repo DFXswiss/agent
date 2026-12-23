@@ -19,6 +19,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, cpus, timeout_seconds, max_bytes) | `check_id` |
 | `budgets` | `budgets`, `apps`, `owners` (ADR-1051) | the hub's shared view of the controller's GitHub budgets |
 | `retry` | - | `retry`: the hub's retry schedule of checks (`ci_retry` of the device state) as it came, or None |
+| `starts` | - | `starts`: the hub's open starts of heavy checks (`ci.starts`; none while its switch is off) |
+| `start_end` | `start_id`, `outcome` (`taken`, `refused`), `reason` | `state`: the hub ended the start once |
 
 - **cpus** (owner rule of 2026-12-14): the size of a CI VM is its number of CPU cores; the sizes and their RAM come only
   from `agent_runner.vm_size`, which reads the catalogue `contracts/vm/packages.json`: a size of the table of the
@@ -158,6 +160,7 @@ from agent_runner.ci.build import SHA as BUILD_SHA
 from agent_runner.ci.build import command as build_command
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
 from agent_runner.ci.github import ARCHIVE_MAX, REF
+from agent_runner.ci import starts as ci_starts
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import SIZE_CODE, CpusInvalid, cpus_of, old_cpus, repo_name
 from agent_runner.ci.setup import SLUG
@@ -585,6 +588,9 @@ class Area:
     placer: Any = None
     """The hub's placement of a check on another device with room (`agent_runner.ci.placed.Placer`, ML-20); None:
     every check runs on this device."""
+    starts: Any = None
+    """The hub's starts of heavy checks (`agent_runner.ci.starts.HubStarts`); None while the device is not enrolled
+    (`starts` and `start_end` are `unknown_op`)."""
 
     def _anywhere(self) -> bool:
         """A check may go to another device: a placer, and the newest device state names `ci_place` true (the switch
@@ -613,11 +619,34 @@ class Area:
             "build": self.build,
             "budgets": self.github_budgets,
             "retry": self.retry,
+            "starts": self.hub_starts,
+            "start_end": self.start_end,
         }
         handler = handlers.get(op)
         if handler is None:
             raise LinkRefused("unknown_op")
         return await handler(body)
+
+    async def hub_starts(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The hub's open starts of heavy checks (`ci.starts.HubStarts.open`); `unknown_op` while the device is not
+        enrolled, `hub_unavailable` when the hub did not answer."""
+        if self.starts is None:
+            raise LinkRefused("unknown_op")
+        return {"starts": await self.starts.open()}
+
+    async def start_end(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """End one of the hub's starts (`ci.starts.HubStarts.end`): `start_id`, `outcome` (`taken`, `refused`) and
+        `reason` (exactly with `refused`); `request_invalid` for another body."""
+        if self.starts is None:
+            raise LinkRefused("unknown_op")
+        ident, outcome, reason = body.get("start_id"), body.get("outcome"), body.get("reason")
+        if not isinstance(ident, str) or ci_starts.START_ID.fullmatch(ident) is None:
+            raise LinkRefused("request_invalid")
+        if outcome not in ci_starts.OUTCOMES or (reason is None) != (outcome == "taken"):
+            raise LinkRefused("request_invalid")
+        if reason is not None and reason not in ci_starts.REASONS:
+            raise LinkRefused("request_invalid")
+        return {"state": await self.starts.end(ident, str(outcome), None if reason is None else str(reason))}
 
     async def github_budgets(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """The controller's GitHub budgets, its App's webhook events and the open pull requests per owner to the hub

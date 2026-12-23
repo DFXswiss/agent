@@ -139,6 +139,10 @@
     "agent_runner.ci.placed": {
       "/v1/device/ci-placements": "execution:CI"
     },
+    "agent_runner.ci.starts": {
+      "/v1/device/ci-starts": "execution:CI",
+      "/v1/device/ci-starts/{}": "execution:CI"
+    },
     "agent_runner.contexts.checkpoint": {
       "/v1/device/contexts/{}/chunks/{}": "execution:session",
       "/v1/device/contexts/{}/commit": "execution:session"

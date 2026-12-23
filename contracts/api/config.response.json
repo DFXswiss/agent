@@ -414,6 +414,10 @@
         "github_mirror_checks_model": {
           "type": "boolean",
           "description": "ADR-2032 package S4: with github_mirror on, the job ghmirror.project also projects the stored check_run, status and workflow_run deliveries into the hub's mirror, which a consumer on the hub reads as the checks of a head; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "ci_start_action": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, \"The comments end\": a member with write rights starts the heavy checks of a pull request head as a platform action (POST /v1/workgroups/{wg}/ci-starts, the CI controller takes it through GET /v1/device/ci-starts); off, the routes answer 404 and the comment /agent-ci run is the only way; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

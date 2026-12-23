@@ -98,6 +98,16 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    a red one keeps blocking the merge (`merge.ran_of`, `merge.checks_state`) until a person orders it again with a
    new comment. A heavy check started so waits for the head's Review 1 comment like before (ADR-655, below); the head
    of a release rule's pull request does not.
+2b. **Start as a platform action** (`_starts`, docs/platform/pull-request-records.md "The comments end"; the hub's
+   switch `ci_start_action`): a member with write rights asks the hub to start heavy checks of a head
+   (`agent_hub.cistart`); the hub checks the rights, the head, the open pull request and the head's Review 1 itself.
+   Once per poll the runner reads the hub's open starts (`starts`); a start of the current head of an open pull
+   request whose names are heavy checks of the base's definition becomes a pending command exactly as a comment's
+   (none: every heavy check) and is ended `taken` at the hub (`start_end`), from where it starts like a comment
+   (`_take_orders`, `_grow`). The hub's end is conditional, so a start applies at most once, also across restarts;
+   one for another head is ended `not_the_head` (or `not_open`) after `START_WAIT_S`, one with a name the definition
+   does not hold as heavy `unknown_check` (`ci.start_ended number=<n> reason=<reason>`). The comment command works
+   unchanged beside it.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -413,6 +423,9 @@ RELEASE_HEAVY = ("staging", "main")
 itself, once per head (ADR-1929, the owner's decision of 2026-12-21): the release a merge into `staging` froze gets its
 full CI before production. Every other release rule (`develop` -> `staging` included) and every other pull request keep
 the manual start of ADR-889 and ADR-902."""
+START_WAIT_S = 300.0
+"""How long a hub's start whose head is not the current head of a listed open pull request stays open before the
+controller ends it (`_starts`): the head may be newer than the poll's list of pull requests, as for a comment."""
 ORDERS_SEEN_MAX = 10_000
 """At most this many handled manual commands are remembered (`Controller.seen`, `Controller.handled`), oldest out
 first."""
@@ -1266,6 +1279,10 @@ class Controller:
     pending: dict[tuple[str, int], tuple[str, set[str]]] = field(default_factory=dict)
     """Manual commands not applied to a followed head yet: `(repository key, number)` -> `(head sha, names)`; kept in
     the ledger."""
+    starts_on: bool = True
+    """The runner reads the hub's starts (`_read_starts`); False once it answers `unknown_op` (an older runner)."""
+    start_seen: dict[str, float] = field(default_factory=dict)
+    """Start ID -> when this start of the controller first saw it open (`_starts`, `START_WAIT_S`)."""
     orphans: list[Orphan] = field(default_factory=list)
     """Heads with open checks an earlier start followed (`LEDGER`) that this start has neither ended (`_settle`) nor
     handed to their head (`_adopt`) yet."""
@@ -1418,6 +1435,7 @@ class Controller:
             self.advanced_at = self.clock()  # the first poll of a start, the longest, ticks after `TICK_S` as well
         complete = True
         listed: list[tuple[Repository, list[Pull]]] = []
+        starts = await self._read_starts()
         for repository in self.config.repositories:
             try:
                 pulls = await self.github.open_pulls(repository)
@@ -1429,6 +1447,7 @@ class Controller:
             listed.append((repository, pulls))
             await self._close_gone(repository, {pull.number for pull in pulls})
             await self._orders(repository, pulls)
+            await self._starts(repository, pulls, starts)
             for pull in pulls:
                 await self._supersede(repository, pull)
             await self._settle(repository, pulls)
@@ -2221,6 +2240,105 @@ class Controller:
         while len(self.handled) > ORDERS_SEEN_MAX:
             del self.handled[next(iter(self.handled))]
         self.log(f"ci.orders_seeded commands={len(found)}")
+
+    async def _read_starts(self) -> list[Mapping[str, Any]]:
+        """The open starts of the hub (step 2b of the module docstring), once per poll through the runner (`starts`);
+        none while the runner cannot read them (`unknown_op`: an older runner, logged once) or the read failed (asked
+        again on the next poll)."""
+        if not self.starts_on:
+            return []
+        try:
+            answer = await self._call("starts")
+        except LinkRefused as refused:
+            if refused.code == "unknown_op":
+                self.starts_on = False
+                self.log("ci.starts_off reason=unknown_op")
+            return []
+        except LinkDown:
+            return []
+        found = answer.get("starts")
+        return [start for start in found if isinstance(start, Mapping)] if isinstance(found, list) else []
+
+    async def _starts(
+        self, repository: Repository, pulls: Sequence[Pull], starts: Sequence[Mapping[str, Any]]
+    ) -> None:
+        """Take the hub's open starts of the repository (step 2b of the module docstring): a start of the current head
+        of an open pull request whose names are heavy checks of the base's definition becomes a pending command exactly
+        as a comment's (`pending`, saved in the ledger at once), and only then is ended `taken` at the hub; a refusal of
+        the hub (another controller ended it, or it expired) takes it back. A start for another head waits
+        `START_WAIT_S` - its head may be newer than this poll's list, as for a comment - and is then ended `refused`
+        `not_the_head`, or `not_open` when the pull request is not open; one that names a check the definition does not
+        hold as heavy is ended `unknown_check`. The hub's conditional end applies a start at most once; a restart that
+        finds it still open adds the same names to the same pending command again, which starts nothing twice."""
+        heads = {pull.number: pull for pull in pulls}
+        now = self.clock()
+        mine = [start for start in starts if start.get("repo") == repository.key]
+        live = {str(start.get("id")) for start in starts}
+        for ident in [ident for ident in self.start_seen if ident not in live]:
+            del self.start_seen[ident]
+        for start in mine:
+            ident, number, sha, names = start.get("id"), start.get("number"), start.get("head_sha"), start.get("checks")
+            if not isinstance(ident, str) or not isinstance(number, int) or not isinstance(sha, str):
+                continue
+            if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+                continue
+            first = self.start_seen.setdefault(ident, now)
+            pull = heads.get(number)
+            if pull is None or pull.head_sha != sha:
+                if now - first >= START_WAIT_S:
+                    await self._end_start(ident, number, "refused", "not_open" if pull is None else "not_the_head")
+                continue
+            if names:
+                heavy = await self._heavy_names(repository, pull)
+                if heavy is None:
+                    continue  # the definition could not be read: asked again on the next poll
+                if any(name not in heavy for name in names):
+                    await self._end_start(ident, number, "refused", "unknown_check")
+                    continue
+            key = (repository.key, number)
+            before = self.pending.get(key)
+            sha_before, names_before = before if before is not None else (sha, set())
+            merged = (set() if sha_before != sha else set(names_before)) | (set(names) or {ALL_HEAVY})
+            self.pending[key] = (sha, merged)
+            self._save_ledger()
+            taken = await self._end_start(ident, number, "taken", None)
+            if taken is False:  # the hub refused the end: another controller took it, or it expired
+                if before is None:
+                    del self.pending[key]
+                else:
+                    self.pending[key] = before
+                self._save_ledger()
+                continue
+            self.log(f"ci.start number={number} checks={len(names) or 'heavy'}")
+
+    async def _heavy_names(self, repository: Repository, pull: Pull) -> set[str] | None:
+        """The names of the heavy checks of the base's definition, None when it could not be read; an invalid
+        definition names none."""
+        read, raw = await self._definition(repository, pull.base_ref)
+        if not read:
+            return None
+        if raw is None:
+            return set()
+        try:
+            return {check.name for check in parse(raw) if check.heavy}
+        except DefinitionError:
+            return set()
+
+    async def _end_start(self, ident: str, number: int, outcome: str, reason: str | None) -> bool | None:
+        """End a start at the hub through the runner (`start_end`): True when the hub confirmed it, False when the hub
+        refused it (ended already, expired, unknown), None when the answer is not known (asked again on the next poll
+        while the hub still lists the start)."""
+        try:
+            await self._call("start_end", start_id=ident, outcome=outcome, reason=reason)
+        except LinkRefused as refused:
+            self.log(f"ci.start_refused number={number} outcome={outcome} code={refused.code}")
+            return None if refused.code == "hub_unavailable" else False
+        except LinkDown:
+            return None
+        self.start_seen.pop(ident, None)
+        if reason is not None:
+            self.log(f"ci.start_ended number={number} reason={reason}")
+        return True
 
     def _take_orders(self, key: tuple[str, int], head: Head) -> None:
         """Copy a pending manual command of `head` into `head.orders`; it stays pending (and in the ledger) until

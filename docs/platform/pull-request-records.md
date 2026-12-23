@@ -435,7 +435,7 @@ Each step is complete in itself and behind its own switch.
   In a repository whose workflows still read review comments, the light checks start on the comment, as today, until the hub decides CI there.
   A repository whose workflows read review comments ends its comments only once the hub decides Ready, CI and merge for it (section "Repositories that run a guard workflow"); its switch is per repository like that of a core repository.
 
-Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, `pull_decision_read`, per repository the end of the comments, per kind of record other than `review` its start, and `pull_records_all_repositories`.
+Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, `pull_decision_read`, `ci_start_action` (the start of heavy checks as a platform action), per repository the end of the comments, per kind of record other than `review` its start, and `pull_records_all_repositories`.
 
 ## What ends when the comments end
 

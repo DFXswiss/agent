@@ -520,6 +520,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "ci_start_action": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
     }
   }
 }
