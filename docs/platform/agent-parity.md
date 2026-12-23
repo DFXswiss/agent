@@ -1259,9 +1259,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: workflows
   - Screen: screens/work-config for the resolutions (WM-19a: the organization's resolutions in the hub's order on their page of the category Organization and its full list,
     added, renamed, moved, archived and restored by an admin through `GET /v1/orgs/{org}/resolutions`, `PUT /v1/orgs/{org}/resolutions/{resolution}`, `POST …/archive`, `POST …/unarchive` and the sealed `resolution.profile`);
-    agent only until the configuration pages of WM-19b for the workflows of an organization with their statuses, transitions and conditions and the workflow a topic uses; behind the feature `work_management`; ADR-906 §1, 06-web.md §12.1c
+    agent only until the configuration pages of WM-19b for the workflows of an organization with their statuses, transitions and conditions and the workflow a topic uses; behind the feature `work_management`; ADR-906 §1, 06-web.md §12.1c;
+    the move of a topic's tasks after a change of its workflow or an archive (inventory V-PR2182: `GET /v1/orgs/{org}/topics/{topic}/workflow/move` and its retry `POST …/workflow/move/retry`, `move_state` of `GET /v1/orgs/{org}/topics/{topic}/work`) is agent only until a page of the topic shows it
   - Command: `workflow list --org --archived`, `workflow show --org --workflow`, `workflow save --org --file --workflow`, `workflow archive --org --workflow`, `workflow unarchive --org --workflow`, `resolution list --org --archived`, `resolution save --org --name --resolution --position`, `resolution archive --org --resolution`, `resolution unarchive --org --resolution`,
-    `topic work --org --topic --workflow`, `topic workflow --org --topic --workflow --map`
+    `topic work --org --topic --workflow`, `topic workflow --org --topic --workflow --map`, `topic move --org --topic --wait`, `topic move-retry --org --topic --wait`
   - State: done
 - Action: task-status
   - Screen: screens/task (the status button of the task page, WM-08: the moves the hub answers for the task now (`GET /v1/tasks/{task}/transitions`),
@@ -1704,6 +1705,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-subtasks-follow
 - Route: `POST /v1/tasks/{task}/follow/retry`
   - Actions: task-subtasks-follow
+- Route: `GET /v1/orgs/{org}/topics/{topic}/workflow/move`
+  - Actions: workflows
+- Route: `POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry`
+  - Actions: workflows
 - Route: `POST /v1/tasks/{task}/mentions`
   - Actions: task-mentions
 - Route: `GET /v1/tasks/{task}/worklogs`

@@ -2076,11 +2076,17 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
     A topic the list does not name uses the built-in default workflow
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/work`
   - Right: org:member
-  - Body / response: → `{topic}`: `topic_work {topic_id, workflow_id|null, keys}`, what the hub holds about a topic (`404` for an unknown topic); `keys {started_by, started_at, adopted}|null` is the start of the topic's keys (§4.6.9, WM-03)
+  - Body / response: → `{topic}`: `topic_work {topic_id, workflow_id|null, keys, move_state}`, what the hub holds about a topic (`404` for an unknown topic); `keys {started_by, started_at, adopted}|null` is the start of the topic's keys (§4.6.9, WM-03); `move_state` `running|done|failed|null` the state of the move of its tasks below (inventory V-PR2182)
 - Endpoint: `PUT /v1/orgs/{org}/topics/{topic}/workflow`
   - Right: org:admin
   - Body / response: `{workflow_id:uuid|null, mapping?:{<status of the old workflow>: <status of the new one>}}` → `{topic}`: the topic uses a live workflow of the organization (`400` at `/workflow_id` otherwise) or, with null, the built-in default workflow.
     A `mapping` entry leads to a live status of the same category of the new workflow (`400` at `/mapping` otherwise)
+- Endpoint: `GET /v1/orgs/{org}/topics/{topic}/workflow/move`
+  - Right: org:member
+  - Body / response: → `{topic_id, move}`: `move {state, requested_at, finished_at|null, attempts, reason|null, moved, pending}|null`, the move of the topic's tasks a change of its workflow or an archive left to the job (below; `null` when the topic never had one, `404` for an unknown topic): `running`, `done`, or `failed` with `reason` `attempts_exhausted`; `moved` the tasks the job moved since it was last taken up, `pending` the tasks of the topic still to move - numbers, never a task
+- Endpoint: `POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry`
+  - Right: org:admin
+  - Body / response: `{}` → `{topic_id, move}`: a `failed` move taken up again for the job under a new generation and the admin who retries (audit `topic.move_retry`); a running or done move is `409 conflict` with `detail.reason` `move_not_failed`, a topic that never had a move `404`
 - Endpoint: `GET /v1/tasks/{task}/transitions`
   - Right: task:read
   - Body / response: → `{task_id, workflow_id|null, category, status_id|null, transitions:[{transition_id|null, to_status_id|null, category, blocked_by:[{condition, field|null}]}]}`: the moves the task may take now, from its final status (`status_id`; a task whose move waits for the job is answered in the status the move takes it to)
@@ -2142,17 +2148,19 @@ A request that archives a status may name
 `move_to`, a live status of the same category; else the default status of the category takes over.
 The hub stores
 who takes over with the archived status, archives the live transitions from and to it in the same transaction and
-moves the tasks that hold it - also the tasks the admin cannot read or write.
+records the move of the tasks that hold it - also the tasks the admin cannot read or write.
 A topic given another workflow hands
 its tasks over the same way: `mapping`, stored with the topic, names the status that takes over, a status it does not
 name is taken over by the default status of its category.
-**A move is bounded:** one transaction moves at most 2000
-tasks.
-The request moves its share; the hub job `workflows.moves` (every 5 s, at most five steps of 2000 tasks per
-pass, each step its own transaction) moves the rest from what the rows store, also after a restart and whatever the
-feature switch says.
+**The request moves no task** (inventory V-PR2182): it records one running move per topic concerned, which `GET
+…/topics/{topic}/workflow/move` answers; the hub job `workflows.moves` (every second, steps of at most 200 tasks,
+each its own transaction with a pause after it) moves the tasks from what the rows store, also after a restart and
+whatever the feature switch says.
+A change while the topic's move runs adds its statuses to it.
+A step that fails five times in a row ends the move `failed`; a new change or the retry takes it up again.
 Until its step a task still names the status that went - an archived status, or a status of the
-topic's former workflow -, which takes no new task.
+topic's former workflow -, which takes no new task; that happens only while a move of its topic that names the status
+runs or failed, and the topic's read says so (`move_state`).
 **Where a waiting task goes is fixed by the stored configuration
 alone** and is where a move of every change in one go had taken it, also when further changes come before the job
 (ADR-906 §1, "The invariant of a move that waits"): a status that goes takes over every stored successor and every
@@ -2168,8 +2176,8 @@ stays archived may be sent back with its stored `move_to` (the body is the whole
 `400`.
 Each moved task gets one audit row `task.fields` `{status_id, from_status_id, cause}` (`cause`
 `status_archived` or `workflow_change`) with the admin of the change as its actor, and its `task` frame; a move tells
-no watcher (unlike a status change through the fields route, which tells `task.status`: the notifications of work
-management below).
+no watcher and runs no automation rule (unlike a status change through the fields route, which tells `task.status`:
+the notifications of work management below); a status a person or a rule gives a waiting task meanwhile is kept.
 The answer names no task and no number of tasks.
 A task's category never changes by configuration.
 

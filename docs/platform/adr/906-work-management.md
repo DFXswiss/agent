@@ -307,6 +307,48 @@ the contract changes `contracts/changes/WM-02.md`).
   A seeded
   property test compares random sequences of these changes and of single steps of the job with a model that moves
   at once (`tests/platform/hub/workflows/test_final_status.py`).
+- **Amendment of 2026-12-23: the request moves no task** (inventory V-PR2182, pull request #2190; the owner's standing
+  rule: every request stays within 100 ms, longer work leaves the request path and its state is answered through the
+  Agent API, no raised limit, no recorded violation).
+  The request's share of 2,000 tasks took a change of a topic's workflow about 1.3 s and an archive of a status about
+  1.5 s at 100,000 tasks of the topic.
+  1. **The request records, the job moves.**
+     Both requests store where the tasks go as before (`move_to`, the topic's `mapping`) and record, in their own
+     transaction, one running move per topic concerned (`hub.topic_move`, migration `20261223082311_topic_move`): the
+     statuses whose tasks of the topic are still to move.
+     An archive records it for every topic that uses the workflow and has a task in a status it archives; a change of a
+     topic's workflow for the statuses of the old configuration its tasks hold (one probe of the index
+     `task_topic_status` per status, migration `20261223082312_task_topic_status`, built concurrently).
+     The job `workflows.moves` (`agent_hub.workflows.moves`) takes the due move, the organization's lock of the
+     configuration, the move's row, then at most 200 tasks of its first status, moves them to their final status with
+     one append of their audit rows and one read of their frames, and pauses; a status without a task leaves the list,
+     an empty list ends the move `done`.
+     The global scan of the job before (every task of every topic) is gone: the job reads only the recorded moves.
+  2. **What readers see.**
+     A task holds a status its topic's workflow does not have as a live one only while a move of its topic that names
+     that status runs or failed - the request writes the move in the transaction of the change, and the trigger
+     `task_workflow_status` keeps every other write valid; the property test checks it after every operation.
+     The task's category never changes, its moves and its board column start from its final status as before, and the
+     topic's read says that the move runs (`move_state` of `GET /v1/orgs/{org}/topics/{topic}/work`); the move's own
+     read (`GET /v1/orgs/{org}/topics/{topic}/workflow/move`, `org:member`) answers its state, the tasks moved and the
+     tasks still to move (numbers, never a task).
+  3. **A second change** while the move runs is taken: it adds its statuses to the one move of the topic under the
+     next `generation`, and every step moves by the configuration as it is then, which is where a move of both changes
+     in one go ends.
+     The two changes that had no clean rule stay refused with `moving`.
+  4. **Failures and the retry.**
+     Every failed step is rolled back; after five in a row (backoff 1, 2, 4, 8 s) the move ends `failed`
+     (`attempts_exhausted`), its tasks where they are.
+     A new change or `POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry` (`org:admin`, audit `topic.move_retry`)
+     takes it up again under a new generation; a failure counts only against the generation it was a step of.
+  5. **Rules and audit** (section 8).
+     The job's audit rows are those the request wrote before - `task.fields` with `status_id`, `from_status_id` and
+     `cause` `status_archived` or `workflow_change`, under the admin of the change - so no rule runs on them, and a
+     status a person or a rule gives a waiting task meanwhile is kept: the task holds a live status then and is no
+     task of the move.
+  6. **Measured** through the served hub at 5,000 and 100,000 tasks of a topic: the change, the archive, the move's read
+     and its retry, and every step of the job, each within 100 ms with every statement (hub-call inventory
+     [M-PR2190](../hub-call-inventory/M-PR2190.md)).
 - **A whole workflow is sent back as it was read:** a status that stays archived may name its stored successor
   again; another successor is refused, because its tasks have theirs already.
 - **Bounds:** 50 live and 200 stored workflows and 20 live and 100 stored resolutions per organization, 30 live and

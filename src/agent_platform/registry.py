@@ -79,6 +79,7 @@ from agent_platform import (
     telegrambot,
     telegramprompt,
     testruns,
+    topicmove,
     vault,
     vmswitch,
     vnc,
@@ -158,6 +159,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     workflows.register,
     issuetypes.register,
     follow.register,
+    topicmove.register,  # after `workflows`: `topic move` joins the group `topic`
     boards.register,
     tasksearch.register,
     taskimport.register,

@@ -668,6 +668,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`task subtasks-follow --wait` and `task subtasks-follow-retry --wait` take 0 to 600 seconds; nothing was "
         "asked. Run it again with a wait in that range."
     ),
+    ("invalid_argument", "move_wait"): (
+        "`topic move --wait` and `topic move-retry --wait` take 0 to 600 seconds; nothing was asked. Run it again with "
+        "a wait in that range."
+    ),
+    ("hub_refused", "move_not_failed"): (
+        "The move of the topic's tasks did not end failed: a running one is being worked by the hub, a done one needs "
+        "nothing; nothing was changed. See its state with `agent-platform topic move --org <org_id> --topic "
+        "<topic_id>`."
+    ),
     ("hub_refused", "follow_not_failed"): (
         "The follow of the task's sub-tasks did not end failed: a running one is being worked by the hub, a done one "
         "needs nothing; nothing was changed. See its state with `agent-platform task subtasks-follow --task "
