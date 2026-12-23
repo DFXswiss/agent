@@ -44,6 +44,8 @@ REASONS = (None, "attempts_exhausted")
 FIELDS = ("state", "requested_at", "finished_at", "attempts", "reason", "moved", "pending", "pending_more")
 PENDING_MAX = 100
 """The tasks still to move the hub counts at most; `pending_more` says that more are left."""
+ATTEMPTS_MAX = 5
+"""The failed steps of a move in a row at which the hub ends it `failed` (`attempts_exhausted`): no answer names more."""
 WAIT_MAX = 600
 """The most seconds `--wait` waits, as the other waits of the tool."""
 POLL_SECONDS = 1.0
@@ -65,6 +67,7 @@ def _checked(found: object) -> dict[str, Any] | None:
         or found["reason"] not in REASONS
         or (found["state"] == "failed") != (found["reason"] is not None)
         or not _count(found["attempts"])
+        or found["attempts"] > ATTEMPTS_MAX
         or not isinstance(found["requested_at"], str)
         or not (found["finished_at"] is None or isinstance(found["finished_at"], str))
         or not _count(found["moved"])
