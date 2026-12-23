@@ -2,8 +2,9 @@
 storage (`agent_hub.records.store.insert_record`) count the open merge blockers of the pull request's head
 (`core_pull.open_blockers`), and the merge executor's assessment (`engine.HubAssessor`, statement `engine._ROW`) and
 the stored decision (`evaluation.decide.decide_switched`, the one path, statements `decide.row_statement` and
-`decide._WRITE`) read that count only while the switch `finding_classes` is on: then an open merge blocker refuses the
-request with `merge_blockers` and is a blocker of `hub.core_pull_decision`; to-dos and hints never hold a merge. Beside
+`decide._WRITE` or `decide._WRITE_GUARDED`) read that count only while the switch `finding_classes` is on: then an
+open merge blocker refuses the request with `merge_blockers` and is a blocker of `hub.core_pull_decision`; to-dos and
+hints never hold a merge. Beside
 the switch `records_decide` (the source of Review 1 and Review 2) each of the four states of both reads its one
 statement, and with both off the statements and the decision are those from before both.
 
@@ -246,7 +247,7 @@ def _in_each_state(scene: Scene, repo: UUID, request: str) -> dict[tuple[bool, b
     for classes, records in STATES:
         asked: list[str] = []
         verdict, _kept, blockers = _decided(scene, repo, _switches(classes, records), asked)
-        read = [sql for sql in asked if sql != decide._WRITE]
+        read = [sql for sql in asked if sql not in (decide._WRITE, decide._WRITE_GUARDED)]
         assessed: list[str] = []
         assessment = _assessed(scene, request, classes=classes, records=records, asked=assessed)
         found[classes, records] = (verdict, blockers, read, assessment.passes, assessment.reasons, assessed)
