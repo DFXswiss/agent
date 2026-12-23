@@ -16,11 +16,13 @@ Every subscription is named by its e-mail address, never by its owner's member n
   person's or the pool's the reader takes from the hub's `owner_id` (an organization the reader knows, a person, none
   for the pool), as the grouping of ADR-754 does. Every other author is ignored.
 
-Where no address can be shown the entry says exactly that with the subscription's ID and the step that repairs it
-(`missing`, the English texts of the web's catalog) and carries `address_missing` with the reason - also `outside`
-for one of the pool where the operator is a member of none of the reader's organizations (nobody can store it there:
-an organization's scope has no key a non-member could seal to), and `unloaded` when the organization it would stand
-in could not be read.
+Where no address can be shown the entry says exactly that with the subscription's ID (`missing`, the English texts of
+the web's catalog) and carries `address_missing` with the reason - also `outside` for one of the pool where the
+operator is a member of none of the reader's organizations (nobody can store it there: an organization's scope has no
+key a non-member could seal to), and `unloaded` when the organization it would stand in could not be read. The
+reasons `none`, `unverifiable` and `unloaded` name the step that repairs them; while the
+writes of `subscription.address` are stopped (ADR-1892 section 6b, stop of 2026-12-23), `admins`, `person`,
+`operators`, `outside` and `program` name none: the address is not stored yet and a coming change stores it.
 """
 
 from __future__ import annotations

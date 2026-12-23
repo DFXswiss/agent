@@ -3,8 +3,10 @@
 // (`subscriptionNames` of `texts.ts`) for every kind of row - one the organization owns, one a person shares, one of
 // the operator's pool, an own record, the second program's login, a token file - as an admin and as a plain member
 // sees it: its e-mail address, sealed for the members by whoever may open the record; where none can be shown, exactly
-// that with the ID and the step that repairs it, never a person's name or "Name not known yet". A member of another
-// organization reads none of it. Every address is invented (example.com).
+// that with the ID - while the writes of the addresses are stopped (stop of 2026-12-23), another owner's subscription
+// and the second program's login name no step, only that the address is not stored yet and a coming change stores it
+// -, never a person's name or "Name not known yet". A member of another organization reads none of it. Every address is
+// invented (example.com).
 import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';

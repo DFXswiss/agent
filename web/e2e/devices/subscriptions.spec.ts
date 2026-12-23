@@ -813,12 +813,23 @@ test('a member sees the subscription another member released for the organizatio
   await page.goto('/subscriptions/all');
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('subscriptions.all')).toContainText(LONG_ADDRESS);
+  // the long address wraps within the owner's row on every viewport of the run (desktop and both phones)
+  expect(await layoutProblems(page)).toEqual([]);
   await page.waitForTimeout(3_000);
   const events = (await api.request('GET', `/v1/scopes/${owner.org}/events?kinds=subscription.address&limit=10`)) as {
     events: unknown[];
   };
   expect(events.events).toHaveLength(0);
 
+  // the member's page read again after the owner's visit: still exactly the sentence, never the address
+  await memberPage.goto('/subscriptions/all');
+  await memberPage.getByTestId('login.submit').click();
+  await memberPage.getByTestId('subscriptions.section').getByTestId('subscriptions.section.toggle').click();
+  await expect(shared).toHaveAttribute('data-key', record);
+  await expect(shared.getByTestId('subscriptions.account.title')).toHaveText(
+    `Address not stored yet (subscription ${record}) – a coming change stores it.`,
+  );
+  expect(await layoutProblems(memberPage)).toEqual([]);
   // its own name stays sealed: the member never reads it
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Team seat');
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText(LONG_ADDRESS);
@@ -1010,6 +1021,8 @@ test("a subscription of the operator's pool: the sentence of its address, also a
   await page.goto('/subscriptions/all');
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('subscriptions.all')).toContainText(LONG_ADDRESS);
+  // the long address wraps within the operator's own row on every viewport of the run (desktop and both phones)
+  expect(await layoutProblems(page)).toEqual([]);
   await page.waitForTimeout(3_000);
   const events = (await operator.request(
     'GET',

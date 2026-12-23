@@ -30,8 +30,10 @@
 //   calls a writer (`syncOwnAddresses`, `orgs.ts` `syncOrgAddresses`); the stored addresses are still read.
 // - The operator's pool reaches organizations the operator is no member of: an organization's scope has no public
 //   key a non-member could seal to (its key is wrapped only for its members, 04-crypto.md section 6), and the hub
-//   takes an event only from a member, so nobody can store the address of such a row there; the row says so with the
-//   step that works - an admin invites the operator, who then opens "My subscriptions" (`outside`).
+//   takes an event only from a member, so nobody can store the address of such a row there (`outside`). Once a
+//   follow-up stores addresses again, the row names the step that works - an admin invites the operator, who then
+//   opens "My subscriptions"; while the writes are stopped it says that the address is not stored yet and a coming
+//   change stores it.
 import { uuid7 } from '../encoding/ids';
 import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';

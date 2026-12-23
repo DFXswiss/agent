@@ -30,7 +30,9 @@ subscription is titled with its e-mail address; "Name noch nicht bekannt" is not
   per record keeps a flood from filling.
 - A pool row in an organization the operator is no member of cannot get an address: an organization's scope has no
   public key a non-member could seal to, and the hub takes events only from members.
-  The row names the step that works (an admin invites the operator).
+  Once a follow-up stores addresses again, the row names the step that works (an admin invites the operator); while
+  the writes of the kind are stopped (ADR-1892 section 6b, stop of 2026-12-23), it says that the address is not
+  stored yet and a coming change stores it.
 
 ## Endpoint (`api/org-subscriptions.*`)
 

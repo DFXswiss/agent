@@ -79,9 +79,9 @@ def test_a_pool_subscription_takes_only_an_operators_address() -> None:
     }
 
 
-def test_a_pool_subscription_where_the_operator_is_no_member_says_who_can_make_it_stored() -> None:
+def test_a_pool_subscription_where_the_operator_is_no_member_says_it_is_not_stored() -> None:
     # Review 1 of pull request 2260 (D3): an organization's scope has no key a non-member could seal to, so the operator
-    # cannot store the address where it is no member; the row names the step that works
+    # cannot store the address where it is no member; while the writes are stopped the row names no step
     class Members:
         def __init__(self) -> None:
             self.principals: dict[str, object] = {ADMIN: object(), MEMBER: object()}
