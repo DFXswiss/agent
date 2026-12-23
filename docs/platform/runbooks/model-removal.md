@@ -119,7 +119,7 @@ What a person must check for this case:
 2. The release record of the production runner devices for the same interval (the release command of [platform-release.md](platform-release.md) section 1, which lives in the operator's infrastructure repository).
 3. Only if one of them ran such a commit, or for STG in its interval above: steps 2 to 4 of section 2 with `('claude-opus-5-6'), ('claude-sonnet-5-6')` and the start `2026-12-22 20:24:04+00`.
 4. Whether a session used one of the two models; the hub's records tell attempted starts, reported states and ordered changes apart from recorded requests:
-   - A session state row carries the session's `model_access` and `model_id` as stored after the transition (`src/agent_hub/sessions/transitions.py:326-338`).
+   - A session state row carries the session's `model_access` as stored after the transition, and its `model_id` in every state except `failed` (`src/agent_hub/sessions/transitions.py:326-338`).
    - `session.agent_starting` is an attempted start: a start can still fail or time out after it (`src/agent_runner/sessions/start.py:364-374`, `src/agent_runner/startguard/reconcile.py:1-23`).
    - `session.working` and `session.idle` are states the runner reported; the first `working` of a start follows the acceptance of its initial prompt (`reconcile.py:4-5`).
    - `session.model_switched` is a change the hub ordered, not a use: `from_model` and `to_model` name its direction, and the cause `model_unavailable` records a wait for an access to the model, with the same model on both sides (`src/agent_hub/models/moves.py:1-19`, `:119-130`).
