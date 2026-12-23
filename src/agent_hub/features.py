@@ -334,6 +334,12 @@ deliveries are stored and fed, never handed to the pull reader, `relay.APP_HOOK_
 owner, and an operator may create an `app` hook (`POST /v1/platform/github-hooks` with `kind` `app` and `app_id`). Off,
 every hook is checked against its own owner as before and an `app` hook cannot be created; a stored `app` hook stays
 stored. No route is behind it."""
+GITHUB_WRITE_ECHO = "github_write_echo"
+"""The echo of the hub's own writes at GitHub, measured in comparison only (ADR-2032 S1b, `agent_hub.github_echo`): on,
+every write the hub sends through the clients of its exits is matched in memory to the webhook delivery the job
+`webhooks.relay` hands on after it, and the textfile shows how long each family's echo takes and how often it is late
+or missing. Off, nothing is recorded and no line is written. It switches no read off and feeds no decision; no route
+and no statement is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -387,6 +393,7 @@ FEATURES = (
     CI_CHECK_ANYWHERE,
     WORK_VM_ANYWHERE,
     GITHUB_HOOK_KINDS,
+    GITHUB_WRITE_ECHO,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

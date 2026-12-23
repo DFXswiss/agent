@@ -17,7 +17,7 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `2026122121300
 - `store_raw`: stores an accepted delivery of any event completely, in the clear, in one statement (ADR-1937 section
   4.4, `hub.github_delivery_raw`): `seq` one above the highest under `RAW_LOCK`, so commit order is `seq` order and the
   relay never passes a row committed later; a known delivery ID is a replay (None). Append-only (E-66).
-- `next_raw`, `advance`: the relay's next stored delivery after its position and the move of that position
+- `next_step`, `advance`: the relay's next stored delivery after its position and the move of that position
   (`hub.github_delivery_relay`, `agent_hub.webhooks.relay`); `relay_lock` keeps two relays from handing one delivery
   on twice, without waiting.
 - `record`: stores a delivery of `deliveries.EVENTS` once in the feed of the platform devices (`seq` one above the
@@ -29,7 +29,8 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `2026122121300
   `agent_hub.pulls.handoff`) per UTC day and event (migration `20261214184152_handoff_failed_count`), and a relayed one
   the relay did not hand to the pull reader on purpose (`HANDOFF_SKIPPED`) per UTC day and reason (`SKIP_REASONS`,
   migration `20261222181539_github_hook_kind`).
-- `next_raw`, `NEXT_RAW`: the relay reads the kind of a stored delivery's hook in the statement that reads the row.
+- `next_step`, `NEXT_RAW`: the relay reads the kind of a stored delivery's hook in the statement that reads
+  the row, and its own position in it as well, also when no row waits (ADR-2032 S1b).
 - `feed`: the deliveries after a `seq` for the platform devices, and the active hooks with their last delivery.
 - `hooks`: the list for an operator (never the secret), its figures read by key (`LISTED_HOOKS`), with each hook's
   kind and an `app` hook's App.
@@ -121,7 +122,7 @@ def body_digest(body: bytes) -> bytes:
 
 @dataclass(frozen=True)
 class Stored:
-    """A stored delivery the relay hands on (`next_raw`): its `seq`, IDs, event, body, time of arrival and the kind of
+    """A stored delivery the relay hands on (`next_step`): its `seq`, IDs, event, body, time of arrival and the kind of
     the hook it came through."""
 
     seq: int
@@ -170,22 +171,31 @@ def relay_lock(connection: Any) -> bool:
 
 
 NEXT_RAW = (
-    "SELECT r.seq, r.delivery_id, r.hook_id, r.event, r.body, r.received_at, COALESCE(h.kind, 'owner')"
-    " FROM hub.github_delivery_raw r LEFT JOIN hub.github_hook h ON h.id = r.hook_id"
-    " WHERE r.seq > (SELECT seq FROM hub.github_delivery_relay WHERE id = 1) ORDER BY r.seq LIMIT 1"
+    "SELECT p.seq, r.seq, r.delivery_id, r.hook_id, r.event, r.body, r.received_at, COALESCE(h.kind, 'owner')"
+    " FROM hub.github_delivery_relay p"
+    " LEFT JOIN LATERAL (SELECT x.seq, x.delivery_id, x.hook_id, x.event, x.body, x.received_at"
+    " FROM hub.github_delivery_raw x WHERE x.seq > p.seq ORDER BY x.seq LIMIT 1) r ON true"
+    " LEFT JOIN hub.github_hook h ON h.id = r.hook_id WHERE p.id = 1"
 )
-"""The relay's next stored delivery with the kind of its hook, in the one statement that reads it (a join on the hook's
-primary key, ADR-2032 S2): the relay decides the hand-off by the kind without a statement of its own. `hook_id` has no
-foreign key, so a row of a hook the hub does not know is relayed as an `owner` hook's, as every row was before."""
+"""The relay's position and its next stored delivery with the kind of its hook, in the one statement that reads them
+(a join on the hook's primary key, ADR-2032 S2): the relay decides the hand-off by the kind without a statement of its
+own, and a pass that finds nothing more still knows the position (the echo of the hub's writes compares it, ADR-2032
+S1b). `hook_id` has no foreign key, so a row of a hook the hub does not know is relayed as an `owner` hook's, as every
+row was before."""
 
 
-def next_raw(connection: Any) -> Stored | None:
-    """The first stored delivery after the relay's position, None when it has handed on every one (`NEXT_RAW`)."""
+def next_step(connection: Any) -> tuple[int, Stored | None]:
+    """The relay's position and the first stored delivery after it, None when it has handed on every one
+    (`NEXT_RAW`)."""
     row = connection.execute(NEXT_RAW).fetchone()
-    if row is None:
-        return None
-    seq, delivery_id, hook_id, event, body, received, kind = row
-    return Stored(int(seq), str(delivery_id), UUID(str(hook_id)), str(event), bytes(body), received, str(kind))
+    if row is None:  # no position row: the migration writes it, so only a broken database lacks it
+        return 0, None
+    position, seq, delivery_id, hook_id, event, body, received, kind = row
+    if seq is None:
+        return int(position), None
+    return int(position), Stored(
+        int(seq), str(delivery_id), UUID(str(hook_id)), str(event), bytes(body), received, str(kind)
+    )
 
 
 def advance(connection: Any, seq: int, now: datetime) -> None:

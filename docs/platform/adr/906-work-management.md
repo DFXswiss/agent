@@ -1133,6 +1133,78 @@ What it settled beyond the decision above:
   "Create", and the sentence of `task.due` (WM-22); the table columns, groups and import columns of the dates (WM-25);
   the trigger "a due day reached" (WM-14).
 
+**Built by WM-22: the timeline, and the dates on the task page and in "Create"** (pull request #2179; the
+specification is 06-web.md §12.1b).
+
+- *What it is.*
+  The view `timeline` of a topic, `/o/:org/topics/:topic/timeline` (`web/src/ui/screens/timeline/topic-views.ts`, the
+  extension point of section 10, "Built by WM-18"), with its full list `/o/:org/topics/:topic/timeline/all` (also with
+  `?parent=<epic>`); the section `dates` of the task page's detail column (`DatesField.tsx`); the start and the due date
+  in the one capture form (`CaptureWork.tsx`, `captureFields`).
+  The client reads WM-09's route `GET /v1/orgs/{org}/topics/{topic}/timeline` and writes the dates with
+  `PUT /v1/tasks/{task}/fields`; it adds no hub route, table, migration, event kind, audit action, notification kind or
+  command, and no hub call changes (agent-parity.md, row `work-timeline`).
+  The sentence of `task.due` that WM-09 named for this package was built by WM-17 already
+  (`web/src/core/notifications/work-kinds.ts`, section 10, "Built by WM-17"); this package adds none.
+- *Settled here because the design left it open.*
+  1. The reader's day is the hub's: the client computes no "today".
+     A read without a period gets the hub's 91 days from
+     the reader's day (WM-09), and the page takes the start of that window as "today" - for the mark on the axis and
+     for "Today", which drops the period from the address again.
+     The read names the reader's zone in `tz` and is made again for the UTC day once the hub refused the zone, as every
+     read of the per-reader object does (`core/work/zone.ts`).
+     Only the newest read of a page writes its answer: each read of the epics or of an epic's children takes a ticket,
+     and an older read answered after a newer one - another period, a read again after a move - or after the page went
+     is dropped.
+     The topic shell already starts anew for another organization or topic (`TopicShell`, WM-18), so both screens
+     are mounted anew then; only a change of `?parent=` keeps the full list mounted, so the full list is keyed by its
+     epic as well and starts again from its first page.
+     The organization and topic part of both screens' keys is a second guard that does not rely on the shell.
+  2. The zooms are a number of days shown at once - weeks 28, months 91 (the hub's default window), quarters 364 - and
+     the period is `?from=` in the address (`?zoom=` for a zoom other than months), so a period is a link.
+     "Earlier" and "Later" page by a whole period; nothing scrolls sideways (C12), also on a phone, where the bars
+     stand below the names.
+  3. The landing page shows the hub's first ten epics by rank (C3) with "Show all {n}" to the full list; an epic's
+     children are closed until asked for (C6) and then show the first ten of the period with "Show all {n} children"
+     to the full list of that epic.
+     The full list reads pages of 100 by the hub's cursor ("Load more"), searches key and title (titles are sealed,
+     D-906-11 case 1) and orders by rank, or by start once every page is read - an order of the pages read so far would
+     look like an order of the whole list.
+  4. A bar has two handles: the one at its start moves the whole bar (both dates by the same days, one write), the one
+     at its end moves the due date.
+     They are the shared drag and drop of WM-06 with the days of the period as its places: Space lifts, the arrows go
+     day by day, Space or Enter drops, Escape puts it back, by pointer and touch the same.
+     A span the hub derives from the children is no date of the epic: it is drawn dashed, has no handle and is changed
+     on the children.
+     A bar shows its drop place with the pending mark until the hub answered; then every page shown is read again, so
+     the spans and the links are the hub's, or the bar stands at its old place with the refusal in words - a start
+     after the due date in its own sentence, every other refusal in the shared one.
+     An item of the drag and drop is named by its task first ("PAY-1 Payments revamp (due date)"), so every shared
+     sentence that starts or ends with it reads right.
+  5. The arrows are drawn between the bars the chart shows, measured where they stand; each row also names its
+     dependencies in words (the link's description), a late one as late, so no arrow is the only way to know one.
+     On a phone, where the bars stand below the names and an arrow would cross them, the words are shown instead of
+     the arrows.
+     The axis names every second Monday in the month view, the months in the quarter view (the period names the
+     years), and every second mark on a phone; each mark is a short line below the names.
+  6. The dates of the task page change in a small form of two native date fields (1900 to 2999), opened by "Change
+     dates"; "Save" sends only what changed, an emptied field clears its date; the form says a start after the due date
+     before it sends anything, and the focus goes back to "Change dates" at once and stays there while the write waits.
+     The capture form takes the two dates in the same write as type and parent, sends none while the start is after the
+     due date, and keeps them when the type changes; the failed write after a capture names the dates as well.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, the two routes are the not-found page, the view is not in the topic's navigation,
+  the task page has no section `dates`, the capture form has no date fields, and nothing of this package is read.
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full list uses the sub-page shell and is entered into the one-place
+  check; both pages are measured by the volume gate (`web/e2e/volume/timeline.spec.ts`; the data set gives the first
+  topic 150 epics with their dates and 100 `blocks` links, `timeline_*` of `scripts/hub_test_volume.py`).
+  They enter the page budget (`HELD`) with the numbers of a run of the volume gate, which only a person starts.
+  The view, its full list and the area `timeline` of the texts load on first use.
+- *Design acceptance.* [design-acceptance/WM-22](../design-acceptance/WM-22/README.md).
+- *Reused and added:* section 13, "Reused and added by WM-22".
+- *Exceptions to the invariants:* none.
+
 ### 6. The query language
 
 **Decision.**
@@ -3513,6 +3585,32 @@ reused element of the web client a file of the package imports it and uses it be
 - New beside an existing element: the header search
   - Existing element: the title search of the task overview (`web/src/ui/screens/tasks/OverviewScreen.tsx`, 06-web.md §5.1a)
   - Its different job: the header search jumps to one task from anywhere (a key, a number) and leads a title to the overview's search; the overview's search filters that page's list
+
+**Reused and added by WM-22** (pull request #2179; places as on its branch).
+
+- Reused: the hub's timeline of WM-09 (`GET /v1/orgs/{org}/topics/{topic}/timeline`), read with the reader's zone `readerZone`, `servedZone`, `markRefused` and `zoneRefused` (`web/src/core/work/zone.ts:36`, `:59`, `:51`, `:41`), its rows and readers stored with `putTasks`, `isTaskRow` and `putListReaders` (`web/src/core/store/slices/tasks.ts:371`, `:249`, `web/src/core/work/reader.ts:67`)
+  - For: the timeline's read, the same zone rule as every read of the per-reader object
+- Reused: the one write of the hub fields `putFields` and `WorkFields` (`web/src/core/tasks/tickets.ts:279`, `:170`), on the task page through `useFieldWrite` (`web/src/ui/screens/task/work/useFieldWrite.ts:20`) with `DetailItem`, `refusedText` and `useTaskWords` (`web/src/ui/screens/task/work/parts.tsx:60`, `:39`, `:17`)
+  - For: the dates of a moved bar, of the section "Dates" and of "Create"; `WorkFields` gains `start_date` and `due_date`
+- Reused: the one drag and drop of WM-06 `useDragDrop`, `DragHandle`, `dropZone`, `PendingMark`, `Refusal`, `RefusalBox`, `Announcer` and `refusalText` (`web/src/ui/work/DragDrop.tsx:146`, `:419`, `:404`, `:738`, `:781`, `:823`, `:733`, `:393`) with `placeOf` and `refusalOf` (`web/src/core/work/dnd.ts:76`, `:84`)
+  - For: moving a bar or its due date, the days of the period as its places; no second behaviour
+- Reused: the shared parts `Progress` (`web/src/ui/work/Progress.tsx:48`), `TaskKey` (`web/src/ui/work/TaskName.tsx:50`), `taskWords` (`web/src/core/work/label.ts:32`),
+  `RowTypeIcon` (`web/src/ui/work/TicketParts.tsx:21`), `useReader` (`web/src/ui/work/hooks.ts:127`), `selectRowsOf` (`web/src/core/work/children.ts:78`), `useOrgView`, `useTitle` and `useTitles` (`web/src/ui/screens/tasks/hooks.ts:28`, `:44`, `:127`)
+  - For: a row of the timeline and of its full list: the key before the title, the type, the overdue state and the progress of the children, the writer's right
+- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:184`), `ToggleGroup` (`web/src/ui/responsive/ToggleGroup.tsx:24`), `FailedRead` (`web/src/ui/screens/task/work/TaskOfPage.tsx:24`)
+  - For: the timeline, its zoom, its failed reads and its full list
+- Reused: the extension point of a topic's views `topicViews` (`web/src/ui/work/topicViews.tsx:51`) with `useTopicView` (`web/src/ui/screens/topics/context.ts:19`),
+  the detail column's `DETAIL_SECTIONS` (`web/src/ui/screens/task/work/DetailColumn.tsx:125`), the capture form `CaptureForm` and `CaptureWork` (`web/src/ui/screens/tasks/CaptureForm.tsx:134`, `web/src/ui/screens/tasks/CaptureWork.tsx:78`) with `captureFields` (`web/src/core/work/capture.ts:75`), the closed list ids `LIST_IDS` (`web/src/core/lists/ids.ts:3`)
+  - For: the view `timeline`, the section `dates`, the dates of "Create" (`captureFields` takes them, `captureDatesProblem` at `web/src/ui/screens/tasks/CaptureWork.tsx:288` holds the capture while they are out of order) and the list id `topic.timeline`
+- Changed: the look of a button and a field of the time section `BUTTON` and `FIELD` (`web/src/ui/screens/task/work/TimeField.tsx:73`, `:75`) are exported, unchanged
+  - For: the section "Dates" in the same look as the section beside it, no copy
+- Added: the calendar days `isDay`, `dayNumber`, `addDays`, `daysBetween`, `weekday`, `formatDay`, `formatMonth`, `fieldDay` and `datesProblem` (`web/src/core/work/days.ts:16`, `:22`, `:33`, `:36`, `:39`, `:42`, `:71`, `:55`, `:62`)
+- Added: the timeline's read and writes `timelineOf`, `timelinePath`, `loadTimeline`, `windowOf`, `movedDates`, `ownDates` and `writeDates` (`web/src/core/work/timeline.ts:109`, `:149`, `:163`, `:193`, `:199`, `:208`, `:214`)
+- Added: the timeline `TimelineScreen`, `useTimelinePage`, `TimelineChart`, `Arrows` and `measureArrows` (`web/src/ui/screens/timeline/TimelineScreen.tsx:248`, `:190`, `:456`, `:989`, `:958`),
+  its parts `shownSpan`, `placeSpan`, `ticksOf` and `spanWords` (`web/src/ui/screens/timeline/TimelineScreen.tsx:111`, `:137`, `:153`, `:168`), its full list `TimelineAllScreen` (`web/src/ui/screens/timeline/TimelineAllScreen.tsx:115`),
+  the discovery files `routes` and `topicViews` (`web/src/ui/screens/timeline/routes.tsx:13`, `web/src/ui/screens/timeline/topic-views.ts:7`), the lazy text area `timeline` (`web/src/core/i18n/lazy/timeline.ts`)
+- Added: the section `DatesSection` (`web/src/ui/screens/task/work/DatesField.tsx:25`)
+- Added: the data of the tests `seedTimeline` (`web/e2e/helpers/work.ts:208`) and of the volume gate `timeline` (`scripts/hub_test_volume.py:1471`)
 
 **Reused and added by WM-11b** (pull request #2056; places as on its branch).
 

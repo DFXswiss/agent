@@ -99,6 +99,8 @@ describe('the views of a topic', () => {
   it('registers the summary as the index and keeps the order, the paths and the features of the views', () => {
     expect(topicViews().map((item) => [item.id, item.path, item.labelKey])).toEqual([
       ['summary', '', 'worknav.view.summary'],
+      // WM-22: the timeline
+      ['timeline', 'timeline', 'worknav.view.timeline'],
     ]);
     const views = topicViews({
       'b.ts': { topicViews: [view('board', 20, 'board'), view('reports', 20, 'reports', { feature: 'other' })] },

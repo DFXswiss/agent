@@ -88,7 +88,7 @@ import httpx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from agent_hub import github_calls
+from agent_hub import github_calls, github_echo
 from agent_hub.dfx_app import boundary
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
@@ -502,7 +502,9 @@ class DfxAppProvider:
                         raise DfxAppError("invalid_answer", answer.status_code)
                     if time.monotonic() > deadline:
                         raise DfxAppError("timeout")
-                return answer.status_code, answer.headers, bytes(body)
+                read = bytes(body)
+                github_echo.ECHO.read(answer, read)  # a write's answer, read, to the echo of ADR-2032 S1b; never raises
+                return answer.status_code, answer.headers, read
         except httpx.TimeoutException:
             raise DfxAppError("timeout") from None
         except httpx.TransportError:
