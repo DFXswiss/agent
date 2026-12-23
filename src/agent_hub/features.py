@@ -287,9 +287,22 @@ GITHUB_DELIVERY_LEDGER = "github_delivery_ledger"
 """The ledger of GitHub's deliveries (ADR-2032 package S1, W3 of ADR-1937, `agent_hub.deliveryledger`): the job
 `deliveryledger.compare` compares the list of deliveries of every App webhook the hub may list with the stored
 deliveries every 30 seconds and writes `hub.gh_hook_health` and `hub.gh_delivery_gap`, and the route
-`GET /v1/platform/github-mirror` shows them; it asks GitHub for nothing again (the redelivery is S1c's), so its
-activation beyond the development hub follows S1c (plan section 8, S1). Off, the job sends nothing and writes nothing,
-and the route does not exist; the rows written while it was on stay stored."""
+`GET /v1/platform/github-mirror` shows them; by itself it asks GitHub for nothing again - the redelivery is the switch
+`github_delivery_redelivery` (S1c). Off, the job sends nothing and writes nothing, and the route does not exist; the
+rows written while it was on stay stored."""
+GITHUB_DELIVERY_REDELIVERY = "github_delivery_redelivery"
+"""The redelivery of the deliveries the ledger found missing (ADR-2032 package S1c, `agent_hub.deliveryledger.ledger`,
+step 5): while `github_delivery_ledger` is on too, each pass of the job `deliveryledger.compare` asks GitHub to send a
+missing delivery again (`POST /app/hook/deliveries/{id}/attempts`), bounded per pass, per hour and per gap, and records
+each ask in `hub.gh_redelivery`. Off, the job asks nothing, as in S1a, and a gap closes `stored` only through a
+person's redelivery or `expired` after GitHub's three days; the gaps' due times stay stored. No route is behind it."""
+GITHUB_OWNER_HOOK_LEDGER = "github_owner_hook_ledger"
+"""The owners' webhooks of open decision O-3 of ADR-2032 (`agent_hub.deliveryledger.sources.organization_hooks`):
+while `github_delivery_ledger` is on too, the job `deliveryledger.compare` lists, once an hour, the webhooks of the
+organization the App "DFX Agent" is installed on that post to this hub, with a token of the organization permission
+"Webhooks" at write, and compares their lists of deliveries like an App's (and asks their redelivery while
+`github_delivery_redelivery` is on). Its activation in production waits for the owner's decision of O-3, which asks for
+that permission. Off, no owner's webhook is read, listed or asked. No route is behind it."""
 PLACEMENT_FREE_FIGURE = "placement_free_figure"
 """The placement goes by the free figure of the devices (ADR-2020 D-2020-15, package ML-22, KONZEPT E-71 as changed on
 2026-12-22, `agent_hub.scheduler.load.free_placement`): among devices of equal occupancy the one with the higher
@@ -402,6 +415,8 @@ FEATURES = (
     WORK_VM_ANYWHERE,
     GITHUB_HOOK_KINDS,
     GITHUB_WRITE_ECHO,
+    GITHUB_DELIVERY_REDELIVERY,
+    GITHUB_OWNER_HOOK_LEDGER,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

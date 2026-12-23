@@ -71,7 +71,16 @@ the merge writer, the coordination writes and the approval check - takes its tok
 - **The App's own webhook** (ADR-2032 S1a): `hook_page` lists the deliveries of the App's webhook with the App's JWT,
   which needs no permission and mints no token, under the same rate guard and bounds; its answers make the ledger's own
   reading of the App's JWT limit (`hook_budget`) and never the guard's. Only the job `deliveryledger.compare` calls it,
-  and only while the provider is verified (`agent_hub.deliveryledger.sources`).
+  and only while the provider is verified (`agent_hub.deliveryledger.sources`). `hook_redeliver` (S1c) asks GitHub to
+  send one listed attempt again (`POST /app/hook/deliveries/{id}/attempts`), sent the same way.
+- **The owner's webhooks** (ADR-2032 S1c, open decision O-3, only while the switch `github_owner_hook_ledger` is on):
+  `owner_hooks`, `owner_hook_page` and `owner_hook_redeliver` list the webhooks of the installation's own organization
+  and the deliveries of one of them and ask for a redelivery, with a token of exactly `OWNER_HOOK_PERMISSIONS`
+  ("Webhooks" of the organization at write) for no repository, minted and kept like every other token (dropped on
+  any refusal) but outside the operations of `dfx_app.json`: the permission is the exception O-3 asks the owner for
+  (it changes ADR-1759's sentence that no operation asks for an organization permission), refused
+  `permission_missing` while the installation does not grant it. Their answers make the ledger's own reading of the
+  installation's limit (`hook_budget` with `owner`). Only the job `deliveryledger.compare` calls them.
 
 Every failure is a `DfxAppError` with a `code`, GitHub's status and GitHub's own message at most; no body, header,
 key or token. Nothing runs inside an Agent API request: the provider is used by the hub's jobs only (ADR-1191).
@@ -260,6 +269,11 @@ class Verified:
     permissions: Mapping[str, str]
 
 
+OWNER_HOOK_PERMISSIONS: Mapping[str, str] = {"organization_hooks": "write"}
+"""The one permission of the owner's webhooks' token (module docstring, "The owner's webhooks"): GitHub's
+"Webhooks" of the organization, at write for the redelivery, which also reads the list."""
+OWNER_HOOK_ROLE = "ledger"
+"""The principal of the owner's webhooks' token in `TokenKey`; no operation of `dfx_app.json` has this role."""
 HEAD_OPERATION = "heads.read"
 """The one operation of the head read installation (module docstring, "Head read installation")."""
 
@@ -378,6 +392,8 @@ class DfxAppProvider:
         """Until when a rate limit answer to a request of the ledger holds the ledger's requests (`_send`)."""
         self._ledger_reading: tuple[int, float] | None = None
         """The remaining points and the reset of the App's JWT limit as the ledger's own last answer named them."""
+        self._owner_reading: tuple[int, float] | None = None
+        """The same of the installation's limit, from the ledger's requests for the owner's webhooks (O-3)."""
         self.meter_identity = hub_meter.identity_of(self._app.installation_id)
         """The installation as the hub's meter names it (`hub_meter`, ADR-1914 section 2a)."""
         self.app_meter_identity = hub_meter.app_identity_of(self._app.app_id)
@@ -563,7 +579,10 @@ class DfxAppProvider:
         limited = until is not None and status in (403, 429)
         if ledger:
             hub_meter.METER.headers(self._meter_of(app, installation), answer_headers, default=resource, status=status)
-            self._ledger_reading = _reading(answer_headers, now) or self._ledger_reading
+            if app:
+                self._ledger_reading = _reading(answer_headers, now) or self._ledger_reading
+            else:
+                self._owner_reading = _reading(answer_headers, now) or self._owner_reading
         else:
             self._observe(answer_headers, resource=resource, app=app, installation=installation, status=status)
         if until is not None and limited:
@@ -860,17 +879,120 @@ class DfxAppProvider:
         )
         return status, body, headers.get("link")
 
-    def hook_budget(self, now: float) -> int | None:
-        """The points of the App's own JWT limit the ledger's last answer left at `now` (`listing.Source.budget`): 0
-        while the guard or the ledger's own hold holds, None without a reading of the current window. Only the ledger's
-        own answers make the reading (`_send` with `ledger`); the guard's, fed by every other answer of the provider,
-        is never it."""
+    def hook_redeliver(self, attempt_id: int) -> int:
+        """GitHub's status of the redelivery of the App webhook's attempt `attempt_id` (`POST
+        /app/hook/deliveries/{id}/attempts`, ADR-2032 S1c) with the App's JWT, as `hook_page` sends; a rate limit answer
+        raises `rate_limited` with GitHub's status and holds the ledger only."""
+        status, _headers, _body = self._send(
+            "POST",
+            ledger_listing.attempts_path(attempt_id),
+            f"Bearer {app_jwt(self._app, self._clock())}",
+            app=True,
+            ledger=True,
+        )
+        return status
+
+    def hook_budget(self, now: float, *, owner: bool = False) -> int | None:
+        """The points of the App's own JWT limit the ledger's last answer left at `now` (`listing.Source.budget`), or
+        with `owner` of the installation's limit its requests for the owner's webhooks spend: 0 while the guard or the
+        ledger's own hold holds, None without a reading of the current window. Only the ledger's own answers make the
+        reading (`_send` with `ledger`); the guard's, fed by every other answer of the provider, is never it."""
         if not self.guard.admits(now) or self._ledger_hold > now:
             return 0
-        reading = self._ledger_reading
+        reading = self._owner_reading if owner else self._ledger_reading
         if reading is None or now >= reading[1]:
             return None
         return reading[0]
+
+    # --- the owner's webhooks (ADR-2032 S1c, open decision O-3) --------------------------------------------------
+
+    def _owner_token(self) -> tuple[str, str]:
+        """The login of the installation's account and a token of exactly `OWNER_HOOK_PERMISSIONS` for it, kept or
+        minted (module docstring, "The owner's webhooks"): refused `permission_missing` unless the installation grants
+        "Webhooks" of the organization at write, `scope_mismatch` unless GitHub's answer echoes exactly that
+        permission."""
+        verified = self._fresh()
+        for permission, level in OWNER_HOOK_PERMISSIONS.items():
+            if LEVELS.get(verified.permissions.get(permission, ""), 0) < LEVELS[level]:
+                raise DfxAppError("permission_missing", message=permission)
+        with self._lock:
+            if self._refusal is not None:
+                raise DfxAppError(self._refusal)
+            account = self._account
+            if account is None:
+                raise DfxAppError("unverified")
+            key = TokenKey(
+                self._app.app_id,
+                OWNER_HOOK_ROLE,
+                self._app.installation_id,
+                self.tenant,
+                "",
+                tuple(sorted(OWNER_HOOK_PERMISSIONS.items())),
+            )
+            kept = self._tokens.get(key)
+            if kept is not None and self._clock() < kept.renew_at:
+                return account.login, kept.value
+            self._tokens.pop(key, None)
+            status, _headers, body = self._send(
+                "POST",
+                f"/app/installations/{key.installation_id}/access_tokens",
+                f"Bearer {app_jwt(self._app, self._clock())}",
+                json={"permissions": dict(OWNER_HOOK_PERMISSIONS)},
+                app=True,
+            )
+            if status != 201:
+                raise DfxAppError("not_granted" if status == 422 else "refused", status, message=_rest_message(body))
+            found = _json(body)
+            token = found.get("token") if isinstance(found, dict) else None
+            if not isinstance(token, str) or _TOKEN_RE.fullmatch(token) is None:
+                raise DfxAppError("token_refused", status)
+            if found.get("permissions") != dict(OWNER_HOOK_PERMISSIONS):
+                raise DfxAppError("scope_mismatch", status)
+            until = _expires(found.get("expires_at"))
+            if until is None or until - RENEW_MARGIN_SECONDS <= self._clock():
+                raise DfxAppError("invalid_answer", status)
+            self._tokens[key] = _Token(token, until - RENEW_MARGIN_SECONDS)
+            return account.login, token
+
+    def owner_hooks(self) -> tuple[str, list[tuple[int, str]]]:
+        """The login of the installation's account and its webhooks as GitHub lists them (`GET /orgs/{org}/hooks`, one
+        page of 100): `(hook ID, URL)` of each active one with a URL; read by the job `deliveryledger.compare` at most
+        once an hour while the switch `github_owner_hook_ledger` is on. A failed request raises its `DfxAppError`."""
+        login, token = self._owner_token()
+        status, _headers, body = self._send("GET", f"/orgs/{login}/hooks", f"token {token}", params={"per_page": 100})
+        found = _json(body)
+        if status != 200 or not isinstance(found, list):
+            raise DfxAppError("unavailable" if status >= 500 else "invalid_answer", status)
+        hooks: list[tuple[int, str]] = []
+        for item in found:
+            config = item.get("config") if isinstance(item, dict) else None
+            url = config.get("url") if isinstance(config, dict) else None
+            hook_id = item.get("id") if isinstance(item, dict) else None
+            if type(hook_id) is int and hook_id > 0 and isinstance(url, str) and item.get("active") is True:
+                hooks.append((hook_id, url))
+        return login, hooks
+
+    def owner_hook_page(self, hook_id: int, cursor: str | None) -> tuple[int, bytes, str | None]:
+        """One page of the list of deliveries of the owner's webhook `hook_id` (`GET
+        /orgs/{org}/hooks/{id}/deliveries`), as `hook_page` with the token of `_owner_token`; its answers make the
+        ledger's reading of the installation's limit (`hook_budget` with `owner`)."""
+        login, token = self._owner_token()
+        params: dict[str, str | int] = {"per_page": ledger_listing.PER_PAGE}
+        if cursor is not None:
+            params["cursor"] = cursor
+        status, headers, body = self._send(
+            "GET", f"/orgs/{login}/hooks/{hook_id}/deliveries", f"token {token}", params=params, ledger=True
+        )
+        return status, body, headers.get("link")
+
+    def owner_hook_redeliver(self, hook_id: int, attempt_id: int) -> int:
+        """GitHub's status of the redelivery of the owner's webhook's attempt `attempt_id` (`POST
+        /orgs/{org}/hooks/{id}/deliveries/{attempt}/attempts`), as `hook_redeliver` with the token of `_owner_token`."""
+        login, token = self._owner_token()
+        status, _headers, _body = self._send(
+            "POST", f"/orgs/{login}/hooks/{hook_id}/deliveries/{attempt_id}/attempts", f"token {token}", ledger=True
+        )
+        return status
 
     # --- the head read installation --------------------------------------------------------------------------------
 

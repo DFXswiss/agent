@@ -432,6 +432,22 @@
         "prd": false,
         "local": true
       }
+    },
+    "github_delivery_redelivery": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "github_owner_hook_ledger": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
     }
   }
 }

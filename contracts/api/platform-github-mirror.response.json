@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-github-mirror.response.json",
   "title": "GET /v1/platform/github-mirror response",
-  "description": "The ledger of GitHub's deliveries (ADR-2032 S1): per compared webhook its health and the reasons it is not healthy, how far its list of deliveries was compared, its open gaps by reason, its last failed list request and an import it asked for; the newest open gaps of every hook, at most 50 (`truncated` when older ones were left out); the arrival of the newest stored delivery. Nothing of a delivery's body.",
+  "description": "The ledger of GitHub's deliveries (ADR-2032 S1): per compared webhook its health and the reasons it is not healthy, how far its list of deliveries was compared, its open gaps by reason, its last failed list request, an import it asked for and its redeliveries of the hour (S1c); the newest open gaps of every hook, at most 50 (`truncated` when older ones were left out); the arrival of the newest stored delivery. Nothing of a delivery's body.",
   "type": "object",
   "properties": {
     "as_of": {
@@ -116,6 +116,24 @@
               "at"
             ],
             "additionalProperties": false
+          },
+          "redelivery": {
+            "type": "object",
+            "description": "ADR-2032 S1c: the hour of the hub's clock of the hook's last redelivery and the redeliveries asked in it (at most 300 an hour).",
+            "properties": {
+              "hour": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "asks": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "hour",
+              "asks"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -168,6 +186,15 @@
           },
           "listed_at": {
             "$ref": "../common.json#/$defs/time"
+          },
+          "asks": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADR-2032 S1c: the redeliveries the hub asked for this gap and GitHub answered as the gap's (asked, refused)."
+          },
+          "ask_at": {
+            "$ref": "../common.json#/$defs/time",
+            "description": "ADR-2032 S1c: when the next redelivery of this gap is due; absent when none will be asked."
           }
         },
         "required": [
@@ -176,7 +203,8 @@
           "reason",
           "http_status",
           "delivered_at",
-          "listed_at"
+          "listed_at",
+          "asks"
         ],
         "additionalProperties": false
       }

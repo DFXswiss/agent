@@ -481,7 +481,8 @@ class InstalledRepositories(_AppHttp):
 
 class AppHookDeliveries(_AppHttp):
     """The list of deliveries of the installation's App's own webhook, with the App's JWT, which needs no permission
-    (ADR-2032 S1a, `agent_hub.deliveryledger.listing.Source`): `page` answers GitHub's status, body and `Link` header.
+    (ADR-2032 S1a, `agent_hub.deliveryledger.listing.Source`): `page` answers GitHub's status, body and `Link` header,
+    and `redeliver` (S1c) GitHub's status of the redelivery of one attempt, sent the same way.
     One request lasts at most `HOOK_PAGE_SECONDS` (60 s): the client's 10 seconds for each of the pool, the connect, the
     send and the headers, the body's deadline of 10 seconds from the headers, checked after each piece and so passed by
     at most one read of the client's 10 seconds, the body bounded by `MAX_BODY_BYTES` as the shared provider reads it. A
@@ -510,6 +511,22 @@ class AppHookDeliveries(_AppHttp):
         return self._remaining
 
     def page(self, cursor: str | None) -> tuple[int, bytes, str | None]:
+        from agent_hub.deliveryledger import listing  # noqa: PLC0415 - the ledger imports this module
+
+        params: dict[str, str | int] = {"per_page": listing.PER_PAGE}
+        if cursor is not None:
+            params["cursor"] = cursor
+        return self._request("GET", listing.DELIVERIES_PATH, params)
+
+    def redeliver(self, attempt_id: int) -> int:
+        """GitHub's status of the redelivery of attempt `attempt_id` (`POST /app/hook/deliveries/{id}/attempts`,
+        ADR-2032 S1c), with the bounds, the reading and the hold of `page`."""
+        from agent_hub.deliveryledger import listing  # noqa: PLC0415 - the ledger imports this module
+
+        return self._request("POST", listing.attempts_path(attempt_id), {})[0]
+
+    def _request(self, method: str, path: str, params: dict[str, str | int]) -> tuple[int, bytes, str | None]:
+        """One request of the ledger with the App's JWT (class docstring)."""
         import httpx  # noqa: PLC0415
 
         from agent_hub.deliveryledger import listing  # noqa: PLC0415 - the ledger imports this module
@@ -517,13 +534,10 @@ class AppHookDeliveries(_AppHttp):
 
         if self._hold_until > self._clock():
             raise listing.Failed("throttled")
-        params: dict[str, str | int] = {"per_page": listing.PER_PAGE}
-        if cursor is not None:
-            params["cursor"] = cursor
         body = bytearray()
         try:
             with self._client.stream(
-                "GET", listing.DELIVERIES_PATH, params=params, headers={"Authorization": f"Bearer {self._jwt()}"}
+                method, path, params=params, headers={"Authorization": f"Bearer {self._jwt()}"}
             ) as answer:
                 deadline = self._clock() + HOOK_BODY_SECONDS
                 for chunk in answer.iter_bytes():

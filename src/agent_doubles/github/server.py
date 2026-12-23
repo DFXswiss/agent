@@ -307,6 +307,7 @@ ROUTES = (
     Route("GET", "/app/installations/{installation_id}", "api", "app_installation"),
     Route("POST", "/app/installations/{installation_id}/access_tokens", "api", "app_access_token"),
     Route("GET", "/app/hook/deliveries", "api", "app_hook_deliveries"),
+    Route("POST", "/app/hook/deliveries/{attempt_id}/attempts", "api", "app_hook_redeliver"),
     Route("GET", "/installation/repositories", "api", "token_repositories"),
     Route("GET", "/repos/{owner}/{repo}/installation", "api", "repo_installation"),
     Route("GET", "/repos/{owner}/{repo}", "api", "repository"),
@@ -1404,6 +1405,22 @@ class _Handler(DoubleHandler):
             query = urlencode({"per_page": str(per_page), "cursor": following})
             headers.append(("link", f'<{self.double.urls.api}{call.entry.path}?{query}>; rel="next"'))
         return 200, items, headers
+
+    def _r_app_hook_redeliver(self, call: Call) -> Result:
+        """``POST /app/hook/deliveries/{id}/attempts`` with the App's JWT (ADR-2032 S1c,
+        `hookdeliveries.HookLedger.redeliver`): ``202`` with an empty object once the delivery was sent again, ``404``
+        for an attempt the App's webhook does not list, ``422`` while the hook is not active, and the status a test set
+        with `HookLedger.refuse`."""
+        assert call.app is not None
+        raw = call.params["attempt_id"]
+        if not raw.isdigit():
+            raise not_found()
+        status = self.double.hooks.redeliver(
+            call.app.id, int(raw), sink=self.double.hook_sink, now=int(self.double.clock())
+        )
+        if status == 202:
+            return 202, {}, []
+        return status, {"message": "Redelivery is not possible for this delivery"}, []
 
     def _r_repo_installation(self, call: Call) -> Result:
         """``GET /repos/{owner}/{repo}/installation`` with the App's JWT: the App's installation that covers the
