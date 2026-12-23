@@ -1,0 +1,36 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["user_id", "uuid"],
+    ["endpoint", "text"],
+    ["service", "text"],
+    ["p256dh", "bytea"],
+    ["auth", "bytea"],
+    ["lang", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"],
+    ["last_used_at", "timestamp with time zone"]
+  ],
+  "unique": [
+    "endpoint"
+  ],
+  "indexes": [
+    "(user_id, created_at)"
+  ],
+  "closed": [
+    ["service", ["apple", "google", "mozilla", "microsoft"]],
+    ["lang", ["de", "en"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "unique": [
+      "migration 0067 (ADR-456)"
+    ],
+    "indexes": [
+      "migration 0067 (ADR-456)"
+    ],
+    "closed": [
+      "migration 0067 (ADR-456)"
+    ]
+  }
+}

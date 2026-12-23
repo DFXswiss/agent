@@ -303,7 +303,8 @@ def test_the_permissions_of_each_type_narrowed_to_the_installation() -> None:
         assert found.reads == reads, (op_type, params)
     for params in ({"draft": False}, {"draft": True}, {"title": "A change"}):  # what the parameters add to write
         found = app.scope_of(SimpleNamespace(type="github.update_pull_request", params={"repo": REPO, **params}))
-        assert found.extra == (app.DRAFT if "draft" in params else frozenset()), params
+        # only `draft` true writes on the device; `draft` false is the hub's Ready (WP-29b, ADR-1939)
+        assert found.extra == (app.DRAFT if params.get("draft") is True else frozenset()), params
     assert app.writes_of("github.comment", {"draft": False}) == frozenset()  # only a pull request's draft change
     with app.reading("checks"):  # what the running block adds (the gates of `github.merge`)
         assert app.scope_of(SimpleNamespace(type="github.merge", params={"repo": REPO})).reads == {"checks"}

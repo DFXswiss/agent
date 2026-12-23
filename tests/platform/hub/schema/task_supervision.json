@@ -1,0 +1,46 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["event", "text"],
+    ["key", "text"],
+    ["person_at", "timestamp with time zone"],
+    ["heads", "jsonb"],
+    ["wake_id", "uuid"],
+    ["reason", "text"],
+    ["at", "timestamp with time zone"]
+  ],
+  "closed": [
+    ["event", ["woken", "delivered", "escalated", "cleared", "resolved"]]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "id": {"uuid": "new"},
+    "org_id": {"uuid": "new"},
+    "task_id": {"uuid": "new"},
+    "session_id": {"uuid": "new"},
+    "event": "woken",
+    "key": "0000000000000000000000000000000000000000000000000000000000000000",
+    "at": {"time": "now"}
+  },
+  "notes": {
+    "columns": [
+      "the hub's supervision of a task's unfinished pull request work (ADR-1490, migration",
+      "20261217164326_task_supervision), append-only"
+    ],
+    "append_only": [
+      "every wake, delivery, escalation and clearing of the hub's supervision of a task (ADR-1490, migration",
+      "20261217164326_task_supervision)"
+    ],
+    "closed": [
+      "the hub's supervision (ADR-1490, migrations 20261217164326_task_supervision and",
+      "20261217214854_core_repo_reconciled: `resolved` ends a wake whose case resolved)"
+    ],
+    "append_only_sample": [
+      "the hub's supervision of a task (ADR-1490, migration 20261217164326_task_supervision)"
+    ]
+  }
+}

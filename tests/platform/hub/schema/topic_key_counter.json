@@ -1,0 +1,11 @@
+{
+  "columns": [
+    ["topic_id", "uuid"],
+    ["org_id", "uuid"],
+    ["last", "bigint"],
+    ["adopted", "integer"],
+    ["started_by", "uuid"],
+    ["started_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

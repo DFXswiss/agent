@@ -1,6 +1,11 @@
-# agent-resources: cpus=2 memory=4GiB
+# agent-resources: cpus=1 memory=2GiB
 """ADR-1191 section 2 measurement of `POST /v1/device/operations` for a review comment (check H3b,
 `agent_hub.operations.reviews.claim`, DFXswiss/agent#1842) at a volume like production's.
+
+A work VM has one core, 2 GiB RAM and 15 GiB disk (ADR-2054), of which about 7 GiB are free for PostgreSQL: the
+12,000,000 audit rows of the measurement of #1842 filled it (`DiskFull` during the audit fill, run of 2026-12-23), so
+the default is `BENCH_AUDIT=2000000`; the figures of `review-claim.md` were taken with `BENCH_AUDIT=12000000` on two
+cores, and a repetition at that volume needs a host with more free disk.
 
 The method of `tests/platform/hub/volume/test_hub_calls_at_volume.py`: the hub records every request and statement
 itself (`agent_hub.http.timing`): the request from the hub's outermost middleware to the last body message of its
@@ -44,7 +49,8 @@ HAS_MODEL = "model" in reviews.ReviewFacts.model_fields
 """#1842's head names the model of a Review 2; the commit before it does not."""
 OPERATIONS = int(os.environ.get("BENCH_OPERATIONS", "2000000"))
 CLAIMS = int(os.environ.get("BENCH_CLAIMS", "200000"))
-AUDIT = int(os.environ.get("BENCH_AUDIT", "12000000"))
+AUDIT = int(os.environ.get("BENCH_AUDIT", "2000000"))
+"""The audit rows of the fill: 2,000,000 fit a work VM (module docstring); the figures of #1842 used 12,000,000."""
 RUNS = int(os.environ.get("BENCH_RUNS", "300"))
 WARM = 20
 PAIRS = int(os.environ.get("BENCH_PAIRS", "50"))

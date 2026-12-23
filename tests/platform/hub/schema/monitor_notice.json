@@ -1,0 +1,12 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["task_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["event", "text"],
+    ["ordered_at", "timestamp with time zone"],
+    ["delivered_at", "timestamp with time zone"],
+    ["delivered_by", "uuid"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

@@ -245,6 +245,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vm_size_invalid",
                         "backup_unhealthy",
                         "confirmation_required",
+                        "decision_ignored",
                     ],
                 }
             ],
@@ -653,6 +654,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["platform_seq"],
     },
     "device.connect": {"properties": {"channel": [{"type": "string", "enum": ["ws"]}]}, "required": ["channel"]},
+    "device.decision": {
+        "properties": {
+            "field": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}([.][a-z][a-z0-9_]{0,31})?$"}],
+            "scope": [{"type": "string", "enum": ["platform", "kind", "device"]}],
+            "kind": [{"type": "string", "enum": ["platform", "org"]}, {"type": "null"}],
+            "value": [{"type": "boolean"}, {"type": "integer", "minimum": 0}, {"type": "null"}],
+            "value_sha256": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}, {"type": "null"}],
+        },
+        "required": ["field", "scope", "kind", "value", "value_sha256"],
+    },
     "device.disconnect": {"properties": {"channel": [{"type": "string", "enum": ["ws"]}]}, "required": ["channel"]},
     "device.enroll": {
         "properties": {
@@ -2671,6 +2682,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vm_size_invalid",
                         "backup_unhealthy",
                         "confirmation_required",
+                        "decision_ignored",
                     ],
                 }
             ],
@@ -2826,7 +2838,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "event": [
                 {
                     "type": "string",
-                    "enum": ["ordered", "merged", "refused", "outdated", "stopped", "waiting", "dispatched", "readied"],
+                    "enum": [
+                        "ordered",
+                        "merged",
+                        "refused",
+                        "outdated",
+                        "stopped",
+                        "waiting",
+                        "dispatched",
+                        "readied",
+                        "not_ready",
+                    ],
                 }
             ],
             "attempt": [
@@ -2874,6 +2896,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "stopped",
                     ],
                 },
+                {"type": "string", "enum": ["ready_writer_unavailable", "ready_reverted"]},
                 {"type": "null"},
             ],
             "code": [
@@ -3592,6 +3615,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "alert": [{"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "minLength": 1, "maxLength": 64}],
             "value": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}, {"type": "null"}],
+            "names": [
+                {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*(,[A-Z][A-Z0-9_]*)*$", "minLength": 1, "maxLength": 256}
+            ],
         },
         "required": ["alert", "value"],
     },
@@ -4481,6 +4507,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "conflict_list",
                         "rerun_pending",
                         "turn_open",
+                        "no_change_yet",
+                        "merge_unknown",
                     ],
                 }
             ],
@@ -4989,6 +5017,24 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "requested": [{"type": "boolean"}],
         },
         "required": ["vm_id", "device_id", "requested"],
+    },
+    "run_stream.close": {
+        "properties": {
+            "phase": [{"type": "string", "enum": ["workspace", "result"]}],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": ["source_left", "target_left", "flow", "expired"],
+                }
+            ],
+            "seconds": [{"type": "integer", "minimum": 0}],
+            "bytes": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["phase", "reason", "seconds", "bytes"],
+    },
+    "run_stream.connect": {
+        "properties": {"phase": [{"type": "string", "enum": ["workspace", "result"]}]},
+        "required": ["phase"],
     },
     "vnc.close": {
         "properties": {

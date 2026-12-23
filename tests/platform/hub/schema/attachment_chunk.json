@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["object_id", "uuid"],
+    ["chunk_index", "integer"],
+    ["ct", "bytea"],
+    ["sha256", "bytea"]
+  ],
+  "primary_key": ["object_id", "chunk_index"],
+  "archive_indexes": [
+    "(object_id)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "archived": true
+}

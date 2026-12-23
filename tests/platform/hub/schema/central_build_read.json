@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["rule_id", "uuid"],
+    ["head", "text"],
+    ["failure", "text"],
+    ["failure_text", "text"],
+    ["status", "integer"],
+    ["quota_remaining", "integer"],
+    ["quota_limit", "integer"],
+    ["quota_reset", "timestamp with time zone"],
+    ["at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT"]
+}

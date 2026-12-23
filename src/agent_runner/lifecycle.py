@@ -1,10 +1,9 @@
 """Daemon start and runner removal (docs/platform/spec/05-runner.md sections 1.1, 1.2, 1.4).
 
-`run_daemon`: report each retired setting that is still set (`runner.config_ignored name=POOL_SIZE pool_size=1`, once
-per start) and each former size setting that was translated (`runner.config_translated name=VM_CPUS
-to=VM_POOL_CPUS cpus=4`, a warning once per start, `config.TRANSLATED_NAMES`, `_announce`) or replaced because it was
-no size of any class table (`runner.config_size_replaced name=VM_CPUS to=VM_POOL_CPUS cpus=4`, a warning once per
-start, ADR-1085 D6: the daemon starts all the same), prepare the home (0700;
+`run_daemon`: report each retired setting that is still set (`runner.config_ignored name=VM_DISK_GIB
+disk_gib_per_core=15`, once per start) and each former setting the hub decides now (`runner.config_moved
+name=SESSION_IDLE_SECONDS`, a warning once per start, `config.MOVED_TO_HUB`, `_announce`: its value is not read, the
+hub's decisions apply, ADR-820), prepare the home (0700;
 `log/`; `tmp/` wiped), start the own PostgreSQL cluster, apply the store migrations, open the pools
 (`store.pool.open_store`, sized by `STORE_CONNECTIONS` or the number of daemon tasks), run the supervisor with the
 discovered tasks and shutdown hooks, then cancel the asyncio tasks that outlived the supervisor, close the pool and
@@ -34,7 +33,7 @@ from pathlib import Path
 from typing import Any, TextIO, cast
 
 from agent_runner import files, registry, rlimits, service, taskkeys, vm_size
-from agent_runner.config import POOL_SIZE, Config
+from agent_runner.config import Config
 from agent_runner.errors import RunnerError
 from agent_runner.failplace import describe
 from agent_runner.host import Host
@@ -107,22 +106,17 @@ def _remove(path: Path) -> None:
 
 
 def _announce(config: Config, announce: Callable[[str, dict[str, str | int]], None]) -> None:
-    """The settings of an older device configuration, once per start: a retired one is not read, the fixed value
-    applies (ADR-009 addendum); a former size setting is translated into the sizes in cores
-    (`config.TRANSLATED_NAMES`) - a warning at every start until the device configuration names the new setting."""
+    """The settings of an older device configuration, once per start: a retired one is not read (`VM_DISK_GIB`: the
+    disk follows the cores, ADR-1085 D3; `POOL_SIZE`: the hub's `pool`); a former setting the hub decides now
+    (`config.MOVED_TO_HUB`) is not read either - a warning at every start until the device configuration drops it, so
+    an operator sees that the value set there no longer counts (ADR-820)."""
     for name in config.ignored:
-        if name == "POOL_SIZE":
-            announce("config_ignored", {"name": name, "pool_size": POOL_SIZE})
-        else:  # VM_DISK_GIB: the disk follows the cores (ADR-1085 D3)
+        if name == "VM_DISK_GIB":
             announce("config_ignored", {"name": name, "disk_gib_per_core": vm_size.GIB_PER_CPU})
-    for name in config.translated:
-        target = "WORKVM_MAX_CPUS" if name == "WORKVM_MAX_SIZE" else "VM_POOL_CPUS"
-        value = config.workvm_max_cpus if name == "WORKVM_MAX_SIZE" else config.vm_pool_cpus
-        announce("config_translated", {"name": name, "to": target, "cpus": value})
-    for name in config.size_replaced:
-        # ADR-1085 D6: a pool size that is no size of any class table, or none of the device's class, never stops the
-        # start; the pool takes the fallback size until the device configuration names a size of its class
-        announce("config_size_replaced", {"name": name, "to": "VM_POOL_CPUS", "cpus": config.vm_pool_cpus})
+        else:
+            announce("config_ignored", {"name": name, "reason": "decided_by_hub"})
+    for name in config.moved:
+        announce("config_moved", {"name": name, "reason": "decided_by_hub"})
 
 
 def run_daemon(

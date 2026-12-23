@@ -1,0 +1,37 @@
+{
+  "columns": [
+    ["user_id", "uuid"],
+    ["model_access", "text"],
+    ["model_id", "text"],
+    ["locale", "text"],
+    ["updated_at", "timestamp with time zone"],
+    ["fallback_own_to_dfx", "boolean"],
+    ["fallback_operator_to_platform", "boolean"],
+    ["theme", "text"],
+    ["work_notifications", "jsonb"],
+    ["subagent_model_id", "text"]
+  ],
+  "closed": [
+    ["model_access", ["auto", "subscription", "api_key", "platform"]],
+    ["locale", ["de", "en"]],
+    ["theme", ["system", "light", "dark"]]
+  ],
+  "defaults": [
+    ["model_access", "'auto'::text"],
+    ["locale", "'en'::text"],
+    ["theme", "'system'::text"],
+    ["work_notifications", "'{}'::jsonb"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "KOR-50, migration 0025 (ADR-081)",
+      "WM-04, migration 20261211172650_user_theme (ADR-906 section 10)",
+      "the notification preferences of work management (ADR-906 section 9, migration 20261211180947_work_watchers)",
+      "ADR-1032, migration 20261212110636_subagent_model: the model of the subagents"
+    ],
+    "defaults": [
+      "ADR-906 section 9: the previous hub code inserts a settings row without the preferences"
+    ]
+  }
+}

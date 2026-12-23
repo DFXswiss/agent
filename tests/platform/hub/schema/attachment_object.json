@@ -1,0 +1,28 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["author_id", "uuid"],
+    ["state", "text"],
+    ["chunks", "integer"],
+    ["size", "bigint"],
+    ["digest", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"],
+    ["completed_at", "timestamp with time zone"]
+  ],
+  "archive_indexes": [
+    "(org_id)"
+  ],
+  "closed": [
+    ["state", ["uploading", "complete"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "archived": true,
+  "notes": {
+    "columns": [
+      "2.4.5 attachments of prompts (ATT-01, ADR-109, migration 0045)"
+    ]
+  }
+}

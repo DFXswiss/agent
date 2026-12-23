@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterator
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -22,7 +24,7 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
 from agent_hub.crypto import platformkey
-from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.crypto.encoding import b64u_decode, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.github_budgets import store as budget_store
 from agent_hub.http.limits import WEBHOOK_PER_MINUTE
@@ -41,6 +43,16 @@ PATH = "/v1/github/webhooks"
 SHA = "a" * 40
 OTHER_SHA = "b" * 40
 NO_CONTRACT = {"contract": False}
+MIGRATIONS = Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations"
+MIGRATION = MIGRATIONS / "20261222203238_github_hook_delivered.sql"
+"""The migration that adds and fills `hub.github_hook_delivered`."""
+
+
+def fill_step_rows() -> int:
+    """The rows of `seq` per step of `MIGRATION`'s fill, read from the migration itself (`step constant bigint`)."""
+    found = re.search(r"\bstep constant bigint := (\d+);", MIGRATION.read_text())
+    assert found is not None
+    return int(found.group(1))
 
 
 @pytest.fixture
@@ -1209,3 +1221,102 @@ def test_extraction_drops_what_does_not_fit() -> None:
     assert weird == deliveries.Delivery("check_run")
     assert deliveries.extract("Not-An-Event", {}) == deliveries.Delivery("other")
     assert deliveries.extract("workflow_job", {"action": "queued"}) == deliveries.Delivery("workflow_job", "queued")
+
+
+def kept_and_counted(owner: psycopg.Connection[Any]) -> tuple[set[tuple[Any, ...]], set[tuple[Any, ...]]]:
+    """Each hook's kept figures (`hub.github_hook_delivered`) and the same figures counted from the feed."""
+    kept = owner.execute("SELECT hook_id, deliveries, last_received_at FROM hub.github_hook_delivered").fetchall()
+    counted = owner.execute(
+        "SELECT hook_id, count(*), max(received_at) FROM hub.github_delivery GROUP BY hook_id"
+    ).fetchall()
+    return {tuple(row) for row in kept}, {tuple(row) for row in counted}
+
+
+def test_the_hook_list_shows_the_figures_the_feed_s_write_keeps(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """V-PR2114 (`docs/platform/hub-call-inventory.md`): the operator's list no longer counts the feed; the feed's write
+    moves its hook's kept deliveries and newest delivery in the same statement (`store.RECORD`), and the list shows
+    them - the same figures a count of the feed gives, a hook without a delivery 0 and no time."""
+    operator = admin(watch)
+    first = create(operator, "dfx-org", watch)
+    second = create(operator, "other-org")
+    silent = create(operator, "silent-org")
+    for n in range(3):
+        payload = gh.push(repo("dfx-org"), "refs/heads/main", "0" * 40, SHA, 1000 + n)
+        assert send(watch, gh.deliver("push", payload, secret_of(first))).status_code == 200
+        watch.hub.clock.advance(5)
+    assert send(watch, gh.deliver("ping", gh.ping("other-org", 70), secret_of(second))).status_code == 200
+    kept, counted = kept_and_counted(owner)
+    assert kept == counted
+    assert len(kept) == 2
+    listed = {item["id"]: item for item in operator.browser.get("/v1/platform/github-hooks").json()["hooks"]}
+    newest = {str(hook): last for hook, _n, last in counted}
+    assert (listed[first["id"]]["deliveries"], listed[second["id"]]["deliveries"]) == (3, 1)
+    assert listed[first["id"]]["last_delivery_at"] == format_time(newest[first["id"]])
+    assert (listed[silent["id"]]["deliveries"], "last_delivery_at" in listed[silent["id"]]) == (0, False)
+    # the list reads no row of the feed, whatever its length: its plan names only the hooks and their kept figures
+    planned = [str(row[0]) for row in owner.execute("EXPLAIN " + store.LISTED_HOOKS, (store.MAX_LISTED + 1,))]
+    scanned = {line.split(" on ")[1].split()[0] for line in planned if " on " in line}
+    assert scanned == {"github_hook", "github_hook_delivered"}, planned
+
+
+def test_the_hook_list_shows_the_newest_hook_first(watch: Watch) -> None:
+    """The list's statement (`store.LISTED_HOOKS`) orders by `created_at` newest first: three hooks created in turn are
+    listed in the reverse order."""
+    operator = admin(watch)
+    made = []
+    for owner in ("first-org", "second-org", "third-org"):
+        made.append(create(operator, owner, watch)["id"])
+        watch.hub.clock.advance(5)
+    listed = operator.browser.get("/v1/platform/github-hooks").json()["hooks"]
+    assert [item["id"] for item in listed] == made[::-1]
+
+
+def test_the_feed_s_write_keeps_the_newest_time_of_a_delivery_relayed_out_of_order(
+    watch: Watch, owner: psycopg.Connection[Any]
+) -> None:
+    """The route reads its clock before `store.store_raw` takes its lock, so a later `seq` can carry an earlier
+    `received_at`: two stored deliveries of one hook in that order, then the real relay. The kept newest delivery stays
+    the newest (`GREATEST` in `store.RECORD`), equal to the feed's `max(received_at)`, and the list shows it."""
+    operator = admin(watch)
+    hook = create(operator, "dfx-org", watch)
+    early = watch.hub.clock()
+    late = watch.hub.clock.advance(10)
+    for n in range(2):  # the first stored (`seq` 1) arrived at `late`, the second (`seq` 2) at `early`
+        payload = gh.push(repo("dfx-org"), "refs/heads/main", "0" * 40, SHA, 1000 + n)
+        assert post(watch, gh.deliver("push", payload, secret_of(hook))).status_code == 200
+        watch.hub.clock.advance(-10)
+    arrived = watch.desk.rows("SELECT seq, received_at FROM hub.github_delivery_raw ORDER BY seq")
+    assert [tuple(row) for row in arrived] == [(1, late), (2, early)]
+    assert relayed(watch) == 2
+    kept, counted = kept_and_counted(owner)
+    assert kept == counted == {(UUID(hook["id"]), 2, late)}
+    listed = {item["id"]: item for item in operator.browser.get("/v1/platform/github-hooks").json()["hooks"]}
+    assert (listed[hook["id"]]["deliveries"], listed[hook["id"]]["last_delivery_at"]) == (2, format_time(late))
+
+
+def test_the_migration_fills_the_kept_figures_from_the_feed(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """The fill of migration `20261222203238_github_hook_delivered`, run as written, with its own step (read from the
+    migration, `fill_step_rows`), on a feed of two hooks with sparse `seq` around the first step's end: a row at exactly
+    that end (counted once, in the first step) and a row of the second step whose `received_at` is earlier than its
+    hook's rows of the first step (the newest time stays). It gives each hook the feed's count and newest time, as the
+    feed's write then keeps them."""
+    step = fill_step_rows()
+    hook = create(admin(watch), "dfx-org", watch)
+    for n in range(2):  # two times of arrival, so the fill's newest time is pinned
+        payload = gh.push(repo("dfx-org"), "refs/heads/main", "0" * 40, SHA, 1000 + n)
+        assert send(watch, gh.deliver("push", payload, secret_of(hook))).status_code == 200
+        watch.hub.clock.advance(5)
+    [(newest,)] = owner.execute("SELECT max(received_at) FROM hub.github_delivery").fetchall()
+    other = UUID(uuid7())
+    owner.execute(
+        "INSERT INTO hub.github_delivery (seq, delivery_id, hook_id, event, received_at) VALUES (%s, 'edge', %s,"
+        " 'push', %s), (%s, 'late-seq', %s, 'push', %s)",
+        (step, other, newest, step + 1, UUID(hook["id"]), newest - timedelta(hours=1)),
+    )
+    expected = kept_and_counted(owner)[1]
+    assert expected == {(UUID(hook["id"]), 3, newest), (other, 1, newest)}
+    owner.execute("DELETE FROM hub.github_hook_delivered")
+    text = MIGRATION.read_text()
+    owner.execute(text[text.index("DO $do$") : text.index("$do$;") + len("$do$")])
+    kept, counted = kept_and_counted(owner)
+    assert kept == counted == expected

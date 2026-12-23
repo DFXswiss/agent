@@ -181,6 +181,16 @@ same release, a number of the frozen `RAISES` (never a raise file, which has no 
 reason of the kind `VM` (`RAISES`). 6 since ADR-1836: a runner of version 5
 ignores `work_max_cpus` of the device state and would start an ordinary work VM above the cap. ADR-1882 had raised it
 to 7 for `review2_models`, a business rule; withdrawn on 2026-12-21 (module docstring)."""
+DECISIONS_VERSION = 19
+"""The first runner version that takes the hub's `decisions`: the number of the raise `runner_raises/ADR-820.json`
+(ADR-820 WP-00, kind `vm`) in merge order - the frozen 11, then develop's raise files ADR-2020, ADR-1914, PR-2143,
+ADR-1776, PR-1979, ADR-1939 and PR-2098 as 12 to 18, then this one (module docstring, "One file per raise"); a raise
+file that reaches develop before it moves it on by one, and the merge of develop that brings that file raises this
+number with it (`tests/platform/hub/device/test_runner_minimum_vm_only.py`). While `MINIMUM` is below it, the hub
+refuses a decision of one device whose runner is older and a platform or kind default other than the former runner
+default (`agent_hub.device.decisions`, `409 decision_ignored`), and the migrations' defaults stay the former runner
+defaults (the same test); the pull request that raises `MINIMUM` to it freezes the raise files up to it into `RAISES`
+once every device runs it."""
 VERSION_MAX = 2**31 - 1
 """The largest version: an `integer` column of PostgreSQL."""
 BELOW_MINIMUM_VERSION = "below_minimum_version"

@@ -200,9 +200,9 @@ def test_a_re_placement_that_restores_a_checkpoint_is_refused_with_restore(
 
 
 def _task_row(keys: Keys, task: str) -> Any:
-    """The fields of the task row `_combination_refusal` reads, with the ADR-1882 review decision: its id and owner."""
-    ((owner,),) = keys.rows("SELECT owner_id FROM hub.task WHERE id = %s", task)
-    return SimpleNamespace(id=task, owner_id=owner)
+    """The task row fields `_combination_refusal` reads for the ADR-1882 review decision: id, owner, organization."""
+    ((owner, org),) = keys.rows("SELECT owner_id, org_id FROM hub.task WHERE id = %s", task)
+    return SimpleNamespace(id=task, owner_id=owner, org_id=org)
 
 
 def _subagent_request(model: str | None) -> Any:

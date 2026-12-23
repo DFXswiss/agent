@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["key_id", "text"],
+    ["user_id", "uuid"],
+    ["credential_id", "bytea"],
+    ["public_key", "bytea"],
+    ["statement", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["expires_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["pairing_id", "uuid"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "KOR-24, migration 0010"
+    ]
+  }
+}

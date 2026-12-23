@@ -362,6 +362,10 @@
       "group": "device"
     },
     {
+      "action": "device.decision",
+      "group": "device"
+    },
+    {
       "action": "device.launcher_order",
       "group": "device"
     },
@@ -1828,6 +1832,14 @@
     {
       "action": "vnc.close",
       "group": "device_request"
+    },
+    {
+      "action": "run_stream.connect",
+      "group": "device"
+    },
+    {
+      "action": "run_stream.close",
+      "group": "device"
     },
     {
       "action": "terminal.connect",
