@@ -94,6 +94,7 @@ AUDIT_ACTIONS = frozenset(
         "org.pull_overview",  # ADR-1516
         "read.platform.github_hooks",
         "read.platform.github_budgets",
+        "read.platform.github_mirror",  # ADR-2032 S1
         "read.platform.github_capacity",  # ADR-1914
         "read.platform.github_capacity_breakdown",  # ADR-1914 addendum
         "github.quota_wait",  # ADR-1914: every wait for a GitHub quota is a defect
@@ -244,6 +245,7 @@ AUDIT_ACTIONS = frozenset(
         "org.ai_value_settings",
         "read.org.task_handling",
         "session.model_switched",
+        "session.moved_target",
         "session.continued",
         "session.skills",
         "session.interrupted",
@@ -411,6 +413,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.fix_orders",  # ADR-1088 section 6
         "read.device.launcher_orders",  # ADR-2020 section 4, ML-03
         "read.device.notices",  # ADR-1316 P4
+        "read.device.moved_target_rule",  # ADR-1316 P9b
         "read.org.pulls_auto_fix",  # ADR-1088 section 13
         "read.device.core_repos",
         "read.device.core_pull",  # ADR-1417 amendment of 2026-12-21
@@ -562,6 +565,7 @@ AUDIT_ACTIONS = frozenset(
         "session.context_fallback",
         "session.pr_missing",
         "session.context_fact",
+        "session.target_moved",
         "session.context_refused",
         "session.pr_linked",
         "session.pr_resealed",

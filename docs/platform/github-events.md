@@ -90,7 +90,7 @@ They are coordination that [runner-coordination-inventory.md](runner-coordinatio
 | Job | Timer | Uses events today | Package |
 |---|---|---|---|
 | CI controller's poll (`agent_runner.ci.controller`) | `poll_seconds`, default 60 s | no | P11a |
-| Conflict watch and moved-target check (`agent_runner.github.watch`, `moved_target`, task `github_pr_watch`) | `events.TICK_S`, 120 s | only to start a tick early | P9 |
+| Conflict watch (`agent_runner.github.watch`, task `github_pr_watch`; the moved-target check left with P9b) | `events.TICK_S`, 120 s | only to start a tick early | P9 |
 | Outcomes of pull requests (`agent_runner.contexts.outcomes`) | `ROUND_S`, 300 s | no | P8 |
 | Wait for the checks of a commit (`github.get_checks` with `wait_seconds`) | 10 minutes while the owner's hook is live, else 60 s | yes, the timer is only the fallback | none |
 

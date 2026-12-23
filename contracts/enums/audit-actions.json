@@ -390,6 +390,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.github_mirror",
+      "group": "read"
+    },
+    {
       "action": "read.platform.github_capacity",
       "group": "read"
     },
@@ -482,6 +486,10 @@
       "group": "runner"
     },
     {
+      "action": "session.target_moved",
+      "group": "runner"
+    },
+    {
       "action": "runner.task_wiped",
       "group": "runner"
     },
@@ -516,6 +524,10 @@
     {
       "action": "pr.unattended",
       "group": "pr"
+    },
+    {
+      "action": "session.moved_target",
+      "group": "session"
     },
     {
       "action": "attachment.stored",
@@ -1123,6 +1135,10 @@
     },
     {
       "action": "read.device.notices",
+      "group": "read"
+    },
+    {
+      "action": "read.device.moved_target_rule",
       "group": "read"
     },
     {

@@ -337,7 +337,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   `counted`, `not_modified` (a `304` GitHub does not count), `cached` (no request), `fresh` (a kept answer within its fresh window, no request), `coalesced` (the answer of the same read on its way, no request), `batched` (a read of the watch's round answered from the round's GraphQL query - the keeper's too until ADR-1316 P9a -, endpoint `POST /graphql`, no request; ADR-809);
   HOT-52, ADR-370, ADR-798, ADR-809) / `agent_runner_github_session_requests_total` (counted requests per session; target of ADR-538, rule E-62: counted by the central executor that runs the GitHub operations and the keeper's reads, from step P4)
     Amended 2026-12-15 by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9): the keeper's reads and the outcome reads (`keeper`, `outcomes`) run on the hub with its own budget, so the central executor counts only the GitHub operations it runs.
-    The branch keeper left the runner with ADR-1316 P9a (#1965); the meter type `keeper` remains the name of the conflict watch's and the moved-target check's reads (P3, P9b).
+    The branch keeper left the runner with ADR-1316 P9a (#1965); the meter type `keeper` remains the name of the conflict watch's reads (P3); the moved-target check, which read under it too, left the runner with P9b.
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome` / `session`
 - Metric: `agent_runner_github_rate_limit` / `agent_runner_github_rate_remaining` / `agent_runner_github_rate_reset_timestamp_seconds` (a GitHub account's quota as its last answer named it; HOT-52, ADR-370; target of ADR-538, rule E-62: reported by the central executor, not by a runner device of the platform, from step P4)
@@ -363,6 +363,22 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_hub_github_delivery_bytes_total` (bytes of the stored GitHub deliveries' bodies since the hub process started, by event; the bytes per delivery are this over `agent_hub_github_deliveries_total`; hub textfile, ADR-2032 S0, W4 of ADR-1937; Grafana rule `agent-hub-github-deliveries-fill-disk`)
   - Type: counter
   - Labels: `event`
+- Metric: `agent_hub_github_hook_unhealthy` (1 while a GitHub webhook whose list of deliveries the hub compares is not healthy for the reason, else 0; from the hooks' rows, `hub.gh_hook_health`; hub textfile, ADR-2032 S1; Grafana rule `agent-hub-github-hook-unhealthy`) / `agent_hub_github_hook_compared_age_seconds` (since its list was compared) / `agent_hub_github_hook_open_gaps` (its open gaps)
+  - Reason: `not_compared` (not compared within 90 seconds), `list_failed` (a list request failed since the last answered one), `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's secret is wrong),
+    `unstored` (open `unstored` gaps: GitHub lists an answer `2XX` for a delivery the hub does not hold), `import` (a walk asked for an import within the last 600 seconds; it clears by itself), `budget_unknown` (the pass's last reading of the App's budget was missing)
+  - Hooks: those the job compares now (the switch on, a current source), and as `not_compared` alone an expected hook - an App the hub is configured for while the switch is on, whose provider is refused or unverified or whose installation's setting is incomplete - and a compared one without a row yet;
+    a row of a former source or of a switch turned off shows no line, so no alarm stays raised for it
+  - Type: gauge
+  - Labels: `hook` (`app:<App ID>`), `reason` / `hook` / `hook`, `reason` (`failed`, `signature`, `unstored`)
+- Metric: `agent_hub_github_delivery_gaps_total` (listed deliveries the hub did not hold, by reason: `failed`, `signature`, `unstored`, `request`, `owner`, `size`; the deliveries found missing per day are `increase(...{reason="failed"}[1d])`) /
+  `agent_hub_github_delivery_gaps_closed_total` (closed gaps, by how: `stored`, `settled` - a refusal the route keeps, closed as it is listed -, `expired`, `import`; Grafana rule `agent-hub-github-deliveries-lost`);
+  kept in the hub process since its start, like the counters of S0 (hub textfile, ADR-2032 S1); every value of each label of a hook the job compares now is written from 0 on, so a rule sees the first increase
+  - Type: counter
+  - Labels: `hook`, `reason` / `hook`, `closed_by`
+- Metric: `agent_hub_github_delivery_lists_total` (list requests, `ok` or a failure code) / `agent_hub_github_delivery_gaps_beyond_margin_total` (gaps found below a sweep's floor on its last page: deliveries GitHub listed later than the late margin of 600 seconds, by reason - the measurement of that margin;
+  a walk that is no sweep counts nothing, since its floor lies only 60 seconds back); kept in the hub process since its start (hub textfile, ADR-2032 S1a)
+  - Type: counter
+  - Labels: `hook`, `outcome` / `hook`, `reason`
 - Metric: `agent_hub_github_echo_writes_total` (the hub's own writes at GitHub by the outcome of the webhook delivery that echoes them: `echoed` within 60 s, `late` within 300 s, `missing`, `unhooked` when the owner sent no delivery in a day, `unseen` when another hub process relayed deliveries this one did not see, `none` for a write that expects no echo) /
   `agent_hub_github_echo_seconds` (seconds from a write to its echo) / `agent_hub_github_echo_overdue` (open writes whose echo is overdue by more than 60 s at the relay's last pass, signal 4 of ADR-2032) / `agent_hub_github_echo_open` /
   `agent_hub_github_echo_dropped_total` (writes not matched beyond 10 000 open ones) / `agent_hub_github_echo_failures_total` (failures of the echo, none of which reached a request or the relay);
@@ -486,11 +502,6 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_operator_github_connects_total`, `agent_runner_operator_github_connect_failures_total` (connects through the operator's GitHub token; KOR-27, ADR-053; target of ADR-538, rule E-62: the token file ends with the strip, P6, and the operator's GitHub identity record is used by the central executor)
   - Type: counter
   - Labels: –
-- Metric: `agent_runner_device_target_moved_idle_total` (turn ends of main sessions with a pull request that named a moved target branch as the reason to wait while GitHub reported no conflict; log line `runner.github moved_target found` or `exhausted` names the session, audit `runner.alert` `{alert: target_moved_idle, value: <answers in a row>}` with the task and the session; ADR-497)
-  - Type: counter
-  - Labels: –
-  - Unanswered: a case whose task has a mode with the hub's turn rule `answer_turn_end` false (the coordinator mode, ADR-1417 addendum of 2026-12-21) is counted and reported the same way, logged as `runner.github moved_target unanswered`, and not answered.
-  - A coordinator task that keeps a hand-back while the machine drives no open pull request of it gets no turn rules (ADR-1417, "The hand-back"), so its case is answered.
 - Metric: `agent_runner_github_identity_foreign_total` (GitHub steps of sessions refused because they chose another person's own GitHub account than the task owner's; log line `runner.alert github_identity_foreign` names the operation, task, session and the source of the choice; Grafana rule `agent-runner-github-identity-foreign`; ADR-628)
   - Type: counter
   - Labels: –
@@ -893,6 +904,12 @@ The rules:
 - Rule: `agent-hub-github-deliveries-fill-disk` (warning, ADR-2032 S0, W4 of ADR-1937 section 4.8)
   - Expression (sketch): `max by (server) (agent_hub_data_volume_free_bytes) / clamp_min(sum by (server) (rate(agent_hub_github_delivery_bytes_total[6h])) * 86400, 1) < 30` - the free disk lasts fewer than 30 days at the stored deliveries' bytes per day of the last six hours (the hub deletes no delivery); the operator sizes the disk (ADR-1937 section 4.8)
   - For: 60m
+- Rule: `agent-hub-github-hook-unhealthy` (warning, ADR-2032 S1)
+  - Expression (sketch): `max by (server, hook, reason) (agent_hub_github_hook_unhealthy) > 0` - a compared GitHub webhook is not healthy for the reason in the labels; `GET /v1/platform/github-mirror` names the hook and its gaps (runbook `hub-operation.md`)
+  - For: 5m
+- Rule: `agent-hub-github-deliveries-lost` (warning, ADR-2032 S1)
+  - Expression (sketch): `sum by (server, hook, closed_by) (increase(agent_hub_github_delivery_gaps_closed_total{closed_by=~"expired|import"}[1h])) > 0` - a listed delivery could not be had again, or an import of the owner's state was asked for instead
+  - For: 0m
 - Rule: `agent-hub-device-start-failing` (warning, rule E-78 point 6)
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it
   - For: 0m
