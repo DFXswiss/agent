@@ -427,8 +427,8 @@ def _steps(
         appended.append(time.perf_counter())
         return append_audits(*args, **kwargs)
 
-    patched = monkeypatch.context()
-    patched.__enter__()
+    patching = monkeypatch.context()
+    patched = patching.__enter__()
     patched.setattr(moves, "append_audits", timed_append)
     try:
         while limit is None or len(found.seconds) < limit:
@@ -467,7 +467,7 @@ def _steps(
             if len(found.seconds) % SINGLE_EVERY == 0:
                 found.single_held.append(_single_audited(pool, clock, org))
     finally:
-        patched.__exit__(None, None, None)
+        patching.__exit__(None, None, None)
         pool.close()
     found.io = _io_delta(before, _io(database))
     return found
