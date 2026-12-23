@@ -34,3 +34,10 @@ They use existing codes (`400 request_invalid`, `403 forbidden`, `404 not_found`
 
 - New kind `task.todo` (body `{text}`, 1 to 300 characters; header `task` and `ref` set), switch `task_todos`, not pulled by devices.
 - New audit actions `task.todo_add`, `task.todo_done`, `task.todo_drop` (`{todo_id, position, state}`, a done one also `number` and `head_sha`; never the text) and the reads `read.task.todos` and `read.org.pull_todos`, each with fixtures.
+
+## The second review of the list (PR-2322)
+
+- The four task routes are for members of the task's organization in addition to their right (`task:read`, `task:write`): a reader without membership, support under a workgroup release among them, gets `404 not_found` like a task it cannot see.
+- `POST /v1/tasks/{task}/todos/{todo}/done` and `task.todo_done` take only a pull request of the task at the head the hub keeps for it: another pull request is `404 not_found` with `detail.reason` `pull` (the operation error `not_found`, reason `pull`), another head `409 conflict` with `detail.reason` `head` (the operation error `params_invalid`, reason `head`).
+- A repeated registration whose clear field `task_todo` does not fit its type is `400 params_invalid` with the pointer `/task_todo`; one of a `task.todo_done` that names another open to-do than the first registration did is `409 id_conflict`.
+- Existing codes only; no new route, field, kind or type.
