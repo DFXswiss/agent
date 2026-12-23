@@ -25,6 +25,10 @@ Addendum of 2026-12-22 (description only, the schema is unchanged): the view's `
 the executors' word of the window that shows the most used (limit less remaining), no longer the highest limit next to
 the lowest remaining of another word (ADR-1051 addendum "limit and remaining of one word, and a report counted once").
 
+Addendum of 2026-12-23 (additive, ADR-027 section 3): the floors of the device answer (`floors`, `following`) may name `fair`, the remaining below which the fair share holds a session over its even part of the window (ADR-1051 addendum "the fair share holds only while the reads' demand is not covered").
+The key is optional: an executor older than it ignores it (it reads `read` and `background`), and an executor without it from an older hub holds as before.
+The platform view (`GET /v1/platform/github-budgets`) is unchanged.
+
 ## Audit
 Action `read.platform.github_budgets`.
 The report is stored in its own tables (`hub.github_budget_word`,

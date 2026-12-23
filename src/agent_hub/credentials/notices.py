@@ -11,12 +11,8 @@ record the org credential key, ADR-078) - except the device that made the change
   queues hints, 03-api.md section 6.2).
 
 An organization's primary record of the second program's subscription kind (`records.ORG_PRIMARY_KINDS`, ADR-1882 as
-amended, decision 4) is read only by a valid central executor (`GET /v1/device/credentials/{org}/{kind}` refuses every
-other device): its notice and hint go only to the valid central executors among the holders
-(`agent_hub.central.store.executors` intersected with `holder_ids`; the writer names such kinds as `central_kinds`), in
-its write (login and renewal, `records.put_record`) and in a rotation of the organization's key
-(`agent_hub.subscriptions.orgowned.rotate_org`). Any other key holder would keep a notice it can never clear and list
-the organization in `credentials_changed` for ever. Every other kind is noticed to every holder as above.
+amended on 2026-12-23) is read by every device that holds the organization's key, as its first-program subscriptions
+(`GET /v1/device/credentials/{org}/{kind}`), so it is noticed to every holder like every other kind.
 
 A device's fetch of the owner's record of a kind (`GET /v1/device/credentials/{owner}/{kind}`, also a `404` after a
 deletion) clears its notice of that kind (of kind `github` the list of every record of the owner,
@@ -29,14 +25,13 @@ listed and are removed by the job `credentials.prune_notices`.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.central import store as central
 from agent_hub.credentials.eligibility import holder_ids
 from agent_hub.stream.publish import hint
 
@@ -51,29 +46,18 @@ def note_change(
     *,
     root_key: bytes,
     except_device: UUID | None = None,
-    central_kinds: Collection[str] = (),
 ) -> list[UUID]:
-    """Write the notices of a change of the owner's records of `kinds`; returns the noticed devices (sorted). A kind of
-    `central_kinds` is noticed only to the valid central executors among the holders (module docstring)."""
+    """Write the notices of a change of the owner's records of `kinds`; returns the noticed devices (sorted)."""
     changed = sorted(set(kinds))
     holders = sorted(holder_ids(connection, owner_id, root_key) - {except_device}, key=str) if changed else []
-    readers = (
-        set(central.executors(connection, root_key))
-        if holders and any(kind in central_kinds for kind in changed)
-        else set()
-    )
-    devices: list[UUID] = []
     for device in holders:
-        noticed = [kind for kind in changed if kind not in central_kinds or device in readers]
-        for kind in noticed:
+        for kind in changed:
             connection.execute(
                 "INSERT INTO hub.credential_notice (device_id, owner_id, kind, changed_at) VALUES (%s, %s, %s, %s)"
                 " ON CONFLICT (device_id, owner_id, kind) DO UPDATE SET changed_at = EXCLUDED.changed_at",
                 (device, owner_id, kind, now),
             )
-        if noticed:
-            devices.append(device)
-    return devices
+    return holders
 
 
 def hint_devices(devices: Iterable[UUID], owner_id: UUID) -> None:

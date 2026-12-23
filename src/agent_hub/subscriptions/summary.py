@@ -37,6 +37,10 @@ the second agent program is a row as well (`program_rows`, source `program`): by
 family, category `workspace`, the newest reading the hub keeps of it and the hub's state and block under the family's
 own key (`own:<family>:<owner>`), its need in `program`. The totals, the preview and the course group the rows by
 category and provider (`groups`, a line per category and provider), so its figure never mixes into the line of Claude.
+The organization's login of that family (ADR-1882 as amended on 2026-12-23: held like the organization's first-program
+subscriptions, also after a person moved the own login there) is a row of the organization's subscriptions for every
+member (`shared.usable_by` names it, `shared_rows` shows it with source `shared` and its family as the provider),
+never a row of the person's own.
 
 **One figure per subscription** (`account_free`): what is left is the product of the shares left of its counted
 windows (the 5 hours and the week; a token file its fullest window; with "Fable" also the week of Fable, of the week and
@@ -1346,10 +1350,17 @@ def shared_rows(
     state): a record that does not verify is in no figure, here as there. `held` and `readings`: the limits
     (`limits.states` of the records' IDs at `now`) and the newest readings (`readings_of`) of exactly these records when
     the caller read them already in its transaction - the access decision needs them besides the rows
-    (`agent_hub.models.access._org_reads`, ADR-1191: no second read of the same rows); None reads them here."""
+    (`agent_hub.models.access._org_reads`, ADR-1191: no second read of the same rows); None reads them here. The
+    organization's subscription login of a further program's family (`Shared.family`, ADR-1882 as amended on
+    2026-12-23) is such a row with that family as its provider, verified by the rule of both programs' subscription
+    kinds (`verdict_rule.KINDS`)."""
     if held is None:
         held = limits.states(connection, [str(shared.id) for shared in usable], now)
-    verdicts = verdict_rule.of_records(connection, [(shared.id, shared.owner) for shared in usable], platform)
+    pairs = [(shared.id, shared.owner) for shared in usable]
+    if any(shared.family is not None for shared in usable):
+        verdicts = verdict_rule.of_records(connection, pairs, platform, kinds=verdict_rule.KINDS)
+    else:
+        verdicts = verdict_rule.of_records(connection, pairs, platform)
     if readings is None:
         # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
         readings = readings_of(connection, [shared.id for shared in usable])
@@ -1379,6 +1390,7 @@ def shared_row(
         name=None,
         entry=None,
         blocked=_blocked(limit),
+        provider=shared.family or PROVIDER,
     )
 
 
