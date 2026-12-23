@@ -338,7 +338,7 @@ def test_a_split_file_with_a_missing_piece_keeps_its_seconds(
     assert "1 test files written" in out
     assert shard.load_seconds(table) == {"test_big.py": 400.0, "test_a.py": 3.0}
     # with the reports of all its pieces it is renewed
-    complete = [
+    complete: list[dict[str, object]] = [
         {"shard": f"{index}/4", "files": {"test_big.py": 0.2}, "split": {"test_big.py": [1, 2, 3]}}
         for index in (1, 2, 3)
     ]
