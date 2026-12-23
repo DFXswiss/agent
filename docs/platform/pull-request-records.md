@@ -88,6 +88,8 @@ How the line is built (pull request #2279, behind the switch `pull_page_link`):
 - When the look before a write reaches its bound without an answer, the note stays and the next pass looks on from the last row read, until the job knows.
 - The job keeps nothing of its own: after a start of the hub, and after a note left out for its bound, it notes again the stored `opened` and `edited` deliveries of the last hour, which the hub keeps anyway.
   A pull request opened while the hub was stopped for longer gets the line with its next delivery.
+- A note leaves the job only with a decision: while the writer is not ready after a start, or does not yet know which repositories it reaches, the job judges nothing and keeps every note.
+  A write that reached nothing at GitHub, was held by GitHub's rate limit or got no usable answer is tried again later, with a growing pause and a bound on the attempts.
 
 ### What a record is
 

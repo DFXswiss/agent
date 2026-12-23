@@ -32,7 +32,10 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   The job switches `PENDING` on itself in every pass while the switch is on, so the start sweep also runs before the
   relay's first pass. A delivery the job judged already in this process is never noted again (the newest
   judged `seq` of each pull request, at most `JUDGED_MAX`). A pull request opened while the hub was stopped longer than
-  `SWEEP_WINDOW` gets its line from its next delivery.
+  `SWEEP_WINDOW` gets its line from its next delivery. A note leaves `PENDING` only with a decision (`kept`): while
+  the writer is not ready or does not know yet which repositories it reaches (`ready`; after a start the provider is
+  ready only after `dfx_app.verify`, the scope only after the merge executor's first read), a pass judges nothing and
+  every note stays (`waiting`), so neither the start sweep's notes nor the relay's of the first seconds are lost.
 - **One write when the line is not first.** For each settled pull request (at most `LIMIT` a pass, oldest first) the job
   reads in one statement whether its repository is a listed, coordinated repository of an organization the writer acts
   for (`COORDINATED`) and the name the hub keeps of it; when the text's first line is exactly the address (`first`)
@@ -59,18 +62,25 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   provider sends only `PATCH .../pulls/{number}` with exactly the field `body`, `provider.WRITES`), only for a
   repository in the organization's scope of ADR-1778 the merge executor keeps (`Coordination.permits`), with the
   installation's one rate guard and request budget (`provider.RateGuard`). While the provider is not ready, acts for no
-  organization, or that scope is not known, nothing is read or written (`no_writer`); a repository that is no listed,
-  coordinated one of an organization the writer acts for is `not_coordinated`; outside the scope `refused:not_found`.
+  organization, or that scope is not known, nothing is read or written and the notes wait (`waiting`); a repository
+  that is no listed, coordinated one of an organization the writer acts for is `not_coordinated`; outside the scope
+  `refused:not_found`.
   Outside production no provider exists (ADR-1759 section 0), so a development or staging hub writes nothing.
-- **Outcomes.** `present`, `written`, `superseded`, `unchecked`, `not_coordinated`, `no_writer`, `refused:<code>`
-  (nothing was sent, or GitHub refused) and `unclear:<code>` (the request was sent without a usable answer); each pull
-  request's outcome is logged (`pulls.page_link repo= pr= outcome=`) and never retried by the job - a later delivery of
-  the pull request notes it again. GitHub's API has no conditional update of a pull request's text, so a person's edit
-  that crosses the job's write is overwritten for the moment; its own delivery, noted after the write, brings it back
-  with the line first in the job's next pass after it settled (`SETTLE_SECONDS` plus at most `INTERVAL_SECONDS`).
+- **Outcomes.** Decided, the note is dropped: `present`, `written`, `superseded`, `not_coordinated`,
+  `refused:not_found` (outside the scope) and `refused:http_<status>` (GitHub refused the write it was sent). Not
+  decided yet, the note stays (`kept`, `Pending.keep`) and is judged again after `SETTLE_SECONDS`, then after twice as
+  long each time up to `RETRY_SECONDS`, at most `RETRY_MAX` times (then `given_up`, logged): `held:<code>` (nothing
+  reached GitHub, or its rate limit wrote nothing - the provider's rate guard, a token refused while a key rotates),
+  `unclear:<code>` (the request was sent without a usable answer; the same text written again is harmless, and a
+  person's edit since is a newer delivery), `no_writer` (the writer went away within the pass) and `failed`;
+  `unchecked` stays by `Pending.recheck`; `waiting` counts the notes of a pass that judged nothing. Each pull
+  request's outcome is logged (`pulls.page_link repo= pr= outcome=`). GitHub's API has no conditional update of a
+  pull request's text, so a person's edit that crosses the job's write is overwritten for the moment; its own
+  delivery, noted after the write, brings it back with the line first in the job's next pass after it settled
+  (`SETTLE_SECONDS` plus at most `INTERVAL_SECONDS`).
 
 No Agent API request waits for any of it; the job stores nothing (no table, E-66 holds trivially), and the text of a
-pull request is held in memory only until it is judged.
+pull request is held in memory only until the job decided it.
 """
 
 from __future__ import annotations
@@ -151,6 +161,16 @@ repository; only the rows that match carry their body (`newer`)."""
 NEWER_LIMIT = 500
 """The rows `NEWER` reads in one check; when they do not tell, the note is kept `UNCHECKED` with the `seq` of the last
 row read, and the next pass goes on from there (`Pending.recheck`)."""
+WAITING, HELD, FAILED, GIVEN_UP = "waiting", "held", "failed", "given_up"
+"""`WAITING`: the notes a pass left in `PENDING` unjudged because the writer is not ready or does not know yet which
+repositories it reaches (`ready`); `held:<code>`: the writer sent nothing to GitHub, or GitHub's rate limit wrote
+nothing (`TextWriter.text`); `FAILED`: the judgement raised; `GIVEN_UP`: a note kept `RETRY_MAX` times
+(`Pending.keep`)."""
+RETRY_MAX = 16
+"""How often a note the job could not decide is judged at most (`Pending.keep`): with the waits of `RETRY_SECONDS`,
+about two and a half hours."""
+RETRY_SECONDS = 900.0
+"""The longest wait before a kept note is judged again (`Pending.keep`)."""
 NOTED, OFF, NOT_WANTED, LEFT_OUT = "noted", "off", "not_wanted", "left_out"
 """Why a delivery was or was not noted (`Pending.noting`): a sweep goes past a row only when it was noted or is not
 wanted, and stops before a row it could not note for the switch or the bound."""
@@ -184,6 +204,8 @@ class Noted:
     action: str = "opened"
     checked: int | None = None
     """The `seq` up to which an earlier check found no newer delivery of the pull request (`newer`, `UNCHECKED`)."""
+    tries: int = 0
+    """How often the job judged the note without deciding it (`KEPT`, `Pending.keep`)."""
 
     @property
     def key(self) -> tuple[str, int]:
@@ -297,6 +319,20 @@ class Pending:
         with self._lock:
             if noted.key not in self._noted:
                 self._noted[noted.key] = replace(noted, checked=checked)
+
+    def keep(self, noted: Noted, now: datetime) -> bool:
+        """Keep a note the job could not decide yet (`KEPT`) for a later pass, unless a newer delivery of its pull
+        request was noted meanwhile: judged again `SETTLE_SECONDS` after `now`, then after twice as long each time, at
+        most `RETRY_SECONDS` apart; False once it was judged `RETRY_MAX` times without a decision (given up, logged:
+        a later delivery of the pull request, or the sweep after a start, notes it again)."""
+        if noted.tries + 1 >= RETRY_MAX:
+            return False
+        wait = min(SETTLE_SECONDS * 2**noted.tries, RETRY_SECONDS)
+        with self._lock:
+            if noted.key not in self._noted:
+                at = now + timedelta(seconds=wait - SETTLE_SECONDS)  # `due` takes it `SETTLE_SECONDS` after `at`
+                self._noted[noted.key] = replace(noted, tries=noted.tries + 1, at=at)
+        return True
 
     def wrote(self, noted: Noted, text: str) -> None:
         """Keep the text the job writes for the pull request of `noted`, right before the write (`Pending._echo`)."""
@@ -438,21 +474,23 @@ class TextWriter(Coordination):
 
     def text(self, target: Target, body: str) -> str:
         """`PATCH /repos/{repo}/pulls/{number} {body}` through the provider's role `coordinator` and operation
-        `pull.text`: `machine.DONE_WRITE` for GitHub's `200`, else `refused:<code>` or `unclear:<code>` as
-        `Coordination` names them."""
+        `pull.text`: `machine.DONE_WRITE` for GitHub's `200`; `refused:http_<status>` for GitHub's refusal of the write;
+        `unclear:<code>` when the request was sent without a usable answer (`SENT`, a `5xx`); `held:<code>` when
+        nothing reached GitHub - no provider, the token or the provider's own checks and rate guard refused - or
+        GitHub's rate limit wrote nothing (`RATE_LIMITED`, `held:http_429`, `held:http_403`)."""
         provider = self._source()
         if provider is None:
-            return _code("refused", "no_provider")
+            return _code(HELD, "no_provider")
         try:
             client = provider.role("coordinator").client(OPERATION, target.repo, tenant=target.org)
         except DfxAppError as error:
-            return _code("refused", error.code)
+            return _code(HELD, error.code)
         try:
             answer = client.request("PATCH", f"/repos/{target.repo}/pulls/{target.number}", json={"body": body})
         except DfxAppError as error:
             if error.code == RATE_LIMITED:
-                return _code("refused", f"http_{error.status}")
-            return _code("unclear" if error.code in SENT else "refused", error.code)
+                return _code(HELD, f"http_{error.status}")
+            return _code("unclear" if error.code in SENT else HELD, error.code)
         if answer.status == 200:
             return machine.DONE_WRITE
         return _code("unclear" if answer.status >= 500 else "refused", f"http_{answer.status}")
@@ -462,10 +500,26 @@ WRITER: list[Any] = [TextWriter()]
 """The job's writer (tests set a double)."""
 
 
+def ready(writer: Any) -> frozenset[str]:
+    """The organizations the writer acts for while it is ready and knows which repositories it reaches (the provider
+    after `dfx_app.verify`, the merge executor's scope after GitHub's answer); empty before that, or while a refusal of
+    the provider stands."""
+    return frozenset(writer.organizations()) if writer.available() and writer.known() else frozenset()
+
+
+def kept(outcome: str) -> bool:
+    """Whether the job could not decide the note yet, so it stays (`Pending.keep`): nothing reached GitHub
+    (`held:<code>`, `NO_WRITER`), GitHub's answer is unknown (`unclear:<code>`) or the judgement failed (`FAILED`).
+    Every other outcome is a decision and drops the note: `WRITTEN`, `PRESENT`, `SUPERSEDED` (the newer delivery is
+    noted and judged on its own), `NOT_COORDINATED`, `refused:not_found` (outside the known scope) and
+    `refused:http_<status>` (GitHub refused the write it was sent); `UNCHECKED` stays by `Pending.recheck`."""
+    return outcome in (NO_WRITER, FAILED) or outcome.startswith((f"{HELD}:", "unclear:"))
+
+
 def _target(pool: Any, noted: Noted, writer: Any) -> Target | str:
     """The pull request to write as the hub keeps its repository, for an organization the writer acts for and whose
     scope it may write; else the outcome (`NO_WRITER` without a statement, `NOT_COORDINATED`, `refused:not_found`)."""
-    acting = writer.organizations() if writer.available() and writer.known() else frozenset()
+    acting = ready(writer)
     if not acting:
         return NO_WRITER
     with transaction(pool) as connection:
@@ -537,12 +591,22 @@ def run_pass(
     swept = sweep(pool, now, found)
     if swept:
         counted["swept"] = swept
+    if not ready(writer):  # judge nothing: every note stays until the writer is ready (`WAITING`)
+        if len(found):
+            counted[WAITING] = len(found)
+            LOG.info("pulls.page_link waiting no_writer noted=%d", len(found))
+        return counted
     for noted in found.due(now):
         try:
             outcome = judge(pool, noted, writer, origin, found)
-        except Exception:  # one pull request's failure is logged and never stops the others; it is not retried
+        except Exception:  # one pull request's failure is logged and never stops the others
             LOG.exception("pulls.page_link repo=%s pr=%d failed", noted.repo, noted.number)
-            outcome = "failed"
+            outcome = FAILED
+        if kept(outcome) and not found.keep(noted, now):
+            LOG.warning(
+                "pulls.page_link repo=%s pr=%d seq=%d given_up=%s", noted.repo, noted.number, noted.seq, outcome
+            )
+            outcome = GIVEN_UP
         LOG.info("pulls.page_link repo=%s pr=%d seq=%d outcome=%s", noted.repo, noted.number, noted.seq, outcome)
         counted[outcome] = counted.get(outcome, 0) + 1
     return counted

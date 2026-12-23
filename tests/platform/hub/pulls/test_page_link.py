@@ -130,15 +130,17 @@ def app_hook(owner: Connection) -> UUID:
 class Writer:
     """The coordination writer double: acting for `ORG`, its scope known; records each text."""
 
-    def __init__(self, *, acting: bool = True, permits: bool = True, outcome: str = machine.DONE_WRITE) -> None:
-        self.acting, self._permits, self.outcome = acting, permits, outcome
+    def __init__(
+        self, *, acting: bool = True, permits: bool = True, outcome: str = machine.DONE_WRITE, known: bool = True
+    ) -> None:
+        self.acting, self._permits, self.outcome, self.scope_known = acting, permits, outcome, known
         self.texts: list[tuple[Target, str]] = []
 
     def available(self) -> bool:
         return self.acting
 
     def known(self) -> bool:
-        return True
+        return self.scope_known
 
     def organizations(self) -> frozenset[str]:
         return frozenset({ORG}) if self.acting else frozenset()
@@ -200,7 +202,7 @@ def test_an_edit_without_the_line_gets_it_back(writer: Connection, pool: Pool) -
         ("uncoordinated", page_link.NOT_COORDINATED),
         ("other_org", page_link.NOT_COORDINATED),
         ("other_name", page_link.NOT_COORDINATED),
-        ("no_writer", page_link.NO_WRITER),
+        ("no_writer", page_link.WAITING),
         ("out_of_scope", "refused:not_found"),
         ("refused", "refused:http_403"),
     ],
@@ -227,6 +229,7 @@ def test_nothing_is_written_outside_the_coordinated_repositories_or_without_the_
     pending.note("pull_request", payload(), 5, NOW)
     assert run(pool, pending, double) == {outcome: 1}, case
     assert len(double.texts) == (1 if case == "refused" else 0)
+    assert len(pending) == (1 if case == "no_writer" else 0)  # only a decision drops the note
 
 
 # ------------------------------------------------------------------------------------------------- the race
@@ -401,7 +404,8 @@ def test_a_failure_of_one_pull_request_is_counted_and_the_pass_goes_on(writer: C
     pending = fresh()
     pending.note("pull_request", payload(), 5, NOW)
     pending.note("pull_request", payload(number=13), 6, NOW)
-    assert run(pool, pending, Broken()) == {"failed": 2}
+    assert run(pool, pending, Broken()) == {page_link.FAILED: 2}
+    assert len(pending) == 2  # a failure decides nothing: both are judged again
 
 
 @pytest.mark.parametrize(
@@ -429,7 +433,8 @@ def test_the_job_is_registered_and_reads_the_switch_and_the_public_address(pool:
     pending.switch(True)
     pending.started = True
     pending.note("pull_request", payload(), 5, NOW)
-    assert page_link.run_job(context) == {page_link.NO_WRITER: 1}  # no provider in the tests: no writer
+    assert page_link.run_job(context) == {page_link.WAITING: 1}  # no provider in the tests: the note waits
+    assert len(pending) == 1
     pending.switch(False)
 
 
@@ -485,9 +490,12 @@ class Source:
         (Source(422), "refused:http_422"),
         (Source(502), "unclear:http_502"),
         (Source(error=DfxAppError("timeout")), "unclear:timeout"),
-        (Source(error=DfxAppError("rate_limited", 429)), "refused:http_429"),
-        (Source(error=DfxAppError("not_granted", 422), at="client"), "refused:not_granted"),
-        (None, "refused:no_provider"),
+        (Source(error=DfxAppError("rate_limited", 429)), "held:http_429"),
+        (Source(error=DfxAppError("rate_limited", 403)), "held:http_403"),
+        (Source(error=DfxAppError("throttled")), "held:throttled"),
+        (Source(error=DfxAppError("unauthorized", 401)), "held:unauthorized"),
+        (Source(error=DfxAppError("not_granted", 422), at="client"), "held:not_granted"),
+        (None, "held:no_provider"),
     ],
 )
 def test_the_text_writer_sends_one_patch_of_the_body(source: Source | None, outcome: str) -> None:
@@ -689,3 +697,112 @@ def test_an_unchecked_note_is_checked_on_from_where_it_stopped_until_it_is_settl
     assert run(pool, pending, double, LATER + timedelta(seconds=2)) == {page_link.UNCHECKED: 1}
     assert run(pool, pending, double, LATER + timedelta(seconds=3)) == {page_link.SUPERSEDED: 1}
     assert len(double.texts) == 1
+
+
+# ------------------------------------------------------------------------------------------------- Review 1 of bcc56d6
+
+
+@pytest.mark.parametrize("missing", ["provider", "scope"])
+def test_a_note_judged_while_there_is_no_writer_stays_and_is_written_once_the_writer_is_ready(
+    writer: Connection, pool: Pool, missing: str
+) -> None:
+    """Before `dfx_app.verify` the provider is not ready, before the merge executor's first read the scope is not
+    known: a pass judges nothing, the note stays (`waiting`), and it is written once the writer is ready."""
+    repo(writer)
+    pending = fresh()
+    pending.note("pull_request", payload(), 5, NOW)
+    waiting = Writer(acting=missing != "provider", known=missing != "scope")
+    assert run(pool, pending, waiting) == {page_link.WAITING: 1}
+    assert run(pool, pending, waiting, LATER + timedelta(seconds=30)) == {page_link.WAITING: 1}
+    assert (len(pending), waiting.texts) == (1, [])
+    double = Writer()
+    assert run(pool, pending, double, LATER + timedelta(seconds=31)) == {page_link.WRITTEN: 1}
+    assert double.texts == [(Target(repo=REPO, number=12, org=ORG), f"{LINE}\n\nEN:\nOne.")]
+    assert len(pending) == 0
+
+
+def test_switched_off_a_waiting_note_is_dropped_and_nothing_is_written(pool: Pool) -> None:
+    pending, waiting = fresh(), Writer(acting=False)
+    pending.note("pull_request", payload(), 5, NOW)
+    assert run(pool, pending, waiting) == {page_link.WAITING: 1}
+    assert page_link.run_pass(pool, LATER, Writer(), on=False, origin=ORIGIN, pending=pending) == {}
+    assert len(pending) == 0
+    assert page_link.run_pass(pool, LATER, Writer(), on=False, origin=ORIGIN, pending=pending) == {}
+
+
+def test_the_start_sweep_survives_a_writer_that_becomes_ready_later(writer: Connection, pool: Pool) -> None:
+    """A start: the job's first pass sweeps the stored deliveries while the writer is not ready yet (the provider's
+    first `dfx_app.verify` 20 s, the merge executor's scope 30 s after the start); nothing is lost."""
+    repo(writer)
+    stored(writer, 41, payload(number=41), NOW - timedelta(minutes=20))
+    stored(writer, 42, payload("edited", "EN:\nTwo.", number=42), NOW - timedelta(minutes=10))
+    pending, waiting = page_link.Pending(), Writer(acting=False)
+    pending.switch(True)
+    assert run(pool, pending, waiting, NOW) == {"swept": 2, page_link.WAITING: 2}
+    assert run(pool, pending, Writer(known=False), LATER) == {page_link.WAITING: 2}
+    double = Writer()
+    assert run(pool, pending, double, LATER + timedelta(seconds=20)) == {page_link.WRITTEN: 2}
+    assert sorted(body for _, body in double.texts) == [
+        f"{ORIGIN}/github/{REPO}/pull/41\n\nEN:\nOne.",
+        f"{ORIGIN}/github/{REPO}/pull/42\n\nEN:\nTwo.",
+    ]
+
+
+@pytest.mark.parametrize("outcome", ["held:http_429", "held:throttled", "held:no_provider", "unclear:timeout"])
+def test_a_write_that_reached_nothing_or_got_no_answer_keeps_the_note(
+    writer: Connection, pool: Pool, outcome: str
+) -> None:
+    """The rate guard's refusal (nothing was sent), GitHub's rate limit (nothing written) and an answer lost on the way
+    decide nothing: the note stays and is judged again after `SETTLE_SECONDS`, then after twice as long."""
+    repo(writer)
+    pending, double = fresh(), Writer(outcome=outcome)
+    pending.note("pull_request", payload(), 5, NOW)
+    assert run(pool, pending, double) == {outcome: 1}
+    assert len(pending) == 1
+    assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS - 1)) == {}
+    assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS)) == {outcome: 1}
+    wait = 2 * page_link.SETTLE_SECONDS  # the second wait is twice the first
+    assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS + wait - 1)) == {}
+    double.outcome = machine.DONE_WRITE
+    assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS + wait)) == {
+        page_link.WRITTEN: 1
+    }
+    assert len(pending) == 0
+    assert len(double.texts) == 3
+
+
+def test_a_newer_delivery_replaces_a_kept_note(writer: Connection, pool: Pool) -> None:
+    repo(writer)
+    pending, double = fresh(), Writer(outcome="held:http_429")
+    pending.note("pull_request", payload(), 5, NOW)
+    assert run(pool, pending, double) == {"held:http_429": 1}
+    assert pending.note("pull_request", payload("edited", "EN:\nNewer."), 6, LATER)
+    double.outcome = machine.DONE_WRITE
+    assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS)) == {page_link.WRITTEN: 1}
+    assert double.texts[-1][1] == f"{LINE}\n\nEN:\nNewer."
+
+
+def test_a_note_never_decided_is_given_up_after_its_attempts(
+    writer: Connection, pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(page_link, "RETRY_MAX", 2)
+    repo(writer)
+    pending, double = fresh(), Writer(outcome="held:not_granted")
+    pending.note("pull_request", payload(), 5, NOW)
+    assert run(pool, pending, double) == {"held:not_granted": 1}
+    assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS)) == {page_link.GIVEN_UP: 1}
+    assert len(pending) == 0
+
+
+def test_only_a_decision_drops_a_note() -> None:
+    for outcome in (
+        page_link.WRITTEN,
+        page_link.PRESENT,
+        page_link.SUPERSEDED,
+        page_link.NOT_COORDINATED,
+        "refused:not_found",
+        "refused:http_422",
+    ):
+        assert not page_link.kept(outcome), outcome
+    for outcome in (page_link.NO_WRITER, page_link.FAILED, "held:http_429", "held:throttled", "unclear:http_502"):
+        assert page_link.kept(outcome), outcome
