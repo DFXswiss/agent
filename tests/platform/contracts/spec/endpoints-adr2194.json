@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by ADR-2194 (contracts/changes/EARLY-STOP.md): the hub's early-stop text rule for the guests of a device, only while the switch work_through is on (03-api.md section 6.1).",
+  "rights": [
+    "device"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/device/early-stop-rule",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

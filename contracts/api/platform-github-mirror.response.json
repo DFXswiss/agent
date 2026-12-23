@@ -348,7 +348,7 @@
         },
         "ties": {
           "type": "array",
-          "maxItems": 4,
+          "maxItems": 7,
           "items": {
             "type": "object",
             "properties": {
@@ -357,7 +357,10 @@
                   "gh_repo",
                   "gh_pull",
                   "gh_label",
-                  "gh_comment"
+                  "gh_comment",
+                  "gh_check_run",
+                  "gh_status",
+                  "gh_workflow_run"
                 ]
               },
               "count": {
@@ -375,7 +378,7 @@
         },
         "reasons": {
           "type": "array",
-          "maxItems": 25,
+          "maxItems": 40,
           "description": "Open reasons of the mirror's objects by kind and cause.",
           "items": {
             "type": "object",
@@ -386,7 +389,10 @@
                   "repository",
                   "pull",
                   "label",
-                  "comment"
+                  "comment",
+                  "check_run",
+                  "status",
+                  "workflow_run"
                 ]
               },
               "cause": {

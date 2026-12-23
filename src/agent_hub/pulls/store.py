@@ -516,14 +516,34 @@ def review2_model(repo: str | None, base: str) -> str | None:
         return None
 
 
-def counted_review(review: a38_reviews.Review, model: str | None) -> bool:
+def counted_review(review: a38_reviews.Review, model: str | None, fallback: str | None = None) -> bool:
     """Whether the newest Review 2 of a pull request counts for its run (`review2_result`, and so `merge_ready` and the
     class `merge_ready`): always while the policy names no `model` for the base; else only an invalid one or one of
     that model (ADR-1153 decision 3, as the guard and auto-merge choose it and the coordinator counts it,
-    `coordinator.store.reviews_of`). An older Review 2 never stands in for it. Review 1 of #1947 on e1d3b14: a clean
-    Review 2 of another model made the head merge-ready in the overview, although the guard and auto-merge refuse it
-    (`review_rule=review2_model`)."""
-    return model is None or review.result == "invalid" or review.model == model
+    `coordinator.store.reviews_of`) - or of `fallback`, the base's model, for a pull request whose task fell back
+    (ADR-1882 amendment of 2026-12-23, `fallback_model`). An older Review 2 never stands in for it. Review 1 of #1947
+    on e1d3b14: a clean Review 2 of another model made the head merge-ready in the overview, although the guard and
+    auto-merge refuse it (`review_rule=review2_model`)."""
+    if model is None or review.result == "invalid" or review.model == model:
+        return True
+    return fallback is not None and review.model == fallback
+
+
+def fallback_model(connection: Any, repo: Repo, pull: Pull) -> str | None:
+    """The model a Review 2 of the pull request may name instead of the decided one: the base's `review2_model` while
+    the preferred one is decided and one of the pull request's tasks fell back (ADR-1882 amendment of 2026-12-23,
+    `agent_hub.agents.review2_fallback.for_pull`); None otherwise. Read only for a Review 2 the decided model does not
+    count, so a pull request without one runs no statement for it."""
+    from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+
+    try:
+        fallback = policy.load().review2_fallback(repo.full_name, pull.base) if repo.full_name else None
+    except ValueError:
+        return None
+    if fallback is None or not review2_fallback.for_pull(connection, repo.id, pull.number):
+        return None
+    return fallback
 
 
 def newest_review2(reviewed: Sequence[tuple[Any, a38_reviews.Review]]) -> a38_reviews.Review | None:
@@ -566,7 +586,11 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     last_review2 = newest_review2(reviewed)
     # the policy's model the runs were counted under, kept with the row (`Stored.review2_model`, `reader._differs`)
     model = None if last_review2 is None else review2_model(repo.full_name, pull.base)
-    if last_review2 is not None and not counted_review(last_review2, model):
+    if (
+        last_review2 is not None
+        and not counted_review(last_review2, model)
+        and not counted_review(last_review2, model, fallback_model(connection, repo, pull))
+    ):
         second = replace(second, result=None, head=None)  # the newest Review 2 names another model: none counts
     ci, counts = _ci(pull.checks)
     facts = derive.Facts(

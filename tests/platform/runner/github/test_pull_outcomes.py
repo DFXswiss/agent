@@ -22,7 +22,7 @@ from agent_runner.contexts.cache import Cache
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import identity, ops
+from agent_runner.github import identity, ops, watch
 from agent_runner.github.app import NotInstalled
 from agent_runner.github.client import GitHubError
 from agent_runner.orgs.keys import load_scope_key
@@ -258,6 +258,128 @@ def test_a_link_without_its_tag_is_named_under_every_epoch(store_dsn: str, start
             assert await cur.fetchone() == ("unknown",)
         assert await outcomes.round(env) == 0
         assert op_id
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+SERVED_AT = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
+"""GitHub's time of an end the hub served (ADR-2032), unlike the GitHub double's `MERGED_AT`."""
+
+
+def served(r: R10, state: str, at: datetime | None, *, left_s: float = 60.0) -> None:
+    """The state the hub served to this daemon's conflict watch for the link `(WG, 1, TAG)` (switch `rounds_from_hub`
+    on, `agent_runner.github.watch.Memory.served`), with the hub's `served_until` `left_s` seconds after now on the
+    outcome round's clock (negative: passed)."""
+    env = r.ok.kit.session_env
+    until = datetime.fromtimestamp(env.wall(), UTC) + timedelta(seconds=left_s)
+    watch.memory(env.context).served[(WG, 1, TAG)] = (state, at, until)
+
+
+def test_a_merge_the_hub_served_is_reported_without_a_read_of_github(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-2032 (switch `rounds_from_hub` on): the merge the hub served for a covered link is the outcome, at GitHub's
+    time as the hub's reader keeps it - the round sends no request to GitHub (B-032). The double still shows the pull
+    request open, so a read would have reported nothing."""
+    github = start_github(world=world())
+    hub = Hub()
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await opened(r, sid)
+        served(r, "merged", SERVED_AT)
+        env = contexts(r, hub, tmp_path)
+        before = len(github.paths())
+        assert await outcomes.round(env) == 1
+        assert len(github.paths()) == before  # no request of any kind reached GitHub
+        [item] = hub.sent[0]["items"]
+        assert (item["outcome"], item["at"]) == ("merged", "2026-12-23T10:00:00.000Z")
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_an_open_state_the_hub_served_lately_spares_the_read(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """An open state the hub served is the round's answer until the hub's `served_until`: no read of GitHub, nothing
+    ended."""
+    github = start_github(world=world())
+    merge(github)  # a read would report the merge: the hub's state is taken
+    hub = Hub()
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await opened(r, sid)
+        served(r, "clean", None)
+        env = contexts(r, hub, tmp_path)
+        before = len(github.paths())
+        assert await outcomes.round(env) == 0
+        assert (len(github.paths()), hub.sent) == (before, [])
+        assert await rows(r) == [("open", None, None, None, None, True)]
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("clean", None, -60.0),  # an open state past the hub's `served_until`: outdated
+        ("merged", SERVED_AT, -60.0),  # a merge past it as well
+        ("merged", None, 60.0),  # a merge without GitHub's time: never taken
+        ("closed", SERVED_AT, 60.0),  # a close, even with its time: a pull request may be reopened
+    ],
+)
+def test_outdated_or_incomplete_served_state_is_never_taken(
+    store_dsn: str, start_github: Any, tmp_path: Path, case: tuple[str, datetime | None, float]
+) -> None:
+    """What the hub served is taken only before the hub's `served_until`, whole and final: a state past that time, a
+    merge without its time or a close is never the outcome - the round reads the pull request at GitHub as before the
+    switch, and books what GitHub answers."""
+    state, at, left_s = case
+    github = start_github(world=world())
+    merge(github)
+    hub = Hub()
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await opened(r, sid)
+        served(r, state, at, left_s=left_s)
+        env = contexts(r, hub, tmp_path)
+        assert await outcomes.round(env) == 1
+        assert reads(github) == 1
+        [item] = hub.sent[0]["items"]
+        assert (item["outcome"], item["at"]) == ("merged", "2027-01-15T08:01:40.000Z")
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_without_the_hubs_state_every_pull_request_is_read_as_before(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Switch off, an older hub, a link the hub does not cover or one watched on another device: nothing is served, so
+    the round reads GitHub as before (B-032 stays); a link without its epoch and tag is never matched to a served
+    state."""
+    github = start_github(world=world())
+    merge(github)
+    hub = Hub()
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await opened(r, sid, link=None)
+        served(r, "merged", SERVED_AT)  # served for the tag, but this registration names none
+        async with r.ok.env.pool.connection() as conn:
+            key = await load_scope_key(conn, r.ok.kit.session_env.storage_key, "wg", WG, 1)
+        assert key is not None
+        tag = crypto.pr_link_tag(crypto.pr_link_key(key), REPO, 1)
+        hub.queued.append(
+            {"items": [{"epoch": 1, "tag": tag, "found": True, "task": {"task_id": TASK, "state": "closed"}}]}
+        )
+        env = contexts(r, hub, tmp_path)
+        assert await outcomes.round(env) == 1
+        assert reads(github) == 1
+        assert hub.sent[0]["items"][0]["at"] == "2027-01-15T08:01:40.000Z"  # GitHub's answer, not the served time
 
     run10(store_dsn, github, tmp_path, body)
 

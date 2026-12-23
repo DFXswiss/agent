@@ -115,6 +115,7 @@ Superseded in part by ADR-1316 (2026-12-15, work package P2): no device reads th
   A pull request whose head is in another repository (a fork) shows "Fix conflicts" as not available (§4).
 - `github.get_pull_request` (the session's read) gains the same `mergeable` and `mergeable_state` with the same
   re-read.
+  Amended on 2026-12-23 by [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) (#2299): `github.get_pull_request` reads the pull request once and passes a `null` `mergeable` on without the re-read.
 
 ### 3. The button sends a fixed platform instruction to the original task
 "Fix conflicts" (in the pull-request view, on the task, and as an action of a situation-view entry whose task has a
@@ -134,6 +135,7 @@ instruction (web `core/pulls/instruction.ts`, the same text in `agent_platform/p
 > person, ask with `human.question` and wait for the answer.
 
 Amended by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) section 9 (2026-12-14): the text above is version 1; version 2 replaces it for every sender, and it lives in three places that `tests/platform/test_fix_instruction_twins.py` keeps equal.
+Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23): a resolution the session is unsure of it decides consistent with both sides and the repository and records in the pull request; it asks with `human.question` only with the reason `order_conflict`, when the resolution would change the core the person decided (step 8 of version 2).
 
 Because every follow-up continues the original conversation (ADR-072), the AI that wrote the pull request resolves
 its conflicts with its full context; when the context cannot be restored, the new AI starts with ADR-072's reported

@@ -13,7 +13,7 @@
   "notes": {
     "columns": [
       "the ledger's last read of an organization's webhooks (ADR-2032 S1c, decision O-3, migration",
-      "20261223075903_github_delivery_redelivery): the organization's login, times, counts, a flag and a code"
+      "20261223170407_github_delivery_redelivery): the organization's login, times, counts, a flag and a code"
     ],
     "writer": [
       "the job deliveryledger.compare replaces an organization's row with each read, never deletes it (E-66)"

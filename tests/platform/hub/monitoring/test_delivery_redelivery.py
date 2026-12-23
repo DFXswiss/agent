@@ -1206,7 +1206,7 @@ def test_the_partial_index_holds_max_asks() -> None:
 
     import agent_hub  # noqa: PLC0415
 
-    migration = Path(agent_hub.__file__).parent / "db/migrations/20261223075903_github_delivery_redelivery.sql"
+    migration = Path(agent_hub.__file__).parent / "db/migrations/20261223170407_github_delivery_redelivery.sql"
     text = migration.read_text()
     assert f"asks < {askstore.MAX_ASKS}" in text
     assert "gh_delivery_gap_to_arm" in text

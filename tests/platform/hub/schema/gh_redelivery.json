@@ -11,7 +11,7 @@
   "writer": ["SELECT", "INSERT"],
   "notes": {
     "columns": [
-      "every redelivery the hub asked GitHub for (ADR-2032 S1c, migration 20261223075903_github_delivery_redelivery):",
+      "every redelivery the hub asked GitHub for (ADR-2032 S1c, migration 20261223170407_github_delivery_redelivery):",
       "keys, GitHub's delivery and attempt IDs, the time, GitHub's status and the outcome"
     ],
     "writer": [

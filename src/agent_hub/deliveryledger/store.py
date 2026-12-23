@@ -1,5 +1,5 @@
 """The statements of the ledger (ADR-2032 S1a, S1c; migrations `20261222182000_github_delivery_ledger` and
-`20261223075903_github_delivery_redelivery`).
+`20261223170407_github_delivery_redelivery`).
 
 Every statement reads or writes by key, by the unique `(hook, delivery_id)`, through a partial index of the open gaps
 that starts with `hook`, or by a range of the primary key of `hub.github_delivery_raw`, so it reads only the hook's own

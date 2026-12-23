@@ -10,7 +10,7 @@
   "notes": {
     "columns": [
       "the redeliveries of the current and the last hour per GitHub identity (ADR-2032 S1c, migration",
-      "20261223075903_github_delivery_redelivery): keys, times and counts"
+      "20261223170407_github_delivery_redelivery): keys, times and counts"
     ],
     "writer": [
       "the job deliveryledger.compare replaces an identity's row with each redelivery, never deletes it (E-66)"

@@ -854,6 +854,41 @@ def test_a_turn_end_the_guest_matched_against_the_hubs_rule_reaches_the_hub_as_i
     run(rig, body)
 
 
+def test_an_early_stop_the_guest_found_reaches_the_hub_as_its_rule_and_kind(rig: Rig) -> None:
+    """#2194: the guest names only the version of the hub's early-stop rule and the kind of the early stop; the runner
+    carries it as the outbox audit `session.stopped_early {rule, cause, at}` and decides nothing, `at` the time of the
+    turn end's own `idle` transition. A failed turn, a repeated idle (an ID update) and a value out of the guest's
+    contract carry nothing."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        found.guest.emit(sid, "session.state", state("prompt_delivering"))
+        for ended in (
+            state("idle", early_stop={"rule": 1, "cause": "question"}),
+            state("idle", stop_error="rate_limit", early_stop={"rule": 1, "cause": "open"}),
+            state("idle", early_stop={"rule": 0, "cause": "open"}),
+            state("idle", early_stop={"rule": 1, "cause": "tired"}),
+            state("idle", early_stop=1),
+            state("idle", early_stop={"rule": 2, "cause": "announced"}),
+        ):
+            found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+            found.guest.emit(sid, "session.state", ended)
+        found.guest.emit(sid, "session.state", state("idle", early_stop={"rule": 3, "cause": "open"}))  # no turn end
+        await consume(found, reader)
+        audits = [item for item in await found.of_kind("audit") if item["action"] == "session.stopped_early"]
+        assert [(item["detail"]["rule"], item["detail"]["cause"]) for item in audits] == [
+            (1, "question"),
+            (2, "announced"),
+        ]
+        # the report names the device time of its own turn end's `idle` transition: the hub binds the case to it
+        idle = [item for item in await found.of_kind("session_transition") if item["state"] == "idle"]
+        assert audits[0]["detail"]["at"] == idle[0]["at"]
+        assert (audits[0]["session_id"], audits[0]["result"]) == (sid, "ok")
+
+    run(rig, body)
+
+
 def test_the_tools_at_the_agent_are_a_measured_start_step(rig: Rig) -> None:
     """HOT-09: `session.tools_ready` changes no state and sends nothing; the start logs its own step `tools_ready`
     between `agent_starting` and `prompt_delivering`."""
