@@ -206,8 +206,8 @@ PATHS_SHOWN = 30
 """The files of both sides a conflict job names at most; the count names all (ADR-1469)."""
 PREPARED_CALL = (
     "2. Call github.merge_base with {call}. workspace_dirty: commit and push the named files when they belong to the"
-    " change, then call it once more; call it with discard: true only for changes you decided to drop on purpose, and"
-    " record that decision in the pull request (ADR-2194)."
+    " change, then call it once more; call it with discard: true only after the person agreed to drop them, asked with"
+    " human.approval and the reason reserved_approval (ADR-084)."
     " merge_unsupported: the head is in a fork this task does not write - use github.rebase of the task's own fork"
     " branch once, and when that is refused too, say so with both refusals; never call github.merge_base again for this"
     " head."

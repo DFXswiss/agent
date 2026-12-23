@@ -476,7 +476,8 @@ Operation types and parameter examples:
   into the pull request's branch
   in `repos/<owner>/<name>` of your workspace with conflict markers (`<<<<<<< pull request (…)`, `||||||| common
   ancestor`, `=======`, `>>>>>>> base (…)`) and lists every conflict with its kind; `up_to_date` means nothing to do.
-  It refuses uncommitted changes in that directory (`workspace_dirty`; `discard: true` replaces them on purpose).
+  It refuses uncommitted changes in that directory (`workspace_dirty`; `discard: true` replaces them on purpose, only
+  after the person agreed: ask with `human.approval` and the reason `reserved_approval`).
   Resolve every conflict, then request `github.commit` with `"merge": true` (never with `paths`) and push that commit
   to the same branch.
   A conflict without markers (`binary`, `modify_delete`, `type`, `mode`, `protected`) and every
