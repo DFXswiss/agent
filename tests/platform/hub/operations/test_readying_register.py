@@ -697,7 +697,10 @@ def test_auto_merges_ready_without_kept_facts_or_head_records_nothing(ops: Ops, 
             )
             decision.ready = "k" * 43
             facts_of = None if kept is None else hubfacts.Kept(UUID(int=1), 7, HEAD, {}, True, ())
-            automerge_store._readied(connection, decision, before, facts_of, ops.hub.clock(), device=UUID(int=2))
+            report = automerge_store.Prefetched({}, {})
+            automerge_store._readied(
+                connection, decision, before, facts_of, ops.hub.clock(), device=UUID(int=2), prefetched=report
+            )
             assert cast(str | None, decision.ready) is None
             assert decision.events == []
             assert decision.state is not None

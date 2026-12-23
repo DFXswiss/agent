@@ -460,6 +460,7 @@ def test_a_recorded_ready_makes_the_report_read_its_pull_request_again(
         kept,
         NOW,
         device=None,
+        prefetched=automerge_store.Prefetched({}, {}),
         looks=looks if registered else None,
     )
     assert forgotten == ([(REPO_ID, 7)] if registered else [])

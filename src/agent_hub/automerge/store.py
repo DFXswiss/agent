@@ -1786,20 +1786,19 @@ def _knows_hub_ready(connection: Connection, device: UUID | None, prefetched: Pr
     return _runner(connection, device, prefetched)[0]
 
 
-def _runner(connection: Connection, device: UUID | None, prefetched: Prefetched | None) -> Runner:
+def _runner(connection: Connection, device: UUID | None, prefetched: Prefetched) -> Runner:
     """Whether the reporting device announced `ready.hub` and the runner version it reported, in one statement
     (`features.features_and_version`, a probe of the primary key), read at most once per report
     (`Prefetched.runners`); without a device (the hub's own decision, `hubdecide`) neither, and nothing is read."""
     from agent_hub.device.features import READY_HUB, features_and_version  # noqa: PLC0415 - kept local like `readying`
 
-    if prefetched is not None and device in prefetched.runners:
+    if device in prefetched.runners:
         return prefetched.runners[device]
     found: Runner = (False, None)
     if device is not None:
         features, version = features_and_version(connection, device)
         found = (READY_HUB in features, version)
-    if prefetched is not None:
-        prefetched.runners[device] = found
+    prefetched.runners[device] = found
     return found
 
 
@@ -1872,8 +1871,8 @@ def _ready_failed(
     now: datetime,
     *,
     device: UUID | None,
+    prefetched: Prefetched,
     looks: readying.Looks | None = None,
-    prefetched: Prefetched | None = None,
 ) -> None:
     """The Ready of the head the state marks `readied` (auto-merge's own, or a session's accepted by H3e,
     `readying.record`) did not happen (WP-29b, Review 2 of #1939; `readying.failed`):
@@ -1928,8 +1927,8 @@ def _readied(
     now: datetime,
     *,
     device: UUID | None,
+    prefetched: Prefetched,
     looks: readying.Looks | None = None,
-    prefetched: Prefetched | None = None,
 ) -> None:
     """The Ready the decision wants (module docstring, "Ready") is written by the hub itself (WP-29b of ADR-1932): its
     `ready` intent of the mode `hub` for exactly the head (`agent_hub.operations.readying.ordered`, carried out by

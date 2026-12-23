@@ -84,8 +84,9 @@ setting for subagents (ADR-1032 section 6) while the requesting device has not a
 (`agent_hub.operations.placement.device_for`), as for a task's model and `task.model`: an older runner would start the
 child on another model.
 
-`ci.checks`: the device has a CI area that runs checks (`ci/area.json` with a spool). A fact the hub keeps; since the
-ADR-631 addendum of 2026-12-12 no check is handed to another device, so no choice of the hub reads it.
+`ci.checks`: the device has a CI area that runs checks (`ci/area.json` with a spool). A fact the hub keeps; no choice of
+the hub reads it: since ML-20 (spec 16 section 18.1a) the hub places a CI check on another device with room only by
+`ci.placed_check` (`agent_hub.ciplace.store.FEATURE`).
 
 `telegram` (ADR-706): the runner has the Telegram bridge of the hosted orchestrator and handles `telegram.link`. The
 hub refuses a `telegram.link` to a device that has not announced it (`agent_hub.requests.store`, `409 peer_outdated`
@@ -239,7 +240,7 @@ target and sent as `run.*` frames on the device socket, which the hub hands on a
 a run only on a device that announced it - a certified platform device or an own device of the task's organization,
 the session's own device by the same path (`agent_hub.runplace.store.PARTICIPANT_SQL`) - and never grants such a
 runner a run's VM locally; a runner without it obtains its test runs' VMs as before."""
-MAX_FEATURES = 52
+MAX_FEATURES = 56
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
@@ -261,7 +262,12 @@ announcement is 49 tokens and 52 still leaves room for three. A protocol size, n
 stores at most this many tokens of at most 32 characters each (`hub.device.features`, at most 1,715 bytes of header
 value; the 48 of today are 719), and `devices[].features` of `GET /v1/me/devices` takes as many (`maxItems` of
 `contracts/api/me-devices.response.json`). Rollout: a hub of 48 keeps every announcement of 48 tokens or fewer whole and
-cuts only `vnc`, the last sorted token, of a fully configured central executor's 49."""
+cuts only `vnc`, the last sorted token, of a fully configured central executor's 49.
+
+56 since `ci.placed_check` (ML-20, the checks the hub places on the device) beside `run.placed` and `ready.hub`: the
+largest valid announcement is 50 tokens, 56 leaves room for six; at most 1,847 bytes of header value (the 50 of today
+are 745), and `devices[].features` of `GET /v1/me/devices` takes as many (`maxItems` 56). A hub of 52 keeps all 50
+tokens of a runner of this release whole as well; a hub of 48 cuts the last two sorted tokens, `vm.cpus` and `vnc`."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
@@ -316,6 +322,6 @@ def features_and_version(connection: Connection, device_id: object) -> tuple[fro
     gains no statement (ADR-1191, ADR-1932 amendment of 2026-12-22 point 3)."""
     row = connection.execute(FEATURES_AND_VERSION, (device_id,)).fetchone()
     if row is None:
-        return frozenset(), None
-    features = frozenset() if row[0] is None else frozenset(str(token) for token in row[0])
-    return features, None if row[1] is None else int(row[1])
+        return frozenset(), None  # no such device: no feature, an unknown version
+    # `features` is NOT NULL (migration 0013_admit); `runner_version` is NULL for a runner that named none
+    return frozenset(str(token) for token in row[0]), None if row[1] is None else int(row[1])

@@ -62,7 +62,11 @@
         "f49.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "f50.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "f51.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
-        "f52.xxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        "f52.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f53.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f54.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f55.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f56.xxxxxxxxxxxxxxxxxxxxxxxxxxx"
       ],
       "can": [
         "github_sign_in"
