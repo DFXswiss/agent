@@ -616,9 +616,7 @@ def test_a_core_repositorys_pull_request_the_reader_holds_no_row_of_is_read_by_t
     assert open_list(ops) == ([], NONE)
 
 
-def test_a_failed_read_shows_no_cause_once_the_reader_holds_the_pull_request_again(
-    ops: Ops, core_org: CoreOrg
-) -> None:
+def test_a_failed_read_shows_no_cause_once_the_reader_holds_the_pull_request_again(ops: Ops, core_org: CoreOrg) -> None:
     """Review 1 of b4bd5a26, finding 1: while the reader is not current the hub reads a core repository's pull request
     itself; a failed read there shows its cause, and once the reader holds that number current again the old cause is
     no longer shown (`watch.READER_HOLDS`), also while the pull request stays open; the one the reader holds no row of
