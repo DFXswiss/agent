@@ -831,7 +831,9 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
   A difference counts only once it lasted 180 seconds, three periods of the reconciliation; one that ends before counts `delivery_late`.
   The causes are those of section 5.4 with the explained ones of S3a: `delivery_missing` (the mirror's fact is older than GitHub's time of change, or a comment count differs), `projection` (the same time), `unexplained` (the mirror's fact is newer and still differs), and `repository_unknown`, `not_projected` and `tie`.
   A clean day in `hub.gh_anchor_count` has `compared` above 0 and none of `delivery_missing`, `projection` and `unexplained`; seven of them in production come before the reader stops reading after a delivery.
-  The fields the mirror does not hold yet - the merge state, the review decision and the CI rollup - are compared once S3b, S4 and S6 bring them; until then the reads after a delivery stay, and writing `hub.core_*` from the mirror, the end of those reads and `rateLimit { cost }` in the reader's queries are the later slices.
+  The merge state and the review decision, which the mirror does not hold yet, are compared once S3b and S6 bring them.
+  The CI rollup, which the mirror holds since S4 (#2256, `agent_hub.ghmirror.ci.head_checks`), is not compared by this slice.
+  Until then the reads after a delivery stay, and writing `hub.core_*` from the mirror, the end of those reads and `rateLimit { cost }` in the reader's queries are the later slices.
 
 ### S8: the hub's own consumers read the mirror
 
