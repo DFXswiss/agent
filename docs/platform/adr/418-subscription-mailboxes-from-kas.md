@@ -143,7 +143,8 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 - An organization owns at most one `kas` record, its primary record of the kind (migration `20261223083109_org_kas` widens `credential_org_check`; the unique index `credential_owner_primary` keeps it to one).
   More than one KAS account per organization is not supported.
 - It is sealed under the organization's credential key `OCK` (ADR-1892 section 2): its readers are the active admins and their agents that are not revoked (and the organization's devices that hold `OCK`, which never open it: the device routes serve an organization only its records of `records.ORG_PRIMARY_KINDS`, so no device reads it and no change of it is noticed to a device).
-  Its verdict, the right `org:admin` and the `404` rule are those of ADR-1892: a member that is no admin, a former admin and an admin of another organization get `404 not_found`.
+  It shares the readers of `OCK`, the right `org:admin` and the `404` rule of ADR-1892: a member that is no admin, a former admin and an admin of another organization get `404 not_found`.
+  The hub keeps no stored verdict for it (`agent_hub.subscriptions.verdict` judges the two subscription kinds only): a verdict places sessions on subscriptions, and no session uses the `kas` record; its author is verified by the clients, the tool and the web, with the rule of a former reader below.
 - Every active admin stores, replaces, reads and removes it: `PUT`, `GET` and `DELETE /v1/orgs/{org}/kas` (`agent_hub.credentials.orgkas`), audited `credential.put` and `credential.delete` with `owner_kind` `org`.
   Its body is unchanged (`contracts/credentials/kas.json`).
 - The rotation of `OCK` (`subscriptions org-rotate`) seals it again with every other record of the organization, all or nothing; `GET /v1/orgs/{org}/subscriptions` lists it among `program_records` for it.
@@ -178,7 +179,7 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 - The remaining window: before the rotation, a former admin still holds the current epoch and could sign a record under it, which a hub could serve (`rotation_due` marks the organization until an admin rotates; the hub itself stores no write of anybody who is no active admin).
   The same holds for a client that has not received the newest epoch yet (its catch-up still pending): for it the newest epoch it holds is an older one.
   The epochs of `OCK` are no entries of the membership log, so the log cannot bound the window more tightly.
-- The hub judges no `kas` record (its verdict judges the subscription kinds only), so no route of the hub is blocked by such a record.
+- The hub keeps no stored verdict for the `kas` record (its verdict judges the two subscription kinds only, which sessions are placed on, and no session uses this record), so no route of the hub is blocked by such a record; the clients verify its author with the rule above.
 
 ### The password and the reveal
 
@@ -218,9 +219,12 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
   Also `kas_unverifiable` (the own record does not open on this computer, so it is not moved), `org_owned` (the hub refuses an own record while `org_kas` is on).
   In a run of `--from-kas` a write refused for a changed owner or a mailbox set meanwhile is `store_failed` with the error `hub_refused` (`owner_changed`, `mailbox_present`).
 - Every safety rule of section 2 stays: the dry run, the exact match, `in_use`, `shared`, `records_unverifiable`, `autologin_unknown`, the flood delay, the order of the writes and the person's own identity.
-- Against a concurrent transfer (`subscriptions transfer`, either direction): right before the provider's password changes, the subscription is read once more and must still be the organization's and have no own mailbox (else `unchanged` `candidate_changed`, nothing sent).
-  The own mailbox is then written only to a record of the organization, in every attempt of the write (`subscriptions.change` with the owner pinned); a record that changed owner or got a mailbox in between is `failed` `store_failed` with `password_replaced` true, and nothing is written into a record of another owner.
-  Both checks belong to the organization's path only: while `org_kas` is off the takeover of the user's own subscriptions is the one of before, without the second read and without a pinned owner.
+- Against a concurrent transfer (`subscriptions transfer`, either direction) and a concurrent login: right before the provider's password changes, the subscription is read once more.
+  It must still be the organization's, have no own mailbox and name the address its mail account was matched by, ignoring case (a login may replace the address; else `unchanged` `candidate_changed`, nothing sent).
+  The own mailbox is then written only to a record of the organization that still names that address, in every attempt of the write (`subscriptions.change` with the owner pinned).
+  A record that changed owner, got a mailbox or names another address in between is `failed` `store_failed` with `password_replaced` true and `error_reason` `owner_changed`, `mailbox_present` or `address_changed`, and nothing is written into it.
+  A second read the hub refuses or does not answer is `failed` `reread_failed` for that subscription alone, with the error's code and `password_replaced` false - nothing was sent for it - and the next subscription goes on, as section 2 requires of every failure; the answer lists every subscription.
+  These checks belong to the organization's path only: while `org_kas` is off the takeover of the user's own subscriptions is the one of before, without the second read, without a pinned owner and without a comparison of the address (a login that replaces the address of an own subscription meanwhile is not seen there, as before).
 - The key the remaining admins need: the admin who makes an epoch of `OCK` (`org-rotate`, or the first epoch of an organization, which the admin's first `set-kas`, `move-kas` or transfer makes) signs every wrap of it, and a wrap counts only while its signer is an admin (KM-35, vector `cred_org_removed_admin_is_no_wrapper`).
   If that admin leaves or is demoted, every wrap of the current epoch is refused, and no admin opens the KAS login any more and the rotation cannot start.
   The remaining admins get `org_key_missing` whether they hold no epoch at all or still an older one.

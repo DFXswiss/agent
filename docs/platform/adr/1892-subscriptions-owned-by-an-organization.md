@@ -62,7 +62,7 @@ Their only readers are the organization's devices; an admin wraps each epoch but
   its signature verifies under the key that log names for the author, and its epoch is an epoch of `OCK` the hub holds; else it is `unverifiable`.
   A member that is no admin, a removed or demoted admin, a revoked agent, a device outside the organization's workgroups or decertified, and an admin of another organization write nothing that verifies.
   Like the stored wraps of the admins, the verdict does not read the switch `org_subscriptions`.
-  *Amended 2026-12-23 ([ADR-418](418-subscription-mailboxes-from-kas.md), "The author of the organization's record: a former reader"):* the hub's verdict does not judge the organization's `kas` record.
+  *Amended 2026-12-23 ([ADR-418](418-subscription-mailboxes-from-kas.md), "The author of the organization's record: a former reader"):* the hub keeps no stored verdict for the organization's `kas` record (a verdict places sessions on subscriptions, and no session uses it); it shares the readers of `OCK`, the right and the `404` rule of this section, and the clients verify its author.
   The clients open it also when its author was an admin of the organization (or an admin's agent that is not revoked, never a device) in an earlier state of the verified log and left, but only under the newest epoch of `OCK` the client holds.
   So the remaining admins read it and the all-or-nothing rotation is not blocked by the record's author, and nothing a former admin signs under an older epoch after the rotation opens.
   This holds only while the remaining admins hold the current epoch, which they lose when the admin who made that epoch leaves (see "Open questions").
@@ -231,7 +231,8 @@ The owner decided on 2026-12-23:
 
 What follows (the details in [ADR-418](418-subscription-mailboxes-from-kas.md), section "Amendment of 2026-12-23"):
 
-- An organization owns at most one `kas` record, its primary record of the kind, sealed under `OCK` with the readers, the verdict, the right `org:admin` and the `404` rule of this ADR; the migration `20261223083109_org_kas` widens `credential_org_check` for it.
+- An organization owns at most one `kas` record, its primary record of the kind, sealed under `OCK` with the readers, the right `org:admin` and the `404` rule of this ADR; the migration `20261223083109_org_kas` widens `credential_org_check` for it.
+  The hub keeps no stored verdict for it (section 2's verdict places sessions on subscriptions, and no session uses the `kas` record); the clients, the tool and the web, verify its author with the rule of a former reader of ADR-418.
   No device reads it: the device routes serve an organization only its records of `records.ORG_PRIMARY_KINDS`.
 - Every active admin stores, replaces, reads and removes it (`/v1/orgs/{org}/kas`); the password is shown only to the person's own identity, and each reveal is audited without the value (`credential.reveal`).
 - A user's `kas` record from before moves to the organization without the password being typed again (`POST /v1/orgs/{org}/kas/move`, one statement); until it is moved it stays readable, deletable and rotated with the user's `CK`.
