@@ -16,11 +16,14 @@ import pytest
 
 from agent_guest.schema import SchemaSet
 from agent_runner.config import PROGRAM_API_UPSTREAM, PROGRAM_SUBSCRIPTION_UPSTREAM
+from agent_runner.credentials import cache
 from agent_runner.model import access, ordered, orders, provision, selection
 from agent_runner.model.selection import load_catalog
 from agent_runner.sessions import records as session_records
 from agent_runner.sessions.desired import Desired, Program
 from agent_runner.vm import records as vm_records
+
+from .kit import model_env
 
 REPO = Path(__file__).resolve().parents[4]
 SCHEMA = "guest/session-credential.request.json"
@@ -890,10 +893,6 @@ def test_a_resume_delivers_only_while_the_record_it_opened_is_cached(store_dsn: 
     resume over the real store: `test_orders.py`
     `test_a_resume_of_the_second_program_delivers_only_while_the_record_it_opened_is_cached` and
     `test_a_resume_onto_the_owners_own_first_program_access_delivers_only_while_its_record_is_cached`."""
-    from agent_runner.credentials import cache  # noqa: PLC0415
-
-    from .kit import model_env  # noqa: PLC0415
-
     org = "01930001-0000-7000-8000-0000000000a1"  # the organization as the cache's `owner_id` (a uuid column)
     kind = "openai_subscription"
     stamp = access.Stamp(access="subscription", owner_id=org, version=5, record=ORG_RECORD)
