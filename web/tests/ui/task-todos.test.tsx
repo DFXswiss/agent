@@ -137,7 +137,12 @@ describe('the list', () => {
   it('shows ten rows of a list the hub answered whole, and "Show all" with its number to the full list', async () => {
     const t = await taskWorld();
     const id = (n: number) => `0190f000-0000-7000-8000-0000000001${String(n).padStart(2, '0')}`;
-    t.client.on(TODOS, () => todosAnswer(Array.from({ length: 12 }, (_, n) => todoRow(id(n), n + 1)), 12));
+    t.client.on(TODOS, () =>
+      todosAnswer(
+        Array.from({ length: 12 }, (_, n) => todoRow(id(n), n + 1)),
+        12,
+      ),
+    );
     feature(t, true);
     show(t);
     await waitFor(() => expect(screen.getAllByTestId('todos.row')).toHaveLength(10));
@@ -152,7 +157,13 @@ describe('the list', () => {
   it('leads to the full list while the hub has a further page, without a number of the loaded rows', async () => {
     const t = await taskWorld();
     const id = (n: number) => `0190f000-0000-7000-8000-0000000001${String(n).padStart(2, '0')}`;
-    t.client.on(TODOS, () => todosAnswer(Array.from({ length: 3 }, (_, n) => todoRow(id(n), n + 1)), 40, 3));
+    t.client.on(TODOS, () =>
+      todosAnswer(
+        Array.from({ length: 3 }, (_, n) => todoRow(id(n), n + 1)),
+        40,
+        3,
+      ),
+    );
     feature(t, true);
     show(t);
     await waitFor(() => expect(screen.getAllByTestId('todos.row')).toHaveLength(3));

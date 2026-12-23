@@ -207,7 +207,7 @@ async def target(
     tries again (05 section 2.6 withdraws deleted credentials only). For an owner credential whose version did not
     change the body is not built (no decryption). `read`: the session's entry and order of this renewal
     (`read_order`)."""
-    kind, owner = session.model_access, session.owner_id or ""
+    kind = session.model_access
     wanted, order = read
     if relay.central(env.desired) and await relay.applies(env, session.vm_id):
         return await relay_target(env, session, order, wanted)
@@ -216,19 +216,77 @@ async def target(
         if found is not None:
             return found
     if kind == "platform":
-        key = env.platform_key(session.org_id)
-        if key is None:
-            _line(env, f"platform_key_unusable session_id={session.id}")
-            return KEEP
-        body, budget = await access.platform_body(env, session.org_id, key, session.vm_id)
-        stamp = Stamp(
-            access=kind, owner_id=owner, key_digest=access.key_digest(key), budget=access.budget_stamp(budget)
-        )
-        return stamp, body
-    name = await operator.bound(env.context, session.id) if kind == "subscription" else None
-    if name is not None:
-        return await bound_target(env, session, name)
+        return await _platform_target(env, session)
+    if kind == "subscription":
+        return await _subscription_target(env, session, wanted)
     return await owner_target(env, session, wanted)
+
+
+async def _platform_target(env: SessionEnv, session: LocalSession) -> tuple[Stamp, dict[str, Any] | None] | str:
+    """`target` of a session on DFX access without an order that names another one: the key and the budget, or `KEEP`
+    while the platform key file cannot be read."""
+    key = env.platform_key(session.org_id)
+    if key is None:
+        _line(env, f"platform_key_unusable session_id={session.id}")
+        return KEEP
+    body, budget = await access.platform_body(env, session.org_id, key, session.vm_id)
+    stamp = Stamp(
+        access="platform",
+        owner_id=session.owner_id or "",
+        key_digest=access.key_digest(key),
+        budget=access.budget_stamp(budget),
+    )
+    return stamp, body
+
+
+async def _subscription_target(
+    env: SessionEnv, session: LocalSession, wanted: Any
+) -> tuple[Stamp, dict[str, Any] | None] | str | None:
+    """`target` of a session on a subscription without an order that names another access."""
+    # without an order the gateway keeps what it holds (ADR-818 section 7): the entry of the pool it holds - the
+    # confirmed stamp's, else the holder the session's row keeps -, never one a binding names that an order made
+    # before its delivery (`_ordered_entry`, `access.on_entry`): a binding proves no completed change
+    installed = await _installed_entry(env, session)
+    if installed == access.UNKNOWN_HOLDER:
+        name = await operator.bound(env.context, session.id)
+        if name is not None:
+            return await _unknown_bound(env, session, name)
+    elif installed is not None and operator.ensure(env.context) is not None:
+        return await bound_target(env, session, installed)
+    return await owner_target(env, session, wanted)
+
+
+async def _unknown_bound(
+    env: SessionEnv, session: LocalSession, name: str
+) -> tuple[Stamp, dict[str, Any] | None] | str | None:
+    """`target` of a session bound to the entry `name` whose holder is not known: an ended release (`ENDED`) or a
+    revoked approval (None) of the bound entry withdraws, which is fail-closed for both holders the guest may hold;
+    otherwise the entry or the former holder is kept (`KEEP`) and nothing is delivered on a guess."""
+    found = await bound_target(env, session, name)
+    if found is None or found == ENDED:
+        return found
+    _line(env, f"bound_holder_unknown session_id={session.id}")
+    return KEEP
+
+
+async def _installed_entry(env: SessionEnv, session: LocalSession) -> str | None:
+    """The entry of the organization's pool the gateway of `session` holds: the name its installed stamp names (only a
+    delivery the guest confirmed installs one, `access.Provisions.stamps`); without a stamp the one the session's row
+    keeps (`access.held`, `entry:<name>`); `access.UNKNOWN_HOLDER` when that holder is not known; None for every other
+    holder. Never the binding (`operator.bound`), which an order writes before its delivery."""
+    if env.context is None:
+        return None
+    stamp = provisions(env.context).stamps.get(session.id)
+    if stamp is not None:
+        return None if stamp.operator is None else stamp.operator[0]
+    kept = await access.held(env, session.id)
+    if kept is None:
+        return access.UNKNOWN_HOLDER
+    return kept.removeprefix(ENTRY) if kept.startswith(ENTRY) else None
+
+
+ENTRY = "entry:"
+"""The prefix of a holder of the organization's pool (`access.holder_of`)."""
 
 
 Target = tuple[Stamp, dict[str, Any] | None] | str
@@ -453,7 +511,13 @@ async def _ordered_entry(env: SessionEnv, session: LocalSession, wanted: Any, or
         else:
             further = await family_of_session(env, session) != provision.CLAUDE
             foreign = further and _foreign(await installed_owner(env, session), session)
-        if not foreign and await operator.bound(env.context, session.id) is None:
+        # the pool's entry the gateway may hold (`_installed_entry`): also one whose binding an earlier order dropped
+        # before a delivery that did not complete - the own record is then opened and delivered, never left to the
+        # renewal without an order, which would keep that entry
+        pooled = await operator.bound(env.context, session.id) is not None or (
+            await _installed_entry(env, session) is not None
+        )
+        if not foreign and not pooled:
             return None
         # from a subscription of the organization to the owner's own record: opened as a start opens it, and refused
         # (`ordered.Refused`, the old credential withdrawn) when it does not open - the gateway keeps nothing
@@ -672,7 +736,18 @@ async def withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
     found = provisions(env.context)
     async with session_lock(env.context, session.id):
         found.withdrawn.add(session.id)
-        await _withdraw(env, session, cause)
+        current = await _current(env, session)
+        if current is not None:
+            await _withdraw(env, current, cause)
+
+
+async def _current(env: SessionEnv, session: LocalSession) -> LocalSession | None:
+    """The session's row as it is now, read under its lock (the caller holds it): a resume that moved the session to
+    another VM (`prompts.resume.Resumer._resume`, which writes the new `vm_id` and delivers under this lock) may have
+    ended while a withdrawal waited for the lock with an older snapshot, so the credential and the stop go to the VM
+    the session is on now (`put`, `stop_guest`). None once the row is gone."""
+    async with env.transaction() as conn:
+        return await records.get(conn, session.id)
 
 
 async def _withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
@@ -681,11 +756,13 @@ async def _withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
     upstream = env.upstream_openrouter if kind == "platform" else access.upstream_of(env.context, family, kind)
     delivered = await put(env, session, provision.withdrawn_credential(kind=kind, upstream=upstream, family=family))
     provisions(env.context).stamps.pop(session.id, None)
+    provisions(env.context).proposed.pop(session.id, None)
     if delivered:
         await access.keep_held(env, session.id, access.HELD_NONE)  # the guest took the withdrawal: it holds nothing
-    # after an undelivered change of the holder (`_renew`) a guest that did not take the withdrawal either may still
-    # hold the former credential: never paused then - the session fails and its guest is stopped
-    if (delivered or cause != UNDELIVERED) and await _paused(env, session):
+    # after an undelivered change of the holder (`_renew`), and for a holder that is not known (`reprovision`), a guest
+    # that did not take the withdrawal either may still hold the former credential: never paused then - the session
+    # fails and its guest is stopped
+    if (delivered or cause not in (UNDELIVERED, HOLDER_UNKNOWN)) and await _paused(env, session):
         _line(env, f"access_withdrawn session_id={session.id} access={kind} cause={cause} paused=true")
         return
     async with env.transaction() as conn:
@@ -791,6 +868,11 @@ async def refresh(env: SessionEnv, session: LocalSession) -> None:
 UNDELIVERED = "credential_undelivered"
 """The cause of a withdrawal after a change of owner or record whose delivery the guest refused or did not confirm
 (`_renew`)."""
+HOLDER_UNKNOWN = "holder_unknown"
+"""The cause of a withdrawal by a reprovisioning that cannot deliver now (`KEEP`) while the holder the guest may
+hold is not known (`reprovision`): the gateway lost its credential, and no later delivery may guess what it held -
+the session is paused for its order (a resume provisions under the start protocol) or fails
+`model_access_unavailable`."""
 
 
 def changes_holder(known: Stamp | None, stamp: Stamp) -> bool:
@@ -837,16 +919,17 @@ async def _deliver(env: SessionEnv, session: LocalSession, stamp: Stamp, body: M
     found = provisions(env.context)
     holder = access.holder_of(stamp)
     known = found.stamps.get(session.id)
-    before = await access.before_delivery(env, session.id, holder)
-    # a stamp of another holder no longer says what the guest holds once this delivery went out
-    dropped = known is not None and access.holder_of(known) != holder
+    before = await access.before_delivery(env, session.id, holder, stamp.access)
+    # a stamp of another holder or another access kind (a subagent's switch in place, `_other_kind`) no longer says
+    # what the guest holds once this delivery went out
+    dropped = known is not None and (access.holder_of(known), known.access) != (holder, stamp.access)
     if dropped:
         found.stamps.pop(session.id, None)
     if await put(env, session, body):
-        await access.keep_held(env, session.id, holder)
+        await access.keep_held(env, session.id, holder, stamp.access)
         return True
     if session.id in found.put_refused:
-        await access.after_refusal(env, session.id, before, holder)
+        await access.after_refusal(env, session.id, before, holder, stamp.access)
         if dropped and session.id not in found.stamps:
             assert known is not None
             found.stamps[session.id] = known
@@ -909,6 +992,10 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
     keep = {s.id for s in await live_sessions(env, set())} | busy
     for stale in [sid for sid in found.stamps if sid not in keep]:
         del found.stamps[stale]
+    # a start or a set-up-again start is `busy` or `agent_starting`, a resume `resuming`: a proposal of neither is left
+    # by one that ended before its delivery
+    for stale in [sid for sid in found.proposed if sid not in keep]:
+        del found.proposed[stale]
     found.refused &= keep | {s.id for s in live}
     found.put_refused &= keep
     done_at = reprovisions(env.context).done_at
@@ -1000,32 +1087,41 @@ def _later(context: Any, env: SessionEnv, session: LocalSession, owner: str, fou
 
 async def _purge_one(context: Any, env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str]) -> None:
     """Withdraw the purged credential of `owner` from `session` under its lock (`on_purge`), when its gateway holds it
-    now: the holder and the access kind are read from the provisioning installed at this moment (`holder_of`,
-    `Stamp.access`; without a stamp the session's stored row, which a renewal of another kind in place updates,
-    `taken`), the family and the binding after them, and the withdrawal names that access."""
+    now: the session's row is read again under the lock (`_current`: a resume that moved it to another VM may have
+    ended meanwhile), the holder and the access kinds from the provisioning installed at this moment (`holder_of`,
+    `Stamp.access`; without a stamp the holder and kind the session's row keeps, `_kinds_now`), the family after them,
+    and the withdrawal names the purged kind. A binding to the pool (`operator.bound`) never keeps the session: an
+    order writes it before its delivery, so only the installed holder decides - a matching or an unknown one
+    withdraws."""
     family, kind = found
     held = provisions(context)
     async with session_lock(context, session.id):
-        if session.id in held.withdrawn or not await _holds(env, session, owner):
+        current = await _current(env, session)
+        if current is None or session.id in held.withdrawn or not await _holds(env, current, owner):
             return
-        current = await _access_now(env, session)
-        if current != kind or await family_of_session(env, session) != family:
+        if kind not in await _kinds_now(env, current) or await family_of_session(env, current) != family:
             return
-        if await operator.bound(context, session.id) is None:
-            held.withdrawn.add(session.id)
-            now = session if session.model_access == current else replace(session, model_access=current)
-            await _withdraw(env, now, "credential_deleted")
+        held.withdrawn.add(session.id)
+        now = current if current.model_access == kind else replace(current, model_access=kind)
+        await _withdraw(env, now, "credential_deleted")
 
 
-async def _access_now(env: SessionEnv, session: LocalSession) -> str | None:
-    """The access kind the gateway of `session` runs on now (the caller holds its lock): its installed stamp's, else
-    the session's stored row's (None once the row is gone)."""
+async def _kinds_now(env: SessionEnv, session: LocalSession) -> frozenset[str]:
+    """The access kinds the gateway of `session` may run on now (the caller holds its lock, `session` read under it):
+    its installed stamp's; without one the kind the session's row keeps with its holder (`access.held_access`); when
+    that is not known (a delivery of another kind whose outcome is not known, an unknown holder, a session from before
+    it) the session's stored kind and, for a subagent - whose gateway switches between the kinds of one route in place
+    (`IN_PLACE`, `_other_kind`) - every kind of that route. A main session never switches its kind in place."""
     stamp = provisions(env.context).stamps.get(session.id)
     if stamp is not None:
-        return stamp.access
-    async with env.transaction() as conn:
-        row = await records.get(conn, session.id)
-    return None if row is None else row.model_access
+        return frozenset({stamp.access})
+    kept = await access.held_access(env, session.id)
+    if kept is not None:
+        return frozenset({kept})
+    stored: frozenset[str] = frozenset() if session.model_access is None else frozenset({session.model_access})
+    if getattr(session, "depth", 0) > 0 and stored <= IN_PLACE:
+        return stored | IN_PLACE
+    return stored
 
 
 def subscribe(context: Any) -> None:
@@ -1142,7 +1238,7 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
             await _withdraw(env, session, "credential_missing" if wanted is None else str(wanted))
             return
         if isinstance(wanted, str):
-            _line(env, f"reprovision_deferred session_id={session_id}")
+            await _not_now(env, session, known)
             return
         stamp, body = wanted
         assert body is not None  # no stamp: the body is built
@@ -1155,3 +1251,18 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
             _line(env, f"credential_reprovisioned session_id={session_id} access={stamp.access}")
             return
         await _undelivered(env, session, known, stamp)
+
+
+async def _not_now(env: SessionEnv, session: LocalSession, known: Stamp | None) -> None:
+    """`reprovision` of a session whose credential cannot be delivered now (`KEEP`; the caller holds its lock and
+    dropped its stamp, `known`): deferred to the next renewal, unless the holder is not known."""
+    if known is None and await access.held(env, session.id) is None:
+        # the gateway lost its credential and the holder it may have held is not known (a delivery whose
+        # outcome is not known, a session from before the holder was kept): no later renewal may guess it - a
+        # further family's own login without an order would keep this state for good (`owner_target`). The
+        # access is withdrawn: paused for its order, whose resume provisions under the start protocol, or
+        # failed `model_access_unavailable`
+        provisions(env.context).withdrawn.add(session.id)
+        await _withdraw(env, session, HOLDER_UNKNOWN)
+        return
+    _line(env, f"reprovision_deferred session_id={session.id}")
