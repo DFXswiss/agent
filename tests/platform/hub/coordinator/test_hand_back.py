@@ -35,7 +35,9 @@ from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, REPO, TAG, ask, done, involve
 from tests.platform.hub.coordinator.test_coordinator import (
     _driver,
+    _ended,
     _jobs,
+    _main_sessions,
     _now,
     _on,
     _post,
@@ -388,6 +390,51 @@ def test_an_undelivered_hand_back_becomes_overdue_once_and_is_told_again(ops: Op
     _sweep(ops, later + timedelta(minutes=3))
     [review] = _jobs(ops)
     assert review["text"].startswith(f"Platform job review_1 of the working mode coordinator for pull request {CORE}#")
+
+
+@pytest.mark.parametrize("case", ["ended", "none"])
+def test_a_hand_back_of_a_task_whose_session_is_gone_starts_one_main_session(
+    ops: Ops, core_org: CoreOrg, case: str
+) -> None:
+    """Round 7 of #2144 (Review 2 at aeb6396): a task whose newest main session ended at least `GUARD_AFTER` ago, or
+    that has none, counts as one whose turn ended (`store.gone`): its unnamed place gets exactly one hand-back, and the
+    pass's wake starts one main session for that job (ADR-1517's start, `platform_open_pull`, `Order.woken`), also
+    without a pull request the machine drives; an ended session holds nothing inside `GUARD_AFTER`, and a later pass
+    starts no second session."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    _take_part(ops, task, session, "pushed", ELSEWHERE)
+    now = _now(ops)
+    if case == "ended":
+        _ended(ops, session, "stopped", now)
+        _sweep(ops, now + timedelta(minutes=1))  # ended less than `GUARD_AFTER` ago: nothing yet
+        assert store.HANDED not in str(_driver(ops, task))
+        later = now + openpulls.GUARD_AFTER + timedelta(minutes=1)
+    else:
+        other, _other_session = ops.session()
+        ops.desk.execute("UPDATE hub.session SET task_id = %s WHERE id = %s", other, session)  # no main session
+        later = now
+    before = len(_main_sessions(ops, task))
+    _sweep(ops, later)
+    kept = _driver(ops, task)[store.OTHERS][KEY]
+    assert (kept["step"], kept["order"]["kind"], kept["order"]["reason"]) == ("handed_back", "hand_back", "not_named")
+    sessions = _main_sessions(ops, task)
+    assert len(sessions) == before + 1
+    started = sessions[-1]
+    assert (started[2], kept["order"]["woken"]) == ("platform_open_pull", started[0])
+    first = {"mode": "coordinator", "step": "handed_back"}
+    handed = [
+        row[3]
+        for row in audit_rows(ops.desk, "task.mode_driver")
+        if row[0] == "hub" and row[3]["step"] == "handed_back"
+    ]
+    assert handed == [
+        {**first, "job": "hand_back"},
+        {**first, "reason": "not_named"},
+        {**first, "job": "hand_back", "reason": "session_ended"},
+    ]
+    _sweep(ops, later + timedelta(minutes=1))
+    assert len(_main_sessions(ops, task)) == before + 1  # one start per job
 
 
 def _turns(ops: Ops, task: str) -> Any:

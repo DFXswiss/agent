@@ -9,11 +9,11 @@ targets), `shards` and `shard_list` (the matrix: the fewest shards that keep eac
 for a selection), `cover` (the changed platform modules whose coverage is gated, as `--include` patterns; empty: the
 whole gate; `none`: nothing to gate), `guest_linux` (`true`/`false`), and the parts of the job `timing` - `timing_parts`
 (the matrix: per part its number and the test files with a test marked `timing` it runs, dealt out by the measured
-seconds of `tests/platform/timing_seconds.json` within `affected_tests.TIMING_SECONDS`) and `timing_count`. On
+seconds of `tests/platform/timing_seconds/` within `affected_tests.TIMING_SECONDS`) and `timing_count`. On
 stderr, in the log of `plan`, it names every test file that runs in a shard of its own because it alone holds more
 than `SHARD_SECONDS`, and a run that needs more than `affected_tests.MAX_SHARDS` (`affected_tests.budget_notes`). It
-fails, naming them, when a test file of the run has no entry in `tests/platform/shard_seconds.json` or a file with a
-test marked `timing` none in `tests/platform/timing_seconds.json` (`affected_tests.unmeasured`). The
+fails, naming them, when a test file of the run has no entry in `tests/platform/shard_seconds/` or a file with a
+test marked `timing` none in `tests/platform/timing_seconds/` (`affected_tests.unmeasured`). The
 web client runs by the path filter of `platform-web.yml`.
 
 `ci_plan.py measured` is the step of `combine` before the coverage report of a pull request: it reads the combined

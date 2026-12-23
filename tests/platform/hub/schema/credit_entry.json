@@ -15,5 +15,20 @@
   ],
   "primary_key": ["org_id", "n"],
   "writer": ["SELECT", "INSERT"],
-  "append_only": true
+  "append_only": true,
+  "append_only_sample": {
+    "org_id": {"uuid": "new"},
+    "n": 1,
+    "at": {"time": "now"},
+    "kind": "start",
+    "amount_micro_usd": 1,
+    "balance_micro_usd": 1,
+    "reason": null,
+    "actor": "hub"
+  },
+  "notes": {
+    "append_only_sample": [
+      "billing (KOR-31, ADR-062)"
+    ]
+  }
 }
