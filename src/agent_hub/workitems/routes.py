@@ -41,8 +41,9 @@ router = HubRouter()
 NUMBER_MAX = store.KEY_NUMBER_MAX
 NUMBER_DIGITS = len(str(NUMBER_MAX))
 """The most digits of a key number of the path; a longer text is refused before it is converted."""
-VERSION_MAX = 2**31 - 1
-"""The highest `expected_version` a request names, as the workflows take it (`agent_hub.workflows.routes`)."""
+VERSION_MAX = store.LIST_VERSION_MAX
+"""The highest `expected_version` a request names, as the workflows take it (`agent_hub.workflows.routes`): the highest
+version a topic's list holds (`store.LIST_VERSION_MAX`)."""
 
 
 class TypeRequest(BaseModel):

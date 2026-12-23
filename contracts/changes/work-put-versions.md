@@ -28,5 +28,10 @@ rule again, so a rule naming a person who left the organization can be switched 
 A save or switch that would change a rule at version 1000000 is `409 conflict` with the new `detail.reason`
 `version_exhausted` (`common.json`), before anything is audited or written; one that changes nothing still answers.
 The save of before this change counted on unbounded and ran into the table's check there (`503`).
+A topic's list of types at its highest version (2147483647, the CHECK of `hub.topic_type_list`) is changed no more the
+same way: a `PUT` that would change it, with or without `expected_version`, is `409 conflict` `version_exhausted`
+before its first row is written; the stored list again still answers.
+The list's trigger keeps the version there instead of counting past it, so a write of the previous hub code is stored
+and never fails on the counter.
 An older client reads the answer's `version` as an unknown field it ignores; the web client's reads of the topic's
 types take only the fields they know.

@@ -30,7 +30,7 @@ recommendation). Nothing is deleted: an own type is archived, a type a topic off
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -54,6 +54,10 @@ Connection = psycopg.Connection[Any]
 LIVE_TYPES, STORED_TYPES = 50, 100
 TOPIC_TYPES_MAX = len(BUILT_IN) + STORED_TYPES
 """The most entries the list of a topic's types holds: one per built-in type and per stored own type."""
+LIST_VERSION_MAX = 2**31 - 1
+"""The highest version of a topic's list (the CHECK of `hub.topic_type_list.version`): a list there is changed no more
+by this hub - a PUT that would change it is `409 conflict` `version_exhausted` before its first row is written, one that
+changes nothing still answers (`put_topic_types`); the trigger keeps a write of the previous hub code there at it."""
 START_ITEMS_MAX = 2000
 """The most tasks one start of keys names with their numbers."""
 KEY_NUMBER_MAX = 999_999_999
@@ -447,6 +451,34 @@ def get_topic_types(connection: Connection, user: UUID, org: UUID, topic: UUID) 
     return {"topic": _topic_types_json(topic, rows, version)}
 
 
+def _check_offered(
+    connection: Connection,
+    org: UUID,
+    stored: Mapping[tuple[str, UUID | None], tuple[Any, ...]],
+    items: Sequence[OfferedType],
+) -> None:
+    """The entries of a written list (`put_topic_types`): each a built-in code or an own type of the organization (a
+    new entry only a live one), each once, every stored entry named and at least one not hidden; else
+    `400 request_invalid` at the first entry out of form."""
+    seen: set[tuple[str, UUID | None]] = set()
+    for index, item in enumerate(items):
+        key = (item.issue_type, item.type_id)
+        pointer = f"/types/{index}"
+        if key in seen or (item.issue_type == CUSTOM) != (item.type_id is not None):
+            raise _invalid(pointer)
+        if item.issue_type != CUSTOM and item.issue_type not in BUILT_IN:
+            raise _invalid(f"{pointer}/issue_type")
+        if item.type_id is not None:
+            found = own_level(connection, org, item.type_id)
+            if found is None or (key not in stored and not found[1]):
+                raise _invalid(f"{pointer}/type_id")
+        seen.add(key)
+    if set(stored) - seen:
+        raise _invalid("/types")
+    if all(item.hidden for item in items):
+        raise _invalid("/types")
+
+
 def put_topic_types(
     connection: Connection,
     user: UUID,
@@ -465,7 +497,9 @@ def put_topic_types(
     another one is `409 version_conflict` with `detail.expected`, the stored version, and nothing is written. It is
     read under the organization's configuration lock and the list's row locks, so of two saves that read the same list
     the second finds the first one's version. Without it the list is written as before (a page or an agent tool of
-    before the version, during a rolling deploy and until they send it)."""
+    before the version, during a rolling deploy and until they send it). A list at `LIST_VERSION_MAX` is changed no
+    more: a PUT that would change it is `409 conflict` `version_exhausted`, with or without `expected_version`, before
+    any row or audit is written."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
@@ -476,23 +510,7 @@ def put_topic_types(
         (issue_type, type_id): (row_id, position, hidden_at)
         for row_id, issue_type, type_id, position, hidden_at in rows
     }
-    seen: set[tuple[str, UUID | None]] = set()
-    for index, item in enumerate(items):
-        key = (item.issue_type, item.type_id)
-        pointer = f"/types/{index}"
-        if key in seen or (item.issue_type == CUSTOM) != (item.type_id is not None):
-            raise _invalid(pointer)
-        if item.issue_type != CUSTOM and item.issue_type not in BUILT_IN:
-            raise _invalid(f"{pointer}/issue_type")
-        if item.type_id is not None:
-            found = own_level(connection, org, item.type_id)
-            if found is None or (key not in stored and not found[1]):
-                raise _invalid(f"{pointer}/type_id")
-        seen.add(key)
-    if set(stored) - seen:
-        raise _invalid("/types")
-    if all(item.hidden for item in items):
-        raise _invalid("/types")
+    _check_offered(connection, org, stored, items)
     same = len(rows) == len(items) and all(
         stored[(item.issue_type, item.type_id)][1] == index
         and (stored[(item.issue_type, item.type_id)][2] is not None) == item.hidden
@@ -501,6 +519,8 @@ def put_topic_types(
     if same:
         unchanged()
         return {"topic": _topic_types_json(topic, rows, version)}
+    if version >= LIST_VERSION_MAX:
+        raise HubError("conflict", detail={"reason": "version_exhausted"})
     for index, item in enumerate(items):
         held = stored.get((item.issue_type, item.type_id))
         if held is None:

@@ -2380,6 +2380,7 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
   - Right: org:admin
   - Body / response: `{types:[{issue_type, type_id?, hidden?}], expected_version?}` → the same: the full list, each built-in code or own type once (`400` at `/types/<i>`), a stored entry never left out and at least one not hidden (`400` at `/types`), a new own type only a live one (`400` at `/types/<i>/type_id`).
     `expected_version` (0 to 2147483647), as the workflows and boards take theirs: the version of the list the caller read, 0 for none yet; another stored version is `409 version_conflict` with `detail.expected`, the stored one, and nothing is written - read under the organization's configuration lock and the list's row locks.
+    A list at the highest version (2147483647) is changed no more: a write that would change it, with or without `expected_version`, is `409 conflict` `version_exhausted`, nothing audited or written; the stored list again still answers.
     Absent, the list is written without this check (a client of before the version; the agent tool sends it, the web page adopts it in its own follow-up); the same list again changes nothing and keeps the version
 - Endpoint: `POST /v1/orgs/{org}/topics/{topic}/keys/start`
   - Right: org:admin

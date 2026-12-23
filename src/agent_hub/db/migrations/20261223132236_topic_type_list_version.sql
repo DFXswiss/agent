@@ -13,6 +13,11 @@
 --   during a rollout (ADR-906 section 12, invariant 6), a repair by hand - counts it, so a list changed by a writer that
 --   knows no version still moves the version a later check compares with. A save that changes no entry writes no row
 --   and so counts nothing (`put_topic_types` returns early for the stored list).
+-- - At the highest version (2147483647, the CHECK below) the trigger keeps the version instead of counting past it, so
+--   no writer fails on the counter's overflow: this hub changes such a list no more (a PUT that would change it is
+--   `409 conflict` `version_exhausted` before its first row, `agent_hub.workitems.store.LIST_VERSION_MAX`), and a
+--   write of the previous hub code there is stored with the version unchanged - a caller holding that version then
+--   sends a list that differs from the stored one and is refused the same way.
 -- - The rows of the lists stored before this migration are counted once here (version 1), AFTER the trigger exists:
 --   `CREATE TRIGGER` takes `SHARE ROW EXCLUSIVE` on `hub.topic_type`, so it waits for every open transaction that
 --   writes the table (the previous hub code during a rollout, within the runner's `lock_timeout`) and holds every new
@@ -37,7 +42,7 @@ BEGIN
   INSERT INTO hub.topic_type_list AS held (topic_id, org_id, version, xact)
     VALUES (NEW.topic_id, NEW.org_id, 1, txid_current())
     ON CONFLICT (topic_id) DO UPDATE
-      SET version = held.version + 1, xact = EXCLUDED.xact
+      SET version = least(held.version, 2147483646) + 1, xact = EXCLUDED.xact
       WHERE held.xact <> EXCLUDED.xact;
   RETURN NULL;
 END
