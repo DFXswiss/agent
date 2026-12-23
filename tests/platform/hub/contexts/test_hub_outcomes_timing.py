@@ -3,17 +3,19 @@
 100 ms at a volume like production's.
 
 The volume is that of `test_pr_watch_pull_timing.py` (the core pull requests' timing seed of 50 repositories with 1,000
-pull requests each and about 303,000 task links, the 6,000 links of the workgroup, `reasons_timing.prepare`), with every
-link of the workgroup joined to a pull request of the seed that the hub's records tie to the link's task and every
-repository read by a reader that is `ok` (`JOIN`), so every link of an open task is covered (about 5,650 of the 6,050
-watch rows). A third of those pull requests are merged and a third closed on GitHub, and a sixth of the links have an
-outcome booked (`ENDS`, beside the outcomes the seed's links carry), so every kind is written.
+pull requests each and about 303,000 task links, the 6,050 watch rows of the workgroup, `reasons_timing.prepare`), with
+every link of the workgroup joined to a pull request of the seed that the hub's records tie to the link's task and every
+repository read by a reader that is `ok` (`JOIN`), so every link of an open task that a session made is covered. A third
+of those pull requests are merged and a third closed on GitHub, and a sixth of the links have an outcome booked
+(`ENDS`, beside the outcomes the seed's links carry), so every kind is written.
 
-Three passes are measured, each window by window as the job runs them: the first, which inserts a row for every link;
-a second without a change, which writes nothing; and a third after every merged pull request was reopened, which
-updates a third of the rows. The window's read runs with the hub's defaults and again with
-`plan_cache_mode = force_generic_plan` (a setting of that test connection alone), each execution prepared on the
-server. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`").
+Five passes are measured, each window by window as `hub_outcomes.walk` runs them (its key read, its row read, its write
+and its commit): the first, which inserts a row for every covered link; a second without a change, which writes every
+row again for its `compared_at`; a third after every merged pull request was reopened; a fourth with
+`plan_cache_mode = force_generic_plan` (a setting of that test connection alone; psycopg prepares a statement on the
+server from its sixth execution, so the later windows run generic plans); and a fifth after every task of the
+workgroup closed, in which every covered link is compared once more and leaves coverage. Marked `timing`: CI runs it
+without coverage tracing (CONTRIBUTING, "Tests marked `timing`").
 """
 
 from __future__ import annotations
@@ -50,6 +52,11 @@ REOPEN = (
     " WHERE org_id = %(org)s AND state = 'merged'"
 )
 """Every merged pull request reopened before the third pass."""
+CLOSE = (
+    "UPDATE hub.task SET state = 'closed', status = 'completed', closed_at = now()"
+    " WHERE id IN (SELECT task_id FROM hub.pr_link WHERE wg_id = %(wg)s) AND state <> 'closed'"
+)
+"""Every task of the workgroup's links closed before the fifth pass."""
 
 
 def _run(statements: str, owner: psycopg.Connection[Any], values: dict[str, Any]) -> None:
@@ -59,8 +66,9 @@ def _run(statements: str, owner: psycopg.Connection[Any], values: dict[str, Any]
 
 
 def _pass(migrated_db: HubDatabase, now: Any, *, generic: bool, took: dict[str, list[float]]) -> Counter[str]:
-    """One pass as `hub_outcomes.sweep` runs it, each window in its own transaction on a connection of the hub's
-    writer role; the milliseconds of every read, write and whole transaction go to `took`."""
+    """One pass as `hub_outcomes.walk` runs it, each window in its own transaction on a connection of the hub's writer
+    role; the milliseconds of every statement and whole transaction go to `took`; the kinds compared and the links
+    that left coverage (`left`) are returned."""
     counts: Counter[str] = Counter()
     cursor = hub_outcomes.START
     with migrated_db.connect(migrated_db.writer_role) as connection:
@@ -69,24 +77,26 @@ def _pass(migrated_db: HubDatabase, now: Any, *, generic: bool, took: dict[str, 
             connection.commit()
         for _ in range(hub_outcomes.MAX_PAGES):
             began = time.perf_counter()
-            params = {"wg": cursor[0], "epoch": cursor[1], "tag": cursor[2], "page": hub_outcomes.PAGE}
-            rows = connection.execute(hub_outcomes._WINDOW, params, prepare=True).fetchall()
-            read = time.perf_counter()
-            found = [item for item in map(hub_outcomes.compared, rows) if item is not None]
-            wrote = read
-            if found:
-                hub_outcomes.record(connection, found, now)
+            with connection.transaction():
+                keys = hub_outcomes.window_keys(connection, cursor)
+                read_keys = time.perf_counter()
+                seen = hub_outcomes.window_rows(connection, keys)
+                read_rows = time.perf_counter()
+                rows = [row for row in (hub_outcomes.decide(item, now) for item in seen) if row is not None]
+                decided = time.perf_counter()
+                hub_outcomes.record(connection, rows, now)
                 wrote = time.perf_counter()
-            connection.commit()
             done = time.perf_counter()
-            took["read"].append((read - began) * 1000)
-            if found:
-                took["write"].append((wrote - read) * 1000)
+            took["keys"].append((read_keys - began) * 1000)
+            took["rows"].append((read_rows - read_keys) * 1000)
+            if rows:
+                took["write"].append((wrote - decided) * 1000)
             took["transaction"].append((done - began) * 1000)
-            counts.update(item.kind for item in found)
-            if len(rows) < hub_outcomes.PAGE:
+            counts.update(row.kind for row in rows if row.left_reason != hub_outcomes.READER)
+            counts["left"] += sum(not row.covered for row in rows)
+            if len(keys) < hub_outcomes.PAGE:
                 break
-            cursor = (rows[-1][0], int(rows[-1][1]), str(rows[-1][2]))
+            cursor = keys[-1]
     return counts
 
 
@@ -107,35 +117,34 @@ def test_every_statement_of_a_compare_pass_stays_below_100_ms(
     over: dict[str, list[float]] = {}
 
     def measured(name: str, step: Callable[[dict[str, list[float]]], Counter[str]]) -> Counter[str]:
-        took: dict[str, list[float]] = {"read": [], "write": [], "transaction": []}
+        took: dict[str, list[float]] = {"keys": [], "rows": [], "write": [], "transaction": []}
         counts = step(took)
-        for part, values_ in took.items():
-            figures = sorted(values_, reverse=True)
-            print(
-                f"\nms {name} {part} ({len(values_)}): max {figures[0] if figures else 0:.1f},"
-                f" median {figures[len(figures) // 2] if figures else 0:.1f}"
-            )
-            over[f"{name} {part}"] = [round(v, 1) for v in values_ if v >= BOUND_SECONDS * 1000]
+        for part, found in took.items():
+            figures = sorted(found, reverse=True)
+            slowest = figures[0] if figures else 0.0
+            median = figures[len(figures) // 2] if figures else 0.0
+            print(f"\nms {name} {part} ({len(found)}): max {slowest:.1f}, median {median:.1f}")
+            over[f"{name} {part}"] = [round(value, 1) for value in found if value >= BOUND_SECONDS * 1000]
         print(f"kinds {name}: {dict(counts)}")
         return counts
 
-    first = measured("first pass", lambda took: _pass(migrated_db, hub.clock(), generic=False, took=took))
-    # every link of an open task is covered, and each kind is written
-    assert sum(first.values()) >= 5000, (watched, first)
-    assert set(first) == set(hub_outcomes.KINDS), first
-    hub.clock.advance(300)
-    second = hub.clock()
-    again = measured("unchanged pass", lambda took: _pass(migrated_db, second, generic=False, took=took))
-    assert again == first
-    [(changed,)] = owner.execute(
-        "SELECT count(*) FROM hub.pr_link_outcome_compare WHERE changed_at = %s", (second,)
-    ).fetchall()
-    assert changed == 0  # nothing changed, nothing written
+    def run(name: str, *, generic: bool = False) -> Counter[str]:
+        hub.clock.advance(300)
+        now = hub.clock()
+        return measured(name, lambda took: _pass(migrated_db, now, generic=generic, took=took))
+
+    first = run("first pass")
+    # every covered link is compared, and each kind is written
+    assert sum(first[kind] for kind in hub_outcomes.KINDS) >= 5000, (watched, first)
+    assert set(first) - {"left"} == set(hub_outcomes.KINDS), first
+    assert run("unchanged pass") == first
     owner.execute(REOPEN, values)
     owner.execute("ANALYZE hub.core_pull")
-    hub.clock.advance(300)
-    third = measured("pass after reopens", lambda took: _pass(migrated_db, hub.clock(), generic=False, took=took))
+    third = run("pass after reopens")
     assert third["booked_ended"] > 0, third
-    hub.clock.advance(300)
-    measured("generic plan", lambda took: _pass(migrated_db, hub.clock(), generic=True, took=took))
+    run("generic plan", generic=True)
+    owner.execute(CLOSE, values)
+    owner.execute("ANALYZE hub.task")
+    fifth = run("pass after the tasks closed")
+    assert fifth["left"] >= 5000, fifth
     assert not any(over.values()), over
