@@ -629,17 +629,7 @@ def _replay(
     local_error_matches = request.local_check == "passed" or tuple(decision) == ("rejected", request.error_code)
     if stored != given or not local_error_matches:
         raise HubError("id_conflict")
-    # an accepted to-do registration kept the digest of its clear field (`todo_ops.fingerprint`): another field, or
-    # none, is other content; a row without it (written before) is checked by the to-do's facts (`todo_ops.replayed`).
-    # A field of a form its type cannot have stays the protocol error it is (`replay_refusal`), checked first.
-    kept_todo = audited[1]
-    if kept_todo is not None:
-        if request.task_todo is not None and switches.enabled(TASK_TODOS):
-            malformed = todo_ops.replay_refusal(request.type, request.task_todo)
-            if malformed is not None:
-                raise malformed
-        if kept_todo != todo_ops.fingerprint(request.type, request.task_todo):
-            raise HubError("id_conflict")
+    _check_kept_todo(request, audited[1], switches)
     # only an accepted operation has a child: a refusal reads none (ADR-1191, DFXswiss/intern#787)
     child = children.child_of(connection, operation) if decision[0] == "accepted" else None
     announced_now = features_of(connection, row[11])  # one statement for every feature flag of the answer
@@ -718,13 +708,7 @@ def _replay(
         body["milestone"], notices = _milestone_work(
             connection, request, task, session=(UUID(request.session_id), session.depth), person=person, now=now
         )
-    if decision[0] == "accepted" and request.task_todo is not None:
-        # a to-do is never written twice: the repetition answers it as it stands (`agent_hub.records.operations`)
-        # what this operation's own work did, as its audit row kept it (None on a row written before)
-        first_refused = None if audited[2] is None else audited[2] == "true"
-        replayed_todo = _replayed_todo(connection, request, session.task_id, switches, first_refused=first_refused)
-        if replayed_todo is not None:
-            body["todo"] = replayed_todo
+    body.update(_replayed_todo_field(connection, request, str(decision[0]), session.task_id, switches, audited[2]))
     # ADR-820 (WP-00): a repetition names the registered fields of the later work packages as the first answer did
     decisions.operation_fields(
         decisions.OperationDecisionRequest(
@@ -934,6 +918,39 @@ def _milestone_work(
     return milestone_ops.perform(
         connection, request.type, found, query=request.milestone_query, link=request.milestone_link, now=now
     )
+
+
+def _check_kept_todo(request: RegistrationRequest, kept_todo: str | None, switches: Switches) -> None:
+    """`_replay`: an accepted to-do registration kept the digest of its clear field (`todo_ops.fingerprint`) in its
+    audit row; another field, or none, is other content (`409 id_conflict`); a row without it (written before) is
+    checked by the to-do's facts (`todo_ops.replayed`). A field of a form its type cannot have stays the protocol error
+    it is (`replay_refusal`), checked first. Reads nothing."""
+    if kept_todo is None:
+        return
+    if request.task_todo is not None and switches.enabled(TASK_TODOS):
+        malformed = todo_ops.replay_refusal(request.type, request.task_todo)
+        if malformed is not None:
+            raise malformed
+    if kept_todo != todo_ops.fingerprint(request.type, request.task_todo):
+        raise HubError("id_conflict")
+
+
+def _replayed_todo_field(
+    connection: Connection,
+    request: RegistrationRequest,
+    state: str,
+    task_id: UUID,
+    switches: Switches,
+    kept_refused: str | None,
+) -> dict[str, Any]:
+    """`_replay`: `{todo}` of a repeated accepted registration with `task_todo`, else nothing. A to-do is never written
+    twice: the repetition answers it as it stands (`agent_hub.records.operations`), by what this operation's own work
+    did as its audit row kept it (`kept_refused`, the text of `task_todo_refused`; None on a row written before)."""
+    if state != "accepted" or request.task_todo is None:
+        return {}
+    first_refused = None if kept_refused is None else kept_refused == "true"
+    replayed_todo = _replayed_todo(connection, request, task_id, switches, first_refused=first_refused)
+    return {} if replayed_todo is None else {"todo": replayed_todo}
 
 
 def _replayed_todo(
@@ -1548,6 +1565,53 @@ def _announce_executor(outcome: Outcome, executor: UUID | None) -> None:
         outcome.effects.hint(executor, "reconcile", {})
 
 
+def _audit_decision(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    parent: Parent,
+    decided: tuple[str, str | None, UUID | None],
+    *,
+    now: datetime,
+) -> tuple[UUID | None, dict[str, Any] | None]:
+    """`register`, under the audit lock and the task's row, in this order: the person the audit names and a child is
+    started for (an active member of the org, else nobody, ADR-636); the work of an accepted to-do registration
+    (`_todo_work`), before its audit row, which keeps whether it was refused; the audit row `operation.<state>` of the
+    decision `decided` (state, error code, duplicate), with the digest of an accepted to-do registration's clear field,
+    which a repetition must carry unchanged. The person and the to-do work's answer (None without one)."""
+    state, error_code, duplicate_of = decided
+    ref = OperationRef(
+        id=UUID(request.operation_id),
+        org_id=task.org_id,
+        wg_id=task.wg_id,
+        task_id=task.id,
+        session_id=parent.id,
+        device_id=parent.device_id,
+        type=request.type,
+        github_identity=None if request.github_identity is None else UUID(request.github_identity),
+        triggered_by=None if request.triggered_by is None else UUID(request.triggered_by),
+    )
+    person = on_behalf_of(connection, task.org_id, ref.triggered_by)
+    worked = None
+    if state == "accepted":
+        worked = _todo_work(connection, request, task, parent=parent, person=person, now=now)
+    audit_step(
+        connection,
+        ref,
+        state,
+        now,
+        actor_kind=agent_kind(parent.depth),
+        actor_id=parent.id,
+        error_code=error_code,
+        duplicate_of=duplicate_of,
+        local_check=request.local_check,
+        on_behalf_of=person,
+        task_todo=todo_ops.fingerprint(request.type, request.task_todo) if state == "accepted" else None,
+        task_todo_refused=todo_ops.refused(worked),
+    )
+    return person, worked
+
+
 def register(
     connection: Connection,
     device: UUID,
@@ -1656,38 +1720,8 @@ def register(
         now=now,
         online_seconds=online_seconds,
     )
-    ref = OperationRef(
-        id=operation,
-        org_id=task.org_id,
-        wg_id=task.wg_id,
-        task_id=task.id,
-        session_id=parent.id,
-        device_id=device,
-        type=request.type,
-        github_identity=None if request.github_identity is None else UUID(request.github_identity),
-        triggered_by=None if request.triggered_by is None else UUID(request.triggered_by),
-    )
-    # the person the audit names and a child is started for: an active member of the org, else nobody (ADR-636)
-    person = on_behalf_of(connection, task.org_id, ref.triggered_by)
-    # the work of an accepted to-do registration, before its audit row, which keeps whether it was refused
-    worked = None
-    if state == "accepted":
-        worked = _todo_work(connection, request, task, parent=parent, person=person, now=now)
-    audit_step(
-        connection,
-        ref,
-        state,
-        now,
-        actor_kind=agent_kind(session.depth),
-        actor_id=parent.id,
-        error_code=error_code,
-        duplicate_of=duplicate_of,
-        local_check=request.local_check,
-        on_behalf_of=person,
-        # the digest of an accepted to-do registration's clear field, which a repetition must carry unchanged
-        task_todo=todo_ops.fingerprint(request.type, request.task_todo) if state == "accepted" else None,
-        task_todo_refused=todo_ops.refused(worked),
-    )
+    # the person the audit names, the work of an accepted to-do registration, then the decision's audit row
+    person, worked = _audit_decision(connection, request, task, parent, (state, error_code, duplicate_of), now=now)
     outcome = Outcome({})
     child = (
         children.create_child(

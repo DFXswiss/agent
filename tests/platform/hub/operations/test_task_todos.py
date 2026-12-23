@@ -614,6 +614,42 @@ def test_a_done_operation_answers_its_todo_after_it_was_opened_again(ops: Ops) -
     assert _actions(ops, task) == ["task.todo_add", "task.todo_done"]
 
 
+def test_a_refused_add_never_answers_a_persons_todo_of_its_id(ops: Ops) -> None:
+    """`operations._replayed_add`: a person's to-do already has the ID of a session's `task.todo_add` (the to-do's ID
+    is the operation's); the work is refused `todo_exists` and its audit row keeps that, so the identical registration
+    repeated answers that refusal again - never the person's to-do as the session's success."""
+    task, session = ops.session()
+    clash = new_id()
+    person = ops.scene.writer.browser.post(f"/v1/tasks/{task}/todos", json={"todo_id": clash})
+    assert person.status_code == 200, person.text
+    body = ops.request(session, "task.todo_add", operation=clash)
+    body["task_todo"] = {}
+    first = ops.register(body)
+    assert first.status_code == 200, first.text
+    refusal = {"error": "params_invalid", "reason": "todo_exists"}
+    assert (first.json()["state"], first.json()["todo"]) == ("accepted", refusal)
+    assert _kept(ops, clash)[1] is True
+    again = ops.register(body)
+    assert again.status_code == 200, again.text
+    assert (again.json()["replayed"], again.json()["todo"]) == (True, refusal)
+    assert _open(ops, task) == 1
+    assert _actions(ops, task) == ["task.todo_add"]
+
+
+def test_a_refused_add_answers_the_limit_while_it_holds(ops: Ops) -> None:
+    """`operations._replayed_add`: an add refused at the limit of open to-dos answers `open_todos_limit` again while
+    the task is at the limit, and `first_refused` once it is not; nothing is written."""
+    task, session = ops.session()
+    ops.desk.execute("UPDATE hub.task SET open_todos = 200 WHERE id = %s", task)
+    body, first = _register(ops, session, "task.todo_add", task_todo={})
+    limit = {"error": "limit_exceeded", "reason": "open_todos_limit"}
+    assert first["todo"] == limit
+    assert ops.register(body).json()["todo"] == limit
+    ops.desk.execute("UPDATE hub.task SET open_todos = 0 WHERE id = %s", task)
+    assert ops.register(body).json()["todo"] == {"error": "params_invalid", "reason": "first_refused"}
+    assert _actions(ops, task) == []
+
+
 def test_a_repetition_of_a_refused_work_answers_the_facts_as_they_stand(ops: Ops) -> None:
     """`operations.replayed` of a work that was refused: a to-do that does not exist, or one of another task, is
     `not_found` again; a to-do another actor - a person - did since answers `todo_state`."""

@@ -48,7 +48,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.http import timing
 from agent_hub.tasks import completion
 from tests.platform.hub import statement_budget
-from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.conftest import HubDatabase, SignedClient
 from tests.platform.hub.contexts.support import WK
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_task_todos import HEAD, NUMBER, REPO, _ours, _repo
@@ -86,6 +86,8 @@ OUTBOX = "POST /v1/device/outbox"
 ENDED = "job contexts.pulls_done (pulls_ended)"
 OWNERS = frozenset({TASK_LIST, PULL_LIST, ADD, DONE, DROP, REGISTER, OUTCOMES, OUTBOX})
 """The owners of the statements held to the bound: the routes of the measured requests."""
+DONE_BODY = {"repo": REPO, "number": NUMBER, "head_sha": HEAD}
+"""The pull request and head a measured to-do is done by: the measured task's own, at the head the hub keeps."""
 
 _TASKS = (
     "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number,"
@@ -207,6 +209,82 @@ def _registration(ops: Ops, session: str, op_type: str, field: dict[str, Any]) -
     return body
 
 
+def _warm_up(writer: SignedClient, todos: str, pull: str) -> str:
+    """The warm-up, not measured: the pages hold what the seed wrote; the cursor of the pull request's second page."""
+    first = writer.get(pull)
+    assert first.status_code == 200, first.text
+    before = first.json()["next_before"]
+    assert before is not None
+    assert len(first.json()["todos"]) == 50
+    listed = writer.get(todos)
+    assert listed.status_code == 200, listed.text
+    assert (listed.json()["open_todos"], len(listed.json()["todos"])) == (OWN_OPEN, 50)
+    return str(before)
+
+
+def _person_calls(clock: Clock, writer: SignedClient, todos: str, pull: str, before: str) -> None:
+    """One run of a person's calls: both measured pages of the task's list and of the pull request's, an add with its
+    done and an add with its drop."""
+    assert clock(TASK_LIST, lambda: writer.get(todos))["open_todos"] == OWN_OPEN
+    assert clock(f"{TASK_LIST}?after", lambda: writer.get(todos, params={"after": LATER}))["todos"]
+    assert clock(PULL_LIST, lambda: writer.get(pull))["todos"]
+    assert clock(f"{PULL_LIST}?before", lambda: writer.get(pull, params={"before": before}))["todos"]
+    added = clock(ADD, lambda: writer.post(todos, json={"todo_id": new_id()}))["todo"]["id"]
+    path = f"{todos}/{added}"
+    assert clock(DONE, lambda: writer.post(f"{path}/done", json=DONE_BODY))["todo"]["state"] == "done"
+    dropped = clock(ADD, lambda: writer.post(todos, json={"todo_id": new_id()}))["todo"]["id"]
+    drop = f"{todos}/{dropped}/drop"
+    assert clock(DROP, lambda: writer.post(drop, json={}))["todo"]["state"] == "dropped"
+
+
+def _session_calls(ops: Ops, clock: Clock, session: str) -> None:
+    """One run of a session's operations through the registration, each a new operation, then two repetitions."""
+    listing = _registration(ops, session, "task.todo_list", {})
+    assert clock(f"{REGISTER} task.todo_list", lambda: ops.register(listing))["todo"]
+    adding = _registration(ops, session, "task.todo_add", {})
+    todo = clock(f"{REGISTER} task.todo_add", lambda: ops.register(adding))["todo"]["todo"]["id"]
+    doing = _registration(ops, session, "task.todo_done", {"todo_id": todo, **DONE_BODY})
+    answer = clock(f"{REGISTER} task.todo_done", lambda: ops.register(doing))
+    assert answer["todo"]["todo"]["state"] == "done", answer
+    completing = _registration(ops, session, "task.complete", {})
+    refused = clock(f"{REGISTER} task.complete refused", lambda: ops.register(completing))
+    assert refused["todo"]["reason"] == "open_todos", refused
+    again = clock(f"{REGISTER} task.todo_done repeated", lambda: ops.register(doing))
+    assert (again["replayed"], again["todo"]["todo"]["id"]) == (True, todo), again
+    assert clock(f"{REGISTER} task.todo_list repeated", lambda: ops.register(listing))["replayed"]
+
+
+def _booking_calls(ops: Ops, clock: Clock, device: SignedClient, seeded: Seeded, run: int) -> None:
+    """One run of the hub's booking, held by the open to-dos: a merged pull request of the task (`complete_all`), then
+    the end of a turn that reported the task done (`refresh_task` -> `completion.agent_done`)."""
+    task, session = seeded
+    tag = context.pr_link_tag(context.pr_link_key(WK), REPO, 100 + run)
+    linked = device.post("/v1/device/pr-links", json={"session_id": session, "epoch": 1, "tag": tag})
+    assert linked.status_code == 200, linked.text
+    ops.hub.clock.advance(1)
+    item = {"session_id": session, "epoch": 1, "tag": tag, "outcome": "merged", "at": format_time(ops.hub.clock())}
+    reported = clock(OUTCOMES, lambda: device.post("/v1/device/pr-outcomes", json={"items": [item]}))
+    assert reported["items"][0]["task"] == {"task_id": task, "state": "open", "waiting": "todos_open"}, reported
+    complete, _answer = ops.decide(session, "task.complete")
+    ops.finish(complete)
+    seq = ops.outbox.position() + 1
+    turn_end = ops.outbox.transition(seq, session, "idle")
+    ended = clock.time(OUTBOX, partial(ops.outbox.statuses, turn_end))
+    assert all(status == "ok" for _seq, status, _error in ended), ended
+    assert ops.desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("idle",)]
+    seq = ops.outbox.position() + 1
+    assert ops.outbox.statuses(ops.outbox.transition(seq, session, "working"))[0][1] == "ok"
+
+
+def _ended_passes(ops: Ops, clock: Clock, task: str) -> None:
+    """The candidates of the job `contexts.pulls_done` (`completion._ENDED_TODOS`), `RUNS` passes on the same volume."""
+    assert completion.todos_held()
+    for _ in range(RUNS):
+        with ops.hub.pool.connection() as connection:
+            ended_tasks = clock.time(ENDED, partial(completion.pulls_ended, connection))
+        assert UUID(task) not in ended_tasks
+
+
 @pytest.mark.timing
 def test_the_todo_list_answers_within_100_ms_at_volume(
     ops: Ops, seeded: Seeded, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -217,71 +295,22 @@ def test_the_todo_list_answers_within_100_ms_at_volume(
     todos = f"/v1/tasks/{task}/todos"
     owner, name = REPO.split("/")
     pull = f"/v1/orgs/{ops.desk.org}/pulls/{owner}/{name}/{NUMBER}/todos"
-    done_body = {"repo": REPO, "number": NUMBER, "head_sha": HEAD}
-    # the warm-up, not measured: the pages hold what the seed wrote, and the pull request's second page has a cursor
-    first = writer.get(pull)
-    assert first.status_code == 200, first.text
-    before = first.json()["next_before"]
-    assert before is not None
-    assert len(first.json()["todos"]) == 50
-    listed = writer.get(todos)
-    assert listed.status_code == 200, listed.text
-    assert (listed.json()["open_todos"], len(listed.json()["todos"])) == (OWN_OPEN, 50)
-
+    before = _warm_up(writer, todos, pull)
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     clock = Clock()
     device = ops.fleet.client(ops.device)
     for run in range(RUNS):
-        assert clock(TASK_LIST, lambda: writer.get(todos))["open_todos"] == OWN_OPEN
-        assert clock(f"{TASK_LIST}?after", lambda: writer.get(todos, params={"after": LATER}))["todos"]
-        assert clock(PULL_LIST, lambda: writer.get(pull))["todos"]
-        assert clock(f"{PULL_LIST}?before", lambda: writer.get(pull, params={"before": before}))["todos"]
-        added = clock(ADD, lambda: writer.post(todos, json={"todo_id": new_id()}))["todo"]["id"]
-        path = f"{todos}/{added}"
-        assert clock(DONE, lambda: writer.post(f"{path}/done", json=done_body))["todo"]["state"] == "done"  # noqa: B023
-        dropped = clock(ADD, lambda: writer.post(todos, json={"todo_id": new_id()}))["todo"]["id"]
-        drop = f"{todos}/{dropped}/drop"
-        assert clock(DROP, lambda: writer.post(drop, json={}))["todo"]["state"] == "dropped"  # noqa: B023
-        # a session's operations through the registration, each a new operation, then two repetitions
-        listing = _registration(ops, session, "task.todo_list", {})
-        assert clock(f"{REGISTER} task.todo_list", lambda: ops.register(listing))["todo"]  # noqa: B023
-        adding = _registration(ops, session, "task.todo_add", {})
-        todo = clock(f"{REGISTER} task.todo_add", lambda: ops.register(adding))["todo"]["todo"]["id"]  # noqa: B023
-        doing = _registration(ops, session, "task.todo_done", {"todo_id": todo, **done_body})
-        answer = clock(f"{REGISTER} task.todo_done", lambda: ops.register(doing))  # noqa: B023
-        assert answer["todo"]["todo"]["state"] == "done", answer
-        completing = _registration(ops, session, "task.complete", {})
-        refused = clock(f"{REGISTER} task.complete refused", lambda: ops.register(completing))  # noqa: B023
-        assert refused["todo"]["reason"] == "open_todos", refused
-        again = clock(f"{REGISTER} task.todo_done repeated", lambda: ops.register(doing))  # noqa: B023
-        assert (again["replayed"], again["todo"]["todo"]["id"]) == (True, todo), again
-        assert clock(f"{REGISTER} task.todo_list repeated", lambda: ops.register(listing))["replayed"]  # noqa: B023
-        # the hub's booking, held by the open to-dos: a merged pull request of the task (`complete_all`) ...
-        tag = context.pr_link_tag(context.pr_link_key(WK), REPO, 100 + run)
-        linked = device.post("/v1/device/pr-links", json={"session_id": session, "epoch": 1, "tag": tag})
-        assert linked.status_code == 200, linked.text
-        ops.hub.clock.advance(1)
-        item = {"session_id": session, "epoch": 1, "tag": tag, "outcome": "merged", "at": format_time(ops.hub.clock())}
-        reported = clock(OUTCOMES, lambda: device.post("/v1/device/pr-outcomes", json={"items": [item]}))  # noqa: B023
-        assert reported["items"][0]["task"] == {"task_id": task, "state": "open", "waiting": "todos_open"}, reported
-        # ... and the end of a turn that reported the task done (`refresh_task` -> `completion.agent_done`)
-        complete, _answer = ops.decide(session, "task.complete")
-        ops.finish(complete)
-        seq = ops.outbox.position() + 1
-        turn_end = ops.outbox.transition(seq, session, "idle")
-        ended = clock.time(OUTBOX, partial(ops.outbox.statuses, turn_end))
-        assert all(status == "ok" for _seq, status, _error in ended), ended
-        assert ops.desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("idle",)]
-        seq = ops.outbox.position() + 1
-        assert ops.outbox.statuses(ops.outbox.transition(seq, session, "working"))[0][1] == "ok"
-    # the candidates of the job `contexts.pulls_done` (`completion._ENDED_TODOS`), one pass each, on the same volume
-    assert completion.todos_held()
-    for _ in range(RUNS):
-        with ops.hub.pool.connection() as connection:
-            ended_tasks = clock.time(ENDED, partial(completion.pulls_ended, connection))
-        assert UUID(task) not in ended_tasks
+        _person_calls(clock, writer, todos, pull, before)
+        _session_calls(ops, clock, session)
+        _booking_calls(ops, clock, device, seeded, run)
+    _ended_passes(ops, clock, task)
+    _report(clock, figures)
 
+
+def _report(clock: Clock, figures: timing.Timings) -> None:
+    """The figures to the job summary of the run and to the log, then every request and every statement of the
+    measured routes held to the bound."""
     statements = [kept for kept in figures.snapshot().statements if kept.owner in OWNERS]
     assert {kept.owner for kept in statements} == OWNERS
     longest = max(statements, key=lambda kept: kept.largest)

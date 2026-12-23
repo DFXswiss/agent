@@ -43,4 +43,5 @@ They use existing codes (`400 request_invalid`, `403 forbidden`, `404 not_found`
 - `audit/operation.accepted.json` gains the optional `task_todo`: the SHA-256 of the clear field of an accepted `task.todo_list`, `task.todo_add` or `task.todo_done`, never the field itself.
   It also gains the optional boolean `task_todo_refused`: whether the work of that operation was refused (the hub does the work before it writes the row); fixtures `valid/task-todo.json`, `invalid/task-todo-not-a-digest.json` and `invalid/task-todo-refused-not-a-boolean.json`.
 - A repeated `task.todo_done` with the same field answers what its own operation did: the to-do as it stands now when its work was done, else the refusal the facts give now; one whose work was refused for facts that hold now answers `todo` `{error: params_invalid, reason: first_refused}`: the to-do stays open.
+- A repeated `task.todo_add` whose work was refused answers that refusal as the facts give it now (`todo_exists`, `open_todos_limit`, else `first_refused`), never a to-do of its ID as its success.
 - Existing codes only; no new route, request field, kind or type.

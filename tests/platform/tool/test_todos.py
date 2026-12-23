@@ -7,6 +7,7 @@ arguments checked before a request."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 
@@ -299,7 +300,11 @@ def test_list_refuses_an_answer_that_does_not_verify(answers: tuple[Any, ...]) -
 
 def test_list_and_pull_pass_a_refusal_of_the_hub_on() -> None:
     hub: Any = Hub(TASK_ROW, refused("not_found"), refused("not_found"))
-    for work in (lambda: todos.todo_list(hub, TASK), lambda: todos.todo_pull(hub, ORG, "example-org/example-repo#42")):
+    works: list[Callable[[], dict[str, Any]]] = [
+        lambda: todos.todo_list(hub, TASK),
+        lambda: todos.todo_pull(hub, ORG, "example-org/example-repo#42"),
+    ]
+    for work in works:
         with pytest.raises(PlatformError) as caught:
             work()
         assert (caught.value.fields.get("hub_error"), caught.value.fields.get("reason")) == ("not_found", None)

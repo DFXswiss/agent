@@ -53,7 +53,7 @@ from pydantic import Field
 
 from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.errors import HubError
-from agent_hub.records import store, todos
+from agent_hub.records import lists, store, todos
 from agent_hub.sessions.taskstate import Actor, TaskRow
 
 Connection = psycopg.Connection[Any]
@@ -245,7 +245,8 @@ def replayed(
     checked the switch, the field's form (`replay_refusal`) and that the field is the one the first registration
     carried (its `fingerprint` in the audit row; another one is `409 id_conflict` before this). `first_refused` is
     what that audit row kept of this operation's own work (`refused`), None on a row written before. The repetition
-    answers what this operation did: `task.todo_add` the to-do of the operation as it stands now; a `task.todo_done`
+    answers what this operation did: `task.todo_add` the to-do of the operation as it stands now, or when its work was
+    refused that refusal as the facts give it now (`_replayed_add`); a `task.todo_done`
     whose work was done the to-do as it stands now (also when it was opened again since); one whose work was refused
     the refusal the hub's facts give now (`not_found`, `pull`, `head`, `todo_state`) - never another operation's
     success. When the facts give none - the to-do is open and they hold now -, the work was refused for facts that
@@ -259,9 +260,42 @@ def replayed(
         return held(connection, task)
     todo_id = operation if kind == ADD else UUID(str(field.todo_id))
     todo = store.todo(connection, task.org_id, todo_id)
+    if kind == ADD:
+        return _replayed_add(connection, task, todo, first_refused=first_refused)
     if todo is None or todo.task != task.id:
         return {"error": "not_found"}
-    if kind == ADD or first_refused is False:
+    return _replayed_done(connection, task, todo, field, session=session, first_refused=first_refused)
+
+
+def _replayed_add(
+    connection: Connection, task: TaskRow, todo: store.Todo | None, *, first_refused: bool | None
+) -> dict[str, Any]:
+    """The answer of a repeated `task.todo_add`, whose to-do has the operation's ID (`replayed`). Its work done (or a
+    row written before, which cannot tell): the to-do as it stands now, `not_found` when there is none of the task. Its
+    work refused: never the row of that ID as its success - a to-do with the ID exists (a person's, which made the
+    first work fail) is `todo_exists`, a task at the limit of open to-dos `open_todos_limit`, else `first_refused`."""
+    if not first_refused:
+        if todo is None or todo.task != task.id:
+            return {"error": "not_found"}
+        return _one(connection, task, todo)
+    if todo is not None:
+        return {"error": PARAMS_INVALID, "reason": "todo_exists"}
+    if _count(connection, task) >= lists.MAX_OPEN_TODOS:
+        return {"error": ERRORS["quota_exceeded"], "reason": "open_todos_limit"}
+    return {"error": PARAMS_INVALID, "reason": FIRST_REFUSED}
+
+
+def _replayed_done(
+    connection: Connection,
+    task: TaskRow,
+    todo: store.Todo,
+    field: TaskTodo,
+    *,
+    session: UUID,
+    first_refused: bool | None,
+) -> dict[str, Any]:
+    """The answer of a repeated `task.todo_done` whose to-do is one of the task (`replayed`, which documents it)."""
+    if first_refused is False:
         return _one(connection, task, todo)
     if first_refused is None and _bound(connection, todo, field, session):
         return _one(connection, task, todo)
