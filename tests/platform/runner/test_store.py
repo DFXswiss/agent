@@ -399,6 +399,9 @@ TABLES = {
     # 0059_moved_target (ADR-497): the last turn end of a session checked for a moved target branch as its reason;
     # 0062_moved_target_turn_start: the start of the turn that check read, confirmed by a second check
     "moved_target": ["session_id", "message_id", "final", "answers", "pulls", "updated_at", "turn_start", "confirmed"],
+    # 20261223111312_session_question_rule (ADR-2194): what the newest accepted start of a main session handed its
+    # guest of the hub's question rule, and what a start being prepared hands (`pending`)
+    "session_question_rule": ["session_id", "reasons", "pending", "updated_at"],
     # 0054 (HOT-53): what became of the pull requests of this device's tasks and the hub's answer for their task
     "pr_outcome": [
         "operation_id",
@@ -885,7 +888,8 @@ def test_the_agent_program_migration_keeps_production_logs_readable_for_the_firs
     migration still reads production logs after it (`loki.reads.task_outside`); a session without an access yet keeps
     no program, and a row written later without one counts as outside (fail closed)."""
     from agent_runner.loki import reads  # noqa: PLC0415
-    from agent_runner.loki.access import ANTHROPIC_ACCESS  # noqa: PLC0415
+    from agent_runner.loki.access import PERMITTED_ACCESS  # noqa: PLC0415
+    from agent_runner.model.provision import LOG_PROGRAMS  # noqa: PLC0415
 
     early = tmp_path / "early"
     early.mkdir()
@@ -910,7 +914,7 @@ def test_the_agent_program_migration_keeps_production_logs_readable_for_the_firs
 
     async def outside(task: str) -> bool:
         async with await psycopg.AsyncConnection.connect(runner_dsn) as conn:
-            return await reads.task_outside(conn, task, ANTHROPIC_ACCESS)
+            return await reads.task_outside(conn, task, PERMITTED_ACCESS, LOG_PROGRAMS)
 
     assert asyncio.run(outside(read_task)) is False
     assert asyncio.run(outside(waiting_task)) is True

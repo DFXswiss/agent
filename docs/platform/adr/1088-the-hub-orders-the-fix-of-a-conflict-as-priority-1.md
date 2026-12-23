@@ -254,6 +254,9 @@ Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref
 
 `{base_sha}` and `{head_sha}` are the first 12 characters of the commits; `INSTRUCTION_VERSION` becomes 2.
 
+Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23): step 8 reads "Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; ask with
+human.question and the reason order_conflict only when it would change the core the person decided." in all copies (`tests/platform/test_fix_instruction_twins.py`); the version stays 2, since only the meaning of step 8 narrows and the protocol between hub, tool and web is unchanged.
+
 ### 10. Visible (point 8)
 
 - **Chat**: with the hand-over the device writes a sealed task event of the kind `pr.fix_instruction` through its outbox (`POST /v1/device/outbox`), sealed under the workgroup key like the session's other events: `{order_id, repo, number, head_sha, base_ref, base_sha, instruction_version: 2, priority: 1, session_id}`, taken from the order the hub handed.

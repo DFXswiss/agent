@@ -4976,6 +4976,19 @@
           "task": "empty",
           "wg": "empty"
         },
+        "kind": "subscription.address",
+        "right": "org_member",
+        "scope": "org"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
+          "ref": "set",
+          "task": "empty",
+          "wg": "empty"
+        },
         "kind": "milestone.profile",
         "right": "org_member",
         "scope": "org"
@@ -5236,6 +5249,20 @@
           "wg": "scope_id"
         },
         "kind": "task.worklog",
+        "right": "wg_write",
+        "scope": "wg"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
+          "ref": "set",
+          "session": "empty",
+          "task": "set",
+          "wg": "scope_id"
+        },
+        "kind": "task.todo",
         "right": "wg_write",
         "scope": "wg"
       },

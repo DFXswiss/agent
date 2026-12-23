@@ -545,6 +545,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   außen dicht und enthält keine Zugangsdaten der Plattform (GitHub bleibt bei den kontrollierten
   Plattform-Operationen), und eine Session sagt nie, sie könne etwas nicht ausführen.
   Geändert durch [E-90](#e-90) (2026-12-18): die Tests eines Agenten für ein privates Repository laufen nicht in der Arbeits-VM, sondern in den kurzlebigen Testläufen von `test.run`; alles andere bleibt erlaubt.
+  This also holds for public repositories and for lint and formatting checks (addendum of [ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md)).
 - **Wortlaut:** „ich will dass meine ki sessions alles tun können, die sollen vollständig produktiv sein! zwingend!
   die Session selbst ist nur eine session, aber wenn ein ki agent sowas wie eine software ausführen will oder so muss
   der ki agent eine ubuntu vm anfordern können, dann bekommt er zugriff auf eine separate isolierte ubuntu vm in einem
@@ -1685,13 +1686,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-54"></a>
 
-### E-54 – Tests öffentlicher Repositories laufen auf GitHub Actions, nie auf Arbeits-VMs
+### E-54 – The required checks of public repositories run on GitHub Actions, a session's own tests in test VMs
 
 - **Datum:** 2026-12-03
-- **Regel:** Tests und CI-Prüfungen eines Pull Requests in einem öffentlichen Repository laufen immer auf den Runnern
-  von GitHub (GitHub Actions), nie auf Arbeits-VMs der Plattform; die Sitzung wartet auf diese Prüfungen und nimmt ihr
-  Ergebnis als Nachweis.
-  Für private Repositories bleibt es bei den Arbeits-VMs.
+- **Amended:** 2026-12-23
+- **Regel:** The required checks of a pull request in a public repository run on GitHub's runners (GitHub Actions); the
+  session waits for them and takes their result as evidence.
+  A session's own tests, lint and formatting checks run in a fresh test VM of `test.run`, never in the work VM, for public and private repositories alike.
+  `test.run` takes public repositories.
   Selbst gehostete Runner bleiben aus.
   Gilt für alle Organisationen.
 - **Wortlaut:** „Bei öffentlichen Repos laufen Tests und CI-Prüfungen von PRs immer auf den Runnern von GitHub (GitHub
@@ -1701,8 +1703,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   private Repos bleibt es bei den Arbeits-VMs, weil GitHub-Runner dort Minuten kosten.“
   (Vorgabe des Auftraggebers,
   in den Worten der Person, die sie weitergab)
-- **Bezug:** ergänzt [Idee 27](#k-idee-27) (Wegwerf-VM je Testlauf) und [E-36](#e-36): der Testlauf in einer
-  Arbeits-VM gilt nur noch für private Repositories.
+- **Bezug:** adds to [Idee 27](#k-idee-27) (a throwaway VM per test run) and [E-36](#e-36).
+  [E-90](#e-90) says where a session's own tests run.
   Steht neben [E-34](#e-34): dort geht es um selbst gehostete Läufe,
   die aus bleiben.
 - **Umsetzung:** gebaut – [ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md).
@@ -3828,6 +3830,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ändert [A25](#a-25) („die Hub-Anwendung bleibt blind …, bis der Auftraggeber anders entscheidet“) und [§5 Punkt 2](#k-5-b2) für die Core-Repositories (Vermerk dort), ebenso KM-36 in `key-model.md` (der Schlüssel der GitHub App ist eine Ausnahme neben den Datenbank-Zugangsdaten und dem Leselogin des Log-Speichers) und die Zeile von [E-78](#e-78) dort.
   Löst den Leseweg über den zentralen Ausführungsdienst von [ADR-1035](adr/1035-central-repository-overview.md) ab, der nie lief, weil es in keiner Umgebung ein zentrales Zertifikat gibt.
 - **Umsetzung:** offen – [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (Entwurf und Aufteilung in Pull Requests).
+  Amended on 2026-12-23 ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md), decision O-2): the hub keeps the facts of every repository whose deliveries it stores in the clear, not only those of the core repositories, and every member of the platform organization the GitHub owner is mapped to reads them.
+  Texts stay outside the mirror until decision O-7, and every capability stays behind its switch.
 
 <a id="e-84"></a>
 
@@ -4127,8 +4131,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-18
 - **Regel:** Die Arbeit eines Agenten läuft in vier getrennten Umgebungen.
   1. **Steuerung:** die Session des Agenten (KI und Steuerung), ohne eigene Ausführung.
-  2. **Entwicklung:** die Ubuntu-Arbeits-VM von `workvm_exec` zum Bearbeiten, Bauen, Formatieren und Ausprobieren; eine neue Arbeits-VM ohne Grössenangabe hat 1 Kern ([E-84](#e-84) Punkt 2).
-  3. **Tests:** jeder Test, den ein Agent für ein privates Repository startet, läuft in einer frischen, kurzlebigen Test-VM von `test.run` ([ADR-080](adr/080-test-runs-as-operations.md)), nie in der Arbeits-VM; die Plattform weist einen erkennbaren Testbefehl in `workvm_exec` ab und nennt `test.run`.
+  2. **Development:** the Ubuntu work VM of `workvm_exec` for editing, building and trying out; a new work VM without a stated size has 1 core ([E-84](#e-84) point 2).
+  3. **Tests:** every test, lint and formatting check an agent starts for a public or private repository runs in a fresh, short-lived test VM of `test.run` ([ADR-080](adr/080-test-runs-as-operations.md)), never in the work VM; the platform refuses a recognisable test command in `workvm_exec` and names `test.run`.
   4. **CI:** die Prüfungen der Pull Requests laufen unabhängig davon (GitHub Actions, CI-Läufe des Hubs) und bleiben unverändert.
   Ausdrückliche Grössen eines Aufrufs oder einer Deklaration bleiben, ebenso die Grössen der Testläufe und der CI; laufende VMs werden nicht verkleinert.
   Die Erwartung, dass 1 Kern danach für etwa 90 % der Entwicklungsarbeit reicht, ist eine Annahme, keine Grenze.
@@ -4137,7 +4141,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (Auftrag vom 2026-12-18, über den Agenten erteilt.)
 - **Bezug:** Ändert [E-08](#e-08) für Tests: die Arbeits-VM erlaubt weiter alles ausser Tests, die die Plattform als solche erkennt; ändert die Auslegung [A6](#a-6) entsprechend.
   Ergänzt [E-84](#e-84) Punkt 2.
-  Die Tests eines öffentlichen Repositories laufen weiter auf GitHub Actions ([ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md)); einen gezielten Test eines öffentlichen Repositories darf eine Session weiter in der Arbeits-VM untersuchen.
+  Point 3 also holds for public repositories and for lint and formatting checks; the required checks of a public repository still run on GitHub Actions ([E-54](#e-54), [ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md)).
 - **Umsetzung:** gebaut – [ADR-1594](adr/1594-agent-tests-run-in-test-vms.md), hinter dem Schalter `tests_in_run_vm` (`src/agent_hub/features.json`).
 
 <a id="e-91"></a>
@@ -4377,6 +4381,34 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** Ändert [E-84](#e-84) Punkt 3 und seine Ergänzung vom 2026-12-19: Die Test-VM eines `test.run` behält ihre Grösse nicht mehr, solange der Schalter an ist.
   Ändert [ADR-1836](adr/1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md) und [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md); hält [E-89](#e-89) (die Mindestversion der Runner steigt dafür nicht).
 - **Umsetzung:** gebaut – [ADR-2054](adr/2054-every-work-vm-has-one-core-test-run-included.md), Pull Request #2054: das fehlende Angebot ohne Schalter, die Ablehnung zur Laufzeit beim Hub und für die Deklaration eines `test.run` hinter dem Schalter `work_vm_one_core_all` (`src/agent_hub/features.json`).
+
+<a id="e-98"></a>
+
+### E-98 – Sessions arbeiten ihren Task durch: konsistent zum Bestehenden und professionell entscheiden, erst am Ende stillstehen
+
+- **Datum:** 2026-12-23
+- **Regel:**
+  1. **Grundsatz.**
+     Ist eine Session nicht sicher, welche Methode richtig ist, prüft sie, wie die bestehenden Lösungen im Repository und auf der Plattform aussehen, und entscheidet nach dem Grundsatz „konsistent zum Bestehenden und professionell“.
+     Sie hält den Entscheid mit seinem Grund fest (im Text des Pull Requests, ohne Pull Request in ihrer Antwort) und arbeitet weiter; ein solcher Entscheid wird nie zur Frage an eine Person.
+  2. **Alles erledigen, was sie kann.**
+     Ein Punkt, den nur eine Person klären kann, hält den Rest nicht auf: Die Session erledigt zuerst alle Arbeit, die nicht davon abhängt.
+  3. **Erst am Ende stillstehen.**
+     Eine Session kommt erst zum Stillstand, wenn alles erledigt ist, was sie erledigen konnte; ihre letzte Antwort nennt dann jeden offenen Punkt in einer genauen Zeile: was, warum nur eine Person es tun kann, Link oder Befehl.
+  4. **Subagenten berichten.**
+     Ein Subagent fragt nicht, er berichtet seinem Hauptagenten; der Hauptagent entscheidet nach demselben Grundsatz.
+  5. **Geschlossene Liste.**
+     Eine Person wird nur aus einem von vier Gründen gebraucht:
+     - `sign_in`: eine Anmeldung, ein Captcha oder ein zweiter Faktor;
+     - `missing_access`: ein fehlendes Recht, eine fehlende Verbindung oder ein fehlendes Geheimnis;
+     - `reserved_approval`: eine Freigabe, die die Regeln einer Person vorbehalten, etwa die Produktion;
+     - `order_conflict`: ein Widerspruch zu einer ausdrücklichen Anweisung der Person oder eine Änderung ihres entschiedenen Kerns.
+- **Wortlaut:** „das harness soll so gebaut sein dass die agents ihren task durcharbeiten, wenn sie nicht sicher sind was die richtige methode ist dann sollen sie evaluieren wie die bestehenden Lösungen aussehen und sie sollen immer nach dem Grundsatz "Konsistent zum bestehenden und profesionell" entscheiden.
+  Sessions sollen so alles vollständig abarbeiten was sie tun können und erst wenn alles erledigt ist was sie so erledigen konnten zum stillstand kommen.“
+  (Anweisung des Auftraggebers vom 2026-12-23.)
+- **Bezug:** Anlass: Der Task #2560 stand ab dem 2026-12-22 17:35 UTC still, auf einer Entwurfsfrage zum Pull Request #2029, die [E-76](#e-76) schon beantwortete.
+  Überträgt den Grundsatz von [ADR-989](adr/989-orchestrator-decides-obvious-choices-itself.md) (der gehostete Orchestrator entscheidet offensichtliche Wahlen selbst) auf jede Session; hält [E-72](#e-72) (die Session handelt als Agent ihres Tasks).
+- **Umsetzung:** offen – [ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md), Pull Request #2194: die Regeltexte; die Prüfung des Grundes einer Frage und das Weiterführen eines frühen Stillstands hinter dem Schalter `work_through` (`src/agent_hub/features.json`); das Ein- oder Ausschalten in einer Umgebung ist ein einzeiliger Pull Request für sich (CONTRIBUTING.md).
 
 <a id="regel-pull-request-records"></a>
 
@@ -4759,7 +4791,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die Fakten des Auto-Merge und der Prüfung vor dem Merge-Aufruf werden nach [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) Abschnitt 3 teils frisch bei GitHub gelesen, und der Merge-Executor von [ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) liest vor einem wiederholten Schreiben und vor `refused`, ob GitHub gemergt hat.
     Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; die Bestandsaufnahme jeder Anfrage steht in [github-request-inventory.md](github-request-inventory.md) ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md)).
     Gebaut ist [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1: die gespeicherte Entscheidung je offenem Pull Request der koordinierten Core-Repositories und ihre periodische Neubewertung aus der Agent-Datenbank, nur hinter dem Schalter `e93_agent_db_authority` (seine Umgebungen stehen in `src/agent_hub/features.json`).
-    Sie bewertet die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, nicht die Bedingungen eines einzelnen Merge-Auftrags (Herkunft des Auftrags, eigene Merge-Kriterien der Arbeitsgruppe, Berechtigung, Sperre, gebundener Commit); kein Verbraucher liest sie, die Agent-API bietet sie nicht an, und die Repositories nur der Übersicht haben keine.
+    Sie bewertet die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, nicht die Bedingungen eines einzelnen Merge-Auftrags (Herkunft des Auftrags, eigene Merge-Kriterien der Arbeitsgruppe, Berechtigung, Sperre, gebundener Commit).
+    Kein Verbraucher liest sie, die Agent-API bietet sie nur hinter dem Schalter `pull_decision_read` an, und die Repositories nur der Übersicht haben keine.
   - Schließt: die Arbeitspakete S0 bis S12 von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md), je ein eigener Pull Request, der keine Kontrolle schwächt und die Grenzen von [E-87](#e-87) hält (die Zuordnung der offenen Punkte von Teil 1 steht in ADR-1869 Abschnitt 4), und das Einschalten des Schalters `e93_agent_db_authority` durch eine Person
 - Regel / Stelle: [E-94](#e-94) Jede Webhook-Meldung annehmen und speichern
   - Gebauter Stand nach W1 (#1964): Die Regel ist teilweise umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.

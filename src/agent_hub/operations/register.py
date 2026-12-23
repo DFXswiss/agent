@@ -204,7 +204,7 @@ from agent_hub.device.features import (
 )
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
-from agent_hub.features import OFF, Switches
+from agent_hub.features import OFF, TASK_TODOS, Switches
 from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
 from agent_hub.macbooking import registration as mac_registration
@@ -242,6 +242,7 @@ from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.profiles import model as profile_model
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.device_state import device_json
+from agent_hub.records import operations as todo_ops
 from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
@@ -301,6 +302,9 @@ class RegistrationRequest(Strict):
     """For `milestone.list` and `milestone.show` (ADR-1049 section 8): the clear fields the hub answers from."""
     milestone_link: milestone_ops.MilestoneLink | None = None
     """For `milestone.link_pr` and `milestone.link_task` (ADR-1049 section 8): the milestone and the task's link row."""
+    task_todo: todo_ops.TaskTodo | None = None
+    """For `task.todo_*` and, from a runner of hub API 10, `task.complete` (pull-request-records.md, switch
+    `task_todos`): the clear fields the hub answers from (`agent_hub.records.operations`)."""
     label_ci: labels.LabelFacts | None = None
     """For a type that sets labels and passed the local checks: the facts of the label `ci` (ADR-983, H3a)."""
     review_once: reviews.ReviewFacts | None = None
@@ -610,7 +614,8 @@ def _replay(
     local_error_matches = request.local_check == "passed" or tuple(decision) == ("rejected", request.error_code)
     if stored != given or not local_error_matches:
         raise HubError("id_conflict")
-    child = children.child_of(connection, operation)
+    # only an accepted operation has a child: a refusal reads none (ADR-1191, DFXswiss/intern#787)
+    child = children.child_of(connection, operation) if decision[0] == "accepted" else None
     announced_now = features_of(connection, row[11])  # one statement for every feature flag of the answer
     knows = compat.KNOWS_CODE in announced_now
     body = _answer(
@@ -681,6 +686,11 @@ def _replay(
         body["milestone"], notices = _milestone_work(
             connection, request, task, session=(UUID(request.session_id), session.depth), person=person, now=now
         )
+    if decision[0] == "accepted" and request.task_todo is not None:
+        # a to-do is never written twice: the repetition answers it as it stands (`agent_hub.records.operations`)
+        replayed_todo = _replayed_todo(connection, request, session.task_id, switches)
+        if replayed_todo is not None:
+            body["todo"] = replayed_todo
     # ADR-820 (WP-00): a repetition names the registered fields of the later work packages as the first answer did
     decisions.operation_fields(
         decisions.OperationDecisionRequest(
@@ -790,11 +800,9 @@ def _refusal(
         return "rejected", request.error_code
     if not rights.can(connection, task.owner_id, rights.WG_WRITE, wg_id=task.wg_id):
         return "denied", "rights_denied"
-    if (
-        not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task))
-        # ADR-1882: a review child of the second program registers only its review scope
-        or review_child.out_of_scope(connection, request.session_id, request.type)
-    ):
+    # ADR-1882 as amended on 2026-12-23: a review child of the second program is bounded by its `review` profile exactly
+    # like a first-program review subagent - no scope of its own
+    if not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task)):
         return "denied", "rights_denied"
     refused_type = _type_refusal(connection, request, parent.device_id, features)
     if refused_type is not None:
@@ -806,10 +814,14 @@ def _refusal(
 def _person_refusal(connection: Connection, request: RegistrationRequest, task: TaskRow) -> tuple[str, str] | None:
     """H4a: a `person.request` without its request or for nobody it may reach is `rejected` (ADR-351); H4b: a
     `milestone.*` type without its clear field, or with one of another type, is `rejected` `params_invalid`
-    (ADR-1049 section 8, `agent_hub.milestones.operations.refusal`)."""
+    (ADR-1049 section 8, `agent_hub.milestones.operations.refusal`); so is a `task.todo_*` type, and a `task.todo_drop`
+    is `denied` `rights_denied` - only a person drops a to-do (`agent_hub.records.operations.refusal`)."""
     refused_milestone = milestone_ops.refusal(request.type, request.milestone_query, request.milestone_link)
     if refused_milestone is not None:
         return "rejected", refused_milestone
+    refused_todo = todo_ops.refusal(request.type, request.task_todo)
+    if refused_todo is not None:
+        return refused_todo
     if request.type != PERSON_REQUEST:
         return None
     refused = requests.refusal(connection, request.person_request, task, _asker(task))
@@ -888,6 +900,48 @@ def _milestone_work(
     return milestone_ops.perform(
         connection, request.type, found, query=request.milestone_query, link=request.milestone_link, now=now
     )
+
+
+def _replayed_todo(
+    connection: Connection, request: RegistrationRequest, task_id: UUID, switches: Switches
+) -> dict[str, Any] | None:
+    """The `todo` answer of a repeated accepted registration, writing nothing (`agent_hub.records.operations`)."""
+    field = cast(todo_ops.TaskTodo, request.task_todo)
+    kind = request.type
+    if kind not in todo_ops.WORK and not (kind == todo_ops.COMPLETE and switches.enabled(TASK_TODOS)):
+        return None
+    task = cast(TaskRow, lock_task(connection, task_id))
+    return todo_ops.replayed(connection, kind, task, field, operation=UUID(request.operation_id))
+
+
+def _answer_todo(
+    connection: Connection,
+    outcome: Outcome,
+    request: RegistrationRequest,
+    task: TaskRow,
+    *,
+    parent: Parent,
+    person: UUID | None,
+    now: datetime,
+    switches: Switches,
+) -> None:
+    """An accepted `task.todo_list`, `task.todo_add` or `task.todo_done` answers its work (`todo`); an accepted
+    `task.complete` with `task_todo` answers the refusal while the task has open to-dos and the switch `task_todos` is
+    on - the type is unknown while it is off, and so is the second condition (`agent_hub.records.operations`)."""
+    field = request.task_todo
+    if field is None:
+        return
+    if request.type in todo_ops.WORK:
+        session = todo_ops.Session(
+            task=task, session_id=parent.id, actor_kind=agent_kind(parent.depth), on_behalf_of=person
+        )
+        outcome.body["todo"] = todo_ops.perform(
+            connection, request.type, session, field, operation=UUID(request.operation_id), now=now
+        )
+    elif request.type == todo_ops.COMPLETE and switches.enabled(TASK_TODOS):
+        held = todo_ops.held(connection, task)
+        if held is not None:
+            outcome.body["todo"] = held
 
 
 def _combination_refusal(connection: Connection, request: RegistrationRequest, task: TaskRow) -> tuple[str, str] | None:
@@ -1325,6 +1379,17 @@ def _answer_work(
         person=decided.person,
         now=now,
     )
+    if decided.accepted:
+        _answer_todo(
+            connection,
+            outcome,
+            request,
+            task,
+            parent=decided.parent,
+            person=decided.person,
+            now=now,
+            switches=switches,
+        )
     if decided.accepted:
         # ADR-1259 section 3: the tag of the task's pull request the hub matched, which the device carries out
         outcome.body.update(dispatch.answer(decided.dispatched))
