@@ -480,7 +480,7 @@ def test_parallel_writers_and_the_job_never_wait_for_each_other_and_stay_exact(
 def test_writes_during_a_backfill_are_counted(scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]) -> None:
     """The backfill goes in steps; tasks already counted, tasks not counted yet and new tasks change between them. The
     last step folds what was marked since the backfill began, and the workgroup is exact once it is ready."""
-    monkeypatch.setattr(kept, "BUILD_BATCH", 50)
+    monkeypatch.setattr(kept, "BUILD_STEP", 50)
     context = _context(scene)
     with transaction(context.pool) as connection:
         kept.register(connection, context.clock())
@@ -506,7 +506,7 @@ def test_a_failed_step_is_rolled_back_counted_and_resumed(
 ) -> None:
     """A step that fails in the middle (here the write of its counts) changes nothing; the job counts it and waits;
     the next pass after the wait resumes at the cursor, and the counts are exact."""
-    monkeypatch.setattr(kept, "BUILD_BATCH", 100)
+    monkeypatch.setattr(kept, "BUILD_STEP", 100)
     context = _context(scene)
     kept.run(context)  # registers, and builds until the failure below is armed
     scene.execute(

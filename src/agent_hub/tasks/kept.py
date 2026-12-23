@@ -18,7 +18,7 @@ each request; at 100,000 tasks single requests passed 100 ms. Here the hub keeps
   corrected by the difference, so the answer is the count of the request's own snapshot. None when the request must
   take the present read: a workgroup not `ready`, more than `READ_PENDING_MAX` marked tasks, or a day that does not
   start on a quarter hour of UTC.
-- **Backfill** (`build_step`). A workgroup that is `building` is counted in steps of `BUILD_BATCH` tasks along the
+- **Backfill** (`build_step`). A workgroup that is `building` is counted in steps of `BUILD_STEP` tasks along the
   index `task_wg`; its last step folds, at the same snapshot, every task of it marked since the backfill began
   (`since_xmin`) and sets it `ready`.
 - **Drift** (`check`). Once per `CHECK_INTERVAL` the job counts one ready workgroup fully and compares it, in one
@@ -64,10 +64,15 @@ from agent_hub.tasks.people import ACTIVE_STATES, OPEN_STATUSES
 LOG = logging.getLogger("agent_hub.tasks.kept")
 Connection = psycopg.Connection[Any]
 
-FOLD_BATCH = 1000
-"""The marked tasks one fold step takes at most."""
+FOLD_BATCH = 250
+"""The marked tasks one fold step takes at most. Each writes up to two rows of each dimension per task (part 2): a
+step of 1,000 took 140 ms at 5,000 tasks of 1,000 people (inventory M-PR2239), one of 250 stays within 100 ms."""
 BUILD_BATCH = 2000
-"""The tasks one backfill step counts at most."""
+"""The tasks one statement of the full count reads at most (`full_counts`)."""
+BUILD_STEP = 500
+"""The tasks one backfill step counts at most: a step of 2,000 took up to 179 ms at 5,000 tasks of 1,000 people with
+the rows per dimension (inventory M-PR2239), one of 500 stays within 100 ms; a step is one transaction, so this also
+bounds the time the job holds its row locks."""
 READ_PENDING_MAX = 1000
 """The marked tasks a request corrects the kept counts by at most; with more it takes the present read."""
 PASS_STEPS = 50
@@ -900,7 +905,7 @@ class Building:
 def build_step(connection: Connection, now: datetime) -> bool:
     """One step of the backfill of one `building` workgroup (module docstring) in the caller's transaction, which
     holds the job's lock. Its first step takes the backfill's `since_xmin` and sets the workgroup's counts to zero (a
-    new generation counts again); every step counts at most `BUILD_BATCH` tasks along `task_wg` (the newest first)
+    new generation counts again); every step counts at most `BUILD_STEP` tasks along `task_wg` (the newest first)
     after the cursor; the step that finds fewer folds every task of the workgroup marked since `since_xmin` and sets
     it `ready`. Whether a backfill step was made."""
     found = connection.execute(
@@ -927,7 +932,7 @@ def build_step(connection: Connection, now: datetime) -> bool:
     batch = connection.execute(
         f"SELECT t.id, t.created_at, {KEY_SQL} FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
         f" WHERE t.wg_id = %s{after} ORDER BY t.created_at DESC, t.id DESC LIMIT %s",
-        (*params, BUILD_BATCH),
+        (*params, BUILD_STEP),
     ).fetchall()
     counts = Counts()
     keys = []
@@ -937,7 +942,7 @@ def build_step(connection: Connection, now: datetime) -> bool:
         keys.append(_kept_row(row[0], wg.wg_id, wg.generation, counted))
     _write_counts(connection, {wg.wg_id: counts})
     _keep_keys(connection, keys)
-    if len(batch) == BUILD_BATCH:
+    if len(batch) == BUILD_STEP:
         last = batch[-1]
         connection.execute(
             "UPDATE hub.task_count_wg SET cursor_at = %s, cursor_id = %s, built = built + %s WHERE wg_id = %s",

@@ -102,7 +102,7 @@ Instead:
 
 **Backfill and repair:** Each workgroup has its row in `hub.task_count_wg`: `building` or `ready`, its `generation`, the cursor of its backfill and the times of its last check.
 The migration enters every existing workgroup as `building`; the job enters a new workgroup itself.
-A step of the backfill counts at most `BUILD_BATCH` tasks of one building workgroup after the cursor; the last step also takes, at the same snapshot, the tasks of the workgroup marked since the backfill began (its `since_xmin`), and sets the workgroup `ready`.
+A step of the backfill counts at most `BUILD_STEP` tasks of one building workgroup after the cursor; the last step also takes, at the same snapshot, the tasks of the workgroup marked since the backfill began (its `since_xmin`), and sets the workgroup `ready`.
 Until then every request of the workgroup takes the present read, so no request ever reads a half-built count.
 A step that fails is rolled back whole; the job counts the failed steps in a row and the error's class in its row, waits longer after each (`BACKOFF_SECONDS`, up to a minute) and says so in its status, and the next step that does not fail sets the count to zero - a crash in the middle of a backfill resumes at the cursor.
 The job's own row (`hub.task_count_job`) is entered at its first pass, with the watermark at that snapshot: before it no workgroup is `ready`.
@@ -119,7 +119,7 @@ Transaction numbers compare only within one database cluster, so the job keeps t
 Kept counts of another cluster - another identifier, or a watermark, a round or a backfill above every transaction of this one - are never read: a request takes the present read, and the job starts every workgroup again under its next generation (`tasks.counts_foreign`).
 A data-only copy of the tables into another cluster (the volume cache) and a `pg_upgrade` bring another identifier; a point-in-time recovery and a promoted replica keep the cluster and its numbers, with kept counts of the data they recovered; the hub's export carries no kept count.
 
-**Bounds** ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 3): the job holds no lock a request waits for - it reads tasks and records without locks and writes only its own tables; a step is at most `FOLD_BATCH` or `BUILD_BATCH` tasks; the job runs every second.
+**Bounds** ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 3): the job holds no lock a request waits for - it reads tasks and records without locks and writes only its own tables; a step is at most `FOLD_BATCH` or `BUILD_STEP` tasks, one transaction within 100 ms, which also bounds how long it holds its own row locks; the job runs every second.
 The figures are in the inventory ([V67](../hub-call-inventory/V67.md) and the entries of #2196).
 
 **Part 2: per person and per topic (#2239, amendment of 2026-12-23):**
@@ -149,6 +149,7 @@ The migration starts every workgroup again under its next generation (`building`
 The guard against kept counts of another cluster covers the new tables: they are read only through the watermark of `hub.task_count_job`, a restart and the first step of a backfill set them to zero with the counts of part 1, and no export carries them.
 The rebuild of projections neither locks nor digests any of the kept tables (`agent_hub.backup.rebuild.NOT_PROJECTED`): no rebuilder reads or writes them, and a lock would stop the job's steps for the time of a rebuild, and with them every request of a workgroup whose marks pass `READ_PENDING_MAX` meanwhile.
 The drift check reads the kept rows of the new tables in pages of its `REPEATABLE READ` transaction, so no statement of it reads every row of a large workgroup at once.
+A step writes up to a row of each dimension per task, so part 2 makes the steps smaller: `FOLD_BATCH` 250 tasks instead of 1,000 and the backfill's `BUILD_STEP` 500 instead of 2,000 (the full count of the drift check keeps reading `BUILD_BATCH` per statement); with the steps of part 1 a step took up to 179 ms at 5,000 tasks of 1,000 people.
 Bounds: a request with one value reads the rows of that value; `people=1` reads the `subject` rows of every counted workgroup, one per person and key, summed in the statement; the figures at 5,000 and 100,000 tasks and 1,000 people are in the inventory ([M-PR2239](../hub-call-inventory/M-PR2239.md)).
 
 ### 1a. The start page's situations as a filter
