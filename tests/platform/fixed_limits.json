@@ -26,6 +26,7 @@
    "REASONS_MAX": "answer"
   },
   "src/agent_hub/launcher/models.py": {
+   "ADDRESS_MAX": "size",
    "BOOT_MAX": "size",
    "EVIDENCE_GROUPS_MAX": "answer",
    "EVIDENCE_PROCESSES_MAX": "answer",
@@ -2718,11 +2719,9 @@
    "max_bytes": "size"
   },
   "src/agent_hub/images/store.py": {
-   "ADDRESS_MAX": "size",
    "DEFAULT_MAX_BYTES": "setting",
    "LIST_LIMIT": "page",
    "LIVE_LIMIT": "page",
-   "MAX_BYTES_BOUNDS": "setting",
    "PLACE_LIMIT": "page",
    "RETIRE_LIMIT": "page",
    "max_bytes": "size"

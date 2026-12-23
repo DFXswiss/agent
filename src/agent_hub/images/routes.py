@@ -39,6 +39,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
 
+from agent_hub.central.buildrule import MAX_BYTES_RANGE, TIMEOUT_RANGE
 from agent_hub.centralbuilds.loop import MAX_PLACEMENTS
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -83,7 +84,7 @@ class ReportRequest(Closed):
     placements: Annotated[StrictInt, Field(ge=1, le=MAX_PLACEMENTS)]
     reason: Literal["exit", "timeout", "oversized", "refused", "image_mismatch", "image_incomplete"] | None = None
     sha256: Annotated[StrictStr, Field(pattern=SHA256_PATTERN)] | None = None
-    size_bytes: Annotated[StrictInt, Field(ge=1, le=store.MAX_BYTES_BOUNDS[1])] | None = None
+    size_bytes: Annotated[StrictInt, Field(ge=1, le=MAX_BYTES_RANGE[1])] | None = None
 
     @model_validator(mode="after")
     def _closed_variant(self) -> ReportRequest:
@@ -105,8 +106,8 @@ class OrderRequest(Closed):
     source_commit: Annotated[StrictStr, Field(pattern=COMMIT_PATTERN)]
     task_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
     cpus: Annotated[StrictInt, Field(ge=1, le=64)] | None = None
-    timeout_seconds: Annotated[StrictInt, Field(ge=store.TIMEOUT_BOUNDS[0], le=store.TIMEOUT_BOUNDS[1])] | None = None
-    max_bytes: Annotated[StrictInt, Field(ge=store.MAX_BYTES_BOUNDS[0], le=store.MAX_BYTES_BOUNDS[1])] | None = None
+    timeout_seconds: Annotated[StrictInt, Field(ge=TIMEOUT_RANGE[0], le=TIMEOUT_RANGE[1])] | None = None
+    max_bytes: Annotated[StrictInt, Field(ge=MAX_BYTES_RANGE[0], le=MAX_BYTES_RANGE[1])] | None = None
 
     @model_validator(mode="after")
     def _absent_not_null(self) -> OrderRequest:

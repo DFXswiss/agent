@@ -103,6 +103,7 @@ The image itself never enters the hub's database: the executor keeps it and serv
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -114,12 +115,15 @@ import psycopg
 
 from agent_hub import vm_size
 from agent_hub.audit.recorder import unchanged
+from agent_hub.central.buildrule import MAX_BYTES_RANGE, TIMEOUT_DEFAULT, TIMEOUT_RANGE
 from agent_hub.centralbuilds.loop import MAX_PLACEMENTS  # placements of one build at most, as a central build's
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError, busy
+from agent_hub.launcher.models import ADDRESS_MAX, ADDRESS_PATTERN
 
 Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.images")
 
 KINDS = ("golden", "work")
 WAITING, PLACED, STARTED, BUILT = "waiting", "placed", "started", "built"
@@ -144,8 +148,11 @@ EXECUTOR_FEATURE = "central.images"
 KEPT = 2
 """The published images of a kind that are not retired: the current one and the one before (the golden clean-up of
 today's runner keeps the same two, `agent_runner.vm.golden_cleanup`)."""
-DEFAULT_TIMEOUT_S, DEFAULT_MAX_BYTES = 3600, 16 * 1024**3
-TIMEOUT_BOUNDS, MAX_BYTES_BOUNDS = (60, 21600), (1024**2, 64 * 1024**3)
+DEFAULT_MAX_BYTES = 16 * 1024**3
+"""The size limit of an image an order names none of: a disk image of the VMs, larger than the image archive of a
+build rule (`buildrule.MAX_BYTES_DEFAULT`), within the same bound (`buildrule.MAX_BYTES_RANGE`). The time limit and both
+bounds are the build rules' (`buildrule.TIMEOUT_DEFAULT`, `TIMEOUT_RANGE`, `MAX_BYTES_RANGE`): a build VM the hub
+orders, with the same limits."""
 UPLOAD_S = 3600
 """How long the upload of a built image to the executor may take before the build counts as lost."""
 GRACE_S = 900
@@ -174,12 +181,11 @@ PUBLISH_LOCK = 2020_0007
 ADDRESS = "{channel}/archive/v1/images/{sha256}"
 """Where a device fetches an image: the archive channel of the executor that keeps it (ADR-538 section 4b point 3),
 with a request the device signs; the device checks the SHA-256 before it uses the image (D-2020-8)."""
-ADDRESS_MAX = 2048
-"""The one bound of an address (and of a channel) in every contract: `$defs/start_image/address` of
-`contracts/launcher/objects.json` and the addresses and channels of `GET /v1/device/images` and
-`GET /v1/platform/images` (`^https://[!-~]{1,2040}$`). A channel the executor reported may be as long, so an address
-built from it can exceed the bound: it then counts as none (`bounded`)."""
-URL_RE = re.compile(rf"https://[!-~]{{1,{ADDRESS_MAX - len('https://')}}}")
+URL_RE = re.compile(ADDRESS_PATTERN)
+"""The one form of an address (and of a channel) in every contract, the launcher's (`ADDRESS_PATTERN` and
+`ADDRESS_MAX` of `agent_hub.launcher.models`): `$defs/start_image/address` of `contracts/launcher/objects.json` and the
+addresses and channels of `GET /v1/device/images` and `GET /v1/platform/images`. A channel the executor reported may
+be as long, so an address built from it can exceed the bound: it then counts as none (`bounded`)."""
 PLACE_LIMIT = 2
 """Waiting builds one placement pass ranks at most, those tried longest ago first; the rest wait for the next pass. The
 placement holds the audit lock from its reads of the live builds to its commit and reads the scheduler's candidates of
@@ -427,6 +433,25 @@ def address(channel: str | None, sha256: str) -> str | None:
     return None if channel is None else bounded(ADDRESS.format(channel=channel.rstrip("/"), sha256=sha256))
 
 
+_UNUSABLE: dict[UUID, str] = {}
+"""The serving executors whose channel gives an image no address within the bound, with that channel, as this process
+last reported them (`_unusable`)."""
+
+
+def _unusable(executor: UUID, channel: str, *, usable: bool) -> None:
+    """Report once per change, as a warning `images.address unusable`, that the channel of a serving executor gives
+    its images no address within the contracts' bound (`ADDRESS_MAX`): its images are then named in no start order
+    and every read answers their address null. A usable channel again ends the report, so the next unusable one is
+    reported anew (as the runner logs a value of the hub it cannot use once per change)."""
+    if usable:
+        _UNUSABLE.pop(executor, None)
+    elif _UNUSABLE.get(executor) != channel:
+        _UNUSABLE[executor] = channel
+        LOG.warning(
+            "images.address unusable executor=%s channel_length=%d bound=%d", executor, len(channel), ADDRESS_MAX
+        )
+
+
 @dataclass(frozen=True)
 class Serving:
     """The executors that serve images now (`serving`), by ID, with the channels the same read obtained."""
@@ -435,8 +460,13 @@ class Serving:
     channels: dict[UUID, str]
 
     def address(self, image: Image) -> str | None:
-        """The image's address while its executor serves images, else None (module docstring, **Reads**)."""
-        return address(self.channels.get(image.executor_id), image.sha256)
+        """The image's address while its executor serves images, else None (module docstring, **Reads**). A channel
+        that gives no address within the bound is reported (`_unusable`), never dropped in silence."""
+        channel = self.channels.get(image.executor_id)
+        found = address(channel, image.sha256)
+        if channel is not None:
+            _unusable(image.executor_id, channel, usable=found is not None)
+        return found
 
     def channel(self, executor: UUID) -> str | None:
         """The executor's channel while it serves images and the channel fits the bound, else None."""
@@ -494,11 +524,11 @@ def order(
     `request_invalid` for cores outside the catalogue or bounds outside their range, `not_found` for an unknown task,
     `conflict` while another order of the kind runs (`ORDER_LOCK`, never waited for)."""
     cores = vm_size.DEFAULT_CPUS if cpus is None else cpus
-    limit = DEFAULT_TIMEOUT_S if timeout_seconds is None else timeout_seconds
+    limit = TIMEOUT_DEFAULT if timeout_seconds is None else timeout_seconds
     size = DEFAULT_MAX_BYTES if max_bytes is None else max_bytes
     if kind not in KINDS or cores not in vm_size.ALL_SIZES:
         raise HubError("request_invalid")
-    if not TIMEOUT_BOUNDS[0] <= limit <= TIMEOUT_BOUNDS[1] or not MAX_BYTES_BOUNDS[0] <= size <= MAX_BYTES_BOUNDS[1]:
+    if not TIMEOUT_RANGE[0] <= limit <= TIMEOUT_RANGE[1] or not MAX_BYTES_RANGE[0] <= size <= MAX_BYTES_RANGE[1]:
         raise HubError("request_invalid")
     if connection.execute(_TASK, (task_id,)).fetchone() is None:
         raise HubError("not_found")

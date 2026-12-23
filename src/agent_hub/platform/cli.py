@@ -1131,9 +1131,19 @@ def _image_command(image: argparse.ArgumentParser) -> None:
     image.add_argument("--kind", choices=["golden", "work"], required=True)
     image.add_argument("--commit", type=commit_text, required=True, help="the commit of this repository")
     image.add_argument("--task", type=uuid_text, required=True, help="the fixed task the build VM is billed to")
-    image.add_argument("--cpus", type=int, default=None, help="cores of the build VM (default 1)")
-    image.add_argument("--timeout-seconds", type=int, default=None, help="time limit (default 3600)")
-    image.add_argument("--max-bytes", type=int, default=None, help="size limit of the image (default 16 GiB)")
+    image.add_argument("--cpus", type=int, default=None, help=f"build VM cores (default {vm_size.DEFAULT_CPUS})")
+    image.add_argument(
+        "--timeout-seconds",
+        type=int,
+        default=None,
+        help=f"time limit of the build in seconds (default {buildrule.TIMEOUT_DEFAULT})",
+    )
+    image.add_argument(
+        "--max-bytes",
+        type=int,
+        default=None,
+        help="size limit of the image in bytes (default: the hub's, agent_hub.images.store.DEFAULT_MAX_BYTES)",
+    )
 
 
 def register(subparsers: argparse._SubParsersAction[Any]) -> None:

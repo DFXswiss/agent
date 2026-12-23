@@ -32,9 +32,11 @@ from typing import Any
 import pytest
 
 import agent_hub.db
+from agent_hub.central import buildrule
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import LOCAL, Switches
 from agent_hub.images import store
+from agent_hub.launcher.models import ADDRESS_MAX
 from agent_hub.scheduler import occupancy
 from tests.platform.hub.central.test_central import certificate, features, post
 from tests.platform.hub.central.test_renewals import online
@@ -354,7 +356,7 @@ def test_a_build_whose_executor_ended_waits_again(placing: Placing) -> None:
 
 
 def test_an_overdue_build_waits_again_and_a_built_one_only_after_its_upload(placing: Placing) -> None:
-    overdue = store.DEFAULT_TIMEOUT_S + store.GRACE_S
+    overdue = buildrule.TIMEOUT_DEFAULT + store.GRACE_S
     first = _placed(placing)
     placing.hub.clock.advance(overdue + 1)
     placing.renew()
@@ -587,19 +589,23 @@ def test_the_images_of_several_serving_executors_have_their_own_addresses(placin
     assert listed == {OTHER_SHA: f"{CHANNEL}/archive/v1/images/{OTHER_SHA}", SHA: seen[1]["address"]}
 
 
-def test_an_address_beyond_the_bound_counts_as_none(placing: Placing) -> None:
+def test_an_address_beyond_the_bound_counts_as_none(placing: Placing, caplog: pytest.LogCaptureFixture) -> None:
+    """The image of a channel that gives no address within the bound is named nowhere, and the hub reports that once
+    per change of the channel as a warning, never in silence."""
+    caplog.set_level(logging.WARNING, logger="agent_hub.images")
     build_id = placing.publish()
     other = _placed(placing, OTHER_COMMIT)  # golden again: the published one stays current until this one publishes
     device = placing.device_of(other)
     prefix = "https://archive.example/"
-    fits = prefix + "a" * (store.ADDRESS_MAX - len(prefix) - len("/archive/v1/images/") - 64)
-    long = prefix + "a" * (store.ADDRESS_MAX - len(prefix))
+    fits = prefix + "a" * (ADDRESS_MAX - len(prefix) - len("/archive/v1/images/") - 64)
+    long = prefix + "a" * (ADDRESS_MAX - len(prefix))
     placing.hub.clock.advance(1)
     placing.renew()
     placing.world.rows(CHANNEL_ROW, placing.executor.id, fits, placing.hub.clock())
     found = placing.start_image()
     assert found is not None
-    assert len(found["address"]) == store.ADDRESS_MAX
+    assert len(found["address"]) == ADDRESS_MAX
+    assert not [record for record in caplog.records if record.getMessage().startswith("images.address unusable")]
     placing.hub.clock.advance(1)
     placing.renew()
     placing.world.rows(CHANNEL_ROW, placing.executor.id, long, placing.hub.clock())
@@ -607,6 +613,10 @@ def test_an_address_beyond_the_bound_counts_as_none(placing: Placing) -> None:
     seen = placing.client(device).get(IMAGES).json()
     assert [image["address"] for image in seen["images"]] == [None]
     assert [build["channel"] for build in seen["builds"]] == [long]
+    reported = [record.getMessage() for record in caplog.records if record.name == "agent_hub.images"]
+    assert reported == [
+        f"images.address unusable executor={placing.executor.id} channel_length={len(long)} bound={ADDRESS_MAX}"
+    ]
     assert placing.world.rows("SELECT build_id::text FROM hub.vm_image") == [(build_id,)]
     # a longer channel cannot be stored (the check of `hub.central_channel`), so the bound is tested on its own
     assert store.bounded(long + "a") is None

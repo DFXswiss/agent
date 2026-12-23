@@ -60,6 +60,11 @@ EVIDENCE_PROCESSES_MAX = 200
 """Processes in one evidence snapshot, the largest first, the rest counted (D-2020-17)."""
 EVIDENCE_GROUPS_MAX = 32
 """Groups per user and per parent in one evidence snapshot, the largest first (D-2020-17)."""
+ADDRESS_MAX = 2048
+"""The one bound of an image's address in characters (ML-05), `https://` included: `ADDRESS_PATTERN` is the form of
+`$defs/start_image/address` (`StartImage`) and of the addresses and channels of `GET /v1/device/images` and
+`GET /v1/platform/images` (`agent_hub.images.store`, which reads both from here)."""
+ADDRESS_PATTERN = rf"^https://[!-~]{{1,{ADDRESS_MAX - len('https://')}}}$"
 
 Uuid7 = Annotated[
     str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
@@ -122,7 +127,7 @@ class StartImage(BaseModel):
     model_config = STRICT
     sha256: Sha256
     size_bytes: Annotated[int, Field(ge=1, le=1_099_511_627_776)]
-    address: Annotated[str, Field(pattern=r"^https://[!-~]{1,2040}$")] | None = None
+    address: Annotated[str, Field(pattern=ADDRESS_PATTERN)] | None = None
 
     @model_validator(mode="after")
     def _absent_not_null(self) -> StartImage:
