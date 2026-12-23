@@ -378,6 +378,10 @@
         "pr_outcomes_compare": {
           "type": "boolean",
           "description": "ADR-1316 P8, first slice: the hub's job derives the outcome of every covered link - a link a session made for which the watch serves its reader's state, also a closed task's link an open task adopted - and keeps it beside the booked outcome with the kind of their difference and the day's count of each new kind; it books, closes and answers nothing; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "rounds_from_hub": {
+          "type": "boolean",
+          "description": "ADR-2032: the devices' background rounds take a covered link from the hub's state - the conflict watch's mark of a pull request's title and text leaves out the base tip, and the pull of an assignment item of GET /v1/device/pr-watch names GitHub's time of its end (ended_at), which a device's outcome round takes instead of reading the pull request at GitHub; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

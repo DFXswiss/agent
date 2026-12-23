@@ -139,13 +139,24 @@
                 ]
               },
               "text_due": {
-                "description": "the hub asks for the title and text to be judged again: the reader's head, base, base tip or GitHub's updated_at moved since the mark of the last judgement (false for an ended pull request)",
+                "description": "the hub asks for the title and text to be judged again: the reader's head, base, base tip or GitHub's updated_at moved since the mark of the last judgement (false for an ended pull request); while the switch rounds_from_hub is on the base tip is not part of the mark",
                 "type": "boolean"
               },
               "text_mark": {
                 "description": "the mark of the reader's state the hub compares; a report of a judgement made now names it",
                 "type": "string",
                 "pattern": "^[0-9a-f]{64}$"
+              },
+              "ended_at": {
+                "description": "only while the switch rounds_from_hub is on (ADR-2032): GitHub's time of the merge of a merged and of the close of a closed pull request as the hub's reader keeps it, null while it is open or the reader holds no such time; a device's outcome round takes a named time instead of reading the pull request, and reads it itself without one",
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [

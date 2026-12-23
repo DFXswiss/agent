@@ -145,7 +145,9 @@ def test_a_named_core_pull_request_is_kept_and_the_hubs_state_of_it_assigned(
     assert report(checkpoints, item("checking", key=None, reason="pending", pull=named()))[0] == 200
     assert kept(checkpoints) == [(repo_id, NUMBER)]
     (entry,) = watched(checkpoints)["items"]
-    mark = hub_watch.text_mark(HEAD, "develop", updated, BASE)
+    # the test hub's switch `rounds_from_hub` is on: the mark leaves out the base tip, and the item names the end's time
+    # (none while open); `test_rounds_from_hub_off.py` holds the switched-off item
+    mark = hub_watch.text_mark(HEAD, "develop", updated, None)
     # the hub's own state: GitHub's conflict for exactly the current head and base tip, the tip named for it, and the
     # title and text due (never judged)
     assert entry["pull"] == {
@@ -158,6 +160,7 @@ def test_a_named_core_pull_request_is_kept_and_the_hubs_state_of_it_assigned(
         "base_sha": BASE,
         "text_due": True,
         "text_mark": mark,
+        "ended_at": None,
     }
     # a later report without the name (a runner before P3 that took over the task) keeps it
     assert report(checkpoints, item("clean", key=None))[0] == 200
@@ -207,12 +210,45 @@ def test_the_hub_derives_the_links_state_from_its_readers_row(
     assert (entry["pull"]["state"], entry["pull"]["base_sha"]) == (expected, None)
     # an ended pull request asks for no judgement of its text
     assert entry["pull"]["text_due"] is (expected not in ("merged", "closed"))
+    # switch `rounds_from_hub` on: GitHub's time of the end as the reader keeps it, none while open
+    (read_at,) = checkpoints.outbox.desk.rows("SELECT read_at FROM hub.core_pull WHERE repo_id = %s", repo_id)[0]
+    assert entry["pull"]["ended_at"] == (format_time(read_at) if expected in ("merged", "closed") else None)
+
+
+@pytest.mark.parametrize("ended", ["merged", "closed"])
+def test_an_end_without_githubs_time_names_none(checkpoints: Checkpoints, core_org: CoreOrg, ended: str) -> None:
+    """An end the reader holds no time of is served with `ended_at` null: the device's outcome round then reads the
+    pull request itself and never takes the end without its time (`agent_runner.github.watch.served_outcome`)."""
+    repo_id, _updated = bound(checkpoints, core_org)
+    checkpoints.outbox.desk.execute(f"UPDATE hub.core_pull SET state = '{ended}' WHERE repo_id = %s", repo_id)
+    (entry,) = watched(checkpoints)["items"]
+    assert (entry["pull"]["state"], entry["pull"]["ended_at"]) == (ended, None)
+
+
+def test_a_moved_base_tip_asks_no_new_judgement_of_the_text(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
+    """Switch `rounds_from_hub` on (the test hub's): the mark leaves out the base tip, so a base that moves - GitHub's
+    merge state computed anew for its new tip - asks the device for no new read of the title and text at GitHub; a new
+    head still does. Red before: every move of the base made every open covered pull request's text due again."""
+    repo_id, updated = bound(checkpoints, core_org)
+    mark = watched(checkpoints)["items"][0]["pull"]["text_mark"]
+    assert mark == hub_watch.text_mark(HEAD, "develop", updated, None)
+    assert report(checkpoints, item(text=[], pull=named(text_mark=mark)))[0] == 200
+    checkpoints.outbox.desk.execute(
+        f"UPDATE hub.core_pull SET mergeable_base_sha = '{'e' * 40}' WHERE repo_id = %s", repo_id
+    )
+    (entry,) = watched(checkpoints)["items"]
+    assert (entry["pull"]["base_sha"], entry["pull"]["text_mark"], entry["pull"]["text_due"]) == ("e" * 40, mark, False)
+    checkpoints.outbox.desk.execute(
+        f"UPDATE hub.core_pull SET head_sha = '{'f' * 40}', mergeable_head_sha = '{'f' * 40}' WHERE repo_id = %s",
+        repo_id,
+    )
+    assert watched(checkpoints)["items"][0]["pull"]["text_due"] is True
 
 
 def test_the_hub_decides_when_the_title_and_text_are_judged_again(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
     repo_id, updated = bound(checkpoints, core_org)
     mark = watched(checkpoints)["items"][0]["pull"]["text_mark"]
-    assert mark == hub_watch.text_mark(HEAD, "develop", updated, BASE)
+    assert mark == hub_watch.text_mark(HEAD, "develop", updated, None)  # the switch `rounds_from_hub` is on
     # the device judged them under the hub's mark: not due again while the reader's state stays
     assert report(checkpoints, item(text=["title_prefix"], pull=named(text_mark=mark)))[0] == 200
     assert watched(checkpoints)["items"][0]["pull"]["text_due"] is False
