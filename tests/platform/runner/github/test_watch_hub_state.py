@@ -26,7 +26,7 @@ from typing import Any
 import pytest
 
 from agent_runner.crypto import prnotice
-from agent_runner.github import merge_base, ops, pulls, stand_in, text_rules, watch
+from agent_runner.github import merge_base, ops, pullbatch, pulls, stand_in, text_rules, watch
 from agent_runner.sessions import records
 from agent_runner.sync.http import HubTransportError
 
@@ -147,11 +147,11 @@ def test_the_hubs_state_is_reported_and_github_is_read_only_when_the_hub_asks(
 def test_a_due_text_is_read_from_the_rounds_query_once_github_settled_the_pull_request(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-2032: a link with the hub's state whose title and text are due is named to the round's GraphQL batch
-    (`watch._batched`, ADR-809 section 3). In the first round GitHub has not settled its merge state, so the query's
-    answer is not taken for the text (`pullbatch.pull` with `text`) and the pull request is read with REST as before;
-    once GitHub settled it, the next round takes the pull request and the base tip from its one query. The judgement
-    goes back with the hub's mark both times."""
+    """ADR-2032: a link with the hub's state whose title and text are due names itself to the round's GraphQL batch
+    once its identity is picked (`pullbatch.want`, ADR-809 section 3). In the first round GitHub has not settled its
+    merge state, so the query's answer is not taken for the text (`pullbatch.pull` with `text`) and the pull request is
+    read with REST as before; once GitHub settled it, the next round takes the pull request and the base tip from its
+    one query. The judgement goes back with the hub's mark both times."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)  # type: ignore[arg-type]
@@ -512,18 +512,35 @@ async def round_of(deliverer: Any, hub: watch.HubPull, **changes: Any) -> watch.
     return await watch._hub_round(deliverer, link(core=True, hub=hub, **changes), hub)
 
 
-def test_which_links_the_round_names_to_its_batch() -> None:
-    """`_batched`: a link read at GitHub, and a link with the hub's state whose title and text are due while the round
-    reads them (not for a merged or closed state); no other link of the hub's state, and no covered link without it."""
-    repos = frozenset({"octo-org/hello"})
-    assert watch._batched(link(core=True, hub=hubbed(due=True)), repos)
-    assert watch._batched(link(core=True, hub=hubbed(watch.CONFLICT, due=True)), repos)
-    assert watch._batched(link(core=True, hub=hubbed(watch.CHECKING, due=True)), repos)
-    assert not watch._batched(link(core=True, hub=hubbed()), repos)  # the hub asks for no text
-    for ended in (watch.MERGED, watch.CLOSED):
-        assert not watch._batched(link(core=True, hub=hubbed(ended, due=True)), repos)
-    assert not watch._batched(link(core=True), repos)  # covered without the hub's state: read nowhere
-    assert watch._batched(link(core=False), repos)  # read at GitHub, as before
+@synced
+async def test_a_due_text_names_its_pull_request_only_for_the_key_of_the_picked_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 2 of #2326: a link with the hub's state names its pull request to the round's batch only once `_scope`
+    picked its identity and its client exists, for that client's key alone (`pullbatch.want`); a link whose identity
+    is ruled out, one with a low quota and one whose text is not due name nothing, and nothing is named by repository
+    alone (`Batch.wanted`)."""
+    fakes = Fakes()
+    deliverer = faked(monkeypatch, fakes)
+    keys = iter(["key-a", "key-b"])
+
+    @asynccontextmanager
+    async def keyed(*_args: Any) -> AsyncIterator[Any]:
+        yield SimpleNamespace(low=lambda: fakes.low, cache_key=next(keys))
+
+    monkeypatch.setattr(ops, "identity_client", keyed)
+    batch = pullbatch.Batch()
+    with pullbatch.running(batch):
+        await round_of(deliverer, hubbed(due=True))
+        await round_of(deliverer, hubbed(due=True), number=2)
+        await round_of(deliverer, hubbed(), number=3)  # the hub asks for no text: no client, nothing named
+        fakes.scope = stand_in.Skip("owner_gone")
+        await round_of(deliverer, hubbed(due=True), number=4)
+        fakes.scope, fakes.low, keys = "ok", True, iter(["key-c"])
+        await round_of(deliverer, hubbed(due=True), number=5)
+    assert batch.wanted == {}
+    assert batch.keyed == {("key-a", "octo-org/hello"): {1}, ("key-b", "octo-org/hello"): {2}}
+    assert fakes.calls == ["read", "text", "read", "text"]
 
 
 @pytest.mark.parametrize("ended", [watch.MERGED, watch.CLOSED])

@@ -261,12 +261,14 @@ Notes:
     Whether the hub still orders `ready` and `dispatch` in production was not measured.
 15. 2026-12-22 (#2069): `AppGitHub.light_workflows` reads `.github/pr-guard.json` without `ref`, so GitHub answers the file of the default branch; the `GET {r}` that named the default branch before is gone.
     That read changed with every push and was counted on almost every poll; the file's read stays conditional (`304` while unchanged), so B-067 is one request per read instead of two.
-16. ADR-2032 (#2326): `watch.run_once` names to its batch every link it reads at GitHub and every covered link whose title and text the hub asks for, unless the hub names it merged or closed (`watch._batched`).
-    The read of such a covered link's pull request (`watch._hub_text`, `pulls.read_pull` with `text`) is answered from B-001 only when GitHub had settled `mergeable` for it and its author is a user or a bot (`pullbatch.pull`, `pullbatch.AUTHORS`).
-    Otherwise it is B-003, one `GET {r}/pulls/{n}` as before: while the merge state is `UNKNOWN`, GraphQL answers a new head's `changedFiles` as 0, and `pullbatch.rest` names every other author kind a `User`.
+16. ADR-2032 (#2326): `watch.run_once` names to its batch every link it reads at GitHub, by repository, as before.
+    A covered link whose title and text the hub asks for names its pull request in `watch._hub_text` only once `watch._scope` picked its identity and its client exists, for that client's key and repository alone (`pullbatch.want`, `Batch.keyed`); a link whose identity is ruled out names nothing.
+    Only the query of that key asks for such a number; a number named after that key's query of the round was sent is not in it.
+    The read of such a covered link's pull request (`watch._hub_text`, `pulls.read_pull` with `text`) is answered from B-001 only when the query holds it, GitHub had settled `mergeable` for it, the entry holds the title, the text and the changed file count, each in its form (`pullbatch.textual`), and its author is a user or a bot (`pullbatch.pull`, `pullbatch.AUTHORS`).
+    Otherwise it is B-003, one `GET {r}/pulls/{n}` as before: while the merge state is `UNKNOWN`, GraphQL answers a new head's `changedFiles` as 0, a missing count would judge Markdown-only as false, and `pullbatch.rest` names every other author kind a `User`.
     The base tip of that judgement (`merge_base._tip` in `watch._text_round`) comes from B-001 whenever the query names the base branch, else from B-004.
     The text is the `body` the query answers, taken as it is, with an empty one given as `null` as `GET {r}/pulls/{n}` gives it (`pullbatch.rest`).
-    A due covered link sends no query of its own: it joins its repository's query of the round and key, 50 pulls per query (`MAX_PULLS`), and the asks again of B-002 include it while its `mergeable` is unknown and another read of that repository and key uses `mergeable`.
+    A due covered link joins the query of its repository and key, 50 pulls per query (`MAX_PULLS`), and sends that query itself when it is the first read of that repository and key in the round; the asks again of B-002 include it while its `mergeable` is unknown and another read of that repository and key uses `mergeable`.
 
 ## 3. Timers and constants
 

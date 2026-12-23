@@ -21,7 +21,7 @@ import base64
 import contextlib
 import dataclasses
 import json
-from collections.abc import Callable, Coroutine, Iterator
+from collections.abc import Callable, Coroutine, Iterator, Mapping
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -737,6 +737,101 @@ def test_a_text_read_takes_no_answer_of_another_author_kind(start_github: Any, k
                 read = await pulls.read_pull(client, REPO, 2, settled=False, text=True)
         assert github.paths() == [f"GET /repos/{REPO}/pulls/2"]
         assert watch._text_key(read, "") == watch._text_key(before, "")
+
+    run(main)
+
+
+GONE = object()
+"""A part of the entry that the answer did not hold."""
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("changed_files", GONE),
+        ("changed_files", "1"),
+        ("changed_files", True),
+        ("changed_files", -1),
+        ("title", GONE),
+        ("title", None),
+        ("body", GONE),
+        ("body", 5),
+    ],
+)
+def test_a_text_read_takes_no_answer_without_the_whole_text(start_github: Any, name: str, value: object) -> None:
+    """Review 2 of #2326: a settled entry of a user's pull request whose title, text or changed file count is missing or
+    out of form is not taken for the text (`pullbatch.textual`): the pull request is read with REST, and REST's answer
+    decides the text key and the judgement, as without the round."""
+    github = start_github(world=texts_world([TEXTS["lf"]]))
+    settings = settings_of(github)
+    fields = ("title", "body", "changed_files")
+
+    async def main() -> None:
+        async with settings.client(TOKEN, "account:101") as client:
+            before = await pulls.read_pull(client, REPO, 2, settled=False)  # GitHub computes it
+        with pullbatch.running(batch_of(2)) as round_:
+            async with settings.client(TOKEN, "account:101") as client:
+                facts = await round_.facts(client, REPO)
+                assert facts is not None
+                assert facts.settled[2]
+                assert pullbatch.textual(facts.pulls[2])
+                if value is GONE:
+                    del facts.pulls[2][name]
+                else:
+                    facts.pulls[2][name] = value
+                github.double.journal.clear()
+                read = await pulls.read_pull(client, REPO, 2, settled=False, text=True)
+        assert github.paths() == [f"GET /repos/{REPO}/pulls/2"]
+        assert {key: read[key] for key in fields} == {key: before[key] for key in fields}
+        assert watch._text_key(read, "rule") == watch._text_key(before, "rule")
+        assert judged_of(read) == judged_of(before)
+
+    run(main)
+
+
+def test_the_whole_text_of_an_entry_an_empty_text_included() -> None:
+    whole = {"title": "T", "body": None, "changed_files": 0}
+    assert pullbatch.textual(whole)  # an empty text is null, as `GET /pulls/{n}` gives it
+    assert pullbatch.textual({**whole, "body": "text"})
+
+
+def test_a_number_named_for_a_key_is_asked_only_by_the_query_of_that_key(
+    start_github: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2326: a reader whose identity is picked names its pull request for its client's key alone
+    (`pullbatch.want`): the query of each key asks for its own numbers and no other, a number named after that key's
+    query was sent is read with REST, and a reader whose identity is ruled out names nothing, so no query asks for
+    it."""
+    github = start_github(world=app_world(tasks=4))
+    settings = settings_of(github)
+    asked: list[Mapping[str, object]] = []
+    real = GitHubClient.graphql_try
+
+    async def recorded(self: GitHubClient, text: str, variables: Mapping[str, object]) -> Any:
+        asked.append(variables)
+        return await real(self, text, variables)
+
+    monkeypatch.setattr(GitHubClient, "graphql_try", recorded)
+
+    async def main() -> None:
+        async with (
+            settings.client(TOKEN, "account:101") as first,
+            settings.client(SECOND_TOKEN, "account:101") as other,
+        ):
+            pullbatch.want(first, REPO, 5)  # outside a round: nothing named
+            with pullbatch.running(pullbatch.Batch()) as round_:
+                pullbatch.want(first, REPO, 2)
+                pullbatch.want(other, REPO, 3)
+                round_.want_for("", REPO, 5)  # no key: nothing named
+                round_.want_for(first.cache_key, "not a repository", 5)
+                assert (await pulls.read_pull(first, REPO, 2, settled=False))["number"] == 2
+                assert (await pulls.read_pull(other, REPO, 3, settled=False))["number"] == 3
+                pullbatch.want(first, REPO, 4)  # after the query of its key: REST
+                assert (await pulls.read_pull(first, REPO, 4, settled=False))["number"] == 4
+            assert round_.wanted == {}
+            assert round_.keyed == {(first.cache_key, REPO): {2, 4}, (other.cache_key, REPO): {3}}
+        assert [[variables[f"n{index}"] for index in range(len(variables) - 2)] for variables in asked] == [[2], [3]]
+        assert github.paths() == ["POST /graphql", "POST /graphql", f"GET /repos/{REPO}/pulls/4"]
 
     run(main)
 

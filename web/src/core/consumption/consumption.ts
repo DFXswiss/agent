@@ -14,6 +14,7 @@ import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
+import { type HubAddress, hubAddress } from '../subscriptions/addresses';
 
 export const AI = [
   'requests',
@@ -118,6 +119,9 @@ export interface ServedBy {
   readonly cacheWriteTokens: number;
   readonly tokens: number;
   readonly tokenShare: number;
+  /** Its address as the hub returns it with the entry (ADR-1892 section 6c): sealed for the session's organization or
+   *  why there is none; null from an older hub. The page opens it with the organization's member key at every load. */
+  readonly address: HubAddress | null;
 }
 
 /** The subscriptions that served a session: `access` its model access (only `subscription` is served by one), the one
@@ -222,6 +226,7 @@ function servedBy(value: unknown): ServedBy | null {
     cacheWriteTokens: cacheWriteTokens!,
     tokens: tokens!,
     tokenShare: share,
+    address: hubAddress(value.address),
   };
 }
 

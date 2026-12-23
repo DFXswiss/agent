@@ -640,6 +640,9 @@ async def put(
         # hub before this write never caches its answer after it; the slot's read stays outside (the lock is no
         # re-entrant one, and `slot` may fetch)
         answer: Mapping[str, Any] | None
+        # the version the hub stored, an `int` once checked; None after a `version_conflict` (set inside the lock, read
+        # after it: an `async with` may in principle swallow an exception, so a narrowing inside does not hold outside)
+        stored: int | None = None
         async with _fetch_lock(context, owner, kind):
             try:
                 answer = await _transient(
@@ -650,11 +653,12 @@ async def put(
                     raise CredentialUnavailable("refused", refusal.code) from None
                 answer = None
             if answer is not None:
-                stored = answer.get("version")
-                if not isinstance(stored, int) or isinstance(stored, bool) or stored < 1:
+                found = answer.get("version")
+                if not isinstance(found, int) or isinstance(found, bool) or found < 1:
                     raise CredentialUnavailable("refused", "response_invalid")
+                stored = found
                 await _written(context, owner, kind, stored, record)
-        if answer is None:
+        if stored is None:
             continue  # `version_conflict`: the slot is read again, outside the lock
         _line(context, f"stored owner={owner} kind={kind} version={stored}")
         await _stored(context, owner, kind)

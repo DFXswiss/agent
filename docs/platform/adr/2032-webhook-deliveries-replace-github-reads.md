@@ -248,7 +248,8 @@ Section 3.7 stays as it is: what gates the use of S4's answers, now that its com
 Amended on 2026-12-23 (#2313): `github.commit`, `github.merge_base` and `github.rebase` read a commit's tree and its files with one request, `GET /repos/{r}/git/trees/{commit}?recursive=1`, whose answer names the root tree.
 The read of the commit before it (R-084, R-095 and the first request of R-103) is no longer sent; the answer is an object named by its SHA and kept as before, so section 3.7 does not apply either.
 Amended (#2326): the conflict watch names a covered link whose title and text the hub asks for to its round's `BackgroundPulls` query (ADR-809 section 3), so that read of the pull request and its base tip comes from the round's one query per repository and key instead of `GET /repos/{r}/pulls/{n}` and `GET /repos/{r}/git/ref/heads/{base}`.
-An answer whose merge state GitHub has not settled, or whose author is neither a user nor a bot, is read with REST as before (note 16 of [runner-background.md](../github-request-inventory/runner-background.md)); it replaces no read by the mirror, so section 3.7 does not apply to it.
+The watch names such a link only once its identity is picked, for that identity's key alone, and a link whose identity is ruled out names nothing.
+An answer whose merge state GitHub has not settled, that lacks the title, the text or the changed file count, or whose author is neither a user nor a bot, is read with REST as before (note 16 of [runner-background.md](../github-request-inventory/runner-background.md)); it replaces no read by the mirror, so section 3.7 does not apply to it.
 
 ## 10. Open decisions of the owner
 

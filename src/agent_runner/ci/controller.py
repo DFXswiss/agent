@@ -98,6 +98,20 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    a red one keeps blocking the merge (`merge.ran_of`, `merge.checks_state`) until a person orders it again with a
    new comment. A heavy check started so waits for the head's Review 1 comment like before (ADR-655, below); the head
    of a release rule's pull request does not.
+2b. **Start as a platform action** (`_starts`, docs/platform/pull-request-records.md "The comments end"; the hub's
+   switch `ci_start_action`): a member with write rights asks the hub to start checks of a head
+   (`agent_hub.cistart`); the hub checks the rights, the head, the open pull request and the head's Review 1 itself.
+   Once per poll the runner reads the hub's open starts of the device's workgroups whose head is still the head of the
+   open pull request (`starts`); each becomes an intent kept in the ledger (`start_intents`), and its head is followed
+   as for a pending command. With the definition the controller follows that head with, the names are judged by the
+   comment command's own rule (`orders_check`: a named check, light or heavy; none: every heavy check): the intent is
+   ended `taken` at the hub (`start_end`), or `refused` `unknown_check` when a name is no check of it
+   (`ci.start_ended number=<n> reason=unknown_check`). Only a `taken` the hub confirmed becomes a pending command
+   exactly as a comment's, from where it starts like a comment (`_take_orders`, `_grow`); an unknown outcome keeps the
+   intent and asks the same end again, also after a restart, and the hub answers the repeat of its own end with the
+   same state. The hub's end is conditional, so a start applies at most once, also across restarts and between two
+   controllers. The hub alone decides the head and the open pull request: it no longer lists a start whose head was
+   pushed over or whose pull request closed, and refuses its end. The comment command works unchanged beside it.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -199,9 +213,11 @@ it changed, every head it follows with an open check (repository, number, head, 
 check's name with the runner's check ID once it started, the link of its statuses, and which open checks post their
 own status, were ordered by a command or were stopped, `Orphan`), the orphans not decided yet, the cancels the runner
 has not taken, and the manual commands of step 2a (`orders`: the handled ones no complete read of the newest comments
-has left out yet, by comment ID with head and names; `pending`: those not applied yet). A restarted controller reads
-it at its first poll or tick (`ci.ledger_loaded`): its cancels are sent again, its handled commands are never applied
-again, its pending ones wait for their head again, its heads become orphans, and each poll decides on the orphans of a
+has left out yet, by comment ID with head and names; `pending`: those not applied yet), and the hub's starts of step
+2b whose end the hub has not confirmed (`starts`, by start ID with head, names and the end asked). A restarted
+controller reads it at its first poll or tick (`ci.ledger_loaded`): its cancels are sent again, its handled commands
+are never applied again, its pending ones wait for their head again, the end of its starts is asked again, its heads
+become orphans, and each poll decides on the orphans of a
 repository with the complete list of its open pull requests (`_settle`): a closed pull request cancels the orphan's
 checks; a newer head (or a base that changed the definition) cancels them and posts `error` "superseded by a newer
 head" (or by a changed definition) under the orphan's digest on the contexts of its open checks and the aggregate,
@@ -413,6 +429,9 @@ RELEASE_HEAVY = ("staging", "main")
 itself, once per head (ADR-1929, the owner's decision of 2026-12-21): the release a merge into `staging` froze gets its
 full CI before production. Every other release rule (`develop` -> `staging` included) and every other pull request keep
 the manual start of ADR-889 and ADR-902."""
+UNKNOWN_CHECK = "unknown_check"
+"""The one reason the controller refuses a hub's start with (`_start_end`): a name no check of the definition it follows
+the head with holds."""
 ORDERS_SEEN_MAX = 10_000
 """At most this many handled manual commands are remembered (`Controller.seen`, `Controller.handled`), oldest out
 first."""
@@ -970,6 +989,53 @@ def command_of(value: object) -> Command | None:
     return repo.lower(), number, sha, tuple(names)
 
 
+def orders_check(check: Check, orders: set[str] | frozenset[str]) -> bool:
+    """Whether a manual start (`Head.orders`: a command's names, `ALL_HEAVY` for none) orders `check`: a check it
+    names, light or heavy, and every heavy check when it named none (ADR-889 section 2 point 5). The one rule of the
+    comment command (`_grow_runs`) and of the hub's starts (`_start_end`)."""
+    return check.name in orders or (check.heavy and ALL_HEAVY in orders)
+
+
+START_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+"""A hub's start ID, a UUIDv7 (`agent_runner.ci.starts.START_ID`)."""
+START_ENDS = ("taken", UNKNOWN_CHECK)
+"""What the controller asks the hub to end a start with (`StartIntent.end`)."""
+
+
+@dataclass
+class StartIntent:
+    """A hub's start the controller read whose end the hub has not confirmed yet (`Controller.start_intents`, step 2b
+    of the module docstring): `(repository key, number, head sha, names)` as the hub stored them, and the end asked of
+    the hub - `taken`, or `unknown_check` - once the head is followed under its definition (None until then)."""
+
+    repo: str
+    number: int
+    sha: str
+    names: tuple[str, ...]
+    end: str | None = None
+
+    def entry(self, ident: str) -> dict[str, Any]:
+        """The ledger's entry (`starts`); `end` only once it was asked."""
+        found: dict[str, Any] = {"id": ident, "repo": self.repo, "number": self.number, "sha": self.sha}
+        found["names"] = list(self.names)
+        if self.end is not None:
+            found["end"] = self.end
+        return found
+
+
+def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
+    """An entry of the ledger's `starts`, None when it does not fit."""
+    if not isinstance(value, dict):
+        return None
+    ident, end = value.get("id"), value.get("end")
+    found = command_of(value)
+    if found is None or not isinstance(ident, str) or START_ID.fullmatch(ident) is None or ALL_HEAVY in found[3]:
+        return None
+    if end is not None and end not in START_ENDS:
+        return None
+    return ident, StartIntent(*found, end=end)
+
+
 def _direct_url() -> str | None:
     """`direct_url.json` of the installed distribution (PEP 610), None without the distribution or the file."""
     from agent_runner.ci.install import DISTRIBUTION  # noqa: PLC0415 - install's constants, not its code at import
@@ -1266,6 +1332,11 @@ class Controller:
     pending: dict[tuple[str, int], tuple[str, set[str]]] = field(default_factory=dict)
     """Manual commands not applied to a followed head yet: `(repository key, number)` -> `(head sha, names)`; kept in
     the ledger."""
+    starts_on: bool = True
+    """The runner reads the hub's starts (`_read_starts`); False once it answers `unknown_op` (an older runner)."""
+    start_intents: dict[str, StartIntent] = field(default_factory=dict)
+    """Start ID -> a hub's start whose end the hub has not confirmed yet (`_starts`, at most `ORDERS_SEEN_MAX`, oldest
+    out first); kept in the ledger (`starts`), so a restart asks its end again instead of taking it anew."""
     orphans: list[Orphan] = field(default_factory=list)
     """Heads with open checks an earlier start followed (`LEDGER`) that this start has neither ended (`_settle`) nor
     handed to their head (`_adopt`) yet."""
@@ -1418,6 +1489,7 @@ class Controller:
             self.advanced_at = self.clock()  # the first poll of a start, the longest, ticks after `TICK_S` as well
         complete = True
         listed: list[tuple[Repository, list[Pull]]] = []
+        starts = await self._read_starts()
         for repository in self.config.repositories:
             try:
                 pulls = await self.github.open_pulls(repository)
@@ -1429,6 +1501,7 @@ class Controller:
             listed.append((repository, pulls))
             await self._close_gone(repository, {pull.number for pull in pulls})
             await self._orders(repository, pulls)
+            await self._starts(repository, pulls, starts)
             for pull in pulls:
                 await self._supersede(repository, pull)
             await self._settle(repository, pulls)
@@ -1601,6 +1674,7 @@ class Controller:
             return
         self._load_commands(orders, pending)
         self._load_gated(data.get("gated", []))
+        self._load_starts(data.get("starts", []))
         self._load_ended(data.get("ended", []))
         if "orders" not in data:
             # a ledger of a start before #895 knows no handled command: the first successful and complete read of each
@@ -1642,6 +1716,16 @@ class Controller:
                 and SHA_RE.fullmatch(sha) is not None
             ):
                 self.gated[(repo, number, sha)] = None
+
+    def _load_starts(self, starts: object) -> None:
+        """The hub's starts whose end the hub had not confirmed when the last start stopped (`_starts`): their end is
+        asked again; an entry that does not fit, or names a repository no longer served, is left out."""
+        for entry in starts if isinstance(starts, list) else []:
+            found = start_intent_of(entry)
+            if found is not None and self.config.repository(found[1].repo) is not None:
+                self.start_intents[found[0]] = found[1]
+        while len(self.start_intents) > ORDERS_SEEN_MAX:
+            del self.start_intents[next(iter(self.start_intents))]
 
     def _load_commands(self, orders: list[Any], pending: list[Any]) -> None:
         """The manual commands of the ledger (module docstring, step 2a): a handled one is never applied again, a
@@ -1941,6 +2025,8 @@ class Controller:
         }
         if self.gated:  # ADR-1145 (`_gate`); absent while empty, as in a ledger of an older start
             data["gated"] = [[repo, number, sha] for repo, number, sha in self.gated]
+        if self.start_intents:  # step 2b (`_starts`); absent while empty, as in a ledger of an older start
+            data["starts"] = [intent.entry(ident) for ident, intent in self.start_intents.items()]
         ended = self._ended_entries()
         if ended:  # absent while no ended run needs its key kept (and in a ledger of an older start)
             data["ended"] = ended
@@ -2172,13 +2258,18 @@ class Controller:
             self.handled[order.comment_id] = (repository.key, order.number, order.sha, order.names)
             while len(self.handled) > ORDERS_SEEN_MAX:
                 del self.handled[next(iter(self.handled))]
-            key = (repository.key, order.number)
-            sha, names = self.pending.get(key, (order.sha, set()))
-            if sha != order.sha:
-                names = set()
-            names |= set(order.names) or {ALL_HEAVY}
-            self.pending[key] = (order.sha, names)
+            self._add_pending((repository.key, order.number), order.sha, order.names)
             self.log(f"ci.order number={order.number} checks={len(order.names) or 'heavy'}")
+
+    def _add_pending(self, key: tuple[str, int], sha: str, names: tuple[str, ...]) -> None:
+        """A manual start of `sha` - a comment's command (`_orders`) or a hub's start the hub confirmed taken
+        (`_start_end`) - as a pending command: its names (none: every heavy check, `ALL_HEAVY`) join those pending for
+        the same head; a pending command of another head is replaced, since a command names exactly one head."""
+        found, merged = self.pending.get(key, (sha, set()))
+        if found != sha:
+            merged = set()
+        merged |= set(names) or {ALL_HEAVY}
+        self.pending[key] = (sha, merged)
 
     def _reconcile(self, repository: Repository, read: Commands) -> bool:
         """Bring the handled commands of the repository in line with a successful read (`_orders`): a complete read
@@ -2221,6 +2312,114 @@ class Controller:
         while len(self.handled) > ORDERS_SEEN_MAX:
             del self.handled[next(iter(self.handled))]
         self.log(f"ci.orders_seeded commands={len(found)}")
+
+    async def _read_starts(self) -> list[Mapping[str, Any]] | None:
+        """The open starts of the hub (step 2b of the module docstring), once per poll through the runner (`starts`):
+        those of the workgroups the device is assigned to whose head is still the head of the open pull request. None
+        while the runner cannot read them (`unknown_op`: an older runner, logged once) or the read failed (asked again
+        on the next poll)."""
+        if not self.starts_on:
+            return None
+        try:
+            answer = await self._call("starts")
+        except LinkRefused as refused:
+            if refused.code == "unknown_op":
+                self.starts_on = False
+                self.log("ci.starts_off reason=unknown_op")
+            return None
+        except LinkDown:
+            return None
+        found = answer.get("starts")
+        return [start for start in found if isinstance(start, Mapping)] if isinstance(found, list) else None
+
+    async def _starts(
+        self, repository: Repository, pulls: Sequence[Pull], starts: Sequence[Mapping[str, Any]] | None
+    ) -> None:
+        """Take the hub's starts of the repository (step 2b of the module docstring). A start the hub lists becomes an
+        intent (`start_intents`, saved in the ledger) and nothing more; an intent whose end was never asked and that the
+        hub no longer lists is dropped - another controller ended it, it expired, its head was pushed over or its pull
+        request closed, all of which the hub decides from its own records. Then each intent of the repository is
+        settled (`_start_end`) against this poll's open pull requests `pulls`. `starts` is None when the read failed:
+        the intents are settled as they are."""
+        if starts is not None:
+            listed = {str(start.get("id")) for start in starts}
+            for ident, intent in list(self.start_intents.items()):
+                if intent.repo == repository.key and intent.end is None and ident not in listed:
+                    del self.start_intents[ident]
+            for start in starts:
+                if start.get("repo") == repository.key:
+                    self._intend(start)
+        for ident, intent in list(self.start_intents.items()):
+            if intent.repo == repository.key:
+                await self._start_end(ident, intent, pulls)
+        self._save_ledger()
+
+    def _intend(self, start: Mapping[str, Any]) -> None:
+        """A start of the hub's list as an intent (`StartIntent`), once; one that does not fit is left out."""
+        ident = start.get("id")
+        if not isinstance(ident, str) or START_ID.fullmatch(ident) is None or ident in self.start_intents:
+            return
+        record = {"repo": start.get("repo"), "number": start.get("number"), "sha": start.get("head_sha")}
+        found = command_of({**record, "names": start.get("checks")})
+        if found is None or ALL_HEAVY in found[3]:
+            return
+        self.start_intents[ident] = StartIntent(*found)
+        while len(self.start_intents) > ORDERS_SEEN_MAX:
+            del self.start_intents[next(iter(self.start_intents))]
+
+    async def _start_end(self, ident: str, intent: StartIntent, pulls: Sequence[Pull]) -> None:
+        """Settle one intent (step 2b of the module docstring). While its head is not followed under the base's
+        definition, it waits (`_pull` follows such a head, as for a pending command; the hub's expiry bounds the wait).
+        Then its names are judged with the definition the controller follows that head with and the comment command's
+        rule (`orders_check`, `Head.checks`): a name no check holds ends it `refused` `unknown_check`, else `taken`. The
+        end is written into the intent and the ledger before it is asked, so a restart asks the same end again. Only an
+        end the hub confirmed counts: a confirmed `taken` - also the hub's answer to the repeat of this device's own
+        end, after a lost answer - becomes a pending command exactly as a comment's (none: every heavy check), from
+        where it starts like a comment (`_take_orders`, `_grow`), but only while this poll's list of the open pull
+        requests (`pulls`) names the pull request with exactly the start's head - followed yet or not, also a draft
+        without the label `ci`, as for a comment's command. Else it is dropped (`not_the_head`, or `not_open` when the
+        list does not name the pull request), so it never replaces the pending command of a newer head: a pending
+        command it joins is of the same head (`_add_pending`), any other is of an older one. A confirmed refusal, or a
+        refusal of the hub (another controller ended it, it expired, its head was pushed over, its pull request closed),
+        drops the intent; an unknown outcome keeps it, and the end is asked again on the next poll."""
+        if intent.end is None:
+            head = self.heads.get((intent.repo, intent.number))
+            if head is None or head.sha != intent.sha:
+                return
+            unknown = [name for name in intent.names if not any(orders_check(check, {name}) for check in head.checks)]
+            intent.end = UNKNOWN_CHECK if unknown else "taken"
+            self._save_ledger()
+        outcome, reason = ("taken", None) if intent.end == "taken" else ("refused", intent.end)
+        try:
+            await self._call("start_end", start_id=ident, outcome=outcome, reason=reason)
+        except LinkRefused as refused:
+            self.log(f"ci.start_refused number={intent.number} outcome={outcome} code={refused.code}")
+            if refused.code in ("ended", "not_found", "request_invalid"):
+                del self.start_intents[ident]  # the hub's last word, or a request no hub ever took
+            return
+        except LinkDown:
+            return
+        del self.start_intents[ident]
+        if reason is not None:
+            self.log(f"ci.start_ended number={intent.number} reason={reason}")
+            return
+        current = next((pull.head_sha for pull in pulls if pull.number == intent.number), None)
+        if current != intent.sha:
+            # pushed over or closed since the end was asked (a lost answer, then a push): the hub reads it
+            # `not_the_head` or `not_open`, and a pending command of the newer head - a comment's - stays as it is
+            dropped = "not_open" if current is None else "not_the_head"
+            self.log(f"ci.start_dropped number={intent.number} reason={dropped}")
+            return
+        self._add_pending((intent.repo, intent.number), intent.sha, intent.names)
+        self.log(f"ci.start number={intent.number} checks={len(intent.names) or 'heavy'}")
+
+    def _start_waits(self, key: tuple[str, int], sha: str) -> bool:
+        """A hub's start of exactly this head waits for the head to be followed (`_start_end`): `_pull` follows it then
+        also as a draft without the label `ci`, as it does for a pending command, which starts nothing by itself."""
+        return any(
+            (intent.repo, intent.number, intent.sha) == (*key, sha) and intent.end is None
+            for intent in self.start_intents.values()
+        )
 
     def _take_orders(self, key: tuple[str, int], head: Head) -> None:
         """Copy a pending manual command of `head` into `head.orders`; it stays pending (and in the ledger) until
@@ -2300,7 +2499,7 @@ class Controller:
             pending = None
         if await self._followed(repository, pull, key) or self.refused.get(key) == pull.head_sha:
             return
-        if pending is None and not light_allowed(pull):
+        if pending is None and not light_allowed(pull) and not self._start_waits(key, pull.head_sha):
             version = await self._waiting_version(repository, pull)
             if not self._orphaned(repository, pull, version):
                 return  # ADR-889 rule 1: a draft without the label `ci` starts nothing - no attribution, status or VM
@@ -2512,7 +2711,7 @@ class Controller:
         (`Run.awaiting`: the person's command decides, the waiting decision is dropped); a handled command is never
         applied again (`_orders`), so a replay does not."""
         for run in head.runs:
-            named = run.check.name in head.orders or (run.check.heavy and ALL_HEAVY in head.orders)
+            named = orders_check(run.check, head.orders)
             if named and (run.state == "error" or (run.restored and run.state in FINAL)):
                 # (`Run.restored`: a heavy end of an earlier start, which a new command runs again whatever it was)
                 self._order_again(head, run)
@@ -2525,8 +2724,7 @@ class Controller:
             if check.name not in known
             and (
                 (not check.heavy and head.light)
-                or check.name in head.orders
-                or (check.heavy and ALL_HEAVY in head.orders)
+                or orders_check(check, head.orders)
                 # ADR-1929: the head of a release pull request `staging` -> `main`, once per check and head
                 or (check.heavy and head.release_heavy and head.light)
                 # an `error` end whose retry decision waited at a restart: restored and judged, also on such a draft
@@ -2549,12 +2747,7 @@ class Controller:
         now = self.clock()
         if not head.queued_at:
             head.queued_at = format_time(datetime.fromtimestamp(self.wall(), UTC))
-        head.runs.extend(
-            self._new_run(
-                head, check, now, ordered=check.name in head.orders or (check.heavy and ALL_HEAVY in head.orders)
-            )
-            for check in wanted
-        )
+        head.runs.extend(self._new_run(head, check, now, ordered=orders_check(check, head.orders)) for check in wanted)
         head.orders.clear()
         if not await self._accepted(head, len(wanted)):
             heavy = sum(check.heavy for check in wanted)
