@@ -329,6 +329,8 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
     # every key holder: the HOLDERS, the scene's two devices and the executor (the rule of the first program's logins)
     assert {row["device_id"] for row in listed["devices"]} >= {device.id, scene.device.id, scene.other_device.id}
     assert len(listed["devices"]) == HOLDERS + 3
+    shared = member.browser.get("/v1/me/subscriptions").json()["shared"]
+    assert record_id in {item["id"] for item in shared}
     # the hub's own figures of every request and statement from here on (`agent_hub.http.timing`, ADR-1191)
     at_hub = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", at_hub)
@@ -339,6 +341,13 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
         "GET /v1/orgs/{org}/models (admin)": slowest(lambda: status(admin.browser.get(f"{base}/models"), 200)),
         "GET /v1/orgs/{org}/models (member)": slowest(lambda: status(member.browser.get(f"{base}/models"), 200)),
         "GET /v1/device/credentials/{org}/openai_subscription": slowest(lambda: status(client.get(credential), 200)),
+        # `shared.usable_by` names the organization's record beside its 200 subscriptions (amendment of 2026-12-23)
+        "GET /v1/me/subscriptions (member, the organization's record in shared)": slowest(
+            lambda: status(member.browser.get("/v1/me/subscriptions"), 200)
+        ),
+        "GET /v1/me/subscriptions/summary (member)": slowest(
+            lambda: status(member.browser.get("/v1/me/subscriptions/summary"), 200)
+        ),
         "GET /v1/me/devices?purpose=program_login&org= (admitted admin, every key holder)": slowest(
             lambda: status(admitted.browser.get("/v1/me/devices", params=query), 200)
         ),
