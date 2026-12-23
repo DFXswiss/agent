@@ -216,11 +216,15 @@ disk is in its measured growth within a minute; a grant whose VM never came (ref
 IMAGE_RESERVED_SQL = (
     "SELECT b.device_id::text, coalesce(sum(b.disk_mib), 0) FROM hub.vm_image_build b"
     " JOIN hub.device d ON d.id = b.device_id WHERE b.device_id = ANY(%(ids)s::uuid[])"
-    f" AND b.state IN ({IMAGE_LIVE_SQL}) AND b.placed_at > {_SINCE} AND b.placed_at > %(floor)s GROUP BY b.device_id"
+    f" AND b.state IN ({IMAGE_LIVE_SQL})"
+    f" AND (b.started_at IS NULL OR (b.started_at > {_SINCE} AND b.started_at > %(floor)s)) GROUP BY b.device_id"
 )
-"""Per device the disk of the live builds of VM images placed on it since its measurement (ADR-2020 D-2020-8, ML-05,
-`agent_hub.images.store.place_pass`, which records the disk it admitted in `hub.vm_image_build.disk_mib`), by the rule
-and the floor of `RESERVED_SQL`: a build VM lands on the work volume and in the container, as a placed work VM. Read
+"""Per device the disk of the live builds of VM images placed on it (ADR-2020 D-2020-8, ML-05,
+`agent_hub.images.store.place_pass`, which records the disk it admitted in `hub.vm_image_build.disk_mib`): a build
+whose VM has not started (`started_at` NULL) whole, however many measurements came since its placement - its VM does
+not exist, so no measurement holds its disk - until it starts or its placement ends (it leaves the live states); a
+started one by the rule and the floor of `RESERVED_SQL` from its start (`started_at`): until the device's measurement
+after the start holds it. A build VM lands on the work volume and in the container, as a placed work VM. Read
 only while the hub counts the image builds (`agent_hub.scheduler.occupancy.counting_images`, the switch
 `central_images`), as a statement of its own, so the statements of the switch off are those of before, byte for byte;
 the partial index `vm_image_build_device` of the live builds, at most `DEVICE_BUILDS` of them per device."""

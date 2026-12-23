@@ -1037,7 +1037,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per order of the minimal VM launcher to a device (start, stop, delete; ADR-2020 section 4, ML-03,"
             " 20261222201830_launcher_orders), ended once (done, failed or expired by the job launcher.expire) and"
             " never deleted (E-66); grows with the orders, the boot data of a start cleared when it ends; readers load"
-            " the queued orders of one device (index launcher_order_queued)",
+            " the queued orders of one device (index launcher_order_queued) and, for the job images.loop, whether a"
+            " delete of one image of one device ended since a report (index launcher_order_image_delete)",
         ),
         "launcher_report": (
             "latest",

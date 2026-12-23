@@ -59,9 +59,10 @@ Part 1 (the hub's side, switch `central_images` in `src/agent_hub/features.json`
 
 Release order of part 1, the hub alone:
 
-1. Deploy the hub; the migration `20261223114500_vm_images` adds two empty tables.
+1. Deploy the hub; the migration `20261223114500_vm_images` adds three empty tables - `hub.vm_image_build`, `hub.vm_image` and `hub.vm_image_executor` - and the index `launcher_order_image_delete` on `hub.launcher_order`.
+   `hub.vm_image_executor` is a projection the job `images.loop` writes: in each pass it verifies the central executors that keep images (a valid central certificate by the verified platform log, the feature `central.images`), records at most 32 of them with the time of that verification and drops the rest, and every request reads only that record, the executors verified within the last 90 seconds, so no request verifies a certificate or the platform log itself.
    Check: `agent-hub platform images --key-file <root key> --hub <hub>` answers `no image and no build` once the switch is on, and `404` while it is off.
-   Way back: the previous hub; it never names the two tables, and its occupancy counts no image build.
+   Way back: the previous hub; it never names the three tables, the index serves no statement of it, and its occupancy and disk reservations count no image build.
 2. With the switch on, `agent_hub.scheduler.occupancy.counts` runs one statement more (`IMAGE_BUILDS`); with it off, none.
    All twelve request paths that count the occupancy have their own timing scenes with the switch off and on, listed in `contracts/changes/ML-05.md` and `tests/platform/hub/images/occupancy_switch.py`.
    The entries V2, V7, V17, V23, V25, V33, V42, V48, M54, M71 and M-PR2142 of `docs/platform/hub-call-inventory` name their scenes; `PUT /v1/tasks/{task}/placement` has no entry, and its scene asserts every call within 100 ms, as the other four new scenes do.

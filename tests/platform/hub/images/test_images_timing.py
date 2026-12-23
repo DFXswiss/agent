@@ -60,7 +60,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.features import LOCAL, Switches
 from agent_hub.http import limits
 from agent_hub.images import store
-from agent_hub.images.states import LIVE_SQL
+from agent_hub.images.states import LIVE, LIVE_SQL
 from agent_hub.orgs import logs
 from agent_hub.scheduler import diskroom, occupancy
 from tests.platform.hub.autofix.test_autofix_timing import Timer
@@ -100,6 +100,13 @@ NEWEST_RETIRED = (
     "(SELECT jsonb_agg(jsonb_build_object('sha256', sha256, 'size_bytes', size_bytes)) FROM (SELECT sha256, size_bytes"
     " FROM hub.vm_image WHERE retired_at IS NOT NULL ORDER BY retired_at DESC, sha256 DESC LIMIT 16) i)"
 )
+MEASURED_DISK = (
+    "UPDATE hub.device SET capacity = coalesce(capacity, '{}'::jsonb)"
+    " || jsonb_build_object('disk_container_free_mib', 1048576, 'disk_container_growth_mib', 0)"
+    " WHERE id = ANY(%s::uuid[])"
+)
+"""Measured disk figures on every device of the estate's workgroup (a TiB free, no growth): the placement of an image
+build takes only a device that reports them."""
 HOLDERS = f"UPDATE hub.launcher_report SET images = {NEWEST_RETIRED}"
 """The launcher of every platform device holds the 16 newest retired images (refreshed before every pass)."""
 SEED = f"""
@@ -220,6 +227,7 @@ PATHS: dict[str, Callable[[Any], bool]] = {
     "images of a device's read": _some,
     "newest images with their state": _some,
     "images to retire": _none,
+    "a page of launcher reports": lambda found: len(found) == store.REPORTS_PER_PASS,
     "launchers holding retired images": _some,
 }
 """The path each measured statement is measured for (`Scene.statements`), asserted before it is measured."""
@@ -267,7 +275,7 @@ class Scene:
     ) -> str:
         """A build of `state` outside the timer; its ID."""
         number, build_id, now = self.next(), uuid7(), self.bench.hub.clock()
-        placed = state in store.LIVE or state == store.PUBLISHED
+        placed = state in LIVE or state == store.PUBLISHED
         self.insert(
             NEW_BUILD,
             id=build_id,
@@ -475,6 +483,13 @@ class Scene:
         assert totals["occupancy.counts, central_images on"] - totals["occupancy.counts, central_images off"] == PLACED
         return found
 
+    def named(self) -> list[list[Any]]:
+        """The devices, measurement times and SHA-256s the first page of launcher reports names, column by column, as
+        `store._deletes` passes them to `store._HOLDERS`."""
+        page = self.bench.rows(store._REPORT_PAGE, ZERO, store.REPORTS_PER_PASS)
+        named = [(device, measured, str(image.get("sha256"))) for device, measured, images in page for image in images]
+        return [list(column) for column in zip(*named, strict=True)]
+
     def statements(self) -> dict[str, list[float]]:
         """Every statement of `agent_hub.images.store` with its real parameters (`statement_figures`, each execution
         in a transaction that is rolled back, so the writes leave nothing), the class read of the sized placement
@@ -514,6 +529,7 @@ class Scene:
             "placed_at": written.placed_at,
             "ended_at": written.ended_at,
             "disk": written.disk_mib,
+            "started": written.started_at,
         }
         insert = {
             "id": uuid7(),
@@ -566,10 +582,8 @@ class Scene:
             "images of a device's read": (store._VIEW_IMAGES, None),
             "newest images with their state": (store._NEWEST_IMAGES, (store.LIST_LIMIT,)),
             "images to retire": (store._TO_RETIRE, ("golden", store.KEPT, store.RETIRE_LIMIT)),
-            "launchers holding retired images": (
-                store._HOLDERS,
-                (ZERO, store.DELETES_PER_PASS),
-            ),
+            "a page of launcher reports": (store._REPORT_PAGE, (ZERO, store.REPORTS_PER_PASS)),
+            "launchers holding retired images": (store._HOLDERS, (*self.named(), store.DELETES_PER_PASS)),
         }
         assert set(PATHS) == set(statements)
         for name, (sql, values) in statements.items():
@@ -585,6 +599,7 @@ def _seed(owner: psycopg.Connection[Any], bench: Bench, desk: TaskDesk) -> tuple
     with owner.transaction():
         devices = [str(row[0]) for row in owner.execute(WORKGROUP, (desk.wg,)).fetchall()]
         owner.execute(PLATFORM, (store.DEVICE_FEATURE, store.DEVICE_FEATURE, devices))
+        owner.execute(MEASURED_DISK, (devices,))
         values = {
             "now": now,
             "old": now - timedelta(days=1),

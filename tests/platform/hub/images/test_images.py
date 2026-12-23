@@ -579,7 +579,7 @@ class _Operator:
 
 
 def test_the_operator_commands_are_parsed_dispatched_and_print_images_and_builds(
-    bench: Bench, monkeypatch: pytest.MonkeyPatch
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     operator = _Operator(bench.hub)
     monkeypatch.setattr(cli, "open_operator", lambda args, http, clock: operator)  # the operator's signed connection
@@ -612,8 +612,11 @@ def test_the_operator_commands_are_parsed_dispatched_and_print_images_and_builds
     assert lines[6].endswith(f"golden {COMMIT} superseded ({store.NEWER_ORDER})")
     assert lines[7] == f"image work current sha256:{OTHER_SHA} commit {'7' * 40}"
     assert lines[8] == f"build {published} work {'7' * 40} published"
+    capsys.readouterr()
+    task = str(bench.task)  # a valid task: the commit alone is wrong, so its rejection is the one the parser names
     with pytest.raises(SystemExit):
-        parser.parse_args(["platform", "image-build", "--kind", "golden", "--commit", "develop", "--task", "x", *hub])
+        parser.parse_args(["platform", "image-build", "--kind", "golden", "--commit", "develop", "--task", task, *hub])
+    assert "error: argument --commit:" in capsys.readouterr().err.splitlines()[-1]
 
 
 def test_an_organizations_own_device_is_forbidden(world: World, fleet: Fleet, bench: Bench) -> None:

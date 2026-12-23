@@ -29,8 +29,15 @@
 -- once retired, `retired_at` (all but the two newest of a kind; a device deletes a retired image it holds). The newest
 -- images of a kind that are not retired are read by `vm_image_current`, the retired ones by
 -- `vm_image_retired`, the operator's newest list by `vm_image_newest`, each in the order of its query. `disk_mib` of
--- a build is the disk its placement admitted on its device (NULL while it waits): the hub's disk reservations count it
--- until the device's measurement holds it (`agent_hub.scheduler.diskroom.IMAGE_RESERVED_SQL`).
+-- a build is the disk its placement admitted on its device (NULL while it waits), `started_at` the time its device
+-- reported the build VM started (NULL until then and after it goes back to waiting): the hub's disk reservations count
+-- the disk of a live build that has not started whole, and of a started one until the device's measurement after its
+-- start holds it (`agent_hub.scheduler.diskroom.IMAGE_RESERVED_SQL`).
+--
+-- `launcher_order_image_delete` on `hub.launcher_order` (the launcher's delete orders of a device by image, with the time
+-- each ended): the job asks whether a delete of an image a device's launcher report names ended after that report was
+-- measured or still waits, one probe (`agent_hub.images.store._HOLDERS`), so an unchanged report gives one delete and
+-- no more, and only a report measured after that delete ended gives another.
 --
 -- `hub.vm_image_executor` holds one row per central executor the job last verified as a keeper of images (a valid
 -- central certificate by the verified platform log, the feature `central.images` announced), with the time of that
@@ -75,6 +82,8 @@ CREATE TABLE hub.vm_image_build (
   checked_at timestamptz,
   ordinal bigint NOT NULL CHECK (ordinal > 0),
   disk_mib integer CHECK (disk_mib > 0),
+  started_at timestamptz,
+  CHECK (started_at IS NULL OR state <> 'waiting'),
   CHECK ((state IN ('published', 'failed', 'superseded')) = (ended_at IS NOT NULL)),
   CHECK (state NOT IN ('placed', 'started', 'built') OR (device_id IS NOT NULL AND executor_id IS NOT NULL
     AND placed_at IS NOT NULL)),
@@ -131,6 +140,9 @@ CREATE TABLE hub.vm_image_executor (
 CREATE INDEX vm_image_executor_verified ON hub.vm_image_executor (verified_at DESC, executor_id);
 REVOKE ALL ON hub.vm_image_executor FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE, DELETE ON hub.vm_image_executor TO {writer};
+
+CREATE INDEX launcher_order_image_delete ON hub.launcher_order (device_id, (spec ->> 'image_sha256'), ended_at)
+  WHERE kind = 'delete';
 
 ALTER TABLE hub.audit_read_wait DROP CONSTRAINT audit_read_wait_action_check;
 ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check

@@ -1,13 +1,14 @@
 """The scenes of the images suite (ADR-2020 D-2020-8, ML-05).
 
-- `Bench`: a platform device with its signed client that builds, a certified central executor that serves images
-  (online, `central.images` announced, its archive channel reported) with its signed client, and the fixed task of the
-  builds, for the reports, the order and the reads. Where a test is about a report, a publication or a read and not
-  about the placement, `Bench.place` sets the placed row as the placement writes it; the placement itself is tested
-  with `Placing`.
+- `Bench`: a platform device that announced `vm.image_build` with its signed client that builds, a certified central
+  executor that serves images (online, `central.images` announced, its archive channel reported) with its signed
+  client, and the fixed task of the builds, for the reports, the order and the reads. Where a test is about a report,
+  a publication or a read and not about the placement, `Bench.place` sets the placed row as the placement writes it;
+  the placement itself is tested with `Placing`.
 - `Placing`: the scheduler's real scene - the two devices of a workgroup (`tests/platform/hub/tasks/support.py`), online
-  with room, made platform devices of the class sold that announced `vm.image_build` - and a certified central
-  executor, online, that announced `central.images` and reported its archive channel, so `store.place_pass`,
+  with room and measured disk figures (`MEASURED`), made platform devices of the class sold that announced
+  `vm.image_build` - and a certified central executor, online, that announced `central.images` and reported its archive
+  channel, so `store.place_pass`,
   `store.run_pass` and the job run as in production; doubles only at the outer boundary (the clock).
 
 Every report names the build's attempt (`placements`); `Bench.report` and `Placing.report` read it from the row unless a
@@ -24,12 +25,14 @@ from typing import Any
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.images import jobs, store
+from agent_hub.scheduler.diskroom import CONTAINER_FREE, CONTAINER_GROWTH
 from tests.platform.hub.central.test_central import certificate, features, post
 from tests.platform.hub.central.test_renewals import online
 from tests.platform.hub.conftest import HubHarness, SignedClient
 from tests.platform.hub.credentials.support import Desk as CentralDesk
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World
+from tests.platform.hub.tasks.support import CAPACITY
 from tests.platform.hub.tasks.support import Desk as TaskDesk
 
 IMAGES = "/v1/device/images"
@@ -49,10 +52,19 @@ PLATFORM = (
 )
 """Platform devices of the class sold that announced `vm.image_build` (the pattern of
 `tests/platform/hub/capacity/test_run_placement_timing.py`)."""
+BUILDER = (
+    "UPDATE hub.device SET features = array_append(array_remove(coalesce(features, '{}'::text[]), %s), %s)"
+    " WHERE id = %s"
+)
+"""The bench's build device announces `vm.image_build`: its read names the builds placed on it that have not started
+only while it takes builds (`store.device_view`)."""
 TASK = (
     "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
     " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)"
 )
+MEASURED = {**CAPACITY, CONTAINER_FREE: 1024 * 1024, CONTAINER_GROWTH: 0}
+"""The capacity of a build device of `Placing`: the scheduler's test capacity with measured disk figures (a TiB free in
+the container, no growth, DISK-MEASURED.md), which the placement of an image build requires."""
 CHANNEL_ROW = (
     "INSERT INTO hub.central_channel (executor_id, url, reported_at) VALUES (%s, %s, %s) RETURNING executor_id"
 )
@@ -132,6 +144,7 @@ class Bench:
         org = uuid7()
         with world.hub.pool.connection() as connection, connection.transaction():
             connection.execute(TASK, (task, org, org, org, now, now, now))
+            connection.execute(BUILDER, (store.DEVICE_FEATURE, store.DEVICE_FEATURE, device.id))
         return cls(world.hub, world, device, executor, fleet.client(device), fleet.client(executor), task, central)
 
     @property
@@ -217,7 +230,7 @@ class Placing:
         hub, desk = world.hub, TaskDesk(org_device_scene(world))  # as test_run_placement_timing.py builds it
         devices = (desk.scene.device, desk.scene.other_device)
         for device in devices:
-            desk.online(device)
+            desk.online(device, MEASURED)
         task = uuid.UUID(uuid7())
         now = hub.clock()
         with hub.pool.connection() as connection, connection.transaction():
@@ -230,7 +243,7 @@ class Placing:
         """Fresh heartbeats of the build devices and the executor at the hub's clock, and the job's verification of the
         executors."""
         for device in self.devices:
-            self.desk.online(device)
+            self.desk.online(device, MEASURED)
         online(self.central, self.executor)
         verify(self.hub)
 

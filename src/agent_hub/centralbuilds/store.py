@@ -482,8 +482,10 @@ def ranked_device(
     `sized` (the images' placement, which holds the placement lock): the cores of every live build each device holds;
     then the devices are judged as the targets of a placed test run are (`agent_hub.capacity.starts._admit_run`,
     ADR-1776): the workgroup's devices as they are, never by the size of the workgroup's session VM (`run`), and a
-    device takes the VM only when its class (`hub.device.vm_class`) offers a VM of `cores`, it holds the disk the VM's
-    clone takes in its class by its measured figures less the hub's reservations not yet in them (`capacity.disk.judge`
+    device takes the VM only when its class (`hub.device.vm_class`) offers a VM of `cores`, it reports measured disk
+    figures (`diskroom.MEASURED`: a device without them, or with only the legacy room `workvm_disk_room_mib`, which
+    `capacity.disk.judge` admits without its reservations, takes none) and holds the disk the VM's
+    clone takes in its class by those figures less the hub's reservations not yet in them (`capacity.disk.judge`
     with `diskroom.Reads`, read after the placement lock: the work starts, placed runs and work VMs and the live image
     builds placed since the measurement, `diskroom.IMAGE_RESERVED_SQL`, this pass's own among them), and its room is
     judged by the class table (`vm_size.memory_mib`, the RAM of each held build and of the new one) and one free slot
@@ -508,6 +510,8 @@ def ranked_device(
     def sized_room(candidate: Any, vm_class: str | None, cpus: int, held: Sequence[int]) -> bool:
         if vm_class is None or vm_class not in vm_size.CLASSES or vm_size.CLASSES[vm_class].size(cpus) is None:
             return False  # the class offers no VM of this size: the build never runs there
+        if not any(key in candidate.capacity.optional for key in disk.MEASURED):
+            return False  # no measured disk figure (none or only the legacy room): no reservation could hold its disk
         need_disk = disk.clone_mib(candidate.capacity, disk.need_mib(cpus, vm_class))
         if disk.judge(candidate.capacity, need_disk, reserved=candidate.reserved) != disk.FITS:
             return False  # its disk less every promise not yet measured holds no clone of this size now
