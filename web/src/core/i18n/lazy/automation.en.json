@@ -105,7 +105,7 @@
   "field.due_date": "Due date",
   "field.estimate_seconds": "Original estimate",
   "field.remaining_seconds": "Remaining estimate",
-  "field.epic_color": "Epic colour",
+  "field.color": "Epic colour",
   "outcome.done": "Done",
   "outcome.unchanged": "Nothing to change",
   "outcome.not_matched": "Condition not met",

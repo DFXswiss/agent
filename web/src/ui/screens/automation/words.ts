@@ -26,7 +26,9 @@ import '../../../core/i18n/lazy/automation';
 
 type T = (key: string, params?: Record<string, string | number>) => string;
 
-/** The task fields a trigger `field_changed` names that have a word of their own; another is shown by its code. */
+/** The task fields a trigger `field_changed` names and an action `field` sets, by the hub's codes (`trigger_fields()`
+ *  and `SET_FIELDS` of `agent_hub.automation.catalog`; `tests/platform/hub/automation/test_page_words.py` holds them
+ *  equal), each with a word of its own; a code the hub adds later is shown by its code until it has one. */
 const FIELD_WORDS = new Set([
   'status',
   'urgency',
@@ -43,7 +45,7 @@ const FIELD_WORDS = new Set([
   'due_date',
   'estimate_seconds',
   'remaining_seconds',
-  'epic_color',
+  'color',
 ]);
 
 /** The words of a field (a trigger's or an action's). */

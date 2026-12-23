@@ -105,7 +105,7 @@
   "field.due_date": "Fälligkeitsdatum",
   "field.estimate_seconds": "Ursprüngliche Schätzung",
   "field.remaining_seconds": "Verbleibende Schätzung",
-  "field.epic_color": "Epic-Farbe",
+  "field.color": "Epic-Farbe",
   "outcome.done": "Ausgeführt",
   "outcome.unchanged": "Nichts zu ändern",
   "outcome.not_matched": "Bedingung nicht erfüllt",
