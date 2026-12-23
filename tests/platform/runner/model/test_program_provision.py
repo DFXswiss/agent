@@ -927,7 +927,6 @@ def _guest(monkeypatch: pytest.MonkeyPatch, env: Any, outcomes: list[str]) -> li
     """The session's running guest as `gateways.put` reaches it: each `PUT .../credential` takes the next of
     `outcomes` - `ok`, `refused` (the guest's refusal) or `unreachable` (no confirmation); the bodies it was given."""
     from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable  # noqa: PLC0415
-    from agent_runner.model import gateways  # noqa: PLC0415
 
     delivered: list[dict[str, Any]] = []
 
