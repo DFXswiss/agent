@@ -13,7 +13,6 @@ import { loginDevices } from '../../../../core/credentials/subscriptions';
 import {
   type LoginMode,
   loginProgress,
-  type SignInMail,
   sendClick,
   sendCode,
   sendRelay,
@@ -38,61 +37,16 @@ type Phase =
   | { readonly kind: 'request'; readonly prepared: PreparedRequest }
   | { readonly kind: 'error'; readonly code: string };
 
-/** The sign-in mail the device read from the subscription's own mailbox (the relay's fall-back): its link, opened in
- *  the same browser as the authorization link, or its code to type there. Until it is there, what to do for it. */
-function SignInMailStep({ mail }: { readonly mail: SignInMail | null }) {
-  const { t } = useI18n();
-  // only a device that announced the watch (`mail {watching}`) is promised to read the mail
-  if (mail === null) return null;
-  if (mail.stopped)
-    return (
-      <p role="alert" data-testid="claude.mail.stopped">
-        {t('login-check.mail.stopped')}
-      </p>
-    );
-  if (mail.link === null && mail.code === null)
-    return (
-      <p aria-live="polite" data-testid="claude.mail.waiting">
-        {t('login-check.mail.waiting')}
-      </p>
-    );
-  return (
-    <div className="flex flex-col gap-2" data-testid="claude.mail">
-      {mail.link !== null && (
-        <>
-          <p>{t('login-check.mail.link-intro')}</p>
-          <a
-            className={`${PRIMARY} flex items-center`}
-            href={mail.link}
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="claude.mail.open"
-          >
-            {t('login-check.mail.open')}
-          </a>
-        </>
-      )}
-      {mail.code !== null && (
-        <p data-testid="claude.mail.code">
-          {t('login-check.mail.code-intro')} <span className="font-mono text-lg">{mail.code}</span>
-        </p>
-      )}
-    </div>
-  );
-}
-
 function Authorize({
   url,
   automationFailed,
   reason,
-  mail,
   sent,
   onCode,
 }: {
   readonly url: string;
   readonly automationFailed: boolean;
   readonly reason: AutomationReason | null;
-  readonly mail: SignInMail | null;
   readonly sent: boolean;
   readonly onCode: (code: string) => void;
 }) {
@@ -125,7 +79,6 @@ function Authorize({
       >
         {t('credentials.claude.authorize.open')}
       </a>
-      <SignInMailStep mail={mail} />
       <label htmlFor="claude-code">{t('credentials.claude.code.label')}</label>
       <input
         id="claude-code"
@@ -212,7 +165,6 @@ export function LoginRequest({
           url={progress.url}
           automationFailed={progress.automationFailed}
           reason={progress.reason}
-          mail={progress.mail}
           sent={followUp !== null}
           onCode={(code) => void send(code)}
         />

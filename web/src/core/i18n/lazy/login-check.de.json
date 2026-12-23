@@ -12,10 +12,5 @@
   "reason.account_missing": "Zu dieser Adresse gibt es noch kein Konto, und es fehlen die Angaben zum Anlegen.",
   "reason.unknown_page": "Der Anbieter zeigte eine unbekannte Seite.",
   "reason.mail_timeout": "Die Login-E-Mail kam nicht rechtzeitig an.",
-  "reason.browser_failed": "Der Browser der Sandbox ist ausgefallen.",
-  "mail.waiting": "Öffne den Link oben, fahre dort mit der angezeigten E-Mail-Adresse fort und fordere die Anmelde-E-Mail an. Das Gerät liest sie aus dem eigenen Postfach des Abos und zeigt ihren Anmeldelink hier – du brauchst keinen Zugang zu diesem Postfach.",
-  "mail.link-intro": "Die Anmelde-E-Mail ist da. Öffne ihren Link im selben Browser, bestätige dort die Autorisierung und füge den Code, der am Ende erscheint, unten ein.",
-  "mail.open": "Anmeldelink öffnen",
-  "mail.code-intro": "Die Anmelde-E-Mail ist da. Gib diesen Code auf der Seite des Anbieters ein:",
-  "mail.stopped": "Das Gerät konnte das Postfach des Abos nicht lesen und hat aufgehört. Hole die Anmelde-E-Mail selbst aus diesem Postfach (oder bitte jemanden mit Zugang darum), oder schliesse dies und versuche \"Jetzt anmelden\" erneut."
+  "reason.browser_failed": "Der Browser der Sandbox ist ausgefallen."
 }

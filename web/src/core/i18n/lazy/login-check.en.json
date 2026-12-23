@@ -12,10 +12,5 @@
   "reason.account_missing": "This address has no account yet, and the data to create one is missing.",
   "reason.unknown_page": "The provider showed an unknown page.",
   "reason.mail_timeout": "The login e-mail did not arrive in time.",
-  "reason.browser_failed": "The sandbox's browser failed.",
-  "mail.waiting": "Open the link above, continue with the e-mail address shown there and ask for the sign-in e-mail. The device reads it from the subscription's own mailbox and shows its sign-in link here – you need no access to that mailbox.",
-  "mail.link-intro": "The sign-in e-mail has arrived. Open its link in the same browser, confirm the authorization there and paste the code shown at the end below.",
-  "mail.open": "Open the sign-in link",
-  "mail.code-intro": "The sign-in e-mail has arrived. Type this code on the provider's page:",
-  "mail.stopped": "The device could not read the subscription's mailbox and has stopped. Take the sign-in e-mail from that mailbox yourself (or ask someone who has access), or close this and try \"Log in now\" again."
+  "reason.browser_failed": "The sandbox's browser failed."
 }

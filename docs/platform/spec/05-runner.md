@@ -4326,23 +4326,6 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
 Any failure falls back to §11.2 step 3 with `{step:"authorize", url, automation:"failed", reason?}` (the web shows
 `login_automation_failed`); follow-ups `{click}`/`{relay}` that arrive while the runner waits for the code are passed
 over.
-The relay's mail (2026-12-22): when the automatic full login of a person's `extended` root falls back to the relay,
-the runner reads the sign-in mail the person asks for in their own browser from the mailbox of the login's plan:
-INBOX, the provider's sender, addressed to the login's address (another alias of the mailbox is another login's) and
-received after the watch got the mailbox's turn, with the mail server's 5 s date slack.
-It takes the turn first and only then answers `{step:"mail", watching:true}`, then `{step:"mail", link}`, else
-`{step:"mail", code}`, once; it stores the login only for that address (`token_invalid` for another account).
-The watch belongs to the mailbox automation and adds no device function (E-62): a manual login reads no mailbox, and a
-device with `LOGIN_AUTOMATION=off` has no plan, so it announces no watch; a failure of the watch ends only the watch
-(`relay_mail_failed`) and answers `{step:"mail", watching:false}`, so the person is no longer told that the device
-reads for them.
-The automation that fell back after it sent an address but before it read its mail holds the turn `mail_turn_hold`
-too, and the watch's window starts at its turn (it hands `mailcode` the turn plus the 5 s date slack), so that
-attempt's mail is never handed on.
-The watch gives the turn up `mail_turn_hold` (11 s) after it ended - a mail found, the code arrived or a failure -,
-longer than the date slack, so a later login of the mailbox never reads within its window; an automatic login of an
-alias of the same mailbox waits for the turn meanwhile.
-The person needs neither the mailbox nor its password.
 A widget the owner already solved blocks nothing on any page, so one answer of the check is enough: the automation
 sends the address itself; the browsers of the login sandboxes do not announce themselves as remote-controlled
 (`--disable-blink-features=AutomationControlled`), and one round of the check reads the page and its picture with one

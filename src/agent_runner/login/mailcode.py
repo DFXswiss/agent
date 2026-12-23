@@ -93,27 +93,7 @@ def sender_domain(message: Message) -> str | None:
     return found[0][1].rsplit("@", 1)[1].casefold()
 
 
-RECIPIENT_HEADERS = ("To", "Cc", "X-Original-To")
-"""The headers that name the address a mail was sent to (`addressed_to`); never `Delivered-To`, which the receiving
-server writes with the mailbox's own address also for a mail to one of its aliases."""
-
-
-def addressed_to(message: Message, recipient: str) -> bool:
-    """Whether one of the mail's recipient headers names exactly `recipient` (case does not count): a mailbox that
-    serves several addresses (aliases) holds the sign-in mails of each, and a mail for another address is not this
-    login's (2026-12-23)."""
-    wanted = recipient.casefold()
-    headers = [str(value) for name in RECIPIENT_HEADERS for value in (message.get_all(name) or [])]
-    return any(address.casefold() == wanted for _name, address in getaddresses(headers))
-
-
-def _newest(
-    conn: Any,
-    since: float,
-    mail_from: str,
-    read: Callable[[Message], str | None],
-    recipient: str | None = None,
-) -> str | None:
+def _newest(conn: Any, since: float, mail_from: str, read: Callable[[Message], str | None]) -> str | None:
     status, found = conn.search(None, "FROM", f'"{mail_from}"')
     if status != "OK":
         raise StoreError("mailbox search failed")
@@ -133,8 +113,6 @@ def _newest(
         message = message_from_bytes(raw, policy=email_policy.compat32)
         if sender_domain(message) != mail_from.casefold():
             continue
-        if recipient is not None and not addressed_to(message, recipient):
-            continue
         value = read(message)
         if value is not None:
             return value
@@ -148,10 +126,9 @@ def newest_sign_in(
     mail_from: str,
     read: Callable[[Message], str | None],
     imap_factory: Callable[..., Any] = imaplib.IMAP4_SSL,
-    recipient: str | None = None,
 ) -> str | None:
-    """What `read` finds in the newest sign-in mail received after `since` (module docstring), None when none has it;
-    with `recipient` only a mail addressed to it (`addressed_to`). The connection is always logged out."""
+    """What `read` finds in the newest sign-in mail received after `since` (module docstring), None when none has it.
+    The connection is always logged out."""
     conn = imap_factory(
         mailbox.host, mailbox.port, ssl_context=ssl.create_default_context(), timeout=IMAP_TIMEOUT_SECONDS
     )
@@ -160,7 +137,7 @@ def newest_sign_in(
         status, _ = conn.select("INBOX", readonly=True)
         if status != "OK":
             raise StoreError("cannot open INBOX")
-        return _newest(conn, since, mail_from, read, recipient)
+        return _newest(conn, since, mail_from, read)
     finally:
         with contextlib.suppress(imaplib.IMAP4.error, OSError):
             conn.logout()
@@ -173,28 +150,15 @@ def newest_link(
     pattern: re.Pattern[str],
     mail_from: str,
     imap_factory: Callable[..., Any] = imaplib.IMAP4_SSL,
-    recipient: str | None = None,
 ) -> str | None:
-    """The sign-in link of the newest sign-in mail received after `since` (with `recipient`: addressed to it)."""
+    """The sign-in link of the newest sign-in mail received after `since`."""
     return newest_sign_in(
-        mailbox,
-        since,
-        mail_from=mail_from,
-        read=lambda message: _link_in(message, pattern),
-        imap_factory=imap_factory,
-        recipient=recipient,
+        mailbox, since, mail_from=mail_from, read=lambda message: _link_in(message, pattern), imap_factory=imap_factory
     )
 
 
 def newest_code(
-    mailbox: Mailbox,
-    since: float,
-    *,
-    mail_from: str,
-    imap_factory: Callable[..., Any] = imaplib.IMAP4_SSL,
-    recipient: str | None = None,
+    mailbox: Mailbox, since: float, *, mail_from: str, imap_factory: Callable[..., Any] = imaplib.IMAP4_SSL
 ) -> str | None:
-    """The code of the newest sign-in mail received after `since` (with `recipient`: addressed to it)."""
-    return newest_sign_in(
-        mailbox, since, mail_from=mail_from, read=code_in, imap_factory=imap_factory, recipient=recipient
-    )
+    """The code of the newest sign-in mail received after `since`."""
+    return newest_sign_in(mailbox, since, mail_from=mail_from, read=code_in, imap_factory=imap_factory)

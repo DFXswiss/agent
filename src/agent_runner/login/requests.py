@@ -29,13 +29,6 @@ and stores nothing.
   the final `{step:"done", email}` names the mailbox address the subscription signed in with. When the automation is
   switched off, the extra is missing or a page is not as expected, the flow falls back to the relay with
   `{step:"authorize", url, automation:"failed"}` (the web shows `login_automation_failed`).
-- The relay's mail (the fall-back of 2026-12-22, `_relay_mailbox`, `_watch_mail`): when the automatic full login of
-  a person's `extended` request falls back to the relay, the device reads the mailbox of its plan for the person: once
-  it holds the mailbox's turn it says so (`{step:"mail", watching:true}`), reads the sign-in mail addressed to the
-  login's address that the person asks for in their own browser and answers `{step:"mail", link}` (else
-  `{step:"mail", code}`), and stores the login only for that address (`token_invalid` for another account, e.g. the
-  person's own one in that browser). The person needs neither the mailbox nor its password; a manual login reads no
-  mailbox.
 
 Failures end with `{step:"failed", code}`: `timeout`, `login_cli_failed`, `code_invalid`, `token_invalid`,
 `credential_missing`, `upstream_error`, `upstream_unreachable` (`contracts/requests/objects.json`); a malformed root or
@@ -71,12 +64,11 @@ from typing import Any, Protocol
 
 import httpx
 
-from agent_cli.account_login import DATE_SLACK_SECONDS, Mailbox
-from agent_cli.store import StoreError
+from agent_cli.account_login import Mailbox
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, opened, put
 from agent_runner.errors import RunnerError
-from agent_runner.login import automation, container, mailcode, program_login
+from agent_runner.login import automation, container, program_login
 from agent_runner.login.automation import CODE_RE, EMAIL_RE, MAX_EMAIL, AutomationFailed, Plan, mailbox_fields
 from agent_runner.login.full_login import FullLogin
 from agent_runner.login.pages import CLASSIFY, Page, parse
@@ -482,133 +474,6 @@ async def _plan(flow: Flow, wanted: Mapping[str, object], stored: Stored | None)
     return Plan(mailbox, str(email), account if isinstance(account, dict) else None)
 
 
-def _relay_mailbox(flow: Flow, plan: Plan | None, *, extended: bool) -> tuple[Mailbox, str] | None:
-    """The mailbox the device reads the sign-in mail of a relay from, with the address the login must be for (the
-    fall-back of 2026-12-22): only the relay an automatic login of §11.3 fell back to (its `plan`: the mailbox
-    automation already reads that mailbox, so the device gains no function, E-62/E-78; a manual login reads no
-    mailbox), for a client that knows the step `mail` (`extended`) and a person's request (never an agent's: the link
-    signs in). None otherwise: the relay runs as before, and the device announces no watch."""
-    if plan is None or not extended or not flow.request.person:
-        return None
-    return plan.mailbox, plan.email
-
-
-async def _take_turn(flow: Flow, mailbox: Mailbox, opts: LoginOptions) -> asyncio.Lock | None:
-    """The mailbox's turn (`automation.mail_lock`) for the relay's watch, taken before the link goes out, so the person
-    cannot ask for a mail before this device reads for them; the automation that fell back after it sent an address
-    holds it `mail_turn_hold` (2026-12-23). None when it does not come within `mail_turn_hold` plus the mail's date
-    slack (another login of the mailbox is reading): then the link goes out without a watch (`relay_mail_busy`)."""
-    lock = automation.mail_lock(mailbox)
-    try:
-        await asyncio.wait_for(lock.acquire(), timeout=opts.mail_turn_hold + DATE_SLACK_SECONDS)
-    except TimeoutError:
-        _line(flow, "relay_mail_busy")
-        return None
-    return lock
-
-
-RECEIVE_STEP = 1.0
-"""Seconds of the mail server's receive time (`INTERNALDATE` counts whole seconds)."""
-
-
-def mail_window(turn: float) -> float:
-    """The `since` the watch hands `mailcode` when it got the turn at `turn`: `mailcode` reads back
-    `DATE_SLACK_SECONDS` from it, so the window reaches back to the turn less one step of the receive time (a mail
-    received just after the turn keeps its whole second), never further; the mail of the automation that fell back
-    came before the turn by `mail_turn_hold` (2026-12-23)."""
-    return turn + DATE_SLACK_SECONDS - RECEIVE_STEP
-
-
-async def _watch_mail(
-    flow: Flow,
-    url: str,
-    mailbox: Mailbox,
-    recipient: str,
-    opts: LoginOptions,
-    *,
-    lock: asyncio.Lock,
-    since: float,
-) -> None:
-    """The relay's sign-in mail for the person (the fall-back of 2026-12-22): the person opens the link in their own
-    browser and asks the provider for the mail there. The watch holds the mailbox's turn already (`_take_turn`, taken
-    before the link went out) and tells the person (`{step: "mail", watching: true}`). It then reads the
-    subscription's own mailbox every `mail_poll` seconds - INBOX only, the provider's sender, addressed to `recipient`
-    (the login's address: another alias of the mailbox is another login's), received after the turn (`since`, see
-    `mail_window`; the automation that fell back held the turn `mail_turn_hold` after it sent an address, so the mail
-    of that attempt is not handed on) - and answers
-    `{step: "mail", link}` with the sign-in link of the newest such mail, else `{step: "mail", code}` with its code.
-    The person needs no mailbox and no password; the answer is sealed to the person's own key like every response.
-    The turn is given up `mail_turn_hold` after the watch ends - a mail found, the code's follow-up (cancelled) or a
-    failure -, longer than that slack, so a later login of the mailbox never takes a mail of this one's.
-    A mailbox that cannot be read is logged once (`relay_mail_unreadable`) and read again; any other failure ends the
-    watch with `relay_mail_failed reason=<class>` and `{step: "mail", watching: false}`, so the person is no longer
-    told that the device reads for them, and never the relay itself (the person can still paste a code)."""
-    try:
-        await _read_mail(flow, url, mailbox, recipient, opts, lock=lock, since=since)
-    except Exception as error:  # the watch is a help: its failure never ends the login
-        _line(flow, f"relay_mail_failed reason={type(error).__name__}")
-        with contextlib.suppress(Exception):
-            await flow.respond({"step": "mail", "watching": False})
-
-
-async def _read_mail(
-    flow: Flow,
-    url: str,
-    mailbox: Mailbox,
-    recipient: str,
-    opts: LoginOptions,
-    *,
-    lock: asyncio.Lock,
-    since: float,
-) -> None:
-    try:
-        await _poll_mail(flow, mailbox, recipient, automation.magic_pattern(url), opts, since=since)
-    finally:
-        # a turn given up at once would let the next login of the mailbox read within the slack of this one's window
-        asyncio.get_running_loop().call_later(opts.mail_turn_hold, lock.release)
-
-
-async def _poll_mail(
-    flow: Flow, mailbox: Mailbox, recipient: str, pattern: re.Pattern[str], opts: LoginOptions, *, since: float
-) -> None:
-    """The watch while it holds the turn: announce it, then read until a mail is found (`_watch_mail`)."""
-    await flow.respond({"step": "mail", "watching": True})
-    warned = False
-    while True:
-        try:
-            link = await asyncio.to_thread(
-                mailcode.newest_link,
-                mailbox,
-                since,
-                pattern=pattern,
-                mail_from=opts.mail_from,
-                imap_factory=opts.imap_factory,
-                recipient=recipient,
-            )
-            code = (
-                None
-                if link is not None
-                else await asyncio.to_thread(
-                    mailcode.newest_code,
-                    mailbox,
-                    since,
-                    mail_from=opts.mail_from,
-                    imap_factory=opts.imap_factory,
-                    recipient=recipient,
-                )
-            )
-        except (imaplib.IMAP4.error, OSError, StoreError):
-            if not warned:
-                _line(flow, "relay_mail_unreadable")
-                warned = True
-            link = code = None
-        if link is not None or code is not None:
-            _line(flow, f"relay_mail kind={'link' if link is not None else 'code'}")
-            await flow.respond({"step": "mail", "link": link} if link is not None else {"step": "mail", "code": code})
-            return
-        await asyncio.sleep(opts.mail_poll)
-
-
 async def _code(flow: Flow, opts: LoginOptions) -> FollowUp:
     """The follow-up with the code; late `{click}`/`{relay}` follow-ups of a check for humans are passed over."""
     while True:
@@ -617,44 +482,6 @@ async def _code(flow: Flow, opts: LoginOptions) -> FollowUp:
             raise Failed("timeout")
         if set(follow.request.body) not in ({"click"}, {"relay"}):
             return follow
-
-
-def _authorize_answer(url: str, mode: str, reason: str | None) -> dict[str, object]:
-    """`authorize` with the link; an automatic login's says that the automation failed, and why (`reason`, only to an
-    `extended` client)."""
-    answer: dict[str, object] = {"step": "authorize", "url": url}
-    if mode == "automatic":
-        answer["automation"] = "failed"
-        if reason is not None:
-            answer["reason"] = reason
-    return answer
-
-
-async def _relay(
-    flow: Flow, url: str, answer: Mapping[str, object], relay: tuple[Mailbox, str] | None, opts: LoginOptions
-) -> FollowUp:
-    """The relay: the link goes out (`answer`) and the follow-up with the code is awaited; with `relay` the device
-    reads the sign-in mail of the subscription's own mailbox for the person meanwhile (`_watch_mail`): it takes the
-    mailbox's turn first (`_take_turn`), so the link goes out only once the device reads for the person, then says so
-    (`mail {watching: true}`); without the turn in time the link goes out without a watch."""
-    lock = None if relay is None else await _take_turn(flow, relay[0], opts)
-    since = mail_window(time.time())  # the turn, before the link goes out
-    try:
-        await flow.respond(dict(answer))
-    except BaseException:
-        if lock is not None:  # the watch never started: the turn is given up as after a watch
-            asyncio.get_running_loop().call_later(opts.mail_turn_hold, lock.release)
-        raise
-    watch = None
-    if relay is not None and lock is not None:
-        watch = asyncio.create_task(_watch_mail(flow, url, relay[0], relay[1], opts, lock=lock, since=since))
-    try:
-        return await _code(flow, opts)
-    finally:
-        if watch is not None:
-            watch.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await watch
 
 
 async def _login(flow: Flow, session: LoginSession, opts: LoginOptions) -> None:
@@ -682,12 +509,13 @@ async def _login(flow: Flow, session: LoginSession, opts: LoginOptions) -> None:
     target: FollowUp | None = None
     email: str | None = None
     if code is None:
-        answer = _authorize_answer(url, mode, reason if extended else None)
-        # only the full login checks the address the program reports, so only it reads the mail for the person
-        relay = _relay_mailbox(flow, plan, extended=extended) if session.full else None
-        target = await _relay(flow, url, answer, relay, opts)
-        if relay is not None:
-            email = relay[1]  # the login is stored only for the address of the mailbox the device read
+        answer: dict[str, object] = {"step": "authorize", "url": url}
+        if mode == "automatic":
+            answer["automation"] = "failed"
+            if extended and reason is not None:
+                answer["reason"] = reason
+        await flow.respond(answer)
+        target = await _code(flow, opts)
         given = target.request.body.get("code")
         if set(target.request.body) != {"code"} or not isinstance(given, str) or not CODE_RE.fullmatch(given):
             await _fail(flow, "code_invalid", target)

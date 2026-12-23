@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/requests/claude.login.response.json",
   "title": "device response body claude.login",
-  "description": "Plaintext body of a device response to claude.login (seq 1..n, final on the last; 05-runner.md section 11). Never contains a secret of the device (no token, password or mailbox); mail carries the sign-in link or code of the subscription's own mail for the person who asked. verify (KOR-73): the automation met a check for humans; frame counts the pictures of the login. The response is stored at the hub and carries no picture (ADR-100 amendment of 2026-12-12: the hub stores no pictures): the device posts the sandbox's picture of that frame before it, apart and only relayed (POST /v1/device/requests/{id}/picture, claude.login.picture.json; GET /v1/device-requests/{id} picture). needs_human (ADR-106, only to a root with vnc): a check for humans waits for the owner; vnc_available says whether its sandbox has a screen the owner can take over with vnc.open {kind: login, id: this request}.",
+  "description": "Plaintext body of a device response to claude.login (seq 1..n, final on the last; 05-runner.md section 11). Never contains a secret. verify (KOR-73): the automation met a check for humans; frame counts the pictures of the login. The response is stored at the hub and carries no picture (ADR-100 amendment of 2026-12-12: the hub stores no pictures): the device posts the sandbox's picture of that frame before it, apart and only relayed (POST /v1/device/requests/{id}/picture, claude.login.picture.json; GET /v1/device-requests/{id} picture). needs_human (ADR-106, only to a root with vnc): a check for humans waits for the owner; vnc_available says whether its sandbox has a screen the owner can take over with vnc.open {kind: login, id: this request}.",
   "oneOf": [
     {
       "type": "object",
@@ -85,49 +85,6 @@
       "required": [
         "step",
         "frame"
-      ],
-      "additionalProperties": false
-    },
-    {
-      "type": "object",
-      "description": "mail (the relay's fall-back of 2026-12-22, only to a person's extended request of an automatic full login that fell back to the relay; a manual login gets none): first watching: true once the device holds the turn of the login's mailbox (it reads that mailbox for the person), then, once it read the sign-in mail addressed to the login's address that the person asked for in their own browser, link (its sign-in link, an https address of the authorize URL's origin) or else code (its six-digit code); watching: false when the watch ended without a mail (it failed), so the person is no longer told that the device reads for them. Sealed to the person's key like every response; the device stores the login only for that address.",
-      "properties": {
-        "step": {
-          "type": "string",
-          "const": "mail"
-        },
-        "watching": {
-          "type": "boolean"
-        },
-        "link": {
-          "type": "string",
-          "pattern": "^(https://[!-~]{1,2040}|http://(127\\.0\\.0\\.1|localhost)(:[0-9]{1,5})?(/[!-~]{0,2000})?)$",
-          "maxLength": 2048
-        },
-        "code": {
-          "type": "string",
-          "pattern": "^[0-9]{6}$"
-        }
-      },
-      "required": [
-        "step"
-      ],
-      "oneOf": [
-        {
-          "required": [
-            "watching"
-          ]
-        },
-        {
-          "required": [
-            "link"
-          ]
-        },
-        {
-          "required": [
-            "code"
-          ]
-        }
       ],
       "additionalProperties": false
     },

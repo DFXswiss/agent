@@ -30,7 +30,7 @@ that answers them moves.
 
 An active admin of the organization does this on "My subscriptions", in the box "Subscriptions of <organization> waiting
 for an admin", one row at a time.
-It needs no mailbox access and no password of the person.
+While the device's browser gets through, it needs no mailbox access and no password of the person.
 
 1. **Own mailbox first.**
    A row that says "no mailbox stored for an automatic login" (`mailbox_missing`) needs the subscription's own mailbox:
@@ -46,14 +46,11 @@ It needs no mailbox access and no password of the person.
    the progress and then "logged in".
 3. **When the provider still refuses the device's browser** (the same check after the click, or no picture within a
    minute): **Sign in myself in my own browser**.
-   The row shows the authorization link: open it, continue with the address shown there (sign out of claude.ai first
-   if you are signed in with your own account - the device stores the login only for the subscription's address and
-   refuses any other with `token_invalid`).
-   The device reads the sign-in mail from the subscription's own mailbox and shows **Open the sign-in link** in the
-   row (or a code to type): open it in the same browser, **Authorize**, and paste the code shown at the end into the
-   row.
-   It takes only a mail addressed to the subscription's address, so keep the address the page shows; the row says
-   that the device reads the mailbox only once no other login of the same mailbox is reading it.
+   The row shows the authorization link; continue as in steps 1-7 of section 2 (sign out of claude.ai first, the
+   address of the subscription, the sign-in mail from the subscription's own mailbox, Authorize, the code into the
+   row).
+   This needs someone who can read that mailbox: the device does not hand its sign-in mail to a person (the owner's
+   decision of 2026-12-23, E-62; that moves with the login to the central executor, ADR-538).
 4. **Verify.**
    The row leaves the box with the device's next measurement (normally within a minute); the tile
    `GET /v1/health/subscriptions` counts it as measured.
@@ -65,8 +62,7 @@ own key.
 Needs (2026-12-22): the hub and the web of the pull request "Fix the human-check loop of the automatic subscription
 login", and on the device that holds the organization's key a runner of that release with a work image built from it
 (the root maintenance builds it after the update, `workvm image list` shows it `current`), with the mailbox automation
-on (`LOGIN_AUTOMATION`, the default of a platform device).
-A device with it off reads no mailbox: the row then shows the plain link without the mail, as in section 2.
+on (`LOGIN_AUTOMATION`, the default of a platform device); a device with it off starts the plain relay of section 2.
 
 ## 1. Automatic login from the agent tool
 

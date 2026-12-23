@@ -121,8 +121,6 @@ MAX_SIDE = 4096
 URL_RE = re.compile(r"https://[!-~]{1,2040}|http://(127\.0\.0\.1|localhost)(:[0-9]{1,5})?(/[!-~]{0,2000})?")
 USER_CODE_RE = re.compile(r"[A-Z0-9-]{4,16}")
 CODE_RE = re.compile(r"[!-~]{1,512}")
-MAIL_CODE_RE = re.compile(r"[0-9]{6}")
-"""The code of a sign-in mail (`mail` of `contracts/requests/claude.login.response.json`)."""
 MAC_BOX_RE = re.compile(r"[a-z][a-z0-9-]{0,31}")
 POLL_S = 2.0
 WAIT_MAX_S = 600
@@ -207,12 +205,6 @@ def _login(body: dict[str, Any]) -> bool:
         return _keys(body, {"step", "frame"}) and _count(body["frame"], MAX_FRAMES)
     if step == "needs_human":
         return _keys(body, {"step", "vnc_available"}) and isinstance(body["vnc_available"], bool)
-    if step == "mail":  # the relay's sign-in mail the device read for the person (2026-12-22)
-        return (
-            (_keys(body, {"step", "watching"}) and isinstance(body.get("watching"), bool))
-            or (_keys(body, {"step", "link"}) and _match(body.get("link"), URL_RE))
-            or (_keys(body, {"step", "code"}) and _match(body.get("code"), MAIL_CODE_RE))
-        )
     if step == "progress":
         return _keys(body, {"step", "stage"}) and body.get("stage") in PROGRESS_STAGES
     email_valid = "email" not in body or _match(body["email"], EMAIL_RE, 254)
@@ -648,21 +640,8 @@ def resume(account: Account, request: str, kinds: tuple[str, ...], *, org: str |
 
 
 def latest(view: dict[str, Any]) -> dict[str, Any] | None:
-    """The newest verified response; the relay's `mail` (2026-12-22) is no state of its own: it belongs to the link it
-    follows, so the newest other response decides and an `authorize` carries the newest `mail` as its `mail` (the watch
-    announced, `{"watching": true}`, the watch ended without a mail, `{"watching": false}`, or the mail read,
-    `{"link"}` or `{"code"}`), as the web's `loginProgress` does."""
-    bodies = [cast(dict[str, Any], item["body"]) for item in view["responses"] if item["status"] == "verified"]
-    mails = [body for body in bodies if body["step"] == "mail"]
-    others = [body for body in bodies if body["step"] != "mail"]
-    if not others:
-        return None
-    body = others[-1]
-    if body["step"] == "authorize" and mails:
-        read = [mail for mail in mails if "watching" not in mail]
-        found = read[-1] if read else mails[-1]
-        body = {**body, "mail": {key: value for key, value in found.items() if key != "step"}}
-    return body
+    verified = [item for item in view["responses"] if item["status"] == "verified"]
+    return cast(dict[str, Any], verified[-1]["body"]) if verified else None
 
 
 def progress(view: dict[str, Any]) -> dict[str, Any]:

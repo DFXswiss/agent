@@ -4,7 +4,6 @@
 no file of the tree at run time (a change of the contract alone would never reach a running daemon; the release model
 counts no `contracts/` file as the runner's): `authorize {url, automation?: "failed", reason?}`, `progress {stage}`,
 `verify {frame}` - no picture, the hub stores none (ADR-100 amendment of 2026-12-12) -, `needs_human {vnc_available}`,
-`mail {watching: true}`, `mail {link}` or `mail {code}` (the relay's sign-in mail read for the person, 2026-12-22),
 `done {email?}`, `failed {code}`; no other field. `tests/platform/runner/requests/test_shape.py` holds it to every
 fixture of the contract. The same checks of the agent tool are `agent_platform.devicereq._login`.
 """
@@ -19,8 +18,6 @@ URL_RE = re.compile(r"https://[!-~]{1,2040}|http://(127\.0\.0\.1|localhost)(:[0-
 URL_CHARS = 2048
 EMAIL_RE = re.compile(r"[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}")
 EMAIL_CHARS = 254
-MAIL_CODE_RE = re.compile(r"[0-9]{6}")
-"""`code` of `mail`: the six digits of the sign-in mail."""
 FRAMES = 100
 """The highest `frame` of a `verify`."""
 REASONS = frozenset(
@@ -84,19 +81,6 @@ def _one_of(value: object, names: frozenset[str]) -> bool:
     return isinstance(value, str) and value in names
 
 
-def _needs_human(body: Mapping[str, object]) -> bool:
-    return _fields(body, {"step", "vnc_available"}) and isinstance(body["vnc_available"], bool)
-
-
-def _mail(body: Mapping[str, object]) -> bool:
-    """`mail`: the relay's sign-in mail for the person - the watch announced, then its link or else its code."""
-    return (
-        (_fields(body, {"step", "watching"}) and isinstance(body["watching"], bool))
-        or (_fields(body, {"step", "link"}) and _text(body["link"], URL_RE, URL_CHARS))
-        or (_fields(body, {"step", "code"}) and _text(body["code"], MAIL_CODE_RE, 6))
-    )
-
-
 def login_response(body: Mapping[str, object]) -> bool:
     """Whether `body` follows `contracts/requests/claude.login.response.json` (module docstring)."""
     step = body.get("step")
@@ -117,8 +101,8 @@ def login_response(body: Mapping[str, object]) -> bool:
             and not isinstance(frame, bool)
             and 1 <= frame <= FRAMES
         )
-    if step in ("needs_human", "mail"):
-        return _needs_human(body) if step == "needs_human" else _mail(body)
+    if step == "needs_human":
+        return _fields(body, {"step", "vnc_available"}) and isinstance(body["vnc_available"], bool)
     if step == "done":
         return _fields(body, {"step"}, frozenset({"email"})) and (
             "email" not in body or _text(body["email"], EMAIL_RE, EMAIL_CHARS)

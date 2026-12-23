@@ -610,31 +610,8 @@ def _shown(found: dict[str, Any]) -> dict[str, Any]:
     return {"step": "verify", "frame": found["frame"]} if found["step"] == "verify" else found
 
 
-def _mail_next(request_id: str, found: dict[str, Any]) -> str:
-    """What to do with an `authorize` whose sign-in mail the device reads for the person (`mail`, 2026-12-22)."""
-    if found["mail"].get("watching") is True:
-        return (
-            f"the user opens {found['url']}, continues with the shown address and asks for the sign-in mail; the "
-            "device reads it from the subscription's own mailbox: "
-            f"`agent-platform subscriptions check --request {request_id}` shows its link"
-        )
-    if found["mail"].get("watching") is False:
-        return (
-            f"the device stopped reading the subscription's mailbox: the user opens {found['url']}, takes the sign-in "
-            "mail from that mailbox by hand, approves, and sends the shown code with "
-            f"`agent-platform claude login --request {request_id} --code` on stdin"
-        )
-    return (
-        "the device read the sign-in mail from the subscription's own mailbox: the user opens its link (`mail`) in "
-        "the browser of the authorization link (or types its code there), approves, and sends the shown code with "
-        f"`agent-platform claude login --request {request_id} --code` on stdin"
-    )
-
-
 def _next(request_id: str, found: dict[str, Any]) -> str | None:
     if found["step"] == "authorize":
-        if "mail" in found:
-            return _mail_next(request_id, found)
         return (
             f"the user opens {found['url']} and approves; then "
             f"`agent-platform claude login --request {request_id} --code` with the shown code on stdin"

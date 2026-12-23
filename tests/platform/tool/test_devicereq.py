@@ -540,32 +540,6 @@ def test_contract_checks() -> None:
     }
 
 
-def test_the_relays_mail_keeps_the_authorization_link() -> None:
-    """2026-12-22 (Review 1): the device answers `mail {watching}` right after `authorize`; the tool keeps `authorize`
-    with its link as the state and carries the mail on it, as the web does, so `subscriptions login` still opens the
-    link and `check` shows the mail's link once the device read it."""
-
-    def view(*bodies: dict[str, Any]) -> dict[str, Any]:
-        responses = [{"seq": n, "status": "verified", "body": body} for n, body in enumerate(bodies, 1)]
-        return {"state": "delivered", "responses": responses}
-
-    authorize = {"step": "authorize", "url": "https://claude.ai/oauth/authorize?x=1"}
-    watching = {"step": "mail", "watching": True}
-    link = {"step": "mail", "link": "https://claude.ai/magic-link#abc"}
-    assert devicereq.progress(view(authorize)) == authorize
-    assert devicereq.progress(view(authorize, watching)) == {**authorize, "mail": {"watching": True}}
-    assert devicereq.progress(view(authorize, watching, link)) == {**authorize, "mail": {"link": link["link"]}}
-    assert devicereq.progress(view(watching)) == {"step": "waiting"}
-    done = {"step": "done", "email": "tessa@example.com"}
-    assert devicereq.progress(view(authorize, watching, link, done)) == done
-    ended = {"step": "mail", "watching": False}  # the watch ended without a mail (2026-12-23)
-    assert devicereq.progress(view(authorize, watching, ended)) == {**authorize, "mail": {"watching": False}}
-    for body in (watching, ended, link, {"step": "mail", "code": "123456"}):
-        assert devicereq.response_body("claude.login", body) == body
-    for body in ({"step": "mail"}, {"step": "mail", "watching": "no"}, {**link, "code": "123456"}):
-        assert devicereq.response_body("claude.login", body) is None
-
-
 def fake_gh(tmp_path: Path, script: str) -> str:
     """A stand-in for the GitHub CLI: a shell script that answers `gh auth token --hostname github.com`."""
     program = tmp_path / "gh"

@@ -17,10 +17,6 @@
 //   `PreparedRequest.org`) passes its organization to every follow-up (`prepareRequest` takes the root's), so an
 //   active admin's code, click and relay reach the device of the organization's key; the device takes the admin's
 //   own identity as the person of the check.
-// - The relay's mail (fall-back of 2026-12-22): when an automatic login falls back to the relay, the device reads the
-//   sign-in mail the person asks for in their own browser from the login's mailbox: it answers `mail {watching}` once
-//   it holds the mailbox's turn, then `mail {link}` (else `mail {code}`); `loginProgress` adds it to `authorize`
-//   (`mail`), so the person opens the link in the same browser and needs no mailbox or password.
 // - `loginProgress`: the flow's state from the original request and its follow-up: the newest verified response of
 //   either (follow-up last) decides; a hub state that ended the active request without an answer is `timeout`
 //   (`expired`) or `request_failed` (`failed`).
@@ -89,15 +85,6 @@ export function sendRelay(context: RequestsContext, original: PreparedRequest): 
   return followUp(context, original, { relay: true });
 }
 
-/** The relay's fall-back: the device reads the sign-in mail for the person; `link` (else `code`) of the mail it read,
- *  both null while it still waits for the mail; `stopped` once the watch ended without a mail (`mail {watching:
- *  false}`), so the person is no longer told that the device reads for them. */
-export interface SignInMail {
-  readonly link: string | null;
-  readonly code: string | null;
-  readonly stopped: boolean;
-}
-
 export type LoginProgress =
   | { readonly step: 'waiting' }
   | { readonly step: 'progress'; readonly stage: string }
@@ -106,9 +93,6 @@ export type LoginProgress =
       readonly url: string;
       readonly automationFailed: boolean;
       readonly reason: AutomationReason | null;
-      /** The sign-in mail the device reads for the person from the subscription's own mailbox (`mail`); null from a
-       *  device that announced no such watch, so nothing is promised that it does not do. */
-      readonly mail: SignInMail | null;
     }
   /** `image` is the relayed picture of this frame, null while it has not arrived (or did not verify). */
   | { readonly step: 'verify'; readonly frame: number; readonly image: VerifyImage | null }
@@ -139,7 +123,6 @@ function fromBody(body: ResponseBody, picture: LoginPicture | null): LoginProgre
         url: body.url,
         automationFailed: body.automation === 'failed',
         reason: body.reason ?? null,
-        mail: null,
       };
     case 'verify':
       return { step: 'verify', frame: body.frame, image: picture?.frame === body.frame ? picture.image : null };
@@ -152,19 +135,11 @@ function fromBody(body: ResponseBody, picture: LoginPicture | null): LoginProgre
 
 /** The state of a login flow (module comment). */
 export function loginProgress(original: RequestView, followUp: RequestView | null): LoginProgress {
-  const all = [...verified(original), ...verified(followUp)];
-  // the relay's mail belongs to the link it follows: it adds to `authorize` and is no state of its own
-  // (`watching` first: the device reads the mailbox; then the link or the code it read, or `watching: false`)
-  const mails = all.map((item) => item.body).filter((body) => body.step === 'mail');
-  const read = mails.filter((body) => body.link !== undefined || body.code !== undefined).at(-1);
-  const stopped = read === undefined && mails.at(-1)?.watching === false;
-  const last = all.filter((item) => item.body.step !== 'mail').at(-1);
-  let fromLast = last === undefined ? null : fromBody(last.body, original.picture ?? null);
-  if (fromLast !== null && fromLast.step === 'authorize' && mails.length > 0)
-    fromLast = { ...fromLast, mail: { link: read?.link ?? null, code: read?.code ?? null, stopped } };
+  const last = [...verified(original), ...verified(followUp)].at(-1);
+  const fromLast = last === undefined ? null : fromBody(last.body, original.picture ?? null);
   if (fromLast !== null && (fromLast.step === 'done' || fromLast.step === 'failed')) return fromLast;
-  const hubEnded = ended(followUp ?? original);
-  if (hubEnded !== null) return hubEnded;
+  const stopped = ended(followUp ?? original);
+  if (stopped !== null) return stopped;
   return fromLast ?? { step: 'waiting' };
 }
 

@@ -80,23 +80,6 @@ def stored(hub: HubFake, user: User, record_id: str) -> Json:
     return cast(Json, parse_json(open_credential(user.cred_keys[1], record, key)))
 
 
-def test_the_next_step_of_a_relay_whose_mail_the_device_reads() -> None:
-    """The authorization link stays named while the device watches the mailbox; once it read the mail the next step
-    says to open the mail's link and send the code."""
-    url = "https://claude.ai/oauth/authorize?x=1"
-    watching = subscriptions._next("r1", {"step": "authorize", "url": url, "mail": {"watching": True}})
-    assert watching is not None
-    assert url in watching
-    assert "subscriptions check --request r1" in watching
-    stopped = subscriptions._next("r1", {"step": "authorize", "url": url, "mail": {"watching": False}})
-    assert stopped is not None
-    assert "stopped reading" in stopped
-    assert url in stopped
-    read = subscriptions._next("r1", {"step": "authorize", "url": url, "mail": {"link": "https://claude.ai/m#a"}})
-    assert read is not None
-    assert "claude login --request r1 --code" in read
-
-
 def test_add_and_login_send_the_subscription_to_a_capable_device(tool: Tool, hub: HubFake, account: User) -> None:
     _org, _wg, device = assign_device(tool, hub, account)
     relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
