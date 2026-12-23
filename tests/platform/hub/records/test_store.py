@@ -761,6 +761,30 @@ def test_no_write_or_read_crosses_an_organization(writer: psycopg.Connection[Any
     assert store.record(writer, foreign.org, stored.record.id) is None
 
 
+def test_a_todo_under_the_id_its_caller_names(writer: psycopg.Connection[Any], scene: Scene) -> None:
+    """A person's to-do keeps the ID its text was sealed under, a session's the ID of its operation: the same ID again
+    is `conflict` (`todo_exists`) and changes neither the list nor the count; `todo` and `open_todos` read by key and
+    answer nothing for another organization."""
+    foreign = make_scene(writer)
+    named, person = uuid7(), uuid7()
+    todo = store.add_todo(writer, scene.org, scene.task, origin="person", by=person, now=NOW, todo_id=named)
+    assert (todo.id, todo.position, todo.created_by) == (named, 1, person)
+    with raises("conflict", "todo_exists"):
+        store.add_todo(writer, scene.org, scene.task, origin="session", session=scene.session, now=NOW, todo_id=named)
+    with raises("conflict", "todo_exists"):
+        store.add_todo(writer, foreign.org, foreign.task, origin="order", now=NOW, todo_id=named)
+    assert [row.id for row in store.todos_of_task(writer, scene.org, scene.task).rows] == [named]
+    assert (store.open_todos(writer, scene.org, scene.task), store.open_todos(writer, foreign.org, foreign.task)) == (
+        1,
+        0,
+    )
+    assert store.todo(writer, scene.org, named) == todo
+    assert store.todo(writer, foreign.org, named) is None
+    assert store.todo(writer, scene.org, uuid7()) is None
+    assert store.open_todos(writer, foreign.org, scene.task) is None
+    assert store.open_todos(writer, scene.org, uuid7()) is None
+
+
 # ------------------------------------------------------------------------------------------------------- reads
 
 
@@ -921,6 +945,8 @@ def test_every_statement_reads_by_key_or_one_index_range(
         store.todos_of_task(explaining, scene.org, scene.task, after=1)
         store.todos_of_pull(explaining, scene.org, scene.repo, NUMBER)
         store.todos_of_pull(explaining, scene.org, scene.repo, NUMBER, before=todo)
+        store.todo(explaining, scene.org, todo)
+        store.open_todos(explaining, scene.org, scene.task)
     statements = {query for query, _ in explaining.plans}
     assert statements == {
         store.COUNT_OPEN,
@@ -945,8 +971,12 @@ def test_every_statement_reads_by_key_or_one_index_range(
         store.TODOS_OF_TASK,
         store.TODOS_OF_PULL,
         store.TODOS_OF_PULL_BEFORE,
+        store.TODO,
+        store.OPEN_TODOS,
     }
     expected = {
+        store.TODO: "task_todo_item_pkey",
+        store.OPEN_TODOS: "task_pkey",
         store.NEXT_POSITION: "task_todo_item_position",
         store.PULL_COUNTS: "core_pull_repo_id_number_key",
         store.RECORDS_OF_PULL: "pull_record_by_pull",
@@ -978,9 +1008,12 @@ def test_every_statement_reads_by_key_or_one_index_range(
 
 
 def test_nothing_but_the_storage_names_the_new_tables() -> None:
-    """With the switches off nothing reads or writes the records: no module of the hub but the storage names the new
-    tables or columns, so every existing path behaves as before (the routes, operations and jobs come with their
-    parts, each behind its switch). The merge assessment of the executor and the stored decision read
+    """With the switches off nothing reads or writes the records: no module of the hub but the storage and the parts
+    of the switch `task_todos` names the new tables or columns, so every existing path behaves as before. The parts of
+    `task_todos` name `open_todos` as a field of their answers (`records/operations.py`, `records/routes.py`,
+    `records/todos.py`) and the booking reads the kept count only while the switch is on (`tasks/completion.py`,
+    `bind`; `tests/platform/hub/operations/test_task_todos.py`); the routes, operations and jobs of the other switches
+    come with their parts, each behind its switch. The merge assessment of the executor and the stored decision read
     `core_pull.open_blockers` and ask it only while the switch `finding_classes` is on (ADR-2294,
     `tests/platform/hub/mergepolicy/test_engine.py`, `tests/platform/hub/evaluation/test_decide.py`)."""
     root = Path(agent_hub.__file__).parent
@@ -993,7 +1026,16 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         for path in root.rglob("*.py")
         if names.search(path.read_text(encoding="utf-8")) and path.parent.name != "migrations"
     )
-    assert found == ["evaluation/decide.py", "mergepolicy/assess.py", "mergepolicy/engine.py", "records/store.py"]
+    assert found == [
+        "evaluation/decide.py",
+        "mergepolicy/assess.py",
+        "mergepolicy/engine.py",
+        "records/operations.py",
+        "records/routes.py",
+        "records/store.py",
+        "records/todos.py",
+        "tasks/completion.py",
+    ]
 
 
 def test_a_review_row_comes_from_a_comment_or_a_record(writer: psycopg.Connection[Any], scene: Scene) -> None:

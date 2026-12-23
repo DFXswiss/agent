@@ -136,6 +136,17 @@
           ],
           "description": "ADR-1594 (the switch tests_in_run_vm): the commands that run tests, which run in a test VM of test.run and never in the development VM of workvm_exec - programs (each a list of words: the program's base name, then the next words that are no option; a word ending in * is a prefix), valued_options (options whose value is the next word) and exempt (words that make a matched command no test run); the runner refuses a workvm_exec of such a command with params_invalid and has no rule of its own; null while the switch is off and absent from an older hub, and then the runner checks nothing; a value the runner cannot read is refused visibly (decision_missing test_rule), never ignored"
         },
+        "question_rule": {
+          "anyOf": [
+            {
+              "$ref": "../guest/objects.json#/$defs/question_rule"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-2194 (the switch work_through, contracts/changes/QUESTION-RULE.md): reasons, the closed list of what only a person can do; the runner refuses a human.question, human.approval or person.request of a main session whose reason is none of them with question_needs_reason, and hands the rule with the start of a main session to a guest of the change WORK-THROUGH, which refuses AskUserQuestion with the same text instead of passing it on; the runner has no rule of its own; null while the switch is off and absent from an older hub, and then nothing is checked and every question passes as before; a value the runner cannot read is handed to no start and logged with each start it concerns (runner.rules question_rule_unusable), never applied as a rule of the device's own; such a session is unchecked until its next start"
+        },
         "run_vm_lifetime": {
           "anyOf": [
             {
@@ -240,6 +251,12 @@
           "minimum": 1,
           "maximum": 2147483647,
           "description": "ADR-1316 P9b (contracts/changes/ADR-1316-P9b.md): the version of the hub's moved-target text rule; a runner that holds another version fetches the rule with GET /v1/device/moved-target-rule and hands it to the main sessions it starts on a guest that applies it; absent from an older hub, and then the runner hands no rule"
+        },
+        "early_stop_rule_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "description": "Pull request #2194 (contracts/changes/EARLY-STOP.md): the version of the hub's early-stop text rule, only while the switch work_through is on; a runner that holds another version fetches the rule with GET /v1/device/early-stop-rule and hands it to the main sessions it starts on a guest that applies it; absent from an older hub and while the switch is off, and then the runner hands no rule"
         },
         "decisions": {
           "type": "object",
@@ -1403,7 +1420,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition"
+              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition; 10 (pull-request-records.md, switch task_todos): the hub also takes task_todo in a registration of task.complete and answers todo with the refusal while the task has open to-dos"
             },
             "subagent_max_depth": {
               "$ref": "../common.json#/$defs/count"

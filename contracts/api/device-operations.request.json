@@ -558,6 +558,30 @@
         "boot_sig": {
           "$ref": "../common.json#/$defs/b64u_64",
           "description": "with handover, exactly then: the device's signature over boot_key, operation_id and session_id (label handover-boot, 04-crypto.md section 4.15f); the hub stores it with the operation and only hands it on, the executor verifies it"
+        },
+        "task_todo": {
+          "type": "object",
+          "description": "for task.todo_list, task.todo_add, task.todo_done and task.todo_drop (pull-request-records.md, switch task_todos), exactly then, and for task.complete to a hub whose device state names limits.api 10 or more: the clear fields the hub answers from (the parameters stay sealed) - after for the list, nothing for an add (the to-do's ID is the operation's ID) or task.complete, todo_id with repo, number and head_sha for a done to-do, todo_id for a drop (denied: only a person drops a to-do)",
+          "properties": {
+            "after": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "todo_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "repo": {
+              "$ref": "../ops/objects.json#/$defs/repo"
+            },
+            "number": {
+              "$ref": "../ops/objects.json#/$defs/number"
+            },
+            "head_sha": {
+              "$ref": "../ops/objects.json#/$defs/sha"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "required": [

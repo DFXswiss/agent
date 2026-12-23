@@ -101,6 +101,9 @@ FACTS: dict[str, Fact] = {
     "person_request": Fact(WITH_TYPE, "ADR-351"),
     "milestone_query": Fact(WITH_TYPE, "ADR-1049"),
     "milestone_link": Fact(WITH_TYPE, "ADR-1049"),
+    # pull-request-records.md: the to-do types carry it; a `task.complete` of a runner before hub API 10 leaves it out
+    # and is answered as before (the hub's own booking holds such a task while a to-do is open)
+    "task_todo": Fact(WITH_TYPE, "pull-request-records"),
     "label_ci": Fact(
         OUTDATED,
         "ADR-983",
