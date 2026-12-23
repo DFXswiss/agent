@@ -426,6 +426,19 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # the guest's own link to the hub (ML-06, 20261223113814_guest_link): its enrollment and its end happen once and
+        # are kept, the hash of the single-use code never; the newest health report is a moving figure the next one
+        # carries again, so a report calls no trigger function; the hub deletes no row
+        "guest_link": (
+            Kept(
+                DEVICE,
+                ("id",),
+                excluded=("enroll_hash",),
+                watched=("enrolled_at", "ended_at", "end_reason"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
         # the CI checks the hub placed on a device with room (ML-20, 20261222190103_ci_placement): the table is the only
         # record of where a check ran, so a changed target, state or cancel is kept; the hub deletes no row; the claim's
         # time a refusal or cancel after it clears and the placement's time and VM size a placement anew overwrites
@@ -693,6 +706,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # a look at a request in the merge queue moves only `looked_at` (20261219035921_merge_request_enqueued)
         "merge_request": (Kept(WG, ("id",), bumped=("looked_at",)),),
         "merge_freeze": (Kept(ORG, ("org_id",)),),
+        # a start of heavy checks as a platform action (20261223180000_ci_start): ended once, never deleted
+        "ci_start": (Kept(WG, ("id",)),),
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),
