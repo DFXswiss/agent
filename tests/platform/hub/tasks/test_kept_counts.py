@@ -2,7 +2,11 @@
 real PostgreSQL: the marks of every write, the backfill, the fold, the read's correction by the tasks marked since the
 last round, parallel writers, a write during a backfill, a crash and its resume, the drift check and the state route.
 After every scenario the kept counts equal a fresh full count of the workgroup, and every counter request answers what
-the present read of every task answers."""
+the present read of every task answers.
+
+Part 2 (#2239): the counts per person and per topic answer `assignee`, `topic`, `mine=1` and `people=1`, each alone;
+the scene gives the reader tasks of its own and of two agents of its own, so `mine=1` and `people=1` meet tasks whose
+owner and person are both the reader's."""
 
 from __future__ import annotations
 
@@ -19,12 +23,17 @@ import pytest
 from agent_hub.db.pool import transaction
 from agent_hub.http import limits
 from agent_hub.tasks import days, kept
+from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks import query_cost_scene as large
 from tests.platform.hub.tasks.support import Desk
 
 TASKS = large.LINKS + 1
 """The fewest tasks of the seeded scene: its hub task links to the next `LINKS` tasks."""
+PERSON = large.person_id(3)
+"""A seeded person of the scene with tasks of its own and as person of others."""
+TOPIC = large.topic_id(5)
+"""A seeded topic of the scene."""
 QUERIES = (
     "",
     "state=closed",
@@ -43,11 +52,44 @@ QUERIES = (
     "tz=Asia/Kathmandu",
     "tz=America/St_Johns",
     "people=1",
+    "assignee=none",
+    "topic=none",
+    "mine=1",
+    f"assignee={PERSON}",
+    f"topic={TOPIC}",
+    f"assignee={PERSON}&status=todo&work_state=waiting",
+    f"topic={TOPIC}&state=closed&tz=Asia/Kathmandu",
+    "mine=1&situation=todo",
+    "mine=1&tz=America/St_Johns",
+    "people=1&status=todo&urgency=high",
+    "people=1&state=idle",
+    "people=1&situation=todo",
+    "people=1&overview=waiting",
+    "people=1&work_state=merge",
 )
 """Counter requests the kept counts answer: every filter of the key, the reader's day in zones a quarter hour, half an
-hour and a whole hour off UTC, and `people`."""
-PRESENT = ("assignee=none", "topic=none", "mine=1", "group=status")
-"""Counter requests the present read answers (a person, a topic, the caller's own tasks, a grouping)."""
+hour and a whole hour off UTC, a person, a topic, the caller's own tasks (each alone), and `people`."""
+PRESENT = (
+    "group=status",
+    f"assignee={PERSON}&topic={TOPIC}",
+    f"mine=1&topic={TOPIC}",
+    "mine=1&assignee=none",
+    f"people=1&assignee={PERSON}",
+    "people=1&mine=1",
+)
+"""Counter requests the present read answers, wholly or in part: a grouping, and two of a person, a topic, the caller's
+own tasks and `people` at once (ADR-108 section 1b, part 2)."""
+
+
+def _expected(query: str, kept_used: bool) -> list[bool]:
+    """Which reads of the kept counts a request makes (`used`): the counters when it has no grouping and at most one of
+    a person, a topic and `mine=1`; `people` when it asks for it without any of them."""
+    params = dict(part.split("=", 1) for part in query.split("&") if part)
+    dims = sum(name in params for name in ("assignee", "topic", "mine"))
+    found = [kept_used] if "group" not in params and dims <= 1 else []
+    if params.get("people") == "1" and dims == 0:
+        found.append(kept_used)
+    return found
 
 
 def _context(desk: Desk) -> Any:
@@ -56,17 +98,23 @@ def _context(desk: Desk) -> Any:
 
 @pytest.fixture
 def used(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
-    """Whether each counter request was answered from the kept counts (True) or by the present read (False)."""
+    """Whether each read of a counter request was answered from the kept counts (True) or by the present read
+    (False): the counters (`kept.counted_rows`), and `people` (`kept.counted_people`) after them."""
     found: list[bool] = []
-    original = kept.counted_rows
+    for name in READS:
+        original = getattr(kept, name, None)
 
-    def spy(*args: Any, **options: Any) -> Any:
-        rows = original(*args, **options)
-        found.append(rows is not None)
-        return rows
+        def spy(*args: Any, _original: Any = original, **options: Any) -> Any:
+            rows = _original(*args, **options)
+            found.append(rows is not None)
+            return rows
 
-    monkeypatch.setattr(kept, "counted_rows", spy)
+        monkeypatch.setattr(kept, name, spy, raising=False)
     return found
+
+
+READS = ("counted_rows", "counted_people")
+"""The reads of the kept counts a counter request makes."""
 
 
 @pytest.fixture(autouse=True)
@@ -82,6 +130,7 @@ def scene(desk: Desk) -> Desk:
     response = desk.create(desk.scene.writer)
     assert response.status_code == 200, response.text
     large.seed(desk, response.json()["task"]["task_id"], TASKS)
+    _reader_owns(desk)
     now = _context(desk).clock()
     starts = [days.start_of(days.DAY, now, days.zone_of(zone)) for zone in ("UTC", "Europe/Zurich", "Asia/Kathmandu")]
     offsets = [timedelta(0), timedelta(microseconds=-1), timedelta(minutes=7), timedelta(hours=-3)]
@@ -95,6 +144,38 @@ def scene(desk: Desk) -> Desk:
     return desk
 
 
+def _reader_owns(desk: Desk) -> list[UUID]:
+    """Two agents of the reader, and tasks the reader, its agents or both own or are the person of: some owned by the
+    reader with an agent of the reader as person, some owned by an agent with the reader as person, some owned and
+    assigned by the same agent. `mine=1` counts each of them once, and `people=1` counts each for the reader."""
+    reader = UUID(desk.scene.reader.id)
+    agents = [stored_agent(desk.hub, reader).agent_id for _ in range(2)]
+    desk.execute(
+        "UPDATE hub.task SET owner_id = %s, assignee_id = %s WHERE number %% 13 = 3 AND number > %s",
+        reader,
+        agents[0],
+        large.FIRST_NUMBER,
+    )
+    desk.execute(
+        "UPDATE hub.task SET owner_id = %s, assignee_id = %s WHERE number %% 13 = 4 AND number > %s",
+        agents[1],
+        reader,
+        large.FIRST_NUMBER,
+    )
+    desk.execute(
+        "UPDATE hub.task SET owner_id = %s, assignee_id = %s WHERE number %% 13 = 5 AND number > %s",
+        agents[0],
+        agents[0],
+        large.FIRST_NUMBER,
+    )
+    desk.execute(
+        "UPDATE hub.task SET owner_id = %s, assignee_id = NULL WHERE number %% 13 = 6 AND number > %s",
+        agents[1],
+        large.FIRST_NUMBER,
+    )
+    return agents
+
+
 def _counts(desk: Desk, query: str, route: str = "org") -> dict[str, Any]:
     base = f"/v1/orgs/{desk.org}/tasks/counts" if route == "org" else "/v1/me/tasks/counts"
     response = desk.scene.reader.browser.get(f"{base}?{query}" if query else base)
@@ -105,7 +186,8 @@ def _counts(desk: Desk, query: str, route: str = "org") -> dict[str, Any]:
 def _present(desk: Desk, monkeypatch: pytest.MonkeyPatch, query: str, route: str = "org") -> dict[str, Any]:
     """The answer of the present read of every task, for the same request."""
     with monkeypatch.context() as patched:
-        patched.setattr(kept, "counted_rows", lambda *_args, **_options: None)
+        for name in READS:
+            patched.setattr(kept, name, lambda *_args, **_options: None, raising=False)
         return _counts(desk, query, route)
 
 
@@ -131,14 +213,10 @@ def _exact(desk: Desk) -> None:
 
 def _same(desk: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool], *, kept_used: bool) -> None:
     for route in ("org", "me"):
-        for query in QUERIES:
+        for query in (*QUERIES, *PRESENT):
             used.clear()
             assert _counts(desk, query, route) == _present(desk, monkeypatch, query, route), (route, query)
-            assert used == [kept_used], (route, query, used)
-        for query in PRESENT:
-            used.clear()
-            assert _counts(desk, query, route) == _present(desk, monkeypatch, query, route), (route, query)
-            assert used == [], (route, query, used)
+            assert used == _expected(query, kept_used), (route, query, used)
 
 
 def test_a_building_workgroup_takes_the_present_read_and_a_ready_one_the_kept_counts(
@@ -170,6 +248,13 @@ def _writes(desk: Desk) -> list[str]:
         " subagents_total, subagents_active, updated_at) SELECT t.id, t.org_id, t.wg_id, t.owner_id, 'working',"
         " 'queued', now(), 1, 0, 0, now() FROM hub.task t WHERE t.number %% 11 = 0 AND t.number %% 2 = 0"
         " ON CONFLICT (task_id) DO NOTHING",
+        # part 2: the person, the topic and the owner
+        "UPDATE hub.task SET assignee_id = NULL WHERE number %% 43 = 9",
+        f"UPDATE hub.task SET assignee_id = '{large.person_id(7)}' WHERE number %% 47 = 10",
+        f"UPDATE hub.task SET assignee_id = '{desk.scene.reader.id}' WHERE number %% 67 = 14",
+        "UPDATE hub.task SET topic_id = NULL WHERE number %% 53 = 11",
+        f"UPDATE hub.task SET topic_id = '{TOPIC}' WHERE number %% 59 = 12",
+        f"UPDATE hub.task SET owner_id = '{PERSON}' WHERE number %% 61 = 13",
     ]
 
 
@@ -230,6 +315,99 @@ def test_an_update_that_changes_no_counted_property_leaves_no_mark(scene: Desk) 
     assert attention_mark > mark
 
 
+def test_a_change_of_the_person_the_topic_or_the_owner_marks_the_task(scene: Desk) -> None:
+    """Part 2: `task_zcount_mark` also marks a change of `assignee_id`, `topic_id` or `owner_id`, and not a write of
+    the same value."""
+    _settle(scene)
+    task = large.task_id(2)
+    for column, value in (("assignee_id", PERSON), ("topic_id", TOPIC), ("owner_id", large.person_id(8))):
+        scene.execute(f"UPDATE hub.task SET {column} = %s WHERE id = %s", value, task)
+        scene.execute("UPDATE hub.task SET count_xid = NULL WHERE id = %s", task)
+        scene.execute(f"UPDATE hub.task SET {column} = {column} WHERE id = %s", task)
+        assert scene.rows("SELECT count_xid FROM hub.task WHERE id = %s", task) == [(None,)], column
+        other = large.person_id(9) if column != "topic_id" else large.topic_id(9)
+        scene.execute(f"UPDATE hub.task SET {column} = %s WHERE id = %s", other, task)
+        assert scene.rows("SELECT count_xid FROM hub.task WHERE id = %s", task)[0][0] is not None, column
+
+
+def test_an_agent_confirmed_later_counts_for_its_user_at_once(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """An agent gets its user when it is confirmed (`agent_hub.agents.store`), which marks no task. The kept counts
+    keep the IDs as stored and read an agent as its user in the request's statement, so `mine=1` and `people=1` count
+    the agent's tasks for its user from the moment of the confirmation, without a fold."""
+    agent = stored_agent(scene.hub, state="open")
+    scene.execute(
+        "UPDATE hub.task SET owner_id = %s, assignee_id = NULL WHERE number %% 17 = 9 AND number > %s",
+        agent.agent_id,
+        large.FIRST_NUMBER,
+    )
+    _settle(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+    scene.execute("UPDATE hub.agent SET user_id = %s, state = 'confirmed' WHERE id = %s", scene.scene.reader.id, agent.agent_id)
+    _same(scene, monkeypatch, used, kept_used=True)
+    _exact(scene)
+
+
+def test_counts_per_person_cover_only_the_workgroups_the_caller_reads(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """ADR-906 invariant 2: the tasks of a workgroup the reader cannot read are neither counted nor is their person
+    named, by `people=1`, `assignee`, `topic` or `mine=1`, on the org route and across orgs."""
+    other = new_id()
+    stranger = large.person_id(24)
+    scene.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", other, scene.org)
+    scene.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number,"
+        " status, urgency, assignee_id, topic_id, model_consent) SELECT gen_random_uuid(), t.org_id, %s, %s, t.state,"
+        " t.created_at, t.state_at, t.last_activity_at, t.number + 900000, t.status, t.urgency, %s, %s,"
+        " t.model_consent FROM hub.task t WHERE t.wg_id = %s AND t.number %% 9 = 0",
+        other,
+        stranger,
+        scene.scene.reader.id,
+        TOPIC,
+        scene.wg,
+    )
+    _settle(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+    for route in ("org", "me"):
+        named = {row["person_id"] for row in _counts(scene, "people=1", route)["people"]["items"]}
+        assert stranger not in named, route
+
+
+def test_a_drift_of_the_counts_per_person_is_found(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The drift check compares every dimension: a count per person written by hand is found and counted again."""
+    _settle(scene)
+    scene.execute("UPDATE hub.task_count_wg SET checked_at = NULL WHERE wg_id = %s", scene.wg)
+    scene.execute(
+        "UPDATE hub.task_count_by SET tasks = tasks + 2 WHERE wg_id = %s AND dim = 'subject' AND tasks > 0", scene.wg
+    )
+    assert kept.check(_context(scene)) == UUID(scene.wg)
+    assert "tasks.counts_drift" in caplog.text
+    _settle(scene)
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+
+
+def test_the_rebuild_of_projections_leaves_the_kept_counts_alone() -> None:
+    """No rebuilder reads or writes the kept counts, and a lock of them would stop the job for the time of a rebuild
+    (ADR-108 section 1b, part 2): the rebuild neither locks nor digests them."""
+    from agent_hub.backup import rebuild
+
+    tables = {
+        "task_count",
+        "task_count_closed",
+        "task_count_key",
+        "task_count_wg",
+        "task_count_job",
+        "task_count_by",
+        "task_count_by_closed",
+    }
+    assert tables <= rebuild.NOT_PROJECTED
+
+
 def _writer(desk: Desk, number: int, rounds: int, failures: list[BaseException]) -> Callable[[], None]:
     def write() -> None:
         try:
@@ -238,9 +416,11 @@ def _writer(desk: Desk, number: int, rounds: int, failures: list[BaseException])
                     connection.execute(
                         "UPDATE hub.task SET status = (ARRAY['todo', 'inProgress', 'completed'])"
                         "[1 + (%s + number) %% 3],"
-                        " urgency = (ARRAY['low', 'normal', 'high', 'urgent'])[1 + (%s * number) %% 4]"
+                        " urgency = (ARRAY['low', 'normal', 'high', 'urgent'])[1 + (%s * number) %% 4],"
+                        " assignee_id = (ARRAY[%s, %s, NULL]::uuid[])[1 + (%s + number) %% 3],"
+                        " topic_id = (ARRAY[%s, NULL]::uuid[])[1 + (%s + number) %% 2]"
                         " WHERE number %% 7 = %s",
-                        (step, step, number),
+                        (step, step, PERSON, desk.scene.reader.id, step, TOPIC, step, number),
                     )
                     connection.execute(
                         "UPDATE hub.task_attention a SET since = now(), category = CASE WHEN a.category = 'done'"
