@@ -2843,6 +2843,7 @@ Deltas of different subscriptions are not merged.
   (`credentials.acting.writing_owner`, ADR-636; else that read is skipped as `owner_gone`) -, and reports the ended ones to
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task.
+  With the hub's switch `rounds_from_hub` on (ADR-2032), a due pull request whose merge (with GitHub's time) or open state the hub served to this daemon's conflict watch is taken from there until the hub's `served_until` instead of being read; a close is always read at GitHub.
   A merged one carries its A38 review facts at the merged head (`reviews`, ADR-1153): `unread` until the hub's answer
   asked for them (`read_reviews`) and the device read them with the same identity after that report, both `none` for a
   base whose rule asks no A38 reviews; the hub names the session that gets the instruction of a merge obligation

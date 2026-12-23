@@ -461,6 +461,7 @@ covers that.
   - Kind: schedule, rank, admit, choose, threshold
   - Where: `src/agent_runner/contexts/outcomes.py` `WORK` (66), `due` (120), `_read` (142), `_links` (210), `_store_answer` (251), `round` (308); `src/agent_runner/contexts/tasks.py` `loop` (72)
   - Decides: which pull requests are read at GitHub and when (every 5 min, each at most every 15 min, 20 per round, oldest check first, never while a session of the task works here), with whose identity and whether that person may still act, and when a task's reports end.
+    Since 2026-12-23 (#2262) a due pull request whose state the hub served with `served_until` is not read until that time; the hub decides it (`served_outcome`).
   - Package: WP-28
 - ID: CT-38
   - Risk: high
