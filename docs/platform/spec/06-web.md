@@ -294,6 +294,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - filters repository, state, age and "No task" (while no person is chosen), orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `osort`), "Load more" and "Load all" over pages of 50
     - then the workgroup's list of linked pull requests (`#list`, "Linked to tasks of {wg}") with search, filters, orders, every row with its actions, "Load more" and "Load all"; the merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
     - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md) and of the list of every open pull request; `/o/:org/pulls/repos` leads to `#repos`, query kept
+    - volume: the page stacks heavy rows, so each of its four lists of pull requests (the feature and the release list of `#open`, `#list` and `#obligations`) renders at most two pages of 25 at once, its window moved by the list's controls
+    - `ONE_PAGE_MAX_ROWS` = 50 (`onePage.ts`; ADR-086 §1 "Weight, not only rows"): with windows of 200 and 100 (`PULLS_MAX_ROWS`) the volume gate measured 7 976 elements on `/o/:org/pulls`, over the page budget of 6 000 (KOR-35); with 50, 5 089
     - age filter: while the feature `pulls_age_filter` is also on, the filter "Age" (All, > 24h, > 3d, > 7d; the segmented control, `age.tsx`) stands beside "Responsible person" (ADR-1516 section 11)
     - the chosen age stands in the address as `?age=` (`24h`, `3d`, `7d`; the former `stale` reads as `24h`), goes with the links between the pages and reaches every read of the page as the query `age` (contracts/changes/PULLS-AGE-FILTER.md)
     - the list of every open pull request (`#open`) takes the chosen age for its rows and totals, and its own filter "Age" (`oage`) is not shown while the feature is on
@@ -3477,7 +3479,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - **Volume** (ADR-086 §1): the rows of the full list and of the tab are windowed lists (lists `pulls` and `task.pulls`,
   rows added per move; only rendered rows read their state) over the hub's cursor pages
   ("Load more"); the landing page renders ten.
-  The tab renders at most 200 rows, and the full list at most 100, since a pull request row is heavy (`PULLS_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 175 rows measured 6 515 elements, over the page budget of 6 000 (KOR-35).
+  The tab renders at most 200 rows, and the full list on a page of its own (`.../pulls/all` while the feature `pulls_one_page` is off) at most 100, since a pull request row is heavy (`PULLS_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 175 rows measured 6 515 elements, over the page budget of 6 000 (KOR-35).
+  On the one page `/o/:org/pulls` the list stands with the other heavy lists of the page, so there it renders at most 50 rows, as does the list of the merged ones (`ONE_PAGE_MAX_ROWS`, route `/o/:org/pulls` above): with 100 the volume gate measured 7 976 elements, with 50 it measured 5 089.
   A situation-view entry names at most 3 links of its task and counts the rest of the hub's `pr_links`
   with a link to the task's tab; the task choice of "Paste a pull-request address" offers the first page of the workgroup's tasks (50).
 - Test IDs: `pulls.screen`, `pulls.level`, `pulls.item` (`data-pull`, `data-state`, `data-conflict`), `pulls.state`
@@ -5504,6 +5507,67 @@ The parts are `web/src/ui/screens/work-config/` and their reads and writes `web/
   nothing of them is read.
   A reader whose verified log gives no right on the organization's scope sees no entry and, at the address, that the
   configuration is open to members only; nothing is read.
+
+### 12.1e The settings of a topic (WM-19b; [ADR-906](../adr/906-work-management.md) §§1, 2, 10)
+
+The view "Settings" of a topic's shell, `/o/:org/topics/:topic/settings`, the last of its views (`order` 90), with
+the full list of the topic's types `/o/:org/topics/:topic/settings/types`, a route of the feature `work_management`
+that the shell frames like a view.
+The parts are `web/src/ui/screens/topic-settings/` and their reads and writes `web/src/core/work/topic-settings.ts`.
+
+- **What it shows.**
+  The workflow the topic uses: the built-in one in a sentence, or an own one by its sealed name with the hub's numbers
+  of its live statuses and transitions.
+  The key: the prefix with which the tasks of the topic are named once the numbers are started (`PAY-1`), the former
+  prefixes that still lead to them, "no prefix yet", or that the prefix cannot be read in this browser; and whether the
+  numbers of the keys are started, with the time.
+  The key is the newest `topic.key` body in its contract, as the agent tool (`taskkeys.topic_keys`, `taskkeys.fits`)
+  and the sidebar read it: a newer body out of form is passed over.
+  An event this browser cannot open after the last one in form makes the prefix unreadable here and in the agent tool;
+  the sidebar takes only events it could check and so still shows the older prefix (its rule, older than WM-19b).
+  The workflow without a readable name is said in a sentence of its own (a name that cannot be opened here, or none).
+  The types the topic offers: its own list in its order, a hidden entry marked "Hidden" and an archived own type
+  "Archived", or, for a topic without a list of its own, the five built-in types and every live own type, said in a
+  sentence; a list whose offered entries are all own types archived since is said to offer like no list, as the hub
+  takes it; the first ten with "Show all {n}" to the full list, which shows every entry with a search over the names
+  (calm pages C3, C4).
+- **What an admin does.**
+  "Set a prefix" / "Change the prefix" opens the one dialog (`Sheet`) with the prefix field: a capital letter, then up to
+  nine capital letters or digits, typed in any case and stored in capitals; a prefix another topic holds now or held
+  before is refused in words (a key would lead to two topics), as the agent tool refuses it.
+  A type's row menu offers "Hide" or "Offer", "Move up" and "Move down"; "Add a type" opens a dialog with the types the
+  list does not name yet (the built-in ones and the live own ones), added at the end, offered.
+  Each change stores the whole list (`PUT /v1/orgs/{org}/topics/{topic}/types`, every stored entry named), built from
+  the list the hub holds right before the write: the list is read again - for a topic without a list also the
+  organization's issue types, whose live own types the first list starts from (the default one) -, the action is
+  applied by its type, never by a place of the page's earlier read, and it is refused in words ("changed meanwhile")
+  when the type is no longer in the list or the action no longer applies.
+  The hub keeps no version of the list, so a write landing between that read and the page's write is still lost; only
+  a version on the hub route closes that window (a hub follow-up).
+  A type is not hidden when no offered entry the hub counts would remain: a built-in type or a live own type.
+  The change of the workflow and the start of the numbers are not offered: the hub answers both over 100 ms
+  (hub-call inventory `V-PR2182`, `V-PR2182-b`), so they stay the agent tool's until its repair.
+  A member reads the view and is told that only an admin changes a topic's settings.
+- **The writes.**
+  The prefix is the sealed `topic.key` of the topic (`{key, former_keys}`) through the reader's client: the topic's newest
+  key is read first and taken as above (the newest body in form), the old prefix becomes the newest former one (at most ten kept), and a key this browser cannot open
+  is refused in words of its own, never replaced.
+- **The reads.**
+  The topic's work state (`GET /v1/orgs/{org}/topics/{topic}/work`), the facts of its workflow
+  (`GET /v1/orgs/{org}/workflows/{workflow}`), its list (`GET /v1/orgs/{org}/topics/{topic}/types`) and the
+  organization's issue types, with every name of the workflows, the own types and the topics' keys read to the start, at
+  every visit and after every write, and the list (without a list also the issue types) once more right before each
+  change of the list; a failed read is said by the calm read state with "Reload", a failed re-read above
+  the settings of the earlier read, which stay.
+- **Focus and announcements.**
+  As on the pages of §12.1c: what an action did is said in a line above the lists, which takes the focus only where the
+  focus fell to the page's body until the read after the action answered (a move, a refusal of a move, and the add of
+  the last type there was to add, after which "Add a type" goes); the actions computed from the rows wait from the read
+  before the write until that read; the rows' menus open above where below they would be covered (`flipUp`).
+- **The switch** (invariants 10 and 11).
+  Off, and on a hub from before it, the view is not offered, its address and the full list are the not-found page and
+  nothing of them is read; a reader whose verified log gives no right on the organization's scope is told that the
+  configuration is open to members only, and nothing is read.
 
 ### 12.2 Performance budget
 
