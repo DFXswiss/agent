@@ -54,6 +54,7 @@ import {
 import { actor, seed, T0 } from '../core/log/world';
 import { mount } from './chat-world';
 import { names } from './org-world';
+import { addresses } from './addresses-world';
 
 const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
 
@@ -661,7 +662,10 @@ describe('a subscription that does not verify (ADR-082 section 9.14, the inciden
     toggle(workspace, true);
     const broken = account(id(1));
     expect(broken).toHaveAttribute('data-usable', 'unverifiable');
-    expect(broken).toHaveTextContent('Abo (nicht prüfbar)');
+    // never named by what it claims: its title says that its address cannot be read, with its ID and the repair
+    expect(within(broken).getByTestId('subscriptions.account.title')).toHaveTextContent(
+      `Adresse nicht lesbar: das Abo lässt sich nicht prüfen (Abo ${id(1)}) – melde es neu an.`,
+    );
     expect(broken).not.toHaveTextContent('Team');
     expect(within(broken).queryByTestId('subscriptions.account.state')).toBeNull();
     expect(within(broken).getByTestId('subscriptions.unverifiable')).toHaveAttribute('data-code', 'author_not_writer');
@@ -678,7 +682,7 @@ describe('a subscription that does not verify (ADR-082 section 9.14, the inciden
     expect(broken.textContent?.split('nicht prüfbar (author_not_writer)')).toHaveLength(2);
     // the (i) of the category's figure names it among the ones left out
     fireEvent.click(within(workspace).getByTestId('subscriptions.section.why'));
-    expect(document.body).toHaveTextContent('Abo (nicht prüfbar) – nicht prüfbar: nie nutzbar');
+    expect(document.body).toHaveTextContent(`(Abo ${id(1)}) – melde es neu an. – nicht prüfbar: nie nutzbar`);
   });
 });
 
@@ -1271,41 +1275,47 @@ describe('the page', () => {
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
   });
 
-  it('names the address of an own record on the landing page, and nothing for one that names none', async () => {
+  it('titles an own record on the landing page with its address, and one that names none says so', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions?list=1');
     await waitFor(() => expect(screen.getAllByTestId('subscriptions.list.row').length).toBeGreaterThan(0));
     const row = (key: string) => tableRow(key)!;
-    const email = (key: string) => row(key).querySelector('[data-testid="subscriptions.row.email"]');
-    // the row "own sessions" with the address of its account
-    await waitFor(() => expect(email(id(2))).toHaveTextContent('claude@example.com'));
-    // Beta needs a login and its record names no address: no placeholder, and never the address of another record
-    // of the same user (every other one names `claude@example.com`)
-    await waitFor(() => expect(row(id(4))).toHaveTextContent('Beta'));
+    const title = (key: string) => row(key).querySelector('[data-testid="subscriptions.row.name"]');
+    const detail = (key: string) => row(key).querySelector('[data-testid="subscriptions.row.detail"]');
+    // the row of the own sessions: its address, "own sessions" as its second line
+    await waitFor(() => expect(title(id(2))).toHaveTextContent(/^claude@example\.com$/));
+    expect(detail(id(2))).toHaveTextContent('own sessions');
+    // Beta needs a login and its record names no address: it says exactly that with its ID and the repair, never
+    // the address of another record of the same user (every other one names `claude@example.com`)
+    await waitFor(() => expect(detail(id(4))).toHaveTextContent('Beta'));
     expect(row(id(4)).dataset.status).toBe('login_needed');
-    expect(email(id(4))).toBeNull();
+    expect(title(id(4))).toHaveTextContent(
+      `No address stored (subscription ${id(4)}) – log the subscription in again, which stores its account's address.`,
+    );
     expect(row(id(4))).not.toHaveTextContent('claude@example.com');
-    expect(document.body).not.toHaveTextContent(/e-mail unknown/i);
-    // one that does not verify says nothing of its address
-    expect(email(id(7))).toBeNull();
+    expect(document.body).not.toHaveTextContent(/Name not known yet/);
+    // one that does not verify is not named by what it claims
+    expect(title(id(7))).toHaveTextContent('Address cannot be read');
   });
 
-  it('names the address of every opened record, and nothing for one that names none', async () => {
+  it('titles every opened record with its address, and one that names none says so', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions/all');
     await openedSections();
     toggle(category('workspace'), true);
     toggle(category('view'), true);
-    const email = (key: string) => within(account(key)).queryByTestId('subscriptions.account.email');
-    // the own subscription with the address of its account
-    expect(email(id(2))).toHaveTextContent('claude@example.com');
-    // a record that names none (one needing a login, a setup token): nothing, never another record's address
-    expect(email(id(4))).toBeNull();
-    expect(email(id(3))).toBeNull();
+    const title = (key: string) => within(account(key)).getByTestId('subscriptions.account.title');
+    const detail = (key: string) => within(account(key)).queryByTestId('subscriptions.account.detail');
+    // the own subscription: its address, its use beside it
+    expect(title(id(2))).toHaveTextContent(/^claude@example\.com$/);
+    expect(detail(id(2))).toHaveTextContent('own sessions');
+    // a record that names none (one needing a login, a setup token): that fact with its ID, never another's address
+    expect(title(id(4))).toHaveTextContent(`No address stored (subscription ${id(4)})`);
+    expect(title(id(3))).toHaveTextContent(`No address stored (subscription ${id(3)})`);
     expect(within(account(id(4))).getByTestId('subscriptions.account.toggle')).not.toHaveTextContent('@');
-    expect(document.body).not.toHaveTextContent(/e-mail unknown/i);
+    expect(document.body).not.toHaveTextContent(/Name not known yet/);
     // one that does not verify says nothing of its address
-    expect(email(id(7))).toBeNull();
+    expect(title(id(7))).toHaveTextContent('Address cannot be read');
   });
 
   it('shows on its levels everything the removed table showed, and "Log in now"', async () => {
@@ -1320,7 +1330,7 @@ describe('the page', () => {
         .queryAllByTestId(/^subscriptions\.account\.fact\./)
         .map((found) => [found.dataset.testid!.slice('subscriptions.account.fact.'.length), found.textContent]);
     const own = within(account(id(2)));
-    expect(own.getByTestId('subscriptions.account.toggle')).toHaveTextContent('own sessions claude@example.com');
+    expect(own.getByTestId('subscriptions.account.toggle')).toHaveTextContent('claude@example.com own sessions');
     expect(facts(id(2))).toEqual([
       ['status', 'logged in'],
       ['note', '—'],
@@ -1442,7 +1452,8 @@ describe('the page', () => {
     toggle(workspace, true);
     expect(shownKeys()).toEqual([id(1)]);
     const why = explain(within(workspace).getByTestId('subscriptions.section.why'));
-    expect(texts(why, 'subscriptions.why.item')).toEqual(['Ada: 50%']);
+    // every subscription by its address (owner order of 2026-12-23)
+    expect(texts(why, 'subscriptions.why.item')).toEqual(['claude@example.com: 50%']);
   });
 
   it("lists the subscriptions of other owners apart with the hub's figures and links the own use to Who used how much (ADR-703, E-61)", async () => {
@@ -1523,8 +1534,10 @@ describe('the page', () => {
     // the own record's item with the reading the hub's row of it comes from
     both.subscriptions = [item(1, { reading: listedReading(found, id(1)) })];
     summary(t, found);
-    // the organization's member list names the owner (ADR-754)
+    // the organization's member list names the owner (ADR-754) - no longer the title of a row; the owner sealed the
+    // address of the organization share for the members (owner order of 2026-12-23), the pool's is not stored yet
     names(t as never, { [t.ada.id]: 'Ada' });
+    addresses(t.store, t.org, { [id(71)]: ['team-71@example.com', t.ada.id] });
     mount(t, ALL, '/subscriptions/all');
     await openedSections();
     const workspace = category('workspace');
@@ -1554,41 +1567,38 @@ describe('the page', () => {
         .map((found) => found.dataset.key),
     ).toEqual([id(71), id(70)]);
     expect(within(account(id(1))).getByTestId('subscriptions.account.toggle')).toHaveTextContent('Team');
-    // an organization share: its owner's member name of that organization; its ID is not on the page but behind the
-    // copy control beside the name (ADR-796, C9)
+    // an organization share: its address, never its owner's name; its ID is not on the page but behind the copy
+    // control beside the title (ADR-796, C9)
     const owned = within(account(id(71)));
     await waitFor(() =>
-      expect(owned.getByTestId('subscriptions.account.toggle')).toHaveTextContent(/^▶Subscription of Ada$/),
+      expect(owned.getByTestId('subscriptions.account.toggle')).toHaveTextContent(/^▶team-71@example\.com$/),
     );
+    expect(screen.getByTestId('subscriptions.sections')).not.toHaveTextContent('Subscription of');
     const copy = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: copy }, configurable: true });
-    fireEvent.click(owned.getByRole('button', { name: 'Copy the ID of Subscription of Ada' }));
+    fireEvent.click(owned.getByRole('button', { name: 'Copy the ID of team-71@example.com' }));
     await waitFor(() => expect(copy).toHaveBeenCalledWith(id(71)));
     expect(await owned.findByText('ID copied')).toBeVisible();
-    expect(screen.getByTestId('subscriptions.sections')).not.toHaveTextContent(id(71));
-    // the accessible name of its bar keeps the ID, so a screen reader tells several shared ones apart
-    expect(owned.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(`Subscription of Ada (ID: ${id(71)})`);
-    // its (i) and the (i) of the total name it alike (ADR-754: one name per row on the page), without the ID: the
-    // total's line of it hands the ID out by its copy control
+    expect(owned.getByTestId('subscriptions.account.bar')).toHaveAccessibleName('team-71@example.com');
+    // its (i) and the (i) of the total name it alike, by its address
     fireEvent.click(owned.getByTestId('subscriptions.account.why'));
     const sheet = screen.getByTestId('subscriptions.account.why.sheet');
-    expect(sheet).toHaveTextContent('Subscription of Ada');
+    expect(sheet).toHaveTextContent('team-71@example.com');
     expect(sheet).not.toHaveTextContent(id(71));
     fireEvent.click(screen.getByTestId('subscriptions.account.why.close'));
     fireEvent.click(within(workspace).getByTestId('subscriptions.section.why'));
     const total = screen.getByTestId('subscriptions.section.why.sheet');
-    expect(total).toHaveTextContent('Subscription of Ada');
+    expect(total).toHaveTextContent('team-71@example.com');
     expect(total).not.toHaveTextContent(id(71));
-    expect(total).not.toHaveTextContent(id(70));
-    expect(within(total).getByRole('button', { name: 'Copy the ID of Subscription of Ada' })).toBeInTheDocument();
-    expect(within(total).getByRole('button', { name: 'Copy the ID of Shared subscription' })).toBeInTheDocument();
+    expect(within(total).getByRole('button', { name: 'Copy the ID of team-71@example.com' })).toBeInTheDocument();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     const pooled = within(account(id(70)));
-    // the operator's pool: a sentence, never its owner; its ID behind the copy control (ADR-073, ADR-796)
-    expect(pooled.getByTestId('subscriptions.account.toggle')).toHaveTextContent(/^▶Shared subscription$/);
-    expect(pooled.getByRole('button', { name: 'Copy the ID of Shared subscription' })).toBeInTheDocument();
-    // the accessible name of the bar names it with its whole ID, so several shared ones stay apart
-    expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(`Shared subscription (ID: ${id(70)})`);
+    // the operator's pool without a stored address: exactly that, with its ID and the step that works - never a name;
+    // the operator is a member of none of the reader's organizations here, so only an admin's invitation lets it store
+    // the address (Review 1 of pull request 2260, D3)
+    const missing = `Address not stored (pool subscription ${id(70)}) – its address reaches only organizations with a platform operator as a member; an admin of this organization adds a platform operator as a member, then the operator's next visit to “My subscriptions” stores it.`;
+    expect(pooled.getByTestId('subscriptions.account.title')).toHaveTextContent(missing);
+    expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(missing);
     expect(pooled.getByTestId('subscriptions.account.free')).toHaveTextContent('net 50% free');
     toggle(account(id(70)), true);
     expect(fact(id(70), 'use')).toBe('pool');
@@ -1616,8 +1626,8 @@ describe('the page', () => {
     expect(within(account(id(1))).getByTestId('subscriptions.account.manage')).toBeInTheDocument();
     expect(within(account(id(1))).queryByTestId('subscriptions.account.mine')).toBeNull();
     cleanup();
-    // only shared ones: no own list above them (an older hub names no owner: the organization's share is then "Shared
-    // subscription" as well, and its `shared_truncated` is not read - no note of a cut, ADR-788 section 2 l)
+    // only shared ones: no own list above them (an older hub names no owner: the organization's share is then read as
+    // one of the pool, and its `shared_truncated` is not read - no note of a cut, ADR-788 section 2 l)
     const older = both.shared.map((item) => ({ ...item, owner_id: undefined }));
     t.client.on(LIST, () => ({ subscriptions: [], shared: older, shared_truncated: true }));
     summary(t, figures(others));
@@ -1629,10 +1639,11 @@ describe('the page', () => {
     expect(within(details).getAllByRole('list')).toHaveLength(2);
     expect(within(details).queryByText(/most recently changed/)).toBeNull();
     expect(within(details).getAllByTestId('subscriptions.account')).toHaveLength(2);
-    expect(within(account(id(71))).getByTestId('subscriptions.account.toggle')).toHaveTextContent(
-      /^▶Shared subscription$/,
+    // its address came from its owner, whom the older hub does not name: only the operator's word would count, and
+    // the operator is a member of none of the reader's organizations here (Review 1 of pull request 2260, D3)
+    expect(within(account(id(71))).getByTestId('subscriptions.account.title')).toHaveTextContent(
+      `Address not stored (pool subscription ${id(71)}) – its address reaches only organizations with a platform operator`,
     );
-    expect(screen.getByTestId('subscriptions.sections')).not.toHaveTextContent(id(71));
   });
 
   it('lists every shared subscription, more than 100, in a windowed list of the full list (ADR-788 section 2 l)', async () => {
@@ -1673,6 +1684,12 @@ describe('the page', () => {
         }),
       ),
     );
+    // every one's address, sealed by its owner for the members
+    addresses(
+      t.store,
+      t.org,
+      Object.fromEntries(keys.map((key, index) => [key, [`shared-${index}@example.com`, t.ada.id] as const])),
+    );
     const { router } = mount(t, ALL, '/subscriptions?list=1');
     // the calm landing page (ADR-796): every one counts in its figures, ten are rows, the rest is behind "Show all"
     await waitFor(() => expect(screen.getAllByTestId('subscriptions.list.row')).toHaveLength(10));
@@ -1695,7 +1712,7 @@ describe('the page', () => {
     // a row of the windowed list is a calm row as well: no ID on the page, the copy control beside the name
     expect(list).not.toHaveTextContent(keys[0]!);
     expect(
-      within(account(keys[0]!)).getByRole('button', { name: /^Copy the ID of (Subscription of|Shared subscription)/ }),
+      within(account(keys[0]!)).getByRole('button', { name: 'Copy the ID of shared-0@example.com' }),
     ).toBeInTheDocument();
     const more = screen.getByTestId('subscriptions.shared.list.older');
     expect(more).toHaveTextContent('50');
@@ -2044,7 +2061,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     // the longest waiting first; the platform at work asks nobody
     expect(found.map((entry_) => entry_.dataset.key)).toEqual([id(3), 'operator:night-file', id(1), id(2)]);
     expect(found[2]).toHaveTextContent(
-      'Subscription “Night (claude@example.com)”Check needed – pass the check now · for 13 h',
+      'Subscription “claude@example.com (Night)”Check needed – pass the check now · for 13 h',
     );
     cleanup();
     render(<SubscriptionRequests rows={null} asking={null} now={NOW} />);
@@ -2126,13 +2143,14 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     // (once its record opened: while it opens, the row names nothing of it)
     await waitFor(() => expect(row(id(1))).toHaveTextContent('One'));
     expect(row(id(1))?.dataset.status).toBe('login_needed');
-    expect(within(row(id(1))!).getByTestId('subscriptions.row.email')).toHaveTextContent('claude@example.com');
+    expect(within(row(id(1))!).getByTestId('subscriptions.row.name')).toHaveTextContent(/^claude@example\.com$/);
     // the login stays offered, in the row's menu
     openRowMenu(row(id(1))!);
     expect(within(row(id(1))!).getByTestId('subscriptions.row.login')).toBeEnabled();
-    // Two cannot be opened here: no address, no placeholder
-    expect(within(row(id(2))!).queryByTestId('subscriptions.row.email')).toBeNull();
-    expect(document.body).not.toHaveTextContent(/e-mail unknown/i);
+    // Two cannot be opened here: no address of another record, its title says why with its ID
+    expect(within(row(id(2))!).getByTestId('subscriptions.row.name')).not.toHaveTextContent('@');
+    expect(within(row(id(2))!).getByTestId('subscriptions.row.name')).toHaveTextContent(id(2));
+    expect(document.body).not.toHaveTextContent(/Name not known yet/);
   });
 
   it('lists in "Needs your decision" the subscriptions the hub names, the longest waiting first', async () => {
@@ -2548,17 +2566,21 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     await openedSections();
     const why = explain(within(category('workspace')).getByTestId('subscriptions.section.why'));
     expect(why).toHaveAttribute('role', 'dialog');
+    // every subscription by its address (the records of this world all name the same one), a token file says that
+    // it has none (owner order of 2026-12-23)
+    const file = (label: string) =>
+      `Token file ${label} (subscription operator:${label}) – it has no address; add the subscription under “Add subscription” to show its address.`;
     expect(texts(why, 'subscriptions.why.item')).toEqual([
-      'Team: 5%',
-      'own sessions: 40%',
-      'Gamma: 90%',
-      'team-a: 60%',
+      'claude@example.com: 5%',
+      'claude@example.com: 40%',
+      'claude@example.com: 90%',
+      `${file('team-a')}: 60%`,
     ]);
     expect(within(why).getByTestId('subscriptions.why.sum')).toHaveTextContent('(5% + 40% + 90% + 60%) ÷ 4 = 48.8%');
     expect(texts(why, 'subscriptions.why.left')).toEqual([
-      'Subscription (not verifiable) – not verifiable: never usable',
-      'team-b – not measured yet',
-      'Beta – Login needed, no measurement to count yet',
+      `Address cannot be read: the subscription does not verify (subscription ${id(7)}) – log it in again. – not verifiable: never usable`,
+      `${file('team-b')} – not measured yet`,
+      `No address stored (subscription ${id(4)}) – log the subscription in again, which stores its account's address. – Login needed, no measurement to count yet`,
     ]);
     // a reading's figure and a token file's: each rule named
     expect(within(why).getByTestId('subscriptions.why.mode')).toHaveTextContent(
@@ -2607,7 +2629,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     await openedSections();
     toggle(category('workspace'), true);
     const why = explain(within(account(id(2))).getByTestId('subscriptions.account.why'));
-    expect(why).toHaveTextContent('“net 40% free” – own sessions');
+    expect(why).toHaveTextContent('“net 40% free” – claude@example.com');
     expect(texts(why, 'subscriptions.why.factor')).toEqual(['5h: 20% used → 80% free', 'Week: 50% used → 50% free']);
     expect(within(why).getByTestId('subscriptions.why.formula')).toHaveTextContent('80% × 50% = 40%');
     expect(within(why).getByTestId('subscriptions.why.general')).toHaveTextContent('Counted: 5 hours × week.');
@@ -2654,7 +2676,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     toggle(within(account(id(2))).getByTestId('subscriptions.account.details'), true);
     const windows = within(account(id(2))).getAllByTestId('subscriptions.account.window');
     const week = explain(within(windows[1]!).getByTestId('subscriptions.account.window.why'));
-    expect(week).toHaveTextContent('“50% free” – Week of own sessions');
+    expect(week).toHaveTextContent('“50% free” – Week of claude@example.com');
     expect(within(week).getByTestId('subscriptions.why.window')).toHaveTextContent('100% − 50% = 50%');
     expect(within(week).getByTestId('subscriptions.why.window.role')).toHaveTextContent('only the fuller of the two');
     expect(within(week).getByTestId('subscriptions.why.measured')).toBeVisible();

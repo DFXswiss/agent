@@ -172,6 +172,9 @@ The job runs on the hub ([E-88](../KONZEPT.md#e-88)).
 These calls, the listing as a read and the redelivery as a write, are the only requests step 1 makes to GitHub.
 Amended on 2026-12-22: W3 is built in parts by ADR-2032 S1 (switch `github_delivery_ledger`) for the webhooks of the GitHub Apps the hub holds the key of, every 30 seconds per hook, with the App's JWT: the comparison and the hook health by S1a (#2090), the redelivery by S1c; [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 2 names that use now.
 A delivery that cannot be had again raises the alarm `agent-hub-github-deliveries-lost`; the organization webhook stays unlisted until the owner decides O-3 of ADR-2032.
+Amended on 2026-12-23: decision O-3 of ADR-2032 is yes for the permissions of the App, and the hub's own executor sends the redelivery.
+The exception from E-62 and KM-36 for the access to the organization webhook, which this section names, is not granted by that and stays open until [KONZEPT E-62](../KONZEPT.md#e-62) names it; until then nothing that needs it is built.
+The organization webhook stays unlisted until then; only after it S1c lists it behind its switch, once the permission "Webhooks" is set in the App's settings, accepted by the organization and verified.
 
 ### 4.8 Disk
 
@@ -229,6 +232,7 @@ The runbook of W2 lists each step with its check.
   Measured by W1 on loopback only (25 MB in 5 ms to 12 ms): the receipt from GitHub is bound by the network's bandwidth, which is still to be measured on the production hub.
 - The redelivery job of section 4.7 writes at GitHub: for the organization webhook it needs the organization permission "Webhooks", a credential that would be a new exception to E-62 and KM-36, for the owner to decide; for the webhook of "DFX Agent" it uses the App's JWT, a use of the existing key that ADR-1759's catalogue must add.
   Amended on 2026-12-22: ADR-1759 section 2 names the use of the App's JWT (#2090); the organization webhook's credential stays open as O-3 of ADR-2032.
+  Amended on 2026-12-23: decision O-3 of ADR-2032 is yes for the permissions of the App; the exception for this credential stays open until [KONZEPT E-62](../KONZEPT.md#e-62) names it (section 4.7).
 - Whether the webhook of the reader App of ADR-1137 stays active until that App is retired (ADR-1759), and so delivers its own copies, is not decided.
 - Step 2, the use of the stored deliveries, has no decision yet: which jobs stop asking GitHub, in which order, and who may read a stored body.
   Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) is the proposed decision, and [github-request-inventory.md](../github-request-inventory.md) is its plan with the inventory of every request, the verdict for every read and the order of the packages.

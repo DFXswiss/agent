@@ -16,8 +16,6 @@
   "loading": "Die Abos werden geladen…",
   "load-failed": "Die Abos konnten nicht geladen werden: {reason}",
   "empty": "Noch kein Abo.",
-  "primary": "Eigene Sessions",
-  "unnamed": "Abo",
   "state.logged_in": "Angemeldet",
   "state.not_logged_in": "Nicht angemeldet",
   "state.login_needed": "Anmeldung nötig",

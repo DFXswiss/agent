@@ -532,7 +532,7 @@ def test_a_checkout_without_git_is_unfit(tmp_path: Path, monkeypatch: pytest.Mon
     _interpreter_scripts(monkeypatch, tmp_path / "venv/bin", ())
     assert TOOL.unfit(root) == [
         f"{root} is no git checkout (the tests read `git ls-files`): run in a git clone of the head;"
-        " in an agent Work VM a `git clone` of the `github.bundle`, not the workspace's checkout without `.git`"
+        " in a test VM of `test.run` a `git clone` of the `github.bundle`, not the workspace's checkout without `.git`"
     ]
 
 

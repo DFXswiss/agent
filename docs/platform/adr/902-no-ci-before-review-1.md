@@ -297,7 +297,7 @@ and the pull request through the API, check out no code of it and build or test 
   - Reason: point 4
 - Workflow: `platform-release-source.yml`
   - Before: every pull request into staging or main
-  - Now: unchanged
+  - Now: every pull request into staging or main but on `ready_for_review`, and the dispatch of the release automation for each release pull request it opens, whose result stands as the commit status `release source branch` (addendum of ADR-943)
   - Reason: deviation 1
 - Workflow: `auto-release-pr.yaml`
   - Before: push to develop/staging, by hand
@@ -347,9 +347,13 @@ The CI controller uses the guard's count, which compares numeric user IDs, so it
 
 **Deviations.**
 
-1. `release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and fails a pull request that is not the bot-opened release pull request in its first step, which reads only event facts;
+1. `release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and fails a pull request that is not the bot-opened release pull request in its first step, which reads the facts of the pull request fresh from GitHub and checks out nothing;
    gated or skipped, the required job would report success and let such a pull request pass into STG or production.
    Removing its runner would need a commit status posted by a schedule sweep instead, which this change does not build.
+   GitHub holds the `pull_request` run of a pull request the workflow token opened until a person approves it, so the release automation starts the check right after it opened a release pull request, by a dispatch on the head branch with the pull request's number;
+   the dispatched run fails when the pull request's head is no longer the commit it checks.
+   GitHub does not evaluate the check run of a dispatched run for a required check, so the dispatched run posts its result last as the commit status `release source branch` on the commit it checked, which the rulesets of `staging` and `main` evaluate.
+   Marking a release pull request ready for review starts no run of the check: the result of its head stands already.
 2. `platform-guest-linux.yml` has no group of its own: `platform-runner` calls it (a called workflow runs in the
    caller's group, which the canceller of `platform-runner` cancels); a direct manual run of it alone is a person's
    decision.

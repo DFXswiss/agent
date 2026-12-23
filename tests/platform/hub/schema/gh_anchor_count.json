@@ -9,13 +9,13 @@
   "notes": {
     "columns": [
       "the anchor's compared pull requests and counted differences per UTC day (ADR-2032 S7, migration",
-      "20261223115425_github_anchor)"
+      "20261223172821_github_anchor)"
     ],
     "primary_key": [
-      "one count per UTC day and cause (ADR-2032 S7, migration 20261223115425_github_anchor)"
+      "one count per UTC day and cause (ADR-2032 S7, migration 20261223172821_github_anchor)"
     ],
     "writer": [
-      "a count is only added to; nothing is deleted (E-66, ADR-2032 S7, migration 20261223115425_github_anchor)"
+      "a count is only added to; nothing is deleted (E-66, ADR-2032 S7, migration 20261223172821_github_anchor)"
     ]
   }
 }

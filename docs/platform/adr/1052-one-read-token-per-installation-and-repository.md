@@ -50,6 +50,7 @@ A scope without a repository, or one that would read a permission outside
 The repository's answer of an App is fresh whatever its `permissions.push` says (`quota.keeps` with `app`): an App
 writes what its installation grants, never by that answer (`fork.app_writes_itself`), and the read token holds no
 `contents: write`.
+Amended on 2026-12-23 (#2272): an App's answer of an empty repository (`size` no int above 0) is never fresh, because the first branch pushed becomes its default branch.
 
 **Security.**
 ADR-809 rejected sharing answers across permission sets because GitHub's answer may depend on what the
@@ -78,6 +79,7 @@ REST stays the
 fallback: a query that fails or answers outside the form leaves the whole read to REST; an error at a part of the
 answer (a token without `checks` or `statuses`), another head commit, more than one page of suites, runs or status
 contexts, or a state word outside GitHub's documented ones leaves the checks to REST.
+Amended on 2026-12-23 by [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) (#2299): the query, and its REST fallback, are asked once per operation, and a `mergeable` GitHub still computes is answered `null` without asking again.
 
 ### 3. The watch's round asks its query again while GitHub computes `mergeable`
 

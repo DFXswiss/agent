@@ -24,10 +24,12 @@ from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import Any
 
-from agent_hub.agents import acceptance
+from agent_hub.agents import acceptance, review2_fallback
 from agent_hub.automerge.rules import policy
 
 FIELD = "review2_models"
+FALLBACKS = review2_fallback.FIELD
+"""`review2_fallbacks` of the device state (ADR-1882 amendment of 2026-12-23, `fallbacks`)."""
 _DECIDED: dict[tuple[int, Callable[[str], bool], bool], Mapping[str, str]] = {}
 """The decision per shipped policy, acceptance and whether every device the hub gives gate work takes it
 (`policy.gates_take_decision`, module docstring)."""
@@ -45,3 +47,11 @@ def models() -> dict[str, str]:
         _DECIDED.clear()  # one release has one decision: a test's other inputs replace it, nothing piles up
         _DECIDED[key] = found
     return dict(found)
+
+
+def fallbacks(connection: Any, tasks: list[Any]) -> dict[str, dict[str, str]]:
+    """`review2_fallbacks` of the device state (ADR-1882 amendment of 2026-12-23): per task of `tasks` whose Review 2
+    fell back to the base's model, the newest reason, the model it ran on and the preferred model
+    (`review2_fallback.of_tasks`, one statement). Visible for the device and through it for the platform's views; no
+    gate of the device reads it."""
+    return review2_fallback.of_tasks(connection, tasks)

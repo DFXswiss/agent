@@ -33,7 +33,7 @@ A difference that ends before it is counted adds one `delivery_late` (for the ex
 counted difference to another cause starts its settling time again, and so does a change between an explained cause
 and one of `DEFECTS` before it is counted.
 
-What is kept (migration `20261223115425_github_anchor`): `hub.gh_anchor`, the current result per pull request
+What is kept (migration `20261223172821_github_anchor`): `hub.gh_anchor`, the current result per pull request
 (written only when it changes), and `hub.gh_anchor_count`, per UTC day and cause the counted differences and under
 `compared` the pull requests compared that day. A clean day has `compared` above 0 and none of `DEFECTS`; seven clean
 days in production are the condition before the reader stops reading after a delivery (plan section 8). The textfile
