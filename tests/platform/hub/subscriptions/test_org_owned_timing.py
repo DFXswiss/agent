@@ -362,7 +362,7 @@ def _screen_routes(desk: Any, studio: Studio, request_id: str, hub: AtHub) -> di
             )
             assert row.user_id == UUID(admin.id)
 
-    found["GET /v1/device/vnc/{request} (device end of an organization's screen)"] = slowest(tunnel)
+    found["GET /v1/device/vnc/{request} (device end of an organization's screen)"] = job_slowest(tunnel)
     return found
 
 
