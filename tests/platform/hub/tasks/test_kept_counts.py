@@ -387,6 +387,70 @@ def test_more_marked_tasks_than_the_bound_take_the_present_read(
     assert "tasks.counts_pending" in caplog.text
 
 
+FAR = 100_000_000
+"""Transaction numbers far above every transaction of the test's cluster: those of another cluster."""
+
+
+def test_a_watermark_of_another_cluster_is_not_trusted(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """The kept counts and their watermark copied from a cluster with higher transaction numbers (a data-only copy
+    of every table, as the volume cache makes): every write here is marked below that watermark. The read takes the
+    present read at once, the job starts the counts again, and every later write is counted."""
+    _settle(scene)
+    scene.execute("UPDATE hub.task_count_job SET watermark = watermark + %s", FAR)
+    scene.execute("UPDATE hub.task SET urgency = 'urgent' WHERE number %% 4 = 1")
+    _same(scene, monkeypatch, used, kept_used=False)
+    _settle(scene)
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+    scene.execute("UPDATE hub.task SET urgency = 'low' WHERE number %% 4 = 2")
+    _same(scene, monkeypatch, used, kept_used=True)
+    _settle(scene)
+    _exact(scene)
+
+
+def test_a_backfill_begun_in_another_cluster_starts_again(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """A workgroup copied in the middle of its backfill, its `since_xmin` above every transaction here: the backfill
+    would miss every write made during it; the job starts the counts again instead."""
+    _settle(scene)
+    scene.execute(
+        "UPDATE hub.task_count_wg SET state = 'building', generation = generation + 1, cursor_at = NULL,"
+        " cursor_id = NULL, built = 0, since_xmin = pg_current_xact_id()::text::bigint + %s WHERE wg_id = %s",
+        FAR,
+        scene.wg,
+    )
+    scene.execute("UPDATE hub.task SET urgency = 'high' WHERE number %% 3 = 1")
+    _settle(scene)
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+    # started again by the job, not repaired afterwards by the drift check
+    assert scene.rows("SELECT drifts FROM hub.task_count_wg WHERE wg_id = %s", scene.wg) == [(0,)]
+
+
+def test_row_marks_of_another_cluster_are_written_over(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """Rows restored with the marks of their source (`agent_hub.restoring`), far above every transaction here: the
+    read and the job leave such a mark aside, and a write of the row here marks it again, counted at once."""
+    _settle(scene)
+    with transaction(_context(scene).pool) as connection:
+        connection.execute("SELECT set_config('agent_hub.restoring', 'on', true)")
+        connection.execute("UPDATE hub.task SET count_xid = count_xid + %s WHERE number %% 5 = 1", (FAR,))
+        connection.execute(
+            "UPDATE hub.task_attention a SET count_xid = a.count_xid + %s FROM hub.task t"
+            " WHERE t.id = a.task_id AND t.number %% 5 = 1",
+            (FAR,),
+        )
+    _same(scene, monkeypatch, used, kept_used=True)
+    scene.execute("UPDATE hub.task SET urgency = 'urgent' WHERE number %% 5 = 1")
+    _same(scene, monkeypatch, used, kept_used=True)
+    _settle(scene)
+    _exact(scene)
+
+
 def test_a_day_that_starts_off_a_quarter_hour_takes_the_present_read() -> None:
     """The closed tasks are kept per quarter hour of UTC: a day that started elsewhere cannot be read from them."""
     start = kept.SLOT_ORIGIN + timedelta(days=9000)
