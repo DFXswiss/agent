@@ -134,7 +134,8 @@ removed it until the pin moved); its pull requests need no author report, and th
   legacy shards, the platform shards with the PostgreSQL server of the hub tests, the guest tests, the static gate and
   the quick web checks.
   A shard takes whole test files, dealt out by their measured seconds (the committed
-  table `tests/platform/shard_seconds.json`, the longest file first to the shard with the fewest seconds; a hash of the
+  table, the directory `tests/platform/shard_seconds/` with one file `<test file without .py>.json` per test file,
+  the longest file first to the shard with the fewest seconds; a hash of the
   path balanced only the number of files, and on 8 December six of twelve shards of a push ran out of time).
   Since the shards run two workers, a platform test file above `SHARD_SECONDS` goes in pieces of its tests to several
   shards instead (`PYTEST_SHARD_SPLIT`, below).
