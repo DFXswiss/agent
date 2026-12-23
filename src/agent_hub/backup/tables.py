@@ -386,6 +386,9 @@ RULES: tuple[TableRule, ...] = (
     # the own combination of a review subagent of the second program (ADR-1882): written once, never changed, so
     # append-only - its migration grants the writer only SELECT and INSERT, and the rebuild does not lock it
     TableRule("session_combination", SESSION_ROWS, append_only=True),
+    # the tasks whose Review 2 fell back to the base's model, with the reason (ADR-1882 amendment of 2026-12-23):
+    # written once, never changed - its migration grants the writer only SELECT and INSERT
+    TableRule("review2_fallback", TASK_ROWS, append_only=True),
     # the boot keys of the org's sessions and the grants of the central model relay sealed to them (ADR-538 section
     # 3a): appended, never changed (E-66)
     TableRule("relay_key", SESSION_ROWS, append_only=True),
@@ -824,6 +827,29 @@ EXCLUDED: Mapping[str, str] = {
         "runtime state: the carries of a former operator root the devices asked for in their outbox pushes (migration"
         " 20261221211500_device_decision); the decision itself is in device_decision and the audit chain, and a"
         " restored hub's devices ask again at their next start"
+    ),
+    "task_count": (
+        "the kept counts per workgroup and key, derived from hub.task and hub.task_attention (ADR-108 section "
+        "1b, migration 20261223094944_task_counts_kept): the job tasks.counts counts a restored hub's "
+        "workgroups again"
+    ),
+    "task_count_closed": (
+        "the kept counts of the closed tasks per quarter hour, derived from hub.task and hub.task_attention "
+        "(ADR-108 section 1b, migration 20261223094944_task_counts_kept): the job tasks.counts counts them "
+        "again"
+    ),
+    "task_count_key": (
+        "the key each task was last counted under, derived from hub.task and hub.task_attention (ADR-108 "
+        "section 1b, migration 20261223094944_task_counts_kept): the job tasks.counts counts every task again"
+    ),
+    "task_count_wg": (
+        "the state of each workgroup's kept counts, derived from hub.task and hub.task_attention (ADR-108 "
+        "section 1b, migration 20261223094944_task_counts_kept): the job tasks.counts enters every restored "
+        "workgroup again"
+    ),
+    "task_count_job": (
+        "the one row of the job tasks.counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept),"
+        " which the job enters at its first pass: a restored hub's job starts it again"
     ),
     "session_open_count": (
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"

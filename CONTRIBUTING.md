@@ -341,6 +341,9 @@ The review does not change files.
   Where the approval policy names a model for Review 2 of the base (`review2_model`), a Review 2 of another model does not count.
   Where it also names a preferred model with its agent program (`review2_model_preferred`), Review 2 must name the preferred model instead once the hub decides from the release's acceptance that the program is accepted, and only then ([ADR-1882](docs/platform/adr/1882-review-2-prefers-the-accepted-second-program-model.md)).
   It applies only while every device the hub gives gate work also takes that decision ([ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2 as amended on 2026-12-22); until then Review 2 names the base's `review2_model`.
+  The one exception is the owner's fallback of 2026-12-23 ([ADR-1882](docs/platform/adr/1882-review-2-prefers-the-accepted-second-program-model.md), amendment of 2026-12-23).
+  For a pull request one of whose tasks has a fallback the hub recorded (`hub.review2_fallback`: the preferred model could not be used for it), a Review 2 whose pass lanes all name the base's `review2_model` counts as well.
+  Without such a recorded fallback, Review 2 must name the preferred model as above; lanes of two models mixed never count.
   An `n_a` Review 2 of a Markdown-only pull request names no model (its lanes carry none), so on such a base it does not count either: the merge is refused (the hub's reason `review2`, a device's `review_rule=review2_model`), and a Review 2 with pass lanes of that model is needed.
   A repository's override that leaves out a base the central policy lists keeps that base's reviews and model.
   `one_review_authors` of `.github/pr-guard.json` does not waive Review 2 for a merge: every merge needs Review 1 and a defect-free Review 2 of the merged head, whoever opened the pull request.
@@ -853,6 +856,22 @@ Commit messages: a short English sentence ending with a period.
 No session-id prefix on commits.
 No force-push except rebasing an unmerged feature branch onto its current base.
 Do not squash the feature branch.
+
+## A task opens only the pull requests of its job
+
+A task opens only the pull requests of its job; side findings are recorded and reported, not built.
+An answer of the orchestrator is not an owner decision and is never named one.
+A side finding is recorded where this repository keeps it, in the pull request of the task's job when that pull request is in this repository and its scope allows a document change.
+Otherwise (another repository, or a switch pull request that changes only its switch lines) it is recorded in the task's answer.
+In every case it is also reported on the pull request of the task's job, as rule 5 of the pull request quality rules of [docs/a38.md](docs/a38.md) asks.
+Its repair starts only when a person or the orchestrator orders it as a job of its own, and an answer to a task's question is no such order.
+This does not narrow the job's own work: a bug found while working on the pull request, by its author or a review, is reported on it, and the reviewer decides in writing whether it is fixed in it or deferred (A38 rules 4 and 5).
+The 100 ms rule of this repository stays fully strict; owner, 2026-12-23, verbatim: „in agent, wallet-api, front-api ist die 100ms Regel vollständig strikt umzusetzen“.
+A call over the bound is no side finding to leave: it is repaired as "Every hub call within 100 ms" above and ADR-1191 say, and this section changes nothing of that rule.
+A task that finds one beside its job records it in [hub-call-inventory.md](docs/platform/hub-call-inventory.md) as that file says, in the pull request of its job when that pull request is in this repository and its scope allows a document change, otherwise it names the call and its figures in its answer and on the pull request of its job.
+It reports it at once, and a person or the orchestrator orders the repair at once as a job of its own (priority 1).
+The finding task does not open the repair pull request itself.
+A review decides in writing whether such a recorded violation, found in code the pull request does not change, is deferred to its ordered repair pull request; it lists a deferral it grants under `Set aside:` with its reason (A38 rules 4 and 5).
 
 ## Work of other sessions
 
