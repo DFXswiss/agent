@@ -19,7 +19,7 @@ from agent_hub.records import review as records_review
 from agent_hub.records import store
 from agent_hub.records.store import Finding
 from tests.platform.hub.conftest import uuid7
-from tests.platform.hub.records.test_store import NOW, NUMBER, Scene, counts, make_scene, raises, review
+from tests.platform.hub.records.test_store import NOW, NUMBER, Scene, counts, make_scene, raises, review, rows
 
 ON = Switches("dev", frozenset({FINDING_CLASSES}))
 OFF = Switches("dev")
@@ -100,6 +100,21 @@ def test_with_the_switch_on_a_finding_opens_a_done_to_do_again(writer: psycopg.C
     state = writer.execute("SELECT state FROM hub.task_todo_item WHERE id = %s", (todo,)).fetchone()
     assert state is not None
     assert state[0] == "open"
+
+
+def test_with_the_switch_on_a_reopen_of_a_to_do_the_responsible_task_does_not_own_is_not_found(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """A review that names an unknown to-do, or a to-do of another task, to open again is refused `not_found` before
+    its record is written (`records.store.insert_record`, #2303), also through the responsible task."""
+    other = make_scene(writer)
+    link(writer, other, other.task)
+    (foreign,) = records_review.store_review(writer, review(other, Finding("task_todo")), switches=ON).opened
+    before = rows(writer, "pull_record")
+    for todo in (uuid7(), foreign):
+        with raises("not_found"):
+            records_review.store_review(writer, review(scene, Finding("task_todo", reopens=todo), run=2), switches=ON)
+    assert rows(writer, "pull_record") == before
 
 
 def test_with_the_switch_on_a_pull_request_without_a_responsible_task_opens_no_to_do(
