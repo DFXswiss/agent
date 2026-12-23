@@ -23,6 +23,8 @@
 // | `task.due` | "Task Y is due on 2026-12-19 (UTC)" | `{day}` | `due` |
 // | `sprint.state` | "Sprint S started – your task Y is in it" | `{by, state, sprint_id}` | `sprint` |
 // | `pr.conflict_unfixable` | "Task Y: a merge conflict could not be fixed automatically: <reason> …" | `{order_id, pull_id, reason}` | `conflict_fixes` |
+// | `task.agent_offer` | "A rule offers to start the agent on task Y" | `{rule_id, offer_id}` | `offer` |
+// | `automation.notice` | "A rule notifies you about task Y" | `{rule_id, run_id}` | `rule` |
 //
 // `by` null is no person (the hub, an agent's session, a rule): the sentence names nobody. The due day is the hub's UTC
 // day (invariant 15), said as the hub sent it.
@@ -165,6 +167,25 @@ export const WORK_KINDS: Readonly<Record<string, WorkKind>> = {
         reason: `notifications.conflict-fix.${reason}`,
       };
     },
+  },
+  // WM-14 (`agent_hub.automation.notification_kinds`): a rule is no person, so neither sentence names one
+  'task.agent_offer': {
+    preference: 'offer',
+    feature: null,
+    offToo: false,
+    message: (_row, names, fallback) => ({
+      key: 'notifications.text.work.offer',
+      params: { task: task(names, fallback) },
+    }),
+  },
+  'automation.notice': {
+    preference: 'rule',
+    feature: null,
+    offToo: false,
+    message: (_row, names, fallback) => ({
+      key: 'notifications.text.work.rule',
+      params: { task: task(names, fallback) },
+    }),
   },
 };
 

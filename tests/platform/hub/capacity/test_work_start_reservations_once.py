@@ -3,7 +3,8 @@
 
 Measured at production volume by #2163: the judgement read the reservations (`diskroom.RESERVED_SQL`) two to three times
 in one call - for the caller, with the workgroup's candidates and again in their refresh - 25.9, 22.1 and 12.9 ms in one
-call of 151.3 ms. Every read of them in a judgement comes after the placement lock (`starts.dispatch` takes it first),
+call of 151.3 ms. Every read of them in a judgement - `starts._admit`, `starts._admit_run` and the work VM placed
+anywhere (`agent_hub.workplace.store.admit`) - comes after the placement lock (`starts.dispatch` takes it first),
 and every promise of disk is written under that lock, so the first read of a device is the deciding one (#1855,
 ADR-1452). Here each path of a judgement reads each device's reservations at most once, and two starts judged at the
 same time on a device with the disk for one still give exactly one grant: the other sees the first one's disk taken.
@@ -24,6 +25,7 @@ from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_run_placement import operation, placed, poll
 from tests.platform.hub.capacity.test_work_start import PATH
 from tests.platform.hub.capacity.test_work_start_disk import GIB, MINI_FULL, ROOMY, child, m6, sized, ticket
+from tests.platform.hub.capacity.test_work_start_placed import announced
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.tasks.support import Desk
@@ -130,6 +132,20 @@ def test_a_placed_run_reads_the_reservations_of_its_targets_once(scene: Moves, r
     op = operation(scene, session)
     reads.clear()
     assert poll(scene, session, op).json()["state"] == "placed"
+    assert len(reads) == 1, reads
+    _once(reads)
+
+
+def test_a_work_vm_placed_anywhere_reads_the_reservations_once(scene: Moves, reads: list[list[str]]) -> None:
+    """A work start placed on any eligible device (`agent_hub.workplace.store.admit`, the switch `work_vm_anywhere`
+    on in this suite and the feature `work.placed`) judges its targets' disk with every reservation, its own
+    workgroup's included, on the same read as its candidates and their refresh - before, three statements."""
+    announced(scene, scene.short, scene.room)
+    scene.desk.online(scene.short, ROOMY)
+    scene.desk.online(scene.room, ROOMY)
+    _, session = scene.task(state="working")
+    reads.clear()
+    assert scene.fleet.client(scene.short).post(PATH, json=sized(session, 1, 1)).json()["state"] == "placed"
     assert len(reads) == 1, reads
     _once(reads)
 
