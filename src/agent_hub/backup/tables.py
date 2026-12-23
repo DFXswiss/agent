@@ -462,6 +462,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("merge_operation", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the cases of the moved-target check, every step append-only (ADR-1316 P9b, 20261221212136_moved_target_event)
     TableRule("moved_target_event", "wg_id = ANY(%(wgs)s)", append_only=True),
+    # the cases of the early-stop check, every step append-only (#2194, 20261223084500_early_stop_event)
+    TableRule("early_stop_event", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("merge_freeze", "org_id = %(org)s"),
     # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
     TableRule("merge_manager", "org_id = %(org)s"),
@@ -765,6 +767,9 @@ EXCLUDED: Mapping[str, str] = {
     "gh_label": _MIRROR_EXCLUDED,
     "gh_comment": _MIRROR_EXCLUDED,
     "gh_a38_review": _MIRROR_EXCLUDED,
+    "gh_check_run": _MIRROR_EXCLUDED,
+    "gh_status": _MIRROR_EXCLUDED,
+    "gh_workflow_run": _MIRROR_EXCLUDED,
     "gh_sync_reason": (
         "the projector's reasons for the mirror's objects (ADR-2032 S3a): no org's data; a restored hub's projector"
         " records them again"

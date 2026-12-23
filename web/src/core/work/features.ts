@@ -75,6 +75,9 @@ export const MERGE_REQUESTS = 'merge_requests';
 /** Whether this hub has merge requests switched on. */
 export const mergeRequestsOn = (state: StoreState): boolean => featureOn(state.config.config, MERGE_REQUESTS);
 
+/** The to-do list of a task (pull-request-records.md): a switch of its own; the web shows no page of it yet. */
+export const TASK_TODOS = 'task_todos';
+
 /** Milestones (ADR-1049 section 10): a switch of its own, not part of work management. */
 export const MILESTONES = 'milestones';
 
