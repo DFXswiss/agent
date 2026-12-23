@@ -233,6 +233,18 @@ function psql(connection: string, statement: string): string {
 }
 
 const q = (value: string): string => `'${value.replace(/'/g, "''")}'`;
+
+/** A UUIDv7, as the hub gives its rows (`new_id`): the hub's audit details of a pull request's row require one (the
+ *  open-pull sweep's `pr.unattended` names the row's ID as `pull_id`), so a row written here never fails them. */
+function uuid7(): string {
+  const bytes = randomBytes(16);
+  const now = Date.now();
+  for (let index = 0; index < 6; index += 1) bytes[index] = Math.floor(now / 2 ** (8 * (5 - index))) % 256;
+  bytes[6] = (bytes[6]! & 0x0f) | 0x70;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 const lanes = new Map<string, string>();
 
 /** The lane's database: of the test hubs' throwaway databases, the one that holds the deploy target `target`. */
@@ -263,14 +275,14 @@ export const sql = (target: string, statement: string): string => psql(laneDatab
 export function releasePull(target: string, org: string, head: string, tree: string = TREE): void {
   sql(
     target,
-    `INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds) SELECT gen_random_uuid(), ` +
+    `INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds) SELECT ${q(uuid7())}::uuid, ` +
       `${q(org)}, 'dfxswiss/agent', now(), 'ok', 60 WHERE NOT EXISTS (SELECT 1 FROM hub.core_repo WHERE org_id = ` +
       `${q(org)} AND full_name = 'dfxswiss/agent')`,
   );
   sql(
     target,
     `INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha, ` +
-      `created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT gen_random_uuid(), ` +
+      `created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT ${q(uuid7())}::uuid, ` +
       `${q(org)}, r.id, ${PULL}, 'Release: staging -> main', 'github-actions', false, 'open', 'main', 'staging', ` +
       `${q(head)}, now(), now(), 'release', true, false, true, now(), 'reconcile' FROM hub.core_repo r WHERE ` +
       `r.org_id = ${q(org)} AND r.full_name = 'dfxswiss/agent' ON CONFLICT (repo_id, number) DO UPDATE SET ` +
