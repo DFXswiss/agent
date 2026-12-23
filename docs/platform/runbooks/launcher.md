@@ -9,6 +9,7 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 
 - It carries out the hub's signed orders `start`, `stop` and `delete` and refuses every other order (`order_unknown`, `signature`, `schema`, `order_expired`).
 - It reports every 15 seconds and after every order (`POST /v1/device/launcher/report`), fetches the orders when the hub has some (`GET /v1/device/launcher/orders`) and posts each result (`POST /v1/device/launcher/orders/{id}/result`).
+- The period is the hub's: the launcher applies every positive `report_s` of the orders answer and keeps its period when an answer names none; it starts with 15 seconds, the period of E-71 and the contract's value.
 - Only an order that ended asks for the next round at once; an order the hub hands out again is answered with its recorded result in the next round, and results wait in the order they ended, at most 5 a round.
 - Two rounds never start less than one second apart.
 - At a start it fetches the image from the address the signed start order names (`$defs/start_image` `address`, which pull request #2231 of package ML-05 adds to a start order's image only and the hub fills from its image registry; a report's image stays `$defs/image`) when it does not hold the digest.
@@ -59,11 +60,12 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - After a change of the hub's signing or of `contracts/launcher/objects.json`: `python3 -I tests/platform/launcher/test_order_vectors.py` writes `launcher/internal/orders/testdata/vectors.json` anew; the Go tests then show whether the launcher still reads every order.
 - The Go tests run on Linux; everything the darwin system calls answer is read by untagged code (`launcher/internal/host/parse.go`) that they test on synthetic buffers.
 - The darwin raw calls - `syscall.Sysctl` by name, `sysctl(2)` by number (`KERN_PROC_RUID`, `KERN_PROC_PID`), `mach_host_self`, `host_statistics`, `host_statistics64` and `proc_pid_rusage` - have their own tests (`launcher/internal/host/host_darwin_test.go`), which run only on a Mac.
-- The pull request's CI runs on Linux only (ADR-902: every light job runs on `ubuntu-latest`), so those tests run by hand on a Mac (`go test ./internal/host/` there) until a person allows a macOS job.
-- `main` is the drop and the call of `launch`; `launch` (the configuration, the limits and the runtime's bounds) and `run` are tested on Linux, and the drop itself runs as root in `TestDropAsRoot`.
+- The pull request's CI runs on Linux only (ADR-902: every light job runs on `ubuntu-latest`), so those tests have run nowhere yet; until a person allows a macOS job they run only by hand on a Mac (`go test ./internal/host/` there).
+- `main` is the drop and the call of `launch`; `launch` (the configuration, the limits and the runtime's bounds) and `run` are tested on Linux, and the drop itself runs as root in `TestDropAsRoot` where the job has sudo without a password and is skipped elsewhere.
 - Not reached anywhere are the error returns of `setgid` and `setuid` after a successful `setgroups` and of `setuid(0)` succeeding, which only a broken kernel gives.
 - The scripts of `images/launcher/` run on Linux against stand-ins of the macOS programs (`tests/platform/launcher/test_script_scenarios.py`), and `tests/platform/launcher/test_portable_shell.py` keeps every launcher script free of constructs the bash 3.2 of macOS lacks.
-- The rest is proven on a device: package ML-08 installs the launcher beside the runner and compares its report with the runner's, and `images/launcher/stall-rehearsal.sh` runs it through a frozen directory service.
+- Nothing of the launcher has run on a Mac or a device yet: not the binary, not `main`, not the installation and its way back, not the stall rehearsal.
+- That is the work of package ML-08, which is to install the launcher beside the runner and compare its report with the runner's, and to run `images/launcher/stall-rehearsal.sh` through a frozen directory service.
 
 ## 4. Build and signature (the release operator)
 
@@ -85,7 +87,7 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - Before it changes anything it reads every account and group with its numeric IDs and stops (exit 3) when the directory cannot be read, when UID or GID 470 is held by anything else (every holder is examined) or when an account or group `_agentlauncher` exists with other IDs.
 - It creates the one account `_agentlauncher` (UID and GID 470), the program at `/opt/dfx-agent-launcher/bin/agent-launcher`, the home `/var/db/dfx-agent-launcher` (0700, the account's), the configuration, the pinned roots `hub-roots.pem` beside it as the configuration's `ca_file`, and the LaunchDaemon `swiss.dfx.agent-launcher`.
 - The pinned roots: with `ca_file` (required by the launcher's configuration) Go verifies the certificates of the hub and of the image addresses itself, so no system service (Security.framework, `trustd`) takes part in a request.
-- The binary still links `SecTrustEvaluateWithError` of Security.framework, because Go's `crypto/x509` keeps the system verifier for a configuration without roots; with `RootCAs` set it is never called.
+- The binary still links `SecTrustEvaluateWithError` of Security.framework, because Go's `crypto/x509` keeps the system verifier for a configuration without roots; by Go's source it is not called while `RootCAs` is set, and no run on a Mac has observed that yet.
 - `images/launcher/hub-roots.pem` holds ISRG Root X1 and ISRG Root X2, the roots the hub's chain ended in on 2026-12-23; it must also hold the root of the central executor's archive channel once that has another one.
 - Renewal: a pull request replaces the roots in `images/launcher/hub-roots.pem` before the hub's chain moves to a root not listed (or before a listed root expires, X1 in 2035); the next release signs the file with the binary, and the release's device step installs it with the binary and restarts the launcher.
 - The device's identity goes to `<home>/identity/device.json` and `<home>/identity/keys/device.key` in the runner's format, 0600, owned by UID 470; ML-08 decides whether it is the runner's identity.
@@ -106,15 +108,15 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - Right after the freeze starts, queue one stop or delete of a scratch VM on the hub and pass that order's ID as the second argument.
 - During the freeze the script names no account to any program: the launcher's process ID comes from `launchctl print`, and `launchctl`, `pgrep`, `pkill` and `limactl` run under a bound of 20 seconds.
 - It passes only on records written during the rehearsal: a host agent with a positive process ID that lives to the end, after `launchctl kickstart -k` and after `kill -9` each a launcher with a new process ID and a new report within 30 seconds, a report within every 30 seconds of the freeze, the scratch order's result, and a last exit code that is not 78.
-- When the pinned `limactl` looks up its user (it measures that, section 8), the scratch order must have failed with `deadline` and an evidence snapshot must be in the log; a missing record fails the rehearsal.
+- When the pinned `limactl` looks up its user (the rehearsal records whether `limactl --version` answers during the freeze; section 8 reads it from the binary and the source), the scratch order must have failed with `deadline` and an evidence snapshot must be in the log; a missing record fails the rehearsal.
 - It resumes `opendirectoryd` at its end and when interrupted (INT or TERM end it with exit 130), then checks that no `opendirectoryd` stays stopped and that a lookup answers; if not, it says so and names `killall -CONT opendirectoryd` to run by hand.
 
 ## 8. Does the pinned limactl look up its user?
 
-Measured without a Mac on Lima 2.3.0 (`scripts/macos-package/lock.json`, `lima-2.3.0-Darwin-arm64.tar.gz`, SHA-256 checked) on 2026-12-23:
+Read without a Mac and without running anything of it, from Lima 2.3.0 (`scripts/macos-package/lock.json`, `lima-2.3.0-Darwin-arm64.tar.gz`, SHA-256 checked) on 2026-12-23:
 
 - The binary is built with cgo (`CGO_ENABLED=1`, Go 1.27.3) and imports `getpwuid_r`, `getpwnam_r` and `getgrgid_r` from the system library.
 - Its source resolves the current user when the program starts, before any subcommand runs: `pkg/osutil/user.go` and `pkg/limayaml/defaults.go` both hold `currentUser = Must(user.Current())` as package variables, and `Must` ends the program when the lookup fails.
-- So every `limactl` call, the host agent (`limactl hostagent`) included, asks the directory service once at its start; with a stalled directory service that call waits until its deadline (L4) and fails that one order, while running host agents, which resolved their user when they started, are not affected.
+- It follows from that reading, not yet from a run on a device, that every `limactl` call, the host agent (`limactl hostagent`) included, asks the directory service once at its start; with a stalled directory service that call waits until its deadline (L4) and fails that one order, while running host agents, which resolved their user when they started, are not affected.
 - Lima's host agent also runs the system's `ssh` for its requirement checks and SSH multiplexing; whether that program looks up its user can only be measured on a device.
 - What stays for the device rehearsal: whether a host agent started before the freeze keeps its VM running through it, how long `limactl --version` waits during the freeze (section 7), and the behaviour of `ssh` started by a host agent during the freeze.

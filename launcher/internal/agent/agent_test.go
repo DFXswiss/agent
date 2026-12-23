@@ -63,6 +63,9 @@ type fakeHub struct {
 	reports   []report.Report
 	down      bool
 	firstEnds bool
+	// reportS is the report_s of the orders answer (nil: the hub's 15); omitReportS leaves it out
+	reportS     any
+	omitReportS bool
 }
 
 // open is the orders the double hands out now. The caller holds h.mu.
@@ -94,7 +97,14 @@ func (h *fakeHub) Call(_ context.Context, method, target string, body any, into 
 		h.reports = append(h.reports, got)
 		answer = map[string]int{"open_orders": len(h.open())}
 	case method == "GET" && target == OrdersTarget:
-		answer = map[string]any{"orders": h.open(), "report_s": 15}
+		listed := map[string]any{"orders": h.open(), "report_s": 15}
+		if h.reportS != nil {
+			listed["report_s"] = h.reportS
+		}
+		if h.omitReportS {
+			delete(listed, "report_s")
+		}
+		answer = listed
 	case method == "POST" && strings.HasSuffix(target, "/result"):
 		id := strings.TrimSuffix(strings.TrimPrefix(target, OrdersTarget+"/"), "/result")
 		var result Result

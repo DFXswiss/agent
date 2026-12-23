@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -484,20 +485,31 @@ func isRefusal(err error) bool {
 func (a *Agent) fetch(ctx context.Context) {
 	var answer struct {
 		Orders  []json.RawMessage `json:"orders"`
-		ReportS int               `json:"report_s"`
+		ReportS int64             `json:"report_s"`
 	}
 	if err := a.Hub.Call(ctx, "GET", OrdersTarget, nil, &answer); err != nil {
 		a.Note("orders_failed", map[string]any{"error": err.Error()})
 		return
 	}
-	if answer.ReportS >= 5 && answer.ReportS <= 300 {
+	if period, ok := reportPeriod(answer.ReportS); ok {
 		a.mu.Lock()
-		a.period = time.Duration(answer.ReportS) * time.Second
+		a.period = period
 		a.mu.Unlock()
 	}
 	for _, raw := range answer.Orders {
 		a.take(ctx, raw)
 	}
+}
+
+// reportPeriod is the period the hub names in the answer of its orders route (`report_s`, contracts/api
+// device-launcher-orders.response.json): the hub decides it, the launcher applies it. An answer without a positive
+// whole number of seconds that a duration can hold names none (false), and the period stays as it was - Period until
+// the hub named one. RoundFloor keeps two rounds a second apart whatever the hub names.
+func reportPeriod(seconds int64) (time.Duration, bool) {
+	if seconds <= 0 || seconds > int64(math.MaxInt64/time.Second) {
+		return 0, false
+	}
+	return time.Duration(seconds) * time.Second, true
 }
 
 // record keeps the result of an order that ended without running (an order that cannot be read), queues it for the

@@ -133,7 +133,7 @@ platform-contracts:
 
 # The launcher of ADR-2020 (launcher/, Go): format, vet, its tests, the identity test as root where possible and the
 # darwin/arm64 build the guards of tests/platform/launcher read; the pinned toolchain of scripts/launcher/go.sh. A light
-# check of about a minute, run by the job `check` of platform-pr-check.yml.
+# check, run by the job `check` of platform-pr-check.yml.
 launcher-check:
 	scripts/launcher/check.sh
 

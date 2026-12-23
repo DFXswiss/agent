@@ -7,6 +7,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"math"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -55,6 +56,44 @@ func TestTheLoopNeverSpinsAndStillBeats(t *testing.T) {
 			t.Errorf("%s: the loop stopped beating", c.name)
 		}
 	}
+}
+
+// The hub names the report period in the answer of its orders route (report_s): the launcher starts with Period (E-71,
+// the contract's 15), applies every period the hub names and keeps the one it has when an answer names none it can
+// apply - no range of its own decides.
+func TestThePeriodIsTheOneTheHubNames(t *testing.T) {
+	w := newWorld(t)
+	if got := w.agent.currentPeriod(); got != Period || Period != 15*time.Second {
+		t.Fatalf("the first period is %v", got)
+	}
+	w.order(t, "stop", map[string]any{"vm_id": "vm-000000ff"})
+	for _, step := range []struct {
+		reportS any
+		omit    bool
+		want    time.Duration
+	}{
+		{reportS: 7, want: 7 * time.Second},
+		{reportS: 600, want: 600 * time.Second},
+		{omit: true, want: 600 * time.Second},
+		{reportS: 0, want: 600 * time.Second},
+		{reportS: -3, want: 600 * time.Second},
+		{reportS: 15, want: 15 * time.Second},
+	} {
+		w.hub.mu.Lock()
+		w.hub.reportS, w.hub.omitReportS = step.reportS, step.omit
+		w.hub.mu.Unlock()
+		w.agent.Round(context.Background())
+		if got := w.agent.currentPeriod(); got != step.want {
+			t.Fatalf("report_s %v (left out: %v): the period is %v, not %v", step.reportS, step.omit, got, step.want)
+		}
+	}
+	if _, ok := reportPeriod(int64(math.MaxInt64 / time.Second)); !ok {
+		t.Fatal("the longest period a duration holds was refused")
+	}
+	if _, ok := reportPeriod(int64(math.MaxInt64/time.Second) + 1); ok {
+		t.Fatal("a period no duration holds was applied")
+	}
+	w.idle(t)
 }
 
 // Whatever asks for rounds, two of them start at least RoundFloor apart.

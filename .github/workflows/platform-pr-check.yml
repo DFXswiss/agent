@@ -175,7 +175,7 @@ jobs:
         run: python3 -I scripts/check_markdown.py
       # The launcher of ADR-2020 (launcher/, Go, ML-04): format, vet, its Go tests and its darwin build with the Go of
       # scripts/launcher/go.sh, checked against its pinned SHA-256 (no further action); before the consistency tests,
-      # whose guards of tests/platform/launcher read the build. About a minute.
+      # whose guards of tests/platform/launcher read the build.
       - name: The launcher builds and its Go tests pass (ADR-2020)
         run: make launcher-check
       # The fast consistency tests (tests/platform/light-consistency.json, scripts/light_consistency.py): they check

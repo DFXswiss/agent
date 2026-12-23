@@ -8,13 +8,20 @@ hub's signing or of the contract that the launcher does not follow fails here. T
 image's address, which pull request #2231 (ML-05) adds to a start order's image only (`$defs/start_image` of the
 contract, the hub's model `StartImage`; a report's image stays `$defs/image`): its admission holds once #2231 is merged,
 the merge order of this change. `python3 -I tests/platform/launcher/test_order_vectors.py` writes the file anew.
+
+The launcher's other copies of what the hub defines are tied to the hub's definitions here as well: the signed texts of
+a request and an answer with their labels, time window, nonce size and largest body (`agent_core.signing`), the report
+period, the grace for a result, the time an order is handed out, the queue bound and the closed faults
+(`agent_hub.launcher`, `contracts/`).
 """
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -22,6 +29,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_core import signing
 from agent_core.signing import HubSigner
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.launcher import models, orders
@@ -179,6 +187,73 @@ def test_the_launchers_address_pattern_is_the_contracts() -> None:
         assert launcher == ADDRESS_PATTERN
     else:
         assert launcher == contract
+
+
+def _snake(name: str) -> str:
+    """The Python name of a Go parameter (`keyID` -> `key_id`, `agentTime` -> `agent_time`)."""
+    return re.sub(r"(?<!^)([A-Z]+)", r"_\1", name).lower()
+
+
+def _go_lines(client: str, function: str) -> list[str]:
+    """The lines a Go function of launcher/internal/hub/client.go joins, by their Python names; the label as itself."""
+    match = re.search(rf"func {function}\([^)]*\) \[\]byte \{{\n\treturn .*?\[\]string\{{([^}}]*)\}}", client)
+    assert match, function
+    labels = {"requestLabel": signing.REQUEST_LABEL, "responseLabel": signing.RESPONSE_LABEL}
+    items = [re.sub(r"^fmt\.Sprint\((\w+)\)$", r"\1", item.strip()) for item in match.group(1).split(",")]
+    return [labels.get(item, _snake(item)) for item in items]
+
+
+def _go_value(text: str, name: str) -> str:
+    match = re.search(rf"^\t{name}\s+=\s+(.+)$", text, re.M)
+    assert match, name
+    return match.group(1).strip()
+
+
+def test_the_launchers_signing_is_the_hubs() -> None:
+    """The device's request text, the hub's answer text and their bounds (agent_core.signing): the launcher's copies in
+    launcher/internal/hub/client.go hold the same labels and the same lines in the same order, the same time window, the
+    same nonce size and the same largest body, so a change of the hub's signing fails here."""
+    client = (ROOT / "launcher/internal/hub/client.go").read_text(encoding="utf-8")
+    texts: tuple[tuple[str, Callable[..., bytes]], ...] = (
+        ("RequestText", signing.request_text),
+        ("ResponseText", signing.response_text),
+    )
+    for function, python in texts:
+        # each line carries the name of its parameter, so the order of the lines is compared
+        names = list(inspect.signature(python).parameters)
+        assert python(*names).decode("utf-8").split("\n") == _go_lines(client, function), function
+    assert _go_value(client, "requestLabel") == f'"{signing.REQUEST_LABEL}"'
+    assert _go_value(client, "responseLabel") == f'"{signing.RESPONSE_LABEL}"'
+    assert _go_value(client, "TimeWindow") == f"{signing.TIME_WINDOW_SECONDS} * time.Second"
+    assert _go_value(client, "nonceBytes") == str(signing.NONCE_BYTES)
+    assert _go_value(client, "MaxAnswer") == "1 << 20"
+    assert signing.MAX_BODY_BYTES == 1 << 20
+
+
+def _seconds(text: str, name: str) -> int:
+    value = _go_value(text, name)
+    match = re.fullmatch(r"(\d+) \* time\.(Second|Minute)", value)
+    assert match, (name, value)
+    return int(match.group(1)) * (60 if match.group(2) == "Minute" else 1)
+
+
+def test_the_launchers_figures_follow_the_hubs() -> None:
+    """The figures of the launcher that the hub or the contract also names: the report period is the hub's `report_s`
+    and the contract's (the launcher applies the hub's value and starts with this one); an order's deadline ends before
+    the hub's grace for its result; a marker outlives the time the hub hands its order out plus the order's deadline;
+    the recorded results cover a full queue of the hub; and at most as many calls run at once as the report may show."""
+    agent = (ROOT / "launcher/internal/agent/agent.go").read_text(encoding="utf-8")
+    budget = (ROOT / "launcher/internal/spawn/budget.go").read_text(encoding="utf-8")
+    response = json.loads((ROOT / "contracts/api/device-launcher-orders.response.json").read_text(encoding="utf-8"))
+    health = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]["health"]["properties"]
+    assert _seconds(agent, "Period") == orders.REPORT_S == response["properties"]["report_s"]["const"]
+    deadline = _seconds(agent, "OrderDeadline")
+    assert deadline < orders.RESULT_GRACE_S
+    assert _seconds(agent, "MarkerAge") > orders.ORDER_TTL.total_seconds() + deadline
+    assert int(_go_value(agent, "Remembered")) >= orders.QUEUE_MAX
+    running = health["spawns_running"]["maximum"]
+    assert int(_go_value(budget, "MaxConcurrent")) == int(_go_value(agent, "MaxRunning")) == running
+    assert set(models.FAULTS) == set(json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]["fault"]["enum"])
 
 
 def test_the_vectors_cover_every_kind_and_one_kind_the_launcher_refuses() -> None:

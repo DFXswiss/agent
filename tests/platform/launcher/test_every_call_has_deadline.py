@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 
+from agent_hub.launcher.orders import RESULT_GRACE_S
 from tests.platform.launcher.source import go_files
 
 NETWORK_HELPERS = (
@@ -110,4 +111,6 @@ def test_every_order_and_step_has_its_deadline() -> None:
     assert "a.Lima.Run(ctx, timeout, args...)" in functions(agent)["first"]
     assert "step(ctx, FetchDeadline)" in agent
     # the order's whole deadline lies within the hub's grace for a result (agent_hub.launcher.orders.RESULT_GRACE_S)
-    assert int(re.search(r"OrderDeadline = (\d+) \* time.Second", agent).group(1)) < 900  # type: ignore[union-attr]
+    order_deadline = re.search(r"OrderDeadline = (\d+) \* time.Second", agent)
+    assert order_deadline
+    assert int(order_deadline.group(1)) < RESULT_GRACE_S
