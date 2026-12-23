@@ -339,6 +339,7 @@ def test_the_check_of_the_stored_bytes_answers_as_the_check_of_the_api_form(desk
         (json.dumps({**sealed["header"], "author": "é"}), good_ct, good_sig, own),  # not printable ASCII
         (json.dumps({k: v for k, v in sealed["header"].items() if k != "ts"}), good_ct, good_sig, own),  # a key less
         ("[]", good_ct, good_sig, own),  # no object
+        (header, bytes(credential_format.MAX_CT_BYTES + 1), good_sig, own),  # a ciphertext over the size limit
     ]
     answers = []
     for case in cases:
@@ -348,6 +349,7 @@ def test_the_check_of_the_stored_bytes_answers_as_the_check_of_the_api_form(desk
         assert stored == api, (text, stored, api)
         answers.append(api)
     assert answers[0] == sealed["header"]
+    assert answers[-1] == ("refused", "size_exceeded")
     assert all(isinstance(answer, tuple) for answer in answers[1:]), answers
 
 

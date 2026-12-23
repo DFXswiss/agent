@@ -24,7 +24,8 @@ A record is `verified` when every check below passes, else `unverifiable`:
    another organization is none. Like that rule and the stored wraps of admins (`store_wraps`), this does not read
    the switch `org_subscriptions`: the switch governs who creates and manages such records, not whether a stored one
    verifies;
-3. the stored signature verifies under that key (`agent_hub.crypto.credential.verify_credential`);
+3. the stored signature verifies under that key (`verify_stored`: the checks of
+   `agent_hub.crypto.credential.verify_credential` on the stored raw bytes, with the same answers);
 4. the record's epoch is an epoch of the owner's `CK` the hub holds (`hub.scope_epoch`, scope `cred`; for an
    organization the epochs of its credential key).
 
