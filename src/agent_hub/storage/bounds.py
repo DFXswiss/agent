@@ -483,6 +483,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per work log of a task, a voided or replaced log kept (E-66); at most 2000 live per task (ADR-906)",
         ),
         "task_due_day": ("entity", "one per task and UTC day its due day was reached (ADR-906 section 9)"),
+        # automation (ADR-906 section 8): rules are archived, runs and offers only added (E-66)
+        "automation_rule": ("entity", "one per rule of an organization, at most 2000 per organization (ADR-906)"),
+        "automation_run": ("record", "one per run of a rule on a task and event, append-only (ADR-906 section 8)"),
+        "automation_offer": ("entity", "one per offer to start an agent, at most one open per task (ADR-906)"),
+        "automation_cursor": ("entity", "one row: the place of the job automation.rules in the audit chain"),
         # milestones (ADR-1049 section 1): a person creates them; links and items are ended, never deleted (E-66)
         "milestone": (
             "entity",
@@ -902,6 +907,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per attempt of a test run the hub placed on a device (ADR-1776), ended and never deleted; its changes"
             " of state and target are kept in row_history (E-66)",
+        ),
+        "work_placement": (
+            "record",
+            "one per placement of a work VM start on a device (ML-18, 20261222222426_work_placement), ended once"
+            " (ended, refused, lost or cancelled) and never deleted (E-66); grows with the placed work VMs, at most one"
+            " live per ticket; readers load one ticket's placements or the live ones of one target (indexes"
+            " work_placement_live, work_placement_target)",
         ),
         "launcher_order": (
             "record",

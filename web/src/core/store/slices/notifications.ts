@@ -58,6 +58,9 @@ export const NOTIFICATION_KINDS = [
   'task.mentioned',
   'task.due',
   'sprint.state',
+  // an automation rule's offer to start the agent on a task and a rule's notice (WM-14)
+  'task.agent_offer',
+  'automation.notice',
   // an open deploy request waits for the person's approval (ADR-849 section 7), once per request and person
   'deploy.attention',
 ] as const;

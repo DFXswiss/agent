@@ -1,0 +1,8 @@
+{
+  "topic_id": null,
+  "trigger": "task_created",
+  "trigger_field": null,
+  "state": "enabled",
+  "actions": 1,
+  "created": true
+}

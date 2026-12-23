@@ -102,6 +102,8 @@
   "text.work.sprint.started.unnamed": "A sprint with your task “{task}” started",
   "text.work.sprint.completed": "Sprint “{sprint}” was completed – your task “{task}” was in it",
   "text.work.sprint.completed.unnamed": "A sprint with your task “{task}” was completed",
+  "text.work.offer": "A rule offers to start the agent on task “{task}”",
+  "text.work.rule": "A rule notifies you about task “{task}”",
   "field.status": "status",
   "field.status_id": "status",
   "field.resolution_id": "resolution",
