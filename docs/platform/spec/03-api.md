@@ -6455,6 +6455,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Result: `{run_id,html_url,workflow,ref,head_sha,note?}`: only with the hub's decision (the registration's answer names one of its tags, else `upstream_error`, `decision_missing`, nothing started);
     the branch's tip must still be the checked head (`rights_denied` otherwise; a run GitHub names is read back, and one of another head is cancelled and `rights_denied`);
     `POST /actions/workflows/{workflow}/dispatches` with `ref` as `refs/heads/<ref>` (never a bare name, which GitHub may resolve to a tag), `inputs` and `return_run_details: true`; `run_id` and `html_url` are the run GitHub names, without them (`204`) `run_id` is `null` with `note` and `html_url` the workflow's page; GitHub's `403` without an access step, `409` and `422` ⇒ `rights_denied`.
+    A run whose head GitHub does not name yet at the one read is not cancelled: `run_id` and `html_url` are that run's, with `note` `UNCONFIRMED`, and only the read of the tip held the head (ADR-1259 amendment of 2026-12-23).
     The run's status and conclusion: `github.get_job_logs` with `run_id`, or `github.get_checks` with `head_sha`
 - Type: `github.merge_base`
   - Params: `{repo,number,discard?,github_identity?}`

@@ -1771,7 +1771,7 @@ def decide(
         if decision.dispatch is None
         else {"head_key": decision.dispatch, "head_sha": head_sha, "workflow": DISPATCH_WORKFLOW},
         # WP-29b of ADR-1932: the hub writes Ready itself (`_readied`); only where it cannot write for the organization
-        # a runner without `ready.hub` gets the order it got before
+        # a runner of version 7 or later without `ready.hub` gets the order it got before (`orders_ready`, ADR-1932)
         "ready": {"head_key": decision.ready, "head_sha": head_sha}
         if decision.ready is not None and decision.ready_by_device
         else None,

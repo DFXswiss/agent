@@ -63,7 +63,7 @@ KNOWS_COLUMN = "coalesce((SELECT %s = ANY(reader.features) FROM hub.device AS re
 """A column whether the reading device announced `KNOWS_CODE`, for a statement a route runs anyway (parameters
 `knows_params`): an uncorrelated scalar subquery, evaluated once per statement as a probe of `hub.device`'s primary
 key, so no route gains a statement for it (ADR-1191); the registration reads it with the device's other features
-(`agent_hub.device.features.features_of`)."""
+(`agent_hub.device.features.features_and_version`)."""
 
 
 def knows_params(device: object) -> tuple[str, object]:
