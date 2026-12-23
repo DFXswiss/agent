@@ -299,16 +299,17 @@ def test_without_the_hub_s_rule_a_credential_start_fails_visibly(golden: set[str
 
 
 def test_the_default_models_go_only_to_a_guest_that_knows_both(golden: set[str]) -> None:
-    """The hub's Opus default is the 5.6 model: a guest with `CLI-355-default-models` takes the two variables and knows
-    it; a guest that takes the variables but lacks the change a default model needs (a rule naming another change)
-    fails the start visibly - the two variables count only together, so one is never left out."""
-    decided.install({"model_guest_changes": NEEDS})
+    """When the hub's Opus default is the 5.6 model (the later change of the rollout amendment to decision 9): a guest
+    with `CLI-355-default-models` takes the two variables and knows it; a guest that takes the variables but lacks the
+    change a default model needs (a rule naming another change) fails the start visibly - the two variables count only
+    together, so one is never left out."""
+    decided.install({"model_guest_changes": NEEDS, "default_models.opus": NEW_OPUS})
     found = body(selection.Choice(access="subscription", model_id=None))
     assert found["env"] == {
         "ANTHROPIC_DEFAULT_OPUS_MODEL": NEW_OPUS,
         "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5",
     }
-    decided.install({"model_guest_changes": {NEW_OPUS: "ADR-1905"}})
+    decided.install({"model_guest_changes": {NEW_OPUS: "ADR-1905"}, "default_models.opus": NEW_OPUS})
     with pytest.raises(start.StartFailed) as failed:
         body(selection.Choice(access="subscription", model_id=None))
     assert dict(failed.value.details or {})["model_guest_change"] == "ADR-1905"
@@ -325,12 +326,18 @@ WITHOUT = {name: value for name, value in decided.PLATFORM.items() if not name.s
 
 @pytest.fixture
 def own_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The owner's API key record opens (`access.owner_opened`): its storage is not what these tests are about."""
+    """The owner's API key record opens (`access.owner_opened`) and is still cached when a resume delivers it
+    (`access.record_present`, tested on the real cache in `test_program_provision.py` and `test_orders.py`): its
+    storage is not what these tests are about."""
 
     async def opened(_env: Any, _owner: str, _kind: str) -> access.Opened:
         return access.Opened("test-own-key-not-real", 1)
 
+    async def present(*_args: object) -> bool:
+        return True
+
     monkeypatch.setattr(access, "owner_opened", opened)
+    monkeypatch.setattr(access, "record_present", present)
 
 
 async def with_the_change(pool: Any) -> None:

@@ -92,6 +92,18 @@ copy either (Cloudflare shows the secret only when the token is created), and ar
   (`api_key`, `subscription`, of a program whose family is permitted) and a read while any session of the task that
   has not ended runs outside them, on no known access or is resuming (`agent_runner.loki.access`, pre-check and
   executor); the hub checks the same rule over its own records of the task's sessions before it queries.
+  The hub learns a session's access from its transition reports, which come through the device's outbox, while the
+  query comes by its own request: a query sent right after a start can be checked before the report that names the
+  access is applied.
+  So when the only sessions against a query are ones whose access the hub does not know yet - none reported, or
+  `resuming`, whose new access is reported only once it runs again - the hub refuses it retryable (`rights_denied`,
+  "not reported yet, the platform tries again"; `agent_hub.loki.service.NOT_KNOWN`) and the runner asks again as its
+  next attempt (`RETRY_DELAYS` of the pipeline); a refused attempt stores no `hub.log_query` row, so the next one is
+  free to run.
+  A session with a known access outside, an open claim or another provider family keeps the refusal final, also next
+  to one whose access is not known.
+  The rule itself is unchanged: no query is admitted, and no result relayed, while any access is unknown, and every
+  refused attempt is audited.
   **After a read the logs stay with the permitted provider families:** once a `loki.query` of a task is executing or
   succeeded on a device, no start, resume, fallback or subagent of that task moves to an access outside them - DFX
   access, a family outside the list (`agent_runner.loki.reads`; taken from #527; since ADR-818 the hub orders no such

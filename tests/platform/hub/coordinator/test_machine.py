@@ -8,6 +8,7 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import cast
 from uuid import UUID
 
 import pytest
@@ -468,6 +469,132 @@ def test_the_hub_sets_the_label_ci_itself_while_it_writes_for_the_organization()
     # a new head drops the write of the old one
     moved = step(replace(found, head=OTHER, turn_ended=False), again)
     assert (moved.head, moved.writes) == (OTHER, ())
+
+
+def test_while_the_record_decides_the_review_jobs_ask_for_the_record() -> None:
+    """The switch `records_decide` (`Facts.records`, docs/platform/pull-request-records.md, "When the comments end"):
+    every review job asks for the record of `review.verdict` and for no review comment, and the job keeps it in its
+    JSON; off, the job and its stored form are as before."""
+    first = step(facts(records=True), State())
+    assert first.order is not None
+    assert (first.order.kind, first.order.records) == ("review_1", True)
+    prompt = texts.text(first.order, REPO, 7)
+    assert texts.RECORD_PART.format(run=1) in prompt
+    assert texts.RECORD_LOOP[-1] in prompt
+    assert "a38_review" not in prompt
+    assert "github.comment" not in prompt
+    assert Order.of(first.order.json()) == first.order
+    off = step(facts(), State())
+    assert off.order is not None
+    assert off.order.records is False
+    assert "records" not in off.order.json()  # off: the stored form as before
+    assert texts.RECORD_PART.format(run=1) not in texts.text(off.order, REPO, 7)
+    assert '"a38_review": true' in texts.text(off.order, REPO, 7)
+    retried = step(facts(records=True), delivered(first), machine.REVIEW_WAIT + timedelta(seconds=1))
+    assert retried.order is not None
+    assert (retried.tries, retried.order.records) == (2, True)
+    # with the finding classes (ADR-2294) the paragraph names the record, no comment and no machine block of one
+    both = texts.run_prompt(1, REPO, 7, HEAD, "develop", classes=True, records=True)
+    assert both.endswith(texts.CLASSES_RECORD)
+    assert "comment" not in texts.CLASSES_RECORD
+    assert "machine block" not in texts.CLASSES_RECORD
+    assert texts.CLASSES_RECORD in texts.CLASSES_PROMPT.replace("never hold the comment", "never hold the review")
+    # a review with only a to-do or a hint passes and keeps them in its record: only a merge blocker holds it
+    assert "to-dos and hints never hold the review" in both
+    assert "names no merge blocker; its to-dos and hints stay in it." in both
+    assert "and no finding" not in both
+    assert texts.run_prompt(1, REPO, 7, HEAD, "develop", classes=True).endswith(texts.CLASSES_PROMPT)  # off: as before
+
+
+def test_while_the_record_decides_review_2_names_no_label_and_the_hub_writes_none() -> None:
+    """With `records_decide` the label `ci` starts nothing (the light checks start on the Review 1 record): Review 2
+    names no label, the hub records no label write even while it writes for the organization, and the job names
+    Review 1 by its record."""
+    for hub_writes in (False, True):
+        second = step(facts(review1=clean(1), records=True, hub_writes=hub_writes), State())
+        assert second.order is not None
+        order = second.order
+        found = (order.kind, order.labels, order.hub, order.records, second.writes)
+        assert found == ("review_2", None, False, True, ())
+        text = texts.text(order, REPO, 7)
+        assert texts.HUB_LABEL not in text
+        assert "github.update_pull_request" not in text
+        assert texts.RECORD_PART.format(run=2) in text
+        assert "reports no defect (its review record)" in text
+        assert "github.comment" not in text
+    before = step(facts(review1=clean(1)), State())
+    assert before.order is not None
+    assert (before.order.labels, before.order.records) == (("platform", "ci"), False)
+    assert "reports no defect (comment 101)" in texts.text(before.order, REPO, 7)
+
+
+def test_while_the_record_decides_a_label_the_hub_could_not_set_goes_back_to_no_one() -> None:
+    """A label write recorded before the switch that ended without being written is no job once the record decides:
+    the label starts nothing; off, it goes back to the session as before."""
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    refused = replace(labelled, writes=(replace(label, claimed_at=NOW, outcome="refused:http_404"),))
+    kept = step(replace(found, records=True), refused)
+    assert kept.order == refused.order
+    assert kept.writes[0].back is False
+    given = step(found, refused)
+    assert given.order is not None
+    assert given.order.kind == machine.WRITE_BACK
+
+
+def test_while_the_record_decides_the_fix_jobs_name_the_record_s_findings() -> None:
+    """With `records_decide` a fix job of review findings, a fix job of a red check with Review 1's findings and a
+    `rerun` that leaves a review running name the review record and post no comment; off, they name the comment."""
+    found = facts(review1=clean(1), review2=Review(machine.DEFECTS, 52, NOW))
+    fixing = step(replace(found, records=True), State())
+    assert fixing.order is not None
+    assert (fixing.order.kind, fixing.order.records) == ("fix_review", True)
+    fix = texts.text(fixing.order, REPO, 7)
+    assert "its review record and your review subagent's answer list them." in fix
+    assert "review comment 52" not in fix
+    plain = step(found, State())
+    assert plain.order is not None
+    assert "its review comment 52 lists them" in texts.text(plain.order, REPO, 7)
+    red = facts(review1=clean(1), review2=clean(2), ci="failure", rerun=((5, 1),), records=True)
+    rerun = step(red, State())
+    assert rerun.order is not None
+    assert (rerun.order.kind, rerun.order.records) == ("rerun", True)
+    running = Order(id=make_id(), kind=machine.RERUN, head=HEAD, at=NOW, runs=((5, 1),), run=1, records=True)
+    assert texts.RECORD_REVIEWING_STEP.format(title="Review 1") in texts.text(running, REPO, 7)
+    assert "github.comment" not in texts.text(running, REPO, 7)
+    assert texts.REVIEWING_STEP.format(title="Review 1") in texts.text(replace(running, records=False), REPO, 7)
+    checks = Order(id=make_id(), kind=machine.FIX_CHECKS, head=HEAD, at=NOW, run=1, comment_id=9, records=True)
+    assert texts.RECORD_FINDINGS_STEP in texts.text(checks, REPO, 7)
+    assert texts.FINDINGS_STEP.format(comment=9) in texts.text(replace(checks, records=False), REPO, 7)
+
+
+def test_while_the_record_decides_a_red_light_check_names_the_findings_of_the_review_1_record() -> None:
+    """ADR-1478 with `records_decide`: the review row of a Review 1 record names no comment
+    (`hub.core_review.comment_id` null), so the fix job of a red light check names the record's findings by
+    `Order.findings`, once per head, and a fix job given before those findings arrived is replaced by one that names
+    them; off, nothing of this applies."""
+    record = Review(machine.DEFECTS, cast(int, None), NOW)  # the row of a record: no comment ID
+    plain = facts(light=LIGHT, branch="feature", ci="failure", records=True)
+    red = replace(plain, review1=record)
+    fixing = step(red, State())
+    assert fixing.order is not None
+    assert (fixing.order.kind, fixing.order.comment_id, fixing.order.findings) == ("fix_checks", None, True)
+    assert texts.RECORD_FINDINGS_STEP in texts.text(fixing.order, REPO, 7)
+    assert step(red, delivered(fixing), timedelta(minutes=5)) == delivered(fixing)  # the same job is not given twice
+    assert Order.of(fixing.order.json()) == fixing.order
+    reviewing = delivered(step(facts(light=LIGHT, branch="feature", records=True), State()))
+    first = step(plain, reviewing, timedelta(minutes=5))
+    assert first.order is not None
+    assert (first.order.kind, first.order.findings) == ("fix_checks", False)
+    assert texts.RECORD_FINDINGS_STEP not in texts.text(first.order, REPO, 7)
+    both = step(red, delivered(first), timedelta(minutes=5))
+    assert both.order is not None
+    assert (both.order.kind, both.order.findings) == ("fix_checks", True)
+    off = step(replace(red, records=False, review1=Review(machine.DEFECTS, 9, NOW)), State())
+    assert off.order is not None
+    assert (off.order.comment_id, off.order.findings) == (9, False)
+    assert "findings" not in off.order.json()
 
 
 def test_the_hub_posts_the_closing_comment_itself_while_it_writes_for_the_organization() -> None:
@@ -1606,3 +1733,55 @@ def test_the_review_1_subagent_answers_and_the_session_posts_its_comment() -> No
     assert texts.REVIEW2_ANSWER.format(run=1) in texts.run_prompt(1, REPO, 7, HEAD, None)
     assert texts.answers(1, REPO, None)
     assert not texts.answers(2, REPO, None)  # a Review 2 outside the policy keeps the job before it
+
+
+@pytest.mark.parametrize("run", [1, 2])
+def test_the_review_prompts_name_the_classes_of_finding_only_with_the_switch(run: int) -> None:
+    """Switch `finding_classes` (ADR-2294): off, every review prompt is exactly as before; on, the fixed prompt of each
+    run ends with `CLASSES_PROMPT` - the to-do list first, the to-dos claimed done, the three classes, the closed list
+    of harms, the doubt rule, defects from before as tasks of their own and the review record - in the job, its scoped
+    Review 1, and the record the hub posts, which the guard copy still reads clean."""
+    order = _order("review_1", run=1) if run == 1 else _order("review_2", run=2, comments=(101,))
+    off, on = texts.text(order, REPO, 7), texts.text(order, REPO, 7, classes=True)
+    assert texts.CLASSES_PROMPT not in off
+    assert off == texts.text(order, REPO, 7, classes=False)
+    assert texts.run_prompt(run, REPO, 7, order.head, order.base) in off
+    assert texts.run_prompt(run, REPO, 7, order.head, order.base, classes=True) in on
+    assert on.count(texts.CLASSES_PROMPT) == 1
+    for word in ("task.todo_list", "merge_blocker", "task_todo", "hint", "false_rule", "security, data and money"):
+        assert word in texts.CLASSES_PROMPT
+    if run == 1:
+        scoped_on = texts.text(_order("review_1", run=1, scope=scoped()), REPO, 7, classes=True)
+        assert scoped_on.count(texts.CLASSES_PROMPT) == 1
+    write = machine.Write(make_id(), machine.REVIEW_COMMENT, HEAD, NOW, run=run, passes=1, model=_MODEL)
+    record_off = texts.review_record(write, REPO, 7, "develop")
+    record_on = texts.review_record(write, REPO, 7, "develop", classes=True)
+    assert texts.CLASSES_PROMPT.strip() not in record_off
+    assert record_on.count(texts.CLASSES_PROMPT.strip()) >= 2  # both lanes' prompts
+    for body, classes in ((record_off, False), (record_on, True)):
+        found = a38_reviews.read_comment(body, classes=classes)
+        assert found is not None
+        assert (found.run, found.head, found.result, found.defects) == (run, HEAD, "no_defect", 0)
+    block_off, block_on = (
+        json.loads(body.split("```json\n")[-1].split("\n```")[0]) for body in (record_off, record_on)
+    )
+    if run == 2:  # the count of merge blockers takes the place of `blocks_merge` with the switch on
+        assert (block_off.get("blocks_merge"), "merge_blockers" in block_off) == (False, False)
+        assert (block_on.get("merge_blockers"), "blocks_merge" in block_on) == (0, False)
+        assert a38_reviews.read_comment(record_on) is None  # off, the guard copy refuses the unknown key
+        assert a38_reviews.read_comment(record_off, classes=True) is None  # on, it refuses `blocks_merge`
+    else:  # Review 1 names neither
+        assert not {"blocks_merge", "merge_blockers"} & (set(block_off) | set(block_on))
+
+
+@pytest.mark.parametrize("classes", [False, True])
+def test_a_later_review_1_s_reduced_prompt_carries_the_classes_only_with_the_switch(classes: bool) -> None:
+    """Review 2 of #2294 (D2): a later Review 1 whose head is of the class merge or markdown gives the subagent the
+    reduced prompt `agent a38 review-scope` writes instead of the job's prompt; with the switch on, the job asks for it
+    with `--classes`, so the reduced prompt ends with the finding classes (`a38_head_class.CLASSES_REDUCED`); off, the
+    step is exactly as before."""
+    order = _order("review_1", run=1)
+    text = texts.text(order, REPO, 7, classes=classes)
+    assert ("review-scope with --classes" in text) is classes
+    assert ("which ends with the finding classes" in text) is classes
+    assert "for the class merge or markdown give the subagent the" in text

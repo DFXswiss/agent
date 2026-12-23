@@ -15,6 +15,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub import features
 from agent_hub.agents import acceptance
 from agent_hub.automerge.rules import policy
 from agent_hub.crypto.ids import uuid7
@@ -23,6 +24,7 @@ from agent_hub.openpulls import jobs, store
 from agent_hub.pulls import a38_reviews
 from agent_hub.pulls import reader as pulls_reader
 from agent_hub.pulls import store as pulls_store
+from agent_hub.pulls.graphql import Comment, Pull
 from agent_hub.sessions.prompts import OPEN_PULL_REASON
 from tests.platform.hub.openpulls.test_openpulls import (
     HEAD,
@@ -135,7 +137,10 @@ def test_an_idle_task_told_before_is_told_at_once_of_the_new_review2(ops: Ops) -
     assert _sweep(ops, now + LATER) == {"notice": 1}  # at once, not an hour after the first notice
     assert _orders(ops, repo) == [("notice", session, HEAD, None), ("notice", session, HEAD, PREFERRED)]
     [told] = _notices(ops)
-    assert told["text"] == pull.text("notice", SERVED, NUMBER, HEAD, PREFERRED)
+    # the test hub runs with `records_decide` on: the new Review 2 is a record, no comment
+    assert told["text"] == pull.text("notice", SERVED, NUMBER, HEAD, PREFERRED, records=True)
+    assert pull.RECORD_GIVEN in told["text"]
+    assert pull.COMMENT_POSTED not in told["text"]
     assert f"model_id `{PREFERRED}`" in told["text"]
     assert "new Review 2" in told["text"]
     assert told["text"].endswith(pull.RULE)
@@ -168,7 +173,7 @@ def test_an_ended_task_gets_a_new_session_for_the_new_review2(ops: Ops) -> None:
     ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, third[0])
     _session(ops, third[0], "idle", later)
     [notice] = _notices(ops)
-    assert notice["text"] == pull.text("start", SERVED, NUMBER, HEAD, PREFERRED)
+    assert notice["text"] == pull.text("start", SERVED, NUMBER, HEAD, PREFERRED, records=True)
     assert "started this session" in notice["text"]
     _session(ops, third[0], "failed", later)
     assert _sweep(ops, later + LATER) == {"gave_up": 1}  # told once: the guard's own rule goes on
@@ -326,6 +331,81 @@ def test_the_reader_writes_the_flag_in_the_rows_own_upsert(ops: Ops) -> None:
     assert ops.desk.rows("SELECT run, result FROM hub.core_review WHERE comment_id = %s", comment) == [(1, "no_defect")]
 
 
+def _read_pull(ops: Ops, repo: str, comment: int, fixture: str, at: datetime, *, classes: bool) -> None:
+    """The reader writes the pull request in full with the one comment `comment` of the body of `fixture`
+    (`pulls.store.write_pull`), under the switch `finding_classes` as its job takes it (`store.Context.classes`)."""
+    body = (FIXTURES / f"{fixture}.txt").read_text(encoding="utf-8")
+    head = "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0"  # the head the fixtures' comments name
+    found = Pull(
+        number=NUMBER,
+        title="Invented change",
+        author="dev-one",
+        draft=True,
+        labels=(),
+        state="open",
+        base="develop",
+        head="feature",
+        head_sha=head,
+        base_sha=head,
+        merged_by=None,
+        created_at=at,
+        updated_at=at,
+        merged_at=None,
+        closed_at=None,
+        review_decision=None,
+        mergeable="MERGEABLE",
+        rollup=None,
+        comment_count=1,
+        comments=(Comment(comment_id=comment, author="dev-one", at=at, body=body),),
+        comments_cursor=None,
+        checks=(),
+        checks_cursor=None,
+    )
+    listed = pulls_store.Repo(
+        id=UUID(repo),
+        org_id=UUID(str(ops.desk.org)),
+        full_name=SERVED,
+        alias=None,
+        default_branch="develop",
+        read_error=None,
+        reader="ok",
+        reconcile_seconds=60,
+        reader_reset_at=None,
+        branches=("develop",),
+    )
+    context = pulls_store.Context(frozenset(), (), classes=classes)
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        pulls_store.write_pull(connection, listed, found, context, cause="read", now=at)
+
+
+@pytest.mark.parametrize("classes", [False, True])
+def test_the_reader_keeps_a_review2_with_merge_blockers_only_with_the_switch(ops: Ops, classes: bool) -> None:
+    """Review 1 of #2294 (D3): with the switch `finding_classes` on, a reader pass keeps a Review 2 that names
+    `merge_blockers` as a valid record with its flag (a count above 0 blocks) and one that names `blocks_merge` as
+    none; off, exactly as before: the count is no review and the flag keeps its record."""
+    now = _now(ops)
+    task, _session_id = ops.session()
+    repo = _pull(ops, task, name=SERVED)
+    _read_pull(ops, repo, 5151, "blockers-second-two", now, classes=classes)
+    query = "SELECT run, result, defects, blocks_merge FROM hub.core_review WHERE comment_id = %s"
+    assert ops.desk.rows(query, 5151) == ([(2, "defects", 2, True)] if classes else [])
+    _read_pull(ops, repo, 5252, "second-blocking", now + timedelta(seconds=1), classes=classes)
+    assert ops.desk.rows(query, 5252) == ([] if classes else [(2, "defects", 2, True)])
+
+
+def test_the_reader_takes_the_switch_finding_classes_from_its_job_s_features() -> None:
+    """Review 1 of #2294 (D3): the reader's pass writes with the switch of its job's features (`reader.classes_on`);
+    a context without features (a test's) is off."""
+
+    def context(*on: str) -> Any:
+        return SimpleNamespace(config=SimpleNamespace(features=features.Switches("local", frozenset(on))))
+
+    assert pulls_reader.classes_on(context(features.FINDING_CLASSES)) is True
+    assert pulls_reader.classes_on(context()) is False
+    assert pulls_reader.classes_on(SimpleNamespace(config=SimpleNamespace(features=None))) is False
+    assert pulls_reader.classes_on(SimpleNamespace()) is False
+
+
 def _unflagged(ops: Ops, repo: str) -> bool:
     with ops.hub.pool.connection() as connection:
         stored = pulls_store.stored_pulls(connection, cast(Any, SimpleNamespace(id=UUID(repo))))[NUMBER]
@@ -373,3 +453,11 @@ def test_the_notice_text_of_a_new_review2() -> None:
     assert found.endswith(pull.RULE)
     assert "no session works on it" in pull.text("notice", SERVED, NUMBER, HEAD)
     assert PREFERRED not in pull.text("start", SERVED, NUMBER, HEAD)
+    # `records_decide` off: the comment as before; on: the record of `review.verdict` and no comment
+    assert pull.COMMENT_POSTED in found
+    assert pull.RECORD_GIVEN not in found
+    recorded = pull.text("notice", SERVED, NUMBER, HEAD, PREFERRED, records=True)
+    assert pull.RECORD_GIVEN in recorded
+    assert pull.COMMENT_POSTED not in recorded
+    assert recorded.replace(pull.RECORD_GIVEN, pull.COMMENT_POSTED) == found  # nothing else changes
+    assert pull.text("notice", SERVED, NUMBER, HEAD, records=True) == pull.text("notice", SERVED, NUMBER, HEAD)

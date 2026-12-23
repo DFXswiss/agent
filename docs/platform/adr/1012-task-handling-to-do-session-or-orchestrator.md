@@ -192,6 +192,7 @@ orchestrator session delegates to a subagent.
   a row the hub answers and applies the defaults of DFX (`agent_hub.handling.settings.DEFAULTS`): `claude-fable-5-2`,
   `claude-opus-5-5`, `claude-opus-5-5`, `session`.
   Since the amendment of 2026-12-23 below they are `claude-fable-5-2`, `claude-opus-5-6`, `claude-opus-5-6`, `session`.
+  The release that brings that amendment ships with the former `claude-opus-5-5`, `claude-opus-5-5`; the 5.6 values follow with a later change (rollout amendment of 2026-12-23 below).
 - `GET /v1/orgs/{org}/task-handling` (`org:member`, read resource `org.task_handling`): `{settings, defaults,
   stored, set_at}` - the setting in effect, DFX's defaults, whether a row exists, and when it was set (null without).
   `PUT /v1/orgs/{org}/task-handling` (`org:admin`) with all four values: a model must be one the catalog allows for

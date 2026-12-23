@@ -69,13 +69,14 @@ test('the form "New task" lists the models with their reasons and sends the chos
   await storeApiKey(page, user.org);
   await expect(option(page, 'claude-opus-5-5')).toHaveText('Claude Opus 5.5');
   await expect(option(page, 'claude-opus-5-5')).toBeEnabled();
-  await select.selectOption('claude-opus-5-5');
+  // a model that is never the role model, so the select below shows the chosen model and not the hub's default
+  await select.selectOption('claude-sonnet-5-5');
   const created = page.waitForRequest(isCreate);
   await sendPrompt(page, 'Summarize the release notes', 'terminal');
-  expect((await created).postDataJSON()).toMatchObject({ model_id: 'claude-opus-5-5' });
+  expect((await created).postDataJSON()).toMatchObject({ model_id: 'claude-sonnet-5-5' });
   await page.getByTestId('task.tabs.details').click();
   // the owner's select "Model" of the card "Agent" names the chosen model
-  await expect(page.getByTestId('task.model.select')).toHaveValue('claude-opus-5-5');
+  await expect(page.getByTestId('task.model.select')).toHaveValue('claude-sonnet-5-5');
 });
 
 test('the tab "Details" changes the model of a task and clears it', async ({ page, baseURL }) => {

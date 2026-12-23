@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict
 from agent_hub.auth.fields import Empty
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_uuid
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
@@ -50,6 +51,7 @@ def _session(context: HubContext, user: UUID, session: UUID) -> dict[str, Any]:
             context.config.device_online_seconds,
             reader=user,
             platform=platform_state(connection, context.config.platform_root_key),
+            admin_on=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
         )
 
 

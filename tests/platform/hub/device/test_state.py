@@ -58,11 +58,13 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "release_bases": ["staging", "main"],
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
+        "finding_classes": True,  # ADR-2294: the switch of the tests' hub (every feature on)
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
-    # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8)
-    "subscriptions": {"api": 8, "shared": [], "duplicates": []},
+    # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8); ADR-1907: the switch
+    # `admin_private_accesses` (on in the tests' feature file)
+    "subscriptions": {"api": 8, "shared": [], "duplicates": [], "admin_private": True},
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
     "vm_upgrade_version": 2,
@@ -133,7 +135,7 @@ PLATFORM_DECISIONS: dict[str, Any] = {
     "log_max_mib": 256,
     "browser": {"live_max_kbps": 3000, "search_url": ""},
     "guest_operator_root": True,
-    "default_models": {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-5"},
+    "default_models": {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5"},
     "model_guest_changes": {
         "claude-opus-5-6": "CLI-355-default-models",
         "claude-sonnet-5-6": "CLI-355-default-models",
@@ -164,7 +166,24 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "release_bases": ["staging", "main"],
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
+        "finding_classes": True,  # ADR-2294: the switch of the tests' hub (every feature on)
     }
+
+
+def test_the_limits_name_the_switch_finding_classes_as_the_hub_runs_it(fleet: Fleet) -> None:
+    """ADR-2294: `limits.finding_classes` is the hub's switch, false while it is off, from the config alone."""
+    device, _ = fleet.platform_device()
+    app_state = fleet.hub.app.state
+    original = app_state.hub
+    switches = original.config.features
+    off = features.Switches(switches.environment, switches.on - {features.FINDING_CLASSES})
+    app_state.hub = replace(original, config=replace(original.config, features=off))
+    try:
+        answer = fleet.client(device).get("/v1/device/state").json()
+    finally:
+        app_state.hub = original
+    assert answer["limits"]["finding_classes"] is False
+    assert fleet.client(device).get("/v1/device/state").json()["limits"]["finding_classes"] is True
 
 
 def test_the_contexts_section_carries_the_object_limits(fleet: Fleet) -> None:

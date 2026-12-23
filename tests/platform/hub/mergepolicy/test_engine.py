@@ -20,7 +20,7 @@ import pytest
 from agent_hub.automerge import review_columns
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.crypto.encoding import format_time
-from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, RECORDS_DECIDE, Switches
+from agent_hub.features import FINDING_CLASSES, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, RECORDS_DECIDE, Switches
 from agent_hub.mergepolicy import engine
 from agent_hub.mergepolicy.constraints import KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY, config_subset
@@ -58,11 +58,13 @@ def row(
     built_head: str = HEAD,
     failure: str | None = None,
     built_at: Any = None,
+    open_blockers: int | None = None,
 ) -> tuple[Any, ...]:
-    """A row of `engine._ROW`."""
+    """A row of `engine._ROW`, or with `open_blockers` one of `engine._ROW_BLOCKERS` (the switch `finding_classes`)."""
     built = NOW - timedelta(minutes=1) if built_at is None else built_at
+    count = () if open_blockers is None else (open_blockers,)
     return (origin, "develop", head_ref, HEAD, built_head, facts, True, failure, built, built, None, "ok", None, None,
-            REPO_ID, 42)  # fmt: skip
+            REPO_ID, 42, *count)  # fmt: skip
 
 
 class FakePool:
@@ -114,6 +116,16 @@ def test_the_read_is_one_statement_by_the_requests_key() -> None:
     pool = FakePool(row(stored(feature_facts(APP))))
     engine.HubAssessor(pool, lambda: NOW, criteria_on_hub=True, criteria=held).assess(request())
     assert pool.asked == [(engine._ROW, ("01a28a0c-0000-7000-8000-0000000000aa",))]
+
+
+def test_the_count_of_open_blockers_is_read_only_with_the_switch() -> None:
+    """`inputs_of` hands the count to the assessment only with the switch on; a row without it is `unknown`."""
+    off, _origin = engine.inputs_of(row(stored(feature_facts(APP)), open_blockers=3), request(), NOW)
+    on, _origin = engine.inputs_of(row(stored(feature_facts(APP)), open_blockers=3), request(), NOW, classes=True)
+    short, _origin = engine.inputs_of(row(stored(feature_facts(APP))), request(), NOW, classes=True)
+    assert (off.classes, off.open_blockers) == (False, None)
+    assert (on.classes, on.open_blockers) == (True, 3)
+    assert (short.classes, short.open_blockers) == (True, None)
 
 
 @pytest.mark.parametrize(
@@ -298,7 +310,40 @@ def test_the_switched_statement_appends_the_review_columns_to_the_one_from_befor
     """Review 2 of #2296, defect 4: the executor's statement of the switch off is the one from before the switch."""
     columns, rest = engine._ROW.split(" FROM ", 1)
     assert "review" not in columns
+    assert "open_blockers" not in engine._ROW + engine._ROW_RECORDED
     assert columns + ", " + review_columns.COLUMNS + " FROM " + rest == engine._ROW_RECORDED
+    assert engine.row_statement(classes=False, records=False) == engine._ROW
+    assert engine.row_statement(classes=False, records=True) == engine._ROW_RECORDED
+    assert engine.row_statement(classes=True, records=False) == columns + ", p.open_blockers FROM " + rest
+    assert engine.row_statement(classes=True, records=True) == (
+        columns + ", p.open_blockers, " + review_columns.COLUMNS + " FROM " + rest
+    )
+
+
+SWITCHED = [(False, False), (False, True), (True, False), (True, True)]
+"""Each state of the switches `finding_classes` and `records_decide`: off/off, records only, classes only, both."""
+
+
+@pytest.mark.parametrize(("classes", "records"), SWITCHED)
+def test_each_state_of_the_two_switches_reads_its_statement_and_its_columns(classes: bool, records: bool) -> None:
+    """ADR-2294 beside the switch `records_decide`: the executor reads the one statement of the switches' state (both
+    off: `engine._ROW`, the one from before both); the review record is the source of Review 1 and Review 2 with
+    `records`, an open merge blocker holds the merge with `classes`, also when both are on."""
+    # with `records` no comment of a review is read: Review 1 and Review 2 come from the record alone
+    unread = feature_facts(APP, change_class="none", review1="missing", review2="missing")
+    facts = unread if records else feature_facts(APP, change_class="none")
+    reviews = RECORDED if records else ()
+    asked: list[str] = []
+    for blockers, passes in ((1, not classes), (0, True)):
+        pool = FakePool((*row(stored(facts), open_blockers=blockers if classes else None), *reviews))
+        hub = engine.HubAssessor(
+            pool, lambda: NOW, criteria_on_hub=True, criteria=held, classes=classes, records=records
+        )
+        found = hub.assess(request())
+        assert found.passes is passes
+        assert found.reasons == (() if passes else ("merge_blockers",))
+        asked.extend(sql for sql, _params in pool.asked)
+    assert set(asked) == {engine.row_statement(classes=classes, records=records)}
 
 
 def test_install_takes_the_switch_records_decide() -> None:
@@ -306,6 +351,15 @@ def test_install_takes_the_switch_records_decide() -> None:
     assert cast(engine.HubAssessor, policy.current()).records is False
     assert engine.install(context(MERGE_EXECUTOR, RECORDS_DECIDE)) is True
     assert cast(engine.HubAssessor, policy.current()).records is True
+    engine.uninstall()
+
+
+@pytest.mark.parametrize(("classes", "records"), SWITCHED)
+def test_install_takes_both_switches(classes: bool, records: bool) -> None:
+    on = (*((FINDING_CLASSES,) if classes else ()), *((RECORDS_DECIDE,) if records else ()))
+    assert engine.install(context(MERGE_EXECUTOR, *on)) is True
+    installed = cast(engine.HubAssessor, policy.current())
+    assert (installed.classes, installed.records) == (classes, records)
     engine.uninstall()
 
 
@@ -325,6 +379,14 @@ def test_install_puts_the_assessor_in_place_and_keeps_the_writer() -> None:
     engine.uninstall()
     assert isinstance(policy.current(), policy.Unassessed)
     assert policy.writer() is writer
+
+
+def test_install_takes_the_switch_finding_classes_from_the_hubs_features() -> None:
+    assert engine.install(context(MERGE_EXECUTOR)) is True
+    assert cast(engine.HubAssessor, policy.current()).classes is False
+    assert engine.install(context(MERGE_EXECUTOR, FINDING_CLASSES)) is True
+    assert cast(engine.HubAssessor, policy.current()).classes is True
+    engine.uninstall()
 
 
 def test_without_the_owners_decision_d7_no_request_of_any_stage_passes() -> None:
