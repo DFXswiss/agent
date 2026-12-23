@@ -129,6 +129,8 @@ class FakeLink:
         self.fits: dict[int, bool] = {}
         self.first: dict[str, bool] = {}
         """The answer of `review` per head (default: the Review 1 comment was posted)."""
+        self.records = False
+        """Whether `review` answers that the review records decide (docs/platform/pull-request-records.md)."""
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.audits: list[dict[str, Any]] = []
         self.fail: dict[str, list[Exception]] = {}
@@ -152,7 +154,8 @@ class FakeLink:
         if op == "capacity":
             return {"fits": self.fits.get(self.cores(body), True)}
         if op == "review":
-            return {"first": self.first.get(body["sha"], True)}
+            first = self.first.get(body["sha"], True)
+            return {"first": first, "records": True} if self.records else {"first": first}
         if op == "check":
             self.next_check += 1
             check_id = f"ck-{self.next_check:012x}"
@@ -673,7 +676,9 @@ def test_two_release_pairs_on_one_repository_are_each_matched_exactly(tmp_path: 
     assert [audit["detail"]["reason"] for audit in accepted] == ["release_rule", "release_rule"]
     refused = [audit for audit in link.audits if audit["detail"]["stage"] == "refused"]
     assert [audit["detail"]["reason"] for audit in refused] == ["pull_request_not_from_agent"] * 2
-    assert link.ops("review") == []
+    # no release head is held for a Review 1; only the gate of the two refused pull requests asks whether the review
+    # records decide (docs/platform/pull-request-records.md)
+    assert link.ops("review") == [{"repo": REPO, "sha": SHA}] * 2
     assert sum("rule=release_rule" in line for line in logs) == 2
 
 

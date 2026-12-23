@@ -112,6 +112,26 @@ CODES: Mapping[str, str] = {
     ),
 }
 """The refusal codes in the order they are checked, with their sentence."""
+RECORD_CODES: Mapping[str, str] = {
+    "review_unreadable": "The review records of the head could not be read at the hub; try again.",
+    "review1_missing": (
+        "Review 1 of this head has no clean review record: give Review 1 for exactly this head with review.verdict and"
+        " its record; a review comment without a record counts for nothing while the review records decide."
+    ),
+    "review2_missing": (
+        "Review 2 of this head has no review record: give Review 2 for exactly this head with review.verdict and its"
+        " record (one_review_authors of .github/pr-guard.json does not waive Review 2 for a merge)."
+    ),
+    "review2_defects": (
+        "The Review 2 record of this head names merge blockers: fix every one, then give Review 2 again for the new"
+        " head with review.verdict."
+    ),
+    "review2_model": (
+        "The Review 2 record of this head is not of the model the rules of its base name ({model}): run Review 2 with"
+        " that model and give it with review.verdict for exactly this head."
+    ),
+}
+"""The sentences of the codes while the review records decide (module docstring, "Review records")."""
 PREFIX = "review_rule="
 
 
@@ -132,6 +152,8 @@ class Reviews:
     review2: str
     first: Mapping[str, Any] | None = None
     second: Mapping[str, Any] | None = None
+    records: bool = False
+    """True for the facts of the review records (`from_records`): the refusals name `RECORD_CODES`."""
 
 
 UNREAD_FACTS = Reviews(UNREAD, UNREAD)
@@ -143,7 +165,7 @@ def from_records(found: Any) -> Reviews | None:
     if not found.records:
         return None
     if found.unread is not None:
-        return UNREAD_FACTS
+        return Reviews(UNREAD, UNREAD, records=True)
     second = found.review2
     if second is None:
         review2 = MISSING
@@ -151,7 +173,7 @@ def from_records(found: Any) -> Reviews | None:
         review2 = MODEL
     else:
         review2 = CLEAN if second.clean else DEFECTS
-    return Reviews(OK if found.clean(1) else MISSING, review2)
+    return Reviews(OK if found.clean(1) else MISSING, review2, records=True)
 
 
 def review1_of(first: Mapping[str, Any] | None, reasons: list[str]) -> str:
@@ -315,9 +337,11 @@ def code(reviews: Reviews) -> str | None:
     return found.get(reviews.review2, "review2_missing")
 
 
-def refusal_text(found: str, model: str | None = None) -> str:
-    """`review_rule=<code>: <sentence>` of a code of `CODES`."""
-    return f"{PREFIX}{found}: " + CODES[found].format(model=model or "-")
+def refusal_text(found: str, model: str | None = None, *, records: bool = False) -> str:
+    """`review_rule=<code>: <sentence>` of a code of `CODES`; with `records` the sentence of `RECORD_CODES` where it
+    names one (module docstring, "Review records")."""
+    sentences = RECORD_CODES if records and found in RECORD_CODES else CODES
+    return f"{PREFIX}{found}: " + sentences[found].format(model=model or "-")
 
 
 def central_model(repo: str, base_ref: str) -> str | None:
@@ -426,9 +450,10 @@ async def refusal(
     if need is None:
         return
     named: dict[str, Any] = {} if reviews is None else {"reviews": reviews}
-    found = code(await facts(client, repo, number, head, need, **named))
+    reviewed = await facts(client, repo, number, head, need, **named)
+    found = code(reviewed)
     if found is not None:
-        raise failure("rights_denied", message=refusal_text(found, need.model))
+        raise failure("rights_denied", message=refusal_text(found, need.model, records=reviewed.records))
 
 
 def report(reviews: Reviews) -> dict[str, str]:

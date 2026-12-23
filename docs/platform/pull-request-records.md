@@ -694,6 +694,8 @@ A place that reads only what people write by hand stays, and its entry says so.
   Precondition: the switch `records_decide`.
   Built: `facts` and `refusal` of `src/agent_runner/github/review_rule.py` take the hub's answer for the head; with records deciding the two words are the hub's count of the records of exactly that head (`from_records`) and no comment is read, and a failed read is `unread`.
   No visual baseline carry applies to a record; the hub counts the model of Review 2 and the fallback itself.
+  On the device `refusal` has no caller, since the hub's executor merges ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)); only `facts` is reached, through the obligation after a merge (below).
+  While the records decide, the refusals of a missing or not clean Review 1 or Review 2 record ask for the record with `review.verdict` instead of a comment, and a failed read names the hub (`RECORD_CODES`).
 - `src/agent_runner/contexts/obligations.py:134`, with `src/agent_runner/github/review_rule.py:344` and `src/agent_runner/github/review_rule.py:224`: after a merge a device reads the review comments at the merged head and sends their facts with `POST /v1/device/pr-outcomes`.
   The hub opens an obligation of the task from those facts (`src/agent_hub/tasks/obligations.py`, [ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
   The text the session then gets asks it to post the missing reviews as review comments on the merged pull request (`src/agent_runner/contexts/obligations.py:61` to `src/agent_runner/contexts/obligations.py:66`).
@@ -721,8 +723,10 @@ A place that reads only what people write by hand stays, and its entry says so.
   In a repository whose `.github/pr-guard.json` names `lifecycle.light_workflows`, it reads that key and dispatches those workflows itself after the Review 1 comment (`src/agent_runner/ci/github.py:1084`, `src/agent_runner/ci/controller.py:1516`).
   Replaced by: the Review 1 record of the head, read from the hub; the dispatch is the hub's job `ci_dispatch`.
   Precondition: the switch `records_decide`.
-  Built: the runner's answer of `review` (`src/agent_runner/ci/area.py`) is the hub's count of a clean Review 1 record of the head with `records` true, and the controller then reads no comment (`_runner_review`) and starts neither the gate nor the light workflows for that repository (`records_repos`), since the hub dispatches them.
-  A runner that does not answer for such a repository holds the checks.
+  Built: the runner's answer of `review` (`src/agent_runner/ci/area.py`) is the hub's count of a clean Review 1 record of the head with `records` true, and the controller keeps that state per repository (`records_of`, `_review_state` in `src/agent_runner/ci/controller.py`).
+  The controller asks it before every read of a Review 1 comment: `_reviewed` for the held checks of a head it follows, and `_gate` for every head except one it follows while the runner's last answer for the repository said the comments decide, which covers the gate and the light workflows (`_gate_outcome`, `_light`).
+  With `records` true it reads no comment, releases the checks only on the hub's clean Review 1 record and starts neither the gate nor the light workflows, since the hub dispatches them.
+  While the runner does not answer, a repository whose records decided or whose state is not known yet gets nothing read at GitHub, released or started in that poll; the next poll asks again, and with the switch off this only delays while the runner is away.
   So the switch may turn on only once the hub's `ci_dispatch` is carried out.
 
 #### When the comments end

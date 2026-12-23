@@ -1,22 +1,26 @@
 """U-RUN-github (pull request records, switch `records_decide`): the merge pre-check and the facts of a merge
 obligation (`review_rule.facts`, `obligations.read`), the approval gate (`approval_gate`) and the CI controller with
-the runner's answer of `review` (`ci.area.Area.review`, `ci.controller.Controller._runner_review`) take the hub's review
-facts of a head while the review records decide, and decide by the comments as before while the hub says so. Each with
-a head without a record, a record that counts and a read of the hub that failed."""
+the runner's answer of `review` (`ci.area.Area.review`; `ci.controller.Controller._reviewed` and `_gate`) take the hub's
+review facts of a head while the review records decide, and decide by the comments as before while the hub says so.
+Each with a head without a record, a record that counts and a read of the hub that failed; the controller also with an
+empty `records_of` (after its start) and the runner away."""
 
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from agent_runner.ci.area import Area
-from agent_runner.ci.controller import Controller
+from agent_runner.ci.controller import Head
+from agent_runner.ci.github import Pull
 from agent_runner.ci.link import LinkDown
 from agent_runner.contexts import obligations
 from agent_runner.github import approval_gate, review_records, review_rule
+from tests.platform.runner.ci.test_controller import NEW, _controller
 
 REPO = "octo-org/hello"
 HEAD = "a" * 40
@@ -85,6 +89,20 @@ def test_the_merge_pre_check_reads_no_comment_while_the_records_decide(monkeypat
     assert review_rule.code(found) == "review1_missing"
     assert review_rule.code(merge_facts(answering(BOTH))) is None
     assert review_rule.code(merge_facts(answering(UNREAD))) == "review_unreadable"
+
+
+def test_the_refusal_asks_for_the_record_while_the_records_decide() -> None:
+    facts = review_rule.from_records(review_records.Reviews(records=True, head=HEAD, review1=run(defects=1)))
+    assert facts is not None
+    assert facts.records
+    found = "review1_missing"
+    assert review_rule.code(facts) == found
+    text = review_rule.refusal_text(found, records=facts.records)
+    assert text.startswith("review_rule=review1_missing: ")
+    assert "review.verdict" in text
+    assert "comment" not in review_rule.refusal_text("review2_missing", records=True)
+    assert review_rule.refusal_text(found) == f"review_rule={found}: {review_rule.CODES[found]}"
+    assert set(review_rule.RECORD_CODES) < set(review_rule.CODES)
 
 
 def test_the_merge_pre_check_reads_the_comments_while_they_decide(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -204,43 +222,53 @@ def test_the_runner_answers_the_controller_from_the_records(found: Any, answer: 
     assert asyncio.run(Area.review(area, {"repo": REPO, "sha": HEAD})) == {"first": answer, "records": True}
 
 
-class Runner:
-    """The controller's side of the runner's `review`: one answer, or the link down."""
-
-    def __init__(self, answer: dict[str, Any] | None) -> None:
-        self.answer = answer
-        self.records_repos: set[str] = set()
-        self.lines: list[str] = []
-
-    async def _call(self, op: str, **_body: Any) -> dict[str, Any]:
-        assert op == "review"
-        if self.answer is None:
-            raise LinkDown
-        return self.answer
-
-    def log(self, line: str) -> None:
-        self.lines.append(line)
+def answered(tmp_path: Path, records: bool | None) -> tuple[Any, Any, Any, list[float]]:
+    """A controller that follows no head and knows no repository's state (`records_of` empty, as after its start),
+    whose runner answers `review` with `records` (None: the runner does not answer); GitHub shows the defect-free
+    Review 1 comment of every head."""
+    control, link, github, clock, _logs = _controller(tmp_path)
+    if records is None:
+        link.fail["review"] = [LinkDown("x")]
+    link.records = records is True
+    github.reviewed.update({HEAD, NEW})
+    assert control.records_of == {}
+    return control, link, github, clock
 
 
-HEAD_OF = SimpleNamespace(repository=SimpleNamespace(key=REPO, repo=REPO), number=7, sha=HEAD)
+@pytest.mark.parametrize(
+    ("records", "first", "released", "read"),
+    [
+        (True, False, False, []),  # the comment at GitHub releases nothing, and is not read
+        (True, True, True, []),
+        (False, False, True, [(7, HEAD)]),  # the comments decide: GitHub's comment releases the checks as before
+        (None, False, False, []),  # the runner is away and the repository's state is not known: nothing is released
+    ],
+)
+def test_the_controller_releases_held_checks_by_the_record_only(
+    tmp_path: Path, records: bool | None, first: bool, released: bool, read: list[tuple[int, str]]
+) -> None:
+    control, link, github, _clock = answered(tmp_path, records)
+    link.first[HEAD] = first
+    head = Head(control.config.repositories[0], 7, HEAD, None)
+    assert asyncio.run(control._reviewed(head)) is released
+    assert github.reviews == read
+    known: dict[str, bool | None] = {} if records is None else {control.config.repositories[0].key: records}
+    assert control.records_of == known
 
 
-def reviewed(runner: Runner) -> bool | None:
-    return asyncio.run(Controller._runner_review(runner, HEAD_OF))  # type: ignore[arg-type]
-
-
-def test_the_controller_takes_the_record_and_holds_when_the_runner_is_away() -> None:
-    runner = Runner({"first": False, "records": True})
-    assert (reviewed(runner), runner.records_repos) == (False, {REPO})  # no comment is read
-    runner.answer = {"first": True, "records": True}
-    assert reviewed(runner) is True
-    assert runner.lines[-1] == "ci.review_found number=7 source=records"
-    runner.answer = None
-    assert reviewed(runner) is False  # fail closed for a repository whose records decided
-    runner.answer = {"first": False}
-    assert (reviewed(runner), runner.records_repos) == (None, set())  # the comments decide: GitHub is read
-    runner.answer = None
-    assert reviewed(runner) is None  # as before: GitHub is read
-    runner.answer = {"first": True}
-    assert reviewed(runner) is True
-    assert runner.lines[-1] == "ci.review_found number=7 source=runner"
+@pytest.mark.parametrize("records", [True, False, None])
+def test_the_controller_starts_the_gate_of_an_unfollowed_head_by_the_comment_only_while_the_comments_decide(
+    tmp_path: Path, records: bool | None
+) -> None:
+    control, _link, github, clock = answered(tmp_path, records)
+    repository = control.config.repositories[0]
+    pull = Pull(9, NEW, "develop", draft=True, labels=("CI",))
+    asyncio.run(control._gate(repository, pull))
+    if records is False:
+        assert (github.reviews, github.gates) == ([(9, NEW)], [(9, "develop")])
+        return
+    assert (github.reviews, github.gates) == ([], [])  # no comment is read and nothing is started
+    clock[0] += control.config.poll_seconds
+    asyncio.run(control._gate(repository, pull))  # the next poll asks the runner again
+    started: list[tuple[int, str]] = [] if records else [(9, "develop")]  # the runner answers now: comments decide
+    assert (github.reviews, github.gates) == ([(9, NEW)] if started else [], started)
