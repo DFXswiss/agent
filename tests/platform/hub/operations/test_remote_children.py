@@ -348,7 +348,7 @@ def test_the_sweep_keeps_a_waiting_child_off_a_runner_that_takes_no_remote_child
     """Review 2 of #1845 at c0c2b3d, defect 1: the parent's device is full, an older runner (no `capacity.move`) has
     room, a third device with `capacity.move` has none. The child waits (the third could start it), the sweep never
     places it on the older runner, and it is placed on the third once that one has room (`child_retry.fitting` with
-    `attempt` False, `_moving`)."""
+    `attempt` False, `following` with `capacity.move`)."""
     third = _third(ops)
     _task, parent = ops.session()
     _short(ops, ops.device)
@@ -1429,7 +1429,8 @@ def test_choosing_a_task_device_reruns_the_scheduler_for_waiting_children_only_w
     ops: Ops, monkeypatch: pytest.MonkeyPatch, anywhere: bool
 ) -> None:
     """`PUT /v1/tasks/{task}/placement` re-runs the scheduler for the task's workgroup inside the request: off, for
-    every waiting session, the child attempts included, as before the switch; on, for main sessions only (P-PR2046)."""
+    every waiting session, the child attempts included, as before the switch; on, for main sessions only
+    (`agent_hub.scheduler.reschedule.MAINS`)."""
     task, _parent = ops.session()
     monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
     calls: list[bool] = []

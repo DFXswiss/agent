@@ -15,13 +15,12 @@ from typing import Any
 import httpx
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.operations.placement import CHILD_MIB
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import Outbox, item
 
-CHILD_MIB = 8192
-"""`agent_hub.operations.placement.CHILD_MIB` (not imported: the size of one child's VM)."""
 CHILD_ROOM = 6
 """The children a requesting device of these suites has room for unless the test says otherwise (`Ops.child_room`)."""
 NOT_CONTRACT = {"contract": False}

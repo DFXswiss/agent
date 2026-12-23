@@ -75,7 +75,7 @@ import psycopg
 from agent_hub.agents import review2_fallback, review_child
 from agent_hub.agents.combinations import RUNTIME_FEATURES
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import CAPACITY_MOVE, SUBAGENT_RETRY, announced, outdated_devices
+from agent_hub.device.features import CAPACITY_MOVE, SUBAGENT_RETRY, announced, other_announced, outdated_devices
 from agent_hub.models import access
 from agent_hub.operations import placement
 from agent_hub.scheduler import load, settings
@@ -154,20 +154,12 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
     )
 
 
-OTHER_DEVICE = (
-    "SELECT EXISTS (SELECT 1 FROM hub.wg_device a JOIN hub.device d ON d.id = a.device_id"
-    " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL AND a.device_id <> %s AND d.state = 'active'"
-    " AND %s = ANY(d.features))"
-)
-"""Another active device assigned to the workgroup that announced `subagent.retry` (`other_device`)."""
-
-
 def other_device(connection: Connection, wg_id: UUID, parent_device: UUID) -> bool:
     """Whether an attempt could ever be placed (module docstring): another active device assigned to the workgroup
-    that announced `subagent.retry` - online or not, with room or not: the sweep places the attempt once it can. With
-    none the attempt would wait for good while its parent is told a retry follows, so no attempt is made."""
-    row = connection.execute(OTHER_DEVICE, (wg_id, parent_device, SUBAGENT_RETRY)).fetchone()
-    return bool(cast(tuple[bool], row)[0])
+    that announced `subagent.retry` (`agent_hub.device.features.other_announced`) - online or not, with room or not:
+    the sweep places the attempt once it can. With none the attempt would wait for good while its parent is told a
+    retry follows, so no attempt is made."""
+    return other_announced(connection, wg_id, parent_device, SUBAGENT_RETRY)
 
 
 def device_for(
@@ -214,7 +206,7 @@ def fitting(
     device (protocol: the parent's runner starts only a child it requested itself, ADR-1774 gap V5 (a)); room for a
     child (`agent_hub.operations.placement.room`) and - for a child that took the subagent setting (`setting`) -
     announced `model.access_order` (`agent_hub.operations.placement.outdated_for_setting`)."""
-    taking = following(connection, candidates) if attempt else _moving(connection, candidates)
+    taking = following(connection, candidates, SUBAGENT_RETRY if attempt else CAPACITY_MOVE)
     return [
         item
         for item in taking
@@ -224,16 +216,12 @@ def fitting(
     ]
 
 
-def following(connection: Connection, candidates: list[Candidate]) -> list[Candidate]:
-    """The candidates that announced `subagent.retry`, in their order: an older runner would refuse the field
-    `retry_of` of the attempt in its device state and the parent's instructions that name the first child."""
-    outdated = set(outdated_devices(connection, [item.device_id for item in candidates], SUBAGENT_RETRY))
-    return [item for item in candidates if item.device_id not in outdated]
-
-
-def _moving(connection: Connection, candidates: list[Candidate]) -> list[Candidate]:
-    """The candidates that announced `capacity.move` (they take a remote child, ADR-1284 decision 6), in their order."""
-    outdated = set(outdated_devices(connection, [item.device_id for item in candidates], CAPACITY_MOVE))
+def following(connection: Connection, candidates: list[Candidate], feature: str = SUBAGENT_RETRY) -> list[Candidate]:
+    """The candidates that announced `feature`, in their order: `subagent.retry` for an attempt (an older runner would
+    refuse the field `retry_of` of the attempt in its device state and the parent's instructions that name the first
+    child), `capacity.move` for a first child that waits since its registration (it takes a remote child, ADR-1284
+    decision 6)."""
+    outdated = set(outdated_devices(connection, [item.device_id for item in candidates], feature))
     return [item for item in candidates if item.device_id not in outdated]
 
 

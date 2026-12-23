@@ -126,7 +126,14 @@ import psycopg
 
 from agent_hub.capacity import room as capacity_room
 from agent_hub.device import runner_version
-from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, TASK_MODEL, announced, outdated_devices
+from agent_hub.device.features import (
+    CAPACITY_MOVE,
+    MODEL_ACCESS_ORDER,
+    TASK_MODEL,
+    announced,
+    other_announced,
+    outdated_devices,
+)
 from agent_hub.scheduler import load, occupancy
 from agent_hub.scheduler.core import (
     CAPACITY_EXHAUSTED,
@@ -319,22 +326,13 @@ def _by_order(
     return Waits(waiting_reason(candidates, eligible, ordered, now), routable=routable)
 
 
-OTHER_MOVER = (
-    "SELECT EXISTS (SELECT 1 FROM hub.wg_device a JOIN hub.device d ON d.id = a.device_id"
-    " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL AND a.device_id <> %s AND d.state = 'active'"
-    " AND %s = ANY(d.features))"
-)
-"""Another active device assigned to the workgroup that announced `capacity.move` (`other_mover`); the statement of
-`agent_hub.sessions.child_retry.OTHER_DEVICE` with that feature."""
-
-
 def other_mover(connection: Connection, wg_id: UUID, parent_device: UUID) -> bool:
     """Whether a child that waits could ever be placed (`Waits.routable`): another active device assigned to the
-    workgroup that announced `capacity.move` - online or not, with room or not: the sweep places the child once it can.
-    With none (a workgroup of one device, or no other current runner) the child would wait for good while its parent's
+    workgroup that announced `capacity.move` (`agent_hub.device.features.other_announced`, the statement an attempt
+    asks with `subagent.retry`) - online or not, with room or not: the sweep places the child once it can. With none
+    (a workgroup of one device, or no other current runner) the child would wait for good while its parent's
     `subagent.request` waits for it, so the request is denied instead (Review 2 of #1845)."""
-    row = connection.execute(OTHER_MOVER, (wg_id, parent_device, CAPACITY_MOVE)).fetchone()
-    return bool(cast(tuple[bool], row)[0])
+    return other_announced(connection, wg_id, parent_device, CAPACITY_MOVE)
 
 
 @dataclass(frozen=True)
