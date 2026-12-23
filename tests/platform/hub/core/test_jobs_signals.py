@@ -224,6 +224,103 @@ def test_a_restart_beside_stuck_passes_runs_no_job_twice_and_keeps_the_bound() -
     assert wait_until_gone(began) == []
 
 
+def test_a_restart_keeps_a_stuck_job_out_and_runs_the_others() -> None:
+    """With two workers a restart leaves a free worker beside a stuck pass, so only the rule that no job runs two
+    passes at once keeps the stuck job's new loop out: it does not enter again until its stuck pass is released, while
+    the other job runs again and again on the free worker; once released, the stuck job runs again."""
+    release = threading.Event()
+    lock = threading.Lock()
+    stuck_entries: list[threading.Thread] = []
+    quick_runs: list[threading.Thread] = []
+
+    def stuck(_context: Any) -> None:
+        with lock:
+            stuck_entries.append(threading.current_thread())
+        release.wait(10)
+
+    def quick(_context: Any) -> None:
+        with lock:
+            quick_runs.append(threading.current_thread())
+
+    jobs = [Job("test.keep.stuck", 0.01, stuck), Job("test.keep.quick", 0.01, quick)]
+    runner = JobRunner(jobs, None, workers=2, start_offsets=no_offsets)
+
+    async def scenario() -> tuple[int, int]:
+        deadline = time.monotonic() + 10
+        try:
+            runner.start()
+            while not (stuck_entries and quick_runs) and time.monotonic() < deadline:
+                await asyncio.sleep(0.005)
+            assert stuck_entries, "the stuck job's first pass never began"
+            assert quick_runs, "the other job's first pass never began"
+            await runner.stop(grace_seconds=0.1)  # expires: the stuck pass stays on its thread
+            before = len(quick_runs)
+            runner.start()  # one of the two workers is still taken by the stuck pass
+            while len(quick_runs) < before + 3 and time.monotonic() < deadline:
+                await asyncio.sleep(0.005)
+            with lock:
+                entered_while_stuck, progressed = len(stuck_entries), len(quick_runs) - before
+        finally:
+            release.set()
+        while len(stuck_entries) < 2 and time.monotonic() < deadline:
+            await asyncio.sleep(0.005)
+        await runner.stop(grace_seconds=5)
+        return entered_while_stuck, progressed
+
+    entered_while_stuck, progressed = asyncio.run(scenario())
+    assert entered_while_stuck == 1, "the stuck job entered twice before it was released"
+    assert progressed >= 3, "the other job made no progress beside the stuck one"
+    assert len(stuck_entries) >= 2, "the stuck job did not run again after its release"
+    assert wait_until_gone(stuck_entries + quick_runs) == []
+
+
+def test_a_loop_waiting_for_admission_ends_with_the_stop(caplog: pytest.LogCaptureFixture) -> None:
+    """A loop whose pass waits to be admitted when the stop comes gives up at once (`_admit` returns False): it runs no
+    pass and ends within the grace period, so the stop cancels only the loop whose pass is stuck; no waiter is left,
+    and no thread once the stuck pass is released."""
+    release = threading.Event()
+    began: list[threading.Thread] = []
+    quick_runs: list[int] = []
+
+    def stuck(_context: Any) -> None:
+        began.append(threading.current_thread())
+        release.wait(10)
+
+    jobs = [Job("a.stuck", 3600, stuck), Job("b.quick", 0.01, lambda _context: quick_runs.append(1))]
+    runner = JobRunner(jobs, None, workers=1, start_offsets=lambda _jobs: {"a.stuck": 0.0, "b.quick": 0.05})
+
+    async def scenario() -> tuple[float, bool, bool]:
+        deadline = time.monotonic() + 5
+        try:
+            runner.start()
+            loops = {task.get_name(): task for task in runner._tasks}
+            while not (began and runner._waiters) and time.monotonic() < deadline:
+                await asyncio.sleep(0.005)
+            assert began, "a.stuck never began"
+            assert len(runner._waiters) == 1, "b.quick never waited for admission beside a.stuck"
+            started = time.monotonic()
+            stopping = asyncio.create_task(runner.stop(grace_seconds=0.1))
+            await asyncio.sleep(0.05)  # within the grace period
+            waiting = loops["agent-hub-job-b.quick"]
+            ended_in_grace = waiting.done()
+            await stopping
+            took = time.monotonic() - started
+        finally:
+            release.set()
+        return took, ended_in_grace, waiting.cancelled()
+
+    took, ended_in_grace, cancelled = asyncio.run(scenario())
+    assert quick_runs == [], "the waiting loop ran a pass"
+    assert ended_in_grace, "the waiting loop did not end within the grace period"
+    assert not cancelled, "the stop had to cancel the waiting loop"
+    assert took < 1.0
+    assert "agent-hub-job-a.stuck did not stop in time" in caplog.text
+    assert "agent-hub-job-b.quick did not stop in time" not in caplog.text
+    assert runner._waiters == []
+    assert wait_until_gone(began) == []
+    assert {thread.name.startswith(THREAD_PREFIX) for thread in began} == {True}
+
+
 def test_no_two_jobs_start_together() -> None:
     """The start offsets of the hub's jobs (`spread_offsets`), each below `min(interval, OFFSET_MAX_SECONDS)` and the
     same for the same jobs in any order: no two first passes (`initial_delay_seconds` plus offset) of all registered
