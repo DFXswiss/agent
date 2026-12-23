@@ -213,28 +213,57 @@ def test_where_a_decision_rests_on_step_1_github_answers_and_the_hub_is_not_aske
     with_env(store_dsn, github, body)
 
 
-def test_step_5_reads_github_when_the_issue_answer_lacks_a_part() -> None:
-    """`_labelled`: the issue answer stands in for step 5 only with its title, state, draft state and labels."""
-    after = {"number": 1, "html_url": f"https://github.com/{REPO}/pull/1", "title": "old", "draft": True}
-    issue = {"title": "new", "state": "open", "draft": False, "labels": [{"name": "bug"}]}
-    assert pull_update._labelled(after, issue) == {**after, **issue}
-    assert pull_update._labelled(None, issue) is None  # step 1 came from GitHub: step 5 does too
-    for part in issue:
-        assert pull_update._labelled(after, {name: value for name, value in issue.items() if name != part}) is None
-    assert pull_update._labelled(after, [{"name": "bug"}]) is None  # a list of labels names no title or state
+def test_step_5_reads_github_where_the_write_answers_do_not_suffice() -> None:
+    """`_labelled`: the issue answer alone gives the result only with number, address, title, state, draft state and
+    labels; `_listed`: a label step's list is enough only on top of the text `PATCH`'s whole answer; `_gate_base`:
+    the gate's default branch is named by a pull request answer, never by an issue answer."""
+    pulled = {"number": 1, "html_url": f"https://github.com/{REPO}/pull/1", "title": "old", "draft": True}
+    issue = {**pulled, "title": "new", "state": "open", "draft": False, "labels": [{"name": "bug"}]}
+    assert pull_update._labelled(None, issue) == issue  # a label replacement alone needs no read
+    assert pull_update._labelled({**pulled, "base": {"ref": "main"}}, issue) == {**issue, "base": {"ref": "main"}}
+    for part in pull_update.ISSUE_FIELDS:
+        assert pull_update._labelled(None, {name: value for name, value in issue.items() if name != part}) is None
+    assert pull_update._labelled(None, [{"name": "bug"}]) is None  # a list of labels names no title or state
+    labels = [{"name": "bug"}]
+    assert pull_update._listed(pulled, labels) == {**pulled, "labels": labels}
+    assert pull_update._listed(None, labels) is None  # a label step without a text update: step 5 reads
+    assert pull_update._gate_base({"base": {"repo": {"default_branch": "main"}}})
+    assert not pull_update._gate_base(issue)
 
 
-@pytest.mark.parametrize("answer", [{"kept": False, "reason": "written"}, HubRefusal(400, "request_invalid")])
-def test_an_update_without_fresh_facts_reads_github_as_before(
-    store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch, answer: Any
+SWITCH_OFF = HubRefusal(400, "request_invalid")
+"""The hub's answer to the query of the facts while the switch `hub_pull_facts` is off (and from an older hub)."""
+
+
+@pytest.mark.parametrize(
+    ("params", "data", "sent"),
+    [
+        ({"title": "Fix the login"}, {}, [f"GET {PULL}", f"PATCH {PULL}"]),
+        ({"body": "Closes #17."}, {}, [f"GET {PULL}", f"PATCH {PULL}"]),
+        ({"labels": ["bug"]}, MAY_LABEL, [f"GET {PULL}", f"PATCH /repos/{REPO}/issues/1"]),
+        (
+            {"title": "Fix the login", "labels": ["bug"]},
+            MAY_LABEL,
+            [f"GET {PULL}", f"PATCH {PULL}", f"PATCH /repos/{REPO}/issues/1"],
+        ),
+        ({"draft": True}, {}, [f"GET {PULL}", "POST /graphql", f"GET {PULL}"]),  # `isDraft` alone is no result
+    ],
+)
+def test_with_the_switch_off_the_read_after_the_write_ends_where_github_s_answers_suffice(
+    store_dsn: str,
+    github: GitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    params: dict[str, Any],
+    data: dict[str, Any],
+    sent: list[str],
 ) -> None:
-    use(monkeypatch, answer)
+    """Item 1 (always, independent of the switch): an update of the title or text, a label replacement and both
+    together read the pull request once before the write and never after it; `draft` alone still reads after it."""
+    use(monkeypatch, SWITCH_OFF)
 
     async def body(env: Env) -> None:
-        params = {"repo": REPO, "number": 1, "title": "Fix the login"}
-        result = await execute(env, "github.update_pull_request", params)
-        assert result["title"] == "Fix the login"
-        assert github.journal() == [f"GET {PULL}", f"PATCH {PULL}"]  # step 5 from the PATCH's answer, always
+        await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, **params}, data=data)
+        assert github.journal() == sent
 
     with_env(store_dsn, github, body)
 
@@ -257,11 +286,11 @@ def test_an_update_with_text_labels_and_draft_reads_the_pull_request_once(store_
 
 
 def test_the_pre_check_reads_the_pull_request_once_for_all_its_steps(store_dsn: str, github: GitHub) -> None:
-    """Within one pre-check the Ready target and the facts of the label `ci` take the same answer of the pull request
-    (`text_gate._SEEN`): one read, where each step read it before; a second pre-check reads it again."""
+    """Within one pre-check the text rule, the Ready target and the facts of the label `ci` take the same answer of the
+    pull request (`text_gate._SEEN`): one read, where each step read it before; a second pre-check reads it again."""
 
     async def body(env: Env) -> None:
-        params = {"repo": REPO, "number": 1, "draft": False, "labels": ["ci"]}
+        params = {"repo": REPO, "number": 1, "title": "01a2a2dd - Fix the login", "draft": False, "labels": ["ci"]}
         await PRECHECKS["github.update_pull_request"](precheck_request(env, "github.update_pull_request", params))
         assert github.journal().count(f"GET {PULL}") == 1
         await PRECHECKS["github.update_pull_request"](precheck_request(env, "github.update_pull_request", params))

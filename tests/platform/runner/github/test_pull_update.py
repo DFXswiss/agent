@@ -83,14 +83,14 @@ def test_draft_and_ready_go_through_graphql_and_labels_through_the_issue(store_d
         drafted = await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "draft": True})
         assert drafted["draft"] is True
         assert pull_of(github)["draft"] is True
-        assert github.journal() == [f"GET {PULL}", "POST /graphql"]  # the mutation answers the draft state
+        assert github.journal() == [f"GET {PULL}", "POST /graphql", f"GET {PULL}"]  # `isDraft` alone is no result
         sent = [r["body"] for r in github.double.journal.records() if r["path"] == "/graphql"]
         assert "convertPullRequestToDraft" in sent[0]["query"]
         assert set(sent[0]["variables"]) == {"id"}
         # the same state again sends no mutation
         start = len(github.journal())
         again = await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "draft": True})
-        assert (again["draft"], github.journal()[start:]) == (True, [f"GET {PULL}"])
+        assert (again["draft"], github.journal()[start:]) == (True, [f"GET {PULL}", f"GET {PULL}"])
         # `draft` false writes nothing (WP-29b of ADR-1932): without the hub's acceptance it is refused before any
         # write, with it the labels are written and the hub marks the draft ready itself - no mutation either way
         start = len(github.journal())

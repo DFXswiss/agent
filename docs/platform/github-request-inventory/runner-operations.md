@@ -316,7 +316,9 @@ Notes:
 19. 2026-12-22 (ADR-2032): R-090 answers the commits between both ends with their `verification` and `parents`, which `brought` takes instead of R-092, so R-092 is sent only for a brought commit the compare did not list.
     A listed commit is not read by the push, so the first later read of a pushed head by SHA on the same daemon and cache key (R-045, R-079, R-081) is the counted one instead.
 20. 2026-12-23 (ADR-2032, pull request B), always: the pre-check of `github.update_pull_request` reads the pull request once for the text rule, the Ready target and the facts of the label `ci` (R-037 twice and R-054's pull read become one read per pre-check).
-    Its executor reads it once (R-062 before the write) and builds the result from the writes' own answers (R-062 after the write ends), and a Review 1 comment's executor hands the guard's read (R-043) to the label decision (R-050 ends there).
+    Its executor reads it once (R-062 before the write); R-062 after the write ends where GitHub's answers to the writes give the result (a title or text `PATCH`, a label replacement, both, either with `draft` true) and stays for `draft` alone, the company App's label steps without a text and an added `ci` without a named default branch.
+    A Review 1 comment's executor hands the guard's read (R-043) to the label decision (R-050 ends there).
+    Measured on the App installation's `core` budget on 2026-12-23, 10:00-12:59 UTC: 263 `PATCH /repos/{r}/pulls/{n}` in about 3 hours, about 88 an hour.
     With the switch `hub_pull_facts`: before R-037 (the text rule's read, not the Ready target's) and the first read of R-062 the device asks `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=&operation=` (`hubpull.facts`); while the hub keeps the facts fresh R-037 is not sent.
     Both reads of R-062 are not sent for the first attempt of an update without `draft` whose labels, if any, are one replacement (`pull_update.hub_may_answer`; the second read is replaced by the writes' own answers); every other update and R-050 keep their reads.
 

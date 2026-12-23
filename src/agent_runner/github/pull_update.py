@@ -39,10 +39,13 @@ rights profile, approving is no operation at all.
 
 An answer that does not fit the result contract is `upstream_error` (`ops.executor`).
 
-ADR-2032 pull request B, always: the executor reads the pull request once (step 1) and step 5 reads nothing - the
-result is step 1's answer with the writes' own answers: the pull request of step 2's `PATCH`, the title, state, draft
-state and labels of step 3's issue `PATCH` or the label list each `POST`/`DELETE` of the company App answers, the draft
-state of step 4's mutation; an answer that does not name its part sends step 5 to GitHub. With the switch
+ADR-2032 pull request B, always: step 5 reads nothing where GitHub's own answers to the writes give the result
+completely - step 2's `PATCH /pulls/{n}` answers the whole pull request; step 3's issue `PATCH` answers number,
+address, title, state, `draft` and labels; the company App's `POST`/`DELETE …/labels` answer the label list only and
+the draft mutation `isDraft` only, so those two suffice only on top of step 2's answer. So an update of the title or
+text, a label replacement, both together and either with `draft` true read nothing after the write; an update of
+`draft` alone, the App's label steps without a text, an update that writes nothing, and an added `ci` whose gate needs
+a default branch no answer names (a label replacement without a text) read step 5 at GitHub. With the switch
 `hub_pull_facts`: the hub's facts are as old as its last read, and GitHub guards none of these writes with an expected
 state, so step 1 takes them (`hubpull.facts`) instead of GitHub only where no decision rests on them
 (`hub_may_answer`): on the first attempt (a retry must see what an earlier attempt wrote) of an update that sets no
@@ -95,15 +98,15 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     repo, number = str(params["repo"]), int(params["number"])
     path = f"/repos/{repo}/pulls/{number}"
     # step 1 read once (GitHub, or the hub's facts only where no decision rests on them: ADR-2032 pull request B,
-    # module docstring); the writes' own answers then make the result (`after`) instead of step 5's read
+    # module docstring); GitHub's own answers to the writes then make the result (`after`) where they suffice
     held = await hubpull.facts(ctx, repo, number) if hub_may_answer(ctx, client) else None
     current = held if held is not None else ops.obj((await client.request("GET", path)).data)
-    after: dict[str, Any] | None = dict(current)
+    after: dict[str, Any] | None = None
     if params.get("draft") is False and ops.flag(current.get("draft")):
         ready(ctx)  # before any write: without the hub's acceptance nothing of the update is written
     texts = {name: params[name] for name in TEXT_FIELDS if name in params}
     if texts:
-        after = ops.obj((await client.request("PATCH", path, body=texts)).data)
+        after = ops.obj((await client.request("PATCH", path, body=texts)).data)  # the whole pull request
     if "labels" not in params:
         return await _rest(ctx, client, repo, number, current, labels=None, after=after)
     wanted, held_labels = list(params["labels"]), current.get("labels")
@@ -124,8 +127,7 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
             except GitHubError as error:
                 marks = [f"{mark}{label}" for mark, label in writes]
                 raise labeller.refused(f"Label {name}", who, error, (marks[:done], marks[done:])) from None
-            # the labels of the issue after this write (`POST` and `DELETE` answer the whole list)
-            after = {**after, "labels": answered} if after is not None and isinstance(answered, list) else None
+            after = _listed(after, answered)
         return await _rest(ctx, client, repo, number, current, labels=(writer, who) if adds_ci else None, after=after)
 
 
@@ -138,16 +140,36 @@ def hub_may_answer(ctx: OperationContext, client: GitHubClient) -> bool:
     return ctx.attempt == 1 and "draft" not in params and ("labels" not in params or replaces)
 
 
+ISSUE_FIELDS = ("number", "html_url", "title", "state", "draft", "labels")
+"""What the issue `PATCH …/issues/{n}` of a pull request answers of the result (`draft` where GitHub names it)."""
+
+
 def _labelled(after: dict[str, Any] | None, answer: object) -> dict[str, Any] | None:
-    """`after` with the title, state, draft state and labels of the issue `PATCH …/issues/{n}` answered; None - step 5
-    reads GitHub - when there is no `after` or the answer does not name each of them."""
+    """The result after the issue `PATCH …/issues/{n}`: its answer's number, address, title, state, draft state and
+    labels over the text `PATCH`'s answer, if any; None - step 5 reads GitHub - when it does not name each of them."""
     issue = answer if isinstance(answer, dict) else {}
-    found = {name: issue.get(name) for name in ("title", "state", "draft", "labels")}
-    if after is None or not isinstance(found["title"], str) or found["state"] not in ("open", "closed"):
+    found = {name: issue.get(name) for name in ISSUE_FIELDS}
+    if type(found["number"]) is not int or not isinstance(found["html_url"], str):
+        return None
+    if not isinstance(found["title"], str) or found["state"] not in ("open", "closed"):
         return None
     if type(found["draft"]) is not bool or not isinstance(found["labels"], list):
         return None
-    return {**after, **found}
+    return {**(after or {}), **found}
+
+
+def _listed(after: dict[str, Any] | None, answer: object) -> dict[str, Any] | None:
+    """The result after one of the company App's label steps: `POST` and `DELETE …/labels` answer the issue's label list
+    only, enough on top of the text `PATCH`'s whole answer; None - step 5 reads GitHub - without that answer."""
+    return {**after, "labels": answer} if after is not None and isinstance(answer, list) else None
+
+
+def _gate_base(pull: dict[str, Any]) -> bool:
+    """Whether `pull` names the default branch the gate's dispatch needs (`start_gate`)."""
+    base = pull.get("base")
+    found = base.get("repo") if isinstance(base, dict) else None
+    branch = found.get("default_branch") if isinstance(found, dict) else None
+    return isinstance(branch, str) and bool(branch)
 
 
 def order(added: list[str], removed: list[str]) -> list[tuple[str, str]]:
@@ -203,15 +225,16 @@ async def _rest(
     after: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Steps 4 to 6 (module docstring); `labels`: the writer of the labels and who it is, which also starts the gate;
-    `after`: the pull request as step 1 and the writes' own answers leave it (ADR-2032 pull request B), else step 5
-    reads it at GitHub."""
+    `after`: the pull request as GitHub's own answers to the writes leave it (ADR-2032 pull request B), else - and when
+    the gate needs a default branch they do not name - step 5 reads it at GitHub."""
     params, path = ctx.params, f"/repos/{repo}/pulls/{number}"
     if params.get("draft") is True and not ops.flag(current.get("draft")):
         drafted = await client.graphql(TO_DRAFT, {"id": ops.text(current.get("node_id"), NODE_ID_RE)})
         after = None if after is None else _drafted(after, drafted)
-    if after is None:
+    gate = labels is not None and has_ci(params["labels"]) and not has_ci(current.get("labels"))
+    if after is None or (gate and not _gate_base(after)):
         after = ops.obj((await client.request("GET", path)).data)
-    if labels is not None and has_ci(params["labels"]) and not has_ci(current.get("labels")):
+    if labels is not None and gate:
         await start_gate(ctx, labels[0], repo, number, after)
     return result_of(after)
 
