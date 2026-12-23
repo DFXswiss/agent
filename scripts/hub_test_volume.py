@@ -641,8 +641,7 @@ class Seeder:
         self.pull_overview(org, founder, counts["pull_overview"])
         lap("pull overview")
         topic = self.work_management(founder, org, tasks, [founder.id, *(member.id for member in members)], counts)
-        rule = self.automation(founder, org, topic, tasks, counts)
-        self.todos(founder, org, tasks[1], counts["todos"])
+        rule = self.rules_and_todos(founder, org, topic, tasks, counts)
         lap("children, watchers, work logs, topics, automation rules and to-dos")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
@@ -1589,6 +1588,15 @@ class Seeder:
         self.timeline(org, founder.id, topic, tasks[2_000 : 2_000 + counts["timeline_epics"]], counts["timeline_links"])
         self.topic_types(org, topic)
         return topic
+
+    def rules_and_todos(
+        self, founder: Actor, org: Org, topic: str, tasks: Sequence[str], counts: dict[str, int]
+    ) -> str:
+        """The automation rules (`automation`) and the to-dos of the second task (`todos`), in this order; returns the
+        newest rule."""
+        rule = self.automation(founder, org, topic, tasks, counts)
+        self.todos(founder, org, tasks[1], counts["todos"])
+        return rule
 
     def automation(self, founder: Actor, org: Org, topic: str, tasks: Sequence[str], counts: dict[str, int]) -> str:
         """The automation rules of the organization (work management, WM-15a; `rules`, `rules_live` and `rule_runs` of
