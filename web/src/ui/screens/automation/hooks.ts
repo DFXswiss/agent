@@ -18,6 +18,7 @@ import {
   readRuns,
   readRulesPage,
   type Rule,
+  type RuleFigures,
   RULE_KIND,
   type RuleProfile,
   ruleProfiles,
@@ -29,10 +30,13 @@ import { useAppEnv } from '../../shell/context';
 import { useOrgView } from '../tasks/hooks';
 import { type ConfigPage, useConfigPage } from '../work-config/hooks';
 
-/** The rules of a list: the live ones and the first page of the archived ones (a full list), or the live ones alone. */
+/** The rules of a list: the live ones and the first page of the archived ones (a full list), or the live ones alone;
+ *  with the hub's figures of the scope and its `full` as the read of the live ones names them (null: named none). */
 export interface RulesRead {
   readonly live: readonly Rule[];
   readonly archived: Paged<Rule> | null;
+  readonly figures: RuleFigures | null;
+  readonly full: boolean | null;
 }
 
 /** The read of a list of rules (module comment): `topic` names the topic whose rules and the organization's are read,
@@ -44,7 +48,7 @@ export function useRulesRead(org: string, topic: string | undefined, archived: b
       readRulesPage(app.tasks, org, query),
       archived ? readRulesPage(app.tasks, org, { ...query, archived: true }) : Promise.resolve(null),
     ]);
-    return { live: live.items, archived: old };
+    return { live: live.items, archived: old, figures: live.figures, full: live.full };
   });
 }
 

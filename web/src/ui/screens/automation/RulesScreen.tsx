@@ -2,7 +2,9 @@
 // `/o/:org/settings/automation` of the category "Organization" with its full list `/o/:org/settings/automation/all`, and
 // a topic's view "Automation" `/o/:org/topics/:topic/automation` with its full list
 // `/o/:org/topics/:topic/automation/all`. A landing page shows how many rules run and are switched off and the first ten
-// that are not archived, the enabled ones first (calm pages C3 and C4, ADR-796); the full list adds the archived ones,
+// that are not archived, the enabled ones first (calm pages C3 and C4, ADR-796) - the figures and whether the
+// organization holds as many rules as it may are the hub's (`figures`, `full`), never a count of the rows here
+// (ADR-906 invariant 7); the full list adds the archived ones,
 // page by page. A topic shows its own rules and those of the whole organization, which act on its tasks as well. Each
 // row leads to the rule's page (`RuleScreen.tsx`), the one place of a rule. An admin of the organization saves one of the
 // ready rules of the catalog ("New rule"); a member reads. Nothing is deleted.
@@ -101,7 +103,9 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
       />
     );
   const live = page.read.value?.live ?? [];
-  const full_ = live.length >= RULES_LIVE_MAX;
+  // the hub's state of the organization's bounds (`full`), never a count of the rows this page holds: a topic's list is
+  // shorter than the organization's, and a hub that names none leaves the save to say it
+  const full_ = page.read.value?.full === true;
   const newButton =
     page.admin && readable && page.read.value !== null && !full_ ? (
       <button
@@ -134,7 +138,8 @@ function Landing({
   const { t, locale } = useI18n();
   const { page, items, notice, dialog, newButton, full } = useRuleList(org, topic, false);
   const value = page.read.value;
-  const enabled = items.filter((item) => item.rule.state === 'enabled').length;
+  // the figures are the hub's of the list's scope (ADR-906 invariant 7), shown as given; a hub that names none shows none
+  const figures = value?.figures ?? null;
   return (
     <Page
       head={<PageHead title={title} tools={newButton} testId={`${testId}.head`} />}
@@ -167,14 +172,22 @@ function Landing({
               {t('automation.rules.title')}
             </h2>
             <Overview
-              figures={[
-                { id: 'enabled', label: t('automation.figure.enabled'), value: formatNumber(enabled, locale) },
-                {
-                  id: 'disabled',
-                  label: t('automation.figure.disabled'),
-                  value: formatNumber(items.length - enabled, locale),
-                },
-              ]}
+              figures={
+                figures === null
+                  ? []
+                  : [
+                      {
+                        id: 'enabled',
+                        label: t('automation.figure.enabled'),
+                        value: formatNumber(figures.enabled, locale),
+                      },
+                      {
+                        id: 'disabled',
+                        label: t('automation.figure.disabled'),
+                        value: formatNumber(figures.disabled, locale),
+                      },
+                    ]
+              }
               total={items.length}
               allTo={allTo}
               // the archived rules are on the full list; while "Show all" leads there, one link to it is enough

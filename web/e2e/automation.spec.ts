@@ -135,7 +135,10 @@ test('a ready rule saved, run by the hub on a completed sub-task, renamed, switc
   const row = page.getByTestId('automation.org.list.item');
   await expect(row).toHaveCount(1);
   await expect(row.getByTestId('automation.rule.facts')).toHaveText('The whole organization · Switched on');
-  await expect(page.getByTestId('automation.org.overview.figure.enabled')).toContainText('1');
+  // the figures are the hub's (`figures` of `GET …/rules`, #2323); the suite's hub of this branch names none yet, so the
+  // page shows none instead of counting its rows - once #2323 is merged into this branch this reads
+  // `toContainText('1')` again
+  await expect(page.getByTestId('automation.org.overview.figure.enabled')).toHaveCount(0);
   await checks(page);
   expect(await calmCheck(page, info, 'route:/o/:org/settings/automation')).toEqual([]);
   await picture(page, info, '01-automation');

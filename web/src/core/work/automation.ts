@@ -148,6 +148,20 @@ export interface Paged<T> {
   readonly next: string | null;
 }
 
+/** The hub's figures of a list of rules: its scope's rules by state (`GET …/rules`, `figures`). */
+export interface RuleFigures {
+  readonly enabled: number;
+  readonly disabled: number;
+  readonly archived: number;
+}
+
+/** A page of rules with what the hub says of the whole scope: its figures and whether the organization holds as many
+ *  rules as it may (`full`); both null from a hub that names none (a hub of before them, during a rollout). */
+export interface RulesPage extends Paged<Rule> {
+  readonly figures: RuleFigures | null;
+  readonly full: boolean | null;
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isId = (value: unknown): value is string => typeof value === 'string' && UUID_RE.test(value);
 const isTime = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
@@ -270,8 +284,24 @@ function parsePage<T>(body: unknown, key: string, item: (value: unknown) => T | 
     : null;
 }
 
-/** The answer of `GET …/rules`; out of form: null. */
-export const parseRules = (body: unknown): Paged<Rule> | null => parsePage(body, 'rules', parseRule);
+const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
+/** The answer of `GET …/rules` with its figures and `full`, each null where the hub names none; out of form: null. */
+export function parseRules(body: unknown): RulesPage | null {
+  const page = parsePage(body, 'rules', parseRule);
+  if (page === null || !isRecord(body)) return null;
+  const { figures, full } = body;
+  if (full !== undefined && typeof full !== 'boolean') return null;
+  if (figures === undefined) return { ...page, figures: null, full: full ?? null };
+  if (!isRecord(figures) || !isCount(figures.enabled) || !isCount(figures.disabled) || !isCount(figures.archived)) {
+    return null;
+  }
+  return {
+    ...page,
+    figures: { enabled: figures.enabled, disabled: figures.disabled, archived: figures.archived },
+    full: full ?? null,
+  };
+}
 /** The answer of `GET …/rules/{rule}/runs`; out of form: null. */
 export const parseRuns = (body: unknown): Paged<Run> | null => parsePage(body, 'runs', parseRun);
 
@@ -316,7 +346,7 @@ export async function readRulesPage(
   context: Pick<TasksContext, 'client'>,
   org: string,
   query: RulesQuery = {},
-): Promise<Paged<Rule>> {
+): Promise<RulesPage> {
   const params = new URLSearchParams({ limit: String(PAGE_MAX) });
   if (query.topic !== undefined) params.set('topic', query.topic);
   if (query.archived === true) params.set('archived', 'true');
