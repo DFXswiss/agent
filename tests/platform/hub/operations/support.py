@@ -115,6 +115,7 @@ class Ops:
         merge_release: Json | object | None = LABELS_UNTOUCHED,
         merge_target: Json | object | None = LABELS_UNTOUCHED,
         ready_target: Json | object | None = LABELS_UNTOUCHED,
+        pull_page: Json | None = None,
         **header: Any,
     ) -> Json:
         task, wg = self.scene.sessions[session]
@@ -161,6 +162,8 @@ class Ops:
             ready_target = {"wanted": False} if wanted else None
         if ready_target is not None:
             body["ready_target"] = ready_target
+        if pull_page is not None:  # PR-2279: only where a test names it
+            body["pull_page"] = pull_page
         return body
 
     def register(self, body: Json, device: Actor | None = None, **options: Any) -> httpx.Response:

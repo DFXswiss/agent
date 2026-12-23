@@ -5,7 +5,7 @@ The parameters and the result of `review.verdict` are sealed for the hub. A sess
 review's facts (`record` of the parameters: run, complete passes, the model number of each lane in lane order and per
 finding its class, the harm of a merge blocker and the to-do it finds not done) has its runner name them in clear beside
 the sealed parameters (`review_record` of the registration, `contracts/api/device-operations.request.json`, only toward
-a hub of `limits.api` 11 or later): the repository as `owner/name`, the number, the head, run, passes, models and the
+a hub of `limits.api` 12 or later): the repository as `owner/name`, the number, the head, run, passes, models and the
 findings in their order. The hub never reads the sealed parameters; it counts the findings per class itself.
 
 While `pull_records` is off the hub ignores the field: every registration is decided and answered as before. While it is

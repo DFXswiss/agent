@@ -98,6 +98,8 @@ CARRIER = {
     "mac_booking": "mac.request",
     "review_once": "github.comment",
     "ready_target": "github.update_pull_request",
+    # PR-2279: without it the hub answers no page address
+    "pull_page": "github.create_pull_request",
     # ADR-538 section 4b point 1: a credential operation is executed by the session's device without the hand-over
     "handover": "github.commit",
     "boot_key": "github.commit",

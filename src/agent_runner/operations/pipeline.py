@@ -147,6 +147,7 @@ from agent_runner.github import (
     label_ci,
     merge_release,
     ops,
+    pull_page,
     quota,
     reach,
     ready_target,
@@ -246,6 +247,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[dispatch_facts.DATA] = decision.dispatch_pull
     if decision.ready_target and op.type == ready_target.TYPE:
         kept[ready_target.DATA] = True  # the hub marks the draft ready itself (WP-29b of ADR-1932)
+    if decision.pull_page is not None and op.type in pull_page.TYPES:
+        kept[pull_page.DATA] = decision.pull_page  # PR-2279: the executor puts the page address first in the text
     return kept
 
 
@@ -998,6 +1001,7 @@ class Pipeline:
                         ready_targets=ready_target.hub_takes(self.env.desired),
                         review_records=review_record.hub_takes(self.env.desired),
                         todo_facts=register.hub_takes_todos(self.env.desired),
+                        page_facts=pull_page.hub_takes(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
