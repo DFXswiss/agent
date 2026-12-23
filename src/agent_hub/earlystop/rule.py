@@ -10,8 +10,8 @@ the kind of the early stop (`session.state idle` with `early_stop {rule, cause}`
 audit `session.stopped_early`). Whether to continue - the legitimate reasons to stop, the session's place and the bound
 - is the hub's decision (`agent_hub.earlystop.store`).
 
-`RULE` is `{version, patterns}`: each pattern the source of a Python regular expression. The guest's algorithm
-(`agent_guest.early_stop`) names what each one does:
+`RULE` is `{version, closing_sentences, question_sentences, patterns}`: each pattern the source of a Python regular
+expression. The guest's algorithm (`agent_guest.early_stop`) names what each one does:
 
 - `sentences`: where the casefolded final text falls into sentences;
 - `handed`: a line that hands a point to a person in the form of `HANDED_LINE`, taken out of the text before it is read:
@@ -25,7 +25,12 @@ audit `session.stopped_early`). Whether to continue - the legitimate reasons to 
 - `only`: an instruction of a person that asks only for an answer, a plan or a stop (casefolded, white space collapsed):
   the turns that follow it are never continued.
 
-A change of any pattern raises `VERSION`, so every report names the rule it was matched with. How the patterns combine
+Beside the patterns the rule names how much of a final text is read (`CLOSING_SENTENCES`, `QUESTION_SENTENCES`): every
+policy value of the check is the hub's, and the guest holds only physical bounds (the characters and sentences it reads
+at most, `agent_guest.early_stop`), as the moved-target check's guest does (`agent_guest.moved_target.TEXT_MAX`).
+
+A change of any pattern or number raises `VERSION`, so every report names the rule it was matched with. How the patterns
+combine
 (`agent_guest.early_stop.cause`, `agent_guest.early_stop.asks_only`) is guest code under the guest change
 `WORK-THROUGH`; a change of that algorithm is a new guest change, never a `VERSION` bump of this rule.
 """
@@ -36,7 +41,9 @@ import re
 from typing import Any
 
 VERSION = 1
-"""The version of `RULE`: raised with every change of a pattern (module docstring)."""
+"""The version of `RULE`: raised with every change of a pattern or number (module docstring). It stays 1 with the
+sentence counts added: no hub, runner or guest released any version of this rule yet (the moved-target rule raised its
+version only for a change of a rule already sent, `agent_hub.movedtarget.rule.VERSION`)."""
 
 HANDED_LINE = "Open for a person: <what> | <why only a person can do it> | <link or command>"
 """The one form of a line that names a point only a person can do (images/harness/RULES.md): `handed` takes such a line
@@ -102,8 +109,17 @@ asks to answer, explain, plan, review or read only, or not to change, implement 
 instruction phrased as a question ("can you fix it?") counts as one too: the session is then not continued, as before
 the rule."""
 
+CLOSING_SENTENCES = 4
+"""The closing sentences of a final text the guest reads, from the last one backwards: where a turn says how it ends
+(a policy value of the hub, sent in `RULE`; the guest holds only its physical bound, `agent_guest.early_stop`)."""
+QUESTION_SENTENCES = 2
+"""Of those, the closing sentences a question to the reader counts in: a question earlier in the text is one the text
+goes on to answer."""
+
 RULE: dict[str, Any] = {
     "version": VERSION,
+    "closing_sentences": CLOSING_SENTENCES,
+    "question_sentences": QUESTION_SENTENCES,
     "patterns": {
         "sentences": _SENTENCES.pattern,
         "handed": _HANDED.pattern,

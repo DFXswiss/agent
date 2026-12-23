@@ -123,12 +123,22 @@
     },
     "early_stop_rule": {
       "type": "object",
-      "description": "pull request #2194 (contracts/changes/EARLY-STOP.md): the hub's early-stop text rule (agent_hub.earlystop.rule.RULE): its version and the patterns the guest's algorithm applies (agent_guest.early_stop)",
+      "description": "pull request #2194 (contracts/changes/EARLY-STOP.md): the hub's early-stop text rule (agent_hub.earlystop.rule.RULE): its version, how many closing sentences of a final text are read and in how many of them a question counts (closing_sentences, question_sentences; the guest takes a rule whose question_sentences exceeds closing_sentences as none), and the patterns the guest's algorithm applies (agent_guest.early_stop); every policy value is the hub's, the guest holds only physical bounds",
       "properties": {
         "version": {
           "type": "integer",
           "minimum": 1,
           "maximum": 2147483647
+        },
+        "closing_sentences": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "question_sentences": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
         },
         "patterns": {
           "type": "object",
@@ -173,6 +183,8 @@
       },
       "required": [
         "version",
+        "closing_sentences",
+        "question_sentences",
         "patterns"
       ],
       "additionalProperties": false

@@ -1,5 +1,7 @@
 {
   "version": 1,
+  "closing_sentences": 4,
+  "question_sentences": 2,
   "patterns": {
     "sentences": "(?<=[.!?])\\s+|\\n+",
     "handed": "(?m)^[ \\t>*+\\-]*(?:open\\s+for\\s+a\\s+person|offen\\s+f\u00fcr\\s+eine\\s+person)\\s*:[^\\n]*$",

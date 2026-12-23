@@ -175,6 +175,22 @@ def test_a_rule_out_of_form_refuses_visibly(monkeypatch: pytest.MonkeyPatch) -> 
     assert error == {"code": "upstream_error", "message": questions.MISSING}
 
 
+def test_a_start_with_a_rule_out_of_form_is_refused_visibly_not_passed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A start whose device state names a malformed rule hands no rule to the guest, but it is not recorded as a start
+    without a rule: the session's questions are refused with `upstream_error`, never passed unchecked (Review 1 of
+    #2194 at d05281e)."""
+    ctx = device(monkeypatch, {"question_rule": {"reasons": []}})
+    request: dict[str, Any] = {}
+    asyncio.run(questions.amend(ctx, session(), request))
+    assert request == {}
+    for op_type in questions.TYPES:
+        error = refused(ctx, op_type, params(op_type, reason="sign_in"))
+        assert error == {"code": "upstream_error", "message": questions.MISSING}
+    # once the hub names a readable rule again, the session is checked by it
+    monkeypatch.setattr(questions, "_desired", lambda _context: ON)
+    assert refused(ctx, "human.question", params("human.question"))["code"] == "question_needs_reason"
+
+
 def test_a_session_started_without_the_rule_is_checked_from_its_next_start(monkeypatch: pytest.MonkeyPatch) -> None:
     """The switch went on while the session ran: its guest passes `AskUserQuestion` on as before, so the question that
     comes of it reaches the person; the next start carries the rule and is checked."""

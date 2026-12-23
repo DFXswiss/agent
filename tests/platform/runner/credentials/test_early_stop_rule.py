@@ -97,6 +97,8 @@ def test_the_rule_is_fetched_once_per_version(monkeypatch: pytest.MonkeyPatch) -
         HubRefusal(404, "not_found"),  # the route of a hub whose switch went off meanwhile
         {"version": hub_rule.VERSION},  # no patterns
         {**RULE, "version": hub_rule.VERSION + 1},  # another version than the device state names
+        {**RULE, "closing_sentences": 0},  # a number of the hub's out of the contract's form
+        {key: value for key, value in RULE.items() if key != "question_sentences"},  # no number: none of its own
         [RULE],
     ],
 )

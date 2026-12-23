@@ -843,8 +843,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "of the request's message: shorten one of them."
     ),
     ("hub_refused", "mode_needs_instruction"): (
-        "An agent inside a platform session cannot switch on a mode; ask the person, or use the operation task.mode "
-        "with a quote of the instruction."
+        "An agent inside a platform session cannot switch on a mode here: use the operation task.mode with a quote of "
+        "the instruction, or work on without the mode and name in your last answer, as a remaining point, that a "
+        "person switches it on in the task page."
     ),
     ("hub_refused", "mode_needs"): (
         "The mode needs other modes that are off (`missing`, when the hub names them; `modes list` shows what each "

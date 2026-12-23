@@ -1125,7 +1125,8 @@ A line in the form `Open for a person: ...` of point 3 is left out of that readi
 When it finds one, the platform continues the session with an instruction of the platform (not a person): at most two times per instruction of a person, and not again after a continuation in which the session started no operation; the next instruction of a person starts the count anew.
 That never applies to:
 
-- a subagent, or a session of the working mode `coordinator` or `monitor`, of a hosted orchestrator or of a process analysis;
+- a subagent, or a session of the working mode `monitor`, of a hosted orchestrator or of a process analysis;
+- a session of the working mode `coordinator` while the hub drives a pull request of its task: the hub's next job continues it; after the task was handed back and the hub drives no open pull request of it, its turn ends are treated like those of any other task;
 - an instruction of a person that asks only for an answer, a plan or a stop;
 - a legitimate wait: an operation of the session that has not ended (one that answered `pending`, checks you wait for with `wait_seconds`), a running `test.run`, a subagent at work (section "Waiting for work you started"), a `human.question`, `human.approval` or `person.request` since the person's
   instruction, a task of `person.request` that is not closed, or a `task.complete` or `review.verdict` booked in that turn;

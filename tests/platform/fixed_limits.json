@@ -49,7 +49,8 @@
    "SCAN_PAGE_LIMIT": "page"
   },
   "src/agent_guest/early_stop.py": {
-   "PROMPT_MAX": "size"
+   "PROMPT_MAX": "size",
+   "SENTENCES_MAX": "size"
   },
   "src/agent_hub/movedtarget/store.py": {
    "DELIVERY_HOLD_MAX": "time",
@@ -4225,7 +4226,9 @@
    "/$defs/moved_target_rule/properties/patterns/properties/causes/maxItems": "answer",
    "/$defs/moved_target_rule/properties/version/maximum": "integer",
    "/$defs/question_rule/properties/reasons/maxItems": "answer",
-   "/$defs/early_stop_rule/properties/version/maximum": "integer"
+   "/$defs/early_stop_rule/properties/version/maximum": "integer",
+   "/$defs/early_stop_rule/properties/closing_sentences/maximum": "size",
+   "/$defs/early_stop_rule/properties/question_sentences/maximum": "size"
   },
   "contracts/guest/orchestrator-export.response.json": {
    "/properties/files/maxProperties": "answer"

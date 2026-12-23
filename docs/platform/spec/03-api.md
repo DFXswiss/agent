@@ -5435,7 +5435,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     No statement; read-logged `read.device.moved_target_rule`.
 - Endpoint: `GET /v1/device/early-stop-rule` **(#2194, only while the switch `work_through` is on)**
   - Right: device
-  - Request → Response: → `{version, patterns}`: the hub's early-stop text rule (`agent_hub.earlystop.rule.RULE`, contracts/guest/objects.json `early_stop_rule`), a constant of the release.
+  - Request → Response: → `{version, closing_sentences, question_sentences, patterns}`: the hub's early-stop text rule (its numbers say how many closing sentences are read and in how many a question counts; the guest holds only physical bounds) (`agent_hub.earlystop.rule.RULE`, contracts/guest/objects.json `early_stop_rule`), a constant of the release.
     The device state names its version (`early_stop_rule_version`, only while the switch is on); a runner that holds another version fetches it and hands it to the main sessions it starts on a guest with the change `WORK-THROUGH`, which applies it to the last instruction of a person and the final
     text of each turn and names only the rule's version and the kind (`session.state idle` `early_stop {rule, cause}`, carried as the outbox audit `session.stopped_early {rule, cause, at}`).
     No statement; read-logged `read.device.early_stop_rule`; while the switch is off the route does not exist (`404`).

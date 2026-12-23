@@ -83,13 +83,16 @@ def forget() -> None:
 
 async def amend(context: Any, session: LocalSession, request: dict[str, Any]) -> None:
     """The rule with the start of a main session whose guest applies it (module docstring); a rule out of form is
-    handed to no guest (the pre-check refuses the session's questions visibly)."""
+    handed to no guest, and the start is not recorded as one without a rule: the pre-check then refuses the session's
+    questions visibly (`upstream_error`), never passes them unchecked. Only a start for which the hub named no rule
+    (null or absent) is recorded as unchecked."""
     if session.depth != 0 or not await current_guest(context.pool, session.vm_id, QUESTION_RULE):
         return
     try:
         rule = of(_desired(context))
     except RuleMissing:
-        rule = None
+        _STARTED.pop(session.id, None)  # the pre-check reads the device state again and refuses visibly
+        return
     _STARTED[session.id] = rule is not None
     if rule is not None:
         request[guest_rule.FIELD] = rule

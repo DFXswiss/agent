@@ -153,12 +153,40 @@ def test_the_platforms_sender_line_is_no_persons() -> None:
 
 @pytest.mark.parametrize(
     "rule",
-    [None, {"version": 1}, {"version": 0, "patterns": RULE["patterns"]}, {"version": 1, "patterns": {"only": "("}}],
+    [
+        None,
+        {"version": 1},
+        {**RULE, "version": 0},
+        {**RULE, "patterns": {"only": "("}},
+        {"version": 1, "patterns": RULE["patterns"]},  # no sentence counts: the guest has none of its own
+        {**RULE, "closing_sentences": 0},
+        {**RULE, "closing_sentences": early_stop.SENTENCES_MAX + 1},
+        {**RULE, "question_sentences": RULE["closing_sentences"] + 1},
+        {**RULE, "question_sentences": "2"},
+    ],
 )
 def test_a_rule_that_cannot_be_applied_matches_nothing(rule: object) -> None:
     assert early_stop.compiled(rule) is None
-    broken = {"version": 9, "patterns": {**RULE["patterns"], "question": "("}}
+    broken = {**RULE, "version": 9, "patterns": {**RULE["patterns"], "question": "("}}
     assert early_stop.compiled(broken) is None
+
+
+def test_the_hubs_sentence_counts_decide_how_much_is_read() -> None:
+    """The guest reads as many closing sentences as the hub's rule names, and a question only in its
+    `question_sentences`: both numbers are the hub's (`agent_hub.earlystop.rule`), the guest has no default."""
+    text = "The draft is open. I'll continue once the CI run finished. All tests pass. The diff is small."
+    assert cause(text) == "announced"  # the rule as sent: four closing sentences
+    narrow = early_stop.compiled({**RULE, "version": 90, "closing_sentences": 2, "question_sentences": 1})
+    assert narrow is not None
+    assert early_stop.cause(narrow, text) is None
+    asked = "Shall I go on? The checks are green."
+    assert cause(asked) == "question"  # within the two question sentences of the rule as sent
+    assert early_stop.cause(narrow, asked) is None
+    # a cached rule of a version is taken again only for exactly its rule
+    wider = early_stop.compiled({**RULE, "version": 90, "closing_sentences": 4, "question_sentences": 2})
+    assert wider is not None
+    assert wider is not narrow
+    assert early_stop.cause(wider, text) == "announced"
 
 
 def test_the_check_is_bounded_on_a_long_text() -> None:

@@ -18,9 +18,10 @@ from typing import Any, cast
 from uuid import UUID
 
 import jsonschema
+import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
-from agent_guest import early_stop as guest
 from agent_hub import features
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.autofix.delivery import prompt_id
@@ -30,11 +31,12 @@ from agent_hub.db.pool import transaction
 from agent_hub.device import runner_version
 from agent_hub.device.state import OMIT, StateRequest
 from agent_hub.earlystop import device_state, jobs, routes, rule, store, texts
+from agent_hub.errors import HubError, busy
 from agent_hub.http.routing import served_routes
 from agent_hub.notices import early_stop
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.movedtarget.test_movedtarget import _mode, _operation, _session, _turn
+from tests.platform.hub.movedtarget.test_movedtarget import NUMBER, REPO, _mode, _operation, _pull, _session, _turn
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -213,8 +215,8 @@ def test_the_harness_rules_name_the_handed_line_and_the_bound_as_built() -> None
     flat = " ".join(rules.split())
     assert f"in this form: `{rule.HANDED_LINE}`." in flat
     words = {2: "two", 4: "four"}
-    assert f"a question to the reader in the last {words[guest.QUESTION_TAIL]} sentences" in flat
-    assert f"in the last {words[guest.TAIL]}." in flat
+    assert f"a question to the reader in the last {words[rule.QUESTION_SENTENCES]} sentences" in flat
+    assert f"in the last {words[rule.CLOSING_SENTENCES]}." in flat
     assert f"at most {words[store.MAX_CONTINUATIONS]} times per instruction of a person" in flat
 
 
@@ -570,3 +572,159 @@ def test_a_report_without_a_session_or_an_unknown_cause_is_refused(ops: Ops) -> 
     with pytest.raises(jsonschema.ValidationError):
         ops.outbox.statuses(other)
     assert _events(ops, session) == []
+
+
+# -- the branches Review 1 of #2194 at d05281e named, and the ones beside them --------------------------------------
+
+
+def _reported(ops: Ops, case: UUID, session: UUID, outcome: str) -> tuple[dict[str, Any], Any]:
+    """The answer of the outcome in a transaction of its own, and that transaction's ID when it got one
+    (`tests/platform/hub/movedtarget/test_movedtarget._reported`)."""
+    device = UUID(str(ops.device.id))
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        answer = early_stop.outcome(connection, device, case, outcome, session=session, covers=[case], now=_now(ops))
+        [(xid,)] = connection.execute("SELECT pg_catalog.pg_current_xact_id_if_assigned()").fetchall()
+    return answer, xid
+
+
+def test_a_case_whose_session_is_gone_or_no_longer_the_newest_is_superseded(ops: Ops) -> None:
+    _runner(ops)
+    now = _now(ops)
+    task, _session, ended = _case(ops)
+    # a newer main session of the same task: the case's session is no longer the one that works on it
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 0, 'idle', %s)",
+        str(uuid7()),
+        task,
+        ops.desk.org,
+        ops.desk.wg,
+        ops.desk.scene.writer.id,
+        ops.device.id,
+        now + timedelta(seconds=1),
+    )
+    assert _decide(ops, now) == {"superseded": 1}
+    # a report of a session the hub holds no turn end of is bound to nothing and stored as no case (`store.record`)
+    gone = store.Report(UUID(ops.desk.org), UUID(ops.desk.wg), UUID(task), UUID(str(uuid7())), 1, "question")
+    with transaction(ops.hub.pool) as connection:
+        assert store.record(connection, gone, now) is None
+    assert _events(ops, str(gone.session_id)) == []
+    # a case whose session the hub no longer knows (`store._session_reason`: no row)
+    lost = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause,"
+        " turn_at, turn_seq, at) VALUES (%s, %s, %s, %s, %s, %s, 'found', 1, 'question', %s, 1, %s)",
+        lost,
+        lost,
+        ops.desk.org,
+        ops.desk.wg,
+        task,
+        str(gone.session_id),
+        ended,
+        now,
+    )
+    assert _decide(ops, now) == {"superseded": 1}
+    assert _events(ops, str(gone.session_id))[-1] == ("final", "superseded", None)
+
+
+def test_a_delivery_that_raced_another_one_writes_it_once(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two reports that both read the continuation undelivered: the unique index keeps one delivery and one audit
+    row, and the second writes nothing (`written is None`)."""
+    _runner(ops)
+    _task, session, _ended = _case(ops)
+    _decide(ops, _now(ops))
+    [notice] = _notices(ops)
+    case = UUID(notice["id"])
+    monkeypatch.setattr(early_stop, "_DELIVERED", "SELECT 1 WHERE %s::uuid IS NULL")  # neither sees the other
+    assert _reported(ops, case, UUID(session), "delivered")[0] == {"state": "delivered"}
+    assert _reported(ops, case, UUID(session), "delivered") == ({"state": "delivered"}, None)
+    assert [row[0] for row in _events(ops, session)].count("delivered") == 1
+    assert [row[3]["step"] for row in audit_rows(ops.desk, store.AUDIT)].count("delivered") == 1
+
+
+def test_a_held_audit_lock_answers_busy_and_writes_nothing(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The delivery waits for the global audit lock at most `LOCK_WAIT_MS`: a held lock answers `503` busy, and the
+    transaction writes nothing, so the device reports the delivery again (ADR-1191)."""
+    _runner(ops)
+    _task, session, _ended = _case(ops)
+    _decide(ops, _now(ops))
+    [notice] = _notices(ops)
+
+    def held(*_args: Any, **_kwargs: Any) -> None:
+        raise psycopg.errors.LockNotAvailable("held")
+
+    monkeypatch.setattr(store, "audit", held)
+    with pytest.raises(HubError) as refused:
+        _reported(ops, UUID(notice["id"]), UUID(session), "delivered")
+    assert refused.value.code == busy().code
+    assert "delivered" not in [row[0] for row in _events(ops, session)]
+    monkeypatch.undo()
+    assert _post(ops, notice["id"], session).json() == {"state": "delivered"}  # the device's report again
+
+
+@pytest.mark.parametrize("page", [store.SCAN_PAGE_LIMIT, 1], ids=["one-page", "page-by-page"])
+def test_a_pass_takes_at_most_its_limit_and_the_next_goes_on_after_it(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, page: int
+) -> None:
+    """More cases than one pass takes: the pass goes on after its last case (`jobs._after`), reading page after page
+    past the decided cases (`store.undecided`), and starts at the first again once it reached the end."""
+    _runner(ops)
+    monkeypatch.setattr(jobs, "DECIDE_LIMIT", 2)
+    monkeypatch.setattr(store, "SCAN_PAGE_LIMIT", page)
+    for _ in range(3):
+        _case(ops)
+    now = _now(ops) + timedelta(minutes=1)
+    assert _decide(ops, now) == {"ordered": 2}
+    assert _decide(ops, now) == {"ordered": 1}
+    assert _decide(ops, now) == {}  # every case is decided; the cursor is back at the first case
+    assert jobs._after[0] == store.FIRST
+
+
+def test_a_hub_without_switches_decides_nothing(ops: Ops) -> None:
+    _runner(ops)
+    _case(ops)
+    context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: _now(ops), config=SimpleNamespace(features=None))
+    assert jobs.decide_pass(context) == {}
+    with transaction(ops.hub.pool) as connection:
+        assert early_stop.listed(connection, UUID(str(ops.device.id)), 10, _now(ops), features.Switches("prd")) == []
+
+
+def test_a_legitimate_wait_counts_also_without_a_turn_start_the_hub_holds(ops: Ops) -> None:
+    """A session whose reported turn end has no `working` transition before it (its start reached the hub with an
+    older runner): the legitimate reasons are read from the case's own record time (`moved.legitimate`, `start` None),
+    and a running test of the task still keeps the session at rest."""
+    _runner(ops)
+    now = _now(ops)
+    task, session = ops.session()
+    _session(ops, session, "idle", now - timedelta(minutes=1))
+    _operation(ops, (task, session), "test.run", "executing", now - timedelta(minutes=5))
+    _report(ops, session, now - timedelta(minutes=1))
+    assert _decide(ops, now) == {"legitimate": 1}
+
+
+@pytest.mark.parametrize(
+    ("handed", "outcome"),
+    [
+        ({"repo": REPO, "number": NUMBER}, "ordered"),
+        ({"repo": REPO, "number": NUMBER + 1}, store.UNANSWERED),
+    ],
+    ids=["own-pull-handed-back", "another-pull-handed-back"],
+)
+def test_a_coordinator_task_is_left_to_its_jobs_only_while_the_hub_drives_its_pull_request(
+    ops: Ops, handed: dict[str, Any], outcome: str
+) -> None:
+    """Review 1 of #2194 at d05281e: the coordinator mode is left alone only while its machine drives an open pull
+    request of the task (its next job continues the session); after a hand-back with no open pull request driven the
+    task gets the turn rules of a task without the mode (`coordinator.store.normal_turns`), as for the moved-target
+    answer, and its early stop is continued like any other (images/harness/RULES.md says exactly that)."""
+    _runner(ops)
+    task, _session, _ended = _case(ops)
+    _pull(ops, task)
+    _mode(ops, task, "coordinator")
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s AND mode = 'coordinator'",
+        Jsonb({"others": {"link:1:" + "h" * 43: handed}}),
+        task,
+    )
+    assert _decide(ops, _now(ops)) == {outcome: 1}
+    assert len(_notices(ops)) == (1 if outcome == "ordered" else 0)

@@ -31,5 +31,5 @@ router = HubRouter()
     feature=WORK_THROUGH,
 )
 async def get_rule(context: Context, principal: ActiveDevice) -> dict[str, Any]:
-    """`{version, patterns}` (module docstring)."""
+    """`{version, closing_sentences, question_sentences, patterns}` (module docstring)."""
     return rule.RULE

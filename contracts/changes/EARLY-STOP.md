@@ -5,7 +5,7 @@ A main session that ends its turn with a question in plain text, an announced ne
 The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-1316-P9b.md`): the hub writes the text rule, the guest applies it to the text (which the hub must not read) and names only the rule's version and the kind, and the hub decides from its own state and answers through its notices (E-76, E-88: a device decides nothing).
 
 ## Device: `GET /v1/device/early-stop-rule`
-- `device`; answers the rule `{version, patterns}` (`device-early-stop-rule.response.json`, `guest/objects.json#/$defs/early_stop_rule`), a constant of the release.
+- `device`; answers the rule `{version, closing_sentences, question_sentences, patterns}` (`device-early-stop-rule.response.json`, `guest/objects.json#/$defs/early_stop_rule`), a constant of the release.
 - Exists only while the switch `work_through` is on; read-logged `read.device.early_stop_rule`.
 
 ## Device state
@@ -17,7 +17,7 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
 - `POST /v1/sessions` takes `early_stop_rule`; the runner sends it only to a guest with the change, for a main session, also when it resumes one.
 - When a prompt is accepted, a prompt whose sender line is not the platform's (an instruction of a person, or text typed into the pane) sets the session's scope in the control process: `only` when it asks only for an answer, a plan or a stop (the rule's pattern `only`), else `work`.
   A prompt of the platform (a continuation, a wake, a notice) leaves the scope as it is; after a restart of the control process a session has no scope until the next instruction of a person.
-- At the end of a turn of a main session (`Stop`, never `StopFailure`) whose scope is `work` and whose final text the moved-target rule did not match, the guest reads the closing sentences of the final text, without the lines that hand a point to a person
+- At the end of a turn of a main session (`Stop`, never `StopFailure`) whose scope is `work` and whose final text the moved-target rule did not match, the guest reads the closing sentences of the final text (as many as the rule's `closing_sentences`, a question only in its `question_sentences`; the guest holds only physical bounds), without the lines that hand a point to a person
   (`Open for a person: <what> | <why only a person can do it> | <link or command>`), and journals `session.state idle` with `early_stop {rule, cause}` (`question`, `announced`, `open`); never the text.
 
 ## Outbox: audit `session.stopped_early`
@@ -27,7 +27,8 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
 ## Hub decision: job `earlystop.decide` (only while the switch is on)
 - From the hub's own state only, in this order, each a `final` with its reason:
   the session is its open task's newest main session (`task_closed`, `superseded` - also every subagent), rests at the reported turn end (`newer_turn`);
-  no hosted orchestrator (`orchestrator`), no process analysis (`analysis`), no monitor (`monitor`), no mode whose turn rule `answer_turn_end` is false (`unanswered`, the coordinator mode: its jobs continue the session);
+  no hosted orchestrator (`orchestrator`), no process analysis (`analysis`), no monitor (`monitor`), no mode whose turn rule `answer_turn_end` is false (`unanswered`: the coordinator mode while its machine drives an open pull request of the task, whose next job continues the session; after a
+  hand-back with no open pull request driven, `agent_hub.coordinator.store.normal_turns`, the task gets the turn rules of a task without the mode and its early stops are decided like any other);
   not suspended, held by urgency or ended with a reason (`paused`), not stopped or interrupted by a person (`stopped`);
   no legitimate reason (`legitimate`: the moved-target check's - a question, approval or person request since the person's prompt, a booked completion or verdict since the turn began, a running test, a subagent at work - an operation of the session that has not ended, and a task the task captured with `person.request` that is not closed, also one of an earlier instruction);
   a prompt of a person to count from (`no_person`); fewer than two continuations since that prompt (`limit`, with the count); after a continuation, an operation the session started since (`no_progress`, with the count).
