@@ -394,6 +394,7 @@ def test_an_answer_of_the_hook_holds_the_hook_and_leaves_the_gap_s_asks(
     wait = 600 if headers else redelivery.HOLD_SECONDS  # every case with headers names 600 seconds
     assert abs((held - now).total_seconds() - wait) <= 1
     assert holds == 1
+    assert gap_state(scene, delivery_id)[1] == held  # the gap is due again when the hold ends
     scene.hooks.refuse = None
     scene.source.answer_headers = {}
     scene.watch.hub.clock.advance(wait - 2)
@@ -402,6 +403,22 @@ def test_an_answer_of_the_hook_holds_the_hook_and_leaves_the_gap_s_asks(
     scene.later(3)
     assert len(scene.source.redeliveries) == 4  # the same gap again, then the other two
     assert hold_of(scene)[:2] == (None, 0)  # an accepted ask clears the hold
+
+
+def test_the_hold_ends_at_its_time(scene: Scene) -> None:
+    """A pass at the very time the hold ends asks again; one a moment before does not."""
+    scene.push(drop=True)
+    scene.hooks.refuse = 429
+    scene.source.answer_headers = {"retry-after": "120"}
+    scene.run()
+    scene.hooks.refuse = None
+    held = hold_of(scene)[0]
+    scene.watch.hub.clock.advance((held - scene.watch.hub.clock()).total_seconds() - 0.001)
+    scene.run()
+    assert len(scene.source.redeliveries) == 1
+    scene.later(0.001)
+    assert scene.watch.hub.clock() == held
+    assert len(scene.source.redeliveries) == 2
 
 
 def test_github_s_failure_for_14_minutes_then_github_back_asks_the_gap_again_and_closes_it(scene: Scene) -> None:
@@ -439,15 +456,18 @@ def test_the_hold_grows_with_each_hold_in_a_row_up_to_its_longest() -> None:
 
 
 def test_a_redelivery_the_source_did_not_send_records_nothing_and_takes_the_ask_back(scene: Scene) -> None:
-    [lost, _other] = lost_ones(scene, 2)
+    lost = {attempt.id: attempt for attempt in lost_ones(scene, 2)}
     scene.source.redelivery_failure = "throttled"
     scene.run()
     assert asks(scene) == []
-    assert len(scene.source.redeliveries) == 1
+    [first] = scene.source.redeliveries
     assert ledger.STATS.asked == {(HOOK, "not_sent"): 1}
     assert scene.watch.desk.rows("SELECT max(asks) FROM hub.gh_delivery_gap")[0][0] == 0
     assert scene.watch.desk.rows("SELECT this_hour FROM hub.gh_redelivery_budget")[0][0] == 1  # the hour keeps it
-    del lost
+    assert gap_state(scene, lost[first].delivery.delivery_id)[1] == scene.watch.hub.clock()  # due again at once
+    scene.source.redelivery_failure = None
+    scene.later()
+    assert scene.source.redeliveries[1] == first  # the next pass asks it first
 
 
 # --- step 2: the webhook's address ---
@@ -563,6 +583,24 @@ def test_an_accepted_delivery_the_hub_did_not_store_arms_nothing(scene: Scene, m
     monkeypatch.setattr(scene, "sink", lambda url, headers, body: 200)
     scene.push(after="c" * 40)
     monkeypatch.undo()
+    scene.later()
+    scene.later()
+    assert refused.id not in scene.source.redeliveries
+    assert scene.health()["open_signature"] == 1
+
+
+def test_a_refused_attempt_of_a_stored_delivery_arms_nothing(scene: Scene) -> None:
+    """Only an attempt GitHub lists accepted counts: a later attempt of a delivery the hub stored before, refused
+    `401` because the secret went wrong since, proves nothing of the secret."""
+    first = scene.push()
+    scene.run()
+    scene.hooks.configure(APP_ID, ADDRESS, WRONG)
+    scene.watch.hub.clock.advance(1)
+    refused = scene.push(after="c" * 40)
+    assert refused.status_code == 401
+    scene.watch.hub.clock.advance(1)
+    again = scene.hooks.redeliver(APP_ID, first.id, sink=scene.sink, now=scene.now())  # a person's redelivery
+    assert again == 202
     scene.later()
     scene.later()
     assert refused.id not in scene.source.redeliveries
@@ -747,6 +785,22 @@ def test_a_failure_of_the_redelivery_never_stops_the_comparison(scene: Scene) ->
     assert scene.reasons() == ["missing"]
 
 
+def test_a_gap_take_finds_no_longer_open_ends_the_asks(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`take` answers False for a gap closed or pending since `due` read it: nothing is sent, the pass asks no more."""
+    lost_ones(scene, 2)
+    taken: list[str] = []
+
+    def gone(connection: Any, hook: str, gap: askstore.Due, **values: Any) -> bool:
+        taken.append(gap.delivery_id)
+        return False
+
+    monkeypatch.setattr(askstore, "take", gone)
+    scene.run()
+    assert len(taken) == 1
+    assert scene.source.redeliveries == []
+    assert ledger.STATS.asked == {}
+
+
 def test_the_deadline_ends_the_asks(scene: Scene) -> None:
     lost_ones(scene, 3)
     original = scene.source.redeliver
@@ -787,6 +841,9 @@ def test_the_route_shows_the_asks_of_each_gap_the_hold_the_budgets_and_the_owner
     scene.later()
     [hook] = mirror(scene)["hooks"]
     assert set(hook["redelivery"]) == {"address", "held_until"}
+    scene.watch.hub.clock.advance(redelivery.HOLD_SECONDS)
+    [hook] = mirror(scene)["hooks"]
+    assert hook["redelivery"] == {"address": "ours"}  # a hold that ended is no longer shown
     with scene.watch.hub.app.state.hub.pool.connection() as connection:
         askstore.note_owner_hooks(
             connection, askstore.OwnerHooks("dfx-org", 5, 3, 2, True, None), scene.watch.hub.clock()
@@ -980,6 +1037,18 @@ def test_arm_signature_takes_only_what_is_still_to_arm(scene: Scene) -> None:
     assert _armed(scene, accepted) == {"before", "last", "asked-before"}
 
 
+def test_arm_signature_takes_the_newest_gaps_first(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A batch arms the newest `signature` gaps sent before the accepted delivery first: they are the ones GitHub
+    keeps longest in its three days, and the older ones follow in the next statements."""
+    monkeypatch.setattr(store, "BATCH", 2)
+    scene.run()
+    now = scene.watch.hub.clock()
+    for seconds, name in ((30, "old"), (20, "middle"), (10, "new")):
+        _gap(scene, name, delivered_at=now - timedelta(seconds=seconds))
+    assert _armed(scene, now) == {"middle", "new"}
+    assert _armed(scene, now) == {"old", "middle", "new"}
+
+
 def test_arm_signature_keeps_the_wait_of_a_gap_s_last_ask(scene: Scene) -> None:
     scene.run()
     now = scene.watch.hub.clock()
@@ -1010,8 +1079,8 @@ def test_the_arm_runs_once_per_accepted_delivery(scene: Scene, monkeypatch: pyte
     monkeypatch.setattr(askstore, "arm_signature", counted)
     scene.later()
     assert len(calls) == 1
-    [armed] = scene.watch.desk.rows("SELECT armed_through FROM hub.gh_hook_health WHERE hook = %s", HOOK)
-    assert armed[0] == calls[0]
+    [armed] = scene.watch.desk.rows("SELECT armed_through, accepted_at FROM hub.gh_hook_health WHERE hook = %s", HOOK)
+    assert armed[0] == calls[0] == armed[1]  # the accepted delivery is kept on the hook's row for later passes
     scene.later()  # the redelivery itself arrived and is listed accepted: a newer accepted delivery
     assert len(calls) == 2
     scene.later()
@@ -1021,6 +1090,35 @@ def test_the_arm_runs_once_per_accepted_delivery(scene: Scene, monkeypatch: pyte
     scene.push(after="f" * 40)
     scene.later()
     assert len(calls) == 3
+
+
+def test_the_accepted_delivery_on_the_hook_s_row_only_moves_forward(scene: Scene) -> None:
+    """A walk that saw no accepted delivery, or an older one, keeps the newest one on the hook's row (`end_walk`)."""
+    scene.run()
+    now = scene.watch.hub.clock()
+
+    def end(accepted: datetime | None) -> Any:
+        with scene.watch.hub.app.state.hub.pool.connection() as connection:
+            store.end_walk(
+                connection,
+                HOOK,
+                through_at=now,
+                sweep=False,
+                import_reason=None,
+                import_since=None,
+                import_before=None,
+                first_floor=None,
+                budget_unknown=False,
+                consumed=now,
+                now=now,
+                accepted_at=accepted,
+            )
+        return scene.watch.desk.rows("SELECT accepted_at FROM hub.gh_hook_health WHERE hook = %s", HOOK)[0][0]
+
+    assert end(now - timedelta(seconds=5)) == now - timedelta(seconds=5)
+    assert end(None) == now - timedelta(seconds=5)
+    assert end(now - timedelta(seconds=9)) == now - timedelta(seconds=5)
+    assert end(now) == now
 
 
 def test_due_reads_in_the_order_the_gaps_became_due_then_by_id(scene: Scene) -> None:
@@ -1037,32 +1135,36 @@ def test_due_reads_in_the_order_the_gaps_became_due_then_by_id(scene: Scene) -> 
 
 
 def test_an_answer_never_changes_a_closed_gap(scene: Scene) -> None:
-    """`answered` changes only an open gap with its ask pending: a gap the walk closed meanwhile stays closed."""
+    """`answered` changes only an open gap with its ask pending: a gap the walk closed meanwhile stays closed, and a
+    gap whose ask is no longer pending (recorded `unrecorded` by a later pass) keeps its ask."""
     scene.run()
     now = scene.watch.hub.clock()
     _gap(scene, "closed", reason="failed", asks=1, closed_at=now, closed_by="stored")
+    _gap(scene, "recorded", reason="failed", asks=1)
     scene.watch.desk.execute("UPDATE hub.gh_delivery_gap SET ask_pending = true WHERE delivery_id = 'closed'")
-    gap = askstore.Due("closed", 7, 1, None, "failed")
-    with scene.watch.hub.app.state.hub.pool.connection() as connection:
-        closed = askstore.answered(
-            connection,
-            HOOK,
-            gap,
-            outcome="gone",
-            status=404,
-            sent_at=now,
-            back=True,
-            resume=now,
-            hold=None,
-            note_hook=False,
-            log=True,
-            now=now,
-        )
-    assert closed == []
-    row = scene.watch.desk.rows(
-        "SELECT asks, closed_by, ask_pending FROM hub.gh_delivery_gap WHERE delivery_id = 'closed'"
-    )[0]
-    assert tuple(row) == (1, "stored", True)
+    for delivery_id in ("closed", "recorded"):
+        gap = askstore.Due(delivery_id, 7, 1, None, "failed")
+        with scene.watch.hub.app.state.hub.pool.connection() as connection:
+            closed = askstore.answered(
+                connection,
+                HOOK,
+                gap,
+                outcome="gone",
+                status=404,
+                sent_at=now,
+                back=True,
+                resume=now,
+                hold=None,
+                note_hook=False,
+                log=True,
+                now=now,
+            )
+        assert closed == []
+    rows = scene.watch.desk.rows(
+        "SELECT delivery_id, asks, closed_by, ask_pending FROM hub.gh_delivery_gap"
+        " WHERE delivery_id IN ('closed', 'recorded') ORDER BY delivery_id"
+    )
+    assert [tuple(row) for row in rows] == [("closed", 1, "stored", True), ("recorded", 1, None, False)]
 
 
 def test_take_counts_nothing_for_a_closed_or_pending_gap(scene: Scene) -> None:

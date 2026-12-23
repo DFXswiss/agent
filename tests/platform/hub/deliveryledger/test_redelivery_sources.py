@@ -240,6 +240,21 @@ def test_the_reader_app_s_address_of_an_app_without_a_webhook_is_a_failure(doubl
     assert failed.value.code == "invalid_answer"
 
 
+def test_the_reader_app_s_address_of_an_answer_that_is_no_json_is_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    reader = github_access.AppHookDeliveries(
+        github_access.Installation("org", installation.credentials(app_id=hubseed.APP_ID), "https://api.github.invalid")
+    )
+    try:
+        monkeypatch.setattr(reader, "_request", lambda method, path, params: (200, b"{no json", {}))
+        with pytest.raises(listing.Failed) as failed:
+            reader.address()
+        monkeypatch.setattr(reader, "_request", lambda method, path, params: (200, b'{"url": 7}', {}))
+        assert reader.address() is None
+    finally:
+        reader.close()
+    assert failed.value.code == "invalid_answer"
+
+
 def test_the_double_refuses_what_github_refuses(double: GitHubDouble) -> None:  # noqa: F811
     double.hooks.configure(hubseed.APP_ID, "https://hub.invalid/v1/github/webhooks", b"s" * 32)
     sent = double.hooks.send(
