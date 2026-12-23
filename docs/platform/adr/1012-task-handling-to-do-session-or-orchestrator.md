@@ -259,7 +259,7 @@ orchestrator session delegates to a subagent.
   required model.
   Only a model that reaches the runner as an unbound preference is left out (`model_guest_unsupported`), a guard that a
   hub and runner of this change do not reach; so no VM of an older golden may run when the value is released.
-  Amendment of 2026-12-23: #2029, #2193 and #2229 go out together, the hub first, with the larger 5.6 model as the default; see [decisions/CLI-355.md](../decisions/CLI-355.md) decision 9, amendment of 2026-12-23 (second review of #2229).
+  Amendment of 2026-12-23: #2029, #2193 and #2229 go out together, the hub first, with the larger 5.6 model as the default, which replaces the precondition above that no VM of an older golden runs when the value is released; see [decisions/CLI-355.md](../decisions/CLI-355.md) decision 9, amendment of 2026-12-23 (second review of #2229).
 
 ### 5. Clients
 
