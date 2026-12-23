@@ -710,6 +710,22 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Notes: the merge state of a link as the device of its watching task's newest main session last read it (ADR-608, migration `0093_pr_watch`, `POST /v1/device/pr-watch`): `conflict_key` is an opaque HMAC of the workgroup over base tip, head and tag (`04-crypto.md` §4.11b), never a SHA;
     `told_*` is the conflict a session was told of (it counts for the watching task only while `told_session_id` is one of its sessions); `reason` why the device's last report did not read the link or did not tell its conflict (null when it gave none and for a settled state).
     Shown as `watch` of `GET /v1/workgroups/{wg}/pr-links`, of the single link read and of the `link` of `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650); the list and the single read add `untold` (ADR-608, amendment of 2026-12-12)
+- Table: `pr_link_outcome_compare`
+  - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `task_id` uuid (the watching task), `kind` text (`same`, `hub_ahead`, `booked_ended`, `differs`, `time`), `covered` boolean, `left_reason` text NULL (`closed`, `reader`; set exactly when `covered` is false),
+    `hub_outcome` text NULL (`merged`, `closed`), `hub_at` NULL, `booked_outcome` text NULL (`merged`, `closed`), `booked_at` NULL, `booked_seen_at` NULL, `hub_changed_at` NULL, `hub_since`, `kind_since`, `changed_at`
+  - Notes: since 2026-12-23 (ADR-1316 P8, first slice, hub migration `20261223040233_pr_outcome_compare`): the outcome the hub derives for a covered link from its reader's `core_pull` beside the outcome the link has booked (`pr_link.outcome`, `outcome_at`, `outcome_seen_at`), with the kind of their difference (`agent_hub.tasks.hub_outcomes`).
+    Covered is a link for which the watch serves its reader's state (`agent_hub.contexts.watch.WATCHED_OPEN`, `PULL_STATE`, adopted links included, `task_id` the watching task) that a session made; a person's link is left out, since nothing books its outcome.
+    Written by the job `contexts.pr_outcomes_compare` while the switch `pr_outcomes_compare` of `src/agent_hub/features.json` is on, only when a value of the comparison changes or the link leaves coverage or returns to it (`changed_at`).
+    When the link leaves: after a last comparison when its task closed (`closed`), else with its last values (`reader`, the reader's state is no longer served); a `reader` row gets that last comparison once the reader serves its state again while the link is not open.
+    There is no time of the last comparison on the row: a covered row was compared within the newest complete cycle of `pr_link_outcome_compare_cycle`, and its values held then unless `changed_at` is newer.
+    `hub_since` and `hub_changed_at` (the reader row's `changed_at` then) stay while the hub's outcome and its time stay, `kind_since` while the kind stays; with `booked_seen_at` they give the hub's lead over the booking.
+    A row of a removed link is removed with it (cascade); every change of a watched column and every removal is kept in `row_history` (trigger `pr_link_outcome_compare_history`, E-66); nothing reads the table to decide; exported with its workgroup
+- Table: `pr_link_outcome_compare_day`
+  - Columns: (`day` date, `kind` text) PK, `changes` bigint (> 0)
+  - Notes: since 2026-12-23 (ADR-1316 P8, the same migration): per UTC day and kind, how many times a link's comparison became that kind (a new row or a change of its kind), written in the statement that writes the comparisons; an update only adds; exported hub-wide, as `ui_health_daily`
+- Table: `pr_link_outcome_compare_cycle`
+  - Columns: `job` text PK (only `contexts.pr_outcomes_compare`), `started_at`, `completed_at` (not before `started_at`)
+  - Notes: since 2026-12-23 (ADR-1316 P8, the same migration): one row, the newest complete cycle of the job's passes over every watch row, from the pass that began at the first watch row to the one that reached the last, written by that last window; moved by the job alone; not exported (a position of the job: a restored hub's next complete cycle writes it again)
 - Table: `pr_link_notice`
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `task_id` → `task` on delete cascade, `conflict_key` text, `sealed` text (b64u, at most 24000), `created_at`; index `pr_link_notice_task` (`task_id`)
   - Notes: the conflict notice that waits for a session of the task (ADR-608): sealed by the device under the workgroup key (`04-crypto.md` §4.11b, with the person its turn acts for), handed to the device of the task's next live main session and gone once a session took it, the conflict ended or a newer one replaced it
@@ -2261,6 +2277,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `gh_hook_health` (how far a webhook's list of deliveries was compared, replaced by each pass of the ledger job; the gaps stay in `gh_delivery_gap`, `20261222182000_github_delivery_ledger`),
     `gh_position` (the positions of the mirror's projector and comparison, ADR-2032 S3a; `20261222201947_github_mirror`)
   - Tables (ADR-1191): `audit_verify` (how far the job `audit.verify` verified the audit chain, `20261215151724_audit_verify`)
+  - Tables (ADR-1316 P8): `pr_link_outcome_compare_cycle` (the newest complete cycle of the job `contexts.pr_outcomes_compare`, `20261223040233_pr_outcome_compare`)
 - Class: `additive`
   - Meaning: an update only adds
   - Tables: `usage_daily`, `usage_model_counter`, `token_usage` (ADR-896 §8), `reservation_counter`, `cost_hour` (ADR-1010), `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`),
@@ -2268,6 +2285,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `referral_earning` (a day row only adds until it is booked; every source is in `charge_cover` or `referral_paid`, ADR-1104), `ui_health_daily`, `ui_health_slot`, `github_delivery_count` (`0100_github_webhooks`), `github_hook_delivered` (a delivery is only added and the newest time only raised, `20261222203238_github_hook_delivered`), `github_budget_count` (counts and holds add up,
     the longer hold and the limit and remaining of the word with the most used win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`), `github_budget_hour` and `github_quota_wait` (counts and waits add up; both `20261221151506_github_capacity`, ADR-1914), `github_call_hour` and `github_task_hour` (requests add up; both `20261221151507_github_breakdown`)
   - Tables (ADR-2032 S3a): `gh_count` (the projector's and the comparison's counts per UTC day; `20261222201947_github_mirror`)
+  - Tables (ADR-1316 P8): `pr_link_outcome_compare_day` (changes of a kind only add up, `20261223040233_pr_outcome_compare`)
 - Class: `kept`
   - Meaning: the hub never deletes or overwrites the row
   - Tables: `github_limit_change` (`20261221151506_github_capacity`, ADR-1914), `operation` (`executor_id` set once with the decision, `20261210111730_central_executor`;
