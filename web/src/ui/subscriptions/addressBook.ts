@@ -1,6 +1,6 @@
 // The addresses of the subscriptions as every page that names a subscription reads them (owner order of 2026-12-23,
 // `core/subscriptions/addresses.ts`): `useAddressBook` reads the sealed addresses of every organization the reader
-// opens once per sign-in (live events and the reader's own writes are read into the store as they come) and answers
+// opens once per sign-in (live events are read into the store as they come) and answers
 // the address of a subscription by its ID and owner - found, still being read, or missing. Nothing writes an address
 // from here: the writes of `subscription.address` are stopped until their design is settled, because its events are
 // permanent (ADR-1892 section 6b, stop of 2026-12-23); the addresses already stored are read as before.
@@ -25,9 +25,9 @@ export type Address =
   | { readonly status: 'loading' }
   /** The read of an organization it would stand in failed: the reload repairs it. */
   | { readonly status: 'unloaded' }
-  /** No trusted address: `writer` says who writes it (the repair) - `outside` for one of the operator's pool where no
-   *  organization of the reader has the operator as a member, so nobody can store it -, `org` the organization of an
-   *  organization's one. */
+  /** No trusted address: `writer` names whose word would count and so why it is missing - `outside` for one of the
+   *  operator's pool where no organization of the reader has the operator as a member, so nobody can store it -,
+   *  `org` the organization of an organization's one. */
   | {
       readonly status: 'missing';
       readonly writer: 'admins' | 'person' | 'operators' | 'outside';
@@ -124,7 +124,7 @@ const bookSelector = cachedSelector(
       known: knownOrgs(state),
       // the verified platform log names who is an operator: without it a pool's address is not loaded (D8)
       platformKnown: (state.orgs.platform?.state ?? null) !== null,
-      // whether the operator is a member of one of the reader's organizations: else nobody stores a pool's address
+      // whether the operator is a member of one of the reader's organizations: else nobody can store a pool's address
       operatorReachable: orgs.some((org) => operatorIn(state, org)),
       me: state.me.userId,
       find: (ref: string, owner: string | null) => findAddress(state, ref, owner),

@@ -1008,7 +1008,7 @@ test("a subscription of the operator's pool: the sentence of its address, also a
   };
   const outside = await poolRow();
   await expect(outside.getByTestId('subscriptions.account.title')).toHaveText(
-    `Address not stored yet (pool subscription ${record}) – a coming change stores it.`,
+    `Address not stored (pool subscription ${record}) – the operator is no member of this organization, so its address cannot be stored here.`,
   );
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText(LONG_ADDRESS);
   expect(await layoutProblems(memberPage)).toEqual([]);

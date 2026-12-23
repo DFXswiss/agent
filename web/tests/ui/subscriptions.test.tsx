@@ -1593,10 +1593,9 @@ describe('the page', () => {
     expect(within(total).getByRole('button', { name: 'Copy the ID of team-71@example.com' })).toBeInTheDocument();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     const pooled = within(account(id(70)));
-    // the operator's pool without a stored address: exactly that, with its ID - never a name, and no step while the
-    // writes of the addresses are stopped; the operator is a member of none of the reader's organizations here
-    // (Review 1 of pull request 2260, D3)
-    const missing = `Address not stored yet (pool subscription ${id(70)}) – a coming change stores it.`;
+    // the operator's pool without a stored address: exactly that, with its ID and why - never a name and no promise;
+    // the operator is a member of none of the reader's organizations here (Review 1 of pull request 2260, D3)
+    const missing = `Address not stored (pool subscription ${id(70)}) – the operator is no member of this organization, so its address cannot be stored here.`;
     expect(pooled.getByTestId('subscriptions.account.title')).toHaveTextContent(missing);
     expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(missing);
     expect(pooled.getByTestId('subscriptions.account.free')).toHaveTextContent('net 50% free');
@@ -1642,7 +1641,7 @@ describe('the page', () => {
     // its address came from its owner, whom the older hub does not name: only the operator's word would count, and
     // the operator is a member of none of the reader's organizations here (Review 1 of pull request 2260, D3)
     expect(within(account(id(71))).getByTestId('subscriptions.account.title')).toHaveTextContent(
-      `Address not stored yet (pool subscription ${id(71)}) – a coming change stores it.`,
+      `Address not stored (pool subscription ${id(71)}) – the operator is no member of this organization, so its address cannot be stored here.`,
     );
   });
 

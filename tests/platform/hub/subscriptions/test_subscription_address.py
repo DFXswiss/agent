@@ -204,7 +204,7 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
         status(scene.post(admin, *filler), 200)
     figures: dict[str, float] = {}
     at_hub: dict[str, float] = {}
-    # the most one request of the web carries (`EVENTS_PER_POST` of `web/src/core/subscriptions/addresses.ts`: 50) and
+    # half of what the route takes (50, the most one request of the web carried before its writers were removed) and
     # the most the route takes (100), with the hub's check of every writer (two statements per call); measured without
     # the harness's own check of the body against its contract (the tests above check the same events with it)
     for size in (50, 100):

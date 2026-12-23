@@ -3,9 +3,9 @@
 // (`subscriptionNames` of `texts.ts`) for every kind of row - one the organization owns, one a person shares, one of
 // the operator's pool, an own record, the second program's login, a token file - as an admin and as a plain member
 // sees it: its e-mail address, sealed for the members by whoever may open the record; where none can be shown, exactly
-// that with the ID - while the writes of the addresses are stopped (stop of 2026-12-23), another owner's subscription
-// and the second program's login name no step, only that the address is not stored yet and a coming change stores it
-// -, never a person's name or "Name not known yet". A member of another organization reads none of it. Every address is
+// that with the ID - while no address is written, another owner's subscription says that it is not stored yet and a
+// coming change stores it, a pool's where the operator is no member says why it cannot be stored there, and the second
+// program's login only that it is not stored -, never a person's name or "Name not known yet". A member of another organization reads none of it. Every address is
 // invented (example.com).
 import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -114,16 +114,14 @@ describe('the one name of every subscription', () => {
     expect(titleOf(OWN)).toBe('mine@example.com');
     expect(screen.getAllByTestId('title').find((item) => item.dataset.key === OWN)).toHaveTextContent('own sessions');
     // the own login of the second program without a sealed address: that fact with its ID and program, its program
-    // as second line
-    expect(titleOf(PROGRAM)).toBe(
-      `Address not stored yet (subscription ${PROGRAM}, ChatGPT login) – a coming change stores it.`,
-    );
+    // as second line, and no promise (a token pasted by hand names no address at all)
+    expect(titleOf(PROGRAM)).toBe(`Address not stored (subscription ${PROGRAM}, ChatGPT login).`);
     expect(titleOf('operator:seat-file')).toContain(
       'Token file seat-file (subscription operator:seat-file) – it has no address',
     );
     expect(document.body).not.toHaveTextContent('Name not known yet');
     expect(document.body).not.toHaveTextContent('Subscription of');
-    // an address the reader's browser sealed before the stop (`ownProgramRecord`) is still read: the title
+    // an address the reader's browser sealed before the stop is still read: the title
     act(() => addresses(t.store, t.org, { [PROGRAM]: ['my-gpt@example.com', t.me.id] }));
     await waitFor(() => expect(titleOf(PROGRAM)).toBe('my-gpt@example.com'));
     expect(screen.getAllByTestId('title').find((item) => item.dataset.key === PROGRAM)).toHaveTextContent(
@@ -211,7 +209,9 @@ describe('the one name of every subscription', () => {
     withOperator(t.store, operator);
     mount(t, [{ path: '/', element: <Titles rows={[shared(POOLED, null, [])]} /> }], '/');
     await waitFor(() =>
-      expect(titleOf(POOLED)).toBe(`Address not stored yet (pool subscription ${POOLED}) – a coming change stores it.`),
+      expect(titleOf(POOLED)).toBe(
+        `Address not stored (pool subscription ${POOLED}) – the operator is no member of this organization, so its address cannot be stored here.`,
+      ),
     );
     // once the operator is a member (here: the admin holds the role), the sentence of the operators' reason
     act(() => withOperator(t.store, t.ada.id));

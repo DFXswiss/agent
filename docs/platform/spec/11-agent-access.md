@@ -686,10 +686,12 @@ commands and options as `agent-platform <group> --help` lists them):
     each subscription once), one shared with an organization with `owner_id` (the pool's without), `usage` and `session show`/`task usage` give every further subscription of another owner that label without its `owner_id` (ADR-703 §6, also one the list does not hold;
     another person's primary one keeps its `owner_id`), and `summary` and `history` count them in `workspace` as the hub's summary does (`shared` true); `list` names every one, never cut (ADR-788 §2 l).
     Owner order of 2026-12-23 (ADR-1892 §6b, `agent_platform/subaddresses.py`, the rule of the web): every subscription of `list`, `summary`, `usage`, `session show` and `task usage` carries `title`, its e-mail address - an own one's from its record, another owner's from the address sealed for the organization's members (`subscription.address`) -, never an owner's member name;
-    without an address to show `title` says so with the ID, and `address_missing` names the reason;
-    for `none`, `unverifiable` and `unloaded` (an organization whose addresses could not be read) the title also names the step that repairs it;
-    for `gone` it says that the subscription was removed or is no longer shared, which no step repairs;
-    for `admins`, `person`, `operators`, `outside` (one of the pool where the operator is a member of none of the user's organizations) and `program` it says that the address is not stored yet and a coming change stores it (ADR-1892 section 6b, the stop of the writes)
+    without an address to show `title` says so with the ID and the repair and `address_missing` names the reason (`admins`, `person`, `operators`, `outside` - one of the pool where the operator is a member of none of the user's organizations -, `none`, `unverifiable`, `program`, `gone`, `unloaded` - an organization whose addresses could not be read).
+    While the writes are stopped (ADR-1892 section 6b), the title names a repair step only for `none`, `unverifiable` and `unloaded`.
+    For `gone` it says that the subscription was removed or is no longer shared, which no step repairs.
+    For `admins`, `person` and `operators` it says that the address is not stored yet and a coming change stores it.
+    For `outside` it says that the operator is no member of the organization, so the address cannot be stored there.
+    For `program` it says only that the address is not stored.
 - Command: `subscriptions org --org`, `subscriptions transfer --org (--domain [--dry-run] | --program [--dry-run] | --job [--back])`, `subscriptions org-rotate --org` (ADR-1892)
   - Effect: `org` lists the organization's subscriptions opened with its credential key, `rotation_due`, and the organization's subscription of the second program (`program_subscriptions`: kind, ID and version, never a secret; ADR-1882 as amended on 2026-12-21, logged in with `program login --org`);
     `transfer` moves the caller's own further subscriptions of an address domain to the organization item by item and back;

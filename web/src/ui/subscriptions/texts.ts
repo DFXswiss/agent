@@ -57,9 +57,9 @@ export type MissingReason =
  * a subscription of another owner (an organization's, a person's share, the operator's pool) by the address sealed
  * for the organization's members (`core/subscriptions/addresses.ts`, `useAddressBook`). Never a person's name and
  * never a placeholder: where no address can be shown the title says exactly that, with the subscription's ID and the
- * step that repairs it (`missingText`) - while the writes of the sealed addresses are stopped (stop of 2026-12-23), a
- * subscription of another owner and the second program's login name no step: their address is not stored yet and a
- * coming change stores it. A record that does not verify is never named by what it claims (ADR-082
+ * step that repairs it (`missingText`) - while no sealed address is written, a subscription of another owner says
+ * that its address is not stored yet and a coming change stores it, a pool's where the operator is no member why it
+ * cannot be stored there, and the second program's login only that it is not stored. A record that does not verify is never named by what it claims (ADR-082
  * section 9.14): it says that its address cannot be read. The own name, the use or the program of a row is its second
  * line (`detail`).
  */
@@ -86,8 +86,7 @@ export function subscriptionNames(t: ReturnType<typeof useI18n>['t'], address: A
     if (row.source === 'operator') return missingText('file', row.key, { label: row.name ?? row.key });
     if (row.source === 'program') {
       // the own login of the second program: the address its access token names, as the owner's browser sealed it
-      // before the writes were stopped (`ownProgramRecord`, called by no page now); this page opens nothing of the
-      // login itself
+      // before the writes were stopped; this page opens nothing of the login itself
       if (unverifiable(row)) return missingText('unverifiable', row.key);
       const found = address(row.key, SELF);
       if (found.status === 'found') return found.email;

@@ -20,9 +20,10 @@ Where no address can be shown the entry says exactly that with the subscription'
 the web's catalog) and carries `address_missing` with the reason - also `outside` for one of the pool where the
 operator is a member of none of the reader's organizations (nobody can store it there: an organization's scope has no
 key a non-member could seal to), and `unloaded` when the organization it would stand in could not be read. The
-reasons `none`, `unverifiable` and `unloaded` name the step that repairs them; while the
-writes of `subscription.address` are stopped (ADR-1892 section 6b, stop of 2026-12-23), `admins`, `person`,
-`operators`, `outside` and `program` name none: the address is not stored yet and a coming change stores it.
+reasons `none`, `unverifiable` and `unloaded` name the step that repairs them. While the writes of
+`subscription.address` are stopped (ADR-1892 section 6b), `admins`, `person` and `operators` say that the address is
+not stored yet and a coming change stores it, `outside` says why it cannot be stored there, and `program` says only
+that it is not stored.
 """
 
 from __future__ import annotations
@@ -44,13 +45,16 @@ MISSING = {
     "admins": "Address not stored yet (subscription {id}) - a coming change stores it.",
     "person": "Address not stored yet (subscription {id}) - a coming change stores it.",
     "operators": "Address not stored yet (subscription {id}) - a coming change stores it.",
-    "outside": "Address not stored yet (pool subscription {id}) - a coming change stores it.",
+    "outside": (
+        "Address not stored (pool subscription {id}) - the operator is no member of this organization, so its address"
+        " cannot be stored here."
+    ),
     "none": (
         "No address stored (subscription {id}) - log the subscription in again, which stores its account's address."
     ),
     "unverifiable": "Address cannot be read: the subscription does not verify (subscription {id}) - log it in again.",
     "gone": "Subscription {id} is no longer in your list - it was removed or is no longer shared with you.",
-    "program": "Address not stored yet (subscription {id}, ChatGPT login) - a coming change stores it.",
+    "program": "Address not stored (subscription {id}, ChatGPT login).",
 }
 """The sentence of each reason no address can be shown (the web's `subscriptions.address.missing.*`, English)."""
 TOOL_MISSING = {"unloaded": "Address not loaded (subscription {id}) - run the command again."}
