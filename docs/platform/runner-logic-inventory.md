@@ -513,7 +513,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: choose, fallback, local-state, policy-check
-  - Where: `src/agent_runner/model/access.py` `ClaimUnanswered` (133), `CLAIM_UNANSWERED` (141), `anthropic` (563), `logs_read` (569), `kept` (582), `_claimed` (591), `refusal`, `resolve`; `src/agent_runner/model/policy.py` `logs_read` (119); `src/agent_runner/loki/reads.py` `READ_STATES` (34), `task_read` (40); `src/agent_runner/loki/claims.py` `needed` (34), `claim` (39)
+  - Where: `src/agent_runner/model/access.py` `ClaimUnanswered` (133), `CLAIM_UNANSWERED` (141), `logs_permitted` (563), `logs_read` (569), `kept` (582), `_claimed` (591), `refusal`, `resolve`; `src/agent_runner/model/policy.py` `logs_read` (119); `src/agent_runner/loki/reads.py` `READ_STATES` (34), `task_read` (40); `src/agent_runner/loki/claims.py` `needed` (34), `claim` (39)
   - Decides: that once the task has read logs (the hub's `logs_read` mark, or a `loki.query` of the task executing or succeeded on this device) the walk leaves out the `platform` step for every start, resume and fallback; that a session left with no other step waits, ends as a subagent with `LOGS`, or fails `model_quota_exhausted` or `model_access_unavailable`;
     and that while the hub sends `outside_claims` a platform step is first claimed with the outbox position, a `read` answer skipping it and an unanswered claim aborting the walk.
   - Package: WP-21
@@ -3957,8 +3957,8 @@ covers that.
   - Risk: low
   - Verdict: removed
   - Kind: admit, policy-check, local-state
-  - Where: `src/agent_runner/loki/access.py` `ANTHROPIC_ACCESS` (27), `anthropic` (39), `check` (44); `src/agent_runner/loki/op_prechecks.py` `loki_check` (18); `src/agent_runner/loki/executors.py` `query` (57-61); `src/agent_runner/loki/reads.py` `RESUMING` (36), `task_outside` (49)
-  - Decides: `rights_denied` before registration and again before relaying, unless the session runs on `api_key` or `subscription` and no non-final session of the task on this device runs outside Anthropic, on an unknown access, or is resuming.
+  - Where: `src/agent_runner/loki/access.py` `PERMITTED_ACCESS` (34), `permitted` (48), `check` (54); `src/agent_runner/loki/op_prechecks.py` `loki_check` (18); `src/agent_runner/loki/executors.py` `query` (57-61); `src/agent_runner/loki/reads.py` `RESUMING` (43), `task_outside` (56)
+  - Decides: `rights_denied` before registration and again before relaying, unless the session runs on `api_key` or `subscription` and no non-final session of the task on this device runs outside the permitted provider families (the first and, since the amendment of ADR-775 section 3 of 2026-12-23, the second program's family on their own kinds), on an unknown access, or is resuming.
   - Package: WP-31
 - ID: EB-05
   - Risk: low

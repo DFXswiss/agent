@@ -126,6 +126,12 @@ fails with `combination_unavailable` detail `credential`, a record the device ca
 once the task has read production logs the step is left out.
 The relay is no condition of it.*
 
+*Amended 2026-12-23 (owner decision, ADR-775 section 3 amendment of 2026-12-23: "wir unterscheiden nicht zwischen
+claude und astra, ist exakt das selbe, da soll es keiunen unterschied in der behandlung geben"): the step of `openai` is
+no longer left out once the task has read production logs - `openai` is a permitted provider family like `claude`
+(`agent_hub.agents.combinations.LOG_PROVIDERS`, `agent_hub.models.access._logs_bar`); a pinned family outside the list
+is still left out, fail closed.*
+
 *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of
 2026-12-21: the organization's subscription"): for the subscription kind a session of `openai` first takes the
 organization's `openai_subscription` record (`agent_hub.models.access.org_program_step`, `source` `shared` with the
