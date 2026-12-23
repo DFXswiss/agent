@@ -188,9 +188,9 @@ describe('the subscriptions of every session', () => {
     await waitFor(() => expect(line(MAIN)).toHaveTextContent('other-team@example.com: 10 tokens'));
     // another person's own one: the address its owner sealed where a row of it is visible (decision of 2026-12-23)
     expect(line(MAIN)).toHaveTextContent('strangers-own@example.com: 10 tokens');
-    // one whose owner stored no address yet: that fact, its ID and who stores it
+    // one whose owner stored no address yet: that fact and its ID
     expect(line(MAIN)).toHaveTextContent(
-      `Address not stored yet (subscription ${UNSTORED}) – the person who owns the subscription opens “My subscriptions”`,
+      `Address not stored yet (subscription ${UNSTORED}) – a coming change stores it.`,
     );
     expect(line(MAIN)).not.toHaveTextContent('Subscription of');
     expect(line(MAIN)).not.toHaveTextContent('Name not known yet');
