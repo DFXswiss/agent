@@ -13,7 +13,7 @@ the event names (`ref`, a record ID of `hub.credential`):
   `403 forbidden`.
 
 `ADDRESSES_PER_REF` bounds the events of one record in one organization's scope (`403 forbidden` beyond it): a client
-writes an address only when it is missing or changed, so a record needs a handful in its life, and the readers, which
+wrote an address only when it was missing or changed (none writes now), so a record holds a handful; the readers, which
 read the newest `ADDRESS_PAGES` pages of the kind (`web/src/core/subscriptions/addresses.ts`,
 `agent_platform.account.Account.subscription_addresses`), are never flooded: an organization holds at most
 `ADDRESSES_PER_REF` events per subscription its writers hold. The bound is counted under the lock of the scope's head
