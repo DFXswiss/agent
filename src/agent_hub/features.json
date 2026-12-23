@@ -209,6 +209,14 @@
         "local": true
       }
     },
+    "pull_page_link": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "pull_supervision": {
       "environments": {
         "dev": false,
@@ -353,6 +361,14 @@
         "local": true
       }
     },
+    "pull_decision_read": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "pulls_age_filter": {
       "environments": {
         "dev": true,
@@ -420,8 +436,8 @@
     "github_hook_kinds": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -433,7 +449,79 @@
         "local": true
       }
     },
+    "github_mirror": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "pr_outcomes_compare": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "hub_pull_facts": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "rounds_from_hub": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "pull_records": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "task_todos": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "finding_classes": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "records_decide": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "work_through": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "github_mirror_checks_model": {
       "environments": {
         "dev": true,
         "stg": false,

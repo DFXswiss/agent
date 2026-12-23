@@ -1,0 +1,68 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["kind", "text"],
+    ["head_sha", "text"],
+    ["session_id", "uuid"],
+    ["task_id", "uuid"],
+    ["at", "timestamp with time zone"],
+    ["run", "smallint"],
+    ["passes", "smallint"],
+    ["models", "ARRAY"],
+    ["blockers", "smallint"],
+    ["todos", "smallint"],
+    ["hints", "smallint"]
+  ],
+  "unique": [
+    "repo_id, number, head_sha, run"
+  ],
+  "indexes": [
+    "(repo_id, number, head_sha, run) WHERE (kind = 'review'::text)",
+    "(repo_id, number, head_sha, kind, at, id)",
+    "(repo_id, number, at, id)"
+  ],
+  "closed": [
+    ["kind", ["review", "local_ci", "visual_review", "release", "closing", "notice"]]
+  ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "id": {"uuid": "new"},
+    "org_id": {"uuid": "new"},
+    "wg_id": {"uuid": "new"},
+    "repo_id": null,
+    "number": 1,
+    "kind": "notice",
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "session_id": null,
+    "task_id": null,
+    "at": {"time": "now"},
+    "run": null,
+    "passes": null,
+    "models": null,
+    "blockers": null,
+    "todos": null,
+    "hints": null
+  },
+  "notes": {
+    "columns": [
+      "one record of the platform about a core pull request at one head, its clear half: the facts of a review (run,",
+      "complete passes, the model number of each lane, the counts per class) only on a review record; the sealed half is",
+      "an event of the workgroup whose reference is the row's ID (docs/platform/pull-request-records.md, migration",
+      "20261223134000_pull_records)"
+    ],
+    "plaintext_allowed": [
+      "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137"
+    ],
+    "append_only_sample": [
+      "`repo_id` is set by `_insert` (foreign key); a newer record stands beside the older one"
+    ]
+  }
+}

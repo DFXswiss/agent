@@ -147,6 +147,7 @@ from agent_runner.github import (
     label_ci,
     merge_release,
     ops,
+    pull_page,
     quota,
     reach,
     ready_target,
@@ -226,6 +227,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
     kept: dict[str, Any] = {}
     if decision.milestone is not None:
         kept[register.MILESTONE_ANSWER] = decision.milestone
+    if decision.todo is not None:
+        kept[register.TODO_ANSWER] = decision.todo  # a to-do type's answer, or the refusal of a `task.complete`
     if decision.merge_request is not None and op.type == merge_release.TYPE:
         kept[merge_release.ANSWER] = decision.merge_request  # ADR-1905: the executor returns it
     if decision.mac_booking is not None and op.type in register.MAC_TYPES:
@@ -234,6 +237,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[dispatch_facts.DATA] = decision.dispatch_pull
     if decision.ready_target and op.type == ready_target.TYPE:
         kept[ready_target.DATA] = True  # the hub marks the draft ready itself (WP-29b of ADR-1932)
+    if decision.pull_page is not None and op.type in pull_page.TYPES:
+        kept[pull_page.DATA] = decision.pull_page  # PR-2279: the executor puts the page address first in the text
     return kept
 
 
@@ -984,6 +989,8 @@ class Pipeline:
                         dispatch_facts=dispatch_facts.hub_takes_facts(self.env.desired),
                         merge_targets=merge_release.hub_takes_target(self.env.desired),
                         ready_targets=ready_target.hub_takes(self.env.desired),
+                        todo_facts=register.hub_takes_todos(self.env.desired),
+                        page_facts=pull_page.hub_takes(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}

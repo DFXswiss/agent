@@ -23,6 +23,8 @@ The cutover to production is a separate plan: [CUTOVER.md](../CUTOVER.md).
   - Covers: Logging a Claude subscription in again after "Check needed", "Login needed" or "no data": automatic only with an own mailbox, the manual browser path step by step, keeping a measure-only subscription measure-only, pitfalls
 - Runbook: [model-access.md](model-access.md)
   - Covers: Model access with fallback and visible quotas, DFX access on own hardware: release order, placing the provider's management key, checks (ADR-081)
+- Runbook: [model-removal.md](model-removal.md)
+  - Covers: Removing a model from the catalog: what stored values, new tasks and running sessions that still name it do then, the read-only query of the places that name it, the reset of a workgroup default, and the first case #2154 (the two 5.6 models) with its interval and what a person must check
 - Runbook: [platform-release.md](platform-release.md)
   - Covers: How a commit reaches the hub and the runner devices of an environment: DEV and STG follow their branch and the merge is the release today (a two-key gate for all environments is planned), production only after one valid approval from an allowlisted key (the hub's release step by step and what a failure of each step means), the release command that brings the devices along,
     the device's side (`runner_update.py`, the switch-over the first release does by itself, drain, way back), the hub's restore point, faults (ADR-758, ADR-618)

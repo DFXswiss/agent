@@ -291,6 +291,28 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per sampled device, VM, session and work VM: the key and six figures of its newest sample",
         ),
         "task_counter": ("latest", "one row per org: the next task number"),
+        "task_count": (
+            "latest",
+            "one row per workgroup and key that ever held a task; a count that falls to zero stays "
+            "(20261223094944_task_counts_kept)",
+        ),
+        "task_count_closed": (
+            "latest",
+            "one row per workgroup, quarter hour with a close and key; the request reads only today's "
+            "(20261223094944_task_counts_kept)",
+        ),
+        "task_count_key": (
+            "latest",
+            "one row per task: the key it was last counted under (20261223094944_task_counts_kept)",
+        ),
+        "task_count_wg": (
+            "latest",
+            "one row per workgroup: the state of its kept counts (20261223094944_task_counts_kept)",
+        ),
+        "task_count_job": (
+            "latest",
+            "one row: the job tasks.counts (20261223094944_task_counts_kept)",
+        ),
         "session_open_count": (
             "latest",
             "one row per workgroup and VM (or none) with open sessions: their folded number, written only by the job"
@@ -335,6 +357,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "session_combination": (
             "entity",
             "at most one per session: the own combination of a review subagent of the second program (ADR-1882)",
+        ),
+        "review2_fallback": (
+            "record",
+            "one per reviewer request whose Review 2 fell back to the base's model, kept by decision (E-66, ADR-1882"
+            " amendment of 2026-12-23), append-only",
         ),
         "usage_counter": ("latest", "one row per session: its usage totals"),
         "usage_model_counter": ("latest", "one row per session and model: its usage totals (ADR-477)"),
@@ -465,6 +492,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
+        # the records of a pull request and the to-dos of a task (docs/platform/pull-request-records.md)
+        "pull_record": (
+            "record",
+            "one per record of a core pull request at a head, at most one review record per run and head, append-only",
+        ),
+        "pull_finding": ("record", "at most 50 per record of a core pull request, append-only"),
+        "task_todo_item": ("entity", "one per to-do of a task, never deleted (E-66); at most 200 open per task"),
         "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
@@ -636,6 +670,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " session, the hub's one decision and at most one delivery, kept by decision (E-66, ADR-1316 P9b),"
             " append-only",
         ),
+        "early_stop_event": (
+            "record",
+            "one per step of a case of the early-stop check: a guest's report of an early stop of a main session,"
+            " the hub's one decision and at most one delivery, kept by decision (E-66, #2194), append-only",
+        ),
         "merge_freeze": ("latest", "one per organization: its merge freeze (ADR-1660)"),
         "access_pending": (
             "latest",
@@ -786,6 +825,35 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one row per start and per orderly stop of the hub process, a few a day, kept by decision (E-66,"
             " agent_hub.health.restarts), append-only",
+        ),
+        # the mirror of ADR-2032 S3a: one row per GitHub object, replaced by its newer fact (the facts of every
+        # repository whose deliveries the hub stores; O-2 decided yes on 2026-12-23)
+        "gh_repo": ("latest", "one row per GitHub repository, replaced by its newer fact (ADR-2032)"),
+        "gh_pull": ("latest", "one row per GitHub pull request, replaced by its newer fact (ADR-2032)"),
+        "gh_label": ("latest", "one row per GitHub label, replaced by its newer fact (ADR-2032)"),
+        "gh_comment": ("latest", "one row per GitHub issue comment, replaced by its newer fact (ADR-2032)"),
+        "gh_a38_review": ("latest", "one row per A38 review comment, following its comment (ADR-2032)"),
+        "gh_check_run": ("latest", "one row per GitHub check run, replaced by its newer fact (ADR-2032 S4)"),
+        "gh_status": ("latest", "one row per GitHub commit status, written once (ADR-2032 S4)"),
+        "gh_workflow_run": (
+            "latest",
+            "one row per GitHub Actions run and attempt, replaced by its newer fact (ADR-2032 S4)",
+        ),
+        "gh_pull_event": (
+            "record",
+            "one row per action of a pull request GitHub delivered, appended only (ADR-2032; the timeline of the"
+            " import of S3c adds the actions from before the hook)",
+        ),
+        "gh_sync_reason": (
+            "record",
+            "one row per tie, missing field or failed delivery of the projector, closed once and kept (ADR-2032)",
+        ),
+        "gh_count": ("record", "the projector's deliveries and the comparison's differences per UTC day (ADR-2032)"),
+        "gh_position": ("latest", "three rows: the positions of the projector and of the comparison (ADR-2032)"),
+        "gh_compare": ("latest", "one row per row of core_pull and core_review: the comparison's result (ADR-2032)"),
+        "gh_total": (
+            "latest",
+            "the mirror's running totals: at most ghmirror.totals.ROWS_MAX rows, names folded at NAMES_MAX (ADR-2032)",
         ),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "github_hook_delivered": (
