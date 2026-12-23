@@ -240,6 +240,11 @@ Amended on 2026-12-23 (decision O-3, section 10): the permissions of the App are
 Amended on 2026-12-23 (#2299): `github.get_pull_request` asks GitHub for the pull request once per operation, with the brief query or with REST.
 A `mergeable` GitHub still computes is answered `null` (unknown) and is not read again in the same operation; a session reads it again with a later operation, and `null` never counts as free of conflicts.
 This removes the device's repeated read of this operation (R-026, R-027 of [runner-operations.md](../github-request-inventory/runner-operations.md)); it replaces no read by the mirror, so section 3.7 does not apply to it.
+Amended on 2026-12-23 (#2318): S4 is built without its comparison, by the owner's decision of 2026-12-23 to drop the comparison phase of S4.
+The tables of check suites and jobs and a table of the derived state are not built either ([github-request-inventory.md](../github-request-inventory.md), section 8, S4, #2256).
+S4 (#2256) builds the tables of check runs, statuses and workflow runs and the read function `head_checks`, which answers `unknown` while the data is missing or not current (E-93).
+What the row "in comparison" names for S4 is not built: none of the comparisons and measurements the plan names for S4 ([github-request-inventory.md](../github-request-inventory.md), section 8, S4), and so no clean days of section 3.7.
+Section 3.7 stays as it is: what gates the use of S4's answers, now that its comparison is not built for S4, is not decided here and is left to the plan's amendment (task #2596) or to the owner.
 Amended (#2326): the conflict watch names a covered link whose title and text the hub asks for to its round's `BackgroundPulls` query (ADR-809 section 3), so that read of the pull request and its base tip comes from the round's one query per repository and key instead of `GET /repos/{r}/pulls/{n}` and `GET /repos/{r}/git/ref/heads/{base}`.
 An answer whose merge state GitHub has not settled, or whose author is neither a user nor a bot, is read with REST as before (note 16 of [runner-background.md](../github-request-inventory/runner-background.md)); it replaces no read by the mirror, so section 3.7 does not apply to it.
 

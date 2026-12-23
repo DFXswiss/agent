@@ -349,7 +349,8 @@ def test_with_the_switch_off_the_events_are_skipped_as_before(
     with writer.transaction(force_rollback=True):
         stored(writer, Sent("check_run", run(1, "completed", 3, conclusion="failure")), NOW)
         taken = projector.project_one(writer, NOW)  # the switch off
-        assert taken is not None and (taken.outcome, taken.name) == ("failed", "check_run")
+        assert taken is not None
+        assert (taken.outcome, taken.name) == ("failed", "check_run")
         reasons = "SELECT kind, object_id, repository_id, closed_at IS NOT NULL, head_sha FROM hub.gh_sync_reason"
         assert one(writer, reasons) == ("delivery", None, REPO_ID, True, None)
 
@@ -389,6 +390,17 @@ def test_a_consumer_reads_the_checks_of_a_head(writer: Connection) -> None:
         assert [(item.workflow_file, item.conclusion) for item in found.workflow_runs] == [
             (".github/workflows/ci.yml", "success")
         ]
+        # every field of the workflow run holds its own column's value (`ci._workflow_run`)
+        assert found.workflow_runs[0] == ci.WorkflowRun(
+            id=900,
+            attempt=1,
+            workflow_file=".github/workflows/ci.yml",
+            check_suite_id=501,
+            status="completed",
+            conclusion="success",
+            linked_numbers=(12,),
+            created_at=when(0),
+        )
         assert head(writer, HEAD.upper()).state == "success"
 
 
@@ -720,6 +732,33 @@ def test_a_rebuild_between_the_reads_of_a_head_is_unknown(writer: Connection) ->
         found = ci.head_checks(between, REPO_ID, HEAD, NOW, enabled=True)
         assert (found.state, found.reasons, found.runs) == ("unknown", ("rebuilding",), ())
         assert head(writer).state == "failure"  # the rebuild ended: the next read is whole again
+
+
+def test_deliveries_projected_between_the_reads_of_a_head_are_unknown(writer: Connection) -> None:
+    """Review 2 of #2256: the projector takes status 70 `failure` (`failure`) and then run 1 `success` (`failure`);
+    after the runs are read it takes run 2 `failure` (`failure`) and then status 71 of status 70's context `success`
+    (`failure`, run 2 still failing). No projected state is green, but the runs of before and the statuses of after
+    would give `success`: the position changed visibly between `ci.POSITION` and `ci.AGAIN`, so the head is `unknown`
+    (`moved`)."""
+
+    def project() -> None:
+        deliver(
+            writer,
+            [
+                Sent("check_run", run(2, "completed", 4, conclusion="failure", name="test")),
+                Sent("status", status(71, "success", 4)),
+            ],
+        )
+
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("status", status(70, "failure", 3))])
+        assert head(writer).state == "failure"
+        deliver(writer, [Sent("check_run", run(1, "completed", 2, conclusion="success"))])
+        assert head(writer).state == "failure"
+        between = _Between(writer, {ci.STATUSES: project})
+        found = ci.head_checks(between, REPO_ID, HEAD, NOW, enabled=True)
+        assert (found.state, found.reasons, found.runs) == ("unknown", ("moved",), ())
+        assert head(writer).state == "failure"  # read again, after the step: one state, `failure`
 
 
 @pytest.mark.parametrize("table", ["gh_check_run", "gh_status", "gh_workflow_run"])

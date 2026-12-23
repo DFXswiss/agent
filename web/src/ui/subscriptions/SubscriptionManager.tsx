@@ -221,6 +221,7 @@ export function SubscriptionManagerAll() {
       same={sameManaged}
       text={managedText}
       searchLabel={t('subscription-login.all.search')}
+      localSearch
       sorts={sorts}
       filters={filters}
       matches={matchesManaged}
