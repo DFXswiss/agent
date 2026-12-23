@@ -171,13 +171,12 @@ def device_pull(
     the operation that asks for the facts of its write (None: the brief read)."""
     repo, number, session = pull
     org = None if core_org is None else view.org(core_org)
-    if org is None or not org.wgs:
+    placed = None if org is None or not org.wgs else connection.execute(_SESSION, (session, device)).fetchone()
+    # a pull request in the clear only for a session of the core organization
+    if org is None or not org.wgs or (placed is not None and str(placed[1]) != core_org):
         return {"kept": False, "reason": "not_core"}
-    placed = connection.execute(_SESSION, (session, device)).fetchone()
     if placed is None:
         return {"kept": False, "reason": "session"}
-    if str(placed[1]) != core_org:  # a pull request in the clear only for a session of the core organization
-        return {"kept": False, "reason": "not_core"}
     row = connection.execute(_PULL, (number, core_org, repo.lower())).fetchone()
     reason = _why(row, now, merge=operation is None)
     if row is None or reason is not None:
@@ -186,7 +185,7 @@ def device_pull(
     mergeable_base, ci, as_of = row[11], row[13], row[14]
     if _written(connection, placed[0], as_of, now, operation):
         return {"kept": False, "reason": "written"}
-    if operation is not None:
+    if operation is not None:  # the facts of a write (module docstring)
         return {"kept": True, "facts": _facts(row)}
     return {
         "kept": True,

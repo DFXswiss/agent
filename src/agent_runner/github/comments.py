@@ -53,6 +53,7 @@ async def label_wanted(
     number: int,
     checked: a38.Checked,
     body: str,
+    *,
     ctx: OperationContext | None = None,
 ) -> bool:
     """Whether the comment gets the label `ci` first: a defect-free Review 1 comment of the pull request's current head
@@ -115,7 +116,7 @@ async def comment(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]
     checked = await a38.check(ctx, client, repo, number, body) if found == text_rules.REVIEW else None
     if found == text_rules.REPORT:
         await a38_report.check(ctx, client, repo, number, body)
-    wanted = checked is not None and await label_wanted(client, repo, number, checked, body, ctx)
+    wanted = checked is not None and await label_wanted(client, repo, number, checked, body, ctx=ctx)
     post_began = time.monotonic()
     if not wanted:
         answered = await _post(ctx, client, repo, number, body, found=found)

@@ -198,7 +198,7 @@ def test_the_label_decision_of_a_review_1_takes_the_hub_s_facts(
         client = Client({"draft": True, "state": "open", "labels": [{"name": "ci"}], "head": {"sha": HEAD}})
 
         async def wanted() -> bool:
-            return await comments.label_wanted(client, REPO, 1, checked(), review_body(), ctx)  # type: ignore[arg-type]
+            return await comments.label_wanted(client, REPO, 1, checked(), review_body(), ctx=ctx)  # type: ignore[arg-type]
 
         use(monkeypatch, {"kept": True, "facts": FACTS})
         assert (await wanted(), client.calls) == (True, [])
