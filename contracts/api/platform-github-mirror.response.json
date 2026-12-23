@@ -209,16 +209,16 @@
         "deliveries": {
           "type": "array",
           "maxItems": 100,
-          "description": "The stored deliveries the projector took, by outcome and event or action, in that order; at most 100.",
+          "description": "The stored deliveries the projector took, by outcome in the order failed, unreadable, projected, skipped and then by event or action; at most 100, cut from the end, so the tail of the skipped names goes first and a failure only after every skipped and projected name.",
           "items": {
             "type": "object",
             "properties": {
               "outcome": {
                 "enum": [
-                  "projected",
-                  "skipped",
                   "failed",
-                  "unreadable"
+                  "unreadable",
+                  "projected",
+                  "skipped"
                 ]
               },
               "name": {

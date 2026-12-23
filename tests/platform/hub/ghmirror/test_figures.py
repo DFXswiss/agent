@@ -14,7 +14,7 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_hub.config import HubConfig
 from agent_hub.features import GITHUB_MIRROR, Switches
-from agent_hub.ghmirror import figures
+from agent_hub.ghmirror import figures, projector, totals
 from agent_hub.scheduler import settings
 from agent_hub.storage import textfile
 from tests.platform.contracts.harness import CONTRACTS
@@ -54,10 +54,10 @@ def test_the_figures_name_the_position_the_lag_the_outcomes_the_reasons_and_the_
     retotal(writer)  # the comparison's rows seeded directly: their totals as its COUNT would have moved them
     found = figures.measure(writer, NOW + timedelta(seconds=40))
     assert (found.position, found.behind, found.lag_seconds) == (4, 1, 30.0)
-    assert found.deliveries == (
+    assert found.deliveries == (  # the failures first, the skipped events last
+        ("unreadable", "pull_request", 1),
         ("projected", "pull_request", 2),
         ("skipped", "check_run", 1),
-        ("unreadable", "pull_request", 1),
     )
     assert found.ties == (("gh_pull", 1),)
     assert found.reasons == (("pull", "tie", 1),)  # the unreadable delivery is a recorded event, not an open reason
@@ -105,6 +105,28 @@ def test_the_operator_page_shows_at_most_max_deliveries_outcomes_by_name(counted
     assert shown["deliveries_truncated"] is truncated
     named = [line for line in figures.lines(found) if line.startswith("agent_hub_github_mirror_deliveries_total")]
     assert len(named) == counted  # the textfile names every one
+
+
+def test_the_cut_takes_the_tail_of_the_skipped_names_and_never_a_failure(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Finding 5 of the second review's fourth pass: the outcomes are named failed, unreadable, projected, skipped, so
+    the cut of the operator page takes the skipped names' tail; a failure named after them by the alphabet stays."""
+    monkeypatch.setattr(totals, "NAMES_MAX", figures.MAX_DELIVERIES + 10)  # more skipped names than the page shows
+    for number in range(figures.MAX_DELIVERIES + 5):
+        projector.count(writer, "skipped", f"event_{number:03d}", NOW)
+    projector.count(writer, "skipped", "aa", NOW)  # before every other skipped name by the alphabet, though shorter
+    for outcome, name in (("unreadable", "push"), ("failed", "pull_request"), ("projected", "issue_comment")):
+        projector.count(writer, outcome, name, NOW)
+    found = figures.measure(writer, NOW)
+    assert [item[0] for item in found.deliveries[:3]] == ["failed", "unreadable", "projected"]
+    assert found.deliveries[3] == ("skipped", "aa", 1)  # within an outcome by name
+    shown = found.as_dict()
+    assert shown["deliveries_truncated"] is True
+    assert [item["outcome"] for item in shown["deliveries"][:3]] == ["failed", "unreadable", "projected"]
+    assert shown["deliveries"][3]["name"] == "aa"
+    assert shown["deliveries"][-1] == {"outcome": "skipped", "name": "event_095", "count": 1}
+    assert len(shown["deliveries"]) == figures.MAX_DELIVERIES
 
 
 def test_the_cut_is_the_contract_s_bound() -> None:

@@ -20,8 +20,12 @@ Note 1: a reason of kind `delivery` (no object readable) is recorded closed (`ag
 it is counted with its delivery's outcome in `agent_hub_github_mirror_deliveries_total` and is no open reason.
 
 Note 2: during a rebuild (`agent_hub.ghmirror.rebuild`) the position goes back to 0 when the clearing ends, so
-`agent_hub_github_mirror_behind` jumps to every stored delivery and falls again as the replay walks; the comparison
-pauses, so `agent_hub_github_mirror_differences` keeps its values from before the rebuild until the replay ended.
+`agent_hub_github_mirror_behind` jumps to every stored delivery and falls again as the replay walks, and
+`agent_hub_github_mirror_lag_seconds` (the route's `lag_seconds`) jumps to the age of the oldest stored delivery and
+falls with the replay, back to that of the newest not projected delivery - 0 without one - when the replay ended; the
+comparison pauses, so `agent_hub_github_mirror_differences` keeps its values from before the rebuild until the replay
+ended. No alert rule reads these gauges; one that does is held while `agent_hub_github_mirror_rebuild` names a state
+other than `none`.
 
 The differences per day by cause are the rows of `hub.gh_count` with the outcome `pull` or `review`, and the
 projector's lag is `agent_hub_github_mirror_lag_seconds`: the two measurements the plan names for S3. The operator page
@@ -58,11 +62,14 @@ TOTALS = totals.READ
 """The running totals of the counts, the open reasons and the comparison's rows (`agent_hub.ghmirror.totals`): at most
 `totals.ROWS_MAX` rows, whatever the counted tables hold."""
 STATEMENTS = (POSITION, TOTALS)
-DELIVERY_OUTCOMES = ("projected", "skipped", "failed", "unreadable")
+DELIVERY_OUTCOMES = ("failed", "unreadable", "projected", "skipped")
+"""The outcomes of a delivery in the order the figures name them: the failures first and the skipped events last, so
+the cut of the operator page (`MAX_DELIVERIES`) takes the tail of the skipped names - a skipped delivery is counted by
+the name of any event GitHub sends - and never a failure."""
 SUBJECTS = ("pull", "review")
 MAX_DELIVERIES = 100
-"""The outcomes by name the operator page shows at most (`Figures.as_dict`), in the order of `COUNTS`; the textfile
-names every one."""
+"""The outcomes by name the operator page shows at most (`Figures.as_dict`), in the order of `DELIVERY_OUTCOMES` and
+then by name; the textfile names every one."""
 
 
 @dataclass(frozen=True)
@@ -81,7 +88,8 @@ class Figures:
     """The state of a rebuild, one of `REBUILD_STATES`."""
 
     def as_dict(self) -> dict[str, Any]:
-        """The figures as the operator page shows them, the outcomes by name cut at `MAX_DELIVERIES`."""
+        """The figures as the operator page shows them, the outcomes by name cut at `MAX_DELIVERIES` - the tail of the
+        skipped names first, never a failure while fewer than `MAX_DELIVERIES` failures and projections are named."""
         return {
             "position": self.position,
             "behind": self.behind,
@@ -117,7 +125,12 @@ def measure(connection: Any, now: datetime) -> Figures:
         int(position),
         max(int(newest or 0) - int(position), 0),
         0.0 if oldest is None else round(max((now - oldest).total_seconds(), 0.0), 3),
-        tuple(item for item in counted if item[0] in DELIVERY_OUTCOMES),
+        tuple(
+            sorted(
+                (item for item in counted if item[0] in DELIVERY_OUTCOMES),
+                key=lambda item: (DELIVERY_OUTCOMES.index(item[0]), item[1]),
+            )
+        ),
         tuple((name, count) for outcome, name, count in counted if outcome == "tie"),
         tuple(reasons),
         tuple(differences),
