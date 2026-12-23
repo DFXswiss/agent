@@ -348,10 +348,15 @@ jobs:
           POSTGRES_PASSWORD: postgres
         ports:
           - 127.0.0.1:55432:5432
-        # as the shards (#1643): the data directory, with the WAL in it, on the runner's local resource disk `/mnt`
-        volumes:
-          - /mnt/pgdata:/var/lib/postgresql/data
+        # as the shards (#2117): the data directory, with the WAL in it, lies in memory (a tmpfs of the container), not on
+        # a disk of the runner; every durability setting stays as it is, a COMMIT still flushes its WAL, to memory. Size:
+        # 6 GB of the runner's 16 GB, as the shards, whose four workers stay far below it; a full tmpfs fails a statement
+        # that extends a table ("No space left on device"), and the first WAL write that finds no room makes PostgreSQL
+        # PANIC and the server stop, so the tests after it fail on the lost server, never a hidden pass; the step "The
+        # test database's tmpfs" prints its use after the tests, or, when the container no longer runs, its state and
+        # the end of its log.
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,mode=0700,size=6g
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
@@ -398,15 +403,15 @@ jobs:
       - name: Drop the image's packages.microsoft.com apt sources
         run: "{ grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f"
       - run: python -m playwright install --with-deps chromium
-      # Observability only, as in the shards and the job `timing`: the disk of the service's data directory and the sync
-      # latency of the OS disk and of `/mnt` (200 synchronous 8 kB writes each), the latency a commit's WAL flush waits
-      # for.
+      # Observability only, as in the shards and the job `timing`: the file system of the service's data directory (a
+      # tmpfs) and the sync latency of the OS disk and of `/mnt` (200 synchronous 8 kB writes each), the latency a
+      # commit's WAL flush would wait for on them.
       - name: The disks of the test database
         run: |
           echo "OS disk: $(findmnt --target "$RUNNER_TEMP" -no SOURCE,FSTYPE)"
           echo "/mnt: $(findmnt --target /mnt -no SOURCE,FSTYPE,TARGET)"
-          docker inspect --format '{{ range .Mounts }}{{ .Source }} -> {{ .Destination }} {{ end }}' \
-            "${{ job.services.postgres.id }}"
+          docker inspect --format 'tmpfs: {{ json .HostConfig.Tmpfs }}' "${{ job.services.postgres.id }}"
+          docker exec "${{ job.services.postgres.id }}" df -h /var/lib/postgresql/data
           for dir in "$RUNNER_TEMP" /mnt; do
             seconds=$(sudo dd if=/dev/zero of="$dir/sync-probe" bs=8k count=200 oflag=dsync 2>&1 \
               | awk -F', ' '/copied/ { print $(NF-1) + 0 }')
@@ -420,6 +425,19 @@ jobs:
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
           --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 2
           -m "not linux and not live and not timing" $REALHUB_TARGETS
+      # observability only, as in the shards: how full the test database's tmpfs is after the tests, also after failed
+      # ones; when the container no longer runs (a full tmpfs makes PostgreSQL PANIC and stop), its state and the end of
+      # its log
+      - name: The test database's tmpfs
+        if: always()
+        run: |
+          id="${{ job.services.postgres.id }}"
+          docker exec "$id" df -h /var/lib/postgresql/data || {
+            echo "The test database's container does not run; its state and the end of its log:"
+            docker ps -a --filter "id=$id" --format '{{ .Status }}'
+            docker logs --tail 50 "$id" 2>&1
+            exit 1
+          }
       # the measured seconds per test file, also of a part that ran out of time, on the public run page
       - name: Seconds per test file
         if: always()
