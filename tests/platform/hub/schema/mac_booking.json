@@ -1,0 +1,28 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["device_id", "uuid"],
+    ["operation_id", "uuid"],
+    ["booked_by", "uuid"],
+    ["state", "text"],
+    ["minimum_hours", "integer"],
+    ["created_at", "timestamp with time zone"],
+    ["started_at", "timestamp with time zone"],
+    ["minimum_until", "timestamp with time zone"],
+    ["ends_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["ended_by", "uuid"],
+    ["minimum_charged", "boolean"],
+    ["duration_minutes", "integer"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "a dedicated Mac booked by a workgroup for at least 24 hours and its holders (ADR-1106, migration",
+      "20261214091252_mac_booking)",
+      "20261214170512_mac_booking_duration"
+    ]
+  }
+}

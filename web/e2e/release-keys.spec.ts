@@ -18,8 +18,9 @@ test('a person with a release grant sets up two distinct approval keys in two st
   const wg = me.orgs.find((item) => item.org_id === done.org)!.default_wg;
 
   // without a grant there is no entry: the release flow is not offered
-  // the workgroup's pull request page (the landing `/o/:org/pulls` is the organization's overview, ADR-1516 section 5)
-  const pulls = `/o/${done.org}/w/${wg}/pulls`;
+  // the one Pull Requests page with the workgroup, where the workgroup's former page `/o/:org/w/:wg/pulls` leads
+  // (ADR-1516 section 9)
+  const pulls = `/o/${done.org}/pulls?wg=${wg}`;
   // every reload locks the identity again and signs in with the platform passkey (before any approval key exists)
   await visit(page, pulls);
   await expect(page.getByTestId('pulls.screen')).toBeVisible();

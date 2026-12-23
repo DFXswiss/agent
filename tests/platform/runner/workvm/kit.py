@@ -17,7 +17,9 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from agent_runner import sealfile
+from agent_runner.ci.area import FETCH_SCRIPT
 from agent_runner.ci.build import COPY_SCRIPT
+from agent_runner.metrics import workvm as workvm_metrics
 from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import diskfit
@@ -246,10 +248,17 @@ class FakeBrowser:
         self.probes: list[ShellResult] = []
         self.uploads: list[tuple[str, dict[str, bytes]]] = []
         self.upload_result = ShellResult(0, b"", False)
+        self.codeload: dict[str, bytes] = {}
+        """What GitHub's archive host answers a CI VM that downloads a head itself (`area.FETCH_SCRIPT`), by link; a
+        link not here fails like `curl -f` on an error status."""
+        self.fetched: list[tuple[str, str, list[str]]] = []
+        """Each download a VM made itself: its VM, the link (from stdin) and the script's arguments."""
 
     async def __call__(self, vm: WorkVm, argv: Sequence[str], *, stdin: bytes | Path | None) -> ShellResult:
         if vm.id in self.world.dead:
             return ShellResult(255, b"", False)
+        if argv[2] == "/bin/sh" and argv[4] == FETCH_SCRIPT:
+            return self._fetch(vm, argv, stdin)
         if argv[2] == "/bin/sh":
             assert isinstance(stdin, Path)
             # the runner's scratch files are sealed (`sealfile`): the double reads them as the shell's stdin does
@@ -276,6 +285,30 @@ class FakeBrowser:
             return step
         return ShellResult(0, json.dumps(step).encode() + b"\n", False)
 
+    def _fetch(self, vm: WorkVm, argv: Sequence[str], stdin: bytes | Path | None) -> ShellResult:
+        """A CI VM downloads a head itself (`area.FETCH_SCRIPT`) and unpacks it into `argv[6]`."""
+        assert isinstance(stdin, bytes)  # the link on stdin, never in an argument
+        url = stdin.decode("ascii").rstrip("\n")
+        self.fetched.append((vm.id, url, list(argv[5:])))
+        if url not in self.codeload:
+            return ShellResult(22, b"", False)
+        with tarfile.open(fileobj=io.BytesIO(self.codeload[url])) as archive:
+            files = {}
+            for member in archive.getmembers():
+                reader = archive.extractfile(member)
+                assert reader is not None
+                files[member.name] = reader.read()
+        self.uploads.append((argv[6], files))
+        return self.upload_result
+
+
+GUEST_DISK_TEXT = (
+    b"a1b2c3d4e5f60718 4096 2621440 1310720 1048576 655360 600000 /\n"
+    b"0f0e0d0c0b0a0908 4096 9175040 8912896 8388608 2293760 2293000 /workspace\n"
+)
+"""`stat -f -c '%i %S %b %f %a %c %d %n' / /workspace` of a work VM: a 10 GiB root with 5 GiB free (4 GiB available to
+the workload) and a 35 GiB task volume of its own with 34 GiB free (32 GiB available)."""
+
 
 class FakeHelper:
     """`workvm-job` of every fake VM (one job table for the whole world)."""
@@ -300,8 +333,9 @@ class FakeHelper:
             return await self._copy(vm, argv, limit, out)
         if list(argv[:3]) in (["sudo", "-n", browser_helper.HELPER], ["sudo", "-n", "/bin/sh"]):
             return await self.world.browser(vm, argv, stdin=stdin)
-        if argv[0] == "tail":  # the CPU probe of the monitoring (CPU-HEALTH)
-            return self.world.proc_answer
+        if tuple(argv) == workvm_metrics.PROBE_ARGV:  # the CPU probe (CPU-HEALTH) with the file systems (DISK-SERIES)
+            proc = self.world.proc_answer
+            return ShellResult(proc.returncode, self.world.disk_text + proc.stdout, proc.truncated)
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
         command, args = argv[3], list(argv[4:])
         self.world.shell_calls.append((vm.id, command))
@@ -626,6 +660,9 @@ class World:
     """`workvm-job memory ID` answers per job, `*` for every job (JOB-TIMELINE); else `not_found`."""
     proc_answer: ShellResult = field(default_factory=lambda: ShellResult(0, PROC_TEXT, False))
     """What the CPU probe (`cpu.WORKVM_ARGV`) prints in every fake VM (CPU-HEALTH)."""
+    disk_text: bytes = GUEST_DISK_TEXT
+    """What the counters of the guest's file systems (`guestdisk.ARGV`, before the CPU files in the same call) print in
+    every fake VM: a root file system and a task volume of its own (DISK-SERIES)."""
     reported: list[dict[str, Any]] | None = None
     """The `job_memory` items handed to `Deps.report_memory`; None: no reporter (the default of `Deps`)."""
     packfile: bytes | None = None

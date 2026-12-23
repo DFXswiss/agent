@@ -72,6 +72,7 @@ from tests.platform.hub.scheduler.test_runner_version_timing import (
     HubTime,
     _copied,
 )
+from tests.platform.hub.seeding import seeding
 from tests.platform.hub.tasks.support import Desk
 
 PATH = "/v1/device/work-start"
@@ -154,6 +155,26 @@ SELECT s.a[1 + i %% cardinality(s.a)], 'e' || lpad(to_hex(i), 15, '0'), d.a[1 + 
   30720
 FROM s, d, generate_series(1, %(count)s * cardinality(d.a)) i
 """
+RUN_HISTORY = 200_000
+"""Attempts of placed test runs the fleet ever had (`hub.run_placement`, ADR-1776): the hub keeps every ended one."""
+_RUN_HISTORY = """
+WITH w AS (SELECT seq, session_id, caller FROM hub.work_start WHERE closed_at IS NOT NULL AND ticket NOT LIKE 'e%%'
+  ORDER BY seq LIMIT %(count)s)
+INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target, cpus, memory_mib,
+  disk_mib, state, reason, created_at, expires_at, ended_at)
+SELECT gen_random_uuid(), w.seq, gen_random_uuid(), w.session_id, s.task_id, w.caller, w.caller, 2, 4096, 30720,
+  'ended', 'disk', %(now)s - interval '1 day', %(now)s - interval '1 day', %(now)s - interval '1 day'
+FROM w JOIN hub.session s ON s.id = w.session_id
+"""
+_LIVE_RUNS = """
+INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target, cpus, memory_mib,
+  disk_mib, state, created_at, expires_at)
+SELECT gen_random_uuid(), w.seq, gen_random_uuid(), w.session_id, s.task_id, w.caller, w.caller, 2, 4096, 30720,
+  'placed', %(now)s - interval '2 minutes', %(now)s + interval '1 minute'
+FROM hub.work_start w JOIN hub.session s ON s.id = w.session_id WHERE w.ticket LIKE 'e%%'
+"""
+"""One live attempt of a placed run per recent grant, placed on the grant's device after its last measurement: the
+reservations count both (`RECENT_GRANTS` grants and as many attempts per device)."""
 VM_HISTORY = 500_000
 """Session VMs the fleet ever had (`hub.vm`): the hub keeps a deleted row, so the history only grows."""
 LIVE_VMS = 3
@@ -208,7 +229,7 @@ def _estate(desk: Desk, template: str) -> None:
         "session": template,
         "now": desk.hub.clock(),
     }
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with seeding(desk.hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
         connection.execute(_DEVICES, {**values, "count": DEVICES})
         connection.execute(_PRESENCE, values)
         tasks = _copied(connection, _TASKS, "task", _TASK_VALUES)
@@ -225,15 +246,17 @@ def _seeded(desk: Desk, migrated_db: HubDatabase) -> list[str]:
     mains = _mains(desk)
     _estate(desk, mains[-1])  # the newest task: the copies number on from it
     values = {"now": hub.clock(), "caller": desk.scene.device.id}
-    with hub.pool.connection() as connection, connection.transaction():
+    with seeding(hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
         connection.execute(_CLOSED, {**values, "count": CLOSED})
         connection.execute(_WAITING, {**values, "count": WAITING})
         connection.execute(_RECENT_GRANTS, {**values, "count": RECENT_GRANTS})
         connection.execute(_VM_HISTORY, {**values, "count": VM_HISTORY, "live": LIVE_VMS})
+        connection.execute(_RUN_HISTORY, {**values, "count": RUN_HISTORY})
+        connection.execute(_LIVE_RUNS, values)
         connection.execute(_MEASURED_BEFORE, values)
         connection.execute("UPDATE hub.device SET features = array_remove(features, 'capacity.move')")
-        connection.execute("ANALYZE hub.work_start, hub.vm, hub.device")
-    quiet(migrated_db, *SEEDED, "hub.work_start", "hub.vm")
+        connection.execute("ANALYZE hub.work_start, hub.vm, hub.device, hub.run_placement")
+    quiet(migrated_db, *SEEDED, "hub.work_start", "hub.vm", "hub.run_placement")
     return mains
 
 
@@ -304,7 +327,7 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
         unmeasured statement `before`; the previous ticket is closed unmeasured before the next one, as its boot would
         close it."""
         if before is not None:
-            with hub.pool.connection() as connection, connection.transaction():
+            with seeding(hub.pool) as connection:  # the test's own unmeasured step, off the hub's timed pool
                 connection.execute(before, {"now": hub.clock(), "caller": scene.device.id})
         sessions, base = sessions or mains[1 + path * TRIES :], 100 * (path + 1)
         at_hub(
@@ -409,8 +432,11 @@ def _reservations(hub: Any) -> None:
     assert "vm_device_stopped" in plan, plan  # the restarts by the device's stopped VMs
     assert "JIT" not in plan, plan  # no compilation in the request path (ADR-1191)
     assert "Seq Scan on work_start" not in plan, plan
+    assert "run_placement_target" in plan, plan  # the live attempts placed on the device, by their index (ADR-1776)
+    assert "Seq Scan on run_placement" not in plan, plan
     assert len(found) == len(ids)
-    assert all(item.work_mib >= RECENT_GRANTS * 30720 for item in found.values()), found
+    # every device's recent grants and the live placed runs on it
+    assert all(item.work_mib >= 2 * RECENT_GRANTS * 30720 for item in found.values()), found
     assert all(item.session_mib == LIVE_VMS * 30 * 1024 for item in found.values()), found
     assert max(seconds) < BOUND, seconds
 

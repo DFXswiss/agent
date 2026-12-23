@@ -1,0 +1,40 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["source_id", "uuid"],
+    ["target_id", "uuid"],
+    ["object_id", "uuid"],
+    ["memory_mib", "integer"],
+    ["state", "text"],
+    ["cancel", "text"],
+    ["outcome", "jsonb"],
+    ["started_at", "timestamp with time zone"],
+    ["created_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(target_id) WHERE (state = ANY (ARRAY['booked'::text, 'running'::text]))"
+  ],
+  "closed": [
+    ["state", ["booked", "running", "ended", "gone"]],
+    ["cancel", ["superseded", "closed", "stopped"]]
+  ],
+  "handed": [
+    "session_id",
+    "source_id",
+    "target_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "ADR-631 section 8, migration 0105_handed_runs: CI checks handed to a device with room"
+    ],
+    "closed": [
+      "ADR-631, migration 0105_handed_runs"
+    ]
+  }
+}

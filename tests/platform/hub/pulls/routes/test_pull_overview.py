@@ -8,13 +8,15 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+import agent_hub
 from agent_hub import github_access
 from agent_hub.glance import read as glance_read
 from agent_hub.pulls import overview, sync, tasks
@@ -645,6 +647,212 @@ def test_the_counts_filter_by_the_responsible_person_of_a_readable_workgroup(des
     }
     # the admin reads every workgroup: the hidden workgroup's task counts for the writer there
     assert counted(desk.scene.admin, person=writer)[0] == {"example-org/app": 3, "example-org/lib": 2}
+
+
+def stored_is_the_rule(desk: Desk, seed: Seed) -> dict[tuple[str, int], str | None]:
+    """Every pull request of the organization: its stored `responsible_task` equals the rule's task
+    (`tasks.responsible`, the read of ADR-1137 section 6 from the rows and the title at this moment); the stored tasks
+    by `(repo_id, number)`."""
+    with desk.hub.pool.connection() as connection:
+        stored = {
+            (str(repo), int(number)): None if task is None else str(task)
+            for repo, number, task in connection.execute(
+                "SELECT repo_id, number, responsible_task FROM hub.core_pull WHERE org_id = %s", (seed.org,)
+            ).fetchall()
+        }
+        rule = tasks.responsible(connection, UUID(seed.org), [(UUID(repo), number) for repo, number in stored])
+    assert stored == {
+        (str(repo), number): None if found is None else found["task_id"] for (repo, number), found in rule.items()
+    }
+    return stored
+
+
+def test_the_stored_responsible_task_is_the_rule_after_every_kind_of_change(desk: Desk, seed: Seed) -> None:
+    """ADR-1191 V47, migration `20261222190503_core_pull_responsible_task`: the filter by responsible person reads the
+    stored `hub.core_pull.responsible_task`, which the database keeps in the transaction of every write of its inputs.
+    It is the rule's task (`tasks.responsible`) for every pull request after each kind of change - pull requests and
+    links written, a link of role `created` and a working link, a task closed and opened again, a title changed, a task
+    created whose prefix a title names and a second one of the same prefix, a repository no longer and again
+    coordinated - and the counts by person follow it."""
+    w = people_world(desk, seed)
+    writer, admin, app, lib = w["writer"], w["admin"], w["app"], w["lib"]
+    counts = counts_path(desk)
+
+    def by_person(person: str) -> dict[str, int]:
+        answer = desk.scene.reader.browser.get(counts, params={"person": person}).json()
+        return {row["repo"]: row["open"] for row in answer["repos"]}
+
+    def link(repo: str, number: int, task: str, role: str) -> None:
+        seed.insert(
+            "core_pull_task",
+            {
+                "id": seed.id(),
+                "org_id": seed.org,
+                "repo_id": repo,
+                "number": number,
+                "task_id": task,
+                "operation_id": seed.id(),
+                "role": role,
+                "source": "operation",
+                "at": seed.now + timedelta(minutes=5),
+            },
+        )
+
+    # the world as written: the rule's task everywhere (the title match of app#5 among them)
+    stored = stored_is_the_rule(desk, seed)
+    assert stored[(app, 5)] == w["titled"]
+    assert by_person(writer) == {"example-org/app": 2, "example-org/lib": 2}
+    # a working link of the admin's open task on the writer's app#1: `created` while the creating task is open
+    link(app, 1, w["theirs"], "pushed")
+    assert stored_is_the_rule(desk, seed)[(app, 1)] == w["mine"]
+    # the writer's creating task closed: the admin's working task takes app#1 and lib#1 stays the closed creator's
+    seed.run(
+        "UPDATE hub.task SET state = 'closed', closed_at = %(now)s WHERE id = %(id)s",
+        {"id": w["mine"], "now": seed.now},
+    )
+    assert stored_is_the_rule(desk, seed)[(app, 1)] == w["theirs"]
+    assert by_person(writer) == {"example-org/app": 1, "example-org/lib": 2}
+    assert by_person(admin) == {"example-org/app": 2, "example-org/lib": 1}
+    # opened again: back to the creator
+    seed.run("UPDATE hub.task SET state = 'working', closed_at = NULL WHERE id = %(id)s", {"id": w["mine"]})
+    assert stored_is_the_rule(desk, seed)[(app, 1)] == w["mine"]
+    # a newer `created` link of the admin's task on app#4, which had none
+    link(app, 4, w["theirs"], "created")
+    assert stored_is_the_rule(desk, seed)[(app, 4)] == w["theirs"]
+    # a title that names a prefix no task has yet, then a task of that prefix, then a second one of it
+    seed.run("UPDATE hub.core_pull SET title = 'cafe0001 - later' WHERE repo_id = %(r)s AND number = 5", {"r": app})
+    assert stored_is_the_rule(desk, seed)[(app, 5)] is None
+    first, second = "cafe0001-0000-7000-8000-000000000001", "cafe0001-0000-7000-8000-000000000002"
+    for task in (first, second):
+        seed.run(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%(id)s, %(org)s, %(wg)s, %(owner)s, 'working', %(now)s, %(now)s, %(now)s)",
+            {"id": task, "org": seed.org, "wg": desk.scene.wg, "owner": writer, "now": seed.now},
+        )
+        assert stored_is_the_rule(desk, seed)[(app, 5)] == (first if task == first else None)
+    # back to the writer's titled task, and its repository no longer coordinated: no title match, then again one
+    seed.run(
+        "UPDATE hub.core_pull SET title = %(t)s WHERE repo_id = %(r)s AND number = 5",
+        {"r": app, "t": f"{w['titled'][:8]} - by its title only"},
+    )
+    assert stored_is_the_rule(desk, seed)[(app, 5)] == w["titled"]
+    seed.run("UPDATE hub.core_repo SET coordinated = false WHERE id = %(r)s", {"r": app})
+    assert stored_is_the_rule(desk, seed)[(app, 5)] is None
+    seed.run("UPDATE hub.core_repo SET coordinated = true WHERE id = %(r)s", {"r": app})
+    assert stored_is_the_rule(desk, seed)[(app, 5)] == w["titled"]
+    assert by_person(writer) == {"example-org/app": 2, "example-org/lib": 2}
+    assert lib  # every pull request of both repositories was compared above
+
+
+def changed_at(desk: Desk, seed: Seed) -> dict[tuple[str, int], datetime]:
+    """The `changed_at` of every pull request of the organization by `(repo_id, number)`."""
+    with desk.hub.pool.connection() as connection:
+        return {
+            (str(repo), int(number)): at
+            for repo, number, at in connection.execute(
+                "SELECT repo_id, number, changed_at FROM hub.core_pull WHERE org_id = %s", (seed.org,)
+            ).fetchall()
+        }
+
+
+def read_later(seed: Seed) -> None:
+    """Every pull request read an hour later without a change: `read_at` moves and `changed_at` stays (a bump column
+    alone moves nothing), so a write that moved `changed_at` to `read_at` would show."""
+    seed.run("UPDATE hub.core_pull SET read_at = read_at + interval '1 hour' WHERE org_id = %(org)s", {"org": seed.org})
+
+
+def test_a_change_of_only_the_stored_responsible_task_moves_no_change_time(desk: Desk, seed: Seed) -> None:
+    """ADR-1316 P5, migration `20261222190503_core_pull_responsible_task`: `responsible_task` is derived, so a write
+    that changes only it - a link, a task closed, opened again or created, a repository's `coordinated` - leaves
+    `changed_at` as it was (`hub.core_pull_changed()`), while a changed title still moves it to the row's `read_at`."""
+    w = people_world(desk, seed)
+    app = w["app"]
+
+    def link(number: int, role: str) -> None:
+        seed.insert(
+            "core_pull_task",
+            {
+                "id": seed.id(),
+                "org_id": seed.org,
+                "repo_id": app,
+                "number": number,
+                "task_id": w["theirs"],
+                "operation_id": seed.id(),
+                "role": role,
+                "source": "operation",
+                "at": seed.now + timedelta(minutes=5),
+            },
+        )
+
+    read_later(seed)
+    before = changed_at(desk, seed)
+    # a working link of the admin's open task on the writer's app#1 (no change of its task), a `created` link on app#4
+    link(1, "pushed")
+    link(4, "created")
+    assert stored_is_the_rule(desk, seed)[(app, 4)] == w["theirs"]
+    # the writer's creating task closed (app#1 goes to the admin's working task) and opened again (back to the writer)
+    seed.run(
+        "UPDATE hub.task SET state = 'closed', closed_at = %(now)s WHERE id = %(id)s",
+        {"id": w["mine"], "now": seed.now},
+    )
+    assert stored_is_the_rule(desk, seed)[(app, 1)] == w["theirs"]
+    seed.run("UPDATE hub.task SET state = 'working', closed_at = NULL WHERE id = %(id)s", {"id": w["mine"]})
+    assert stored_is_the_rule(desk, seed)[(app, 1)] == w["mine"]
+    # the repository no longer and again coordinated: app#5's title match goes and comes back
+    seed.run("UPDATE hub.core_repo SET coordinated = false WHERE id = %(r)s", {"r": app})
+    assert stored_is_the_rule(desk, seed)[(app, 5)] is None
+    seed.run("UPDATE hub.core_repo SET coordinated = true WHERE id = %(r)s", {"r": app})
+    assert stored_is_the_rule(desk, seed)[(app, 5)] == w["titled"]
+    assert changed_at(desk, seed) == before
+    # a changed title moves its row's change time to its `read_at`; then a task of the new prefix moves nothing
+    seed.run("UPDATE hub.core_pull SET title = 'cafe0002 - later' WHERE repo_id = %(r)s AND number = 5", {"r": app})
+    assert stored_is_the_rule(desk, seed)[(app, 5)] is None
+    with desk.hub.pool.connection() as connection:
+        row = connection.execute(
+            "SELECT read_at FROM hub.core_pull WHERE repo_id = %s AND number = 5", (app,)
+        ).fetchone()
+    assert row is not None
+    titled = changed_at(desk, seed)
+    assert titled == {**before, (app, 5): row[0]} != before
+    seed.run(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " VALUES ('cafe0002-0000-7000-8000-000000000001', %(org)s, %(wg)s, %(owner)s, 'working', %(now)s, %(now)s,"
+        " %(now)s)",
+        {"org": seed.org, "wg": desk.scene.wg, "owner": w["writer"], "now": seed.now},
+    )
+    assert stored_is_the_rule(desk, seed)[(app, 5)] == "cafe0002-0000-7000-8000-000000000001"
+    assert changed_at(desk, seed) == titled
+
+
+def test_the_back_fill_of_the_stored_responsible_task_moves_no_change_time(desk: Desk, seed: Seed) -> None:
+    """The migration's back-fill sets every pull request's task without moving its `changed_at` (ADR-1316 P5): the
+    statement of the migration run again on rows without a stored task."""
+    w = people_world(desk, seed)
+    source = (
+        Path(agent_hub.__file__).parent / "db" / "migrations" / "20261222190503_core_pull_responsible_task.sql"
+    ).read_text(encoding="utf-8")
+    back_fill = source.split("-- the back-fill:", 1)[1].split("\n", 1)[1].split(";\n", 1)[0]
+    assert back_fill.startswith("UPDATE hub.core_pull p SET responsible_task")
+    read_later(seed)
+    before = changed_at(desk, seed)
+    seed.run("UPDATE hub.core_pull SET responsible_task = NULL WHERE org_id = %(org)s", {"org": seed.org})
+    seed.run(back_fill, {})
+    assert stored_is_the_rule(desk, seed)[(w["app"], 5)] == w["titled"]
+    assert changed_at(desk, seed) == before
+
+
+def test_the_stored_rule_is_the_rule_of_the_code(desk: Desk) -> None:
+    """The migration's functions carry the rule by rows of `tasks.RESPONSIBLE_BY_ROWS` word for word (the function of
+    one pull request and the grouped pass of a task's close or reopen)."""
+    with desk.hub.pool.connection() as connection:
+        bodies = dict(
+            connection.execute(
+                "SELECT proname, prosrc FROM pg_proc WHERE pronamespace = 'hub'::regnamespace"
+                " AND proname IN ('core_pull_responsible_now', 'core_pull_claimed')"
+            ).fetchall()
+        )
+    assert tasks.RESPONSIBLE_BY_ROWS in bodies["core_pull_responsible_now"]
+    assert tasks.RESPONSIBLE_BY_ROWS in bodies["core_pull_claimed"]
 
 
 def test_the_list_of_a_repository_filters_by_the_responsible_person(desk: Desk, seed: Seed) -> None:

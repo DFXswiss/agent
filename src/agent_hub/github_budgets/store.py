@@ -2,9 +2,10 @@
 
 - `record`: one report of a device, in its request - its newest word on each budget (`hub.github_budget_word`, the
   device's row replaced as GitHub's word moves, `WORD_UPSERT`), the counts, holds and longest holds of each lane added
-  to the minute of the receipt together with the lowest remaining of the minute (`hub.github_budget_count`, an update
-  only adds), its sessions added to the window's (`hub.github_budget_window`, an update only adds), and the report
-  itself in one row of `hub.github_budget_report` for the fold.
+  to the minute of the receipt together with the limit and remaining of the minute's word with the most used (the
+  lowest remaining while the limit stays; `hub.github_budget_count`, an update only adds), its sessions added to the
+  window's (`hub.github_budget_window`, an update only adds), and the report itself in one row of
+  `hub.github_budget_report` for the fold.
 - `fold`: one pass of the job `github_budgets.fold` (ADR-1914 section 2b), out of every request: the reports not
   folded yet, each as of its receipt, into the hour (`hub.github_budget_hour`, `HOUR_UPSERT`, for the capacity view of
   ADR-1914), the changes of the limit, the breakdown and the defects of its holds (`defects.budget_holds`: the counter
@@ -54,6 +55,23 @@ class Item:
     """`(session, counted requests)` since the executor's last report."""
 
 
+_WORD_MORE_USED = (
+    "(EXCLUDED.rate_limit - EXCLUDED.remaining > w.rate_limit - w.remaining"
+    " OR (EXCLUDED.rate_limit - EXCLUDED.remaining = w.rate_limit - w.remaining AND EXCLUDED.seen_at >= w.seen_at))"
+)
+"""The new word shows more used than the row, or as much and is not older (`view.limit_and_remaining`)."""
+_MINUTE_MORE_USED = (
+    "(EXCLUDED.rate_limit - EXCLUDED.remaining_min"
+    " > hub.github_budget_count.rate_limit - hub.github_budget_count.remaining_min"
+    " OR (EXCLUDED.rate_limit - EXCLUDED.remaining_min"
+    " = hub.github_budget_count.rate_limit - hub.github_budget_count.remaining_min"
+    " AND EXCLUDED.rate_limit >= hub.github_budget_count.rate_limit))"
+)
+"""The minute's new word shows more used than its row, or as much with no lower limit: the row keeps no time of the
+word, so of equally used words the higher limit wins (the first word after a raise shows the used of the last one
+before it)."""
+
+
 CALL_UPSERT = (
     "INSERT INTO hub.github_call_hour AS h (identity, resource, hour, kind, endpoint, outcome, calls)"
     " SELECT i, r, t, k, e, o, c FROM unnest(%s::text[], %s::text[], %s::timestamptz[], %s::text[], %s::text[],"
@@ -79,9 +97,12 @@ WORD_UPSERT = (
     " (device_id, identity, resource, rate_limit, remaining, reset_at, seen_at, received_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (identity, resource, device_id) DO UPDATE SET"
-    " rate_limit = CASE WHEN EXCLUDED.reset_at >= w.reset_at THEN EXCLUDED.rate_limit ELSE w.rate_limit END,"
+    " rate_limit = CASE WHEN EXCLUDED.reset_at > w.reset_at THEN EXCLUDED.rate_limit"
+    f" WHEN EXCLUDED.reset_at = w.reset_at AND {_WORD_MORE_USED}"
+    " THEN EXCLUDED.rate_limit ELSE w.rate_limit END,"
     " remaining = CASE WHEN EXCLUDED.reset_at > w.reset_at THEN EXCLUDED.remaining"
-    " WHEN EXCLUDED.reset_at = w.reset_at THEN LEAST(w.remaining, EXCLUDED.remaining) ELSE w.remaining END,"
+    f" WHEN EXCLUDED.reset_at = w.reset_at AND {_WORD_MORE_USED}"
+    " THEN EXCLUDED.remaining ELSE w.remaining END,"
     " seen_at = CASE WHEN EXCLUDED.reset_at > w.reset_at THEN EXCLUDED.seen_at"
     " WHEN EXCLUDED.reset_at = w.reset_at THEN GREATEST(w.seen_at, EXCLUDED.seen_at) ELSE w.seen_at END,"
     " reset_at = GREATEST(w.reset_at, EXCLUDED.reset_at),"
@@ -90,9 +111,12 @@ WORD_UPSERT = (
 """A device's word on a budget (`hub.github_budget_word`). One device can carry two reporters of the same budget - the
 CI controller and its runner's daemon both report the App installation under the runner's device - so a word replaces
 the row only as GitHub's own word moves: a word of a later window (a later `reset`) replaces it, within the same window
-the lower remaining stays (GitHub's remaining only falls in a window; an older, higher word of the other reporter never
-replaces a newer, lower one), and a word of an earlier window changes no figure. `received_at` always moves: the
-device is alive."""
+the limit and remaining of the word with the most used stay together (`view.limit_and_remaining`: what was used only
+grows in a window, also when an App installation's limit changes, so an older word of the other reporter never
+replaces a newer one; of equally used words the one GitHub gave later, since a 304 counts nothing and the first word
+after a raise shows the used of the last one before it; while the limit stays this is the lower remaining, and the new
+limit is never paired with the old limit's remaining), and a word of an earlier window changes no figure.
+`received_at` always moves: the device is alive."""
 
 
 _PEAK = (
@@ -171,8 +195,11 @@ MINUTE_UPSERT = (
     " SELECT i, r, %s, l, m, cw, cr, cb, hw, hr, hb, lw, lr, lb FROM unnest(%s::text[], %s::text[], %s::integer[],"
     " %s::integer[], %s::bigint[], %s::bigint[], %s::bigint[], %s::bigint[], %s::bigint[], %s::bigint[],"
     " %s::integer[], %s::integer[], %s::integer[]) AS t(i, r, l, m, cw, cr, cb, hw, hr, hb, lw, lr, lb)"
-    " ON CONFLICT (identity, resource, minute) DO UPDATE SET rate_limit = EXCLUDED.rate_limit,"
-    " remaining_min = LEAST(hub.github_budget_count.remaining_min, EXCLUDED.remaining_min),"
+    " ON CONFLICT (identity, resource, minute) DO UPDATE SET"
+    f" rate_limit = CASE WHEN {_MINUTE_MORE_USED}"
+    " THEN EXCLUDED.rate_limit ELSE hub.github_budget_count.rate_limit END,"
+    f" remaining_min = CASE WHEN {_MINUTE_MORE_USED}"
+    " THEN EXCLUDED.remaining_min ELSE hub.github_budget_count.remaining_min END,"
     " counted_write = hub.github_budget_count.counted_write + EXCLUDED.counted_write,"
     " counted_read = hub.github_budget_count.counted_read + EXCLUDED.counted_read,"
     " counted_background = hub.github_budget_count.counted_background + EXCLUDED.counted_background,"
@@ -183,7 +210,15 @@ MINUTE_UPSERT = (
     " longest_read = GREATEST(hub.github_budget_count.longest_read, EXCLUDED.longest_read),"
     " longest_background = GREATEST(hub.github_budget_count.longest_background, EXCLUDED.longest_background)"
 )
-"""The counts, holds and longest holds added to the minute (`hub.github_budget_count`), the lowest remaining wins."""
+"""The counts, holds and longest holds added to the minute (`hub.github_budget_count`), the limit and remaining of the
+word with the most used (`_MINUTE_MORE_USED`) staying together."""
+
+
+def _more_used(limit: int, remaining: int, than_limit: int, than_remaining: int) -> bool:
+    """`_MINUTE_MORE_USED` in Python: the word `(limit, remaining)` shows more used than the other, or as much with no
+    lower limit."""
+    used, than = limit - remaining, than_limit - than_remaining
+    return used > than or (used == than and limit >= than_limit)
 
 
 @dataclass(frozen=True)
@@ -217,16 +252,18 @@ def _merged(first: tuple[int, ...], second: tuple[int, ...]) -> tuple[int, ...]:
 
 def _minutes(connection: Any, words: Sequence[_Word], now: datetime) -> None:
     """The minute of a report's words (`MINUTE_UPSERT`, ADR-1051), one statement for all budgets, a budget named twice
-    merged first as the upsert would add it up one after the other: the last limit, the lowest remaining."""
+    merged first as the upsert would add it up one after the other: the limit and remaining of the word with the most
+    used (`_more_used`)."""
     minutes: dict[tuple[str, str], tuple[int, int, tuple[int, ...]]] = {}
     for word in words:
         name = (word.identity, word.resource)
         found = minutes.get(name)
-        minutes[name] = (
-            (word.limit, word.remaining, word.figures)
-            if found is None
-            else (word.limit, min(found[1], word.remaining), _merged(found[2], word.figures))
-        )
+        if found is None:
+            minutes[name] = (word.limit, word.remaining, word.figures)
+        elif _more_used(word.limit, word.remaining, found[0], found[1]):
+            minutes[name] = (word.limit, word.remaining, _merged(found[2], word.figures))
+        else:
+            minutes[name] = (found[0], found[1], _merged(found[2], word.figures))
     if not minutes:
         return
     keys = sorted(minutes)
@@ -438,7 +475,7 @@ def _weight(items: Sequence[Item]) -> int:
 
 
 PRIOR_WORDS = (
-    "SELECT w.identity, w.resource, w.rate_limit, w.remaining, w.reset_at, w.received_at"
+    "SELECT w.identity, w.resource, w.rate_limit, w.remaining, w.reset_at, w.received_at, w.seen_at"
     " FROM unnest(%s::text[], %s::text[]) AS u(i, r)"
     " JOIN hub.github_budget_word w ON w.identity = u.i AND w.resource = u.r AND w.device_id = %s"
 )
@@ -447,47 +484,51 @@ PRIOR_WORDS = (
 
 def _needed(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> bool:
     """Whether the fold needs a budget of a report (ADR-1914 section 2b): requests counted or held, a breakdown, or a
-    word the hours do not have yet - the device's first word on the budget, another limit in the device's window (the
-    limit a reporter of an older window names `WORD_UPSERT` does not take, Review 1 of a6f8aa2), a new window, a
-    remaining lower than the device's word (consumption, also of other consumers) or the device's first report in this
-    hour (its word's `received_at` before the hour). An idle budget whose word did not move is folded by nothing, so
-    the kept reports grow with use, not with time. The comparison is with the device's merged word
-    (`hub.github_budget_word`: the word of the newest window any of its reporters named, the lowest remaining within
-    it), so a kept budget carries that merged word (`_merged_word`), also when its own reporter names an older window:
-    a report that is not kept never names a newer window or a lower remaining than the fold already has, whichever
-    reporter of the device reports first in an hour (Review 2 of d833f1e)."""
+    word the hours do not have yet - the device's first word on the budget, a merged word (`_merged_word`, as
+    `WORD_UPSERT` keeps it) with another reset, limit or remaining than the device's word before (a new window, more
+    used in the window, also by other consumers, or a word GitHub gave later with as much used and another limit; the
+    word of a reporter of an older window, or one of the window that shows less used, moves nothing, Review 1 of
+    a6f8aa2) or the device's first report in this hour (its word's `received_at` before the hour). An idle budget whose
+    word did not move is folded by nothing, so the kept reports grow with use, not with time - also while the device's
+    other reporter keeps naming a word with less used. A kept budget carries that merged word, also when its own
+    reporter names an older window or less used: a report that is not kept never names a word the fold does not
+    already have, whichever reporter of the device reports first in an hour (Review 2 of d833f1e)."""
     if any(item.counted.values()) or any(item.held.values()) or item.calls or item.session_calls:
         return True
     if prior is None:
         return True
-    limit, remaining, reset_at, received_at = prior
+    limit, remaining, reset_at, received_at, _seen_at = prior
+    merged = _merged_word(item, prior, now)
     hour = now.replace(minute=0, second=0, microsecond=0)
     return bool(
-        (item.limit != limit and item.reset >= reset_at.timestamp())
-        or item.reset > reset_at.timestamp()
-        or (item.reset == reset_at.timestamp() and item.remaining < remaining)
+        (merged.limit, merged.remaining, merged.reset) != (int(limit), int(remaining), int(reset_at.timestamp()))
         or received_at < hour
     )
 
 
-def _merged_word(item: Item, prior: tuple[Any, ...] | None) -> Item:
+def _merged_word(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> Item:
     """A kept budget with the device's merged word, as `WORD_UPSERT` keeps it, and the item's own counts, holds and
-    breakdown: within the window of the device's word the lower remaining of the two with the item's limit; for an
-    item of an older window the device's word itself (its limit, remaining and reset), which `WORD_UPSERT` keeps
-    against that item; for a newer window the item's own word, which replaces the device's. One device can carry two
-    reporters of one budget (the CI controller and its runner's daemon): the device's first report in an hour, kept for
-    the fold, then names the newest window and the lowest remaining GitHub named to the device, also when the reporter
-    that saw them reports only later and is not kept (Review 1 of 3e3dd5c), and also when the first reporter is an idle
-    one with the word of an ended window (Review 2 of d833f1e)."""
+    breakdown: within the window of the device's word the limit and remaining of one word, the one that shows the most
+    used, of equally used ones the one GitHub gave later (`view.limit_and_remaining`; the item's `seen` as
+    `WORD_UPSERT` takes it, not after `now`), never the item's limit with the device's remaining; for an item of an
+    older window the device's word itself (its limit, remaining and reset), which `WORD_UPSERT` keeps against that
+    item; for a newer window the item's own word, which replaces the device's. One device can carry two reporters of
+    one budget (the CI controller and its runner's daemon): the device's first report in an hour, kept for the fold,
+    then names the newest window and the most used word GitHub named to the device in it, also when the reporter that
+    saw it reports only later and is not kept (Review 1 of 3e3dd5c), and also when the first reporter is an idle one
+    with the word of an ended window (Review 2 of d833f1e)."""
     if prior is None:
         return item
-    limit, remaining, reset_at, _received = prior
+    limit, remaining, reset_at, _received, seen_at = prior
     reset = int(reset_at.timestamp())
     if item.reset < reset:
         return replace(item, limit=int(limit), remaining=int(remaining), reset=reset)
-    if item.reset != reset or item.remaining <= remaining:
+    if item.reset > reset:
         return item
-    return replace(item, remaining=int(remaining))
+    used, before = item.limit - item.remaining, int(limit) - int(remaining)
+    if used > before or (used == before and min(item.seen, now.timestamp()) >= seen_at.timestamp()):
+        return item
+    return replace(item, limit=int(limit), remaining=int(remaining))
 
 
 def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) -> None:
@@ -504,7 +545,7 @@ def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) 
         found = connection.execute(PRIOR_WORDS, ([n[0] for n in names], [n[1] for n in names], device)).fetchall()
         prior = {(row[0], row[1]): tuple(row[2:]) for row in found}
     needed = [
-        _merged_word(item, prior.get((item.identity, item.resource)))
+        _merged_word(item, prior.get((item.identity, item.resource)), now)
         for item in items
         if _needed(item, prior.get((item.identity, item.resource)), now)
     ]
@@ -602,7 +643,9 @@ def record_apps(connection: Any, device: UUID, apps: Sequence[tuple[str, tuple[s
         )
 
 
-ACTIVE_HOOKS = "SELECT owner FROM hub.github_hook WHERE retired_at IS NULL OR retired_at > %s"
+ACTIVE_HOOKS = "SELECT owner FROM hub.github_hook WHERE kind = 'owner' AND (retired_at IS NULL OR retired_at > %s)"
+"""The owners of the active `owner` hooks: an `app` hook (ADR-1937 W2, ADR-2032 S2) names the account its App belongs
+to, no owner whose webhook is live."""
 
 
 def record_owners(connection: Any, device: UUID, owners: Sequence[tuple[str, int]], now: datetime) -> None:
@@ -633,7 +676,8 @@ def apps(connection: Any, now: datetime, slugs: Iterable[str] | None = None) -> 
 
 
 def owners(connection: Any, now: datetime, names: Iterable[str] | None = None) -> list[tuple[str, int, int]]:
-    """`(owner, open pull requests, seconds since its hooks' last delivery)` of every owner with an active hook and open
+    """`(owner, open pull requests, seconds since its hooks' last delivery)` of every owner with an active `owner` hook
+    (an `app` hook names no owner, `ACTIVE_HOOKS`) and open
     pull requests an executor named within `view.FRESH_S` (the most any executor named), ordered by owner; the seconds
     count from the newest of each active hook's last delivery (its creation while it has none), read through the index
     of the deliveries per hook, one row each. Only `names` when named."""
@@ -642,7 +686,7 @@ def owners(connection: Any, now: datetime, names: Iterable[str] | None = None) -
         " (SELECT max(coalesce(last.received_at, h.created_at)) FROM hub.github_hook h"
         "  LEFT JOIN LATERAL (SELECT d.received_at FROM hub.github_delivery d WHERE d.hook_id = h.id"
         "   ORDER BY d.seq DESC LIMIT 1) last ON true"
-        "  WHERE h.owner = w.owner AND (h.retired_at IS NULL OR h.retired_at > %s))"
+        "  WHERE h.kind = 'owner' AND h.owner = w.owner AND (h.retired_at IS NULL OR h.retired_at > %s))"
         " FROM hub.github_owner_word w WHERE w.received_at >= %s GROUP BY w.owner ORDER BY w.owner",
         (now, now - timedelta(seconds=view.FRESH_S)),
     ).fetchall()

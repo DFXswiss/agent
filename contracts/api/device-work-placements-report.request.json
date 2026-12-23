@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-work-placements-report.request.json",
+  "title": "POST /v1/device/work-placements/report request",
+  "description": "The target's report of a placed work VM (03-api.md section 6.1, ML-18 of docs/platform/runner-host-inventory.md): accepted (it obtained the VM), refused with a reason, alive (its lease), started (the VM booted), ended (it deleted the VM).",
+  "type": "object",
+  "properties": {
+    "placement_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "event": {
+      "type": "string",
+      "enum": [
+        "accepted",
+        "refused",
+        "alive",
+        "started",
+        "ended"
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        }
+      ]
+    }
+  },
+  "required": [
+    "placement_id",
+    "event"
+  ],
+  "additionalProperties": false
+}

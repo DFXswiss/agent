@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["user_id", "uuid"],
+    ["id", "uuid"],
+    ["kem_pub", "bytea"],
+    ["sig", "bytea"],
+    ["created_at", "timestamp with time zone"],
+    ["offered_at", "timestamp with time zone"],
+    ["epoch", "integer"],
+    ["wrap", "bytea"],
+    ["wrapped_by", "uuid"],
+    ["wrap_sig", "bytea"],
+    ["wrapped_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

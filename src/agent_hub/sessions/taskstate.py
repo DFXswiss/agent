@@ -27,6 +27,7 @@ system's (`complete_if_done`): the global audit lock serialises these writers, s
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -52,6 +53,12 @@ from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
 SIGNAL = "task.state"
+RULE_RUN: ContextVar[tuple[UUID, UUID] | None] = ContextVar("taskstate_rule_run", default=None)
+"""The rule and the run whose actions the job `automation.rules` carries out (`agent_hub.automation.engine`), None
+outside them."""
+RULE_ACTIONS = frozenset({"task.fields", "task.close", "task.watch", "task.offer"})
+"""The audit actions of the changes a rule's actions make on a task (ADR-906 section 8): each names the rule and the
+run while one acts (`audit_row`); their detail schemas take `rule_id` and `run_id`."""
 
 
 @dataclass(frozen=True)
@@ -177,8 +184,13 @@ def audit_row(
     target: tuple[str, UUID] | None = None,
     on_behalf_of: UUID | None = None,
 ) -> AuditRow:
-    """The row `audit` appends, for a writer that appends several rows together (`append_audits`)."""
+    """The row `audit` appends, for a writer that appends several rows together (`append_audits`). While a rule's run
+    acts (`RULE_RUN`), a row of the changes a rule makes (`RULE_ACTIONS`) names the rule and the run in its detail
+    (ADR-906 section 8): the record that the change was the rule's, and the link of a chain of rules."""
     kind, target_id = target or ("task", task.id)
+    running = RULE_RUN.get()
+    if running is not None and action in RULE_ACTIONS:
+        detail = {**detail, "rule_id": str(running[0]), "run_id": str(running[1])}
     return AuditRow(
         at=now,
         actor_kind=actor.kind,
@@ -347,19 +359,31 @@ def close_tasks(
     effects: Effects,
     *,
     refresh: bool = True,
+    deferred: list[Callable[[], None]] | None = None,
 ) -> list[TaskRow]:
     """Close several locked tasks (each once) as `close_task` closes one, each statement once for all of them
     (ADR-1191: the tasks one report of their pull requests completes, `agent_hub.tasks.completion.complete_all`); the
     caller stops their sessions. `refresh` False leaves their attention records to the caller, which refreshes them
-    once after it stopped their sessions (`completion._close_all`), instead of once here and again after the stop."""
+    once after it stopped their sessions (`completion._close_all`), instead of once here and again after the stop.
+    `deferred` takes the revocation of the tasks' parked orchestrators, whose read is sent here, for the caller to run
+    after a read it waits for anyway, so in a pipeline that read costs no wait of its own (`completion._close_all`);
+    without it the revocation runs here."""
     closed = _write_states(connection, tasks, CLOSED, None, now, actor=actor, effects=effects, activity=True)
     # a closed task ends the parked orchestrator of its ended main session as well: a reopen never takes it over
     # (ADR-940 section 7, the owner's decision of 2026-12-22)
     from agent_hub.agents import orchestrator  # noqa: PLC0415 - the agents modules import the session modules
     from agent_hub.agents.keys import key_id_of  # noqa: PLC0415 - as above
 
-    for user, agent in orchestrator.drop_parked_of_tasks(connection, [task.id for task in tasks], now):
-        effects.close_keys(user, [key_id_of(agent)])
+    revoked = orchestrator.drop_parked_of_tasks_sent(connection, [task.id for task in tasks], now)
+
+    def close_keys() -> None:
+        for user, agent in revoked():
+            effects.close_keys(user, [key_id_of(agent)])
+
+    if deferred is None:
+        close_keys()
+    else:
+        deferred.append(close_keys)
     if refresh:
         attention.refresh_all(connection, [task.id for task in tasks], now, effects)
     return closed

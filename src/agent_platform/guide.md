@@ -681,6 +681,9 @@ agent-platform task subtasks-follow --task <task_id> [--wait 60]   # after a mov
 # follow in a job of the hub - running (with how many are still to go), done, or failed with its reason (a new move
 # tries again; outcome done once every sub-task has the topic); --wait asks again every second while it runs (at most
 # 600 s; timed_out: it still runs)
+agent-platform task subtasks-follow-retry --task <task_id> [--wait 60]   # a failed follow taken up again by the hub's
+# job, under you (the right to move the task); refused follow_not_failed while it runs or once it is done; a follow
+# failed keys_exhausted fails again until the topic has key numbers for them
 agent-platform task watch --task <task_id>      # you are told of its changes (status, person, urgency, topic)
 agent-platform task unwatch --task <task_id>    # its creator, each assignee and each mentioned person watch by themselves
 agent-platform task watchers --task <task_id> [--limit N] [--before <next_before>]   # who watches, with the hub's total
@@ -806,6 +809,25 @@ agent-platform sprint unarchive --org <org_id> --sprint <sprint_id>
 
 A sprint holds a bounded number of tasks, so every act on a sprint answers quickly; a refusal names the bound
 (`limit`).
+
+Automation rules (ADR-906 §8, behind the same switch): a trigger, a condition and up to 10 actions of a topic or of
+the whole organization, run by the hub with the rights of the admin who saved the rule last.
+Admins save and archive rules; every member reads them and their runs.
+A rule offers an agent but starts none: the person it offers it to answers the offer and starts the agent with a prompt.
+Names and descriptions of rules are encrypted here.
+
+```sh
+agent-platform automation catalog --org <org_id>              # triggers, actions and the three ready rules
+agent-platform automation save --org <org_id> --template <template> --name "Done when merged"
+agent-platform automation save --org <org_id> --topic <topic_id> --trigger status_changed --action '{"kind":"notify","to":"watchers"}' --name "Tell the watchers"
+agent-platform automation list --org <org_id> --topic <topic_id>   # --archived: the archived rules
+agent-platform automation show --org <org_id> --rule <rule_id>
+agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks
+agent-platform automation archive --org <org_id> --rule <rule_id>
+agent-platform task rule-runs --task SEC-12                   # the runs of rules on a task and their outcomes
+agent-platform task offers --task SEC-12                      # the offers to start an agent on a task
+agent-platform task offer-answer --task SEC-12 --offer <offer_id> --answer taken   # or dismissed
+```
 
 `task show` prints the fields of the task's topic and its labels.
 Field names, values, label and view names are
@@ -1685,6 +1707,8 @@ agent-platform claude login                                      # Claude login 
 printf '%s' "<code>" | agent-platform claude login --request <request_id> --code
 agent-platform program login           # the second agent program's subscription on a device (multi_agent on): your
                                        # user opens the address and enters the code; the device stores the login
+agent-platform program login --org <org_id>  # admins: the organization's subscription of that program, stored under
+                                             # the organization's key on a central executor that holds it, for every session
 agent-platform github status
 agent-platform github connect --from-gh    # the GitHub CLI login of this computer: no browser, every repository
 agent-platform github connect              # opens GitHub's device page for your user; returns request_id, user_code

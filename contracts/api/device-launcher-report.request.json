@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-launcher-report.request.json",
+  "title": "POST /v1/device/launcher/report request",
+  "description": "ADR-2020 section 3 point 4, contracts/changes/ML-03.md: the launcher's report (launcher/objects.json report)",
+  "$ref": "../launcher/objects.json#/$defs/report"
+}

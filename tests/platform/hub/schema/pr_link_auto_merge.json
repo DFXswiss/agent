@@ -1,0 +1,38 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["setting", "text"],
+    ["conditions", "jsonb"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"],
+    ["repo_id", "uuid"],
+    ["number", "integer"]
+  ],
+  "primary_key": ["wg_id", "epoch", "tag"],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["pr_link_auto_merge_pull", "O", ["row", "before", "insert"], "pr_link_auto_merge_pull"]
+  ],
+  "notes": {
+    "columns": [
+      "the core pull request of the link (ADR-695 section 1 amendment of 2026-12-22, migration",
+      "20261222193551_pr_link_auto_merge_pull)"
+    ],
+    "primary_key": [
+      "ADR-695"
+    ],
+    "plaintext_allowed": [
+      "the core repository of the pull request of a link's auto-merge setting, a row ID of `core_repo`, kept only for a",
+      "core repository (ADR-695 section 1 amendment of 2026-12-22, migration 20261222193551_pr_link_auto_merge_pull)"
+    ],
+    "triggers": [
+      "and the core pull request of a link's auto-merge setting: before the insert of the setting and after the insert of",
+      "a task link (ADR-695 section 1 amendment of 2026-12-22, migration 20261222193551_pr_link_auto_merge_pull)"
+    ]
+  }
+}

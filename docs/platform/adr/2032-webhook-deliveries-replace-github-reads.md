@@ -221,6 +221,9 @@ The plan's section 8 gives for each its change, its tests, the measurement that 
 
 Amended on 2026-12-22: S0 (#2065) measures per call site without #1914, which is not merged: a counter in the hub process per exit, job, resource, endpoint and outcome, and a meter the textfile shows for the CI controller and the central builds;
 #1914 measures each credential per hour and composes with it without a common line ([github-request-inventory.md](../github-request-inventory.md), section 8, S0).
+Amended on 2026-12-22 (#2092, Review 1): S2 narrows its row "so every owner's deliveries arrive" and ADR-1937 section 4.3 ("every owner that installed the App").
+An `app` hook speaks only for an installation a public organization of the platform bound, which is that organization's unverified choice; until S5 replaces it by GitHub's own installation facts (`gh_installation`), an `app` hook's deliveries are stored and fed to the platform devices' sealed feed but never handed to the pull reader (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`).
+With S2 alone the deliveries of owners without a hook of their own are stored for S3's projector and import and feed no reader; S2's measurable effect is that the refusal reason `owner` disappears for bound installations.
 
 ## 10. Open decisions of the owner
 

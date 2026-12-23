@@ -194,6 +194,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.topic.types",
         "read.org.topic.key",
         "read.task.follow",
+        "task.follow_retry",
         "board.put",
         "board.archive",
         "board.unarchive",
@@ -213,6 +214,16 @@ AUDIT_ACTIONS = frozenset(
         "read.org.board.sprints",
         "read.org.sprint",
         "read.org.sprint.health",
+        "rule.put",
+        "rule.archive",
+        "task.offer",
+        "task.offer_answer",
+        "read.org.rule_catalog",
+        "read.org.rules",
+        "read.org.rule",
+        "read.org.rule.runs",
+        "read.task.rule_runs",
+        "read.task.offers",
         "read.org.board.backlog",
         "read.org.board.backlog.tasks",
         "task.pin",
@@ -321,6 +332,8 @@ AUDIT_ACTIONS = frozenset(
         "device.resume",
         "device.retire",
         "device.vm_class",
+        "device.decision",
+        "device.launcher_order",  # ADR-2020 section 4, ML-03
         "device_request.answered",
         "device_request.delivered",
         "device_request.expired",
@@ -395,6 +408,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.pr_link",
         "read.device.pr_watch",
         "read.device.fix_orders",  # ADR-1088 section 6
+        "read.device.launcher_orders",  # ADR-2020 section 4, ML-03
         "read.device.notices",  # ADR-1316 P4
         "read.org.pulls_auto_fix",  # ADR-1088 section 13
         "read.device.core_repos",
@@ -499,6 +513,8 @@ AUDIT_ACTIONS = frozenset(
         "vnc.close",
         "terminal.connect",
         "terminal.close",
+        "run_stream.connect",
+        "run_stream.close",
         "read.stream.terminal",
         "read.task",
         "read.task.charges",

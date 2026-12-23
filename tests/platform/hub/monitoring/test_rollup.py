@@ -273,6 +273,56 @@ def test_the_archives_keep_the_cpu_health_and_the_memory_series(hub: HubHarness,
     assert archived_rollup == [(0.25, 0.5, 12.5, 1.5, 900, 4096, 3.0, 2)]
 
 
+DISK: dict[str, Any] = {
+    "disk_host_probe": "ok",
+    "disk_guest_probe": "ok",
+    "disk_avail_bytes": 7,
+    "host_work_total_bytes": 100,
+    "host_work_used_bytes": 20,
+    "host_work_avail_bytes": 80,
+    "guest_root_total_bytes": 1000,
+    "guest_root_used_bytes": 300,
+    "guest_root_avail_bytes": 600,
+    "guest_root_inodes_free": 50,
+    "guest_task_total_bytes": 2000,
+    "guest_task_used_bytes": 400,
+    "guest_task_avail_bytes": 1500,
+    "guest_task_inodes_free": 60,
+}
+"""A value for every disk column of a sample (DISK-SERIES, migration `20261219200000_disk_series`), each its own."""
+DISK_ROLLUP = (
+    "guest_root_used_bytes_max",
+    "guest_root_avail_bytes_min",
+    "guest_task_used_bytes_max",
+    "guest_task_avail_bytes_min",
+    "guest_root_inodes_free_min",
+    "guest_task_inodes_free_min",
+    "disk_avail_bytes_min",
+    "host_work_avail_bytes_min",
+    "disk_probed",
+    "disk_missing",
+)
+
+
+def test_the_archives_keep_the_disk(hub: HubHarness, clock: FixedClock) -> None:
+    """Rule E-66 with DISK-SERIES (#1865): the archive triggers the migration replaces copy every disk column - of a
+    pruned sample no rollup took in (a stopped work VM) and of a pruned rollup, with its peaks, low watermarks and
+    coverage."""
+    at = clock() - timedelta(days=91)
+    received = datetime.now(UTC) - timedelta(minutes=10)
+    insert_sample(hub, "vm", "vm-0a1b2c3d", at, DEVICE, received_at=received, **DISK)
+    insert_sample(hub, "workvm", "wvm-0a1b2c3d", at, DEVICE, session_id=new_id(), state="stopped", **DISK)
+    result = run(hub)
+    assert (result.samples_pruned, result.rollups_pruned) == (2, 1)
+    with hub.pool.connection() as connection:
+        archived_sample = connection.execute(f"SELECT {', '.join(DISK)} FROM hub.metric_sample_removed").fetchall()
+        archived_rollup = connection.execute(
+            f"SELECT {', '.join(DISK_ROLLUP)} FROM hub.metric_rollup_removed"
+        ).fetchall()
+    assert archived_sample == [tuple(DISK.values())]
+    assert archived_rollup == [(300, 600, 400, 1500, 50, 60, 7, 80, 1, 0)]
+
+
 def test_a_backlog_of_raw_samples_goes_in_batches(
     hub: HubHarness, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:

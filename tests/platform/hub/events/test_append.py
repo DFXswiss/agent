@@ -16,7 +16,6 @@ import pytest
 
 from agent_guest import contentfree
 from agent_hub.attention import store as attention_store
-from agent_hub.attention.derive import RUNNING_OPERATION_STATES
 from agent_hub.billing.outbox import PROMPT_OF_PERSON
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto import signed
@@ -356,7 +355,7 @@ def test_task_prompt_times_take_only_prompts_of_the_task_workgroup(scene: Scene)
         with scene.world.hub.pool.connection() as connection, connection.transaction():
             inputs = connection.execute(
                 attention_store._INPUTS.format(person=attention_store.person_input("t.id")),
-                {"task": task, "running": list(RUNNING_OPERATION_STATES), "now": now},
+                {"task": task, "now": now},
             ).fetchone()
             assert inputs is not None
             return (

@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["model_id", "text"],
+    ["requests", "bigint"],
+    ["input_tokens", "bigint"],
+    ["output_tokens", "bigint"],
+    ["cache_read_tokens", "bigint"],
+    ["cache_write_tokens", "bigint"],
+    ["thinking_tokens", "bigint"],
+    ["cost_micro_usd", "bigint"]
+  ],
+  "primary_key": ["session_id", "model_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the usage counters per session and model (ADR-477, migration 0070_task_consumption)"
+    ],
+    "primary_key": [
+      "ADR-477, migration 0070_task_consumption"
+    ]
+  }
+}

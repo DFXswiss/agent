@@ -1,0 +1,58 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["at", "timestamp with time zone"],
+    ["actor_id", "uuid"],
+    ["actor_kind", "text"],
+    ["action", "text"],
+    ["result", "text"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["device_id", "uuid"],
+    ["target_kind", "text"],
+    ["target_id", "text"],
+    ["detail", "jsonb"],
+    ["event_id", "uuid"],
+    ["agent_id", "uuid"],
+    ["on_behalf_of", "uuid"],
+    ["chained_seq", "bigint"]
+  ],
+  "primary_key": ["id"],
+  "indexes": [
+    "(id) INCLUDE (at) WHERE (chained_seq IS NULL)",
+    "(action, target_id) WHERE (chained_seq IS NULL)"
+  ],
+  "plaintext_allowed": [
+    "result"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["audit_read_wait_kept", "A", ["row", "before", "delete", "update"], "audit_read_wait_kept"],
+    ["audit_read_wait_no_truncate", "A", ["before", "truncate"], "audit_read_wait_kept"]
+  ],
+  "notes": {
+    "columns": [
+      "the first rows of reads that wait for their place in the audit chain (ADR-063 section 3 amendment of 2026-12-18,",
+      "migration 20261218173012_audit_read_wait)"
+    ],
+    "primary_key": [
+      "ADR-063 section 3 amendment of 2026-12-18 (20261218173012_audit_read_wait)"
+    ],
+    "plaintext_allowed": [
+      "the same closed list: the row of `audit` a read appends once chained"
+    ],
+    "indexes": [
+      "ADR-1191, migration 20261218173012_audit_read_wait: the reads that still wait for their place in the chain,",
+      "which the sweeper's pass and `reads_waiting` read without the chained rows (`agent_hub.audit.readwait`)",
+      "ADR-2020 (ML-03), migration 20261222201831_audit_wait_open_target: the waiting rows of one launcher order",
+      "(`agent_hub.audit.readwait.record_targeted`)"
+    ],
+    "triggers": [
+      "rule E-66: a read's first row that waits for its place in the chain is never deleted, and only its chain place is",
+      "set, once, before every update and delete and before a truncate, also by the previous hub code (ADR-063 section 3",
+      "amendment of 2026-12-18, migration 20261218173012_audit_read_wait)"
+    ]
+  }
+}
