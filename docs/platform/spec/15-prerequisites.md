@@ -325,12 +325,21 @@ packages that add them.
   - Why it is needed: paid resources consume credit (Idee 47, E-14); without credit the operator would pay
   - Handling: the step the platform starts (E-05): every operator is asked once per occasion (`operator.request`, ADR-079 §4); the person sees that credit has been requested; the task goes on by itself once credit is set
   - Started by: hub (notification), operator (credit)
+- Code: `decision_ignored`
+  - Where: request
+  - Class: `technical`
+  - Why it is needed: a runner below version 19 ignores the hub's `decisions` and keeps its own former settings (ADR-820, WP-00); a device override for such a device, or - while the hub's minimum runner version is below 19 - a platform or kind default other than the former runner default, would be shown as set while those devices do not carry it out
+  - Handling: the step the platform starts (E-05): nothing is written; the device's runner is updated (it then takes the override), and a default other than the former one is set once the hub's minimum runner version is 19 (`PUT /v1/platform/decisions`, `PUT /v1/orgs/{org}/devices/{device}/operator-root`)
+  - Started by: operator, person
 - Code: `decision_missing`
-  - Where: work VM job (an SSH key of the agent vault, ADR-904 decision 9, stage S1d); operation `telegram.find`/`telegram.send` (the owner's Telegram account, ADR-904 decision 8, stage S2b; the text of an `upstream_error`)
+  - Where: work VM job (an SSH key of the agent vault, ADR-904 decision 9, stage S1d); operation `telegram.find`/`telegram.send` (the owner's Telegram account, ADR-904 decision 8, stage S2b; the text of an `upstream_error`); device state (the hub's `decisions`, ADR-820 WP-00: the section or one of its leaves is missing)
   - Class: `technical`
   - Why it is needed: the device forwards an SSH key only while the hub's decision on it holds (`valid_seconds`, rule E-76); an answer of an older hub that does not say how long would let the key serve without the hub deciding again;
-    likewise the device sends a Telegram message only on the hub's answer whether it holds the send for the owner's confirmation (`held_until`) and when to ask again (`retry_after_seconds`) - a device schedule of its own would be a decision of the device (ADR-820)
-  - Handling: the step the platform starts (E-05): the device forwards no key and the job does not start, or it drops the key of a running job (`agent_runner.vaultuse.ssh`); for Telegram nothing is read or sent and the operation ends `upstream_error` (`agent_runner.vaultuse.telegramform.held`); the operator updates the hub and the session runs the command again
+    likewise the device sends a Telegram message only on the hub's answer whether it holds the send for the owner's confirmation (`held_until`) and when to ask again (`retry_after_seconds`) - a device schedule of its own would be a decision of the device (ADR-820);
+    likewise the runner holds no default of a former device setting (ADR-820 WP-00): without the hub's `decisions`, or without one of its leaves, a value of its own would be a decision of the device
+  - Handling: the step the platform starts (E-05): the device forwards no key and the job does not start, or it drops the key of a running job (`agent_runner.vaultuse.ssh`); for Telegram nothing is read or sent and the operation ends `upstream_error` (`agent_runner.vaultuse.telegramform.held`); the operator updates the hub and the session runs the command again;
+    for the hub's `decisions` the runner refuses the new work that needs the missing decision (`decision_missing <field>`, `agent_runner.decisions.require`; `image build` and the start of a VM, a session or a work VM) and reports `runner.alert decision_missing`;
+    the operator updates the hub (a hub before ADR-820 names no `decisions`) or sets the missing decision at the hub (`PUT /v1/platform/decisions`), and the runner takes it with its next device state
   - Started by: runner, operator, agent
 - Code: `decrypt_failed`
   - Where: request
@@ -1327,12 +1336,13 @@ packages that add them.
   - Handling: the step the platform starts (E-05): the message names the existing comment; the session posts a new review only for a new head or with another result, and the label `ci` set after the comment starts the light checks without a second comment
   - Started by: agent, person
 - Code: `runner_outdated`
-  - Where: operation (hub, a check that needs a newer runner and refuses without its field: H3a without `label_ci`, H3c without `merge_release`)
+  - Where: operation (hub, a check that needs a newer runner: H3a without `label_ci`, H3c without `merge_release` and H3d without `merge_target`, which refuse without their field; H3e, which refuses a `github.update_pull_request` without `ready_target` from a runner below `policy.GATE_WORK_MINIMUM` (7) or of an unknown version by its version)
   - Class: `technical`
   - Why it is needed: the runner of the device is older than the hub's release and does not send what the hub needs to judge the operation, and letting it pass would be unsafe (`agent_hub.compat`).
+    For H3e the runner is too old by its version: below 7 its own Ready rule would judge Review 2 with the base's `review2_model`, so the hub gives it no gate work (ADR-1932, amendment of 2026-12-22 point 3); `MINIMUM` stays 6, so its VM work goes on.
     The rule is in [platform-release.md §0.2](../runbooks/platform-release.md#02-release-order-and-the-compatibility-window).
     A device whose runner does not know the code reads the code it read for the same refusal before, by the operation's type (`params_invalid`, for a `github.merge` `rights_denied`)
-  - Handling: the step the platform starts (E-05): the message names the missing registration field; the operator updates the device's runner to the hub's release
+  - Handling: the step the platform starts (E-05): for a missing field the message names the missing registration field; for a refusal by version (H3e) every `github.update_pull_request` of the device's sessions is refused, a person marks a pull request ready or the hub writes it where it can; in both cases the operator updates the device's runner to the hub's release
   - Started by: operator
 - Code: `params_lost`
   - Where: operation (hub, the routing of a registration that names `handover`, ADR-538 section 4b point 1)

@@ -1,5 +1,5 @@
 {
-  "ceiling": 12,
+  "ceiling": 14,
   "names": {
     "agent_runner.install.daemons": {
       "MAINTENANCE_INTERVAL_S": "MI-36"
@@ -24,5 +24,8 @@
       "retry_delay": "VM-34"
     }
   },
-  "settings": {}
+  "settings": {
+    "GOLDEN_TEMPLATE": "MI-14",
+    "WORKVM_TEMPLATE": "MI-14"
+  }
 }

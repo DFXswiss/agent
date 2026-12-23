@@ -137,6 +137,7 @@
       "ATTEMPTS_MAX": "format",
       "Area.retry": "transport",
       "BACKOFF_MAX_S": "format",
+      "FETCH_SECONDS": "transport",
       "IMAGE_COPY_TIMEOUT": "transport",
       "schedule_of": "format"
     },
@@ -156,6 +157,9 @@
     },
     "agent_runner.ci.link": {
       "CALL_TIMEOUT": "transport"
+    },
+    "agent_runner.ci.placed": {
+      "CLAIM_RETRY_S": "transport"
     },
     "agent_runner.ci.publish": {
       "TIMEOUT_S": "transport",
@@ -570,5 +574,7 @@
       "TICK_SECONDS": "transport"
     }
   },
-  "settings": {}
+  "settings": {
+    "CONTEXT_CACHE_MIB": "bound"
+  }
 }

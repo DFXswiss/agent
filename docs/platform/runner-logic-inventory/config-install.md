@@ -99,6 +99,7 @@
 - why: The hub should send the VM size with the order to create or assign a VM (or in the desired state); the device only refuses loudly when its hardware cannot carry it.
 - since ADR-1085 (2026-12-14, rule E-84): the hub sends the cores of a new session VM with each placement (`vm_cpus`, the workgroup's `session_vm_cpus`, 4 for every existing workgroup), and memory is 2048 MiB and disk 15 GiB per core (in place of `VM_DISK_GIB` 20).
   The device keeps only `VM_POOL_CPUS` (default 4) for the session pool and the golden image, which replaces `VM_CPUS` and `VM_MEMORY_MIB`; an old pair is translated when it is a size of a class table, otherwise the pool has 4 cores and the runner warns at every start (`runner.config_size_replaced`).
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.vm_size` `{cpus, memory_mib, disk_gib}` (`hub.device_decision`, the RAM and disk of the device's class); `VM_POOL_CPUS`, `VM_CPUS` and `VM_MEMORY_MIB` are not read (`config.MOVED_TO_HUB`) and no fallback size is left on the device.
 - adr538: none
 - risk: high
 
@@ -126,6 +127,7 @@
 - two devices differ: A work VM with unsaved files is deleted after a day on one device and kept a month on another; sessions pause at different times; the session rules promise fixed figures (30 minutes, 10 minutes) that a device setting can silently break.
 - verdict: moves
 - why: The hub should send the timeouts (or the suspend, stop and delete orders themselves) from the idle times the device reports; the device carries them out.
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle`; the seven settings are not read.
 - adr538: none
 - risk: high
 
@@ -139,6 +141,7 @@
 - two devices differ: The same request fails after 15 minutes on one device and waits a day on another.
 - verdict: moves
 - why: The hub should own the queue and its deadline (it knows all devices and could place the request elsewhere); the device answers only "room now or not".
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.queue`; the two settings are not read.
 - adr538: none
 - risk: medium
 
@@ -153,6 +156,7 @@
 - two devices differ: Start times and held memory differ per device; the device spends resources on VMs nobody ordered.
 - verdict: moves
 - why: The hub should order pool VMs like any other VM (it knows the demand of all devices); the device only builds and holds what is ordered.
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.pool` `{session, workvm}`; `POOL_SIZE`, `WORKVM_POOL_SIZE` and `TEST_POOL_EMPTY` are gone from the device.
 - adr538: none
 - risk: medium
 
@@ -168,6 +172,7 @@
 - why: The hub should know each device's allowed sizes and quota (set centrally per device) and place the request on a device that fits; the device reports its hardware and refuses only what physically cannot start.
 - since ADR-1085 (2026-12-14, rule E-84): the cap is `WORKVM_MAX_CPUS`, a number of cores (default 8, the former `large`), in place of `WORKVM_MAX_SIZE`; it is still a device setting.
 - since #1855 (2026-12-19): no disk quota of the work VMs; `WORKVM_DISK_QUOTA_GIB` is retired and ignored, and the hub alone allocates the measured disk.
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.workvm.max_size`; `WORKVM_MAX_CPUS` and the former `WORKVM_MAX_SIZE` are not read.
 - adr538: none
 - risk: high
 
@@ -182,6 +187,7 @@
 - two devices differ: An older guest's unsaved files are counted on one device and not counted on another (no workspace is stored on either since 2026-12-12; before, a session's workspace survived a VM switch on one device and was left out on another); a restore gives up at different times.
 - verdict: moves
 - why: The hub should send the interval and the size limits (they decide what work survives); the cache cap may stay as a pure disk bound of the device.
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.context` `{interval_s, workspace_mib, transcript_mib, wait_s}`; `CONTEXT_CACHE_MIB` stays a bound of the device's own disk (`not-decisions.json`, reason `bound`).
 - adr538: none (P7 seals checkpoints but does not move these limits)
 - risk: high
 
@@ -195,6 +201,7 @@
 - two devices differ: The same tool call searches on one device and is switched off on another; logs are cut at different lengths.
 - verdict: moves
 - why: These are product settings; the hub should send them with the operation or in the desired state.
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.log_max_mib` and `decisions.browser` `{live_max_kbps, search_url}`.
 - adr538: none
 - risk: medium
 
@@ -221,6 +228,8 @@
 - two devices differ: Operator root in the guests is a rights difference between devices that only the device's own file decides.
 - verdict: moves
 - why: The hub should state per device whether guests get operator root (it knows the kind); the two login settings `LOGIN_AUTOMATION` and `LOGIN_SANDBOX` are removed with the strip instead of moved.
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.guest_operator_root` per device (on for platform devices, off for an organisation's, an override per device); no install profile writes it.
+  `LOGIN_AUTOMATION` and `LOGIN_SANDBOX` stay for ADR-538 P6.
 - adr538: P6 for `LOGIN_AUTOMATION` and `LOGIN_SANDBOX`; none for `GUEST_OPERATOR_ROOT` (ADR-538 keeps it on the device)
 - risk: high
 
@@ -278,6 +287,7 @@
 - verdict: moves
 - why: The hub should name the image version (digest of the source) each device must run; the device builds it from its installed, signature-checked sources and reports.
   See MI-36.
+- WP-02 (moved from WP-00 by Review 1 of #1966): `GOLDEN_TEMPLATE` and `WORKVM_TEMPLATE` are paths the installer (`install/runnerctl.py`) and the release update (`scripts/release/runner_update.py`) write into every device's environment, so refusing them would stop every daemon; the version decision moves with WP-02, which names the image version (the contract declares `decisions.image` for it).
 - adr538: none
 - risk: medium
 
@@ -717,3 +727,5 @@
   Until then version skew multiplies every other difference in this inventory.
 - **Items with a mixed outcome under a one-word verdict:** MI-10 (`GUEST_OPERATOR_ROOT` moves; `LOGIN_AUTOMATION` and `LOGIN_SANDBOX` are removed with P6) and MI-36 (the image builds move; watcher repair, the ordered removal and version pruning stay).
 - **Unsure:** MI-19 (retention periods are in modules of other groups; pruning the device's own store stays, but periods that bound a function are policy) and MI-23 (16 parallel relays: memory bound or rate limit).
+
+Since WP-00 (2026-12-21, #1966) the settings of `config.MOVED_TO_HUB` named in this group are the hub's `decisions` (`hub.device_decision`, ADR-820); the device reads none of them.

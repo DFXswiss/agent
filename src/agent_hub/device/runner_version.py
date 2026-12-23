@@ -19,13 +19,15 @@ release. So the hub raises `MINIMUM` only when a device that ignores a new order
 (ADR-1932). The incident that set the rule: ADR-1882 raised the
 minimum to 7 for `review2_models` (a business rule the runner's GitHub gates read); the hub was released on 2026-12-21
 before the runners, and from then on no new session of the DFX organization started (`device_outdated`). The minimum
-went back to 6 and stays there: the preferred model takes effect once the gates are central, not through `MINIMUM` -
-once `agent_hub.automerge.rules.policy.GATE_WORK_MINIMUM` rises to 7, the hub gives a runner of version 6, which takes
-the base's own `review2_model`, no Ready and no merge to judge (`policy.gates_take_decision`, ADR-1932 amendment of
-2026-12-22). Since WP-29c (ADR-1932, amendment of 2026-12-21) the pre-check of `github.merge` on a runner of this
-release judges no reviews, no Review 2 model and no light checks, and since WP-29a (#1938) the device makes no
-auto-merge attempt; only the Ready rule still judges them, until #1939 (WP-29b). The same test also fails when a runner
-module reads the Review 2 model outside its shrinking allow-list.
+went back to 6 and stays there: the preferred model takes effect because the gates are central, not through `MINIMUM`.
+`agent_hub.automerge.rules.policy.GATE_WORK_MINIMUM` is 7, so the hub gives a runner below 7 or of an unknown version,
+whose own Ready rule would take the base's own `review2_model`, no Ready and no merge to judge: check H3e refuses its
+`github.update_pull_request` with `runner_outdated` and auto-merge hands it no `ready` order
+(`policy.gates_take_decision`, ADR-1932 amendment of 2026-12-22). No runner module of this release decides Ready or a
+merge: since WP-29c (ADR-1932, amendment of 2026-12-21) the pre-check of `github.merge` judges no reviews, no Review 2
+model and no light checks, since WP-29a (#1938) the device makes no auto-merge attempt, and since WP-29b (#1939) the
+hub decides and writes Ready. The same test also fails when a runner module reads the Review 2 model outside its
+shrinking allow-list.
 
 **What the device reports.** The runner names its version in the header `Agent-Runner-Version` of the signed upgrade
 request of `GET /v1/device/ws`, next to `Agent-Features` (a header: an older hub ignores it). The hub stores it on
@@ -181,6 +183,16 @@ same release, a number of the frozen `RAISES` (never a raise file, which has no 
 reason of the kind `VM` (`RAISES`). 6 since ADR-1836: a runner of version 5
 ignores `work_max_cpus` of the device state and would start an ordinary work VM above the cap. ADR-1882 had raised it
 to 7 for `review2_models`, a business rule; withdrawn on 2026-12-21 (module docstring)."""
+DECISIONS_VERSION = 19
+"""The first runner version that takes the hub's `decisions`: the number of the raise `runner_raises/ADR-820.json`
+(ADR-820 WP-00, kind `vm`) in merge order - the frozen 11, then develop's raise files ADR-2020, ADR-1914, PR-2143,
+ADR-1776, PR-1979, ADR-1939 and PR-2098 as 12 to 18, then this one (module docstring, "One file per raise"); a raise
+file that reaches develop before it moves it on by one, and the merge of develop that brings that file raises this
+number with it (`tests/platform/hub/device/test_runner_minimum_vm_only.py`). While `MINIMUM` is below it, the hub
+refuses a decision of one device whose runner is older and a platform or kind default other than the former runner
+default (`agent_hub.device.decisions`, `409 decision_ignored`), and the migrations' defaults stay the former runner
+defaults (the same test); the pull request that raises `MINIMUM` to it freezes the raise files up to it into `RAISES`
+once every device runs it."""
 VERSION_MAX = 2**31 - 1
 """The largest version: an `integer` column of PostgreSQL."""
 BELOW_MINIMUM_VERSION = "below_minimum_version"

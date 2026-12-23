@@ -47,7 +47,7 @@ Results: `docs/platform/atk/M0.md`.
    *Addendum 2026-12-02:* since ADR-465 section 6 production goldens give that user
    root too, so this is no longer a deviation; the step stays and adds nothing.
    *Second addendum 2026-12-02 (ADR-465
-   addendum):* production gives that root only on devices with `GUEST_OPERATOR_ROOT=on` (platform devices by
+   addendum):* production gives that root only on devices with `guest_operator_root` true (platform devices by
    default); the suite's clones are started without it, so the step is again the deviation it was and is needed.
 5. **One VM per mode, both in parallel.**
    The fault switch is a property of the guest API service, so the modes need

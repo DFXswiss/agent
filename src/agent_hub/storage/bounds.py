@@ -278,9 +278,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " last contact time, never deleted",
         ),
         "device_vm_queue": ("latest", "one row per device: its newest VM start queue (at most 100 entries)"),
+        "device_decision": (
+            "latest",
+            "one row per decision field and scope (the platform, a device kind, a device): its newest value (ADR-820)",
+        ),
+        "device_decision_carry": (
+            "latest",
+            "one row per device that reported a former operator root: whether the job carried it over (ADR-820)",
+        ),
         "metric_latest": (
             "latest",
-            "one row per sampled device, VM, session and work VM: the key of its newest sample",
+            "one row per sampled device, VM, session and work VM: the key and six figures of its newest sample",
         ),
         "task_counter": ("latest", "one row per org: the next task number"),
         "session_open_count": (
@@ -763,6 +771,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " agent_hub.health.restarts), append-only",
         ),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
+        "github_hook_delivered": (
+            "latest",
+            "one row per GitHub hook with a row in the feed: its deliveries and newest one, kept by the feed's write",
+        ),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),
         "github_owner_word": ("latest", "one row per executor and GitHub owner with an active hook (ADR-1051)"),
@@ -904,6 +916,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per CI check a short device handed to a device with room before the ADR-631 addendum of"
             " 2026-12-12; no row is written any more, those written stay (KONZEPT E-66)",
+        ),
+        "ci_placement": (
+            "record",
+            "one per CI check the hub placed on a device with room (ML-20, 20261222190103_ci_placement): metadata and"
+            " two sealed parts of at most 16 and 32 KiB, never code; ended, never deleted (KONZEPT E-66)",
         ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),

@@ -18,6 +18,12 @@ The order of the steps is today's process of the harness rules, moved unchanged 
 4. A conflict GitHub reports for the head: the job `conflict` - unless auto-fix (ADR-1088) orders it, then the machine
    waits in `conflict`. With the switch `coordinator_base_merge` (ADR-1469) the job names the files both sides changed,
    and it waits up to `PREPARE_WAIT` in `conflict` for the build that lists them.
+4a. No review job while GitHub's merge state is not known for the current head (`Facts.mergeable` `unknown`: a push to
+   the head or to the base made the stored answer not current, and the reader has no fresh one yet): the machine waits
+   with the reason `merge_unknown` instead, and a conflict, once known, is point 4 (evidence run of #2149, 2026-12-22:
+   a review was ordered on a head that conflicted with the moved base). The wait is bounded by `MERGE_WAIT`; then the
+   session merges the base (the job `conflict` with the reason `merge_unknown`, `_merge_unknown`). A known state ends
+   the wait at once, also while the turn runs (`_merge_known`); a later `unknown` waits anew.
 5. Review 1, then Review 2 of the head (the newest comment of each run that names the head): none yet - the job
    `review_1` / `review_2`, which the session starts as a subagent and whose findings it fixes in the same job (a run
    posts its comment only without a defect, as today); no result within `REVIEW_WAIT`, or an invalid record, starts
@@ -118,10 +124,14 @@ from . import light
 
 START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT = "start", "observe", "review_1", "review_2", "fixing", "conflict"
 CHECKS, CLOSING, DONE, ASKED, CLOSED, RERUN = "checks", "closing", "done", "asked", "closed", "rerun"
-STEPS = (START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT, CHECKS, RERUN, CLOSING, DONE, ASKED, CLOSED)
-FIX_REVIEW, FIX_CHECKS, ASK, WRITE_BACK = "fix_review", "fix_checks", "ask", "write_back"
-KINDS = (REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, RERUN, CONFLICT, CLOSING, ASK, WRITE_BACK)
-"""The kinds of job (`Order.kind`)."""
+HANDED_BACK = "handed_back"
+"""The step of a pull request the hub handed back to the session (`store.hand_backs`, the addendum "The hand-back"):
+the machine never decides it."""
+STEPS = (START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT, CHECKS, RERUN, CLOSING, DONE, ASKED, CLOSED, HANDED_BACK)
+FIX_REVIEW, FIX_CHECKS, ASK, WRITE_BACK, HAND_BACK = "fix_review", "fix_checks", "ask", "write_back", "hand_back"
+KINDS = (REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, RERUN, CONFLICT, CLOSING, ASK, WRITE_BACK, HAND_BACK)
+"""The kinds of job (`Order.kind`); `hand_back` is the store's own, once per pull request the machine gives no job
+(`store.hand_backs`)."""
 STEP_OF = {
     REVIEW_1: REVIEW_1,
     REVIEW_2: REVIEW_2,
@@ -131,6 +141,7 @@ STEP_OF = {
     CONFLICT: CONFLICT,
     CLOSING: CLOSING,
     ASK: ASKED,
+    HAND_BACK: HANDED_BACK,
 }
 ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON = "rounds", "no_verdict", "no_push", "checks"
 REASONS = (ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON)
@@ -139,7 +150,20 @@ NO_DEFECT, DEFECTS, INVALID = "no_defect", "defects", "invalid"
 CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING = "checks_pending", "checks_held", "light_missing"
 AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN = "auto_fix", "conflict_list", "rerun_pending", "turn_open"
 NO_CHANGE_YET = "no_change_yet"
-WAITS = (CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING, AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN, NO_CHANGE_YET)
+MERGE_UNKNOWN = "merge_unknown"
+CLEAN, UNKNOWN = "clean", "unknown"
+"""GitHub's merge state of the head without a conflict, and a merge state that is not current (`Facts.mergeable`)."""
+WAITS = (
+    CHECKS_PENDING,
+    CHECKS_HELD,
+    LIGHT_MISSING,
+    AUTO_FIX,
+    CONFLICT_LIST,
+    RERUN_PENDING,
+    TURN_OPEN,
+    NO_CHANGE_YET,
+    MERGE_UNKNOWN,
+)
 """Why the machine waits in a step without a job (`State.wait_reason`, module docstring "Silent waits"), besides
 auto-merge's read reasons of facts it cannot decide on (`store.start_reason_of`): `checks_pending` - the checks of the
 head still run or have not started; `checks_held` - no check of the head is red, yet the checks are not green (a failed
@@ -148,7 +172,9 @@ light workflow the lifecycle requires has no run on the head; `auto_fix` - auto-
 conflict; `conflict_list` - the hub's list of the files of both sides is not built yet (ADR-1469); `rerun_pending` -
 the re-run of the job `rerun` has not shown yet (ADR-1467); `turn_open` - the session's turn runs, so the machine
 decides nothing (point 3) and the reason of the wait before it may no longer hold; `no_change_yet` - the head adds
-nothing to its base (module docstring, "A head without change"), so `observe` waits for the session's first change."""
+nothing to its base (module docstring, "A head without change"), so `observe` waits for the session's first change;
+`merge_unknown` - GitHub's merge state of the head is not current (`Facts.mergeable` `unknown`), so no review is
+ordered on a head that may conflict with the base, for at most `MERGE_WAIT` (module docstring, point 4a)."""
 ROUNDS = 10
 REVIEW_TRIES = 2
 REVIEW_WAIT = timedelta(hours=4)
@@ -162,6 +188,10 @@ EVIDENCE = (TREE, PATCH_ID)
 """What proved a carried run's own diff the same: the identical tree, or the identical patch-id of the own diff."""
 CARRY_WAIT = timedelta(minutes=10)
 LIGHT_WAIT = timedelta(minutes=15)
+MERGE_WAIT = DELIVERY_BOUND
+"""How long the machine waits with `merge_unknown` for GitHub's merge state of the head before the session merges the
+base (point 4a): the delivery bound of the hub's supervision (ADR-1490), the bound after which a job may no longer hold
+the machine silently either."""
 PREPARE_WAIT = timedelta(minutes=10)
 """How long a conflict job waits for the hub's list of the files of both sides (ADR-1469); then it goes without."""
 RERUN_WAIT = timedelta(minutes=15)
@@ -304,6 +334,10 @@ class Facts:
     labels: tuple[str, ...]
     private: bool
     mergeable: str
+    """GitHub's merge state of the head: `clean` or `conflict` only while the stored answer is current for the head
+    (`mergeable_current`, which the hand-offs of a push to the head or to the base clear until the reader's fresh
+    answer, and `mergeable_head_sha` the head; `store._PULLS`), else `unknown` (point 4a). GitHub's recorded base of
+    the answer (`mergeable_base_sha`, its `baseRefOid`) does not follow the base branch's tip and is not compared."""
     ci: str
     review1: Review | None
     review2: Review | None
@@ -405,11 +439,15 @@ class Order:
     woken: UUID | None = None
     """The main session the hub started for this job because the task's newest main session had ended
     (`store.wake`); at most one per job."""
+    involved: tuple[tuple[str, str], ...] = ()
+    """The task's involvement rows of the pull request a `hand_back` job names, as `(row ID, role)`: the row ID of a
+    device's row is the ID of its operation, by which the session finds the pull request the hub cannot name."""
 
     def json(self) -> dict[str, Any]:
         return {
             **_overlap_json(self),
             **({"hub": True} if self.hub else {}),
+            **({"involved": [list(item) for item in self.involved]} if self.involved else {}),
             **({"outcome": self.outcome} if self.outcome is not None else {}),
             **({"write": self.write.json()} if self.write is not None else {}),
             "overdue": self.overdue,
@@ -450,6 +488,7 @@ class Order:
             hub=value.get("hub") is True,  # nor before the hub's own writes
             outcome=value.get("outcome"),
             write=None if value.get("write") is None else Write.of(value["write"]),
+            involved=tuple((str(item[0]), str(item[1])) for item in value.get("involved") or ()),  # `hand_back` only
             id=UUID(value["id"]),
             kind=value["kind"],
             head=value["head"],
@@ -593,7 +632,8 @@ class State:
     from there again, as if the review step had never been left."""
     start_reason: str | None = None
     """Why the machine stays in `start` while the hub keeps no pull request of the task: auto-merge's reason of a link
-    without facts (`agent_hub.automerge.reads.READ_REASONS`, `store.start_reason_of`); None in every other step."""
+    without facts (`agent_hub.automerge.reads.READ_REASONS`, `store.start_reason_of`); in `handed_back` the reason the
+    hand-back names (`store.hand_backs`); None in every other step."""
     start_code: str | None = None
     """The code of `start_reason` `read_failed` or `read_throttled` (for example `not_configured`, `rate_limited`), as
     auto-merge names it; else None."""
@@ -611,6 +651,9 @@ class State:
     """The code of `wait_reason` `read_failed` or `read_throttled`, as `start_code`; else None."""
     wait_read: ReadFacts = ()
     """The failed read behind `wait_reason` `read_failed` or `read_throttled`, as `start_read`."""
+    merge_since: datetime | None = None
+    """When the wait `merge_unknown` of the head began (point 4a, bounded by `MERGE_WAIT`); None outside it. A new job,
+    step or head clears it."""
 
     @property
     def waiting(self) -> bool:
@@ -628,6 +671,7 @@ class State:
     def json(self, now: datetime) -> dict[str, Any]:
         return {
             **({"writes": [found.json() for found in self.writes]} if self.writes else {}),
+            **({"merge_since": format_time(self.merge_since)} if self.merge_since is not None else {}),
             "step": self.step,
             "at": format_time(now),
             "repo": self.repo,
@@ -674,6 +718,7 @@ class State:
             wait_reason=value.get("wait_reason"),  # a state stored before the wait reasons has none
             wait_code=value.get("wait_code"),
             wait_read=read_facts_of(value.get("wait_read")),
+            merge_since=None if value.get("merge_since") is None else parse_time(value["merge_since"]),
             step=value["step"],
             repo=value["repo"],
             number=value["number"],
@@ -743,6 +788,8 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
         state = State(step=OBSERVE, repo=facts.repo, number=facts.number, head=facts.head, rounds=rounds, since=now)
     if facts.stale > state.stale:
         state = replace(state, stale=facts.stale)  # kept for the measurement of ADR-1467, whatever the step
+    if facts.mergeable != UNKNOWN:
+        state = _merge_known(state)  # point 4a: also while the turn runs or the head awaits a judgement
     if state.waiting:
         state = _unconfirmed(facts, state, now)
     if not facts.turn_ended and state.wait_reason is not None:
@@ -904,13 +951,7 @@ def _review(
             wait_read=(),
         )
     if state.step != kind:
-        first = _review_facts(facts, state, run, reviews)
-        if run == 1 and facts.light and not state.lit:
-            # ADR-1478: the first Review 1 job of the head names the dispatch of its light checks, so they run in
-            # parallel with the review; every later job of the head names none (the checks ran on this head)
-            first = {**first, "light": facts.light, "branch": facts.branch, "base": facts.base}
-            return replace(_order(state, now, make_id, kind, tries=1, **first), lit=True)
-        return _labelled(facts, _order(state, now, make_id, kind, tries=1, **first), now, make_id)
+        return _first_review(facts, state, run, now, make_id, reviews=reviews)
     began = _began(state)
     fresh_invalid = review is not None and review.at >= began  # an invalid record from before the job is no result
     if not fresh_invalid and now - began <= REVIEW_WAIT:
@@ -918,8 +959,50 @@ def _review(
         return _waiting(state, NO_WHY)
     if state.tries >= REVIEW_TRIES:
         return _ask(state, now, make_id, NO_VERDICT, run=run)
+    if facts.mergeable != CLEAN:
+        return _merge_unknown(state, now, make_id)  # point 4a, also before the run's second start
     again = _order(state, now, make_id, kind, tries=state.tries + 1, **_review_facts(facts, state, run, reviews))
     return _labelled(facts, again, now, make_id)
+
+
+def _first_review(
+    facts: Facts, state: State, run: int, now: datetime, make_id: MakeId, *, reviews: Mapping[int, Review | None]
+) -> State:
+    """The first job of review run `run` for the head (`_review`), unless the merge state is not known (point 4a)."""
+    kind = REVIEW_1 if run == 1 else REVIEW_2
+    if facts.mergeable != CLEAN:
+        return _merge_unknown(state, now, make_id)  # point 4a: no review of a head that may conflict
+    first = _review_facts(facts, state, run, reviews)
+    if run == 1 and facts.light and not state.lit:
+        # ADR-1478: the first Review 1 job of the head names the dispatch of its light checks, so they run in
+        # parallel with the review; every later job of the head names none (the checks ran on this head)
+        first = {**first, "light": facts.light, "branch": facts.branch, "base": facts.base}
+        return replace(_order(state, now, make_id, kind, tries=1, **first), lit=True)
+    return _labelled(facts, _order(state, now, make_id, kind, tries=1, **first), now, make_id)
+
+
+def _merge_unknown(state: State, now: datetime, make_id: MakeId) -> State:
+    """Point 4a: GitHub's merge state of the head is not known, so no review job. The machine waits with the reason
+    `merge_unknown` for at most `MERGE_WAIT` from the start of that wait (`State.merge_since`); then the session merges
+    the base (the job `conflict` with the reason `merge_unknown`, ADR-1469), which makes GitHub compute the state anew
+    or brings the conflict, and a merge that brings no new head asks the person after `FIX_WAIT` (`no_push`)."""
+    if _fixing(state, CONFLICT):
+        return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)  # the base merge of the head was given already
+    since = state.merge_since or now
+    if now - since <= MERGE_WAIT:
+        return replace(_waiting(state, (MERGE_UNKNOWN, None, ())), merge_since=since)
+    return _round(state, CONFLICT, now, make_id, reason=MERGE_UNKNOWN)
+
+
+def _merge_known(state: State) -> State:
+    """GitHub's merge state of the head is known (`clean` or `conflict`): the wait `merge_unknown` ended, so its start
+    and its reason are cleared at once, whatever the machine decides now - also while the session's turn runs, while
+    the head awaits a carry-over judgement or a scope, or while a Review 2 is unread (Review 2 of #2159). A later
+    `unknown` starts a new wait of its own `MERGE_WAIT`."""
+    if state.merge_since is None and state.wait_reason != MERGE_UNKNOWN:
+        return state
+    cleared = replace(state, merge_since=None)
+    return _waiting(cleared, NO_WHY) if state.wait_reason == MERGE_UNKNOWN else cleared
 
 
 def _labelled(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
@@ -1105,7 +1188,9 @@ def _fixing(state: State, kind: str, comment_id: int | None = None) -> bool:
 
 def _step(state: State, step: str, now: datetime) -> State:
     """A new step without a job; its wait reason, if any, is set by the caller (`_waiting`)."""
-    return replace(state, step=step, since=now, tries=0, wait_reason=None, wait_code=None, wait_read=())
+    return replace(
+        state, step=step, since=now, tries=0, wait_reason=None, wait_code=None, wait_read=(), merge_since=None
+    )
 
 
 def _waiting(state: State, why: tuple[str | None, str | None, ReadFacts]) -> State:
@@ -1169,4 +1254,5 @@ def _order(state: State, now: datetime, make_id: MakeId, kind: str, *, tries: in
         wait_reason=None,
         wait_code=None,
         wait_read=(),
+        merge_since=None,
     )

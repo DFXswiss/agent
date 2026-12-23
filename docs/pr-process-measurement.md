@@ -61,6 +61,8 @@ Every round after the first is a later head.
   So do the rows `undelivered` and `session_ended` of a job (ADR-1417, addendum of 2026-12-21); the row of a new job that keeps the step counts as that step once more.
   The reasons of a wait without a job count there as well (`checks_pending`, `checks_held`, `light_missing`, `auto_fix`, `conflict_list`, `rerun_pending`, `turn_open`, and auto-merge's read reasons in `checks`; ADR-1417, addendum "Every silent wait names its reason").
   The reason `no_change_yet` of `observe` counts there as well (ADR-1417, addendum of 2026-12-22).
+  The reason `merge_unknown`, a wait without a review job while GitHub's merge state of the head is not current, counts there as well (ADR-1417, addendum of 2026-12-23).
+  The reason row of the step `handed_back` counts there as well: auto-merge's read reasons and `not_named` (ADR-1417, addendum "The hand-back").
   The row of a new step or job never carries a reason (the reason is a row of its own after it), so every entry into a step counts as that step.
   A row with a `number` (a pull request of the task besides its newest, also its last row `closed`; ADR-1417 addendum "Every open pull request") counts the same way.
 
