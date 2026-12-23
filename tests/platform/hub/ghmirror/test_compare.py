@@ -15,7 +15,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Repo
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import GITHUB_MIRROR, Switches
-from agent_hub.ghmirror import compare, jobs, projector
+from agent_hub.ghmirror import compare, jobs, merges, projector
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock
 from tests.platform.hub.ghmirror.support import (
     HEAD,
@@ -501,10 +501,11 @@ def test_a_pass_stops_after_its_pages(
     assert len(causes(writer)) == 4
 
 
-def test_the_jobs_are_the_projector_and_the_comparison() -> None:
+def test_the_jobs_are_the_projector_the_comparison_and_the_merge_state_reads() -> None:
     assert [(job.name, job.interval_seconds) for job in jobs.JOBS] == [
         ("ghmirror.project", projector.PASS_SECONDS),
         ("ghmirror.compare", compare.PASS_SECONDS),
+        ("ghmirror.merges", merges.PASS_SECONDS),
     ]
 
 
